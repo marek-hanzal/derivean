@@ -51,14 +51,16 @@ bool limitSurfaceTransfer(const world::WorldGrid& grid, std::span<const MantleEd
     }
     const auto count = grid.totalCellCount;
     const auto radius = grid.planetRadiusMeters;
-    // A correction may reverse any edge. Only the opening pressure survives
-    // a previous pass, even when the caller retries with the same workspace.
+    // A correction may reverse any edge. Rebuild the bounds and requests
+    // while keeping the opening head and its support readings across retries.
     for (std::size_t cell = 0; cell < count; ++cell) {
         auto& column = columns[cell];
         if (!std::isfinite(column.excessHeadMeters) || !validSurfaceColumn(grid, cell, heightMeters[cell])) {
             return false;
         }
-        column = {.excessHeadMeters = column.excessHeadMeters};
+        column = {.excessHeadMeters = column.excessHeadMeters,
+                  .dynamicSupportMeters = column.dynamicSupportMeters,
+                  .upperSupportMeters = column.upperSupportMeters};
     }
     for (std::size_t index = 0; index < edges.size(); ++index) {
         const auto& edge = edges[index];

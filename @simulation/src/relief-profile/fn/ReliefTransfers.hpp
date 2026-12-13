@@ -18,8 +18,10 @@ namespace derivean::simulation::planet {
     if (cell >= width || network.edgeBySide.size() != width || edges != 2 * width ||
         flow.sheetTransfers.size() != edges || flow.surfaceTransfers.size() != edges ||
         flow.basalTransfers.size() != edges || flow.openingDynamicSupportMeters.size() != width ||
-        !std::isfinite(flow.openingDynamicSupportMeters[cell]) || flow.openingHeightsMeters.size() != width ||
-        flow.openingBasalDisplacementsMeters.size() != width || !std::isfinite(flow.openingHeightsMeters[cell]) ||
+        flow.openingUpperSupportMeters.size() != width || flow.openingHeightsMeters.size() != width ||
+        flow.openingBasalDisplacementsMeters.size() != width ||
+        !std::isfinite(flow.openingDynamicSupportMeters[cell]) ||
+        !std::isfinite(flow.openingUpperSupportMeters[cell]) || !std::isfinite(flow.openingHeightsMeters[cell]) ||
         !std::isfinite(flow.openingBasalDisplacementsMeters[cell]) || !(flow.durationSeconds > 0.) ||
         !std::isfinite(flow.durationSeconds)) {
         return {};

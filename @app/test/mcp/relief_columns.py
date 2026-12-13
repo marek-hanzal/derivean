@@ -70,6 +70,7 @@ def verify_flow(site, cell, change, layer, name, other):
     assert flow["openingHeightMeters"] == change["openingSurfaceHeightMeters"], site
     assert flow["openingBasalDisplacementMeters"] == change["openingBasalDisplacementMeters"], site
     assert math.isfinite(change["openingDynamicSupportMeters"]), site
+    assert math.isfinite(change["openingUpperSupportMeters"]), site
     sheet = counts(flow, "outwardSheetMassCounts")
     assert len(sheet) == 4, site
     if layer == 3:

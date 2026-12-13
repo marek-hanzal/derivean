@@ -1,4 +1,4 @@
-// 275 lines. One seam fixture checks both directions, physical attribution, serialization and rejection.
+// 292 lines. One seam fixture checks both directions, physical attribution, serialization and rejection.
 #include "SimulationTestSupport.hpp"
 #include "hydrostatics/fn/Hydrostatics.hpp"
 #include "mantle-transport/fn/BuildMantleNetwork.hpp"
@@ -53,10 +53,14 @@ void checkProbe(int& failures, const planet::PlanetMaterials& materials, std::ui
         "Both stocks and a private cut share the column profile without invented rates on the cut");
     const auto& top = upper.at("mantleFlow");
     const auto& bottom = lower.at("mantleFlow");
+    requireSimulationCondition(failures,
+                               change.at("openingDynamicSupportMeters") == -2.75 &&
+                                   change.at("openingUpperSupportMeters") ==
+                                       materials.mantleFlow->openingUpperSupportMeters.at(cell),
+                               "The probe preserves the distinct total and upper supports for the selected column");
     requireSimulationCondition(
         failures,
-        change.at("openingDynamicSupportMeters") == -2.75 &&
-            change.at("sheetMassGainCounts") == world::encodeCount(surfaceGain / 3) &&
+        change.at("sheetMassGainCounts") == world::encodeCount(surfaceGain / 3) &&
             change.at("upperAdjustmentMassGainCounts") == world::encodeCount(surfaceGain - surfaceGain / 3) &&
             change.at("compensationMassGainCounts") == world::encodeCount(basalGain + surfaceGain / 3) &&
             top.at("outwardSheetMassCounts").at(side) == world::encodeCount(-surfaceGain / 3) &&
@@ -114,6 +118,9 @@ int runReliefProfileTests() {
     flow->transfers.resize(network->faces.size());
     flow->sheetTransfers.resize(edges);
     flow->openingDynamicSupportMeters.resize(width, -2.75);
+    flow->openingUpperSupportMeters.resize(width);
+    flow->openingUpperSupportMeters[edge.first] = 1.25;
+    flow->openingUpperSupportMeters[edge.second] = -0.5;
     flow->surfaceTransfers.resize(edges);
     flow->basalTransfers.resize(edges);
     flow->openingHeightsMeters.resize(width);
@@ -215,6 +222,16 @@ int runReliefProfileTests() {
                                tiny.surfaceMassGainCounts == 1 && tiny.basalMassGainCounts == -1 &&
                                    tiny.surfaceHeightGainMeters > 0. && tiny.basalHeightGainMeters < 0.,
                                "Opposing transfers retain both signs after cancellation to one mass count");
+
+    flow->openingUpperSupportMeters[cell] = std::numeric_limits<double>::quiet_NaN();
+    requireSimulationCondition(failures, !planet::reliefProfile(materials, cell),
+                               "Reject nonfinite upper support even with valid total support");
+    flow->openingUpperSupportMeters[cell] = 1.25;
+    flow->openingUpperSupportMeters.pop_back();
+    const auto incomplete = planet::describeVolume(materials, grid.cellDirections.at(cell), 750.);
+    requireSimulationCondition(failures, !incomplete.contains("relief") && incomplete.at("mantleFlow").is_null(),
+                               "A truncated upper support field invalidates both interval readings");
+    flow->openingUpperSupportMeters.resize(width);
 
     flow->basalTransfers[index] = std::numeric_limits<world::QuantityCount>::min();
     requireSimulationCondition(failures, !planet::reliefProfile(materials, edge.second),

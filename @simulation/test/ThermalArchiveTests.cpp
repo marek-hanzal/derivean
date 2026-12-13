@@ -1,4 +1,4 @@
-// 479 lines. A shared archive fixture checks both endpoints and the exact inputs required to replay the last interval.
+// 486 lines. A shared archive fixture checks both endpoints and the exact inputs required to replay the last interval.
 #include "LiquidBoundary.hpp"
 #include "SimulationTestSupport.hpp"
 #include "planet-checkpoint/fn/PlanetCheckpoint.hpp"
@@ -415,6 +415,11 @@ void checkClosedSurface(int& failures, const std::filesystem::path& path, const 
     };
     requireSimulationCondition(failures, rejects(second, alterSupport, "Mismatched mantle interval"),
                                "Reject a changed dynamic load with unchanged boundary positions");
+    const auto alterUpperSupport = [](auto& interval) {
+        interval.openingUpperSupportMeters.at(0) += 1.;
+    };
+    requireSimulationCondition(failures, rejects(second, alterUpperSupport, "Mismatched mantle interval"),
+                               "Reject a changed upper support even with unchanged total support");
     const auto alterOpening = [](auto& interval) {
         interval.openingBasalDisplacementsMeters.at(0) += 1.;
     };
@@ -430,6 +435,8 @@ void checkClosedSurface(int& failures, const std::filesystem::path& path, const 
             replay.closedIntervalSurfaceMassCounts == expected.closedIntervalSurfaceMassCounts &&
             replay.openingBasalDisplacementsMeters == first.materials->inventory->basalDisplacementsMeters &&
             replay.openingHeightsMeters == first.materials->inventory->surfaceDisplacementsMeters &&
+            replay.openingDynamicSupportMeters == expected.openingDynamicSupportMeters &&
+            replay.openingUpperSupportMeters == expected.openingUpperSupportMeters &&
             replay.sheetTransfers == expected.sheetTransfers && replay.basalTransfers == expected.basalTransfers &&
             replay.transfers == expected.transfers && replay.surfaceTransfers == expected.surfaceTransfers &&
             replay.plateSurvey && expected.plateSurvey && *replay.plateSurvey == *expected.plateSurvey &&

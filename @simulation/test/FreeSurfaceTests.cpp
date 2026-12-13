@@ -1,4 +1,4 @@
-// 478 lines. One shared sector and edge fixture checks the load, relaxation, seams and simultaneous bounds.
+// 485 lines. One shared sector and edge fixture checks the load, relaxation, seams and simultaneous bounds.
 #include "SimulationTestSupport.hpp"
 #include "free-surface/fn/FreeSurface.hpp"
 #include "planet/constant/PlanetConstants.hpp"
@@ -361,6 +361,9 @@ void checkCorrection(int& failures) {
     state.requests.at(west) = -3. * capacity;
     state.requests.at(east) = capacity;
     state.requests.at(north) = -0.5 * capacity;
+    auto& easternColumn = state.columns[neighbors[1]];
+    easternColumn.dynamicSupportMeters = -2.75;
+    easternColumn.upperSupportMeters = 1.25;
     requireSimulationCondition(failures, limit(state), "Accept simultaneous corrected demands");
     // The independent cubic expansion and the integrated sector round differently.
     const double tolerance = 8. * std::numeric_limits<double>::epsilon() * capacity;
@@ -375,6 +378,10 @@ void checkCorrection(int& failures) {
                                limit(state) && state.requests[east] == 0.125 * capacity &&
                                    state.columns[center].incomingKilograms == 0.,
                                "Retry starts with unused pressure bounds");
+    requireSimulationCondition(failures,
+                               easternColumn.excessHeadMeters == 2. && easternColumn.dynamicSupportMeters == -2.75 &&
+                                   easternColumn.upperSupportMeters == 1.25,
+                               "Both passes preserve the opening head and both signed support readings");
     std::ranges::fill(state.heights, 0.);
     requireSimulationCondition(failures, request(state, 1.), "Prepare zero pressure");
     state.requests[east] = 1.;

@@ -11,6 +11,16 @@
 namespace derivean::application::test {
 namespace {
 
+bool hasReading(const Rml::Element& panel, const char* label, const char* value) {
+    for (int index = 0; index < panel.GetNumChildren(); ++index) {
+        const auto* row = panel.GetChild(index);
+        if (row->GetNumChildren() == 2 && row->GetChild(0)->GetInnerRML() == label) {
+            return row->GetChild(1)->GetInnerRML() == value;
+        }
+    }
+    return false;
+}
+
 bool verifyControls(ui::DiagnosticHud& inspector, Rml::Context& context, float density) {
     auto* document = context.GetDocument(0);
     auto* controls = document->GetElementById("surface-map-panels");
@@ -127,8 +137,10 @@ bool verifyReliefInspector(const render::device::GraphicsDevice& graphicsDevice,
             !text("relief-here").contains("Base -2.25 m · Thickening +14.75 m") || !profile.contains("+14.75 m") ||
             !profile.contains("Upper density") || !profile.contains("Lower density") || !profile.contains("kg/m³") ||
             !profile.contains(" Pa") || !change.contains("16 s") || !change.contains("+1024 kg") ||
-            !change.contains("-512 kg") || !neighbors.contains("-1024") || !neighbors.contains("+512") ||
-            !neighbors.contains("+2e-09") || !neighbors.contains("-1e-09")) {
+            !hasReading(*element("relief-change"), "Total support", "-3.75 m") ||
+            !hasReading(*element("relief-change"), "Upper support", "+1.125 m") || !change.contains("-512 kg") ||
+            !neighbors.contains("-1024") || !neighbors.contains("+512") || !neighbors.contains("+2e-09") ||
+            !neighbors.contains("-1e-09")) {
             std::fprintf(stderr, "Relief readings at 95: %s %s %s\n", profile.c_str(), change.c_str(),
                          neighbors.c_str());
             return false;
@@ -137,7 +149,9 @@ bool verifyReliefInspector(const render::device::GraphicsDevice& graphicsDevice,
             return false;
         }
         publish(adjacent);
-        if (!text("relief-change").contains("-1024 kg") || !text("relief-change").contains("+512 kg") ||
+        if (!hasReading(*element("relief-change"), "Total support", "0 m") ||
+            !hasReading(*element("relief-change"), "Upper support", "0 m") ||
+            !text("relief-change").contains("-1024 kg") || !text("relief-change").contains("+512 kg") ||
             !text("relief-neighbors").contains("+2e-09") || !text("relief-neighbors").contains("-1e-09")) {
             std::fprintf(stderr, "Transfer or relative motion reversed on the opposite side.\n");
             return false;

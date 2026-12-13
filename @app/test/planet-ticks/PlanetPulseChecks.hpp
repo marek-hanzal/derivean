@@ -60,6 +60,8 @@ inline bool samePulse(const simulation::planet::PlanetState& actual, const simul
            simulation::time::areSimulationClocksEqual(flow.start, reference.start) &&
            flow.durationSeconds == reference.durationSeconds && flow.outwardHeatCounts == reference.outwardHeatCounts &&
            flow.transfers == reference.transfers && flow.surfaceTransfers == reference.surfaceTransfers &&
+           flow.openingDynamicSupportMeters == reference.openingDynamicSupportMeters &&
+           flow.openingUpperSupportMeters == reference.openingUpperSupportMeters &&
            flow.openingHeightsMeters == reference.openingHeightsMeters && *flow.responses == *reference.responses &&
            *flow.motions == *reference.motions &&
            *flow.loopRatesCubicMetersPerSecond == *reference.loopRatesCubicMetersPerSecond &&
