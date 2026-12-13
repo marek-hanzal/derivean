@@ -16,6 +16,8 @@ namespace derivean::world {
 [[nodiscard]] double wholeUnits(QuantityCount units) noexcept;
 [[nodiscard]] double massKilograms(const MaterialBalance& balance) noexcept;
 [[nodiscard]] double internalEnergyJoules(const MaterialBalance& balance) noexcept;
+// Round the exact signed ratio once to binary64, ties to even. Nonpositive mass returns a quiet NaN.
+[[nodiscard]] double specificEnergyJoulesPerKilogram(QuantityCount energyCounts, QuantityCount massCounts) noexcept;
 [[nodiscard]] Vector3Double momentumKilogramMetersPerSecond(const MaterialBalance& balance) noexcept;
 
 [[nodiscard]] std::optional<AngularMomentum> makeAngularMomentum(Vector3Double kilogramSquareMetersPerSecond) noexcept;

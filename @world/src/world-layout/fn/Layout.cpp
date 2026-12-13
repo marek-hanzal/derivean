@@ -187,7 +187,7 @@ std::optional<double> specificInternalEnergyInRegion(const MaterialInventory& in
         // Only densities participate at a point. One owner can also fill disjoint patches.
         const auto& balance = portionAt(inventory, owner).balance;
         if (region.owners.size() == 1) {
-            return internalEnergyJoules(balance) / massKilograms(balance);
+            return specificEnergyJoulesPerKilogram(balance.internalEnergy, balance.mass);
         }
         massDensity += massKilograms(balance) / support;
         internalEnergyDensity += internalEnergyJoules(balance) / support;
