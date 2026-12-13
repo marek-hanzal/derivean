@@ -2,7 +2,7 @@
 
 import math
 
-from verify_planet_material_mcp import (CORE_DEPTH_METERS, SHELL_DEPTH_METERS, require_match,
+from verify_planet_material_mcp import (CORE_DEPTH_METERS, PARTIAL_MELT_DEPTH_METERS, SHELL_DEPTH_METERS, require_match,
                                         verify_volume_profiles, verify_voxel_material)
 
 
@@ -54,7 +54,8 @@ def verify_radial_cuts(client, state):
         # At 28.4 nm, the represented radius lies 28.405 nm below the core cut but only
         # 27.940 nm below the other two. Comparing depth differences misses that distinction.
         middle_plane = outer_plane - 1 if cut == CORE_DEPTH_METERS else outer_plane
-        for offset, plane in ((28e-9, outer_plane), (28.4e-9, middle_plane), (30e-9, outer_plane - 1)):
+        for offset, plane in ((-0.125, outer_plane), (0, outer_plane), (28e-9, outer_plane),
+                              (28.4e-9, middle_plane), (30e-9, outer_plane - 1)):
             depth = cut + offset
             samples = []
             for index in (11, 2681):
@@ -70,9 +71,10 @@ def verify_radial_cuts(client, state):
 
 
 def read_seed_profiles(client, state, *, reverse=False):
-    # Cross the same panel seam at two mantle depths and just inside the core.
-    sites = [(longitude, depth) for longitude in (44.9999, 45.0001)
-             for depth in (750, 2_000_000, CORE_DEPTH_METERS + 0.125)]
+    # Cross the same panel seam at several mantle depths and just inside the core.
+    longitudes = (44.9999, 45.0001)
+    sites = [(longitude, depth) for longitude in longitudes
+             for depth in (750, PARTIAL_MELT_DEPTH_METERS, 2_000_000, CORE_DEPTH_METERS + 0.125)]
     profiles = {}
     for longitude, depth in (reversed(sites) if reverse else sites):
         samples = {}
@@ -91,6 +93,15 @@ def read_seed_profiles(client, state, *, reverse=False):
             samples[profile["scope"]] = profile
         assert samples["containing-volume"] == dict(samples["volume"], scope="containing-volume")
         profiles[longitude, depth] = samples["volume"]
+    for longitude in longitudes:
+        # Both depths lie in a single outer mantle owner. Only the local pressure changes.
+        shallow = profiles[longitude, 750]
+        deep = profiles[longitude, PARTIAL_MELT_DEPTH_METERS]
+        assert shallow["ownerAddress"] == deep["ownerAddress"] and shallow["portions"] == deep["portions"]
+        upper, lower = shallow["silicate"], deep["silicate"]
+        assert upper["meltMassFraction"] == 1 and 0 < lower["meltMassFraction"] < 1, (longitude, upper, lower)
+        for field in ("solidusKelvin", "liquidusKelvin", "temperatureKelvin"):
+            assert upper[field] < lower[field], (longitude, field, upper, lower)
     assert len({profile["ownerAddress"]["block"] for profile in profiles.values()}) == 2
     return profiles
 
@@ -104,8 +115,11 @@ def verify_volume_slices(client, state):
     for layer, depth in (("cell-volume", top), ("gravity", top / 2), ("material", -0.125),
                          ("density", 0.0), ("specific-internal-energy", 0.125), ("cell-volume", 100.0),
                          ("energy-deviation", 750), ("energy-deviation", CORE_DEPTH_METERS + 0.125),
+                         ("temperature", 0), ("temperature", 750), ("melt-fraction", 750),
+                         ("melt-fraction", PARTIAL_MELT_DEPTH_METERS), ("temperature", PARTIAL_MELT_DEPTH_METERS),
                          ("pressure", SHELL_DEPTH_METERS), ("material", 2_000_000),
                          ("density", CORE_DEPTH_METERS - 0.125), ("material", CORE_DEPTH_METERS),
+                         ("temperature", CORE_DEPTH_METERS + 28e-9), ("melt-fraction", CORE_DEPTH_METERS + 28.4e-9),
                          ("density", CORE_DEPTH_METERS + 0.125),
                          ("specific-internal-energy", radius - 1_000_000), ("cell-volume", radius)):
         view = client.call("game_set_view", {"layer": layer, "depthMeters": depth})

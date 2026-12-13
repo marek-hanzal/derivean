@@ -8,7 +8,8 @@ import tempfile
 import time
 
 from mcp_client import discover, open_game
-from verify_planet_material_mcp import CORE_DEPTH_METERS, RADIUS_METERS, SHELL_DEPTH_METERS, verify_volume_profiles
+from verify_planet_material_mcp import (CORE_DEPTH_METERS, PARTIAL_MELT_DEPTH_METERS, RADIUS_METERS, SHELL_DEPTH_METERS,
+                                        verify_volume_profiles)
 
 SITES = (dict(cellIndex=2681, depthMeters=750),
          dict(latitudeDegrees=13, longitudeDegrees=45, depthMeters=0, voxelEdgeMeters=0.25,
@@ -18,9 +19,14 @@ SITES = (dict(cellIndex=2681, depthMeters=750),
          dict(cellIndex=2681, depthMeters=-0.125),
          dict(cellIndex=2681, depthMeters=0),
          dict(cellIndex=2681, depthMeters=0.125),
+         dict(cellIndex=2681, depthMeters=PARTIAL_MELT_DEPTH_METERS),
          dict(cellIndex=2681, depthMeters=SHELL_DEPTH_METERS),
          dict(cellIndex=2681, depthMeters=2_000_000),
+         dict(cellIndex=2681, depthMeters=CORE_DEPTH_METERS - 0.125),
          dict(cellIndex=2681, depthMeters=CORE_DEPTH_METERS),
+         # Consecutive binary64 radii on either side of the projection allowance at the core.
+         dict(cellIndex=2681, depthMeters=CORE_DEPTH_METERS + 28e-9),
+         dict(cellIndex=2681, depthMeters=CORE_DEPTH_METERS + 28.4e-9),
          dict(cellIndex=2681, depthMeters=CORE_DEPTH_METERS + 0.125),
          dict(cellIndex=2681, depthMeters=RADIUS_METERS))
 
@@ -106,7 +112,9 @@ def verify_restart(binary, path, seed, duration):
         for site, reading in reversed(list(zip(SITES, readings, strict=True))):
             assert probe(restored, site) == reading
         for layer, depth in (("gravity", -RADIUS_METERS / 4), ("gravity", 0), ("density", 0.125),
-                             ("energy-deviation", 750), ("pressure", SHELL_DEPTH_METERS), ("gravity", CORE_DEPTH_METERS),
+                             ("energy-deviation", 750), ("temperature", 750), ("melt-fraction", PARTIAL_MELT_DEPTH_METERS),
+                             ("pressure", SHELL_DEPTH_METERS), ("gravity", CORE_DEPTH_METERS),
+                             ("temperature", CORE_DEPTH_METERS), ("melt-fraction", CORE_DEPTH_METERS + 0.125),
                              ("density", CORE_DEPTH_METERS + 0.125), ("pressure", RADIUS_METERS)):
             restored.call("game_set_view", {"layer": layer, "depthMeters": depth})
             current = restored.call("game_get_state")

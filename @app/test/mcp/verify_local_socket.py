@@ -11,7 +11,7 @@ import time
 
 from mcp_client import connected, discover, game_process
 from mcp_bridge import connect, select_instance
-from verify_planet_material_mcp import PROFILE_LAYERS
+from verify_planet_material_mcp import PARTIAL_MELT_DEPTH_METERS, PROFILE_LAYERS
 from window_count import window_count
 
 TOOLS = Path(__file__).resolve().parents[2] / "tools"
@@ -147,7 +147,7 @@ def verify_frames(binary, headless):
                           {"layer": "solar-energy"}, {"layer": "cell-volume", "depthMeters": 0},
                           {"depthMeters": state["planetRadiusMeters"]}, {"layer": "natural-surface"}]
             variations.extend({"layer": layer, "depthMeters": depth} for layer in PROFILE_LAYERS
-                              for depth in (0.125, state["planetRadiusMeters"], -0.125))
+                              for depth in (0.125, state["planetRadiusMeters"], PARTIAL_MELT_DEPTH_METERS, -0.125))
             if headless:
                 client.call("game_set_view", {"inspectorPage": "planet"}, expect_error=True)
             else:

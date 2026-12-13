@@ -7,6 +7,7 @@ RADIUS_METERS = 6_371_000
 CORE_RADIUS_METERS = 3_480_000
 CORE_DEPTH_METERS = RADIUS_METERS - CORE_RADIUS_METERS
 SHELL_DEPTH_METERS = RADIUS_METERS / 4
+PARTIAL_MELT_DEPTH_METERS = 1_400_000
 OUTER_RADIUS_METERS = 1.25 * RADIUS_METERS
 PLANET_MASS_KILOGRAMS = 5.9722e24
 # Nominal SI value from CODATA 2022 (docs/credits.md), independent of the sampled gravity.
@@ -18,7 +19,7 @@ DENSITY = {
 }
 REFERENCE_ENERGY = {"metal": 4_500_000, "silicate": 4_000_000}
 DEVIATION_FIELD = "specificEnergyDeviationJoulesPerKilogram"
-MATERIAL_LAYERS = ("material", "density", "specific-internal-energy", "energy-deviation")
+MATERIAL_LAYERS = ("material", "density", "specific-internal-energy", "energy-deviation", "temperature", "melt-fraction")
 PROFILE_LAYERS = (*MATERIAL_LAYERS, "gravity", "pressure")
 
 
@@ -87,6 +88,22 @@ def verify_stock(stock):
     return energy / mass
 
 
+def verify_silicate(reading, energy, depth):
+    assert reading.keys() == {"temperatureKelvin", "meltMassFraction", "solidusKelvin", "liquidusKelvin"}, reading
+    assert all(type(value) in (int, float) and math.isfinite(value) for value in reading.values()), (depth, reading)
+    temperature = reading["temperatureKelvin"]
+    fraction = reading["meltMassFraction"]
+    solidus = reading["solidusKelvin"]
+    liquidus = reading["liquidusKelvin"]
+    assert temperature > 0 and 0 < solidus < liquidus and 0 <= fraction <= 1, (depth, reading)
+    # These probes contain one silicate portion. An aggregate need not obey the single-portion phase law.
+    require_match(f"silicate energy at {depth} m (J/kg)", 1000 * temperature + 400_000 * fraction, energy)
+    expected = min(1, max(0, (temperature - solidus) / (liquidus - solidus)))
+    # Subtracting nearly equal temperatures near the solidus can lose relative precision in the fraction.
+    assert math.isclose(fraction, expected, rel_tol=0, abs_tol=64 * sys.float_info.epsilon), (
+        depth, fraction, expected, reading)
+
+
 def verify_material_profile(volume):
     radius = reference_radius(volume["depthMeters"])
     assert volume["planetRadiusMeters"] == RADIUS_METERS
@@ -105,7 +122,7 @@ def verify_material_profile(volume):
     if radius >= RADIUS_METERS:
         assert profile["state"] == "empty" and profile["portions"] == []
         assert profile["densityKilogramsPerCubicMeter"] == 0
-        assert DEVIATION_FIELD not in profile
+        assert DEVIATION_FIELD not in profile and "silicate" not in profile
         assert "specificInternalEnergyJoulesPerKilogram" not in profile
         assert "ownerSpecificInternalEnergyJoulesPerKilogram" not in profile
         assert not center["owners"] and voxel["centerSpecificInternalEnergyJoulesPerKilogram"] is None
@@ -121,6 +138,10 @@ def verify_material_profile(volume):
     assert portion["originAddress"] == point["volume"] == owner
     assert portion["identifier"] == point["identifier"] and point["ordinal"] == 0
     energy = verify_stock(portion)
+    if material == "silicate":
+        verify_silicate(profile["silicate"], energy, volume["depthMeters"])
+    else:
+        assert "silicate" not in profile, (volume["depthMeters"], material, profile)
     mass = portion["massKilograms"]
     assert mass > 0 and profile["densityKilogramsPerCubicMeter"] == mass / profile["ownerVolumeCubicMeters"]
     require_match("density (kg/m³)", profile["densityKilogramsPerCubicMeter"], DENSITY[material])
