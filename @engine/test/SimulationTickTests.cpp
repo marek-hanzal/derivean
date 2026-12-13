@@ -3,6 +3,7 @@
 #include "SurfaceIntervalChecks.hpp"
 #include "SurfaceInventoryChecks.hpp"
 #include "SurfaceVoxelChecks.hpp"
+#include "TerrainPassageChecks.hpp"
 #include "gravity/constant/StandardGravity.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet/constant/PlanetConstants.hpp"
@@ -134,7 +135,7 @@ bool rejectedInputIsRetryable() {
 } // namespace
 
 int main() try {
-    if (!engine::test::verifySurfaceIntervals()) {
+    if (!engine::test::verifyTerrainPassage(radiusMeters, gravity) || !engine::test::verifySurfaceIntervals()) {
         return 1;
     }
     if (!engine::test::verifyHydrostaticSection()) {

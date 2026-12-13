@@ -12,6 +12,9 @@ TerrainColumn terrainColumn(const Terrain& terrain, Vector3Double direction) noe
     const double radius = terrain.radiusMeters;
     std::uint32_t cell{};
     const double bed = terrainBaseThicknessMeters(terrain.base, direction, cell);
+    if (!std::isfinite(bed)) {
+        return {.surfaceHeightMeters = bed};
+    }
     for (const auto index : terrainRiftIndices(terrain, cell)) {
         const auto& rift = terrain.rifts[index];
         const auto& axes = rift.frame.axes;

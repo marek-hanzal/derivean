@@ -4,6 +4,7 @@
 #include "SurfaceCollisionStreamingTests.hpp"
 #include "SurfaceFlightControlsTests.hpp"
 #include "SurfaceVoxelGridProbe.hpp"
+#include "TerrainGapDepth.hpp"
 #include "VerifySurfaceWallIllumination.hpp"
 #include "VerifySurfaceWallTexels.hpp"
 
@@ -227,7 +228,8 @@ bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice) {
         return false;
     }
 
-    return verifySurfaceTeleport(graphicsDevice, renderer, readbackTarget.colorTexture(), depth, {width, height});
+    return verifyTerrainGapDepth(graphicsDevice, renderer, readbackTarget.colorTexture(), depth, {width, height}) &&
+           verifySurfaceTeleport(graphicsDevice, renderer, readbackTarget.colorTexture(), depth, {width, height});
 }
 
 } // namespace derivean::application::test

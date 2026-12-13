@@ -7,6 +7,7 @@
 #include "world-layout/fn/Layout.hpp"
 #include "world-material/fn/Inventory.hpp"
 #include "world-material/fn/TransportedStock.hpp"
+#include "world-terrain/fn/TerrainColumn.hpp"
 #include "world-volume/fn/Partition.hpp"
 #include "world-voxel/fn/ProbeVoxel.hpp"
 
@@ -122,7 +123,11 @@ std::vector<VolumeReading> readMaterialSlice(const world::MaterialInventory& inv
         if (!sample) {
             return {};
         }
-        const auto owner = world::displacedOwner(inventory, world::baseVolume(sample->address), radiusMeters);
+        auto owner = world::displacedOwner(inventory, world::baseVolume(sample->address), radiusMeters);
+        if (inventory.terrain) {
+            const auto column = world::terrainColumn(*inventory.terrain, grid.cellDirections[cell]);
+            owner = world::terrainOwner(grid, owner, column, -depthMeters);
+        }
         readings[cell].ownerRadialIndex = owner.root[2];
         readings[cell].volumeCubicMeters = sample->volumeCubicMeters;
         const double ownerVolume =
