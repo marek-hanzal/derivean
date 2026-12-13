@@ -71,7 +71,7 @@ bool evaluateIncidentIrradiance(const world::WorldGrid& grid, const astronomy::P
 
 bool integrateIncidentSunlight(const world::WorldGrid& grid, const astronomy::PlanetaryOrbitConfiguration& orbit,
                                time::SimulationClock start, time::SimulationClock target, double solarDaySeconds,
-                               std::optional<IncidentSolarEnergy>& result) {
+                               std::optional<IncidentSolarEnergy>& result, planet::StepProgress* progress) {
     const double durationSeconds = time::computeSimulationClockDifferenceSeconds(target, start);
     if (!std::isfinite(durationSeconds) || !(durationSeconds > 0.0) || !std::isfinite(solarDaySeconds) ||
         !(solarDaySeconds > 0.0)) {
@@ -93,6 +93,12 @@ bool integrateIncidentSunlight(const world::WorldGrid& grid, const astronomy::Pl
     const double halfWidthSeconds = durationSeconds / (2.0 * panels);
     IncidentSolarEnergy energy{durationSeconds, std::vector<double>(grid.totalCellCount)};
     for (std::size_t panel = 0; panel < static_cast<std::size_t>(panels); ++panel) {
+        if (progress) {
+            if (progress->cancelled.load(std::memory_order_relaxed)) {
+                return false;
+            }
+            progress->fraction.store(static_cast<double>(panel) / panels, std::memory_order_relaxed);
+        }
         for (std::size_t node = 0; node < nodes.size(); ++node) {
             const double offsetSeconds = (2.0 * static_cast<double>(panel) + 1.0 + nodes[node]) * halfWidthSeconds;
             const auto clock = time::advanceSimulationClock(start, offsetSeconds);

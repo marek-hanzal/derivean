@@ -1,10 +1,7 @@
 #include "material/fn/BlackbodyRadiation.hpp"
 
-#include "material/constant/ThermodynamicConstants.hpp"
-
 #include <algorithm>
 #include <cmath>
-#include <limits>
 
 namespace derivean::simulation::material {
 
@@ -79,26 +76,6 @@ LinearRgbColor computeBlackbodyLinearRgb(double temperatureKelvin) noexcept {
         std::max(0.0, greenChannel),
         std::max(0.0, blueChannel),
     };
-}
-
-double computeRadiativeHeatFluxWattsPerSquareMeter(double thermalEmissivity, double temperatureKelvin,
-                                                   double spaceTemperatureKelvin) noexcept {
-    if (!std::isfinite(thermalEmissivity) || thermalEmissivity < 0.0 || thermalEmissivity > 1.0 ||
-        !std::isfinite(temperatureKelvin) || temperatureKelvin < 0.0 || !std::isfinite(spaceTemperatureKelvin) ||
-        spaceTemperatureKelvin < 0.0) {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
-    if (thermalEmissivity == 0.0 || temperatureKelvin == spaceTemperatureKelvin) {
-        return 0.0;
-    }
-
-    // Factoring the fourth powers retains accuracy close to equilibrium.
-    const double temperatureDifferenceKelvin = temperatureKelvin - spaceTemperatureKelvin;
-    const double temperatureSumKelvin = temperatureKelvin + spaceTemperatureKelvin;
-    const double sumOfSquaredTemperatures =
-        temperatureKelvin * temperatureKelvin + spaceTemperatureKelvin * spaceTemperatureKelvin;
-    return thermalEmissivity * stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
-           ((temperatureDifferenceKelvin * temperatureSumKelvin) * sumOfSquaredTemperatures);
 }
 
 } // namespace derivean::simulation::material

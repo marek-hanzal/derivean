@@ -52,6 +52,13 @@ void checkRotatingOctant(int& failures) {
     const double tolerance = beam * day * 1.0e-11;
     requireSimulationNear(failures, "Sun traverses the positive octant", integral(0.0, day / 4.0),
                           beam * day / (2.0 * std::numbers::pi), tolerance, "J/m²");
+    planet::StepProgress cancelled;
+    cancelled.cancelled.store(true);
+    requireSimulationCondition(
+        failures,
+        !insolation::integrateIncidentSunlight(*grid, orbit, {}, {day}, day, energy, &cancelled) && energy &&
+            energy->durationSeconds == day / 4.0,
+        "Cancellation at a quadrature panel leaves the previous interval untouched");
     const double fullDay = integral(0.0, day);
     requireSimulationNear(failures, "Full solar day includes the night", fullDay, beam * day / 4.0, tolerance, "J/m²");
     double partitioned = 0.0;

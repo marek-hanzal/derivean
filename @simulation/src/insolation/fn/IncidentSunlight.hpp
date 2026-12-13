@@ -3,6 +3,7 @@
 #include "astronomy/schema/PlanetaryAstronomyState.hpp"
 #include "astronomy/schema/PlanetaryOrbitConfiguration.hpp"
 #include "insolation/schema/IncidentSolarEnergy.hpp"
+#include "planet/schema/StepProgress.hpp"
 #include "time/schema/SimulationClock.hpp"
 #include "world-grid/schema/WorldGrid.hpp"
 
@@ -20,6 +21,7 @@ namespace derivean::simulation::insolation {
 [[nodiscard]] bool integrateIncidentSunlight(const world::WorldGrid& grid,
                                              const astronomy::PlanetaryOrbitConfiguration& orbit,
                                              time::SimulationClock start, time::SimulationClock target,
-                                             double solarDaySeconds, std::optional<IncidentSolarEnergy>& result);
+                                             double solarDaySeconds, std::optional<IncidentSolarEnergy>& result,
+                                             planet::StepProgress* progress = nullptr);
 
 } // namespace derivean::simulation::insolation

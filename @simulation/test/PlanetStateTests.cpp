@@ -1,11 +1,16 @@
 #include "SimulationTestSupport.hpp"
+#include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
+#include "gravity/fn/GravityAt.hpp"
 #include "insolation/fn/ProjectedSunlitSolidAngle.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
+#include "planet/constant/PlanetConstants.hpp"
 #include "planet/fn/EvaluatePlanet.hpp"
 #include "planet/fn/PlanetState.hpp"
 #include "solar-orbit/fn/SolarIrradiance.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world-grid/constant/Resolution.hpp"
+#include "world-material/fn/Inventory.hpp"
+#include "world-volume/fn/Volume.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -15,23 +20,27 @@
 namespace derivean::simulation::test {
 
 namespace {
-void checkAssembly(int& failures, const planet::PlanetState& state) {
+void checkGeometry(int& failures, const planet::PlanetState& state) {
     const auto& grid = *state.grid;
-    const auto& materials = *state.materials;
-    const auto& layers = materials.magmaOcean.layers;
+    const auto& inventory = *state.materials->inventory;
     const auto& radii = grid.sphericalRadiiMeters;
-    bool aligned = !layers.empty() && radii.size() == 2 * layers.size() + 1 &&
-                   radii.front() == materials.liquidCore.radiusMeters &&
-                   radii[layers.size()] == grid.planetRadiusMeters && radii.back() == grid.outerRadiusMeters &&
-                   grid.outerRadiusMeters > grid.planetRadiusMeters &&
-                   materials.atmosphere.columns.size() == grid.totalCellCount;
-    for (std::size_t depth = 0; aligned && depth < layers.size(); ++depth) {
-        const auto& layer = layers[depth];
-        const auto outer = layers.size() - depth;
-        aligned = layer.cells.size() == grid.totalCellCount && layer.shell.outerRadiusMeters == radii[outer] &&
-                  layer.shell.innerRadiusMeters == radii[outer - 1];
+    requireSimulationCondition(
+        failures,
+        inventory.grid == state.grid && grid.panelWidth == world::planetPanelWidth &&
+            grid.totalCellCount == world::planetSurfaceCellCount &&
+            grid.planetRadiusMeters == planet::planetReferenceRadiusMeters && !radii.empty() && radii.front() > 0. &&
+            radii.front() < grid.planetRadiusMeters && std::ranges::contains(radii, grid.planetRadiusMeters) &&
+            std::ranges::adjacent_find(radii, std::greater_equal{}) == radii.end() &&
+            radii.back() == grid.outerRadiusMeters && grid.outerRadiusMeters > grid.planetRadiusMeters,
+        "A single grid spans the reference surface with strictly increasing radii");
+    for (double depth : {grid.planetRadiusMeters - grid.outerRadiusMeters, 0., 750., grid.planetRadiusMeters}) {
+        const auto sample = world::sampleVolume(grid, inventory.partition, grid.cellDirections.front(), depth);
+        requireSimulationCondition(failures,
+                                   sample && sample->volumeCubicMeters > 0. &&
+                                       world::materialAt(inventory, sample->address).state ==
+                                           world::MaterialState::Unavailable,
+                                   "Unassigned volumes from the outer boundary to the centre have no material reading");
     }
-    requireSimulationCondition(failures, aligned, "One grid carries the resolved material columns and upper clearance");
 }
 
 void checkTick(int& failures, const planet::PlanetState& initial) {
@@ -43,12 +52,16 @@ void checkTick(int& failures, const planet::PlanetState& initial) {
         "Cancellation discards the tick and leaves the origin intact");
     planet::StepProgress progress;
     const auto next = planet::advancePlanet(initial, {1.0}, &progress);
-    requireSimulationCondition(failures,
-                               next && next->grid == initial.grid && next->materials != initial.materials &&
-                                   next->materials->magmaOcean.evolved && !initial.materials->magmaOcean.evolved &&
-                                   time::areSimulationClocksEqual(next->clock, {1.0}) &&
-                                   progress.fraction.load() == 1.0,
-                               "A tick advances astronomy and material together");
+    requireSimulationCondition(
+        failures,
+        next && next->grid == initial.grid && next->materials == initial.materials &&
+            next->incidentSolarIrradianceWattsPerSquareMeter != initial.incidentSolarIrradianceWattsPerSquareMeter &&
+            time::areSimulationClocksEqual(next->clock, {1.0}) && progress.fraction.load() == 1.0,
+        "A tick updates sky and sunlight while preserving the original grid and inventory");
+    auto invalid = initial;
+    invalid.materials = std::make_shared<const planet::PlanetMaterials>();
+    requireSimulationCondition(failures, !planet::advancePlanet(invalid, {1.0}),
+                               "A missing inventory rejects the candidate");
 }
 
 void checkIncidentPower(int& failures, const planet::PlanetState& state) {
@@ -88,8 +101,7 @@ void checkIncidentPower(int& failures, const planet::PlanetState& state) {
 
 void checkIncidentEnergy(int& failures, const planet::PlanetState& start) {
     constexpr double seconds = 8.0;
-    const auto end = planet::evaluatePlanet(start.configuration, start.grid, start.materials,
-                                            time::advanceSimulationClock(start.clock, seconds), &start);
+    const auto end = planet::advancePlanet(start, time::advanceSimulationClock(start.clock, seconds));
     const auto& areas = start.grid->cellAreasSquareMeters;
     if (!end || !end->incidentSolarEnergy || end->incidentSolarEnergy->joulesPerSquareMeter.size() != areas.size()) {
         requireSimulationCondition(failures, false, "Missing interval energy on the native grid");
@@ -119,25 +131,30 @@ void checkIncidentEnergy(int& failures, const planet::PlanetState& start) {
 int runPlanetStateTests() {
     int failures = 0;
     const auto initial = planet::initializePlanet();
-    const auto alternate = planet::initializePlanet({.seed = 73});
+    const auto alternate = planet::initializePlanet({.seed = 47});
     if (!initial || !alternate) {
-        requireSimulationCondition(failures, false, "Both histories must build on the native grid");
+        requireSimulationCondition(failures, false, "Both reference planets must build on the native grid");
         return failures;
     }
-    // The first five candidate paths for 73 cross the dry temperature
-    // limits. Preserve the supported first draw on the default history.
     requireSimulationCondition(failures,
-                               initial->configuration.seed == 42 && alternate->configuration.seed == 73 &&
-                                   initial->materials->preImpact.collisionCandidate == 0 &&
-                                   alternate->materials->preImpact.collisionCandidate == 5,
-                               "First covered collision for the default seed and seed 73");
+                               initial->configuration.seed == 42 && alternate->configuration.seed == 47 &&
+                                   initial->grid->sphericalRadiiMeters == alternate->grid->sphericalRadiiMeters &&
+                                   initial->grid->cellAreasSquareMeters == alternate->grid->cellAreasSquareMeters &&
+                                   initial->incidentSolarIrradianceWattsPerSquareMeter ==
+                                       alternate->incidentSolarIrradianceWattsPerSquareMeter,
+                               "The seed identifies a run and leaves the reference geometry and sky unchanged");
+    // Decimal evaluation for the motion worker's fixed reference mass and radius.
+    // Allow four binary64 spacings for input rounding, two products and one division.
+    const double surfaceGravity = gravity::gravityAt(initial->grid->planetRadiusMeters,
+                                                     astronomy::makeInitialOrbitConfiguration().earthMassKilograms);
+    requireSimulationNear(failures, "Player gravity at 6371000 m with 5.9722e24 kg", surfaceGravity, 9.820302293385645,
+                          8.e-15, "m/s²");
+    auto mismatched = *initial;
+    mismatched.grid = alternate->grid;
+    requireSimulationCondition(failures, !planet::advancePlanet(mismatched, {1.0}),
+                               "Reject a different grid even when the geometry is identical");
     for (const auto* state : {&*initial, &*alternate}) {
-        requireSimulationCondition(failures,
-                                   state->grid->panelWidth == world::planetPanelWidth &&
-                                       state->grid->totalCellCount == world::planetSurfaceCellCount &&
-                                       state->grid->transitionIntervals == 21,
-                                   "Every seed uses the native panel width and the same central transition");
-        checkAssembly(failures, *state);
+        checkGeometry(failures, *state);
         checkTick(failures, *state);
         checkIncidentPower(failures, *state);
         checkIncidentEnergy(failures, *state);
@@ -152,6 +169,10 @@ int runPlanetStateTests() {
     // lifetime is exercised in the game, outside the CPU test suite.
     auto before = *alternate;
     before.clock = time::advanceSimulationClock(chronology::planetGenerationEnd, -0.25);
+    if (!planet::evaluatePlanet(before)) {
+        requireSimulationCondition(failures, false, "Cannot prepare the last quarter second of generation");
+        return failures;
+    }
     const auto end = planet::advancePlanet(before, chronology::planetGenerationEnd);
     requireSimulationCondition(failures,
                                end && end->grid == before.grid && time::areSimulationClocksEqual(initial->clock, {}) &&

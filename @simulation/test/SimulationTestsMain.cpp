@@ -20,29 +20,14 @@ int runMovingGeometryTests();
 int runMaterialBalanceTests();
 int runFaceTransferTests();
 int runMaterialTransferTests();
-int runPlanetTransferTests();
 int runCarriedCutTests();
 int runCheckpointTests();
-int runSilicateInventoryTests();
 int runGeographicCoordinatesTests();
 int runMaterialPropertiesTests();
-int runFormationChemistryTests();
-int runPlanetChemistryTests();
-int runInitialAtmosphereTests();
-int runSurfaceContactTests();
-int runPyroliteTests();
-int runSilicateMotionTests();
-int runInsertMotionTests();
-int runSilicateThermodynamicsTests();
-int runMantleProfileTests();
-int runFormationTests();
-int runImpactTests();
-int runViscosityTests();
-int runMagmaMaterialTests();
-int runMagmaOceanTests();
-int runRadiogenicHeatingTests();
 int runPlanetChronologyTests();
 int runPlanetStateTests();
+int runPlanetCheckpointTests();
+int runPlanetProbeTests();
 int runAstronomyCalendarAndBoundaryTests();
 int runAstronomyOrbitalAndTidalSpinTests();
 int runTidalRotationIntegralTests();
@@ -66,18 +51,16 @@ struct SimulationTestSuite {
 };
 
 constexpr SimulationTestSuite simulationTestSuites[]{
-    {.name = "silicateMotion", .core = runSilicateMotionTests},
-    {.name = "insertMotion", .core = runInsertMotionTests},
-    {.name = "silicateThermodynamics", .core = runSilicateThermodynamicsTests},
-    {.name = "pyrolite", .core = runPyroliteTests},
     {.name = "planetState", .integration = runPlanetStateTests},
-    {.name = "worldMaterial", .core = runWorldMaterialTests, .integration = runSilicateInventoryTests},
+    {.name = "planetCheckpoint", .integration = runPlanetCheckpointTests},
+    {.name = "planetProbe", .integration = runPlanetProbeTests},
+    {.name = "worldMaterial", .core = runWorldMaterialTests},
     {.name = "materialLayout", .core = runMaterialLayoutTests},
     {.name = "materialContact", .core = runMaterialContactTests},
     {.name = "movingPart", .core = runMovingPartTests},
     {.name = "movingGeometry", .core = runMovingGeometryTests},
     {.name = "faceTransfer", .core = runFaceTransferTests},
-    {.name = "materialTransfer", .core = runMaterialTransferTests, .integration = runPlanetTransferTests},
+    {.name = "materialTransfer", .core = runMaterialTransferTests},
     {.name = "checkpoint", .integration = runCheckpointTests},
     {.name = "carriedCut", .core = runCarriedCutTests},
     {.name = "materialBalance", .core = runMaterialBalanceTests},
@@ -85,15 +68,6 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "worldGeometry", .core = runWorldGeometryTests},
     {.name = "geographicCoordinates", .core = runGeographicCoordinatesTests},
     {.name = "materialProperties", .core = runMaterialPropertiesTests},
-    {.name = "formationChemistry", .core = runFormationChemistryTests, .integration = runPlanetChemistryTests},
-    {.name = "surfaceContact", .core = runSurfaceContactTests},
-    {.name = "initialAtmosphere", .core = runInitialAtmosphereTests},
-    {.name = "mantleProfile", .core = runMantleProfileTests},
-    {.name = "formation", .core = runFormationTests},
-    {.name = "impact", .core = runImpactTests},
-    {.name = "viscosity", .core = runViscosityTests},
-    {.name = "magmaOcean", .core = runMagmaMaterialTests, .integration = runMagmaOceanTests},
-    {.name = "radiogenicHeating", .core = runRadiogenicHeatingTests},
     {.name = "planetChronology", .core = runPlanetChronologyTests},
     {.name = "astronomyCalendarBoundary", .core = runAstronomyCalendarAndBoundaryTests},
     {.name = "astronomyOrbitalTidalSpin", .core = runAstronomyOrbitalAndTidalSpinTests},
