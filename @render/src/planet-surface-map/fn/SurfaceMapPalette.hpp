@@ -23,6 +23,11 @@ namespace derivean::render::world {
     case Mode::SolarEnergy:
         // Zero stays at the base of the ramp even when the observed minimum is positive.
         return {0.0, maximum};
+    case Mode::MantleFlow:
+    case Mode::MixingHeat: {
+        const double extent = std::max(std::abs(minimum), std::abs(maximum));
+        return {-extent, extent};
+    }
     case Mode::EnergyDeviation: {
         // Preserve the initial scale until cooling or heating exceeds it. Keep zero at the neutral swatch.
         const double initialLimit = simulation::planet::maximumEnergyDeviationJoulesPerKilogram;
@@ -87,6 +92,8 @@ namespace derivean::render::world {
     };
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
     switch (mode) {
+    case Mode::MantleFlow:
+    case Mode::MixingHeat:
     case Mode::EnergyDeviation:
         return deviationColors;
     case Mode::Temperature:

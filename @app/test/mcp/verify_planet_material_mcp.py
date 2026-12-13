@@ -23,6 +23,34 @@ DEVIATION_FIELD = "specificEnergyDeviationJoulesPerKilogram"
 MATERIAL_LAYERS = ("material", "density", "specific-internal-energy", "energy-deviation", "temperature", "melt-fraction")
 PROFILE_LAYERS = (*MATERIAL_LAYERS, "gravity", "pressure")
 
+MANTLE_LAYERS = ("mantle-flow", "mixing-heat")
+
+
+def verify_mantle_availability(client, state, *, initial):
+    for depth in ((750,) if initial else (0, -0.125, CORE_DEPTH_METERS + 0.125)):
+        for layer in MANTLE_LAYERS:
+            client.call("game_set_view", {"layer": layer, "depthMeters": depth, "grid": False}, expect_error=True)
+        volume = client.call("game_get_planet_cell", {"cellIndex": 42, "depthMeters": depth})["volume"]
+        assert volume.get("mantleFlow") is None
+    assert client.call("game_get_state")["view"] == state["view"]
+    if not initial:
+        for depth in (750, PARTIAL_MELT_DEPTH_METERS, CORE_DEPTH_METERS):
+            cell = client.call("game_get_planet_cell", {"cellIndex": 42, "depthMeters": depth})
+            flow = cell["volume"]["mantleFlow"]
+            assert flow["durationSeconds"] > 0 and math.isfinite(flow["mixingHeatGainJoules"])
+            assert math.isfinite(flow["radialMetersPerSecond"]) and math.isfinite(flow["speedMetersPerSecond"])
+            assert cell["observedClock"] == state["elapsedClock"]
+            for field in ("snapshotRevision", "worldRunIdentifier"):
+                assert cell[field] == state[field]
+
+
+def map_frames():
+    yield from ({"layer": layer, "depthMeters": depth} for layer in PROFILE_LAYERS
+                for depth in (0.125, RADIUS_METERS, PARTIAL_MELT_DEPTH_METERS, -0.125))
+    for layer in MANTLE_LAYERS:
+        yield {"projection": "globe", "layer": layer, "depthMeters": 750}
+        yield {"projection": "flat", "layer": layer, "depthMeters": PARTIAL_MELT_DEPTH_METERS}
+
 
 def require_match(quantity, actual, expected):
     # Allow roundoff from integrating the grid and summing projected binary64 amounts.

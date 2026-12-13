@@ -46,7 +46,7 @@ json planetViewProperties() {
         {"depthMeters",
          {{"type", "number"},
           {"description",
-           "Volume, material and hydrostatic sample depth from the reference surface. Negative above "
+           "Volume, material, mantle and hydrostatic sample depth from the reference surface. Negative above "
            "it, positive toward the center. The outer interval owns each internal spherical boundary."}}},
         {"hudVisible", {{"type", "boolean"}}}};
 }

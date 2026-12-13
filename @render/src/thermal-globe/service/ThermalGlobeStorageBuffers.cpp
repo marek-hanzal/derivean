@@ -21,9 +21,11 @@ void ThermalGlobeStorageBuffers::release() noexcept {
     uploadedGrid_.reset();
     uploadedInventory_.reset();
     uploadedHydrostaticProfile_.reset();
+    uploadedMantleFlow_.reset();
     pendingGrid_.reset();
     pendingInventory_.reset();
     pendingHydrostaticProfile_.reset();
+    pendingMantleFlow_.reset();
 }
 
 bool ThermalGlobeStorageBuffers::initialize(const device::GraphicsDevice& graphicsDevice) {
@@ -84,6 +86,7 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
     }
     if (uploadedGrid_ == regionalMap->grid && regionalMap->visualRevision != 0U &&
         uploadedVisualRevision_ == regionalMap->visualRevision && uploadedMapMode_ == mapMode &&
+        (!isMantleLayer(mapMode) || uploadedMantleFlow_.lock() == regionalMap->mantleFlow) &&
         (!requiresHydrostaticProfile(mapMode) ||
          uploadedHydrostaticProfile_.lock() == regionalMap->hydrostaticProfile) &&
         (!usesVolumeDepth(mapMode) || (uploadedVolumeDepthMeters_ == regionalMap->volumeDepthMeters &&
@@ -109,6 +112,7 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
     pendingGrid_ = regionalMap->grid;
     pendingInventory_ = regionalMap->inventory;
     pendingHydrostaticProfile_ = regionalMap->hydrostaticProfile;
+    pendingMantleFlow_ = regionalMap->mantleFlow;
     pendingVisualRevision_ = regionalMap->visualRevision;
     pendingVolumeDepthMeters_ = regionalMap->volumeDepthMeters;
     pendingMapMode_ = mapMode;
@@ -120,6 +124,7 @@ void ThermalGlobeStorageBuffers::finishSubmission(bool wasSubmitted) noexcept {
         uploadedGrid_ = std::move(pendingGrid_);
         uploadedInventory_ = std::move(pendingInventory_);
         uploadedHydrostaticProfile_ = std::move(pendingHydrostaticProfile_);
+        uploadedMantleFlow_ = std::move(pendingMantleFlow_);
         uploadedVisualRevision_ = pendingVisualRevision_;
         uploadedVolumeDepthMeters_ = pendingVolumeDepthMeters_;
         uploadedMapMode_ = pendingMapMode_;

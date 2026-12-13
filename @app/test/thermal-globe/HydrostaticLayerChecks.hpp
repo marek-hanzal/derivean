@@ -1,5 +1,6 @@
 #pragma once
 
+#include "MantleLayerChecks.hpp"
 #include "SilicateLayerChecks.hpp"
 #include "hydrostatics/fn/Hydrostatics.hpp"
 #include "planet-material/fn/InitialInventory.hpp"
@@ -71,8 +72,11 @@ bool verifyHydrostaticLayers(render::world::PlanetSurfaceMap& map, const CheckPi
         return false;
     }
     map.pressure.colors.clear();
-    return !selectPlanetSurfaceMapLayer(map, Pressure) && !selectPlanetSurfaceMapLayer(map, Temperature) &&
-           !selectPlanetSurfaceMapLayer(map, MeltFraction) && !matchesPlanetGeometry(planet, map);
+    if (selectPlanetSurfaceMapLayer(map, Pressure) || selectPlanetSurfaceMapLayer(map, Temperature) ||
+        selectPlanetSurfaceMapLayer(map, MeltFraction) || matchesPlanetGeometry(planet, map)) {
+        return false;
+    }
+    return verifyMantleLayers(map, planet, checkPixel);
 }
 
 } // namespace derivean::application::test

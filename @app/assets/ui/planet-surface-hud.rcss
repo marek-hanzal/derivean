@@ -130,6 +130,14 @@
     margin-bottom: 240dp;
 }
 
+.surface-hud.is-compact.has-mantle-legend .surface-hud-panels {
+    margin-bottom: 136dp;
+}
+
+.surface-hud.is-compact.has-mantle-legend.has-landing-banner .surface-hud-panels {
+    margin-bottom: 266dp;
+}
+
 .surface-inspector {
     position: absolute;
     top: 0;
