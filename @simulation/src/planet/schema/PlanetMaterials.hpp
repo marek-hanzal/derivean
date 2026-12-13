@@ -9,6 +9,7 @@
 
 namespace derivean::simulation::planet {
 
+struct FaultSurvey;
 struct HydrostaticProfile;
 struct MantleNetwork;
 
@@ -19,6 +20,7 @@ struct PlanetMaterials {
     std::shared_ptr<const std::vector<ThermalContact>> contacts{};
     std::shared_ptr<const MantleFlow> mantleFlow{};
     std::shared_ptr<const MantleNetwork> network{};
+    std::shared_ptr<const FaultSurvey> faultSurvey{};
 };
 
 } // namespace derivean::simulation::planet
