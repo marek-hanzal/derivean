@@ -1,6 +1,6 @@
 #pragma once
 
-#include "world-terrain/schema/TerrainColumn.hpp"
+#include "world-terrain/fn/TerrainColumn.hpp"
 #include "world-terrain/schema/TerrainRift.hpp"
 
 #include <algorithm>
@@ -53,6 +53,34 @@ namespace derivean::world {
     }
     const double remaining = (rift.halfBaseMeters - distance) / (rift.halfBaseMeters - rift.halfMouthMeters);
     return {top, floor, floor + remaining * rift.overlapMeters, rift.markerIndex};
+}
+
+// Only the untapered reach carries the channel. The stock owner limits
+// fill + gap + roof to the low lip before publishing the equivalent heights.
+[[nodiscard]] inline TerrainColumn riftSection(const TerrainRift& rift, double transverseMeters,
+                                               const LavaChannel& lava) noexcept {
+    auto section = riftSection(rift, transverseMeters);
+    if (std::abs(transverseMeters) >= rift.halfMouthMeters) {
+        if (hasTerrainGap(section)) {
+            section.floorHeightMeters += lava.fillMeters;
+            if (section.floorHeightMeters >= section.ceilingHeightMeters) {
+                return {.surfaceHeightMeters = section.surfaceHeightMeters, .faultMarkerIndex = rift.markerIndex};
+            }
+        }
+        return section;
+    }
+
+    const double floor = section.surfaceHeightMeters + lava.fillMeters;
+    section.surfaceHeightMeters = floor;
+    if (lava.fillMeters >= rift.overlapMeters && lava.roofMeters > 0.) {
+        const double ceiling = floor + lava.gapMeters;
+        section.surfaceHeightMeters = ceiling + lava.roofMeters;
+        if (ceiling > floor) {
+            section.floorHeightMeters = floor;
+            section.ceilingHeightMeters = ceiling;
+        }
+    }
+    return section;
 }
 
 } // namespace derivean::world

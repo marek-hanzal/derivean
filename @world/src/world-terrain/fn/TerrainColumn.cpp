@@ -1,5 +1,6 @@
 #include "world-terrain/fn/TerrainColumn.hpp"
 
+#include "world-lava/fn/LavaRelief.hpp"
 #include "world-terrain-base/fn/TerrainBase.hpp"
 #include "world-terrain/fn/BuildTerrain.hpp"
 #include "world-terrain/fn/EquivalentHeight.hpp"
@@ -11,10 +12,11 @@ namespace derivean::world {
 TerrainColumn terrainColumn(const Terrain& terrain, Vector3Double direction) noexcept {
     const double radius = terrain.radiusMeters;
     std::uint32_t cell{};
-    const double bed = terrainBaseThicknessMeters(terrain.base, direction, cell);
+    double bed = terrainBaseThicknessMeters(terrain.base, direction, cell);
     if (!std::isfinite(bed)) {
         return {.surfaceHeightMeters = bed};
     }
+    bed += lavaThicknessMeters(terrain.lava, cell, direction, radius);
     for (const auto index : terrainRiftIndices(terrain, cell)) {
         const auto& rift = terrain.rifts[index];
         const auto& axes = rift.frame.axes;
@@ -30,7 +32,8 @@ TerrainColumn terrainColumn(const Terrain& terrain, Vector3Double direction) noe
         if (scale <= 0. || std::abs(across) >= scale * riftHalfWidthMeters(rift)) {
             continue;
         }
-        auto section = riftSection(rift, across / scale);
+        const bool central = std::abs(along) < rift.halfLengthMeters - rift.tipLengthMeters;
+        auto section = central ? riftSection(rift, across, rift.lava) : riftSection(rift, across / scale);
         section.surfaceHeightMeters *= scale;
         section.floorHeightMeters *= scale;
         section.ceilingHeightMeters *= scale;
