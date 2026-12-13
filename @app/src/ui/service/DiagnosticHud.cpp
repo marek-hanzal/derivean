@@ -98,6 +98,7 @@ void DiagnosticHud::shutdown() noexcept {
     displayedShellInventory_.reset();
     displayedShellProfile_.reset();
     displayedInventory_.reset();
+    displayedFaultSurvey_.reset();
     planetGridControls_.reset();
     planetLandingControls_.reset();
     planetSeedControls_.reset();

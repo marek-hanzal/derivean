@@ -107,6 +107,7 @@
     pointer-events: auto;
 }
 
+#fault-legend,
 #mantle-reading,
 #silicate-reading,
 #hydrostatic-reading {
@@ -166,4 +167,28 @@
     height: 10dp;
     border: 1dp #768499;
     border-radius: 2dp;
+}
+
+#fault-key {
+    justify-content: space-around;
+    align-items: center;
+}
+
+.fault-stroke {
+    display: inline-block;
+    width: 16dp;
+    height: 3dp;
+    margin-right: 5dp;
+    vertical-align: middle;
+}
+
+#probe-fault-sections,
+.fault-section,
+.fault-section div {
+    display: block;
+}
+
+.fault-section {
+    margin-bottom: 7dp;
+    line-height: 16dp;
 }

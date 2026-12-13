@@ -1,5 +1,6 @@
 #pragma once
 
+#include "fault-survey/schema/FaultSurvey.hpp"
 #include "hydrostatic-section/schema/HydrostaticSection.hpp"
 #include "hydrostatics/schema/HydrostaticProfile.hpp"
 #include "mantle-flow/schema/MantleFlow.hpp"
@@ -33,6 +34,7 @@ struct PlanetSurfaceMap {
     PlanetSurfaceMapLayer shearStrength{};  // Pa retained after the comparison load, NaN outside silicate.
     PlanetSurfaceMapLayer shellThickness{}; // Equivalent supporting thickness in metres from the displaced surface.
     bool supportReadFailed = false;
+    std::shared_ptr<const simulation::planet::FaultSurvey> faultSurvey{};
     std::shared_ptr<const simulation::planet::MantleFlow> mantleFlow{};
     std::vector<std::uint32_t> mantleLayerIndices{}; // Only finite velocity samples have a mantle owner.
     PlanetSurfaceMapLayer radialVelocity{};          // m/s at interval start, positive outwards.

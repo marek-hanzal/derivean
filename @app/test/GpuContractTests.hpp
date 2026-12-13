@@ -11,6 +11,7 @@ bool verifySurfaceHudLayout(const render::device::GraphicsDevice& graphicsDevice
 bool verifyGenerationLifecycleHud(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyPlanetSurface(render::device::GraphicsDevice& graphicsDevice);
 bool verifyThermalGlobeSky(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyFaultMap(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyGlobeStorage(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyEclipseOptics(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyHudUploadRecovery(const render::device::GraphicsDevice& graphicsDevice);

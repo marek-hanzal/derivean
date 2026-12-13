@@ -42,8 +42,11 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     }
     setElementVisibility("surface-map-panels", navigationOpen);
     setElementVisibility("planet-event-panel", navigationOpen && hasPlanetEvents);
-    setElementVisibility("surface-map-scale", navigationOpen && layer);
-    const bool showsDepth = navigationOpen && render::world::usesVolumeDepth(mode) && layer;
+    const bool showsFaults = navigationOpen && mode == Mode::Faults && render::world::hasFaultSurvey(map);
+    setElementVisibility("fault-legend", showsFaults);
+    setElementVisibility("probe-faults", showsFaults);
+    setElementVisibility("surface-map-scale", navigationOpen && (layer || showsFaults));
+    const bool showsDepth = showsFaults || (navigationOpen && render::world::usesVolumeDepth(mode) && layer);
     const bool showsHeight = navigationOpen && mode == Mode::SurfaceHeight && layer;
     const bool showsShell = navigationOpen && mode == Mode::ShellThickness && layer;
     const bool showsProfile = showsDepth && render::world::isHydrostaticLayer(mode);
@@ -51,7 +54,7 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     const bool showsSilicate = showsDepth && render::world::isSilicateLayer(mode);
     const bool showsMantle = showsDepth && render::world::isMantleLayer(mode);
     const bool shortLegend =
-        showsHeight || showsShell || showsProfile || showsDeviation || showsSilicate || showsMantle;
+        showsHeight || showsShell || showsProfile || showsDeviation || showsSilicate || showsMantle || showsFaults;
     const bool showsVoxel = showsDepth && !shortLegend;
     if (auto* header = document.GetElementById("surface-hud")) {
         header->SetClass("has-short-legend", shortLegend);
@@ -112,6 +115,9 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         setDocumentElementText(document, "voxel-frames", "");
     }
     setElementVisibility("solar-energy-unavailable", navigationOpen && mode == Mode::SolarEnergy && !layer);
+    if (!showsFaults) {
+        displayedFaultSurvey_.reset();
+    }
     if (!navigationOpen) {
         return;
     }
@@ -123,7 +129,9 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
             setDocumentElementText(document, "surface-map-scale-title", selector.legendTitle);
         }
         if (auto* button = document.GetElementById(selector.elementIdentifier)) {
-            if (render::world::isSupportLayer(selector.overlayMode)) {
+            if (selector.overlayMode == Mode::Faults) {
+                button->SetProperty("display", render::world::hasFaultSurvey(map) ? "block" : "none");
+            } else if (render::world::isSupportLayer(selector.overlayMode)) {
                 button->SetProperty("display", hasProfile ? "block" : "none");
             } else if (render::world::usesVolumeDepth(selector.overlayMode) ||
                        selector.overlayMode == Mode::SurfaceHeight) {
@@ -132,6 +140,12 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
             }
             button->SetClass("is-active", mode == selector.overlayMode);
         }
+    }
+    if (showsFaults) {
+        setElementVisibility("surface-map-ramp", false);
+        setElementVisibility("material-legend", false);
+        publishFaultReadings(map, localCellIndex);
+        return;
     }
     if (!layer) {
         return;
