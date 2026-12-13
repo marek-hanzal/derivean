@@ -1,4 +1,5 @@
 #include "SimulationTestSupport.hpp"
+#include "hydrostatics/fn/Hydrostatics.hpp"
 #include "planet-checkpoint/fn/PlanetCheckpoint.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet/fn/EvaluatePlanet.hpp"
@@ -68,15 +69,34 @@ void checkContinuation(int& failures, const std::filesystem::path& path, const p
                                blocks.stored == saved.stored && blocks.modified == 0 && blocks.cached == 1 &&
                                    blocks.capacity == 1 && blocks.evictions >= 3,
                                "Restoration honours the one-plane cache");
+    const auto& originalProfile = start.materials->hydrostaticProfile;
+    const auto& restoredProfile = restored.materials->hydrostaticProfile;
+    requireSimulationCondition(failures, originalProfile && restoredProfile && originalProfile != restoredProfile,
+                               "A cold load rebuilds its own hydrostatic reference");
+    if (originalProfile && restoredProfile) {
+        for (const double radiusMeters : {0., 1'000'000., 3'480'000., 6'371'000., 7'000'000.}) {
+            const auto before = planet::sampleHydrostaticProfile(*originalProfile, radiusMeters);
+            const auto after = planet::sampleHydrostaticProfile(*restoredProfile, radiusMeters);
+            const auto description = "Restored mass, gravity, pressure and density at radius " +
+                                     std::to_string(radiusMeters) + " m agree exactly";
+            requireSimulationCondition(
+                failures,
+                before && after && before->enclosedMassKilograms == after->enclosedMassKilograms &&
+                    before->gravityMetersPerSecondSquared == after->gravityMetersPerSecondSquared &&
+                    before->pressurePascals == after->pressurePascals &&
+                    before->referenceDensityKilogramsPerCubicMeter == after->referenceDensityKilogramsPerCubicMeter,
+                description.c_str());
+        }
+    }
     const auto target = time::advanceSimulationClock(start.clock, 0.25);
     const auto direct = planet::advancePlanet(start, target).value();
     const auto divided = planet::advancePlanet(middle, target).value();
     const auto continued = planet::advancePlanet(restored, target).value();
-    requireSimulationCondition(failures,
-                               continued.materials == restored.materials && direct.materials == start.materials &&
-                                   divided.materials == start.materials &&
-                                   world::blockResidency(inventory).reads == blocks.reads,
-                               "A static jump retains its exact snapshot and reads no material planes");
+    requireSimulationCondition(
+        failures,
+        continued.materials == restored.materials && direct.materials == start.materials &&
+            divided.materials == start.materials && world::blockResidency(inventory).reads == blocks.reads,
+        "A hydrostatic query and a static jump read no material planes and preserve the snapshot");
     for (const auto* result : {&divided, &continued}) {
         requireSimulationCondition(failures,
                                    time::areSimulationClocksEqual(result->clock, direct.clock) &&

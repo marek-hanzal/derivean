@@ -1,5 +1,6 @@
 #include "planet-checkpoint/fn/PlanetCheckpoint.hpp"
 
+#include "planet-material/fn/BuildPlanetMaterials.hpp"
 #include "planet-material/fn/InitialInventory.hpp"
 #include "planet/fn/EvaluatePlanet.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
@@ -22,6 +23,7 @@ void validate(const PlanetState& state, std::uint64_t revision, std::uint64_t ti
                 time::isFiniteSimulationClock(state.clock) && time::compareSimulationClocks(state.clock, {}) >= 0,
             "Inconsistent checkpoint time");
     require(hasInitialInventory(*state.materials->inventory), "Invalid initial material inventory in checkpoint");
+    require(state.materials->hydrostaticProfile != nullptr, "Missing hydrostatic profile");
     if (const auto& solar = state.incidentSolarEnergy) {
         require(solar->durationSeconds > 0.0 && std::isfinite(solar->durationSeconds) &&
                     solar->joulesPerSquareMeter.size() == state.grid->totalCellCount &&
@@ -56,8 +58,8 @@ PlanetCheckpoint loadCheckpoint(const std::filesystem::path& path, std::size_t r
     PlanetCheckpoint checkpoint;
     auto& state = checkpoint.planet;
     state.grid = inventory.grid;
-    state.materials =
-        std::make_shared<const PlanetMaterials>(std::make_shared<const world::MaterialInventory>(std::move(inventory)));
+    state.materials = buildPlanetMaterials(std::move(inventory));
+    require(state.materials != nullptr, "Invalid initial material inventory for hydrostatics");
     bool interval{};
     decoder(state.configuration.seed, checkpoint.revision, checkpoint.completedTicks, state.clock.epochSeconds,
             state.clock.localSeconds, interval);

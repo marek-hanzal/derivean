@@ -3,6 +3,7 @@
 #include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "insolation/fn/IncidentSunlight.hpp"
+#include "planet-material/fn/BuildPlanetMaterials.hpp"
 #include "planet-material/fn/InitialInventory.hpp"
 #include "planet/constant/PlanetConstants.hpp"
 #include "planet/fn/EvaluatePlanet.hpp"
@@ -34,8 +35,8 @@ bool hasReferenceGrid(const PlanetState& state) {
 }
 
 bool evaluatePlanet(PlanetState& candidate) {
-    if (!hasReferenceGrid(candidate) || !time::isFiniteSimulationClock(candidate.clock) ||
-        time::compareSimulationClocks(candidate.clock, {}) < 0) {
+    if (!hasReferenceGrid(candidate) || !candidate.materials->hydrostaticProfile ||
+        !time::isFiniteSimulationClock(candidate.clock) || time::compareSimulationClocks(candidate.clock, {}) < 0) {
         return false;
     }
     candidate.astronomy = astronomy::evaluatePlanetSkyAstronomy(planetOrbit(), candidate.clock);
@@ -53,8 +54,7 @@ std::optional<PlanetState> initializePlanet(PlanetConfiguration configuration) {
     if (!inventory) {
         return std::nullopt;
     }
-    initial.materials = std::make_shared<const PlanetMaterials>(
-        std::make_shared<const world::MaterialInventory>(std::move(*inventory)));
+    initial.materials = buildPlanetMaterials(std::move(*inventory));
     if (!evaluatePlanet(initial)) {
         return std::nullopt;
     }
