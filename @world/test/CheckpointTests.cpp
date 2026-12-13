@@ -1,4 +1,5 @@
-#include "ParcelFixture.hpp"
+#include "CheckpointOwnershipChecks.hpp"
+#include "SurfaceDisplacementChecks.hpp"
 #include "world-archive/fn/InventoryCheckpoint.hpp"
 #include "world-archive/service/CheckpointFile.hpp"
 #include "world-balance/fn/Posting.hpp"
@@ -11,18 +12,9 @@
 namespace derivean::simulation::test {
 namespace {
 using namespace spatial;
-using Path = std::filesystem::path;
+using namespace checkpoint;
 constexpr VolumeAddress upper{centerBlock, {1, 1, 2}};
 constexpr TransferRoute route{{middle, 0}, {upper, 0}};
-
-bool rejected(auto operation) {
-    try {
-        operation();
-    } catch (const std::runtime_error&) {
-        return true;
-    }
-    return false;
-}
 
 void checkTunnel(int& failures, const Path& path) {
     auto inventory = stock();
@@ -135,6 +127,7 @@ void checkCarriedParcel(int& failures, const Path& path) {
     pickup.partition = VolumePartition{{middle, Division::Horizontal}};
     const auto carried = prepareTransfers(inventory, std::array{pickup}, potential).value();
     saveInventory(path, carried);
+    checkCarriedIdentity(failures, path, carried);
     auto restored = loadInventory(path, inventory.definitions, 1).first;
     evictStoredBlocks(restored);
     const auto gap = [&](const auto& state) {
@@ -229,6 +222,8 @@ int runCheckpointTests() {
     std::filesystem::create_directories(directory);
     const auto path =
         directory / ("checkpoint-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    checkAccountingVersion(failures, path);
+    checkSurface(failures, path);
     checkTunnel(failures, path);
     checkContinuation(failures, path);
     checkCarriedParcel(failures, path);

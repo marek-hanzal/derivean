@@ -3,7 +3,7 @@
 from mcp_client import discover, open_game
 
 
-def verify_planet_generation_boundary(binary):
+def verify_planet_generation_boundary(binary, *, evolve=True):
     with open_game(binary, "--generation-inspector") as client:
         discover(client)
         origin = client.call("game_get_state")
@@ -21,6 +21,18 @@ def verify_planet_generation_boundary(binary):
             assert cell["observedClock"] == state["elapsedClock"]
             assert cell["snapshotRevision"] == state["snapshotRevision"]
             return state
+
+        # Exercise the split-clock API even on short runs. The native planet-ticks suite
+        # separately initializes a fixture at the generation boundary to test clipping.
+        if not evolve:
+            quarter = step(0.25)
+            assert quarter["phase"] == "generation" and quarter["calendar"] is None
+            assert quarter["elapsedClock"] == {"epochSeconds": 0, "localSeconds": 0.25}
+            assert quarter["sun"]["directionUnit"] != origin["sun"]["directionUnit"]
+            second = step(0.75)
+            assert second["elapsedClock"] == {"epochSeconds": 0, "localSeconds": 1}
+            print("Generation clock and subsecond solar motion passed. Full handoff requires --generation.")
+            return
 
         # A scalar binary64 cannot distinguish adjacent seconds at this epoch.
         step(generation_end - 32)

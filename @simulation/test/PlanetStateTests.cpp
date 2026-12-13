@@ -1,6 +1,7 @@
 #include "SimulationTestSupport.hpp"
 #include "insolation/fn/ProjectedSunlitSolidAngle.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
+#include "planet/fn/EvaluatePlanet.hpp"
 #include "planet/fn/PlanetState.hpp"
 #include "solar-orbit/fn/SolarIrradiance.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
@@ -43,10 +44,11 @@ void checkTick(int& failures, const planet::PlanetState& initial) {
     planet::StepProgress progress;
     const auto next = planet::advancePlanet(initial, {1.0}, &progress);
     requireSimulationCondition(failures,
-                               next && next->grid == initial.grid && next->materials == initial.materials &&
+                               next && next->grid == initial.grid && next->materials != initial.materials &&
+                                   next->materials->magmaOcean.evolved && !initial.materials->magmaOcean.evolved &&
                                    time::areSimulationClocksEqual(next->clock, {1.0}) &&
                                    progress.fraction.load() == 1.0,
-                               "Astronomy advances on the shared initial inventory");
+                               "A tick advances astronomy and material together");
 }
 
 void checkIncidentPower(int& failures, const planet::PlanetState& state) {
@@ -86,7 +88,8 @@ void checkIncidentPower(int& failures, const planet::PlanetState& state) {
 
 void checkIncidentEnergy(int& failures, const planet::PlanetState& start) {
     constexpr double seconds = 8.0;
-    const auto end = planet::advancePlanet(start, time::advanceSimulationClock(start.clock, seconds));
+    const auto end = planet::evaluatePlanet(start.configuration, start.grid, start.materials,
+                                            time::advanceSimulationClock(start.clock, seconds), &start);
     const auto& areas = start.grid->cellAreasSquareMeters;
     if (!end || !end->incidentSolarEnergy || end->incidentSolarEnergy->joulesPerSquareMeter.size() != areas.size()) {
         requireSimulationCondition(failures, false, "Missing interval energy on the native grid");

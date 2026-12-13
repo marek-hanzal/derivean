@@ -12,8 +12,8 @@ struct MaterialSample {
     std::vector<MaterialShare> shares;
     std::vector<MaterialContact> contacts;
     std::vector<MaterialComponent> components;
-    std::optional<double> minimumSpecificEnthalpy;
-    std::optional<double> maximumSpecificEnthalpy;
+    std::optional<double> minimumSpecificInternalEnergy;
+    std::optional<double> maximumSpecificInternalEnergy;
 };
 
 } // namespace derivean::world

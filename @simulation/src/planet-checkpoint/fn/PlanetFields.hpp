@@ -43,7 +43,8 @@ void reservoirs(Stream& stream, Materials& materials, const world::WorldGrid& gr
     }
 
     auto& ocean = materials.magmaOcean;
-    stream(ocean.referencePotentialTemperatureKelvin, ocean.upperLayerDepthMeters);
+    stream(ocean.referencePotentialTemperatureKelvin, ocean.upperLayerDepthMeters, ocean.assemblyReferenceChangeJoules,
+           ocean.mechanicalChangeJoules, ocean.gasBoundaryWorkJoules, ocean.evolved);
     const auto count = grid.sphericalRadiiMeters.size() / 2;
     if constexpr (std::is_same_v<Stream, world::archive::Decoder>) {
         ocean.layers.resize(count);

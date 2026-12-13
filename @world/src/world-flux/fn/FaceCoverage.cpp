@@ -53,7 +53,7 @@ std::optional<DirectedFace> resolveInterface(const MaterialInventory& inventory,
         const auto negate = [](QuantityCount& value) {
             return !__builtin_sub_overflow(QuantityCount{}, value, &value);
         };
-        if (!negate(request.amount.enthalpy)) {
+        if (!negate(request.amount.internalEnergy)) {
             return {};
         }
         for (auto& component : request.amount.momentum) {

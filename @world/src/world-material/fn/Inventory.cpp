@@ -30,9 +30,16 @@ bool validComposition(const MaterialComposition& composition) {
 
 } // namespace
 
+bool validContribution(const MaterialInventory& inventory, const MaterialContribution& contribution) {
+    return validPortion(inventory, contribution.portion) &&
+           std::ranges::find(inventory.definitions, contribution.identity, &MaterialDefinition::identity) !=
+               inventory.definitions.end();
+}
+
 bool validPortion(const MaterialInventory& inventory, const MaterialPortion& portion) {
-    return portion.composition < inventory.compositions.size() && portion.originEvent < inventory.events.size() &&
-           validAddress(*inventory.grid, portion.origin) && portion.balance.mass > 0;
+    return inventory.grid && portion.composition < inventory.compositions.size() &&
+           portion.originEvent < inventory.events.size() && validAddress(*inventory.grid, portion.origin) &&
+           portion.balance.mass > 0;
 }
 
 namespace {
@@ -126,7 +133,7 @@ bool storage::storeRange(MaterialInventory& inventory, const VolumeAddress& addr
         return std::ranges::find(inventory.definitions, contribution.identity, &MaterialDefinition::identity);
     };
     for (const auto& contribution : contributions) {
-        if (!validPortion(inventory, contribution.portion) || resolve(contribution) == inventory.definitions.end()) {
+        if (!validContribution(inventory, contribution)) {
             return false;
         }
     }
@@ -209,17 +216,17 @@ const MaterialDefinition& definitionAt(const MaterialView& view, std::size_t ind
     return view.inventory->definitions.at(view.block->palette.at(code - 1));
 }
 
-std::optional<double> specificEnthalpyJoulesPerKilogram(const MaterialView& view) {
+std::optional<double> specificInternalEnergyJoulesPerKilogram(const MaterialView& view) {
     double mass = 0.;
-    double enthalpy = 0.;
+    double internalEnergy = 0.;
     for (const auto& portion : view.portions) {
         mass += massKilograms(portion.balance);
-        enthalpy += enthalpyJoules(portion.balance);
+        internalEnergy += internalEnergyJoules(portion.balance);
     }
-    if (!(mass > 0. && std::isfinite(mass) && std::isfinite(enthalpy / mass))) {
+    if (!(mass > 0. && std::isfinite(mass) && std::isfinite(internalEnergy / mass))) {
         return {};
     }
-    return enthalpy / mass;
+    return internalEnergy / mass;
 }
 
 } // namespace derivean::world

@@ -6,13 +6,23 @@
 
 namespace derivean::application {
 
-inline constexpr std::array<PlanetCellQueryFieldDescriptor, 10> planetCellQueryFieldDescriptors{{
+inline constexpr std::array<PlanetCellQueryFieldDescriptor, 15> planetCellQueryFieldDescriptors{{
     {PlanetCellQueryField::AreaSquareMeters, "areaSquareMeters", "m^2"},
     {PlanetCellQueryField::IncidentSolarIrradianceWattsPerSquareMeter, "incidentSolarIrradianceWattsPerSquareMeter",
      "W/m^2"},
     {PlanetCellQueryField::IncidentSolarEnergyJoulesPerSquareMeter, "incidentSolarEnergyJoulesPerSquareMeter", "J/m^2"},
     {PlanetCellQueryField::SilicateMassKilograms, "silicateMassKilograms", "kg"},
-    {PlanetCellQueryField::EnthalpyJoules, "enthalpyJoules", "J"},
+    {PlanetCellQueryField::InternalEnergyJoules, "internalEnergyJoules", "J"},
+    {PlanetCellQueryField::SpecificInternalEnergyJoulesPerKilogram, "specificInternalEnergyJoulesPerKilogram", "J/kg",
+     engine::camera::OrbitalDiagnosticOverlayMode::SpecificInternalEnergy},
+    {PlanetCellQueryField::PressurePascals, "pressurePascals", "Pa",
+     engine::camera::OrbitalDiagnosticOverlayMode::Pressure},
+    {PlanetCellQueryField::PressureAnomalyPascals, "pressureAnomalyPascals", "Pa",
+     engine::camera::OrbitalDiagnosticOverlayMode::PressureAnomaly},
+    {PlanetCellQueryField::SpeedMetersPerSecond, "speedMetersPerSecond", "m/s",
+     engine::camera::OrbitalDiagnosticOverlayMode::FlowSpeed},
+    {PlanetCellQueryField::DensityKilogramsPerCubicMeter, "densityKilogramsPerCubicMeter", "kg/m^3",
+     engine::camera::OrbitalDiagnosticOverlayMode::Density},
     {PlanetCellQueryField::PotentialTemperatureKelvin, "potentialTemperatureKelvin", "K"},
     {PlanetCellQueryField::ContactTemperatureKelvin, "contactTemperatureKelvin", "K"},
     {PlanetCellQueryField::SilicateVaporKilogramsPerSquareMeter, "silicateVaporKilogramsPerSquareMeter", "kg/m^2"},

@@ -5,41 +5,15 @@ import math
 from mcp_client import discover, open_game
 from verify_atomic_tick_mcp import verify_mantle_balance
 from verify_pre_impact_mcp import verify_pre_impact
-from verify_planet_columns_mcp import (BUOYANCY_FIELD, verify_column, verify_grid_geometry,
-                                       verify_volume_round_trip, verify_volume_slices)
+from verify_material_layers_mcp import DEPTH_FIELDS, verify_depth_rankings, verify_materials
+from verify_planet_columns_mcp import BUOYANCY_FIELD, verify_column, verify_grid_geometry, verify_volume_round_trip
+from verify_planet_columns_mcp import verify_volume_slices
 
 IRRADIANCE_FIELD = "incidentSolarIrradianceWattsPerSquareMeter"
 ENERGY_FIELD = "incidentSolarEnergyJoulesPerSquareMeter"
 COLUMN_FIELDS = {"contactTemperatureKelvin": "K", "silicateVaporKilogramsPerSquareMeter": "kg/m^2",
-                 "silicateMassKilograms": "kg", "enthalpyJoules": "J", "potentialTemperatureKelvin": "K",
+                 "silicateMassKilograms": "kg", "internalEnergyJoules": "J", "potentialTemperatureKelvin": "K",
                  "meltFraction": "1", BUOYANCY_FIELD: "m/s^2"}
-
-
-def verify_materials(state, cell):
-    core, ocean, atmosphere = state["liquidCore"], state["magmaOcean"], state["atmosphere"]
-    elements = ocean["elementMassesKilograms"].keys()
-    assert {"iron", "nickel", "silicon", "oxygen", "hydrogen", "carbon", "nitrogen"} <= elements
-    assert all(reservoir["initialStateOnly"] is True for reservoir in (core, atmosphere, ocean))
-    # Allow accumulation error across independently represented columns.
-    for reservoir in (core, ocean, atmosphere, cell):
-        masses = reservoir["elementMassesKilograms"]
-        assert masses.keys() == elements and all(math.isfinite(value) and value >= 0 for value in masses.values())
-        mass = reservoir["massKilograms"] if "massKilograms" in reservoir else reservoir["silicateMassKilograms"]
-        assert math.isclose(math.fsum(masses.values()), mass, rel_tol=1e-11), (masses, mass)
-    outside_core = ocean["silicateMassKilograms"] + atmosphere["massKilograms"]
-    assert math.isclose(outside_core, 4.0301e24, rel_tol=1e-11), outside_core
-    assert math.isclose(outside_core + core["massKilograms"], 5.9722e24, rel_tol=1e-11)
-    pressures = atmosphere["partialPressuresPascals"]
-    assert set(pressures) == {"molecularHydrogen", "water", "carbonMonoxide", "carbonDioxide",
-                              "molecularNitrogen", "molecularOxygen", "atomicHydrogen", "atomicOxygen",
-                              "atomicNitrogen", "hydroxyl", "nitrogenMonoxide"}
-    assert atmosphere["surfacePressurePascals"] > 0
-    assert all(math.isfinite(value) and value >= 0 for value in pressures.values())
-    assert atmosphere["vaporPressurePascals"] >= 0
-    assert math.isclose(math.fsum(pressures.values()) + atmosphere["vaporPressurePascals"],
-                        atmosphere["surfacePressurePascals"], rel_tol=1e-11)
-    assert atmosphere["meanMolarMassKilogramsPerMole"] > 0 and atmosphere["equilibrationTemperatureKelvin"] > 0
-    assert math.isfinite(atmosphere["oxygenFugacityOffsetLog10"])
 
 
 def verify_column_rankings(observe, state):
@@ -57,7 +31,7 @@ def verify_column_rankings(observe, state):
             verify_column(state, detail)
         assert top["value"] == result["statistics"]["maximum"] == top[field]
         assert all(top[name] == detail[name] for name in (*COLUMN_FIELDS, "elementMassesKilograms"))
-    for field in ("silicateMassKilograms", "enthalpyJoules"):
+    for field in ("silicateMassKilograms", "internalEnergyJoules"):
         statistics = rankings[field]["statistics"]
         assert statistics["minimum"] * count <= ocean[field] <= statistics["maximum"] * count
     assert rankings["contactTemperatureKelvin"]["statistics"]["minimum"] > 0
@@ -159,13 +133,13 @@ def verify_grid(client, state, seed, count):
     verify_materials(state, probed)
     verify_column(state, probed)
     verify_column_rankings(observe, state)
+    verify_depth_rankings(client, state)
     incident = observe("game_query_planet_cells", field=IRRADIANCE_FIELD, limit=1)
     assert incident["matchingCellCount"] == count and incident["unit"] == "W/m^2"
     brightest = incident["cells"][0]
     assert 0 < brightest["value"] == brightest[IRRADIANCE_FIELD] == incident["statistics"]["maximum"]
     assert observe("game_get_planet_cell", cellIndex=brightest["cellIndex"])[IRRADIANCE_FIELD] == brightest["value"]
-    print(f"Seed {seed}, {count} cells, radius {state['planetRadiusMeters']:.3f} m, "
-          f"panel width {state['panelWidth']}")
+    print(f"Seed {seed}, {count} cells, radius {state['planetRadiusMeters']:.3f} m, panel width {state['panelWidth']}")
 
 
 def verify_probe_focus(client, state):
@@ -191,11 +165,11 @@ def verify_probe_focus(client, state):
     assert client.call("game_get_state") == state
 
 
-def verify_planet_cells_and_snapshot_identity(binary):
+def verify_planet_cells_and_snapshot_identity(binary, *, solar_day=False):
     with open_game(binary, "--generation-inspector") as client:
         tools = discover(client)
         fields = tools["game_query_planet_cells"]["properties"]["field"]["enum"]
-        assert {IRRADIANCE_FIELD, ENERGY_FIELD, *COLUMN_FIELDS}.issubset(fields)
+        assert {IRRADIANCE_FIELD, ENERGY_FIELD, *COLUMN_FIELDS, *DEPTH_FIELDS}.issubset(fields)
         assert set(tools["game_reset"]["properties"]) == {"seed"}
         state = client.call("game_get_state")
         count = 6 * state["panelWidth"] ** 2
@@ -207,16 +181,21 @@ def verify_planet_cells_and_snapshot_identity(binary):
         assert client.call("game_get_state") == state
         initial = state
         state = verify_interval_energy(client)
-        for field in ("preImpact", "impact", "planetRadiusMeters", "liquidCore", "atmosphere", "magmaOcean"):
+        for field in ("preImpact", "impact", "planetRadiusMeters", "liquidCore", "atmosphere"):
             assert state[field] == initial[field]
         verify_mantle_balance(state, initial)
-        queued = client.call("game_step", {"seconds": state["sun"]["meanSolarDaySeconds"] + 1})
+        verify_depth_rankings(client, state)
+        duration = state["sun"]["meanSolarDaySeconds"] + 1 if solar_day else 0.25
+        queued = client.call("game_step", {"seconds": duration})
         if queued["status"] == "computing":
             assert queued["snapshotRevision"] == state["snapshotRevision"] and queued["solarEnergyIntervalSeconds"] == 2
             assert queued["probedCell"][ENERGY_FIELD] == state["probedCell"][ENERGY_FIELD]
-        long_step = client.await_step()
-        assert long_step["status"] == "ready" and long_step["snapshotRevision"] == state["snapshotRevision"] + 1
-        verify_unavailable_energy(client, long_step, client.call("game_get_planet_cell", {"cellIndex": 42}))
+        advanced = client.await_step()
+        assert advanced["status"] == "ready" and advanced["snapshotRevision"] == state["snapshotRevision"] + 1
+        if solar_day:
+            verify_unavailable_energy(client, advanced, client.call("game_get_planet_cell", {"cellIndex": 42}))
+        else:
+            assert advanced["solarEnergyIntervalSeconds"] == duration
         client.call("game_step", {"seconds": 1})
         state = client.await_step()
         assert state["solarEnergyIntervalSeconds"] == 1

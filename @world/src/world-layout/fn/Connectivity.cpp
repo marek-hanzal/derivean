@@ -1,5 +1,6 @@
 #include "world-layout/fn/Connectivity.hpp"
 #include "world-contact/fn/SurfaceIntegral.hpp"
+#include "world-layout/fn/MaterialWindow.hpp"
 
 namespace derivean::world {
 namespace {
@@ -87,7 +88,7 @@ std::optional<CutPlane> separator(const ContactWindow& window, const MetricCube&
 bool appendConnected(std::vector<SpatialPiece>& output, const MaterialInventory& inventory, const MetricCube& cube,
                      const SpatialPiece& piece) {
     if (piece.root.block != centerBlock) {
-        auto window = intersection::cellWindow(*inventory.grid, cube, piece.root);
+        auto window = materialWindow(inventory, cube, piece.root);
         if (window.lower && window.lower->sphereMeters > 0.) {
             clipPiece(window, inventory, cube, piece);
             if (const auto plane = separator(window, cube)) {

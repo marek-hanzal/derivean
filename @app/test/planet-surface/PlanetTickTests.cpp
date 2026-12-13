@@ -34,8 +34,7 @@ bool verifySlowPlanetTick() {
     session.navigation.mapMode = engine::camera::OrbitalDiagnosticOverlayMode::CellVolume;
     session.surfaceMap = render::world::buildPlanetSurfaceMap(
         session.planetState.grid, session.nextSurfaceMapRevision++, session.worldRunIdentifier,
-        session.snapshotRevision, session.planetState.incidentSolarIrradianceWattsPerSquareMeter,
-        initialMaterials.get());
+        session.snapshotRevision, session.planetState.incidentSolarIrradianceWattsPerSquareMeter, initialMaterials);
     session.hasLanded = true;
     session.controls.lookCaptured = true;
     applyPlanetTimeControl(session, {Action::Live});
@@ -99,12 +98,16 @@ bool verifySlowPlanetTick() {
     }
     const auto stopped = session.explorer;
     const auto stoppedAt = session.motion.confirmed;
-    const auto jumpSeconds = session.planetState.astronomy.planet.solarDaySeconds + 1.0;
+    constexpr double jumpSeconds = 0.5;
     if (requestPlanetAdvance(session, jumpSeconds) || !drainPlanet(session) ||
-        session.planetState.incidentSolarEnergy || session.planetState.materials != initialMaterials ||
-        session.surfaceMap.visualRevision != selectedRevision ||
-        session.surfaceMap.cellVolume.values != selectedVolumes || !session.surfaceMap.solarEnergy.values.empty() ||
-        !session.surfaceMap.solarEnergy.colors.empty()) {
+        !session.planetState.incidentSolarEnergy || session.planetState.materials == initialMaterials ||
+        session.surfaceMap.materials != session.planetState.materials ||
+        session.surfaceMap.inventory != session.planetState.materials->inventory ||
+        session.surfaceMap.materialSlice.flowSpeed.maximum <= 0. ||
+        session.surfaceMap.visualRevision <= selectedRevision ||
+        session.surfaceMap.cellVolume.values != selectedVolumes ||
+        session.surfaceMap.solarEnergy.durationSeconds != jumpSeconds ||
+        session.surfaceMap.solarEnergy.values != session.planetState.incidentSolarEnergy->joulesPerSquareMeter) {
         return false;
     }
     const auto& columns = session.planetState.materials->magmaOcean.cells;
@@ -147,7 +150,7 @@ bool verifyPlanetPacingAndRollback(const PlanetState& planet) {
     constexpr auto period = SDL_NS_PER_SECOND / 128;
     const auto now = session.liveOriginNanoseconds + 16 * period;
     advanceLivePlanetClock(session, now);
-    if (!session.computing || session.timeline.acceptedTicks != 1 || !drainPlanet(session) ||
+    if (!session.computing || session.timeline.acceptedTicks != 1 || !drainDuePulses(session, now) ||
         session.timeline.completedTicks != 16 || !areSimulationClocksEqual(session.playerTargetClock, {0.125})) {
         return false;
     }
@@ -181,9 +184,10 @@ bool verifyPlanetPacingAndRollback(const PlanetState& planet) {
     advancePlayerClock(session);
     if (!playerWorker.pending() || requestPlanetAdvance(session, 1.0) ||
         !resetPlanetToOrigin(session, session.planetState.configuration, false) ||
-        worker.pendingStepProgressFraction() || requestPlanetAdvance(session, 2.0) || !drainPlanet(session) ||
-        !collectPlayerStep(session) || !playerStopped(session) ||
-        !areSimulationClocksEqual(session.playerTargetClock, {})) {
+        session.planetState.incidentSolarEnergy || !session.surfaceMap.solarEnergy.values.empty() ||
+        !session.surfaceMap.solarEnergy.colors.empty() || worker.pendingStepProgressFraction() ||
+        requestPlanetAdvance(session, 2.0) || !drainPlanet(session) || !collectPlayerStep(session) ||
+        !playerStopped(session) || !areSimulationClocksEqual(session.playerTargetClock, {})) {
         return false;
     }
     if (session.timeline.completedTicks != 1 || session.worldRunIdentifier != 2 ||
@@ -228,8 +232,9 @@ bool verifyPlanetTicks() {
     const bool synchronized = verifySlowPlanetTick() && verifyBoundedPacing(*planet) &&
                               verifyLandingDuringBatch(*planet) && verifyMovementBudget(*planet) &&
                               verifyFinalGenerationPulse(*planet);
-    const bool atomic = verifyInterruptedTransfer() && verifyPlanetPacingAndRollback(*planet) &&
-                        verifyRejectedMotion(*planet) && verifyResetLocation();
+    const bool atomic = verifyInterruptedTransfer(false) && verifyInterruptedTransfer(true) &&
+                        verifyPlanetPacingAndRollback(*planet) && verifyRejectedMotion(*planet) &&
+                        verifyResetLocation();
     const bool gravity = verifySurfaceFreeFall();
     const bool replay = verifyLiveSource(*planet, 30, slow) && verifyLiveSource(*planet, 60, regular) &&
                         verifyLiveSource(*planet, 144, fast) && slow.chartMeters == regular.chartMeters &&

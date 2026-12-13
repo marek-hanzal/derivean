@@ -39,6 +39,8 @@
     top: 14dp;
     right: 14dp;
     width: 248dp;
+    max-height: 90%;
+    overflow-y: auto;
     max-width: 90%;
 }
 

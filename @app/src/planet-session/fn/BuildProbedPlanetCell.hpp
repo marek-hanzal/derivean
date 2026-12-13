@@ -61,7 +61,7 @@ namespace derivean::application {
         .massFromRockKilogramsPerSquareMeter = column.massFromRockKilograms / area,
         .energyFromRockJoulesPerSquareMeter = column.energyFromRockJoules / area,
         .silicateMassKilograms = magma.silicateMassKilograms,
-        .enthalpyJoules = magma.enthalpyJoules,
+        .internalEnergyJoules = magma.internalEnergyJoules,
         .potentialTemperatureKelvin = magma.potentialTemperatureKelvin,
         .meltFraction = magma.meltFraction,
         .latitudeDegrees = geographicCoordinates.latitudeDegrees,

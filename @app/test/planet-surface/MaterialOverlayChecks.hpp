@@ -1,8 +1,10 @@
 #pragma once
 
+#include "planet-probe/fn/PointMotion.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "ui/service/DiagnosticHud.hpp"
+#include "world-voxel/fn/ProbeVoxel.hpp"
 
 #include <RmlUi/Core/Core.h>
 #include <format>
@@ -38,19 +40,47 @@ template <typename ElementLookup>
         !element("voxel-contacts")->GetInnerRML().contains("0.015625 m²") || !render::world::setVolumeDepth(map, 0.)) {
         return false;
     }
-    hud.publishPlanetMap(true, Mode::SpecificEnthalpy, map, selectedCell);
+    hud.publishPlanetMap(true, Mode::SpecificInternalEnergy, map, selectedCell);
     context.Update();
     if (element("voxel-reading")->IsVisible(true) || !element("material-unavailable")->IsVisible(true) ||
         !element("material-unavailable-message")->GetInnerRML().starts_with("Gas") ||
         !element("volume-depth-controls")->IsVisible(true) || !render::world::setVolumeDepth(map, 750.) ||
-        !render::world::coversPlanetGrid(map.specificEnthalpy, *map.grid)) {
+        !render::world::coversPlanetGrid(map.materialSlice.specificInternalEnergy, *map.grid)) {
         return false;
     }
-    hud.publishPlanetMap(true, Mode::SpecificEnthalpy, map, selectedCell);
+    const auto position =
+        world::probeCube(*map.grid, map.grid->cellDirections[selectedCell], map.volumeDepthMeters).centerMeters;
+    const auto motion = simulation::planet::pointMotion(*map.materials, position);
+    const auto verifyLayer = [&](Mode mode, const char* title, double expected, const char* unit) {
+        const auto* layer = render::world::selectPlanetSurfaceMapLayer(map, mode);
+        hud.publishPlanetMap(true, mode, map, selectedCell);
+        context.Update();
+        return layer && layer->values[selectedCell] == expected &&
+               element("surface-map-scale-title")->GetInnerRML() == title &&
+               element("surface-map-here")->GetInnerRML().ends_with(unit) &&
+               element("material-reading")->IsVisible(true) && element("volume-depth-controls")->IsVisible(true);
+    };
+    const auto& anomaly = map.materialSlice.pressureAnomaly;
+    if (anomaly.colors.empty() || !std::ranges::all_of(anomaly.colors, [&](const auto& color) {
+            return color == anomaly.colors.front();
+        })) {
+        return false;
+    }
+    if (!motion || !verifyLayer(Mode::Pressure, "Local pressure", motion->pressurePascals, "Pa") ||
+        !verifyLayer(Mode::PressureAnomaly, "Pressure anomaly · below resolution", motion->pressureAnomalyPascals,
+                     "Pa") ||
+        !verifyLayer(Mode::FlowSpeed, "Flow speed", motion->speedMetersPerSecond, "m/s") ||
+        !verifyLayer(Mode::Density, "Bulk density", motion->densityKilogramsPerCubicMeter, "kg/m³")) {
+        return false;
+    }
+    hud.publishPlanetMap(true, Mode::SpecificInternalEnergy, map, selectedCell);
     context.Update();
-    if (!element("material-reading")->IsVisible(true) || element("material-unavailable")->IsVisible(true) ||
-        element("surface-map-minimum")->GetInnerRML() != std::format("{:.0f} J/kg", map.specificEnthalpy.minimum) ||
-        element("surface-map-maximum")->GetInnerRML() != std::format("{:.0f} J/kg", map.specificEnthalpy.maximum) ||
+    if (!element("material-energy-reference")->GetInnerRML().contains("solidus at 0 Pa") ||
+        !element("material-reading")->IsVisible(true) || element("material-unavailable")->IsVisible(true) ||
+        element("surface-map-minimum")->GetInnerRML() !=
+            std::format("{:.0f} J/kg", map.materialSlice.specificInternalEnergy.minimum) ||
+        element("surface-map-maximum")->GetInnerRML() !=
+            std::format("{:.0f} J/kg", map.materialSlice.specificInternalEnergy.maximum) ||
         !element("material-phase")->GetInnerRML().contains("GPa") ||
         !element("material-melt")->GetInnerRML().contains("by mass") ||
         !element("material-melt")->GetInnerRML().contains("by volume") ||
@@ -59,11 +89,12 @@ template <typename ElementLookup>
         !element("material-resolution")->GetInnerRML().starts_with("Mass step · stored 8.88e-16 kg · double ") ||
         element("material-remainders")->GetInnerRML() != "Pending remainders · 0" ||
         element("surface-map-here")->GetInnerRML() !=
-            std::format("Cell {} · {:.0f} J/kg", selectedCell, map.specificEnthalpy.values[selectedCell]) ||
+            std::format("Cell {} · {:.0f} J/kg", selectedCell,
+                        map.materialSlice.specificInternalEnergy.values[selectedCell]) ||
         !render::world::setVolumeDepth(map, map.grid->planetRadiusMeters)) {
         return false;
     }
-    hud.publishPlanetMap(true, Mode::SpecificEnthalpy, map, selectedCell);
+    hud.publishPlanetMap(true, Mode::SpecificInternalEnergy, map, selectedCell);
     context.Update();
     return element("material-melt")->GetInnerRML().empty() && element("material-viscosity")->GetInnerRML().empty() &&
            element("material-phase")->GetInnerRML().empty() && element("material-density")->GetInnerRML().empty() &&

@@ -15,7 +15,7 @@ using namespace archive;
 
 // Layout, accounting and spatial reconstruction are independently versioned.
 constexpr std::array<std::uint32_t, 7> format{
-    1, 1, 1, massFractionBits, enthalpyFractionBits, momentumFractionBits, maximumRefinements};
+    2, 2, 1, massFractionBits, internalEnergyFractionBits, momentumFractionBits, maximumRefinements};
 constexpr std::string_view signature = "DeRivean world";
 
 std::vector<std::size_t> resolveCatalog(const MaterialInventory& inventory,
@@ -46,7 +46,7 @@ std::shared_ptr<const MaterialInventory> saveInventory(const std::filesystem::pa
                                                        std::span<const std::byte> continuation, std::size_t capacity) {
     require(capacity > 0, "A checkpoint cache requires at least one block");
     require(inventory.grid != nullptr, "Missing checkpoint grid");
-    validateMetadata(inventory);
+    auto owners = recordOwners(inventory);
     const auto& grid = *inventory.grid;
     Encoder encoder;
     encoder(std::string(signature), format, grid.panelWidth, grid.planetRadiusMeters, grid.sphericalRadiiMeters);
@@ -61,12 +61,13 @@ std::shared_ptr<const MaterialInventory> saveInventory(const std::filesystem::pa
         if (!block) {
             return;
         }
-        validateBlock(inventory, *block);
+        validateBlock(inventory, *block, owners);
         encoder.bytes.clear();
         encoder(key, *block);
         positions.emplace(key, output.position());
         output.append(encoder.bytes);
     });
+    validateMetadata(inventory, owners);
     encoder.bytes.clear();
     encoder(BlockKey{centerBlock + 1, 0});
     output.append(encoder.bytes);
@@ -105,6 +106,8 @@ std::pair<MaterialInventory, std::vector<std::byte>> loadInventory(const std::fi
     const auto size = decoder.count();
     require(size == decoder.remaining.size(), "Invalid continuation size");
     std::vector<std::byte> continuation(decoder.remaining.begin(), decoder.remaining.end());
+    auto owners = recordOwners(inventory);
+    require(makeInventory(inventory.grid, {catalog.begin(), catalog.end()}, {}, {}).has_value(), "Invalid catalog");
     auto mapping = resolveCatalog(inventory, catalog);
     std::map<BlockKey, std::uint64_t> positions;
     MaterialBlock block;
@@ -124,12 +127,12 @@ std::pair<MaterialInventory, std::vector<std::byte>> loadInventory(const std::fi
                 "Invalid checkpoint block key");
         section(block);
         section.finish();
-        validateBlock(inventory, block);
+        validateBlock(inventory, block, owners);
     }
     inventory.backing =
         std::make_shared<BlockStore>(std::move(file), std::move(positions), std::move(mapping), capacity);
     inventory.definitions.assign(catalog.begin(), catalog.end());
-    validateMetadata(inventory);
+    validateMetadata(inventory, owners);
     return {std::move(inventory), std::move(continuation)};
 }
 

@@ -5,6 +5,7 @@
 #include "ui/binding/fn/SetDocumentElementText.hpp"
 #include "world-balance/schema/PortionAddress.hpp"
 
+#include <algorithm>
 #include <format>
 
 namespace derivean::application::ui {
@@ -19,17 +20,22 @@ inline void clearSilicateProfile(Rml::ElementDocument& document) {
 inline void publishSilicateProfile(Rml::ElementDocument& document, const render::world::PlanetSurfaceMap& map,
                                    const world::MaterialView& view, const world::PortionAddress& address) {
     const auto* stationary = std::get_if<world::VolumeAddress>(&address.owner);
-    const auto shell = map.silicateShells.find(view.owner.root[2]);
-    if (!stationary || *stationary != view.owner || shell == map.silicateShells.end()) {
+    if (!map.materials || !stationary || *stationary != view.owner) {
         return clearSilicateProfile(document);
     }
-    const auto profile = simulation::planet::silicateProfile(view, address.ordinal, shell->second,
-                                                             map.referencePotentialTemperatureKelvin);
+    const auto& ocean = map.materials->magmaOcean;
+    const auto layer =
+        std::ranges::find(ocean.layers, view.owner.root[2], &simulation::magma::MantleLayer::radialIndex);
+    if (layer == ocean.layers.end()) {
+        return clearSilicateProfile(document);
+    }
+    const auto profile = simulation::planet::silicateProfile(view, address.ordinal, layer->shell,
+                                                             ocean.referencePotentialTemperatureKelvin);
     if (!profile) {
         return clearSilicateProfile(document);
     }
     const auto phase = std::format("Dry silicate · {:.1f} K · {:.4g} GPa", profile->phase.temperatureKelvin,
-                                   profile->samplePressurePascals / 1.e9);
+                                   profile->pressurePascals / 1.e9);
     setDocumentElementText(document, "material-phase", phase.c_str());
     auto melt = std::format("Melt · {:.2f}% by mass", 100. * profile->phase.meltFraction);
     melt += profile->dryVolume ? std::format(" · {:.2f}% by volume", 100. * profile->dryVolume->meltVolumeFraction)

@@ -50,6 +50,22 @@ inline bool drainPlanet(PlanetSurfaceSessionState& session) {
     return !session.computing && !session.failed && !session.planetWorker->pendingStepProgressFraction();
 }
 
+// Each material change ends worker speculation. Service the remaining due pulses at the
+// same source timestamp without introducing any further simulated time or player input.
+inline bool drainDuePulses(PlanetSurfaceSessionState& session, std::uint64_t nowNanoseconds) {
+    while (session.computing) {
+        const auto previous = session.liveOriginNanoseconds;
+        if (!drainPlanet(session)) {
+            return false;
+        }
+        advanceLivePlanetClock(session, nowNanoseconds);
+        if (session.computing && session.liveOriginNanoseconds <= previous) {
+            return false;
+        }
+    }
+    return !session.failed;
+}
+
 inline bool collectPlayerStep(PlanetSurfaceSessionState& session) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
     while (session.playerWorker->pending() && std::chrono::steady_clock::now() < deadline) {

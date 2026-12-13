@@ -51,7 +51,8 @@ inline bool verifyJumpPreservesPlayer(bool highFall) {
     session.explorer.chartMeters.x = -0.10;
     session.explorer.altitudeMeters = highFall ? 10'000.0 : surfaceVoxelHeightMeters;
     const auto initial = session.explorer;
-    constexpr double jumpSeconds = 60.0;
+    // A quarter second would visibly change the airborne explorer if the jump ran collision physics.
+    constexpr double jumpSeconds = 0.25;
     if (readSurfaceExplorerGroundElevationMeters(initial, grid->planetRadiusMeters, session.terrain.get()) != 0.0 ||
         requestPlanetAdvance(session, jumpSeconds)) {
         return false;

@@ -35,12 +35,12 @@ inline void checkMaterialTransfer(int& failures, const planet::PlanetAssembly& a
     });
     const auto volume = volumeCubicMeters(grid, source);
     const double density = massKilograms(initialSource) / volume;
-    const double heatDensity = enthalpyJoules(initialSource) / volume;
+    const double heatDensity = internalEnergyJoules(initialSource) / volume;
     constexpr int voxelCount = 8 * 8 * 8;
     const auto bulk = makeBalance(density, heatDensity);
     if (!bulk || nitrogen == fractions.end() || !(nitrogen->second > 0.) ||
         postBalance(inventory, route, *bulk) != bulk) {
-        requireSimulationCondition(failures, false, "Post one cubic metre with its nitrogen and enthalpy");
+        requireSimulationCondition(failures, false, "Post one cubic metre with its nitrogen and internalEnergy");
         return;
     }
     const auto bulkSource = donor.balance;
@@ -48,8 +48,9 @@ inline void checkMaterialTransfer(int& failures, const planet::PlanetAssembly& a
     requireSimulationCondition(failures,
                                initialSource.mass - bulkSource.mass == bulk->mass &&
                                    bulkRecipient.mass - initialRecipient.mass == bulk->mass &&
-                                   initialSource.enthalpy - bulkSource.enthalpy == bulk->enthalpy &&
-                                   bulkRecipient.enthalpy - initialRecipient.enthalpy == bulk->enthalpy,
+                                   initialSource.internalEnergy - bulkSource.internalEnergy == bulk->internalEnergy &&
+                                   bulkRecipient.internalEnergy - initialRecipient.internalEnergy ==
+                                       bulk->internalEnergy,
                                "Measure both sides of the bulk posting in integer units");
     if (postBalance(inventory, {route.recipient, route.source}, *bulk) != bulk || donor.balance != initialSource ||
         receiver.balance != initialRecipient) {
@@ -62,13 +63,13 @@ inline void checkMaterialTransfer(int& failures, const planet::PlanetAssembly& a
         const auto share = [&](QuantityCount total) {
             return total * (index + 1) / voxelCount - total * index / voxelCount;
         };
-        const MaterialBalance voxel{share(bulk->mass), share(bulk->enthalpy)};
+        const MaterialBalance voxel{share(bulk->mass), share(bulk->internalEnergy)};
         const auto before = donor.balance;
         const auto other = receiver.balance;
         if (postBalance(inventory, route, voxel) != voxel || before.mass - donor.balance.mass != voxel.mass ||
             receiver.balance.mass - other.mass != voxel.mass ||
-            before.enthalpy - donor.balance.enthalpy != voxel.enthalpy ||
-            receiver.balance.enthalpy - other.enthalpy != voxel.enthalpy) {
+            before.internalEnergy - donor.balance.internalEnergy != voxel.internalEnergy ||
+            receiver.balance.internalEnergy - other.internalEnergy != voxel.internalEnergy) {
             requireSimulationCondition(failures, false, "Both stocks change by one voxel at every posting");
             return;
         }
@@ -90,7 +91,7 @@ inline void checkMaterialTransfer(int& failures, const planet::PlanetAssembly& a
     if (currentTest.verbose) {
         std::printf("cells=%u column=%u radial=%u mass=%.17g kg energy=%.17g J nitrogen=%.17g kg per voxel\n",
                     grid.totalCellCount, surfaceCell, radialIndex, massKilograms(*bulk) / voxelCount,
-                    enthalpyJoules(*bulk) / voxelCount, expected / voxelCount);
+                    internalEnergyJoules(*bulk) / voxelCount, expected / voxelCount);
     }
 }
 

@@ -1,5 +1,7 @@
 #include "world-layout/fn/Connections.hpp"
+#include "world-body/fn/Surface.hpp"
 #include "world-face/fn/Connectivity.hpp"
+#include "world-layout/fn/MaterialWindow.hpp"
 #include "world-layout/fn/Pieces.hpp"
 #include <numeric>
 
@@ -28,7 +30,7 @@ SurfaceMeasure sharedSurface(const MaterialInventory& inventory, const MetricCub
     const auto& grid = *inventory.grid;
     if (first.root == second.root) {
         if (first.interface && first.interface == second.interface && first.cut->inside != second.cut->inside) {
-            auto window = cellWindow(grid, cube, first.root);
+            auto window = materialWindow(inventory, cube, first.root);
             clipPiece(window, inventory, cube, first);
             clipPiece(window, inventory, cube, second);
             window.cuts.clear();
@@ -49,18 +51,42 @@ SurfaceMeasure sharedSurface(const MaterialInventory& inventory, const MetricCub
         if (!plane) {
             return {};
         }
-        auto window = cellWindow(grid, cube, first.root);
+        auto window = materialWindow(inventory, cube, first.root);
         clipPiece(window, inventory, cube, first);
         clipPiece(window, inventory, cube, second);
         return planeArea(window, cube, *plane);
     }
     // Root order fixes one frame across panel seams and the Cartesian join.
+    const int firstSide = surfaceSide(grid, first.root);
+    const int secondSide = surfaceSide(grid, second.root);
     for (unsigned side = 0; side < 6; ++side) {
+        const bool columns = side < 4 && firstSide && secondSide;
         const auto adjacent = acrossFace(grid, faceRegion(first.root, side));
-        if (!adjacent || touchingRoot(*adjacent) != second.root) {
+        auto target = second.root;
+        if (columns) {
+            target.root[2] = first.root.root[2];
+        }
+        if (!adjacent || touchingRoot(*adjacent) != target) {
             continue;
         }
-        auto window = cellWindow(grid, cube, first.root);
+        auto window = materialWindow(inventory, cube, first.root);
+        if (columns) {
+            // Clip each vertical contact to the radial overlap. A step can
+            // also expose a face between materials in different intervals.
+            const double overlap = firstSide * (surfaceDisplacementMeters(inventory, first.root) -
+                                                surfaceDisplacementMeters(inventory, second.root));
+            if (firstSide != secondSide && overlap <= 0.) {
+                return {};
+            }
+            if (overlap > 0.) {
+                const auto other = materialWindow(inventory, cube, second.root);
+                if (secondSide > 0) {
+                    window.upper = other.upper;
+                } else {
+                    window.lower = other.lower;
+                }
+            }
+        }
         clipPiece(window, inventory, cube, first);
         clipPiece(window, inventory, cube, second);
         if (first.root.block == centerBlock || side < 4 || (side == 4 && !first.root.root[2])) {
@@ -81,7 +107,7 @@ SurfaceMeasure sharedSurface(const MaterialInventory& inventory, const MetricCub
 
 bool boundaryAreas(MaterialComponent& component, const MaterialInventory& inventory, const MetricCube& cube,
                    const SpatialPiece& piece, double tolerance) {
-    auto window = intersection::cellWindow(*inventory.grid, cube, piece.root);
+    auto window = materialWindow(inventory, cube, piece.root);
     clipPiece(window, inventory, cube, piece);
     for (unsigned side = 0; side < 6; ++side) {
         const auto normal = scaleVector(cube.axes[side / 2], side % 2 ? 1. : -1.);

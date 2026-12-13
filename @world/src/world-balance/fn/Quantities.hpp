@@ -8,10 +8,10 @@
 
 namespace derivean::world {
 
-[[nodiscard]] std::optional<MaterialBalance> makeBalance(double massKilograms, double enthalpyJoules,
+[[nodiscard]] std::optional<MaterialBalance> makeBalance(double massKilograms, double internalEnergyJoules,
                                                          Vector3Double momentumKilogramMetersPerSecond = {}) noexcept;
 [[nodiscard]] double massKilograms(const MaterialBalance& balance) noexcept;
-[[nodiscard]] double enthalpyJoules(const MaterialBalance& balance) noexcept;
+[[nodiscard]] double internalEnergyJoules(const MaterialBalance& balance) noexcept;
 [[nodiscard]] Vector3Double momentumKilogramMetersPerSecond(const MaterialBalance& balance) noexcept;
 
 [[nodiscard]] std::optional<AngularMomentum> makeAngularMomentum(Vector3Double kilogramSquareMetersPerSecond) noexcept;

@@ -34,7 +34,7 @@ void checkConversions(int& failures) {
     const auto limits = makeBalance(-0x1p77, -0x1p95, {0., -0x1p83, 0.});
     requireSimulationCondition(failures,
                                limits && limits->mass == smallest && massKilograms(*limits) == -0x1p77 &&
-                                   enthalpyJoules(*limits) == -0x1p95 &&
+                                   internalEnergyJoules(*limits) == -0x1p95 &&
                                    momentumKilogramMetersPerSecond(*limits).coordinateY == -0x1p83,
                                "Most negative counts survive projection");
     const QuantityCount leading = static_cast<QuantityCount>(UnsignedCount{1} << 110u);
@@ -46,14 +46,14 @@ void checkConversions(int& failures) {
                                "Project a wide count with a single rounding including its low bit");
 
     const MaterialBalance pattern{1, -1, {largest, smallest, 0}};
-    constexpr std::string_view expected = "1:00000000000000000000000000000001ffffffffffffffffffffffffffffffff"
+    constexpr std::string_view expected = "2:00000000000000000000000000000001ffffffffffffffffffffffffffffffff"
                                           "7fffffffffffffffffffffffffffffff80000000000000000000000000000000"
                                           "00000000000000000000000000000000";
     requireSimulationCondition(failures,
                                encodeBalance(pattern) == expected && decodeBalance(expected) == pattern &&
                                    !decodeBalance(expected.substr(1)) &&
                                    !decodeBalance(expected.substr(0, expected.size() - 1)) &&
-                                   !decodeBalance(std::string(expected).replace(0, 1, "2")) &&
+                                   !decodeBalance(std::string(expected).replace(0, 1, "1")) &&
                                    !decodeBalance(std::string(expected).replace(100, 1, "x")),
                                "Version, byte order, signed limits and invalid encodings");
 }
@@ -187,17 +187,17 @@ void checkRoutes(int& failures) {
         failures,
         postBalance(releasing, route, {0, 1}, 2) == MaterialBalance{} && !releasing.remainders.empty() &&
             postBalance(releasing, releasing.remainders.begin()->first, {}) == MaterialBalance{0, 1} &&
-            releasing.remainders.empty() && stock(releasing, route.source).enthalpy == -1 &&
-            stock(releasing, route.recipient).enthalpy == 1,
+            releasing.remainders.empty() && stock(releasing, route.source).internalEnergy == -1 &&
+            stock(releasing, route.recipient).internalEnergy == 1,
         "Release from a stored route even when the posting removes its own key");
     auto scarce = inventoryWithStock({5}, {2});
-    requireSimulationCondition(failures,
-                               postBalance(scarce, route, {0, 3}, 2) == MaterialBalance{} &&
-                                   postBalance(scarce, other, {3}) && !postBalance(scarce, route, {3, 1}) &&
-                                   scarce.remainders.at(route).enthalpy == 3 && stock(scarce, route.source).mass == 2 &&
-                                   postBalance(scarce, route, {0, -3}, 2) == MaterialBalance{} &&
-                                   scarce.remainders.empty(),
-                               "A scarce source rejects a second parcel and its independent tail can cancel");
+    requireSimulationCondition(
+        failures,
+        postBalance(scarce, route, {0, 3}, 2) == MaterialBalance{} && postBalance(scarce, other, {3}) &&
+            !postBalance(scarce, route, {3, 1}) && scarce.remainders.at(route).internalEnergy == 3 &&
+            stock(scarce, route.source).mass == 2 && postBalance(scarce, route, {0, -3}, 2) == MaterialBalance{} &&
+            scarce.remainders.empty(),
+        "A scarce source rejects a second parcel and its independent tail can cancel");
 }
 
 } // namespace

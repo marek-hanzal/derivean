@@ -51,7 +51,7 @@ inline bool overlaps(const MetricCube& first, const MetricCube& second) {
 // Rounding determines one mass in local units. All other channels use the
 // very same rational share. No projection of a remaining stock is written back.
 inline MaterialBalance apportion(const MaterialBalance& stock, QuantityCount mass) {
-    MaterialBalance amount{mass, flux::proportion(stock.enthalpy, mass, stock.mass)};
+    MaterialBalance amount{mass, flux::proportion(stock.internalEnergy, mass, stock.mass)};
     for (unsigned axis = 0; axis < 3; ++axis) {
         amount.momentum[axis] = flux::proportion(stock.momentum[axis], mass, stock.mass);
     }
@@ -60,7 +60,7 @@ inline MaterialBalance apportion(const MaterialBalance& stock, QuantityCount mas
 
 inline void subtract(MaterialBalance& stock, const MaterialBalance& amount) {
     stock.mass -= amount.mass;
-    stock.enthalpy -= amount.enthalpy;
+    stock.internalEnergy -= amount.internalEnergy;
     for (unsigned axis = 0; axis < 3; ++axis) {
         stock.momentum[axis] -= amount.momentum[axis];
     }

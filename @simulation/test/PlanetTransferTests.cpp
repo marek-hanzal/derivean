@@ -1,8 +1,11 @@
 #include "SimulationTestSupport.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
+#include "planet-probe/fn/PointMotion.hpp"
+#include "planet-transfer/fn/ApplyMaterialTransfer.hpp"
 #include "planet/fn/PlanetState.hpp"
 #include "world-balance/fn/Quantities.hpp"
 #include "world-body/fn/Ownership.hpp"
+#include "world-layout/fn/Layout.hpp"
 #include "world-layout/fn/SampleMaterial.hpp"
 #include "world-voxel/fn/ProbeVoxel.hpp"
 #include <algorithm>
@@ -12,7 +15,7 @@ namespace derivean::simulation::test {
 namespace {
 
 void checkExchange(int& failures, const planet::PlanetState& initial, const planet::MaterialTransfer& request) {
-    const planet::MaterialAction exchange = request;
+    // Topology belongs to the instantaneous exchange, before any pressure work.
     const auto& grid = *initial.grid;
     const auto cube = [&](auto site) {
         return world::probeCube(grid, grid.cellDirections[site.cellIndex], site.depthMeters, site.voxel);
@@ -21,15 +24,14 @@ void checkExchange(int& failures, const planet::PlanetState& initial, const plan
     const auto destination = cube(request.second);
     const auto& initialStock = *initial.materials->inventory;
     const auto before = world::sampleMaterial(initialStock, {}, source).value();
-    const auto first = planet::advancePlanet(initial, {0., 1.}, nullptr, &exchange);
-    requireSimulationCondition(failures,
-                               first && first->materials != initial.materials && initialStock.history.empty() &&
-                                   initialStock.partition.empty(),
-                               "Exchange publishes a new immutable stock and its refinement together");
+    const auto first = planet::applyMaterialTransfer(*initial.materials, request, {}, nullptr);
+    requireSimulationCondition(
+        failures, first && first != initial.materials && initialStock.history.empty() && initialStock.partition.empty(),
+        "Exchange publishes a new immutable stock and its refinement together");
     if (!first) {
         return;
     }
-    const auto& inventory = *first->materials->inventory;
+    const auto& inventory = *first->inventory;
     const auto recipient = world::sampleMaterial(inventory, inventory.partition, destination).value();
     requireSimulationCondition(failures,
                                recipient.geometry.parts.size() == 4 &&
@@ -59,28 +61,28 @@ void checkExchange(int& failures, const planet::PlanetState& initial, const plan
         requireSimulationNear(failures, "Specific lift work per metre", event.externalWorkJoules / (amount * lift),
                               surfaceGravity, .01 * surfaceGravity, "m/s²");
     }
-    const planet::MaterialAction merge = planet::VolumeCoarsening{request.second.cellIndex, request.second.depthMeters};
-    const auto merged = planet::advancePlanet(*first, {0., 2.}, nullptr, &merge);
+    const auto merge = planet::VolumeCoarsening{request.second.cellIndex, request.second.depthMeters};
+    const auto merged = planet::coarsenCalculation(*first, merge);
     requireSimulationCondition(
         failures,
-        merged && merged->materials->inventory->partition.empty() && !inventory.partition.empty() &&
-            merged->materials->inventory->lastTransferInstant == inventory.lastTransferInstant &&
-            merged->materials->inventory->nextIdentifier == inventory.nextIdentifier &&
-            merged->materials->inventory->blocks == inventory.blocks &&
-            merged->materials->inventory->history.size() == inventory.history.size() &&
-            !planet::advancePlanet(*merged, {0., 3.}, nullptr, &merge),
+        merged && merged->inventory->partition.empty() && !inventory.partition.empty() &&
+            merged->inventory->lastTransferInstant == inventory.lastTransferInstant &&
+            merged->inventory->nextIdentifier == inventory.nextIdentifier &&
+            merged->inventory->blocks == inventory.blocks &&
+            merged->inventory->history.size() == inventory.history.size() &&
+            !planet::coarsenCalculation(*merged, merge),
         "Changing resolution shares the material planes and preserves transfer time and identity");
     if (!merged) {
         return;
     }
-    const auto restored = planet::advancePlanet(*merged, {0., 3.}, nullptr, &exchange);
-    requireSimulationCondition(failures, restored.has_value(),
+    const auto restored = planet::applyMaterialTransfer(*merged, request, {0., 1.}, nullptr);
+    requireSimulationCondition(failures, restored != nullptr,
                                "The same command can exchange the transported cuts again");
     if (restored) {
-        const auto repeated = planet::advancePlanet(*restored, {0., 4.}, nullptr, &exchange);
-        requireSimulationCondition(failures, repeated.has_value(),
+        const auto repeated = planet::applyMaterialTransfer(*restored, request, {0., 2.}, nullptr);
+        requireSimulationCondition(failures, repeated != nullptr,
                                    "Returned fragments on their original wall can travel again");
-        const auto& stock = *restored->materials->inventory;
+        const auto& stock = *restored->inventory;
         const auto reading = world::sampleMaterial(stock, {}, source).value();
         for (const auto& share : before.shares) {
             const auto& origin = world::portionAt(initialStock, share.region.owners.front()).origin;
@@ -97,11 +99,51 @@ void checkExchange(int& failures, const planet::PlanetState& initial, const plan
     }
 }
 
+void checkPressureResponse(int& failures, const planet::PlanetState& initial) {
+    const planet::MaterialTransfer request{{2681, 750.}, {2681, 100000.}};
+    const planet::MaterialAction action = request;
+    const auto first = planet::advancePlanet(initial, {0., 1.e-6}, nullptr, &action);
+    requireSimulationCondition(failures, first && first->materials->flowOrigin.has_value(),
+                               "A short observation samples the evolving contact");
+    if (!first || !first->materials->flowOrigin) {
+        return;
+    }
+    const auto& start = *first->materials->flowOrigin->inventory;
+    const auto& grid = *initial.grid;
+    const auto destination = world::probeCube(grid, grid.cellDirections[2681], 100000., {}).centerMeters;
+    const auto owners = world::materialAtPoint(start, destination).owners;
+    if (owners.size() != 1) {
+        ++failures;
+        return;
+    }
+    const auto& address = owners.front();
+    const auto before = world::portionAt(start, address);
+    const auto& inventory = *first->materials->inventory;
+    const auto after = world::portionAt(inventory, address);
+    const auto point = planet::pointMotion(*first->materials, destination);
+    requireSimulationCondition(failures,
+                               inventory.lastTransferInstant == std::pair{0., 0.} &&
+                                   before.balance.mass == after.balance.mass &&
+                                   after.balance.internalEnergy > before.balance.internalEnergy && point &&
+                                   point->pressureAnomalyPascals < 0. && initial.materials->inventory->history.empty(),
+                               "Exchange happens at the origin, followed by pressure work at fixed parcel mass");
+    const auto continued = planet::advancePlanet(*first, {0., .001});
+    const auto direct = planet::advancePlanet(initial, {0., .001}, nullptr, &action);
+    requireSimulationCondition(failures,
+                               continued && direct &&
+                                   world::portionAt(*continued->materials->inventory, address).balance ==
+                                       world::portionAt(*direct->materials->inventory, address).balance &&
+                                   world::portionSupportCubicMeters(*continued->materials->inventory, address) ==
+                                       world::portionSupportCubicMeters(*direct->materials->inventory, address),
+                               "Intermediate observation leaves exact local work and deformation unchanged");
+}
+
 } // namespace
 
 int runPlanetTransferTests() {
     int failures = 0;
     const auto state = planet::initializePlanet().value();
+    checkPressureResponse(failures, state);
     checkExchange(failures, state, {{2681, 1499.875}, {2681, 1500.125}});
     checkExchange(failures, state, {{2681, 1500., {world::voxelEdgeMeters, 13., 21., 37.}}, {2681, 1500.25}});
     return failures;

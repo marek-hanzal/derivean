@@ -20,7 +20,8 @@ inline nlohmann::json describeRegion(const world::MaterialInventory& inventory, 
         record["version"] = identity.version;
         record["oxygenBalanceMilligramsPerKilogram"] =
             describePortionOxygen(identity, inventory.compositions.at(portion.composition));
-        record["specificEnthalpyJoulesPerKilogram"] = world::enthalpyJoules(balance) / world::massKilograms(balance);
+        record["specificInternalEnergyJoulesPerKilogram"] =
+            world::internalEnergyJoules(balance) / world::massKilograms(balance);
         owners.push_back(std::move(record));
     }
     nlohmann::json result{{"state", materialStateName(region.state)}, {"owners", std::move(owners)}};
@@ -60,7 +61,7 @@ inline nlohmann::json describeRegion(const world::MaterialInventory& inventory, 
         record["volumeFraction"] = share.volumeCubicMeters / volume;
         if (!share.region.owners.empty() || share.region.state == world::MaterialState::Empty) {
             record["projectedMassKilograms"] = share.massKilograms;
-            record["projectedEnthalpyJoules"] = share.enthalpyJoules;
+            record["projectedInternalEnergyJoules"] = share.internalEnergyJoules;
         }
         shares.push_back(std::move(record));
     }
@@ -84,24 +85,25 @@ inline nlohmann::json describeRegion(const world::MaterialInventory& inventory, 
     for (const auto& component : sample->components) {
         components.push_back({{"share", component.share}, {"boundarySquareMeters", component.boundarySquareMeters}});
     }
-    const auto enthalpy = world::specificEnthalpyAtPoint(inventory, cube.centerMeters);
-    return {{"centerMeters", describeCoordinates(cube.centerMeters)},
-            {"centerSpecificEnthalpyJoulesPerKilogram", enthalpy ? nlohmann::json(*enthalpy) : nullptr},
-            {"axes", describeColumns(cube.axes)},
-            {"edgeMeters", cube.edgeMeters},
-            {"volumeCubicMeters", volume},
-            {"parts", std::move(parts)},
-            {"centerMaterial", describeRegion(inventory, world::materialAtPoint(inventory, cube.centerMeters))},
-            {"minimumSpecificEnthalpyJoulesPerKilogram",
-             sample->minimumSpecificEnthalpy ? nlohmann::json(*sample->minimumSpecificEnthalpy) : nullptr},
-            {"maximumSpecificEnthalpyJoulesPerKilogram",
-             sample->maximumSpecificEnthalpy ? nlohmann::json(*sample->maximumSpecificEnthalpy) : nullptr},
-            {"shares", std::move(shares)},
-            {"ownerStocks", std::move(stocks)},
-            {"contacts", std::move(contacts)},
-            {"components", std::move(components)},
-            {"outsideCubicMeters", intersection.outsideCubicMeters},
-            {"closureErrorCubicMeters", intersection.closureErrorCubicMeters}};
+    const auto internalEnergy = world::specificInternalEnergyAtPoint(inventory, cube.centerMeters);
+    return {
+        {"centerMeters", describeCoordinates(cube.centerMeters)},
+        {"centerSpecificInternalEnergyJoulesPerKilogram", internalEnergy ? nlohmann::json(*internalEnergy) : nullptr},
+        {"axes", describeColumns(cube.axes)},
+        {"edgeMeters", cube.edgeMeters},
+        {"volumeCubicMeters", volume},
+        {"parts", std::move(parts)},
+        {"centerMaterial", describeRegion(inventory, world::materialAtPoint(inventory, cube.centerMeters))},
+        {"minimumSpecificInternalEnergyJoulesPerKilogram",
+         sample->minimumSpecificInternalEnergy ? nlohmann::json(*sample->minimumSpecificInternalEnergy) : nullptr},
+        {"maximumSpecificInternalEnergyJoulesPerKilogram",
+         sample->maximumSpecificInternalEnergy ? nlohmann::json(*sample->maximumSpecificInternalEnergy) : nullptr},
+        {"shares", std::move(shares)},
+        {"ownerStocks", std::move(stocks)},
+        {"contacts", std::move(contacts)},
+        {"components", std::move(components)},
+        {"outsideCubicMeters", intersection.outsideCubicMeters},
+        {"closureErrorCubicMeters", intersection.closureErrorCubicMeters}};
 }
 
 } // namespace derivean::simulation::planet

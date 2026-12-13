@@ -17,6 +17,8 @@ struct SilicateProfile {
     std::optional<magma::SilicateViscosity> viscosity{};
     bool fixedCrystalAssemblage{};
     bool extrapolatedLiquidPressure{};
+    double pressurePascals{};
+    double soundSpeedMetersPerSecond{};
 };
 
 } // namespace derivean::simulation::planet

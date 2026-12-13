@@ -1,4 +1,5 @@
 #include "SimulationTestSupport.hpp"
+#include "world-balance/fn/Posting.hpp"
 #include "world-balance/fn/Quantities.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
 #include "world-material/fn/Inventory.hpp"
@@ -43,7 +44,7 @@ void checkPalette(int& failures, const std::shared_ptr<const WorldGrid>& grid) {
                          definitionAt(otherView, 0).identity == definitionAt(materialAt(*stock, last), 0).identity;
         for (std::size_t index = 0; index < firstView.portions.size(); ++index) {
             preserved &= definitionAt(firstView, index).identity == contributions[index].identity &&
-                         enthalpyJoules(firstView.portions[index].balance) == static_cast<double>(index);
+                         internalEnergyJoules(firstView.portions[index].balance) == static_cast<double>(index);
         }
         requireSimulationCondition(failures, preserved, "Local widening preserves both palettes and quantities");
         requireSimulationCondition(failures,
@@ -52,6 +53,29 @@ void checkPalette(int& failures, const std::shared_ptr<const WorldGrid>& grid) {
                                    "Same elemental recipe can have distinct structures");
         std::ranges::reverse(definitions);
     }
+}
+
+void checkIdentity(int& failures, const std::shared_ptr<const WorldGrid>& grid) {
+    const MaterialDefinition first{{"rock", 1}, "solid"};
+    const MaterialDefinition second{{"rock", 2}, "solid"};
+    const MaterialComposition recipe{{{"iron", 1.}}};
+    auto inventory = makeInventory(grid, {first, second}, {recipe}, {"assembly"}).value();
+    const VolumeAddress source{centerBlock, {0, 0, 0}};
+    const VolumeAddress target{centerBlock, {1, 0, 0}};
+    MaterialContribution donor{first.identity, {makeBalance(2., 10.).value(), 0, 0, source}};
+    const MaterialContribution receiver{second.identity, donor.portion};
+    requireSimulationCondition(failures,
+                               assignMaterial(inventory, source, std::array{donor}) &&
+                                   assignMaterial(inventory, target, std::array{receiver}),
+                               "Same elements, two versions");
+    donor.portion.identifier = materialAt(inventory, source).portions[0].identifier;
+    donor.identity = second.identity;
+    requireSimulationCondition(failures,
+                               !postBalance(inventory, {{source, 0}, {target, 0}}, {1, 2}, 0) &&
+                                   !replaceMaterial(inventory, source, std::array{donor}) &&
+                                   definitionAt(materialAt(inventory, source), 0).identity == first.identity &&
+                                   materialAt(inventory, source).portions[0].balance == donor.portion.balance,
+                               "Matching composition cannot merge or relabel two versions of a material");
 }
 
 void checkRanges(int& failures, const std::shared_ptr<const WorldGrid>& grid) {
@@ -84,8 +108,8 @@ void checkRanges(int& failures, const std::shared_ptr<const WorldGrid>& grid) {
     requireSimulationCondition(failures,
                                assignMaterial(*stock, empty, {}) &&
                                    materialAt(*stock, empty).state == MaterialState::Empty &&
-                                   !specificEnthalpyJoulesPerKilogram(materialAt(*stock, empty)),
-                               "An empty volume has no specific enthalpy");
+                                   !specificInternalEnergyJoulesPerKilogram(materialAt(*stock, empty)),
+                               "An empty volume has no specific internal energy");
     const auto last = grid->panelWidth - 1;
     const VolumeAddress corner{centerBlock, {last, last, last}};
     requireSimulationCondition(failures,
@@ -105,7 +129,7 @@ void checkRanges(int& failures, const std::shared_ptr<const WorldGrid>& grid) {
                                    view.portions.data() == materialAt(*stock, source).portions.data() &&
                                    momentumKilogramMetersPerSecond(view.portions[0].balance).coordinateX == 1. &&
                                    momentumKilogramMetersPerSecond(view.portions[1].balance).coordinateX == -1. &&
-                                   specificEnthalpyJoulesPerKilogram(view) == 3.,
+                                   specificInternalEnergyJoulesPerKilogram(view) == 3.,
                                "Separate budgets and signed energy at the original extent");
 }
 
@@ -116,6 +140,7 @@ int runWorldMaterialTests() {
     const auto grid = world::buildWorldGrid(3, std::array{2., 3., 5.}, 3.);
     checkPalette(failures, grid);
     checkRanges(failures, grid);
+    checkIdentity(failures, grid);
     return failures;
 }
 

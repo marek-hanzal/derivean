@@ -39,7 +39,13 @@ namespace derivean::simulation::magma {
 [[nodiscard]] inline std::optional<chemistry::ElementMasses> silicateFractions(
     const world::MaterialComposition& composition) {
     chemistry::ElementMasses fractions{};
+    std::size_t next = 0;
     for (const auto& [name, fraction] : composition.massFractions) {
+        if (next < fractions.size() && name == chemistry::elementNames[next]) {
+            fractions[next++] = fraction;
+            continue;
+        }
+        next = fractions.size();
         const auto iterator = std::ranges::find(chemistry::elementNames, name);
         if (iterator == chemistry::elementNames.end()) {
             return {};

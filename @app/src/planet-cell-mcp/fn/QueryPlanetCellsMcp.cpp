@@ -59,6 +59,18 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
     if (request.field == PlanetCellQueryField::IncidentSolarEnergyJoulesPerSquareMeter && !solarEnergyIntervalSeconds) {
         return {{}, std::string("Solar energy unavailable. Advance by at most one mean solar day and wait for ready.")};
     }
+    const auto descriptor =
+        std::ranges::find(planetCellQueryFieldDescriptors, request.field, &PlanetCellQueryFieldDescriptor::field);
+    if (descriptor == planetCellQueryFieldDescriptors.end()) {
+        return {{}, std::string("Unsupported cell query field.")};
+    }
+    const render::world::PlanetSurfaceMapLayer* layer = nullptr;
+    if (descriptor->depthLayer) {
+        layer = confirmedDepthLayer(context, *descriptor->depthLayer);
+        if (!layer) {
+            return {{}, std::string("Material field unavailable at the selected depth.")};
+        }
+    }
     std::vector<MatchedPlanetCellSample> matchedSamples;
     matchedSamples.reserve(grid.totalCellCount);
     double matchingAreaSquareMeters = 0.0;
@@ -86,8 +98,8 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
         case PlanetCellQueryField::SilicateMassKilograms:
             fieldValue = state.materials->magmaOcean.cells[cellIndex].silicateMassKilograms;
             break;
-        case PlanetCellQueryField::EnthalpyJoules:
-            fieldValue = state.materials->magmaOcean.cells[cellIndex].enthalpyJoules;
+        case PlanetCellQueryField::InternalEnergyJoules:
+            fieldValue = state.materials->magmaOcean.cells[cellIndex].internalEnergyJoules;
             break;
         case PlanetCellQueryField::PotentialTemperatureKelvin:
             fieldValue = state.materials->magmaOcean.cells[cellIndex].potentialTemperatureKelvin;
@@ -99,7 +111,11 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
             fieldValue = state.materials->magmaOcean.cells[cellIndex].upperLayerBuoyancyMetersPerSecondSquared;
             break;
         default:
-            return {{}, std::string("Unsupported cell query field.")};
+            if (!layer) {
+                return {{}, std::string("Missing depth layer for material field.")};
+            }
+            fieldValue = layer->values[cellIndex];
+            break;
         }
         if (!std::isfinite(fieldValue) || !std::isfinite(areaSquareMeters) || areaSquareMeters <= 0.0) {
             continue;
@@ -194,6 +210,9 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
             for (std::size_t rank = 0U; rank < resultCount; ++rank) {
                 const auto& sample = matchedSamples[rank];
                 auto cell = buildPlanetCellMcpReadings(state, sample.cellIndex);
+                if (layer) {
+                    cell[std::string(descriptor->name)] = sample.value;
+                }
                 cell["value"] = sample.value;
                 selectedCells.push_back(std::move(cell));
             }
@@ -210,8 +229,8 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
              {"epochSeconds", state.clock.epochSeconds},
              {"localSeconds", state.clock.localSeconds},
          }},
-        {"field", std::string(planetCellQueryFieldName(request.field))},
-        {"unit", std::string(planetCellQueryFieldUnit(request.field))},
+        {"field", std::string(descriptor->name)},
+        {"unit", std::string(descriptor->unit)},
         {"solarEnergyIntervalSeconds", solarEnergyIntervalSeconds},
         {"order", std::string(planetCellQueryOrderName(request.order))},
         {"totalCellCount", grid.totalCellCount},
@@ -221,6 +240,9 @@ McpToolCallOutcome queryPlanetCellsMcp(const PlanetCellMcpContext& context, cons
         {"statistics", std::move(statistics)},
         {"cells", std::move(selectedCells)},
     };
+    if (layer) {
+        payload["depthMeters"] = context.depthMeters;
+    }
     return {std::move(payload), std::nullopt};
 }
 

@@ -1,15 +1,23 @@
 #include "world-archive/fn/ValidateInventory.hpp"
 #include "world-archive/fn/Encoding.hpp"
 #include "world-body/fn/Ownership.hpp"
+#include "world-body/fn/Surface.hpp"
 #include "world-layout/fn/PatchGeometry.hpp"
 #include "world-volume/fn/Partition.hpp"
 #include <algorithm>
+#include <cmath>
 
 namespace derivean::world::archive {
 namespace {
-void checkPortion(const MaterialInventory& inventory, const MaterialPortion& portion) {
+void checkPortion(const MaterialInventory& inventory, RecordedOwners& owners, const MaterialPortion& portion,
+                  const MaterialIdentity& identity) {
     require(portion.identifier && portion.identifier < inventory.nextIdentifier && validPortion(inventory, portion),
             "Invalid checkpoint portion");
+    const auto previous = owners.historical.find(portion.identifier);
+    require(previous == owners.historical.end() ||
+                (previous->second.first == identity && previous->second.second == portion.composition),
+            "Checkpoint stock changed material or composition");
+    owners.live.push_back(portion.identifier);
 }
 
 void checkLayout(const MaterialLayout& layout, std::size_t count) {
@@ -25,11 +33,16 @@ void checkLayout(const MaterialLayout& layout, std::size_t count) {
         check(insert.fill);
         check(insert.other);
     }
-    require(layout.supportCubicMeters.size() == count, "Invalid checkpoint support");
+    require(layout.supportCubicMeters.size() == count && std::ranges::all_of(layout.supportCubicMeters,
+                                                                             [](double volume) {
+                                                                                 return volume > 0. &&
+                                                                                        std::isfinite(volume);
+                                                                             }),
+            "Invalid checkpoint support");
 }
 } // namespace
 
-void validateBlock(const MaterialInventory& inventory, const MaterialBlock& block) {
+void validateBlock(const MaterialInventory& inventory, const MaterialBlock& block, RecordedOwners& owners) {
     const auto width = inventory.grid->panelWidth;
     require(block.ranges.size() == width * width, "Wrong checkpoint block width");
     for (auto index : block.palette) {
@@ -43,8 +56,9 @@ void validateBlock(const MaterialInventory& inventory, const MaterialBlock& bloc
             }
         },
         block.codes);
-    for (const auto& portion : block.portions) {
-        checkPortion(inventory, portion);
+    const MaterialView contents{.portions = block.portions, .block = &block, .inventory = &inventory};
+    for (std::size_t index = 0; index < block.portions.size(); ++index) {
+        checkPortion(inventory, owners, block.portions[index], definitionAt(contents, index).identity);
     }
     std::vector<std::uint8_t> assigned(block.portions.size());
     std::size_t covered = 0;
@@ -65,7 +79,9 @@ void validateBlock(const MaterialInventory& inventory, const MaterialBlock& bloc
     require(covered == assigned.size(), "Orphaned checkpoint portions");
 }
 
-void validateMetadata(const MaterialInventory& inventory) {
+RecordedOwners recordOwners(const MaterialInventory& inventory) {
+    require(validSurfaceDisplacements(inventory), "Invalid surface displacement field");
+    RecordedOwners owners;
     const auto& grid = *inventory.grid;
     require(
         inventory.nextIdentifier &&
@@ -76,40 +92,81 @@ void validateMetadata(const MaterialInventory& inventory) {
                     inventory.definitions.end(),
                 "Unknown material identity");
     };
-    require(validPartition(grid, inventory.partition), "Invalid checkpoint subdivision");
-    for (const auto& [root, layout] : inventory.layouts) {
-        const auto view = materialAt(inventory, root);
-        require(view.state != MaterialState::Unavailable && root == view.owner, "Missing layout owner");
-        checkLayout(layout, view.portions.size());
+    const auto record = [&](std::uint64_t identifier, const MaterialIdentity& material, std::size_t composition) {
+        known(material);
+        require(identifier && identifier < inventory.nextIdentifier && composition < inventory.compositions.size(),
+                "Invalid historical stock");
+        const auto [entry, added] = owners.historical.try_emplace(identifier, material, composition);
+        require(added || (entry->second.first == material && entry->second.second == composition),
+                "Conflicting material history");
+    };
+    for (const auto& event : inventory.history) {
+        record(event.sourceIdentifier, event.material, event.composition);
+        record(event.recipientIdentifier, event.recipientMaterial, event.recipientComposition);
+        require(event.originEvent < inventory.events.size() && validAddress(grid, event.origin) &&
+                    event.amount.mass >= 0 &&
+                    (!event.amount.mass ||
+                     (event.material == event.recipientMaterial && event.composition == event.recipientComposition)),
+                "Invalid checkpoint history");
     }
     for (const auto& [identity, part] : inventory.movingParts) {
         checkLayout(part.layout, part.portions.size());
         for (const auto& contribution : part.portions) {
-            checkPortion(inventory, contribution.portion);
+            checkPortion(inventory, owners, contribution.portion, contribution.identity);
             known(contribution.identity);
         }
+        require(!part.indexedRoots.empty(), "Unindexed moving owner");
         for (const auto& root : part.indexedRoots) {
-            require(inventory.partIndex.contains(root), "Missing moving owner index");
+            const auto entries = inventory.partIndex.find(root);
+            require(entries != inventory.partIndex.end() &&
+                        std::ranges::find(entries->second, identity, &PartPatchAddress::part) != entries->second.end(),
+                    "Missing moving owner index");
         }
     }
     for (const auto& [root, entries] : inventory.partIndex) {
         require(validAddress(grid, root), "Invalid moving owner address");
         for (const auto& entry : entries) {
+            require(inventory.movingParts.contains(entry.part), "Missing moving owner");
             const auto& part = inventory.movingParts.at(entry.part);
             require(entry.patch < part.layout.patches.size() &&
                         std::ranges::find(part.indexedRoots, root) != part.indexedRoots.end(),
                     "Invalid moving owner reference");
         }
     }
-    for (const auto& [route, balance] : inventory.remainders) {
-        static_cast<void>(portionAt(inventory, route.source));
-        static_cast<void>(portionAt(inventory, route.recipient));
+    return owners;
+}
+
+void validateMetadata(const MaterialInventory& inventory, RecordedOwners& owners) {
+    std::ranges::sort(owners.live);
+    require(std::ranges::adjacent_find(owners.live) == owners.live.end(), "Duplicate checkpoint stock");
+    const auto& grid = *inventory.grid;
+    require(validPartition(grid, inventory.partition), "Invalid checkpoint subdivision");
+    for (const auto& [root, layout] : inventory.layouts) {
+        const auto view = materialAt(inventory, root);
+        require(view.state != MaterialState::Unavailable && root == view.owner, "Missing layout owner");
+        checkLayout(layout, view.portions.size());
     }
-    for (const auto& event : inventory.history) {
-        known(event.material);
-        require(event.composition < inventory.compositions.size() && event.originEvent < inventory.events.size() &&
-                    validAddress(grid, event.origin),
-                "Invalid checkpoint history");
+    for (const auto& [route, balance] : inventory.remainders) {
+        const auto valid = [&](const PortionAddress& address) {
+            const auto* root = std::get_if<VolumeAddress>(&address.owner);
+            if (!root) {
+                return false;
+            }
+            const auto view = materialAt(inventory, *root);
+            return view.owner == *root && address.ordinal < view.portions.size();
+        };
+        require(!balance.mass && valid(route.source) && valid(route.recipient) &&
+                    identityAt(inventory, route.source) == identityAt(inventory, route.recipient) &&
+                    portionAt(inventory, route.source).composition == portionAt(inventory, route.recipient).composition,
+                "Invalid stock remainder");
+    }
+    for (const auto& [face, balance] : inventory.faceContinuation.remainders) {
+        require(!balance.mass && std::ranges::binary_search(owners.live, face.source) &&
+                    std::ranges::binary_search(owners.live, face.recipient),
+                "Invalid contact remainder");
+    }
+    for (const auto& [identifier, outlet] : inventory.faceContinuation.nextOutlet) {
+        require(std::ranges::binary_search(owners.live, identifier), "Missing face outlet owner");
     }
 }
 } // namespace derivean::world::archive

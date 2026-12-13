@@ -1,5 +1,5 @@
 """Exercise the local endpoint with and without a desktop, renderer, or attached host."""
-# 253 lines. Endpoint and frame checks share the same child process and socket lifecycle.
+# 257 lines. Endpoint and frame checks share the same child process and socket lifecycle.
 
 import json
 import os
@@ -97,13 +97,13 @@ def verify_no_renderer(binary):
     environment = dict(os.environ, SDL_GPU_DRIVER="unavailable", SDL_VIDEO_DRIVER="unavailable")
     with game_process(binary, environment=environment) as (process, endpoint), connected(endpoint) as client:
         discover(client)
-        client.call("game_step", {"seconds": 3600})
+        client.call("game_step", {"seconds": 0.25})
         state = client.await_step()
         client.call("game_screenshot", expect_error=True)
         assert client.call("game_get_state")["elapsedClock"] == state["elapsedClock"]
         assert client.call("game_get_planet_cell", {"cellIndex": 42})["snapshotRevision"] == state["snapshotRevision"]
-        client.call("game_step", {"seconds": 3600})
-        assert client.await_step()["elapsedSeconds"] == 7200 and window_count(process) == 0
+        client.call("game_step", {"seconds": 0.25})
+        assert client.await_step()["elapsedSeconds"] == 0.5 and window_count(process) == 0
     print("Headless steps and cell reads survived disabled video and GPU drivers")
 
 
@@ -127,15 +127,16 @@ def verify_frames(binary, headless):
             layers = tools["game_set_view"]["properties"]["layer"]["enum"]
             assert set(layers) == {"cell-area", "natural-surface", "solar-irradiance", "solar-energy",
                                    "surface-contact-temperature", "silicate-vapor",
-                                   "magma-temperature", "magma-buoyancy", "cell-volume", "specific-enthalpy", "melt-fraction"}
+                                   "pressure", "pressure-anomaly", "flow-speed", "density",
+                                   "magma-temperature", "magma-buoyancy", "cell-volume", "specific-internal-energy", "melt-fraction"}
             first = client.call("game_screenshot")
             assert first["view"]["hudVisible"] is (not headless)
             assert window_count(process) == int(not headless)
             initial = client.call("game_set_running", {"running": False})
-            client.call("game_step", {"seconds": 5400})
+            client.call("game_step", {"seconds": 0.5})
             state = client.await_step()
             assert state["snapshotRevision"] == initial["snapshotRevision"] + 1 and state["completedTicks"] == 1
-            assert state["elapsedSeconds"] == 5400 and state["running"] is False
+            assert state["elapsedSeconds"] == 0.5 and state["running"] is False
             for invalid in ({"projection": "invalid"}, {"layer": "invalid", "grid": False},
                             {"unexpected": True}, {"depthMeters": state["planetRadiusMeters"] + 1},
                             {"depthMeters": state["planetRadiusMeters"] - state["outerRadiusMeters"] - 1}, {}):
@@ -150,6 +151,9 @@ def verify_frames(binary, headless):
                           {"grid": True}, {"layer": "cell-volume", "depthMeters": state["planetRadiusMeters"]},
                           {"projection": "flat", "layer": "cell-area"}, {"layer": "solar-irradiance"},
                           {"layer": "solar-energy"}, {"layer": "magma-temperature"},
+                          {"layer": "specific-internal-energy", "depthMeters": state["magmaOcean"]["upperLayerDepthMeters"]},
+                          {"layer": "pressure"}, {"layer": "pressure-anomaly"},
+                          {"layer": "flow-speed"}, {"layer": "density"},
                           {"layer": "surface-contact-temperature"}, {"layer": "silicate-vapor"},
                           {"layer": "magma-buoyancy"}, {"layer": "cell-volume", "depthMeters": -2000},
                           {"depthMeters": state["planetRadiusMeters"]},

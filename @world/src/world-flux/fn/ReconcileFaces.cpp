@@ -14,7 +14,8 @@ bool combine(MaterialBalance& total, const MaterialBalance& addition) {
             return false;
         }
     }
-    return addition.mass == 0 && !__builtin_add_overflow(total.enthalpy, addition.enthalpy, &total.enthalpy);
+    return addition.mass == 0 &&
+           !__builtin_add_overflow(total.internalEnergy, addition.internalEnergy, &total.internalEnergy);
 }
 
 bool includes(const DirectedFace& outer, const DirectedFace& inner) {
@@ -52,7 +53,7 @@ bool contact(FaceContinuation& continuation, const DirectedFace& face, FacePropo
         value -= residual;
         return residual;
     };
-    MaterialBalance residual{0, release(request.amount.enthalpy)};
+    MaterialBalance residual{0, release(request.amount.internalEnergy)};
     for (unsigned axis = 0; axis < 3; ++axis) {
         residual.momentum[axis] = release(request.amount.momentum[axis]);
     }
@@ -93,10 +94,10 @@ bool apportion(FaceContinuation& continuation, const MaterialPortion& source, st
         const auto fraction = [&](QuantityCount value) {
             return flux::proportion(value, cumulative.mass, balance.mass);
         };
-        cumulative.enthalpy = fraction(balance.enthalpy);
+        cumulative.internalEnergy = fraction(balance.internalEnergy);
         auto& accepted = request->amount;
         accepted.mass = cumulative.mass - previous.mass;
-        accepted.enthalpy = cumulative.enthalpy - previous.enthalpy;
+        accepted.internalEnergy = cumulative.internalEnergy - previous.internalEnergy;
         for (unsigned axis = 0; axis < 3; ++axis) {
             cumulative.momentum[axis] = fraction(balance.momentum[axis]);
             accepted.momentum[axis] = cumulative.momentum[axis] - previous.momentum[axis];

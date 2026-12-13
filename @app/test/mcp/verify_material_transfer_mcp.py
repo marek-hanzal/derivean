@@ -16,7 +16,7 @@ def probe(client, site, **filters):
 
 def quantities(record):
     version, balance = record["exactBalance"].split(":")
-    assert version == "1" and len(balance) == 160
+    assert version == "2" and len(balance) == 160
     return tuple(int.from_bytes(bytes.fromhex(balance[offset:offset + 32]), "big", signed=True)
                  for offset in range(0, 160, 32))
 
@@ -34,7 +34,19 @@ def exact_stocks(client, cell):
     return totals
 
 
-def check_exchange(client, cell, tilted):
+def internal_contact_area(voxel, history):
+    # Pressure can shrink the parcel inside the fixed probe and expose a ribbon of
+    # host material. Only contacts between arriving owners belong to the carried cut.
+    arrived = {event["recipient"]["identifier"] for event in history
+               if event["recipient"]["centerMeters"] == voxel["centerMeters"]}
+    shares = {index for index, share in enumerate(voxel["shares"])
+              if any(owner["identifier"] in arrived for owner in share["owners"])}
+    assert shares
+    return math.fsum(contact["areaSquareMeters"] for contact in voxel["contacts"]
+                     if contact["firstShare"] in shares and contact["secondShare"] in shares)
+
+
+def check_exchange(client, cell, tilted, control_stocks):
     state = client.call("game_reset", {"seed": "42"})
     assert not state["running"] and not state["materialTransfers"]
     first = {"cellIndex": cell, "depthMeters": 1499.875}
@@ -46,10 +58,9 @@ def check_exchange(client, cell, tilted):
     command = {
         "worldRunIdentifier": state["worldRunIdentifier"],
         "snapshotRevision": state["snapshotRevision"],
-        "durationSeconds": 1,
+        "durationSeconds": 1e-10,
         "transfer": {"first": first, "second": second},
     }
-    initial_stocks = exact_stocks(client, cell)
     assert len(state["chemistry"]["atomMoles"]) == 25
     before = [probe(client, site)["voxel"] for site in (first, second)]
     for field in ("snapshotRevision", "worldRunIdentifier", "durationSeconds"):
@@ -62,12 +73,13 @@ def check_exchange(client, cell, tilted):
     assert result["status"] == "ready" and not result["running"], result["status"]
     assert result["magmaOcean"]["initialStateOnly"] is False
     assert result["snapshotRevision"] == state["snapshotRevision"] + 1
-    assert result["elapsedSeconds"] == result["acceptedTicks"] == result["completedTicks"] == 1
+    assert result["elapsedSeconds"] == command["durationSeconds"]
+    assert result["acceptedTicks"] == result["completedTicks"] == 1
     client.call("game_transfer_material", command, expect_error=True)
-    assert exact_stocks(client, cell) == initial_stocks
+    assert exact_stocks(client, cell) == control_stocks
     assert result["chemistry"]["gasStandardReference"] == state["chemistry"]["gasStandardReference"]
     history = result["materialTransfers"]
-    assert history and all(event["clock"] == result["elapsedClock"] for event in history)
+    assert history and all(event["clock"] == state["elapsedClock"] for event in history)
     for event in history:
         assert event["massKilograms"] > 0 and event["exactBalance"]
         identifier = event["recipient"]["identifier"]
@@ -85,16 +97,16 @@ def check_exchange(client, cell, tilted):
         for owner in voxel["centerMaterial"]["owners"]:
             oxygen = owner["oxygenBalanceMilligramsPerKilogram"]
             assert oxygen and oxygen == stocks[owner["identifier"]]["oxygenBalanceMilligramsPerKilogram"]
-        assert profile["specificEnthalpyJoulesPerKilogram"] == voxel["centerSpecificEnthalpyJoulesPerKilogram"]
+        assert profile["specificInternalEnergyJoulesPerKilogram"] == voxel["centerSpecificInternalEnergyJoulesPerKilogram"]
         assert all("impactHeatingJoules" not in portion for portion in profile["portions"])
-        for key in ("volumeCubicMeters", "projectedMassKilograms", "projectedEnthalpyJoules"):
+        for key in ("volumeCubicMeters", "projectedMassKilograms", "projectedInternalEnergyJoules"):
             # A double-precision position at planet radius resolves about a nanometre.
             # Allow the corresponding uncertainty on the two faces of a 125 mm probe.
             expected = sum(share[key] for share in source["shares"])
             actual = sum(share[key] for share in voxel["shares"])
             assert math.isclose(actual, expected, rel_tol=1e-7), (site, key, actual, expected)
         expected = sum(contact["areaSquareMeters"] for contact in source["contacts"])
-        actual = sum(contact["areaSquareMeters"] for contact in voxel["contacts"])
+        actual = internal_contact_area(voxel, history)
         # A returning single parcel can acquire multiple owners across a root wall.
         if source["contacts"] or not tilted:
             assert math.isclose(actual, expected, rel_tol=1e-7), (site, actual, expected)
@@ -108,17 +120,52 @@ def check_exchange(client, cell, tilted):
     for field in ("elapsedClock", "snapshotRevision", "worldRunIdentifier", "materialTransfers"):
         assert rejected[field] == result[field], field
     assert probe(client, second) == confirmed
-    assert exact_stocks(client, cell) == initial_stocks
-    client.call("game_step", {"seconds": 1})
+    assert exact_stocks(client, cell) == control_stocks
+    client.call("game_step", {"seconds": command["durationSeconds"]})
     retry = client.await_step()
     assert retry["status"] == "ready" and retry["materialTransfers"] == history
+
+
+def verify_pressure_response(client, cell):
+    state = client.call("game_reset", {"seed": "42"})
+    first, second = (dict(cellIndex=cell, depthMeters=depth) for depth in (750, 100000))
+    client.call("game_transfer_material", dict(worldRunIdentifier=state["worldRunIdentifier"],
+                                               snapshotRevision=state["snapshotRevision"], durationSeconds=1e-10,
+                                               transfer=dict(first=first, second=second)))
+    result = client.await_step()
+    assert result["status"] == "ready"
+    previous = {}
+    for duration in (0, 1e-6):
+        if duration:
+            client.call("game_step", {"seconds": duration})
+            result = client.await_step()
+            assert result["status"] == "ready"
+        for site, order, sign in ((first, "descending", 1), (second, "ascending", -1)):
+            depth = site["depthMeters"]
+            client.call("game_set_view", dict(layer="pressure-anomaly", depthMeters=depth))
+            anomaly = "pressureAnomalyPascals"
+            ranked = client.call("game_query_planet_cells", dict(field=anomaly, order=order, limit=1))
+            assert ranked["snapshotRevision"] == result["snapshotRevision"] and ranked["depthMeters"] == depth
+            extreme = ranked["cells"][0]
+            profile = probe(client, site)["materialProfile"]
+            assert extreme["cellIndex"] == cell and extreme["value"] == profile[anomaly]
+            # The compressed parcel expands, while the other compresses.
+            magnitude = sign * profile[anomaly]
+            assert 0 < magnitude < previous.get(depth, math.inf)
+            previous[depth] = magnitude
 
 
 def verify_material_transfers(binary):
     with open_game(binary, "--generation-inspector") as client:
         assert "game_transfer_material" in discover(client)
+        # Compare identical endpoints. Fluxes now change both stocks even without a transfer.
+        client.call("game_reset", {"seed": "42"})
+        client.call("game_step", {"seconds": 1e-10})
+        assert client.await_step()["status"] == "ready"
+        control_stocks = exact_stocks(client, 2681)
         for tilted in (False, True):
-            check_exchange(client, 2681, tilted)
+            check_exchange(client, 2681, tilted, control_stocks)
+        verify_pressure_response(client, 2681)
         print("Paused material exchanges, both probes and portion histories agree")
 
 

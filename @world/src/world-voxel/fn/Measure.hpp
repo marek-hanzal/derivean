@@ -16,7 +16,8 @@ inline double extent(const MetricCube& cube, int axis) noexcept {
     return sum * cube.edgeMeters * 0.5;
 }
 
-std::optional<RadialCut> radialCut(const WorldGrid& grid, const MetricCube& cube, int axis, double index);
+std::optional<RadialCut> radialCut(const WorldGrid& grid, const MetricCube& cube, int axis, double index,
+                                   double displacementMeters = 0.);
 double cartesianVolume(const MetricCube& cube, const VolumeBounds& bounds);
 double panelVolume(const WorldGrid& grid, const MetricCube& cube, std::uint32_t block, const VolumeBounds& bounds);
 double exteriorVolume(const WorldGrid& grid, const MetricCube& cube);

@@ -60,8 +60,9 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
         return false;
     }
 
-    if (materialsChanged && (result.map.inventory != next.materials->inventory ||
-                             !render::world::setVolumeDepth(result.map, session.surfaceMap.volumeDepthMeters))) {
+    if (materialsChanged &&
+        (result.map.materials != next.materials || result.map.inventory != next.materials->inventory ||
+         !render::world::setVolumeDepth(result.map, session.surfaceMap.volumeDepthMeters))) {
         return false;
     }
 
@@ -85,10 +86,9 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
         if (materialsChanged) {
             // The grid is unchanged. Keep the volume slice selected while the worker was running.
             session.surfaceMap.inventory = std::move(result.map.inventory);
-            session.surfaceMap.silicateShells = std::move(result.map.silicateShells);
-            session.surfaceMap.referencePotentialTemperatureKelvin = result.map.referencePotentialTemperatureKelvin;
+            session.surfaceMap.materials = std::move(result.map.materials);
             session.surfaceMap.cellVolume = std::move(result.map.cellVolume);
-            session.surfaceMap.specificEnthalpy = std::move(result.map.specificEnthalpy);
+            session.surfaceMap.materialSlice = std::move(result.map.materialSlice);
             session.surfaceMap.surfaceContactTemperature = std::move(result.map.surfaceContactTemperature);
             session.surfaceMap.silicateVapor = std::move(result.map.silicateVapor);
             session.surfaceMap.magmaTemperature = std::move(result.map.magmaTemperature);

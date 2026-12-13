@@ -61,6 +61,10 @@ namespace derivean::simulation::planet {
         {"address", describeAddress(sample->address)},
         {"volumeCubicMeters", sample->volumeCubicMeters},
         {"depthMeters", depthMeters},
+        {"surfaceDisplacementMeters",
+         materials.inventory->surfaceDisplacementsMeters.empty()
+             ? 0.
+             : materials.inventory->surfaceDisplacementsMeters.at(world::locateSurfaceCell(grid, direction))},
         {"innerRadiusOnRayMeters", sample->innerRadiusOnRayMeters},
         {"outerRadiusOnRayMeters", sample->outerRadiusOnRayMeters},
         {"planetRadiusMeters", grid.planetRadiusMeters},

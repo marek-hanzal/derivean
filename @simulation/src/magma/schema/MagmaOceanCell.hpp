@@ -8,7 +8,8 @@ namespace derivean::simulation::magma {
 // are mass-weighted over the entire column.
 struct MagmaOceanCell {
     double silicateMassKilograms = 0.0;
-    double enthalpyJoules = 0.0;
+    double internalEnergyJoules{};
+    double potentialEnthalpyJoules{};
     double potentialTemperatureKelvin = 0.0;
     double meltFraction = 0.0;
     chemistry::ElementMasses elements{};

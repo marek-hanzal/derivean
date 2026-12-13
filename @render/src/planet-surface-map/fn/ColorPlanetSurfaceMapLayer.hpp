@@ -19,7 +19,8 @@ inline void colorPlanetSurfaceMapLayer(PlanetSurfaceMapLayer& layer,
     const auto [minimumValue, maximumValue] = std::ranges::minmax(layer.values);
     layer.minimum = minimumValue;
     layer.maximum = maximumValue;
-    const auto [lowerBound, upperBound] = surfaceMapScaleBounds(mode, minimumValue, maximumValue);
+    const auto [lowerBound, upperBound] =
+        surfaceMapScaleBounds(mode, minimumValue, maximumValue, layer.displayResolution);
     for (std::size_t cellIndex = 0U; cellIndex < layer.values.size(); ++cellIndex) {
         const double fraction = upperBound > lowerBound
                                     ? (layer.values[cellIndex] - lowerBound) / (upperBound - lowerBound)

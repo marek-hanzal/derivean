@@ -284,3 +284,12 @@ Historical methods for coupled planetary evolution and their literature are pres
   - **Informs:** Automated C++23 source formatting (`.clang-format`), static analysis (`.clang-tidy`), and runtime sanitizer tasks in `mise.toml` and `@simulation/mise.toml`.
 - **Kucherenko, A., and contributors (2026).** *jscpd 5.4.2* (MIT License). https://github.com/kucherenko/jscpd
   - **Informs:** Token-based zero-clone duplication detection configured in `jscpd.json` and `mise.toml`.
+
+## Local silicate energy
+
+- **Manolopoulos, D. E. (undated, accessed 2026).** [Introduction to Chemical Thermodynamics](https://manolopoulos.chem.ox.ac.uk/downloads/thermo2.pdf#page=5), University of Oxford, first-year Michaelmas lectures. Equations B2, B12, C6 and E1 give reversible pressure work, the isothermal volume derivative of internal energy and the fixed-volume heat capacity. `Compression.cpp` uses these identities with the [mantle reference data](#mantle-reference-state) and the [zero-pressure phase anchors](#initial-magma-ocean). The crystal derivative approximation and interpolation over reversed table segments are [simulation assumptions](architecture.md#silicate-internal-energy).
+
+## Silicate transport
+
+- **Berberich, J. P., Chandrashekar, P., Klingenberg, C., and Röpke, F. K. (2018).** [Second order finite volume scheme for Euler equations with gravity which is well-balanced for general equations of state and grid systems](https://arxiv.org/abs/1807.11825), arXiv preprint. The reference pressure and density subtraction in `AdvanceFlow.cpp` uses this equilibrium principle. The game uses its own first-order fluxes and gravity quadrature.
+- **Ketcheson, D. I., LeVeque, R. J., and del Razo, M. J. (2020).** [Acoustics in heterogeneous media](https://www.clawpack.org/riemann_book/html/Acoustics_heterogeneous.html), *Riemann Problems and Jupyter Solutions*, SIAM. Impedance matching, outgoing characteristics and the middle state in `Acoustics.hpp`, including the prescribed-pressure surface and symmetric insert response. The geometric reduction, bounded pair drag and step selection are [game discretizations](architecture.md#silicate-motion).

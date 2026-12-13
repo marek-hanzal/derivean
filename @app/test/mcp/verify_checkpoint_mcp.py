@@ -20,7 +20,7 @@ def compare(first, second):
 
 
 def exchange(client, state, sites):
-    client.call("game_transfer_material", dict(identify(state), durationSeconds=0.125,
+    client.call("game_transfer_material", dict(identify(state), durationSeconds=1e-10,
                                                transfer=dict(first=sites[0], second=sites[1])))
     result = client.await_step()
     assert result["status"] == "ready" and result["completedTicks"] == state["completedTicks"] + 1
@@ -39,24 +39,28 @@ def save(client, state):
     assert not checkpoint["error"] and checkpoint["snapshotRevision"] == state["snapshotRevision"], checkpoint
     assert checkpoint["memoryOnlyBlocks"] == 0 and checkpoint["storedBlocks"] > checkpoint["residentLimit"]
     compare(state, result)
+    depth = result["view"]["depthMeters"]
+    if 0 < depth < result["planetRadiusMeters"] - result["liquidCore"]["radiusMeters"]:
+        ranked = client.call("game_query_planet_cells", {"field": "pressurePascals", "limit": 1})
+        assert ranked["depthMeters"] == depth and ranked["snapshotRevision"] == state["snapshotRevision"]
 
 
-def verify_read_failure(client, path, state, sites):
-    changed = exchange(client, state, sites)
-    assert changed["checkpoint"]["memoryOnlyBlocks"] > 0
+def verify_read_failure(client, path, state):
+    # A subsequent pulse would write all evolving blocks into memory.
+    assert state["checkpoint"]["memoryOnlyBlocks"] == 0
     original = path.read_bytes()
     try:
-        # Force an uncached read to fail after successful startup and an unsaved edit.
+        # Force an uncached read to fail after a cold restart.
         path.write_bytes(original[:1024])
         client.call("game_get_planet_cell", {"cellIndex": 0, "depthMeters": 750}, expect_error=True)
-        client.call("game_set_view", {"layer": "specific-enthalpy", "depthMeters": 750}, expect_error=True)
+        client.call("game_set_view", {"layer": "specific-internal-energy", "depthMeters": 750}, expect_error=True)
         current = client.call("game_get_state")
-        assert identify(current) == identify(changed) and current["elapsedClock"] == changed["elapsedClock"]
-        assert current["view"] == changed["view"]
-        assert current["checkpoint"]["memoryOnlyBlocks"] == changed["checkpoint"]["memoryOnlyBlocks"]
+        assert identify(current) == identify(state) and current["elapsedClock"] == state["elapsedClock"]
+        assert current["view"] == state["view"]
+        assert current["checkpoint"]["memoryOnlyBlocks"] == state["checkpoint"]["memoryOnlyBlocks"]
     finally:
         path.write_bytes(original)
-    compare(changed, client.call("game_get_state"))
+    compare(state, client.call("game_get_state"))
     assert probe(client, {"cellIndex": 0, "depthMeters": 750})["materialProfile"]
 
 
@@ -85,13 +89,16 @@ def verify_checkpoints(binary):
             compare(untouched, state)
             assert not state["running"] and state["checkpoint"]["residentLimit"] == 1
             for index in (1, 0):
-                restored.call("game_set_view", {"layer": "specific-enthalpy", "depthMeters": sites[index]["depthMeters"]})
+                restored.call("game_set_view", {"layer": "specific-internal-energy", "depthMeters": sites[index]["depthMeters"]})
                 assert probe(restored, sites[index]) == readings[index]
             assert restored.call("game_get_state")["checkpoint"]["evictions"] > 0
-            expected = exchange(control, untouched, sites)
-            actual = exchange(restored, state, sites)
+            # Motion changes the first pair's cuts. A second whole-voxel exchange
+            # requires a fresh pair with known geometry.
+            next_sites = tuple(dict(site, cellIndex=cell + 1) for site in sites)
+            expected = exchange(control, untouched, next_sites)
+            actual = exchange(restored, state, next_sites)
             compare(expected, actual)
-            for site in sites:
+            for site in sites + next_sites:
                 assert probe(restored, site) == probe(control, site)
             save(restored, actual)
             save(restored, restored.call("game_get_state"))
@@ -102,7 +109,7 @@ def verify_checkpoints(binary):
             state = reopened.call("game_get_state")
             compare(expected, state)
             if sys.platform != "win32":  # Windows denies external writes to the open generation.
-                verify_read_failure(reopened, Path(path), state, sites)
+                verify_read_failure(reopened, Path(path), state)
         print("Paused save, cold restart, reversed probes and later transfer agree")
 
 

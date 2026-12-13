@@ -15,6 +15,9 @@ struct MaterialTransferEvent {
     std::uint64_t recipientIdentifier{};
     TransferRoute route{};
     MaterialIdentity material{};
+    // A contact can transfer energy or momentum between different substances.
+    MaterialIdentity recipientMaterial{};
+    std::size_t recipientComposition{};
     VolumeAddress origin{};
     std::size_t originEvent{};
     std::size_t composition{};

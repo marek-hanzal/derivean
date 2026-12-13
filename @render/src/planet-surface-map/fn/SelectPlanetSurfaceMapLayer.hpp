@@ -28,8 +28,16 @@ namespace derivean::render::world {
         return nullptr;
     case Mode::CellArea:
         return selected(map.cellArea);
-    case Mode::SpecificEnthalpy:
-        return selected(map.specificEnthalpy);
+    case Mode::SpecificInternalEnergy:
+        return selected(map.materialSlice.specificInternalEnergy);
+    case Mode::Pressure:
+        return selected(map.materialSlice.pressure);
+    case Mode::PressureAnomaly:
+        return selected(map.materialSlice.pressureAnomaly);
+    case Mode::FlowSpeed:
+        return selected(map.materialSlice.flowSpeed);
+    case Mode::Density:
+        return selected(map.materialSlice.density);
     case Mode::CellVolume:
         return selected(map.cellVolume);
     case Mode::SurfaceContactTemperature:

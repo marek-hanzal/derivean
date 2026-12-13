@@ -1,4 +1,5 @@
 #include "SpatialFixture.hpp"
+#include "world-body/fn/Ownership.hpp"
 
 namespace derivean::simulation::test {
 namespace {
@@ -103,7 +104,7 @@ void checkTangentExtreme(int& failures) {
             scaleVector(across, -.125 + offset), {across, Vector3Double{-diagonal, diagonal, 0.}, axes[2]}, .25};
         const auto sample = sampleMaterial(inventory, {}, cube).value();
         requireSimulationCondition(failures,
-                                   sample.maximumSpecificEnthalpy == (offset > 0. ? 800. : 1.) &&
+                                   sample.maximumSpecificInternalEnergy == (offset > 0. ? 800. : 1.) &&
                                        sample.shares.size() == (offset > 0. ? 2u : 1u),
                                    "Only positive penetration carries a hot extreme");
     }
@@ -122,7 +123,7 @@ void checkThinStock(int& failures) {
                                    "Locate a thin stock under the cap");
         const auto mass = [&](const MetricCube& query) {
             const auto sample = sampleMaterial(inventory, {}, query).value();
-            requireSimulationCondition(failures, sample.maximumSpecificEnthalpy == 1.,
+            requireSimulationCondition(failures, sample.maximumSpecificInternalEnergy == 1.,
                                        "Partial stock retains its extreme");
             double total = 0.;
             for (const auto& share : sample.shares) {
@@ -140,6 +141,32 @@ void checkThinStock(int& failures) {
         // At sub-nanometre overlaps, binary64 rounding in the local metre-scale coordinates is significant.
         requireSimulationNear(failures, "Partitioned stock", sum, 1., overlap < 1.e-9 ? 5.e-7 : 1.e-9, "kg");
     }
+}
+
+void checkLocalMixture(int& failures) {
+    auto inventory = stock();
+    const std::array owners{portion(middle, 1., 2.), portion(middle, 1., 8., true)};
+    MaterialLayout layout{{}, axes, {}, {{{}, .5, {{0, 1}}}, {{.5, 0., 0.}, .5, {{1}}}}};
+    requireSimulationCondition(
+        failures,
+        assignMaterial(inventory, middle, owners) && portionSupportCubicMeters(inventory, {middle, 0}) == 0. &&
+            assignLayout(inventory, middle, layout) && portionSupportCubicMeters(inventory, {middle, 2}) == 0.,
+        "Only located portions have a physical support");
+    requireSimulationNear(failures, "Mixed patch", portionSupportCubicMeters(inventory, {middle, 0}), .125, 1.e-12,
+                          "m^3");
+    requireSimulationNear(failures, "Mixed and single patches", portionSupportCubicMeters(inventory, {middle, 1}), .25,
+                          1.e-12, "m^3");
+    // All 2 J of the first owner, half of the 8 J of the second, in 1.5 kg.
+    const auto sample = sampleMaterial(inventory, {}, {{}, axes, .25}).value();
+    const auto& share = sample.shares.at(0);
+    requireSimulationNear(failures, "Local energy of both owners", specificInternalEnergyAtPoint(inventory, {}).value(),
+                          4., 1.e-12, "J/kg");
+    requireSimulationNear(failures, "Subvolume of the same mixture", share.internalEnergyJoules / share.massKilograms,
+                          4., 1.e-12, "J/kg");
+    requireSimulationCondition(failures,
+                               sample.contacts.empty() && sample.shares.size() == 1 &&
+                                   specificInternalEnergyAtPoint(inventory, {.5, 0., 0.}) == 8.,
+                               "An overlapping fill has no internal interface and a remote patch has no second owner");
 }
 
 void checkStates(int& failures) {
@@ -165,16 +192,16 @@ void checkStates(int& failures) {
     requireSimulationCondition(failures, assignLayout(inventory, middle, layout), "Explicit mixture in a pore");
     const auto sample = sampleMaterial(inventory, {}, cube).value();
     const auto pore = materialAtPoint(inventory, {});
-    requireSimulationCondition(failures,
-                               pore.state == MaterialState::Mixture && pore.owners.size() == 2 &&
-                                   pore.poreHost == PortionAddress{middle, 0} &&
-                                   sample.maximumSpecificEnthalpy == 800. && sample.minimumSpecificEnthalpy == 1.,
-                               "Rare hot portion, mixture, and host survive coarsening");
+    requireSimulationCondition(
+        failures,
+        pore.state == MaterialState::Mixture && pore.owners.size() == 2 && pore.poreHost == PortionAddress{middle, 0} &&
+            sample.maximumSpecificInternalEnergy == 800. && sample.minimumSpecificInternalEnergy == 1.,
+        "Rare hot portion, mixture, and host survive coarsening");
     requireSimulationNear(failures, "Mixture boundary counted once", areaOf(sample), 6. / 64., 1.e-12, "m^2");
     const auto inner = sampleMaterial(inventory, {}, {{}, axes, .125}).value();
     requireSimulationNear(failures, "Mixture uses the pore once", inner.shares.at(0).massKilograms, 3., 1.e-12, "kg");
-    requireSimulationNear(failures, "Mixture retains both energies", inner.shares.at(0).enthalpyJoules, 805., 1.e-12,
-                          "J");
+    requireSimulationNear(failures, "Mixture retains both energies", inner.shares.at(0).internalEnergyJoules, 805.,
+                          1.e-12, "J");
 }
 } // namespace
 
@@ -183,6 +210,7 @@ int runMaterialLayoutTests() {
     checkCavity(failures, true);
     checkCavity(failures, false);
     checkStates(failures);
+    checkLocalMixture(failures);
     checkThinStock(failures);
     checkDecimalWalls(failures);
     checkTangentExtreme(failures);

@@ -1,7 +1,10 @@
 #pragma once
+#include "insert-motion/fn/AdvanceInserts.hpp"
 
+#include "magma/fn/ReferenceSilicate.hpp"
 #include "planet-probe/fn/DescribeChemistry.hpp"
 #include "planet-probe/fn/DescribeFrame.hpp"
+#include "planet-probe/fn/PointMotion.hpp"
 
 #include "magma/constant/RetainedSilicate.hpp"
 #include "planet-probe/fn/DescribeSilicate.hpp"
@@ -9,9 +12,11 @@
 #include "planet/schema/PlanetMaterials.hpp"
 #include "world-balance/fn/Encoding.hpp"
 #include "world-balance/fn/Resolution.hpp"
+#include "world-body/fn/Surface.hpp"
 #include "world-grid/fn/Panel.hpp"
 #include "world-layout/fn/Layout.hpp"
 #include "world-material/fn/Inventory.hpp"
+#include "world-volume/fn/Partition.hpp"
 #include "world-volume/fn/Volume.hpp"
 
 #include <nlohmann/json.hpp>
@@ -27,11 +32,11 @@ namespace derivean::simulation::planet {
              {"recipient", describePortionAddress(route.recipient)},
              {"exactBalance", world::encodeBalance(pending)},
              {"massKilograms", world::massKilograms(pending)},
-             {"enthalpyJoules", world::enthalpyJoules(pending)},
+             {"internalEnergyJoules", world::internalEnergyJoules(pending)},
              {"momentumKilogramMetersPerSecond", {momentum.coordinateX, momentum.coordinateY, momentum.coordinateZ}}});
     }
     return {{"massQuantumKilograms", std::ldexp(1., -world::massFractionBits)},
-            {"enthalpyQuantumJoules", std::ldexp(1., -world::enthalpyFractionBits)},
+            {"internalEnergyQuantumJoules", std::ldexp(1., -world::internalEnergyFractionBits)},
             {"momentumQuantumKilogramMetersPerSecond", std::ldexp(1., -world::momentumFractionBits)},
             {"pendingRemainders", std::move(remainders)}};
 }
@@ -57,7 +62,7 @@ namespace derivean::simulation::planet {
                                                          const world::MaterialPortion& portion,
                                                          const world::MaterialIdentity& identity) {
     const double mass = world::massKilograms(portion.balance);
-    const double enthalpy = world::enthalpyJoules(portion.balance);
+    const double internalEnergy = world::internalEnergyJoules(portion.balance);
     const auto momentum = world::momentumKilogramMetersPerSecond(portion.balance);
     const auto& composition = inventory.compositions.at(portion.composition);
     auto masses = nlohmann::json::object();
@@ -74,7 +79,8 @@ namespace derivean::simulation::planet {
             {"exactBalance", world::encodeBalance(portion.balance)},
             {"binary64MassStepKilograms", world::massProjectionStepKilograms(portion.balance)},
             {"massKilograms", mass},
-            {"enthalpyJoules", enthalpy},
+            {"internalEnergyJoules", internalEnergy},
+            {"energyReference", "silicate-v2-solidus-and-dissolved-formation"},
             {"momentumKilogramMetersPerSecond", {momentum.coordinateX, momentum.coordinateY, momentum.coordinateZ}}};
 }
 
@@ -87,7 +93,7 @@ namespace derivean::simulation::planet {
         const auto& definition = world::definitionAt(view, position);
         const auto& portion = view.portions[position];
         const double mass = world::massKilograms(portion.balance);
-        const double enthalpy = world::enthalpyJoules(portion.balance);
+        const double internalEnergy = world::internalEnergyJoules(portion.balance);
         auto reading = describePortionStock(*view.inventory, portion, definition.identity);
         reading["structure"] = definition.structure;
         if (definition.identity == magma::retainedSilicateIdentity() && shell != ocean.layers.end() &&
@@ -97,14 +103,28 @@ namespace derivean::simulation::planet {
             if (!profile) {
                 return nullptr;
             }
+            if (view.portions.size() > 1) {
+                if (const auto speed =
+                        magma::insertFaceSpeedMetersPerSecond(*view.inventory, ocean, {view.owner, position})) {
+                    reading["outwardFaceSpeedMetersPerSecond"] = *speed;
+                }
+            }
             reading["potentialTemperatureKelvin"] = profile->phase.potentialTemperatureKelvin;
             reading["temperatureKelvin"] = profile->phase.temperatureKelvin;
             reading["meltFraction"] = profile->phase.meltFraction;
             reading["silicateProfile"] = describeSilicate(*profile);
-            if (materials.inventory->history.empty() && view.portions.size() == 1) {
+            const double potential =
+                mass * magma::referenceEnthalpyJoulesPerKilogram(profile->phase.potentialTemperatureKelvin);
+            reading["potentialEnthalpyJoules"] = potential;
+            if (profile->storedDensityKilogramsPerCubicMeter) {
+                const double support = mass / *profile->storedDensityKilogramsPerCubicMeter;
+                reading["occupiedVolumeCubicMeters"] = support;
+                reading["localEnthalpyJoules"] = internalEnergy + profile->pressurePascals * support;
+            }
+            if (!ocean.evolved && materials.inventory->history.empty() && view.portions.size() == 1) {
                 // Only the original surface owner exchanged material with its gas column.
                 double originalMass = mass;
-                double originalEnthalpy = enthalpy;
+                double originalEnthalpy = potential;
                 if (shell == ocean.layers.begin()) {
                     const auto& address = view.owner;
                     const auto index = world::surfaceIndex(view.inventory->grid->panelWidth, address.block,
@@ -127,27 +147,38 @@ namespace derivean::simulation::planet {
                                                      const world::VolumeAddress& address,
                                                      world::Vector3Double position) {
     const auto& inventory = *materials.inventory;
-    const auto view = world::materialAt(inventory, address);
+    const auto requested = world::baseVolume(address);
+    const auto actual = world::displacedOwner(inventory, requested, world::computeVectorLength(position));
+    const auto view = world::materialAt(inventory, actual);
     nlohmann::json profile{{"state", materialStateName(view.state)}};
     if (view.state == world::MaterialState::Unavailable) {
         return profile;
     }
     profile["ownerAddress"] = describeAddress(view.owner);
-    profile["ownerVolumeCubicMeters"] = world::volumeCubicMeters(*inventory.grid, view.owner);
-    profile["scope"] = view.owner == address ? "volume" : "containing-volume";
+    profile["ownerVolumeCubicMeters"] = world::volumeCubicMeters(*inventory.grid, view.owner) +
+                                        world::surfaceVolumeChangeCubicMeters(inventory, view.owner);
+    profile["scope"] = actual != requested     ? "displaced-surface"
+                       : view.owner == address ? "volume"
+                                               : "containing-volume";
     auto portions = describePortions(materials, view);
     if (portions.is_null()) {
         return {{"state", "unavailable"}, {"error", "Silicate phase calculation failed"}};
     }
     profile["portions"] = std::move(portions);
     profile["accounting"] = describeBalanceResolution(view);
-    if (const auto ownerSpecific = world::specificEnthalpyJoulesPerKilogram(view)) {
-        profile["ownerSpecificEnthalpyJoulesPerKilogram"] = *ownerSpecific;
+    if (const auto ownerSpecific = world::specificInternalEnergyJoulesPerKilogram(view)) {
+        profile["ownerSpecificInternalEnergyJoulesPerKilogram"] = *ownerSpecific;
     }
     // A sub-voxel edit changes the material at the probe without necessarily
     // changing the rounded mean of its much larger containing volume.
-    if (const auto specific = world::specificEnthalpyAtPoint(inventory, position)) {
-        profile["specificEnthalpyJoulesPerKilogram"] = *specific;
+    if (const auto specific = world::specificInternalEnergyAtPoint(inventory, position)) {
+        profile["specificInternalEnergyJoulesPerKilogram"] = *specific;
+    }
+    if (auto motion = pointMotion(materials, position)) {
+        profile["pressurePascals"] = motion->pressurePascals;
+        profile["pressureAnomalyPascals"] = motion->pressureAnomalyPascals;
+        profile["densityKilogramsPerCubicMeter"] = motion->densityKilogramsPerCubicMeter;
+        profile["speedMetersPerSecond"] = motion->speedMetersPerSecond;
     }
     return profile;
 }

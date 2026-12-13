@@ -10,6 +10,7 @@
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world-volume/fn/Volume.hpp"
 
+#include "silicate-motion/fn/Evolve.hpp"
 #include <cmath>
 #include <utility>
 
@@ -59,7 +60,6 @@ std::optional<PlanetState> initializePlanet(PlanetConfiguration configuration) {
     return evaluatePlanet(configuration, std::move(assembly->grid), std::move(assembly->materials), {}, nullptr);
 }
 
-namespace {
 std::shared_ptr<const PlanetMaterials> coarsenCalculation(const PlanetMaterials& materials, VolumeCoarsening site) {
     if (!materials.inventory || !materials.inventory->grid) {
         return {};
@@ -78,10 +78,14 @@ std::shared_ptr<const PlanetMaterials> coarsenCalculation(const PlanetMaterials&
         return {};
     }
     auto result = std::make_shared<PlanetMaterials>(materials);
+    if (result->flowOrigin) {
+        auto origin = std::make_shared<world::MaterialInventory>(*result->flowOrigin->inventory);
+        origin->partition = inventory->partition;
+        result->flowOrigin->inventory = std::move(origin);
+    }
     result->inventory = std::move(inventory);
     return result;
 }
-} // namespace
 
 std::optional<PlanetState> advancePlanet(const PlanetState& confirmed, time::SimulationClock target,
                                          StepProgress* progress, const MaterialAction* action) {
@@ -93,11 +97,15 @@ std::optional<PlanetState> advancePlanet(const PlanetState& confirmed, time::Sim
     auto materials = confirmed.materials;
     if (action) {
         const auto* transfer = std::get_if<MaterialTransfer>(action);
-        materials = transfer ? applyMaterialTransfer(*materials, *transfer, target, progress)
+        materials = transfer ? applyMaterialTransfer(*materials, *transfer, confirmed.clock, progress)
                              : coarsenCalculation(*materials, std::get<VolumeCoarsening>(*action));
         if (!materials) {
             return {};
         }
+    }
+    materials = motion::evolve(*materials, confirmed.clock, target, progress);
+    if (!materials) {
+        return {};
     }
     auto candidate = evaluatePlanet(confirmed.configuration, confirmed.grid, std::move(materials), target, &confirmed);
     if (progress && candidate) {

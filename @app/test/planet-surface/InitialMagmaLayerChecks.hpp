@@ -36,7 +36,7 @@ template <typename ElementLookup, typename ClickElement>
     }
     // Uniform energy per kilogram on unequal volumes leaves roundoff in column sums.
     for (const auto mode : {Mode::SurfaceContactTemperature, Mode::SilicateVapor, Mode::MagmaTemperature,
-                            Mode::SpecificEnthalpy, Mode::MagmaBuoyancy}) {
+                            Mode::SpecificInternalEnergy, Mode::MagmaBuoyancy}) {
         const double center = mode == Mode::MagmaBuoyancy ? 0. : 3000.;
         const double noise = center == 0. ? 4.e-15 : 2.e-12;
         sample.values = {center - noise, center, center + noise};

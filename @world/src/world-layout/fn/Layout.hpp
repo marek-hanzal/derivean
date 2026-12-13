@@ -12,6 +12,6 @@ namespace derivean::world {
 // The same half-open walls locate an inserted parcel and its recorded transfer.
 [[nodiscard]] std::optional<Vector3Double> localPointInCube(const MetricCube& cube, Vector3Double positionMeters);
 [[nodiscard]] MaterialRegion materialAtPoint(const MaterialInventory& inventory, Vector3Double positionMeters);
-[[nodiscard]] std::optional<double> specificEnthalpyAtPoint(const MaterialInventory& inventory,
-                                                            Vector3Double positionMeters);
+[[nodiscard]] std::optional<double> specificInternalEnergyAtPoint(const MaterialInventory& inventory,
+                                                                  Vector3Double positionMeters);
 } // namespace derivean::world

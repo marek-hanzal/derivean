@@ -7,6 +7,10 @@ struct MantleCell {
     double bulkDensityKilogramsPerCubicMeter;
     double densityAnomalyKilogramsPerCubicMeter;
     double buoyancyMetersPerSecondSquared;
+    double pressurePascals{};
+    double speedMetersPerSecond{};
+    double soundSpeedMetersPerSecond{};
+    double viscosityPascalSeconds{};
 };
 
 } // namespace derivean::simulation::magma

@@ -22,7 +22,7 @@ struct ProbedPlanetCell {
     double massFromRockKilogramsPerSquareMeter{};
     double energyFromRockJoulesPerSquareMeter{};
     double silicateMassKilograms = 0.0;
-    double enthalpyJoules = 0.0;
+    double internalEnergyJoules = 0.0;
     double potentialTemperatureKelvin = 0.0;
     double meltFraction = 0.0;
     double latitudeDegrees = 0.0;

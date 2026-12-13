@@ -16,6 +16,7 @@ struct PlanetStepRequest {
     double intervalSeconds = 0.0;
     std::size_t tickCount = 1;
     std::optional<simulation::planet::MaterialAction> action{};
+    double volumeDepthMeters{};
 };
 
 } // namespace derivean::application

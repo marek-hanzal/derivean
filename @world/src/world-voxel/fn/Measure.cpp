@@ -65,8 +65,10 @@ RadialCut curvedCut(const MetricCube& cube, double radius, double scale, double 
 
 // A cap completely below the cube may use any radial primitive with divergence one.
 // Anchor it near the voxel to avoid subtracting two planet-sized fluxes.
-std::optional<RadialCut> radialCut(const WorldGrid& grid, const MetricCube& cube, int axis, double index) {
-    const auto [planeMeters, sphereMeters] = radialCoefficients(grid, index);
+std::optional<RadialCut> radialCut(const WorldGrid& grid, const MetricCube& cube, int axis, double index,
+                                   double displacementMeters) {
+    auto [planeMeters, sphereMeters] = radialCoefficients(grid, index);
+    sphereMeters += displacementMeters;
     const double scale = projectAxis(cube.centerMeters, axis);
     const double radius = computeVectorLength(cube.centerMeters);
     const double reach = std::sqrt(3.) * 0.5 * cube.edgeMeters;

@@ -20,7 +20,10 @@ def verify_pre_impact(state):
     atmosphere = state["atmosphere"]
     before_contact = ocean["silicateMassKilograms"] + atmosphere["massFromRockKilograms"]
     inherited = budget["inheritedEnthalpyJoulesPerKilogram"] * before_contact
-    require_match("impact heating", ocean["enthalpyJoules"] + atmosphere["energyFromRockJoules"] - inherited,
+    require_match("stored internal energy", ocean["internalEnergyJoules"],
+                  ocean["potentialEnthalpyJoules"] + ocean["assemblyReferenceChangeJoules"])
+    assert ocean["mechanicalChangeJoules"] == ocean["gasBoundaryWorkJoules"] == 0
+    require_match("impact heating", ocean["potentialEnthalpyJoules"] + atmosphere["energyFromRockJoules"] - inherited,
                   budget["mantleHeatingJoules"])
     for body in bodies:
         silicates = body["silicateElementMassesKilograms"]

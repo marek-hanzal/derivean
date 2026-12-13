@@ -14,17 +14,19 @@ namespace derivean::render::world {
 
 // Keep observed extrema intact. The legend and the cells share these display bounds.
 [[nodiscard]] inline std::pair<double, double> surfaceMapScaleBounds(engine::camera::OrbitalDiagnosticOverlayMode mode,
-                                                                     double minimum, double maximum) noexcept {
+                                                                     double minimum, double maximum,
+                                                                     double displayResolution = 0.) noexcept {
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
     // Two rounded column sums can differ by a few dozen ulps on a uniform
     // mantle. Suppress that contrast only in the display, never in the data.
     constexpr double columnRoundoff = 64. * std::numeric_limits<double>::epsilon();
     const double magnitude = std::max(std::abs(minimum), std::abs(maximum));
     switch (mode) {
+    case Mode::PressureAnomaly:
     case Mode::MagmaBuoyancy: {
         // Equal magnitudes in either direction must be equally far from neutral.
-        // Density subtraction near equilibrium leaves absolute noise in m/s².
-        if (magnitude <= columnRoundoff) {
+        const double resolution = mode == Mode::PressureAnomaly ? displayResolution : columnRoundoff;
+        if (magnitude <= resolution) {
             return {0., 0.};
         }
         return {-magnitude, magnitude};
@@ -33,6 +35,7 @@ namespace derivean::render::world {
         return {0.0, 1.0};
     case Mode::SolarIrradiance:
         return {minimum, std::max(1600.0, maximum)};
+    case Mode::FlowSpeed:
     case Mode::SolarEnergy:
         // Zero stays at the base of the ramp even when the observed minimum is positive.
         return {0.0, maximum};
@@ -40,11 +43,13 @@ namespace derivean::render::world {
     case Mode::CellArea:
     case Mode::CellVolume:
         return {minimum, maximum};
+    case Mode::Pressure:
+    case Mode::Density:
     case Mode::SilicateVapor:
     case Mode::SurfaceContactTemperature:
-    case Mode::SpecificEnthalpy:
+    case Mode::SpecificInternalEnergy:
     case Mode::MagmaTemperature:
-        if (maximum - minimum <= columnRoundoff * magnitude) {
+        if (maximum - minimum <= std::max(columnRoundoff * magnitude, 2. * displayResolution)) {
             const double center = std::midpoint(minimum, maximum);
             return {center, center};
         }
@@ -55,7 +60,7 @@ namespace derivean::render::world {
 
 [[nodiscard]] inline double constantSurfaceMapFraction(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
-    return mode == Mode::SolarEnergy ? 0.0 : 0.5;
+    return mode == Mode::SolarEnergy || mode == Mode::FlowSpeed ? 0.0 : 0.5;
 }
 
 // Diagnostic display colors shared by the grid and legend. Magma uses the
@@ -93,21 +98,25 @@ namespace derivean::render::world {
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
     switch (mode) {
     case Mode::SurfaceContactTemperature:
-    case Mode::SpecificEnthalpy:
+    case Mode::SpecificInternalEnergy:
     case Mode::MagmaTemperature:
         return magmaColors;
+    case Mode::PressureAnomaly:
     case Mode::MagmaBuoyancy:
         return buoyancyColors;
     case Mode::MeltFraction:
         return meltColors;
     case Mode::SolarIrradiance:
         return solarColors;
+    case Mode::FlowSpeed:
     case Mode::SolarEnergy:
         return energyColors;
     case Mode::SilicateVapor:
+    case Mode::Pressure:
     case Mode::CellVolume:
         return volumeColors;
     case Mode::NaturalSurface:
+    case Mode::Density:
     case Mode::CellArea:
         return areaColors;
     }

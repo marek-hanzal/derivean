@@ -15,10 +15,9 @@ namespace derivean::render::world {
 // Invalid depths leave the displayed slice and its revision unchanged.
 [[nodiscard]] bool setVolumeDepth(PlanetSurfaceMap& map, double depthMeters);
 
-[[nodiscard]] PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const ::derivean::world::WorldGrid> grid,
-                                                     std::uint64_t visualRevision, std::uint64_t worldRunIdentifier,
-                                                     std::uint64_t snapshotRevision,
-                                                     std::span<const double> wattsPerSquareMeter = {},
-                                                     const simulation::planet::PlanetMaterials* materials = nullptr);
+[[nodiscard]] PlanetSurfaceMap buildPlanetSurfaceMap(
+    std::shared_ptr<const ::derivean::world::WorldGrid> grid, std::uint64_t visualRevision,
+    std::uint64_t worldRunIdentifier, std::uint64_t snapshotRevision, std::span<const double> wattsPerSquareMeter = {},
+    const std::shared_ptr<const simulation::planet::PlanetMaterials>& materials = {}, double depthMeters = 0.);
 
 } // namespace derivean::render::world

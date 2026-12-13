@@ -59,7 +59,7 @@ std::optional<MaterialBalance> postBalance(MaterialInventory& inventory, const T
     auto debit = sourceBalance;
     auto credit = recipientBalance;
     auto& remainders = inventory.remainders;
-    // A parcel carries exactly its own enthalpy and momentum. Independent flux tails
+    // A parcel carries exactly its own internal energy and momentum. Independent flux tails
     // on the same route must wait for another mass-free posting.
     const auto previous = parcel ? remainders.end() : remainders.find(route);
     auto pending = previous == remainders.end() ? MaterialBalance{} : previous->second;
@@ -70,7 +70,8 @@ std::optional<MaterialBalance> postBalance(MaterialInventory& inventory, const T
     if (pending.mass != 0 || debit.mass <= posted.mass ||
         __builtin_sub_overflow(debit.mass, posted.mass, &debit.mass) ||
         __builtin_add_overflow(credit.mass, posted.mass, &credit.mass) ||
-        !settle(debit.enthalpy, credit.enthalpy, request.enthalpy, pending.enthalpy, posted.enthalpy, mask)) {
+        !settle(debit.internalEnergy, credit.internalEnergy, request.internalEnergy, pending.internalEnergy,
+                posted.internalEnergy, mask)) {
         return {};
     }
     for (std::size_t axis = 0; axis < posted.momentum.size(); ++axis) {

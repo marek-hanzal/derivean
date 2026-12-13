@@ -51,7 +51,7 @@ void cavity(int& failures) {
         for (std::size_t index = 0; index < sample->shares.size(); ++index) {
             const auto& share = sample->shares[index];
             mass += share.massKilograms;
-            energy += share.enthalpyJoules;
+            energy += share.internalEnergyJoules;
             if (share.region.state == MaterialState::Empty) {
                 passage = hasPassage(*sample, index, 4, 5);
             }
@@ -193,13 +193,13 @@ void seam(int& failures) {
                         .value();
                 for (const auto& share : child.shares) {
                     mass += share.massKilograms;
-                    energy += share.enthalpyJoules;
+                    energy += share.internalEnergyJoules;
                 }
             }
         }
     }
     requireSimulationNear(failures, "Eight disjoint probes partition one stock", mass, 5., 1.e-8, "kg");
-    requireSimulationNear(failures, "Enthalpy across two panels", energy, 13., 3.e-8, "J");
+    requireSimulationNear(failures, "Internal energy across two panels", energy, 13., 3.e-8, "J");
     requireSimulationCondition(failures,
                                balance == specimen.portions.front().portion.balance &&
                                    placePart(inventory, shell, {}, Quaternion{}) && inventory.partIndex.size() == 1 &&

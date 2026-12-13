@@ -1,11 +1,12 @@
 #include "planet/fn/ChemicalBalance.hpp"
+#include "world-material/fn/Inventory.hpp"
 
 #include "atmosphere/fn/FormationEnthalpy.hpp"
 #include "atmosphere/fn/GasColumnMoles.hpp"
 #include "chemistry/fn/OxideAmounts.hpp"
 #include "gravity/fn/GravityAt.hpp"
 #include "magma/fn/ConservesMantleInventory.hpp"
-#include "magma/fn/SilicateInventory.hpp"
+#include "magma/fn/RefreshMagmaOcean.hpp"
 #include "world-balance/fn/Quantities.hpp"
 #include "world-volume/fn/Coordinates.hpp"
 
@@ -73,41 +74,12 @@ bool coversAllOwners(const world::MaterialInventory& inventory, const magma::Mag
     return true;
 }
 
-// The save boundary takes a snapshot without rebuilding its pressure layers.
-// Independently verify its stored recipes before replacing the destination.
+// Rebuild the same local states the loader must recover. A tiny unsupported
+// owner or wrong reference cannot be detected from planetary totals.
 bool matchesReducedElements(const world::MaterialInventory& inventory, const magma::MagmaOcean& ocean) {
-    // A planetary sum can overflow the fixed-point range of one portion.
-    // Project before summing, as in the map, and group by recipe within each plane.
-    std::vector<double> masses(inventory.compositions.size());
-    chemistry::ElementMasses elements{};
-    for (const auto& layer : ocean.layers) {
-        for (std::uint32_t block = 0; block < world::centerBlock; ++block) {
-            const auto stored = world::readBlock(inventory, block, layer.radialIndex);
-            if (!stored || stored->portions.empty()) {
-                return false;
-            }
-            for (const auto& portion : stored->portions) {
-                if (portion.composition >= masses.size() || portion.balance.mass <= 0) {
-                    return false;
-                }
-                masses[portion.composition] += world::massKilograms(portion.balance);
-            }
-            for (std::size_t recipe = 0; recipe < masses.size(); ++recipe) {
-                if (masses[recipe] == 0.) {
-                    continue;
-                }
-                const auto fractions = magma::silicateFractions(inventory.compositions[recipe]);
-                if (!fractions) {
-                    return false;
-                }
-                for (std::size_t index = 0; index < elements.size(); ++index) {
-                    elements[index] += masses[recipe] * (*fractions)[index];
-                }
-                masses[recipe] = 0.;
-            }
-        }
-    }
-    return std::equal(elements.begin(), elements.end(), ocean.elements.begin(), closes);
+    auto recovered = ocean;
+    return magma::refreshMagmaOcean(recovered, inventory) &&
+           recovered.internalEnergyJoules == ocean.internalEnergyJoules && recovered.elements == ocean.elements;
 }
 
 } // namespace

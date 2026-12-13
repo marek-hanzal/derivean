@@ -24,7 +24,9 @@ nlohmann::json describeBalances(const planet::PlanetMaterials& materials) {
     const double originalMass = history.target.massKilograms + history.impactor.massKilograms;
     const double massBeforeContact =
         silicate.silicateMassKilograms + atmosphere::massFromRockKilograms(materials.atmosphere);
-    const double heatBeforeContact = silicate.enthalpyJoules + atmosphere::energyFromRockJoules(materials.atmosphere);
+    const double heatBeforeContact = silicate.internalEnergyJoules - silicate.assemblyReferenceChangeJoules -
+                                     silicate.mechanicalChangeJoules +
+                                     atmosphere::energyFromRockJoules(materials.atmosphere);
     const double inherited = massBeforeContact * materials.impactBudget.inheritedEnthalpyJoulesPerKilogram;
     auto elements = nlohmann::json::object();
     for (std::size_t index = 0; index < silicate.elements.size(); ++index) {
@@ -32,13 +34,17 @@ nlohmann::json describeBalances(const planet::PlanetMaterials& materials) {
     }
     return {
         {"silicateElementMassesKilograms", std::move(elements)},
-        {"initialStateOnly", materials.inventory->history.empty()},
+        {"initialStateOnly", !silicate.evolved && materials.inventory->history.empty()},
         {"massKilograms", totalMass},
         {"massResidualKilograms", totalMass - originalMass},
         {"metalMassKilograms", metalMass},
         {"gasMassKilograms", gasMass},
         {"silicateMassKilograms", silicate.silicateMassKilograms},
-        {"silicateEnthalpyJoules", silicate.enthalpyJoules},
+        {"silicateInternalEnergyJoules", silicate.internalEnergyJoules},
+        {"silicatePotentialEnthalpyJoules", silicate.potentialEnthalpyJoules},
+        {"assemblyReferenceChangeJoules", silicate.assemblyReferenceChangeJoules},
+        {"mechanicalChangeJoules", silicate.mechanicalChangeJoules},
+        {"gasBoundaryWorkJoules", silicate.gasBoundaryWorkJoules},
         {"heatingResidualJoules", (heatBeforeContact - inherited) - materials.impactBudget.mantleHeatingJoules},
     };
 }

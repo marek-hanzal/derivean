@@ -12,6 +12,7 @@ namespace derivean::world {
                                                              std::vector<MaterialComposition> compositions,
                                                              std::vector<std::string> events);
 
+[[nodiscard]] bool validContribution(const MaterialInventory& inventory, const MaterialContribution& contribution);
 [[nodiscard]] bool validPortion(const MaterialInventory& inventory, const MaterialPortion& portion);
 
 // Only private working inventories can have their ranges reorganized.
@@ -29,6 +30,6 @@ MaterialBlock& writableBlock(MaterialInventory& inventory, const VolumeAddress& 
 void readMaterialRange(const MaterialInventory& inventory, const VolumeAddress& address, MaterialView& cursor);
 [[nodiscard]] MaterialView materialAt(const MaterialInventory& inventory, const VolumeAddress& address);
 [[nodiscard]] const MaterialDefinition& definitionAt(const MaterialView& view, std::size_t index);
-[[nodiscard]] std::optional<double> specificEnthalpyJoulesPerKilogram(const MaterialView& view);
+[[nodiscard]] std::optional<double> specificInternalEnergyJoulesPerKilogram(const MaterialView& view);
 
 } // namespace derivean::world

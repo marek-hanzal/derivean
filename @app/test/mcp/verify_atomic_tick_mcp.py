@@ -8,8 +8,12 @@ from mcp_client import discover, open_game
 
 def verify_mantle_balance(state, previous):
     current, old = state["magmaOcean"], previous["magmaOcean"]
-    for field in ("silicateMassKilograms", "enthalpyJoules"):
-        assert math.isclose(current[field], old[field], rel_tol=1e-11)
+    assert math.isclose(current["silicateMassKilograms"], old["silicateMassKilograms"], rel_tol=1e-11)
+    assert current["assemblyReferenceChangeJoules"] == old["assemblyReferenceChangeJoules"]
+    # Pressure and viscous work can change internal energy even in an isolated inventory.
+    def energy_before_work(ocean):
+        return ocean["internalEnergyJoules"] - ocean["mechanicalChangeJoules"]
+    assert math.isclose(energy_before_work(current), energy_before_work(old), rel_tol=1e-11)
     for element, mass in old["elementMassesKilograms"].items():
         assert math.isclose(current["elementMassesKilograms"][element], mass, rel_tol=1e-11)
 
@@ -36,7 +40,7 @@ def verify_atomic_ticks(binary):
             assert current["acceptedTicks"] == current["completedTicks"] == number
             assert current["elapsedSeconds"] == current["targetSeconds"] == number * duration
             assert current["player"]["targetClock"] == current["player"]["elapsedClock"] == previous["player"]["elapsedClock"]
-            assert current["magmaOcean"] == previous["magmaOcean"]
+            assert not current["magmaOcean"]["initialStateOnly"]
             assert current["sun"]["directionUnit"] != previous["sun"]["directionUnit"]
             for field in inventory:
                 assert current[field] == previous[field]

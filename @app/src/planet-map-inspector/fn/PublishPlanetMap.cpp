@@ -1,6 +1,7 @@
 #include "ui/service/DiagnosticHud.hpp"
 #include "world-archive/schema/BlockReadError.hpp"
 
+#include "camera/fn/IsMaterialLayer.hpp"
 #include "planet-map-inspector/fn/FormatSolarEnergy.hpp"
 #include "planet-map-inspector/fn/PublishMaterialReading.hpp"
 #include "planet-map-inspector/fn/PublishTransferReading.hpp"
@@ -32,6 +33,23 @@ std::string formatStepDuration(double seconds) {
     return std::format("Last step · {:.6g} s", seconds);
 }
 
+const char* depthLayerTitle(Mode mode) {
+    switch (mode) {
+    case Mode::Pressure:
+        return "Local pressure";
+    case Mode::PressureAnomaly:
+        return "Pressure minus shell reference";
+    case Mode::FlowSpeed:
+        return "Flow speed";
+    case Mode::Density:
+        return "Bulk density";
+    case Mode::SpecificInternalEnergy:
+        return "Specific internal energy";
+    default:
+        return "Grid cell volume";
+    }
+}
+
 std::string formatCellValue(Mode mode, double value) {
     switch (mode) {
     case Mode::SilicateVapor:
@@ -41,8 +59,16 @@ std::string formatCellValue(Mode mode, double value) {
         return std::format("{:.1f} K", value);
     case Mode::MagmaBuoyancy:
         return std::format("{:+.3g} m/s²", value);
-    case Mode::SpecificEnthalpy:
+    case Mode::SpecificInternalEnergy:
         return std::format("{:.0f} J/kg", value);
+    case Mode::Pressure:
+        return std::format("{:.5g} Pa", value);
+    case Mode::PressureAnomaly:
+        return std::format("{:+.4g} Pa", value);
+    case Mode::FlowSpeed:
+        return std::format("{:.4g} m/s", value);
+    case Mode::Density:
+        return std::format("{:.1f} kg/m³", value);
     case Mode::CellVolume:
         return std::format("{:.5g} km³", value * 1.0e-9);
     case Mode::MeltFraction:
@@ -77,7 +103,7 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     setElementVisibility("surface-map-panels", navigationOpen);
     setElementVisibility("planet-event-panel", navigationOpen && hasPlanetEvents);
     setElementVisibility("surface-map-scale", navigationOpen && layer);
-    const bool showsMaterial = navigationOpen && mode == Mode::SpecificEnthalpy;
+    const bool showsMaterial = navigationOpen && isMaterialLayer(mode);
     setElementVisibility("volume-depth-controls",
                          showsMaterial || (navigationOpen && mode == Mode::CellVolume && layer));
     const bool showsVoxel = navigationOpen && mode == Mode::CellVolume && layer;
@@ -101,7 +127,8 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         setElementVisibility("material-reading", showsMaterial && layer);
         setElementVisibility("material-unavailable", showsMaterial && !layer);
         if (showsMaterial) {
-            publishMaterialReading(document, map, localCellIndex);
+            setDocumentElementText(document, "material-unavailable-title", depthLayerTitle(mode));
+            publishMaterialReading(document, map, localCellIndex, layer != nullptr);
         }
     } catch (const world::BlockReadError& failure) {
         displayedInventory_.reset();
@@ -132,7 +159,8 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         return;
     }
 
-    const auto [lowerBound, upperBound] = render::world::surfaceMapScaleBounds(mode, layer->minimum, layer->maximum);
+    const auto [lowerBound, upperBound] =
+        render::world::surfaceMapScaleBounds(mode, layer->minimum, layer->maximum, layer->displayResolution);
     if (mode == Mode::MagmaBuoyancy) {
         setDocumentElementText(document, "surface-map-scale-title", "Magma buoyancy · m/s²");
         setDocumentElementNumber(document, "surface-map-range", "Depth %.0f m", map.upperLayerDepthMeters);
@@ -153,17 +181,20 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
                                  temperature ? lowerBound : lowerBound * 100.0);
         setDocumentElementNumber(document, "surface-map-maximum", temperature ? "%.1f K" : "%.0f%%",
                                  temperature ? upperBound : upperBound * 100.0);
-    } else if (mode == Mode::CellVolume || mode == Mode::SpecificEnthalpy) {
+    } else if (mode == Mode::CellVolume || showsMaterial) {
+        const bool belowResolution = mode == Mode::PressureAnomaly && lowerBound == upperBound;
         setDocumentElementText(document, "surface-map-scale-title",
-                               showsMaterial ? "Specific enthalpy" : "Grid cell volume");
+                               belowResolution ? "Pressure anomaly · below resolution" : depthLayerTitle(mode));
         const bool fractional = std::round(map.volumeDepthMeters) != map.volumeDepthMeters;
         const auto depthFormat = fractional ? "Depth %.3f m" : "Depth %.0f m";
         const auto heightFormat = fractional ? "Height %.3f m" : "Height %.0f m";
         setDocumentElementNumber(document, "surface-map-range",
                                  map.volumeDepthMeters < 0.0 ? heightFormat : depthFormat,
                                  std::abs(map.volumeDepthMeters));
-        setDocumentElementText(document, "surface-map-minimum", formatCellValue(mode, lowerBound).c_str());
-        setDocumentElementText(document, "surface-map-maximum", formatCellValue(mode, upperBound).c_str());
+        setDocumentElementText(document, "surface-map-minimum",
+                               formatCellValue(mode, belowResolution ? -layer->displayResolution : lowerBound).c_str());
+        setDocumentElementText(document, "surface-map-maximum",
+                               formatCellValue(mode, belowResolution ? layer->displayResolution : upperBound).c_str());
     } else if (mode == Mode::SolarEnergy) {
         setDocumentElementText(document, "surface-map-scale-title", "Unobstructed solar energy");
         setDocumentElementText(document, "surface-map-range", formatStepDuration(layer->durationSeconds).c_str());

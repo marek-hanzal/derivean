@@ -2,6 +2,8 @@
 
 import math
 
+from verify_material_layers_mcp import verify_initial_point
+
 BUOYANCY_FIELD = "upperLayerBuoyancyMetersPerSecondSquared"
 
 
@@ -32,9 +34,9 @@ def verify_intersection(voxel, edge):
     shares = voxel["shares"]
     require_match("material coverage", math.fsum(s["volumeFraction"] for s in shares)
                   + voxel["outsideCubicMeters"] / edge**3, 1)
-    energies = [owner["specificEnthalpyJoulesPerKilogram"] for share in shares for owner in share["owners"]]
-    assert voxel["minimumSpecificEnthalpyJoulesPerKilogram"] == min(energies, default=None)
-    assert voxel["maximumSpecificEnthalpyJoulesPerKilogram"] == max(energies, default=None)
+    energies = [owner["specificInternalEnergyJoulesPerKilogram"] for share in shares for owner in share["owners"]]
+    assert voxel["minimumSpecificInternalEnergyJoulesPerKilogram"] == min(energies, default=None)
+    assert voxel["maximumSpecificInternalEnergyJoulesPerKilogram"] == max(energies, default=None)
     for contact in voxel["contacts"]:
         assert contact["areaSquareMeters"] > 0
         assert voxel["components"][contact["firstComponent"]]["share"] == contact["firstShare"]
@@ -92,31 +94,8 @@ def verify_volume_slices(client, state):
             assert profile["state"] == "single" and profile["scope"] == "volume"
             assert profile["ownerAddress"] == volume["address"]
             assert profile["portions"] == cell["interiorLayers"][0]["portions"]
-            portion = profile["portions"][0]
-            assert portion["originAddress"] == profile["ownerAddress"]
-            local = portion["silicateProfile"]
-            assert 0 <= portion["meltFraction"] <= 1 and 0 <= local["meltVolumeFraction"] <= 1
-            assert 0 < local["effectiveViscosityPascalSeconds"] < math.inf
-            assert isinstance(local["extrapolatedLiquidViscosity"], bool)
-            assert math.isclose(local["dryDensityKilogramsPerCubicMeter"],
-                                local["storedDensityKilogramsPerCubicMeter"], rel_tol=1e-11)
-            accounting = profile["accounting"]
-            assert accounting["pendingRemainders"] == []
-            assert accounting["massQuantumKilograms"] == 2.0**-50
-            assert accounting["enthalpyQuantumJoules"] == 2.0**-32
-            assert accounting["momentumQuantumKilogramMetersPerSecond"] == 2.0**-44
-            mass = portion["massKilograms"]
-            assert portion["binary64MassStepKilograms"] == mass - math.nextafter(mass, 0)
-            version, encoded = portion["exactBalance"].split(":")
-            assert version == "1" and len(encoded) == 160
-            raw = bytes.fromhex(encoded)
-            counts = [int.from_bytes(raw[i:i + 16], "big", signed=True) for i in range(0, 80, 16)]
-            assert counts[0] * 2.0**-50 == mass and counts[1] * 2.0**-32 == portion["enthalpyJoules"]
-            assert [value * 2.0**-44 for value in counts[2:]] == portion["momentumKilogramMetersPerSecond"]
-            assert portion["material"] == "silicate" and portion["version"] == 1
-            require_match("specific enthalpy", profile["specificEnthalpyJoulesPerKilogram"],
-                          portion["enthalpyJoules"] / portion["massKilograms"])
-            client.call("game_set_view", {"layer": "specific-enthalpy"})
+            verify_initial_point(profile)
+            client.call("game_set_view", {"layer": "specific-internal-energy"})
             assert client.call("game_get_state")["probedCell"]["materialProfile"] == profile
         else:
             assert profile == {"state": "unavailable"}
@@ -210,8 +189,14 @@ def verify_column(state, cell):
         if at_origin:
             assert portion["momentumKilogramMetersPerSecond"] == [0, 0, 0]
         assert portion["potentialTemperatureKelvin"] > 0 and 0 <= portion["meltFraction"] <= 1
-        assert portion["impactHeatingBasis"] == "before-surface-exchange"
-        assert portion["impactHeatingJoules"] > 0
+        require_match("local enthalpy", portion["localEnthalpyJoules"],
+                      portion["internalEnergyJoules"] + portion["silicateProfile"]["pressurePascals"]
+                      * portion["occupiedVolumeCubicMeters"])
+        if at_origin:
+            assert portion["impactHeatingBasis"] == "before-surface-exchange"
+            assert portion["impactHeatingJoules"] > 0
+        else:
+            assert "impactHeatingJoules" not in portion
     for field in ("meltFraction", "potentialTemperatureKelvin"):
         weighted = math.fsum(part[field] * part["massKilograms"] for part in portions)
         require_match(field, weighted / cell["silicateMassKilograms"], cell[field])
@@ -219,10 +204,12 @@ def verify_column(state, cell):
         before_contact = cell["silicateMassKilograms"] + column["massFromRockKilograms"]
         inherited = state["impact"]["inheritedEnthalpyJoulesPerKilogram"] * before_contact
         require_match("column heating", math.fsum(part["impactHeatingJoules"] for part in portions),
-                      cell["enthalpyJoules"] + column["energyFromRockJoules"] - inherited)
+                      cell["potentialEnthalpyJoules"] + column["energyFromRockJoules"] - inherited)
     for element, mass in cell["elementMassesKilograms"].items():
         require_match(element, math.fsum(part["elementMassesKilograms"][element] for part in portions), mass)
-    require_match("enthalpy", math.fsum(part["enthalpyJoules"] for part in portions), cell["enthalpyJoules"])
+    require_match("potential enthalpy", math.fsum(part["potentialEnthalpyJoules"] for part in portions),
+                  cell["potentialEnthalpyJoules"])
+    require_match("internal energy", math.fsum(part["internalEnergyJoules"] for part in portions), cell["internalEnergyJoules"])
     assert column["momentumKilogramMetersPerSecond"] == [0, 0, 0]
     assert column["gasMoles"].keys() == atmosphere["partialPressuresPascals"].keys()
     assert all(value >= 0 for value in column["gasMoles"].values())

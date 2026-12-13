@@ -32,13 +32,14 @@ using TimeAction = orbit::DesktopTimeControl::Action;
         .worldRunIdentifier = session.worldRunIdentifier,
         .snapshotRevision = session.snapshotRevision,
         .depthMeters = session.surfaceMap.volumeDepthMeters,
+        .surfaceMap = &session.surfaceMap,
     };
 }
 
 } // namespace
 
 McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
-    constexpr double minimumStepSeconds = 1.0e-6;
+    constexpr double minimumStepSeconds = 1.0e-10;
     return McpTools{
         .minimumStepSeconds = minimumStepSeconds,
         .maximumStepSeconds = std::numeric_limits<double>::max(),
@@ -51,13 +52,14 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             "before atmosphere or eclipses. Energy and solarEnergyIntervalSeconds are null at initialization, "
             "on reset and after steps longer than one mean solar day measured at the start of the step. "
             "preImpact is immutable history at first contact. The two bodies supply the initial elements. "
-            "Mechanical energy includes both self energies and relative orbital energy. Mantle internal energies "
+            "Mechanical energy includes both self energies and relative orbital energy. Pre-impact mantle internal "
+            "energies "
             "use the dunite reference. impact records the merger budget. Core energy gain is known only as "
             "an increment. The top portion exchanges mass and energy with its gas column after impact heating. "
             "liquidCore, magmaOcean and atmosphere report current elementMassesKilograms. probedCell.materialProfile "
             "reports the depth sample, exact balances and pending remainders outside stock. "
             "Column temperature and melt fraction are mass-weighted over depth. "
-            "magmaOcean includes silicate mass, enthalpy and mass-weighted mean potential "
+            "magmaOcean includes silicate mass, internal energy and mass-weighted mean potential "
             "temperature. upperLayerBuoyancyMetersPerSecondSquared is positive outward at "
             "magmaOcean.upperLayerDepthMeters. "
             "game_get_planet_cell returns interiorLayers and atmosphereColumn for the selected column. "
@@ -66,9 +68,9 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             "includes area-weighted partialPressuresPascals plus the dry vaporPressurePascals. "
             "Equilibration temperature and the "
             "log10 oxygen fugacity offset from iron-wüstite describe the initial partition. "
-            "Columns report confirmed material inventories. materialTransfers lists external exchanges. No flow is "
-            "resolved. "
-            "impactHeatingJoules reconstructs the original heating before gas exchange until the first material edit. "
+            "Columns report confirmed material inventories. materialTransfers lists external exchanges. "
+            "Local pressure, its anomaly relative to the shell, bulk density and flow speed sample the probe centre. "
+            "impactHeatingJoules reconstructs heating before gas exchange only for the initial state. "
             "Surface cooling, relief evolution and "
             "tectonics have no model yet. "
             "Sun distance and normal irradiance are geocentric. The reference flux is at one astronomical unit. "

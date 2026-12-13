@@ -1,5 +1,6 @@
 #include "world-material/fn/StoreRange.hpp"
 #include <algorithm>
+#include <limits>
 #include <set>
 
 namespace derivean::world {
@@ -42,13 +43,22 @@ bool remap(MaterialInventory& inventory, const MaterialView& previous,
 bool replaceMaterial(MaterialInventory& inventory, const VolumeAddress& address,
                      std::span<const MaterialContribution> contributions, bool mixed) {
     const auto previous = materialAt(inventory, address);
-    if (!previous.block || previous.owner != address || previous.state == MaterialState::Unavailable) {
+    if (!previous.block || previous.owner != address || previous.state == MaterialState::Unavailable ||
+        (mixed && contributions.size() < 2)) {
         return false;
     }
     std::set<std::uint64_t> identifiers;
     for (const auto& contribution : contributions) {
         const auto identifier = contribution.portion.identifier;
-        if (identifier && (identifier >= inventory.nextIdentifier || !identifiers.insert(identifier).second)) {
+        if (!validContribution(inventory, contribution) ||
+            (identifier && (identifier >= inventory.nextIdentifier || !identifiers.insert(identifier).second))) {
+            return false;
+        }
+        // Repacking can change the local ordinal, never reinterpret an existing stock under another material law.
+        const auto found = std::ranges::find(previous.portions, identifier, &MaterialPortion::identifier);
+        if (found != previous.portions.end() &&
+            (definitionAt(previous, found - previous.portions.begin()).identity != contribution.identity ||
+             found->composition != contribution.portion.composition)) {
             return false;
         }
     }
@@ -61,10 +71,16 @@ bool replaceMaterial(MaterialInventory& inventory, const VolumeAddress& address,
                 return false;
             }
         }
-        inventory.faceContinuation.nextOutlet.erase(portion.identifier);
     }
-    if (!remap(inventory, previous, contributions)) {
+    const auto newIdentifiers = contributions.size() - identifiers.size();
+    if (newIdentifiers > std::numeric_limits<std::uint64_t>::max() - inventory.nextIdentifier ||
+        !remap(inventory, previous, contributions)) {
         return false;
+    }
+    for (const auto& portion : previous.portions) {
+        if (!identifiers.contains(portion.identifier)) {
+            inventory.faceContinuation.nextOutlet.erase(portion.identifier);
+        }
     }
     auto& block = writableBlock(inventory, address);
     const auto count = previous.portions.size();

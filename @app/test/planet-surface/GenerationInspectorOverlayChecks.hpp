@@ -45,7 +45,7 @@ template <typename ElementLookup, typename ClickElement, typename ElementCenter,
     }
     reading.probedCell = *probe;
     auto map = render::world::buildPlanetSurfaceMap(
-        planet->grid, 1U, 1U, 1U, planet->incidentSolarIrradianceWattsPerSquareMeter, planet->materials.get());
+        planet->grid, 1U, 1U, 1U, planet->incidentSolarIrradianceWattsPerSquareMeter, planet->materials);
     if (map.grid != planet->grid || map.cellArea.values.size() != grid.totalCellCount ||
         reading.probedCell.gridCellIndex != selectedCell ||
         std::abs(map.cellArea.values[selectedCell] - reading.probedCell.gridCellAreaSquareKilometers) > 1.0e-9) {

@@ -5,7 +5,7 @@
 namespace derivean::simulation::magma {
 
 [[nodiscard]] inline const world::MaterialIdentity& retainedSilicateIdentity() {
-    static const world::MaterialIdentity identity{"silicate", 1};
+    static const world::MaterialIdentity identity{"silicate", 2};
     return identity;
 }
 

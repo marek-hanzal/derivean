@@ -1,4 +1,5 @@
 #include "world-layout/fn/OccupiedSpace.hpp"
+#include "world-layout/fn/MaterialWindow.hpp"
 
 #include "world-cut/fn/CarriedCut.hpp"
 #include "world-grid/fn/Panel.hpp"
@@ -83,7 +84,7 @@ bool split(std::vector<SpatialPiece>& pieces, const MaterialInventory& inventory
             })) {
             continue;
         }
-        auto window = cellWindow(*inventory.grid, cube, view.owner);
+        auto window = materialWindow(inventory, cube, view.owner);
         clipPiece(window, inventory, cube, pieces[index]);
         double overlap{};
         if (insert) {

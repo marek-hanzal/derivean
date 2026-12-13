@@ -69,11 +69,11 @@ Vector3Double projectMomentum(const std::array<QuantityCount, 3>& counts) noexce
 }
 } // namespace
 
-std::optional<MaterialBalance> makeBalance(double massKilograms, double enthalpyJoules,
+std::optional<MaterialBalance> makeBalance(double massKilograms, double internalEnergyJoules,
                                            Vector3Double momentum) noexcept {
     MaterialBalance balance;
     if (!quantize(massKilograms, massFractionBits, balance.mass) ||
-        !quantize(enthalpyJoules, enthalpyFractionBits, balance.enthalpy) ||
+        !quantize(internalEnergyJoules, internalEnergyFractionBits, balance.internalEnergy) ||
         !quantizeMomentum(momentum, balance.momentum)) {
         return {};
     }
@@ -84,8 +84,8 @@ double massKilograms(const MaterialBalance& balance) noexcept {
     return project(balance.mass, massFractionBits);
 }
 
-double enthalpyJoules(const MaterialBalance& balance) noexcept {
-    return project(balance.enthalpy, enthalpyFractionBits);
+double internalEnergyJoules(const MaterialBalance& balance) noexcept {
+    return project(balance.internalEnergy, internalEnergyFractionBits);
 }
 
 Vector3Double momentumKilogramMetersPerSecond(const MaterialBalance& balance) noexcept {

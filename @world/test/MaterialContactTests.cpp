@@ -41,7 +41,7 @@ void checkLocalInterfaces(int& failures) {
     double totalMass = 0., totalEnergy = 0.;
     for (const auto& share : sample.shares) {
         totalMass += share.massKilograms;
-        totalEnergy += share.enthalpyJoules;
+        totalEnergy += share.internalEnergyJoules;
     }
     for (double across : {-1., 1.}) {
         for (double up : {-1., 1.}) {
@@ -55,7 +55,7 @@ void checkLocalInterfaces(int& failures) {
                 const auto nested = sampleMaterial(inventory, {}, child).value();
                 for (const auto& share : nested.shares) {
                     totalMass -= share.massKilograms;
-                    totalEnergy -= share.enthalpyJoules;
+                    totalEnergy -= share.internalEnergyJoules;
                 }
             }
         }

@@ -13,9 +13,13 @@ enum class OrbitalDiagnosticOverlayMode : std::uint32_t {
     MeltFraction = 5U,
     MagmaBuoyancy = 6U,
     CellVolume = 7U,
-    SpecificEnthalpy = 8U,
+    SpecificInternalEnergy = 8U,
     SurfaceContactTemperature = 9U,
     SilicateVapor = 10U,
+    Pressure = 11U,
+    PressureAnomaly = 12U,
+    FlowSpeed = 13U,
+    Density = 14U,
 };
 
 } // namespace derivean::engine::camera

@@ -97,9 +97,10 @@ bool apply(MaterialInventory& working, const TransferInterval& interval, const P
         const auto& event = working.history[index];
         const auto& portion = portionAt(working, event.route.recipient);
         if (portion.identifier != event.recipientIdentifier || portion.balance.mass != event.amount.mass ||
-            portion.balance.enthalpy != event.amount.enthalpy || portion.origin != event.origin ||
+            portion.balance.internalEnergy != event.amount.internalEnergy || portion.origin != event.origin ||
             portion.composition != event.composition || portion.originEvent != event.originEvent ||
-            identityAt(working, event.route.recipient) != event.material ||
+            event.composition != event.recipientComposition || event.material != event.recipientMaterial ||
+            identityAt(working, event.route.recipient) != event.recipientMaterial ||
             !deliveries.insert(portion.identifier).second) {
             return false;
         }

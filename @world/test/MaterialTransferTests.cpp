@@ -30,7 +30,7 @@ void checkRoundTrip(int& failures) {
         requireSimulationCondition(
             failures,
             carried.balance == event.amount && retained.balance.mass + carried.balance.mass == before.balance.mass &&
-                retained.balance.enthalpy + carried.balance.enthalpy == before.balance.enthalpy &&
+                retained.balance.internalEnergy + carried.balance.internalEnergy == before.balance.internalEnergy &&
                 carried.origin == before.origin && carried.identifier != before.identifier &&
                 carried.identifier == event.recipientIdentifier && carried.composition == before.composition,
             "The exact debit becomes stock with traceable provenance");
@@ -130,8 +130,8 @@ void checkPendingInterval(int& failures) {
     const auto fine = prepareTransfers(original, std::array{coverage}, potential);
     requireSimulationCondition(failures,
                                fine && fine->history.size() == 4 && fine->faceContinuation.remainders.empty() &&
-                                   portionAt(*fine, {middle, 0}).balance.enthalpy ==
-                                       portionAt(original, {middle, 0}).balance.enthalpy - 12,
+                                   portionAt(*fine, {middle, 0}).balance.internalEnergy ==
+                                       portionAt(original, {middle, 0}).balance.internalEnergy - 12,
                                "Fine signed contacts from the other side replace the entire coarse estimate");
     TransferInterval pending{0., 1., {}, {contact}};
     pending.partition = VolumePartition{{above, Division::Horizontal}};

@@ -34,7 +34,7 @@ bool change(MaterialBalance& balance, const MaterialBalance& amount, bool debit)
             return false;
         }
     }
-    return post(balance.enthalpy, amount.enthalpy) && post(balance.mass, amount.mass) && balance.mass >= 0;
+    return post(balance.internalEnergy, amount.internalEnergy) && post(balance.mass, amount.mass) && balance.mass >= 0;
 }
 
 MaterialTransferEvent eventFor(const MaterialInventory& inventory, const FaceProposal& transfer) {
@@ -42,7 +42,10 @@ MaterialTransferEvent eventFor(const MaterialInventory& inventory, const FacePro
     MaterialTransferEvent event{};
     event.route = transfer.route;
     event.sourceIdentifier = original.identifier;
-    event.recipientIdentifier = portionAt(inventory, transfer.route.recipient).identifier;
+    const auto& recipient = portionAt(inventory, transfer.route.recipient);
+    event.recipientIdentifier = recipient.identifier;
+    event.recipientMaterial = identityAt(inventory, transfer.route.recipient);
+    event.recipientComposition = recipient.composition;
     event.material = identityAt(inventory, transfer.route.source);
     event.origin = original.origin;
     event.originEvent = original.originEvent;
@@ -71,6 +74,8 @@ bool postAdvection(MaterialInventory& working, RootUpdates& updates, const FaceP
     parcel.portion.balance = transfer.amount;
     auto event = eventFor(working, transfer);
     event.recipientIdentifier = parcel.portion.identifier;
+    event.recipientMaterial = parcel.identity;
+    event.recipientComposition = parcel.portion.composition;
     if (after.mass) {
         // The sum of kinetic energies changes only by the relative kinetic
         // energy of the two rounded shares, never a difference of global totals.

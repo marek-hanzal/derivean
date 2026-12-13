@@ -1,11 +1,12 @@
 #include "planet-probe/fn/SilicateProfile.hpp"
 
-#include "magma/fn/ReadSilicate.hpp"
 #include "magma/fn/SilicateDensity.hpp"
 #include "magma/fn/SilicateInventory.hpp"
 #include "magma/fn/SilicateViscosity.hpp"
 #include "pyrolite/fn/LiquidState.hpp"
+#include "silicate-stock/fn/LocalState.hpp"
 #include "world-balance/fn/Quantities.hpp"
+#include "world-body/fn/Ownership.hpp"
 #include "world-grid/constant/Resolution.hpp"
 #include "world-material/fn/Inventory.hpp"
 #include "world-volume/fn/Volume.hpp"
@@ -28,30 +29,31 @@ std::optional<SilicateProfile> silicateProfile(const world::MaterialView& view, 
         !magma::silicateFractions(view.inventory->compositions[portion.composition])) {
         return {};
     }
-    const double mass = world::massKilograms(portion.balance);
-    const auto phase = magma::readSilicate(mass, world::enthalpyJoules(portion.balance), shell,
-                                           referencePotentialTemperatureKelvin, *interval);
-    if (!phase) {
+    const auto& inventory = *view.inventory;
+    const auto fractions = magma::silicateFractions(inventory.compositions.at(portion.composition));
+    const auto support = world::portionSupportCubicMeters(inventory, {view.owner, ordinal});
+    const auto state = magma::localState(portion.balance, support, magma::formationOffset(*fractions), shell);
+    if (!state) {
         return {};
     }
-    SilicateProfile result{*phase, shell.samplePressurePascals, shell.referenceDensityKilogramsPerCubicMeter};
-    const auto& inventory = *view.inventory;
-    result.dryVolume = magma::silicateVolume(shell.samplePressurePascals, *phase);
+    const auto local = magma::meltingInterval(state->pressurePascals);
+    if (!local) {
+        return {};
+    }
+    magma::SilicateReading phase{magma::potentialTemperature(*state, shell, referencePotentialTemperatureKelvin),
+                                 state->temperatureKelvin, state->meltFraction};
+    SilicateProfile result{phase, shell.samplePressurePascals, shell.referenceDensityKilogramsPerCubicMeter};
+    result.pressurePascals = state->pressurePascals;
+    result.soundSpeedMetersPerSecond = state->soundSpeedMetersPerSecond;
+    result.storedDensityKilogramsPerCubicMeter = world::massKilograms(portion.balance) / support;
+    result.dryVolume = magma::silicateVolume(state->pressurePascals, phase);
     if (result.dryVolume) {
-        result.viscosity = magma::silicateViscosity(shell.samplePressurePascals, *phase, *interval);
+        result.viscosity = magma::silicateViscosity(state->pressurePascals, phase, *local);
     }
     result.extrapolatedLiquidPressure =
-        phase->meltFraction > 0. && pyrolite::extrapolatedThermalPressure(phase->temperatureKelvin);
+        phase.meltFraction > 0. && pyrolite::extrapolatedThermalPressure(phase.temperatureKelvin);
     result.fixedCrystalAssemblage =
-        phase->meltFraction < 1. && phase->temperatureKelvin > pyrolite::maximumSolidTableTemperatureKelvin;
-    // A cut or moving part need not occupy the entire cell. Do not assign it the enclosing volume.
-    if (view.state == world::MaterialState::Single && view.portions.size() == 1 &&
-        !inventory.layouts.contains(view.owner) && !inventory.partIndex.contains(view.owner)) {
-        const double volume = world::volumeCubicMeters(*inventory.grid, view.owner);
-        if (volume > 0. && std::isfinite(volume)) {
-            result.storedDensityKilogramsPerCubicMeter = mass / volume;
-        }
-    }
+        phase.meltFraction < 1. && phase.temperatureKelvin > pyrolite::maximumSolidTableTemperatureKelvin;
     return result;
 }
 

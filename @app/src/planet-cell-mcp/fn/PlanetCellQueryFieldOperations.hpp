@@ -1,8 +1,10 @@
 #pragma once
 
 #include "planet-cell-mcp/constant/PlanetCellQueryFieldDescriptors.hpp"
+#include "planet-cell-mcp/schema/PlanetCellMcpContext.hpp"
 #include "planet-cell-mcp/schema/PlanetCellQueryField.hpp"
 #include "planet-cell-mcp/schema/PlanetCellQueryOrder.hpp"
+#include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 
 #include <optional>
 #include <string_view>
@@ -18,22 +20,15 @@ namespace derivean::application {
     return std::nullopt;
 }
 
-[[nodiscard]] inline std::string_view planetCellQueryFieldName(PlanetCellQueryField field) noexcept {
-    for (const auto& descriptor : planetCellQueryFieldDescriptors) {
-        if (descriptor.field == field) {
-            return descriptor.name;
-        }
+[[nodiscard]] inline const render::world::PlanetSurfaceMapLayer* confirmedDepthLayer(
+    const PlanetCellMcpContext& context, engine::camera::OrbitalDiagnosticOverlayMode mode) {
+    const auto* map = context.surfaceMap;
+    if (!map || map->materials != context.planet.materials || map->grid != context.planet.grid ||
+        map->snapshotRevision != context.snapshotRevision || map->worldRunIdentifier != context.worldRunIdentifier ||
+        map->volumeDepthMeters != context.depthMeters) {
+        return nullptr;
     }
-    return {};
-}
-
-[[nodiscard]] inline std::string_view planetCellQueryFieldUnit(PlanetCellQueryField field) noexcept {
-    for (const auto& descriptor : planetCellQueryFieldDescriptors) {
-        if (descriptor.field == field) {
-            return descriptor.unit;
-        }
-    }
-    return {};
+    return render::world::selectPlanetSurfaceMapLayer(*map, mode);
 }
 
 [[nodiscard]] inline std::optional<PlanetCellQueryOrder> parsePlanetCellQueryOrder(std::string_view name) noexcept {

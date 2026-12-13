@@ -1,9 +1,42 @@
 #include "world-body/fn/Ownership.hpp"
+#include "world-body/fn/Surface.hpp"
 #include "world-volume/fn/Coordinates.hpp"
 #include "world-volume/fn/Volume.hpp"
+#include <algorithm>
+#include <cmath>
 #include <numeric>
 
 namespace derivean::world {
+
+double portionSupportCubicMeters(const MaterialInventory& inventory, const PortionAddress& address) {
+    const auto support = [&](const MaterialLayout& layout, double change = 0.) {
+        const auto& volumes = layout.supportCubicMeters;
+        const double volume = address.ordinal < volumes.size() ? volumes[address.ordinal] + change : 0.;
+        return volume > 0. && std::isfinite(volume) ? volume : 0.;
+    };
+    if (const auto* body = std::get_if<PartIdentity>(&address.owner)) {
+        const auto part = inventory.movingParts.find(*body);
+        return part != inventory.movingParts.end() && address.ordinal < part->second.portions.size()
+                   ? support(part->second.layout)
+                   : 0.;
+    }
+    const auto& root = std::get<VolumeAddress>(address.owner);
+    const auto view = materialAt(inventory, root);
+    if (view.owner != root || address.ordinal >= view.portions.size()) {
+        return 0.;
+    }
+    const auto layout = inventory.layouts.find(root);
+    if (layout != inventory.layouts.end()) {
+        const auto& background = layout->second.background.ordinals;
+        const double change = std::ranges::find(background, address.ordinal) == background.end()
+                                  ? 0.
+                                  : surfaceVolumeChangeCubicMeters(inventory, root);
+        return support(layout->second, change);
+    }
+    return view.state == MaterialState::Single || view.state == MaterialState::Mixture
+               ? volumeCubicMeters(*inventory.grid, root) + surfaceVolumeChangeCubicMeters(inventory, root)
+               : 0.;
+}
 
 MaterialPortion portionAt(const MaterialInventory& inventory, const PortionAddress& address) {
     if (const auto* body = std::get_if<PartIdentity>(&address.owner)) {

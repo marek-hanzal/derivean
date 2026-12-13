@@ -15,7 +15,13 @@ struct MagmaOcean {
     double upperLayerDepthMeters = 0.0;
     chemistry::ElementMasses elements{};
     double silicateMassKilograms = 0.0;
-    double enthalpyJoules = 0.0;
+    double internalEnergyJoules{};
+    double potentialEnthalpyJoules{};
+    // Non-spendable differences between the collision reference, local U and subsequent work.
+    double assemblyReferenceChangeJoules{};
+    double mechanicalChangeJoules{};
+    double gasBoundaryWorkJoules{};
+    bool evolved{};
     double meanPotentialTemperatureKelvin = 0.0;
 };
 

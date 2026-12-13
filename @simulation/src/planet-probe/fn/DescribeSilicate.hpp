@@ -7,7 +7,9 @@
 namespace derivean::simulation::planet {
 
 [[nodiscard]] inline nlohmann::json describeSilicate(const SilicateProfile& profile) {
-    nlohmann::json result{{"phaseBasis", "dry-peridotite-from-potential-enthalpy"},
+    nlohmann::json result{{"phaseBasis", "dry-peridotite-from-density-and-internal-energy"},
+                          {"pressurePascals", profile.pressurePascals},
+                          {"soundSpeedMetersPerSecond", profile.soundSpeedMetersPerSecond},
                           {"shellSamplePressurePascals", profile.samplePressurePascals},
                           {"shellReferenceDensityKilogramsPerCubicMeter", profile.shellDensityKilogramsPerCubicMeter},
                           {"storedDensityKilogramsPerCubicMeter", nullptr},

@@ -57,7 +57,8 @@ bool beginPlanetTick(PlanetSurfaceSessionState& session, const SimulationClock& 
     if (!isPlanetGenerationComplete(session.timeline.confirmedClock)) {
         session.activeGenerationStepStart = std::chrono::steady_clock::now();
     }
-    session.planetWorker->request({session.planetState, target, intervalSeconds, tickCount, action});
+    session.planetWorker->request(
+        {session.planetState, target, intervalSeconds, tickCount, action, session.surfaceMap.volumeDepthMeters});
     return true;
 } catch (const std::exception& failure) {
     std::fprintf(stderr, "[surface] Tick admission failed: %s\n", failure.what());
@@ -111,7 +112,7 @@ bool resetPlanetToOrigin(PlanetSurfaceSessionState& session, simulation::planet:
     }
     auto map = render::world::buildPlanetSurfaceMap(
         initial->grid, session.nextSurfaceMapRevision, session.worldRunIdentifier + 1U, session.snapshotRevision + 1U,
-        initial->incidentSolarIrradianceWattsPerSquareMeter, initial->materials.get());
+        initial->incidentSolarIrradianceWattsPerSquareMeter, initial->materials);
     if (!render::world::coversPlanetGrid(map.cellVolume, *initial->grid)) {
         return false;
     }

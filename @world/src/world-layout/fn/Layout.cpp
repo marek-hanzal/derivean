@@ -1,6 +1,7 @@
 #include "world-layout/fn/Layout.hpp"
 #include "world-balance/fn/Quantities.hpp"
 #include "world-body/fn/Ownership.hpp"
+#include "world-body/fn/Surface.hpp"
 #include "world-contact/fn/Window.hpp"
 #include "world-cut/fn/CarriedCut.hpp"
 #include "world-grid/fn/Panel.hpp"
@@ -121,7 +122,7 @@ MaterialRegion materialAtPoint(const MaterialInventory& inventory, Vector3Double
     if (!sample) {
         return {};
     }
-    const auto view = materialAt(inventory, sample->address);
+    const auto view = materialAt(inventory, displacedOwner(inventory, sample->address, radius));
     if (const auto entries = inventory.partIndex.find(view.owner); entries != inventory.partIndex.end()) {
         for (const auto& entry : entries->second) {
             const auto& layout = inventory.movingParts.at(entry.part).layout;
@@ -152,17 +153,25 @@ MaterialRegion materialAtPoint(const MaterialInventory& inventory, Vector3Double
     return regionOf(view, &layout.background);
 }
 
-std::optional<double> specificEnthalpyAtPoint(const MaterialInventory& inventory, Vector3Double positionMeters) {
+std::optional<double> specificInternalEnergyAtPoint(const MaterialInventory& inventory, Vector3Double positionMeters) {
     const auto region = materialAtPoint(inventory, positionMeters);
-    double mass = 0., enthalpy = 0.;
+    double massDensity = 0., internalEnergyDensity = 0.;
     for (const auto& owner : region.owners) {
+        const double support = portionSupportCubicMeters(inventory, owner);
+        if (!(support > 0.)) {
+            return {};
+        }
+        // Only densities participate at a point. One owner can also fill disjoint patches.
         const auto& balance = portionAt(inventory, owner).balance;
-        mass += massKilograms(balance);
-        enthalpy += enthalpyJoules(balance);
+        if (region.owners.size() == 1) {
+            return internalEnergyJoules(balance) / massKilograms(balance);
+        }
+        massDensity += massKilograms(balance) / support;
+        internalEnergyDensity += internalEnergyJoules(balance) / support;
     }
-    if (!(mass > 0.) || !std::isfinite(enthalpy / mass)) {
+    if (!(massDensity > 0.) || !std::isfinite(internalEnergyDensity / massDensity)) {
         return {};
     }
-    return enthalpy / mass;
+    return internalEnergyDensity / massDensity;
 }
 } // namespace derivean::world

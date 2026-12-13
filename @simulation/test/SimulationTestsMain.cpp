@@ -31,6 +31,9 @@ int runPlanetChemistryTests();
 int runInitialAtmosphereTests();
 int runSurfaceContactTests();
 int runPyroliteTests();
+int runSilicateMotionTests();
+int runInsertMotionTests();
+int runSilicateThermodynamicsTests();
 int runMantleProfileTests();
 int runFormationTests();
 int runImpactTests();
@@ -63,6 +66,9 @@ struct SimulationTestSuite {
 };
 
 constexpr SimulationTestSuite simulationTestSuites[]{
+    {.name = "silicateMotion", .core = runSilicateMotionTests},
+    {.name = "insertMotion", .core = runInsertMotionTests},
+    {.name = "silicateThermodynamics", .core = runSilicateThermodynamicsTests},
     {.name = "pyrolite", .core = runPyroliteTests},
     {.name = "planetState", .integration = runPlanetStateTests},
     {.name = "worldMaterial", .core = runWorldMaterialTests, .integration = runSilicateInventoryTests},

@@ -1,5 +1,6 @@
 #include "pyrolite/fn/SolidDensity.hpp"
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -15,12 +16,59 @@ constexpr unsigned char samples[] = {
 static_assert(std::endian::native == std::endian::little && sizeof(double) == 8);
 static_assert(sizeof(samples) == (1401 * 85 + 701 * 20) * sizeof(double));
 
-double sample(std::size_t row, std::size_t column) noexcept {
+double tabulated(std::size_t row, std::size_t column) noexcept {
     double value;
     const auto offset = column < 85 ? row * 85 + column : 1401 * 85 + (row - 700) * 20 + column - 85;
     std::memcpy(&value, samples + offset * sizeof(double), sizeof(double));
     return value;
 }
+
+// Only the 300 K isotherm is strictly increasing across all shallow
+// pressure nodes. A reversed density gradient makes pressure ambiguous
+// at fixed density and temperature. See Silicate internal energy in
+// docs/architecture.md for the retained rows and sensitivity check.
+constexpr auto pressureBrackets() {
+    // Row 225 is the 22.5 GPa phase-curve join. Its 2625 K liquidus
+    // needs data through column 47 (2650 K) for bilinear interpolation.
+    using Interval = std::pair<std::size_t, std::size_t>;
+    constexpr std::array<Interval, 19> intervals{{{1, 4},
+                                                  {4, 7},
+                                                  {8, 11},
+                                                  {11, 14},
+                                                  {14, 17},
+                                                  {17, 20},
+                                                  {21, 26},
+                                                  {26, 29},
+                                                  {30, 33},
+                                                  {37, 40},
+                                                  {40, 43},
+                                                  {44, 47},
+                                                  {47, 50},
+                                                  {50, 53},
+                                                  {54, 59},
+                                                  {59, 62},
+                                                  {68, 95},
+                                                  {98, 101},
+                                                  {118, 135}}};
+    std::array<Interval, intervals.back().second> brackets{};
+    for (const auto& interval : intervals) {
+        for (auto index = interval.first + 1; index < interval.second; ++index) {
+            brackets[index] = interval;
+        }
+    }
+    return brackets;
+}
+
+double sample(std::size_t row, std::size_t column) noexcept {
+    static constexpr auto brackets = pressureBrackets();
+    if (row >= brackets.size() || brackets[row].second == 0 || column == 0) {
+        return tabulated(row, column);
+    }
+    const auto [lower, upper] = brackets[row];
+    const double position = (tabulated(row, 0) - tabulated(lower, 0)) / (tabulated(upper, 0) - tabulated(lower, 0));
+    return std::lerp(tabulated(lower, column), tabulated(upper, column), position);
+}
+
 } // namespace
 
 std::optional<double> solidDensityKilogramsPerCubicMeter(double pressurePascals, double temperatureKelvin) noexcept {

@@ -45,7 +45,7 @@ json planetViewProperties() {
                           "back through game_get_state.probedCell.gridCellIndex."}}},
         {"depthMeters",
          {{"type", "number"},
-          {"description", "Volume and specific enthalpy sample depth from the reference surface. Negative above "
+          {"description", "Volume and material sample depth from the reference surface. Negative above "
                           "it, positive toward the center."}}},
         {"hudVisible", {{"type", "boolean"}}}};
 }

@@ -1,4 +1,5 @@
 #include "world-layout/fn/SampleMaterial.hpp"
+#include "world-layout/fn/MaterialWindow.hpp"
 
 #include "world-balance/fn/Quantities.hpp"
 #include "world-body/fn/Ownership.hpp"
@@ -10,27 +11,27 @@
 namespace derivean::world {
 namespace {
 
-void accumulate(MaterialSample& sample, const MaterialView& view, MaterialShare& share, double volume) {
+bool accumulate(MaterialSample& sample, const MaterialView& view, MaterialShare& share, double volume) {
     share.volumeCubicMeters += volume;
-    if (share.region.owners.empty()) {
-        return;
-    }
     const auto& inventory = *view.inventory;
-    const auto found = inventory.layouts.find(view.owner);
     for (const auto& owner : share.region.owners) {
         const auto* part = std::get_if<PartIdentity>(&owner.owner);
-        const double support = part ? inventory.movingParts.at(*part).layout.supportCubicMeters.at(owner.ordinal)
-                               : found == inventory.layouts.end() ? volumeCubicMeters(*inventory.grid, view.owner)
-                                                                  : found->second.supportCubicMeters.at(owner.ordinal);
+        const double support = portionSupportCubicMeters(inventory, owner);
+        if (!(support > 0.)) {
+            return false;
+        }
         const auto& balance = part ? portionAt(inventory, owner).balance : view.portions[owner.ordinal].balance;
         const double mass = massKilograms(balance);
-        const double energy = enthalpyJoules(balance);
+        const double energy = internalEnergyJoules(balance);
         const double specific = energy / mass;
         share.massKilograms += mass * (volume / support);
-        share.enthalpyJoules += energy * (volume / support);
-        sample.minimumSpecificEnthalpy = std::min(sample.minimumSpecificEnthalpy.value_or(specific), specific);
-        sample.maximumSpecificEnthalpy = std::max(sample.maximumSpecificEnthalpy.value_or(specific), specific);
+        share.internalEnergyJoules += energy * (volume / support);
+        sample.minimumSpecificInternalEnergy =
+            std::min(sample.minimumSpecificInternalEnergy.value_or(specific), specific);
+        sample.maximumSpecificInternalEnergy =
+            std::max(sample.maximumSpecificInternalEnergy.value_or(specific), specific);
     }
+    return true;
 }
 
 bool addRoot(MaterialSample& sample, const MaterialInventory& inventory, const MetricCube& cube, const VoxelPart& root,
@@ -48,14 +49,14 @@ bool addRoot(MaterialSample& sample, const MaterialInventory& inventory, const M
         if (piece.completeCubicMeters > 0.) {
             amount = piece.completeCubicMeters;
         } else if (local.size() > 1) {
-            auto window = intersection::cellWindow(*inventory.grid, cube, root.address);
+            auto window = materialWindow(inventory, cube, root.address);
             clipPiece(window, inventory, cube, piece);
             amount = intersection::windowVolume(window, cube);
         }
         if (!std::isfinite(amount) || amount < -roundoff) {
             return false;
         }
-        // A small positive fragment can own the entire local enthalpy extreme.
+        // A small positive fragment can own the entire local internal energy extreme.
         // The size of an enclosing query must never erase its material.
         if (amount <= 0.) {
             continue;
@@ -73,8 +74,8 @@ bool addRoot(MaterialSample& sample, const MaterialInventory& inventory, const M
         if (found == sample.shares.end()) {
             sample.shares.push_back({std::move(region)});
         }
-        accumulate(sample, view, sample.shares[piece.share], amount);
-        if (!appendConnected(pieces, inventory, cube, piece)) {
+        if (!accumulate(sample, view, sample.shares[piece.share], amount) ||
+            !appendConnected(pieces, inventory, cube, piece)) {
             return false;
         }
         sum += amount;
@@ -97,7 +98,16 @@ std::optional<MaterialSample> sampleMaterial(const MaterialInventory& inventory,
     }
     MaterialSample sample;
     std::vector<SpatialPiece> pieces;
-    for (const auto& root : geometry->parts) {
+    std::span<const VoxelPart> roots = geometry->parts;
+    std::optional<std::vector<VoxelPart>> displaced;
+    if (!inventory.surfaceDisplacementsMeters.empty()) {
+        displaced = materialParts(inventory, cube, roots);
+        if (!displaced) {
+            return {};
+        }
+        roots = *displaced;
+    }
+    for (const auto& root : roots) {
         if (!addRoot(sample, inventory, cube, root, pieces)) {
             return {};
         }

@@ -9,7 +9,7 @@ struct MaterialShare {
     MaterialRegion region;
     double volumeCubicMeters{};
     double massKilograms{};
-    double enthalpyJoules{};
+    double internalEnergyJoules{};
 };
 
 } // namespace derivean::world

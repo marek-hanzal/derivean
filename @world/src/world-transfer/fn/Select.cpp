@@ -89,22 +89,14 @@ bool otherSide(const MaterialInventory& inventory, const Parcel& parcel, const P
     return false;
 }
 
-double supportOf(const MaterialInventory& inventory, const PortionAddress& address) {
-    if (const auto* part = std::get_if<PartIdentity>(&address.owner)) {
-        return inventory.movingParts.at(*part).layout.supportCubicMeters.at(address.ordinal);
-    }
-    const auto& root = std::get<VolumeAddress>(address.owner);
-    const auto found = inventory.layouts.find(root);
-    return found == inventory.layouts.end() ? volumeCubicMeters(*inventory.grid, root)
-                                            : found->second.supportCubicMeters.at(address.ordinal);
-}
 } // namespace
 
 std::optional<Parcel> select(const MaterialInventory& inventory, const MaterialMove& move) {
     const auto rightHanded = [](const MetricCube& box) {
         return computeDotProduct(computeCrossProduct(box.axes[0], box.axes[1]), box.axes[2]) > 0.;
     };
-    if (move.source.edgeMeters != move.recipient.edgeMeters || !rightHanded(move.source) ||
+    if ((move.sourcePart && !inventory.movingParts.contains(*move.sourcePart)) ||
+        move.source.edgeMeters != move.recipient.edgeMeters || !rightHanded(move.source) ||
         !rightHanded(move.recipient)) {
         return {};
     }
@@ -130,7 +122,7 @@ std::optional<Parcel> select(const MaterialInventory& inventory, const MaterialM
                 return {};
             }
             const auto& portion = portionAt(inventory, address);
-            const auto support = supportOf(inventory, address);
+            const auto support = portionSupportCubicMeters(inventory, address);
             const double volume = share.volumeCubicMeters;
             if (!(volume > 0. && volume <= support * (1. + 1.e-9))) {
                 return {};
@@ -160,10 +152,15 @@ std::optional<Parcel> select(const MaterialInventory& inventory, const MaterialM
             piece.other = other;
             piece.contribution = {identityAt(inventory, address), portion};
             piece.contribution.portion.balance = amount;
+            if (!validContribution(inventory, piece.contribution)) {
+                return {};
+            }
             auto& event = piece.receipt;
             event.sourceIdentifier = portion.identifier;
             event.route.source = address;
             event.material = piece.contribution.identity;
+            event.recipientMaterial = event.material;
+            event.recipientComposition = portion.composition;
             event.origin = portion.origin;
             event.composition = portion.composition;
             event.originEvent = portion.originEvent;

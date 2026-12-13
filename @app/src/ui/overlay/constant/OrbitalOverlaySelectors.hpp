@@ -6,7 +6,7 @@
 
 namespace derivean::application::ui {
 
-inline constexpr std::array<OrbitalOverlaySelector, 11> orbitalOverlaySelectors = {{
+inline constexpr std::array<OrbitalOverlaySelector, 15> orbitalOverlaySelectors = {{
     {"overlay-natural-surface", engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface},
     {"overlay-magma-temperature", engine::camera::OrbitalDiagnosticOverlayMode::MagmaTemperature},
     {"overlay-magma-buoyancy", engine::camera::OrbitalDiagnosticOverlayMode::MagmaBuoyancy},
@@ -16,7 +16,11 @@ inline constexpr std::array<OrbitalOverlaySelector, 11> orbitalOverlaySelectors 
     {"overlay-solar-irradiance", engine::camera::OrbitalDiagnosticOverlayMode::SolarIrradiance},
     {"overlay-solar-energy", engine::camera::OrbitalDiagnosticOverlayMode::SolarEnergy},
     {"overlay-cell-area", engine::camera::OrbitalDiagnosticOverlayMode::CellArea},
-    {"overlay-specific-enthalpy", engine::camera::OrbitalDiagnosticOverlayMode::SpecificEnthalpy},
+    {"overlay-specific-internal-energy", engine::camera::OrbitalDiagnosticOverlayMode::SpecificInternalEnergy},
+    {"overlay-pressure", engine::camera::OrbitalDiagnosticOverlayMode::Pressure},
+    {"overlay-pressure-anomaly", engine::camera::OrbitalDiagnosticOverlayMode::PressureAnomaly},
+    {"overlay-flow-speed", engine::camera::OrbitalDiagnosticOverlayMode::FlowSpeed},
+    {"overlay-density", engine::camera::OrbitalDiagnosticOverlayMode::Density},
     {"overlay-cell-volume", engine::camera::OrbitalDiagnosticOverlayMode::CellVolume},
 }};
 

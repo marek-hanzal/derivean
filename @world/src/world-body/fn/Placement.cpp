@@ -9,9 +9,7 @@ namespace {
 
 bool preparePart(const MaterialInventory& inventory, MovingPart& part) {
     for (const auto& contribution : part.portions) {
-        if (!validPortion(inventory, contribution.portion) ||
-            std::ranges::find(inventory.definitions, contribution.identity, &MaterialDefinition::identity) ==
-                inventory.definitions.end()) {
+        if (!validContribution(inventory, contribution)) {
             return false;
         }
     }

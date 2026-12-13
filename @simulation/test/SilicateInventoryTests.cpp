@@ -1,6 +1,7 @@
 #include "SimulationTestSupport.hpp"
 #include "magma/fn/RefreshMagmaOcean.hpp"
 #include "magma/fn/SilicateInventory.hpp"
+#include "silicate-stock/fn/LocalState.hpp"
 #include "world-balance/fn/Quantities.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
 #include "world-volume/fn/Volume.hpp"
@@ -25,33 +26,31 @@ int runSilicateInventoryTests() {
     layer.shell.referenceTemperatureKelvin = 1800.;
     layer.shell.temperatureResponseToPotentialTemperature = 1.;
     layer.shell.referenceDensityKilogramsPerCubicMeter = 3600.;
-    // Reference law (InitialSilicate.hpp). The solid is 100 K below 1393.811 K at 1000 J/(kg K).
-    // For liquid at 3600 K, h = 1000*(2014.497-1393.811) + 400000 + 2070*(3600-2014.497) J/kg.
-    // The two portions have different masses and have not equilibrated.
+    // Two independent samples with identical composition, distinct phase and physical support.
+    const auto solid = magma::silicateAtPressure(1.e7, 1293.811).value();
+    const auto melt = magma::silicateAtPressure(1.e7, 3600.).value();
+    layer.shell.samplePressurePascals = 1.e7;
+    double expectedMass = 0.;
     for (std::uint32_t index = 0; index < grid->totalCellCount; ++index) {
         const auto address = world::columnAddress(*grid, layer.radialIndex, index);
-        const double mass = index == 0 ? 2. : 3.;
-        const std::array parts{
-            world::MaterialContribution{magma::retainedSilicateIdentity(),
-                                        {world::makeBalance(mass, -100000. * mass).value(), 0, 0, address}},
-            world::MaterialContribution{magma::retainedSilicateIdentity(),
-                                        {world::makeBalance(3., 3. * 4302677.21).value(), 0, 0, address}}};
-        if (!world::assignMaterial(*stock, address, parts)) {
-            requireSimulationCondition(failures, false, "Assign two independent portions");
-            return failures;
+        const auto& state = index % 2 ? solid : melt;
+        const double mass = world::volumeCubicMeters(*grid, address) * state.densityKilogramsPerCubicMeter;
+        expectedMass += mass;
+        const world::MaterialContribution part{
+            magma::retainedSilicateIdentity(),
+            {world::makeBalance(mass, mass * state.internalEnergyJoulesPerKilogram).value(), 0, 0, address}};
+        if (!world::assignMaterial(*stock, address, std::span(&part, 1))) {
+            return failures + 1;
         }
     }
     if (!magma::refreshMagmaOcean(projection, *stock)) {
-        requireSimulationCondition(failures, false, "Project multiple portions");
-        return failures;
+        return failures + 1;
     }
-    const auto& column = projection.cells.front();
-    requireSimulationNear(failures, "Actual portion mass", column.silicateMassKilograms, 5., 1e-13, "kg");
-    requireSimulationNear(failures, "Stored oxygen", column.elements[chemistry::oxygen], 3., 1e-13, "kg");
-    requireSimulationNear(failures, "Independent phase inversion", column.meltFraction, .6, 1e-12, "1");
-    requireSimulationNear(failures, "Mass-weighted potential temperature", column.potentialTemperatureKelvin,
-                          (2. * 1293.811 + 3. * 3600.) / 5., 1e-8, "K");
-    const auto expectedMass = 6. * grid->totalCellCount - 1.;
+    requireSimulationNear(failures, "Stored oxygen", projection.elements[chemistry::oxygen], .6 * expectedMass,
+                          1.e-12 * expectedMass, "kg");
+    requireSimulationNear(failures, "Liquid", projection.cells[0].meltFraction, 1., 1.e-12, "1");
+    requireSimulationNear(failures, "Solid", projection.cells[1].meltFraction, 0., 1.e-12, "1");
+    requireSimulationNear(failures, "Liquid temperature", layer.cells[0].temperatureKelvin, 3600., 1.e-7, "K");
     stock->compositions.push_back({{{"unrelated constituent", 1.}}});
     projection.silicateMassKilograms = 0.;
     requireSimulationCondition(

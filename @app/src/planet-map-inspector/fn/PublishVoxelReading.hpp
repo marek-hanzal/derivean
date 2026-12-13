@@ -40,9 +40,9 @@ inline std::string describeFill(const world::MaterialInventory& inventory, const
         if (owner != region.owners.front()) {
             text += " + ";
         }
-        text += std::format("{} · {} #{} · {:.6g} MJ/kg",
-                            Rml::StringUtilities::EncodeRml(world::identityAt(inventory, owner).name), location,
-                            portion.identifier, world::enthalpyJoules(balance) / world::massKilograms(balance) * 1.e-6);
+        text += std::format(
+            "{} · {} #{} · {:.6g} MJ/kg", Rml::StringUtilities::EncodeRml(world::identityAt(inventory, owner).name),
+            location, portion.identifier, world::internalEnergyJoules(balance) / world::massKilograms(balance) * 1.e-6);
     }
     return text;
 }

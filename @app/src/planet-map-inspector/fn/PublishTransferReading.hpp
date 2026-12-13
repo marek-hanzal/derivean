@@ -24,7 +24,7 @@ inline std::string describeTransferRoute(const world::WorldGrid& grid, const wor
     };
     return std::format("<br/>{} → {}<br/>{:.7g} kg · {:.7g} J · work {:+.6g} J",
                        site(event.source, event.sourceIdentifier), site(event.recipient, event.recipientIdentifier),
-                       world::massKilograms(event.amount), world::enthalpyJoules(event.amount),
+                       world::massKilograms(event.amount), world::internalEnergyJoules(event.amount),
                        event.externalWorkJoules);
 }
 

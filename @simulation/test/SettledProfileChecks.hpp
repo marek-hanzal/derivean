@@ -4,6 +4,7 @@
 #include "magma/fn/ReadSilicate.hpp"
 #include "magma/fn/SilicateDensity.hpp"
 #include "planet/schema/PlanetAssembly.hpp"
+#include "silicate-stock/fn/LocalState.hpp"
 #include "world-balance/fn/Quantities.hpp"
 #include "world-material/fn/Inventory.hpp"
 #include "world-volume/fn/Volume.hpp"
@@ -41,9 +42,13 @@ inline void checkSettledProfile(int& failures, const planet::PlanetAssembly& ass
             const auto& balance = view.portions.front().balance;
             const double mass = world::massKilograms(balance);
             shellMass += mass;
-            const auto phase = magma::readSilicate(mass, world::enthalpyJoules(balance), shell,
-                                                   ocean.referencePotentialTemperatureKelvin, *interval);
-            const auto mixture = phase ? magma::silicateVolume(shell.samplePressurePascals, *phase) : std::nullopt;
+            const auto fractions =
+                magma::silicateFractions(materials.inventory->compositions.at(view.portions.front().composition));
+            const auto local = magma::localState(balance, world::volumeCubicMeters(grid, address),
+                                                 magma::formationOffset(*fractions), shell);
+            const auto mixture = local ? magma::silicateVolume(shell.samplePressurePascals,
+                                                               {0., local->temperatureKelvin, local->meltFraction})
+                                       : std::nullopt;
             if (!mixture) {
                 requireSimulationCondition(failures, false, "Missing density in accepted dry state");
                 return;

@@ -15,7 +15,8 @@ inline bool conservesHeating(const MagmaOcean& ocean, const impact::ImpactBudget
     // Enthalpy can cross zero. Check the positive deposited energy instead.
     const double inherited = (ocean.silicateMassKilograms + atmosphere::massFromRockKilograms(gas)) *
                              budget.inheritedEnthalpyJoulesPerKilogram;
-    const double deposited = ocean.enthalpyJoules + atmosphere::energyFromRockJoules(gas) - inherited;
+    const double deposited = ocean.internalEnergyJoules - ocean.assemblyReferenceChangeJoules -
+                             ocean.mechanicalChangeJoules + atmosphere::energyFromRockJoules(gas) - inherited;
     return std::abs(deposited / budget.mantleHeatingJoules - 1.0) <= 1.e-11;
 }
 

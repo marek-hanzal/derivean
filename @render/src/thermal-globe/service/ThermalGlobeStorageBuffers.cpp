@@ -1,5 +1,7 @@
 #include "thermal-globe/service/ThermalGlobeStorageBuffers.hpp"
 
+#include "camera/fn/IsMaterialLayer.hpp"
+
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "thermal-globe/fn/ResizableStorageBufferOperations.hpp"
 #include "world-grid/constant/Resolution.hpp"
@@ -80,7 +82,7 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
     }
     if (uploadedGrid_ == regionalMap->grid && regionalMap->visualRevision != 0U &&
         uploadedVisualRevision_ == regionalMap->visualRevision && uploadedMapMode_ == mapMode &&
-        ((mapMode != Mode::CellVolume && mapMode != Mode::SpecificEnthalpy) ||
+        ((mapMode != Mode::CellVolume && !isMaterialLayer(mapMode)) ||
          uploadedVolumeDepthMeters_ == regionalMap->volumeDepthMeters)) {
         return true;
     }

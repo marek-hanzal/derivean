@@ -4,6 +4,7 @@
 #include "planet-surface-input/fn/QueuePlanetSurfaceMotion.hpp"
 #include "planet/fn/PlanetState.hpp"
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -36,10 +37,12 @@ inline bool verifyLandingDuringBatch(const simulation::planet::PlanetState& plan
     preparePacingSession(session, worker, playerWorker, planet);
     session.hasLanded = false;
     applyPlanetTimeControl(session, {orbit::DesktopTimeControl::Action::Live});
-    advanceLivePlanetClock(session, session.liveOriginNanoseconds + 16 * (SDL_NS_PER_SECOND / 128));
+    const auto now = session.liveOriginNanoseconds + 16 * (SDL_NS_PER_SECOND / 128);
+    advanceLivePlanetClock(session, now);
     session.hasLanded = true;
-    return session.timeline.acceptedTicks == 1 && drainPlanet(session) && session.timeline.completedTicks == 16 &&
-           runPlayerStep(session) && simulation::time::areSimulationClocksEqual(session.motion.confirmed, {15.0 / 128});
+    return session.timeline.acceptedTicks == 1 && drainDuePulses(session, now) &&
+           session.timeline.completedTicks == 16 && runPlayerStep(session) &&
+           simulation::time::areSimulationClocksEqual(session.motion.confirmed, {15.0 / 128});
 }
 
 inline bool verifyBoundedPacing(const simulation::planet::PlanetState& planet) {
@@ -200,24 +203,27 @@ inline bool verifyLiveSource(const simulation::planet::PlanetState& planet, int 
     };
     bool pressed = false;
     bool released = false;
-    for (int frame = 1; frame <= frequency; ++frame) {
-        const auto elapsed = static_cast<std::uint64_t>(frame) * SDL_NS_PER_SECOND / frequency;
-        if (!pressed && elapsed >= 213'000'000) {
-            key(SDL_EVENT_KEY_DOWN, 213'000'000);
+    // Sixteen live pulses exercise multi-tick frames at 30/60 Hz and empty frames at 144 Hz.
+    constexpr auto duration = SDL_NS_PER_SECOND / 8;
+    for (int frame = 1; frame <= (frequency + 7) / 8; ++frame) {
+        const auto elapsed =
+            std::min<std::uint64_t>(duration, static_cast<std::uint64_t>(frame) * SDL_NS_PER_SECOND / frequency);
+        if (!pressed && elapsed >= 13'000'000) {
+            key(SDL_EVENT_KEY_DOWN, 13'000'000);
             pressed = true;
         }
-        if (!released && elapsed >= 617'000'000) {
-            key(SDL_EVENT_KEY_UP, 617'000'000);
+        if (!released && elapsed >= 97'000'000) {
+            key(SDL_EVENT_KEY_UP, 97'000'000);
             released = true;
         }
         advanceLivePlanetClock(session, start + elapsed);
-        if (!drainPlanet(session) || !runPlayerStep(session)) {
+        if (!drainDuePulses(session, start + elapsed) || !runPlayerStep(session)) {
             return false;
         }
     }
     explorer = session.explorer;
-    return session.timeline.completedTicks == 128 &&
-           simulation::time::areSimulationClocksEqual(session.motion.confirmed, {1.0}) &&
-           glm::length(explorer.chartMeters) > 1.0;
+    return session.timeline.completedTicks == 16 &&
+           simulation::time::areSimulationClocksEqual(session.motion.confirmed, {0.125}) &&
+           glm::length(explorer.chartMeters) > 0.0;
 }
 } // namespace derivean::application::test

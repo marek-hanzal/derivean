@@ -8,6 +8,7 @@
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/AssemblePlanet.hpp"
 #include "planet/fn/SolvePlanetInterior.hpp"
+#include "silicate-stock/fn/LocalState.hpp"
 #include "world-balance/fn/Quantities.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
 #include "world-material/fn/Inventory.hpp"
@@ -79,7 +80,16 @@ void checkLocalDeposits(int& failures, const magma::SettledSilicates& settled, c
             const auto address = world::columnAddress(grid, layers[depth].radialIndex, column);
             const auto view = world::materialAt(*assembly.materials->inventory, address);
             const auto& deposit = settled.deposits[depth * grid.totalCellCount + column];
-            const auto expected = world::makeBalance(deposit.massKilograms, deposit.enthalpyJoules);
+            const auto& shell = layers[depth].shell;
+            const auto phase = magma::readSilicate(deposit.massKilograms, deposit.enthalpyJoules, shell,
+                                                   settled.profile.referencePotentialTemperatureKelvin,
+                                                   *magma::meltingInterval(shell.samplePressurePascals));
+            const auto dry = magma::silicateAtPressure(shell.samplePressurePascals, phase->temperatureKelvin);
+            const auto fractions =
+                magma::silicateFractions(assembly.materials->inventory->compositions.at(depth == 0 ? column + 1 : 0));
+            const auto expected = world::makeBalance(
+                deposit.massKilograms,
+                deposit.massKilograms * (dry->internalEnergyJoulesPerKilogram + magma::formationOffset(*fractions)));
             if (view.portions.size() != 1 || view.portions.front().balance != expected) {
                 requireSimulationCondition(failures, false, "Each deposit retains its local mass and heat");
                 return;
@@ -146,11 +156,11 @@ int runMagmaOceanTests() {
     double totalMass = 0.0;
     const auto& firstLayer = ocean.layers.front();
     double maximumDensityChange = 0.;
-    double totalEnthalpy = 0.0;
+    double totalInternalEnergy = 0.0;
     for (std::size_t index = 0; index < ocean.cells.size(); ++index) {
         const auto& cell = ocean.cells[index];
         totalMass += cell.silicateMassKilograms;
-        totalEnthalpy += cell.enthalpyJoules;
+        totalInternalEnergy += cell.internalEnergyJoules;
         const auto& upper = firstLayer.cells[index];
         const auto address = world::columnAddress(grid, firstLayer.radialIndex, index);
         const auto topMass =
@@ -178,7 +188,8 @@ int runMagmaOceanTests() {
         originalMass += column.massFromRockKilograms;
         exchanged += column.energyFromRockJoules;
     }
-    const double deposited = totalEnthalpy + exchanged - originalMass * budget.inheritedEnthalpyJoulesPerKilogram;
+    const double deposited = totalInternalEnergy - ocean.assemblyReferenceChangeJoules + exchanged -
+                             originalMass * budget.inheritedEnthalpyJoulesPerKilogram;
     requireSimulationNear(failures, "Heat deposited once", deposited / budget.mantleHeatingJoules, 1.0, 1e-11,
                           "relative");
     requireSimulationNear(failures, "Lateral buoyancy has no uniform component", netForce / absoluteForce, 0.0, 1e-11,
@@ -195,12 +206,12 @@ int runMagmaOceanTests() {
         return failures;
     }
     const auto& other = opposite->materials->magmaOcean;
-    requireSimulationNear(failures, "Rotated contact energy", other.enthalpyJoules / totalEnthalpy, 1.0, 1e-11,
-                          "relative");
+    requireSimulationNear(failures, "Rotated contact energy", other.internalEnergyJoules / totalInternalEnergy, 1.0,
+                          1e-11, "relative");
     double moment = 0.0;
     for (std::size_t index = 0; index < ocean.cells.size(); ++index) {
         const double cosine = math::computeDotProduct(grid.cellDirections[index], history->contactNormal);
-        moment += cosine * (ocean.cells[index].enthalpyJoules - other.cells[index].enthalpyJoules);
+        moment += cosine * (ocean.cells[index].internalEnergyJoules - other.cells[index].internalEnergyJoules);
     }
     requireSimulationCondition(failures, moment > 0.0, "Heating follows the impact orientation");
     return failures;

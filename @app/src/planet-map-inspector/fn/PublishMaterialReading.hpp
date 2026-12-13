@@ -1,4 +1,6 @@
 #pragma once
+#include "world-body/fn/Surface.hpp"
+#include "world-volume/fn/Partition.hpp"
 
 #include "planet-map-inspector/fn/PublishSilicateProfile.hpp"
 #include "planet-probe/fn/PortionOxygen.hpp"
@@ -32,7 +34,7 @@ inline std::string formatMajorElements(const world::MaterialComposition& composi
 }
 
 inline void publishMaterialReading(Rml::ElementDocument& document, const render::world::PlanetSurfaceMap& map,
-                                   std::size_t cellIndex) {
+                                   std::size_t cellIndex, bool layerAvailable) {
     const auto clearDetails = [&] {
         setDocumentElementText(document, "material-oxygen", "");
         clearSilicateProfile(document);
@@ -58,7 +60,9 @@ inline void publishMaterialReading(Rml::ElementDocument& document, const render:
     if (!sample) {
         return unavailable("Sample outside grid");
     }
-    const auto view = world::materialAt(*map.inventory, sample->address);
+    const auto root = world::displacedOwner(*map.inventory, world::baseVolume(sample->address),
+                                            map.grid->planetRadiusMeters - map.volumeDepthMeters);
+    const auto view = world::materialAt(*map.inventory, root);
     if (view.state == world::MaterialState::Unavailable) {
         if (sample->outerRadiusOnRayMeters <= map.grid->sphericalRadiiMeters.front()) {
             return unavailable("Metal is known only as a total. Move outward to sample silicates.");
@@ -74,7 +78,7 @@ inline void publishMaterialReading(Rml::ElementDocument& document, const render:
     if (region.state == world::MaterialState::Empty) {
         return unavailable("Empty volume");
     }
-    if (map.specificEnthalpy.values.empty()) {
+    if (!layerAvailable) {
         return unavailable("Incomplete material coverage at this depth");
     }
     if (region.owners.size() != 1) {
@@ -89,8 +93,8 @@ inline void publishMaterialReading(Rml::ElementDocument& document, const render:
     const auto& portion = world::portionAt(*map.inventory, region.owners.front());
     const auto& identity = world::identityAt(*map.inventory, region.owners.front());
     const auto summary =
-        std::format("{} v{} #{} · {:.5g} kg · {:.5g} J", identity.name, identity.version, portion.identifier,
-                    world::massKilograms(portion.balance), world::enthalpyJoules(portion.balance));
+        std::format("{} v{} #{} · {:.5g} kg · U {:.5g} J", identity.name, identity.version, portion.identifier,
+                    world::massKilograms(portion.balance), world::internalEnergyJoules(portion.balance));
     publishSilicateProfile(document, map, view, region.owners.front());
     const auto& origin = portion.origin;
     const auto source =

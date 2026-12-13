@@ -40,6 +40,8 @@ struct MaterialInventory {
     std::optional<std::pair<double, double>> lastTransferInstant{};
     // Modified planes override the immutable backing generation.
     std::shared_ptr<BlockStore> backing{};
+    // Empty means the material boundary coincides with the reference sphere.
+    std::vector<double> surfaceDisplacementsMeters{};
 };
 
 } // namespace derivean::world

@@ -97,7 +97,7 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "The solar-energy layer has no data when game_get_state reports null solarEnergyIntervalSeconds. "
             "magma-temperature and melt-fraction show mass-weighted column means. "
             "surface-contact-temperature (K) and silicate-vapor (kg/m²) show the year-zero contact. "
-            "specific-enthalpy samples local silicate potential enthalpy in J/kg at depthMeters. "
+            "specific-internal-energy samples local silicate internal energy (J/kg). "
             "cell-volume samples the world grid at depthMeters along each surface cell center ray (km³). "
             "magma-buoyancy shows top mantle radial buoyancy (m/s², positive outward). "
             "Unspecified settings persist. HUD can be shown only in a window. No tick. Use game_screenshot to inspect.",
@@ -134,14 +134,16 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "Contacts reference shares and connected "
             "components by zero-based index. Each area in m² is clipped to the voxel with the vector pointing "
             "out of the first share. The centerMaterial field samples a point. "
-            "volume.materialProfile reports local portions, kg, J and J/kg. Each supported silicate portion has "
+            "volume.materialProfile reports local portions, kg, J, J/kg, pressure and its anomaly from the shell "
+            "(Pa), bulk density (kg/m³) and speed (m/s). Each supported silicate portion has "
             "meltFraction by mass and silicateProfile with meltVolumeFraction, density, "
             "effectiveViscosityPascalSeconds "
-            "and limits of the dry model. specificEnthalpyJoulesPerKilogram samples "
-            "the centre. ownerSpecificEnthalpyJoulesPerKilogram covers all stock in ownerAddress. A refined query "
+            "and limits of the dry model. specificInternalEnergyJoulesPerKilogram samples "
+            "the centre. ownerSpecificInternalEnergyJoulesPerKilogram covers all stock in ownerAddress. A refined "
+            "query "
             "returns the containing volume's stock and ownerAddress. An unavailable profile is distinct from empty "
-            "space. accounting gives storage quanta and pendingRemainders outside stock. exactBalance v1 encodes "
-            "mass, enthalpy and three momentum counts in that order as signed 128-bit big-endian hex words. "
+            "space. accounting gives storage quanta and pendingRemainders outside stock. exactBalance v2 encodes "
+            "mass, internal energy and three momentum counts in that order as signed 128-bit big-endian hex words. "
             "Gas inventory is column-integrated. atmosphereColumn separates vaporElementMassesKilograms from "
             "gasMoles. Positive massFromRockKilograms means outgassing. energyFromRockJoules records silicate "
             "potential enthalpy lost including the dissolved-species correction. "
@@ -209,7 +211,9 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "up to 32 ranked surface cells for one cell field on the latest confirmed "
             "snapshot. Supports optional value bounds and limit=0 for statistics only. Solar energy queries fail "
             "when game_get_state reports null solarEnergyIntervalSeconds. Ranked cells include current magma "
-            "elementMassesKilograms. Use game_get_state.magmaOcean for mass and enthalpy totals.",
+            "elementMassesKilograms. Use game_get_state.magmaOcean for mass and internal energy totals. "
+            "Specific internal energy, pressure, pressure anomaly, density and speed use the currently selected "
+            "depthMeters. Set the depth with game_set_view before requesting these fields.",
             {
                 {"field",
                  {{"type", "string"},
@@ -217,7 +221,7 @@ nlohmann::json listMcpTools(const McpTools& tools) {
                   {"description", "Cell geometry, instantaneous solar irradiance (W/m²), last-step solar energy "
                                   "(J/m²), contactTemperatureKelvin, silicateVaporKilogramsPerSquareMeter or "
                                   "current magma properties. Solar fields are cell means before atmosphere "
-                                  "or eclipses. Magma fields give each cell's silicate mass (kg), enthalpy (J), "
+                                  "or eclipses. Magma fields give each cell's silicate mass (kg), internal energy (J), "
                                   "potential temperature (K), melt fraction (0 to 1) and "
                                   "upperLayerBuoyancyMetersPerSecondSquared (m/s², positive outward)."}}},
                 {"order",

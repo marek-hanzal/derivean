@@ -86,14 +86,15 @@ void checkExhaustion(int& failures) {
                                    materialAt(inventory, middle).state == MaterialState::Empty &&
                                    portionAt(inventory, {above, 1}).balance == MaterialBalance{4, -12, {16, 20, -8}} &&
                                    portionAt(inventory, {below, 1}).balance == MaterialBalance{1, -3, {4, 5, -2}},
-                               "Scarce donor splits 4:1 with signed enthalpy and momentum");
+                               "Scarce donor splits 4:1 with signed internal energy and momentum");
     for (const auto& event : inventory.history) {
         const auto& received = portionAt(inventory, event.route.recipient);
         requireSimulationCondition(
             failures,
             event.sourceIdentifier == sourceIdentifier && event.recipientIdentifier == received.identifier &&
                 event.origin == middle && received.origin == middle && event.amount == received.balance &&
-                event.composition == 0 && identityAt(inventory, event.route.recipient).name == "silicate",
+                event.composition == 0 && event.recipientMaterial == event.material &&
+                event.recipientComposition == 0 && identityAt(inventory, event.route.recipient).name == "silicate",
             "New portion retains the correct origin, recipe, stable identity and exact counts");
     }
     auto one = fixture({1});
@@ -155,11 +156,14 @@ void checkRemainders(int& failures) {
     requireSimulationCondition(failures,
                                applyFaceTransfers(inventory, std::array{transfer}) &&
                                    inventory.faceContinuation.remainders.empty() && inventory.history.size() == 1 &&
+                                   inventory.history.front().material == MaterialIdentity{"silicate", 1} &&
+                                   inventory.history.front().recipientMaterial == MaterialIdentity{"steam", 1} &&
+                                   inventory.history.front().recipientComposition == 1 &&
                                    portionAt(inventory, {middle, 0}).balance == MaterialBalance{100, 194, {2, -2, 0}} &&
                                    portionAt(inventory, {above, 0}).balance == MaterialBalance{10, -14, {-2, 2, 0}},
                                "Coarse interface reclaims both subordinate heat and impulse tails exactly once");
     auto maximum = fixture({10}, {1, largest});
-    transfer.amount.enthalpy = 2;
+    transfer.amount.internalEnergy = 2;
     requireSimulationCondition(failures,
                                !applyFaceTransfers(maximum, std::array{transfer}) && maximum.history.empty() &&
                                    portionAt(maximum, {middle, 0}).balance == MaterialBalance{10},
@@ -171,26 +175,26 @@ void checkTimeAndWork(int& failures) {
     auto first = request(middle, above, 5, 0);
     first.channel = FaceChannel::Contact;
     first.withheldBits = 2;
-    first.amount.enthalpy = 4;
+    first.amount.internalEnergy = 4;
     first.end = 2;
     auto last = first;
-    last.amount.enthalpy = -2;
+    last.amount.internalEnergy = -2;
     last.begin = first.end;
     last.end = first.end + 1;
     requireSimulationCondition(failures,
                                applyFaceTransfers(inventory, std::array{last, first}) &&
                                    inventory.faceContinuation.remainders.size() == 1 &&
-                                   inventory.faceContinuation.remainders.begin()->second.enthalpy == -2 &&
-                                   portionAt(inventory, {above, 0}).balance.enthalpy == -16,
+                                   inventory.faceContinuation.remainders.begin()->second.internalEnergy == -2 &&
+                                   portionAt(inventory, {above, 0}).balance.internalEnergy == -16,
                                "A later, shorter contact interval cannot consume previously released heat");
     auto refined = first;
     refined.recipientCell = childVolume(above, Division::Horizontal, 2);
-    refined.amount.enthalpy = 1;
+    refined.amount.internalEnergy = 1;
     requireSimulationCondition(failures,
                                applyFaceTransfers(inventory, std::array{refined}) &&
                                    inventory.faceContinuation.remainders.size() == 2,
                                "A child face cannot spend a pending amount for the whole wall");
-    first.amount.enthalpy = 1;
+    first.amount.internalEnergy = 1;
     requireSimulationCondition(failures,
                                applyFaceTransfers(inventory, std::array{first}) &&
                                    inventory.faceContinuation.remainders.empty() && inventory.history.size() == 1,
