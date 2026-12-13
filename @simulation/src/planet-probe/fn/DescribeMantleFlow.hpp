@@ -3,6 +3,7 @@
 #include "mantle-flow/schema/MantleFlow.hpp"
 #include "mantle-transport/schema/MantleNetwork.hpp"
 #include "planet-probe/fn/DescribeFrame.hpp"
+#include "relief-profile/fn/ReliefTransfers.hpp"
 #include "world-grid/fn/Panel.hpp"
 
 namespace derivean::simulation::planet {
@@ -11,8 +12,23 @@ namespace derivean::simulation::planet {
                                                        const world::WorldGrid& grid,
                                                        const world::VolumeAddress& address) {
     const auto [column, row, plane] = address.root;
+    if (grid.sphericalRadiiMeters.size() < 4 || plane < grid.transitionIntervals ||
+        grid.cellDirections.size() != grid.totalCellCount) {
+        return nullptr;
+    }
     const auto cell = world::surfaceIndex(grid.panelWidth, address.block, column, row);
-    const auto index = (plane - grid.transitionIntervals) * grid.totalCellCount + cell;
+    const auto width = grid.totalCellCount;
+    const auto layer = plane - grid.transitionIntervals;
+    const auto edges = network.edges.size();
+    const auto layers = grid.sphericalRadiiMeters.size() - 2;
+    const auto radialStart = layers * edges;
+    const auto relief = reliefTransfers(network, flow, width, cell);
+    if (!relief || layer >= layers || !flow.responses || !flow.motions || flow.responses->size() != layers * width ||
+        flow.motions->size() != layers * width || flow.outwardHeatCounts.size() != layers * width ||
+        network.faces.size() != radialStart + (layers - 1) * width || flow.transfers.size() != network.faces.size()) {
+        return nullptr;
+    }
+    const auto index = layer * width + cell;
     const auto& response = flow.responses->at(index);
     const auto& motion = flow.motions->at(index);
     const auto& velocity = motion.velocityMetersPerSecond;
@@ -26,12 +42,8 @@ namespace derivean::simulation::planet {
     std::array<std::string, 6> transferredMass{};
     std::array<std::string, 6> transferredEnergy{};
     std::array<std::string, 4> transferredSurface{};
+    std::array<std::string, 4> transferredBasal{};
     auto neighbors = nlohmann::json::array();
-    const auto width = grid.totalCellCount;
-    const auto layer = plane - grid.transitionIntervals;
-    const auto edges = network.edges.size();
-    const auto layers = grid.sphericalRadiiMeters.size() - 2;
-    const auto radialStart = layers * edges;
     world::QuantityCount massGain{};
     world::QuantityCount energyGain{};
     for (unsigned side = 0; side < 6; ++side) {
@@ -40,8 +52,9 @@ namespace derivean::simulation::planet {
         if (side < 4) {
             const auto edge = network.edgeBySide.at(cell)[side];
             face = layer * edges + edge;
-            const auto count = layer + 1 == layers ? flow.surfaceTransfers.at(edge) : 0;
-            transferredSurface[side] = world::encodeCount(network.edges.at(edge).first == cell ? count : -count);
+            transferredSurface[side] =
+                world::encodeCount(layer + 1 == layers ? relief->outwardSurfaceMassCounts[side] : 0);
+            transferredBasal[side] = world::encodeCount(layer + 2 == layers ? relief->outwardBasalMassCounts[side] : 0);
         } else if (side == 4 && layer > 0) {
             face = radialStart + index - width;
         } else if (side == 5 && layer + 1 < layers) {
@@ -52,9 +65,10 @@ namespace derivean::simulation::planet {
             const auto adjacent = first == index ? second : first;
             neighbors.push_back({{"cellIndex", adjacent % width}, {"silicateLayer", adjacent / width}});
             outward = flow.transfers.at(*face);
-            if (first != index) {
-                outward.mass = -outward.mass;
-                outward.internalEnergy = -outward.internalEnergy;
+            if (first != index &&
+                (second != index || __builtin_sub_overflow(world::QuantityCount{}, outward.mass, &outward.mass) ||
+                 __builtin_sub_overflow(world::QuantityCount{}, outward.internalEnergy, &outward.internalEnergy))) {
+                return nullptr;
             }
         } else {
             neighbors.push_back(nullptr);
@@ -81,11 +95,13 @@ namespace derivean::simulation::planet {
             {"cellIndex", cell},
             {"silicateLayer", layer},
             {"openingHeightMeters", flow.openingHeightsMeters.at(cell)},
+            {"openingBasalDisplacementMeters", flow.openingBasalDisplacementsMeters.at(cell)},
             {"faceNeighbors", std::move(neighbors)},
             {"massFractionBits", world::massFractionBits},
             {"outwardMassKilograms", outwardMass},
             {"outwardMassCounts", transferredMass},
             {"outwardSurfaceMassCounts", transferredSurface},
+            {"outwardBasalMassCounts", transferredBasal},
             {"outwardAdvectedEnergyCounts", transferredEnergy},
             {"massGainCounts", world::encodeCount(massGain)},
             {"massGainKilograms", world::massKilograms({.mass = massGain})},

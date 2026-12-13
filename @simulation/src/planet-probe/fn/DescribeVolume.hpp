@@ -4,9 +4,11 @@
 #include "hydrostatics/fn/Hydrostatics.hpp"
 #include "planet-probe/fn/DescribeMantleFlow.hpp"
 #include "planet-probe/fn/DescribeMaterial.hpp"
+#include "planet-probe/fn/DescribeRelief.hpp"
 #include "planet-probe/fn/DescribeVoxel.hpp"
 #include "planet/schema/PlanetMaterials.hpp"
 #include "plate-probe/fn/DescribePlates.hpp"
+#include "relief-profile/fn/ReliefProfile.hpp"
 #include "shell-support/fn/ShellThickness.hpp"
 #include "silicate-sample/fn/SampleSilicate.hpp"
 #include "silicate-strength/fn/SilicateStrength.hpp"
@@ -53,12 +55,16 @@ namespace derivean::simulation::planet {
     const auto cube = world::probeCube(grid, direction, depthMeters, probe);
     const auto& inventory = *materials.inventory;
     const auto column = world::locateSurfaceCell(grid, direction);
-    if (column >= grid.totalCellCount || (!inventory.surfaceDisplacementsMeters.empty() &&
-                                          inventory.surfaceDisplacementsMeters.size() != grid.totalCellCount)) {
+    if (column >= grid.totalCellCount ||
+        (!inventory.surfaceDisplacementsMeters.empty() &&
+         inventory.surfaceDisplacementsMeters.size() != grid.totalCellCount) ||
+        (!inventory.basalDisplacementsMeters.empty() &&
+         inventory.basalDisplacementsMeters.size() != grid.totalCellCount)) {
         return nullptr;
     }
     const double surfaceHeightMeters = world::surfaceDisplacementMeters(inventory, column);
-    if (!std::isfinite(surfaceHeightMeters)) {
+    if (!std::isfinite(surfaceHeightMeters) ||
+        (!inventory.basalDisplacementsMeters.empty() && !std::isfinite(inventory.basalDisplacementsMeters[column]))) {
         return nullptr;
     }
     const auto root = world::baseVolume(sample->address);
@@ -100,6 +106,9 @@ namespace derivean::simulation::planet {
                           {"voxel", std::move(voxel)},
                           {"faceParts", std::move(faces)},
                           {"materialProfile", std::move(profile)}};
+    if (const auto relief = reliefProfile(materials, column)) {
+        volume["relief"] = describeRelief(*relief);
+    }
     if (materials.faultSurvey) {
         volume["faults"] = describeFaults(*materials.faultSurvey, grid.totalCellCount, column, cube.centerMeters,
                                           depthMeters, surfaceHeightMeters);
