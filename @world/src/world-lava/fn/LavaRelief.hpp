@@ -3,6 +3,7 @@
 #include "world-frame/schema/MaterialFrame.hpp"
 #include "world-lava/schema/LavaRelief.hpp"
 
+#include <array>
 #include <cstddef>
 #include <span>
 
@@ -22,6 +23,12 @@ struct WorldGrid;
 
 [[nodiscard]] Vector3Double lavaGradient(const LavaRelief& relief, std::uint32_t cell, Vector3Double direction,
                                          double referenceRadiusMeters, double radiusMeters) noexcept;
+
+// Sum upper bounds for lobes whose support can start or end inside the cube.
+// angularReach is the half diagonal divided by the minimum possible radius.
+[[nodiscard]] double lavaBoundaryHeightMeters(const LavaRelief& relief, std::uint32_t cell, Vector3Double direction,
+                                              double referenceRadiusMeters, double angularReach,
+                                              const std::array<Vector3Double, 3>& axes) noexcept;
 
 [[nodiscard]] bool excludesLava(const LavaRelief& relief, std::uint32_t cell, double referenceRadiusMeters,
                                 const std::array<Vector3Double, 4>& corners) noexcept;

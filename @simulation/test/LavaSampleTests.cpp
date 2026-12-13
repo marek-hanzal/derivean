@@ -1,10 +1,12 @@
 #include "SimulationTestSupport.hpp"
+#include "planet/constant/PlanetConstants.hpp"
 #include "world-balance/fn/Quantities.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
 #include "world-lava/fn/LavaRelief.hpp"
 #include "world-layout/fn/Layout.hpp"
 #include "world-layout/fn/SampleMaterial.hpp"
 #include "world-terrain-range/fn/TerrainHeightRange.hpp"
+#include "world-terrain-sample/fn/TerrainPieces.hpp"
 #include "world-terrain/fn/EquivalentHeight.hpp"
 #include "world-terrain/fn/TerrainColumn.hpp"
 #include "world-terrain/fn/TerrainLimits.hpp"
@@ -15,12 +17,16 @@
 #include <array>
 #include <cmath>
 #include <memory>
+#include <numbers>
+#include <stdexcept>
 #include <vector>
 
 namespace derivean::simulation::test {
 namespace {
 using namespace world;
+constexpr std::array axes{Vector3Double{1., 0., 0.}, Vector3Double{0., 1., 0.}, Vector3Double{0., 0., 1.}};
 constexpr double referenceRadiusMeters = 1000.;
+constexpr double planetRadius = planet::planetReferenceRadiusMeters;
 constexpr double lobeVolumeCubicMeters = 4096.;
 constexpr double densityKilogramsPerCubicMeter = 3000.;
 constexpr double specificEnergyJoulesPerKilogram = 4096.;
@@ -52,7 +58,7 @@ void checkHeightBounds(int& failures, const Terrain& terrain, std::uint32_t cell
 void checkOverlappingLimits(int& failures, const WorldGrid& grid, const LavaRelief& lava, std::uint32_t cell) {
     // At most one rift contributes. Its floor is -8 m and its high lip
     // is 2 + (4 * 6 + 2 * 2) / 7 = 6 m above the common bed.
-    const MaterialFrame frame{{0., 0., referenceRadiusMeters}, {Vector3Double{1., 0., 0.}, {0., 1., 0.}, {0., 0., 1.}}};
+    const MaterialFrame frame{{0., 0., referenceRadiusMeters}, axes};
     const TerrainRift rift{cell, frame, 20., 1., 3., 6., 2., 7.};
     const auto faulted = buildTerrain(grid, std::vector<double>(grid.totalCellCount, 5.), {rift});
     if (!faulted) {
@@ -137,52 +143,106 @@ void checkLavaContact(int& failures, const MaterialInventory& inventory, std::ui
     requireSimulationNear(failures, "Outward lava contact vector",
                           computeVectorLength(subtractVectors(expected, measured)), 0., 1.e-7 * face, "m^2");
 }
-} // namespace
 
-int runLavaSampleTests() {
-    using namespace world;
-    int failures = 0;
-    const auto grid = buildWorldGrid(3, std::array{800., 900., referenceRadiusMeters, 1100.}, referenceRadiusMeters);
+MaterialInventory isolatedLobe(int& failures, double radius, const LavaLobe& lobe) {
+    const auto grid = buildWorldGrid(3, std::array{radius - 200., radius - 100., radius, radius + 200.}, radius);
     const auto sphere = buildTerrain(*grid, {}, {});
     if (!sphere || !sphere->rifts.empty() || !sphere->base.patches.empty()) {
-        requireSimulationCondition(failures, false, "Build an undeformed sphere without rifts");
-        return failures;
+        throw std::runtime_error("Build an undeformed sphere without rifts");
     }
     auto terrain = std::make_shared<Terrain>(*sphere);
-    const auto center = ray(0., 0.);
-    const auto cell = locateSurfaceCell(*grid, center);
-    terrain->lava.lobes.push_back({center, 32., lobeVolumeCubicMeters});
+    const auto cell = locateSurfaceCell(*grid, lobe.direction);
+    terrain->lava.lobes.push_back(lobe);
     std::vector<double> volumes(grid->totalCellCount);
     if (!indexLava(terrain->lava, *grid, volumes) ||
         terrain->lava.maximumThicknessMeters.size() != grid->totalCellCount) {
-        requireSimulationCondition(failures, false, "Index the isolated lobe and its cell bounds");
-        return failures;
+        throw std::runtime_error("Index the isolated lobe and its cell bounds");
     }
-    terrain->maximumHeightMeters =
-        radialHeightMeters(referenceRadiusMeters, terrain->lava.maximumThicknessMeters[cell]);
-    checkHeightBounds(failures, *terrain, cell);
-    checkOverlappingLimits(failures, *grid, terrain->lava, cell);
+    terrain->maximumHeightMeters = radialHeightMeters(radius, terrain->lava.maximumThicknessMeters[cell]);
 
-    // All 4096 m³ belong to the central cell. The mean includes that amount
-    // once, so the bed after removing the lobe is the reference sphere.
-    requireSimulationNear(failures, "Isolated lobe inside one cell", volumes[cell], lobeVolumeCubicMeters,
-                          1.e-9 * lobeVolumeCubicMeters, "m^3");
+    // The mean includes the deposit once over a flat reference sphere.
+    requireSimulationNear(failures, "Isolated lobe inside one cell", volumes[cell], lobe.volumeCubicMeters,
+                          1.e-9 * lobe.volumeCubicMeters, "m^3");
     auto inventory = makeInventory(grid, {{{"rock", 1}, "solid"}}, {{{{"silicate", 1.}}}}, {"start"}).value();
     inventory.terrain = terrain;
     inventory.basalDisplacementsMeters.resize(grid->totalCellCount);
     inventory.surfaceDisplacementsMeters.resize(grid->totalCellCount);
     inventory.surfaceDisplacementsMeters[cell] =
-        radialHeightMeters(referenceRadiusMeters, volumes[cell] / grid->cellAreasSquareMeters[cell]);
+        radialHeightMeters(radius, volumes[cell] / grid->cellAreasSquareMeters[cell]);
     const auto rock = columnAddress(*grid, grid->transitionIntervals + 1, cell);
     const auto exterior = columnAddress(*grid, grid->transitionIntervals + 2, cell);
-    const double mass = densityKilogramsPerCubicMeter * (volumeCubicMeters(*grid, rock) + lobeVolumeCubicMeters);
+    const double mass = densityKilogramsPerCubicMeter * (volumeCubicMeters(*grid, rock) + lobe.volumeCubicMeters);
     const auto balance = makeBalance(mass, mass * specificEnergyJoulesPerKilogram).value();
     const MaterialContribution stock{{"rock", 1}, {balance, 0, 0, rock}};
     if (!assignMaterial(inventory, rock, std::array{stock}) || !assignMaterial(inventory, exterior, {})) {
-        requireSimulationCondition(failures, false, "Assign the upper stock with its lava and empty exterior");
-        return failures;
+        throw std::runtime_error("Assign the upper stock with its lava and empty exterior");
     }
-    checkLavaContact(failures, inventory, cell, rock);
+    return inventory;
+}
+
+void checkHiddenLobe(int& failures, const LavaLobe& lobe) {
+    const auto inventory = isolatedLobe(failures, planetRadius, lobe);
+    const auto sample = [&](double across) {
+        return sampleMaterial(inventory, {}, MetricCube{{across, 0., planetRadius + 65.}, axes, 128.});
+    };
+    // The bottom is 1 m above the reference sphere. The second probe starts
+    // 8 m beyond the vent and still cuts the flank. Neither sees lava at a corner.
+    requireSimulationCondition(failures,
+                               materialAtPoint(inventory, {10., 0., planetRadius + 2.}).state == MaterialState::Single,
+                               "Both probes contain rock above the floor");
+    requireSimulationCondition(failures, !sample(35.), "The hidden peak exceeds the tangent budget after three splits");
+    requireSimulationCondition(failures, !sample(72.), "A hidden flank survives when the vent is outside the cube");
+    const auto flank = sampleMaterial(inventory, {}, {{lobe.radiusMeters + .01, 0., planetRadius + 2.001}, axes, 4.});
+    requireSimulationCondition(failures, flank && flank->shares.size() == 2 && !flank->contacts.empty(),
+                               "A smaller probe resolves the thin flank above its floor");
+    const auto clear = sample(64. + lobe.radiusMeters + .01);
+    requireSimulationCondition(
+        failures, clear && clear->shares.size() == 1 && clear->shares.front().region.state == MaterialState::Empty,
+        "The same large probe beyond the lobe is entirely empty");
+}
+
+void checkPanelCrossing(int& failures) {
+    const auto seam = normalizeVector({1., 0., 1.});
+    const Vector3Double across{seam.coordinateZ, 0., -seam.coordinateX};
+    const auto position = [=](double offset, double height) {
+        return addVectors(scaleVector(seam, planetRadius + height), scaleVector(across, offset));
+    };
+    // The disk lies entirely on +Z while the probe centre belongs to +X.
+    const auto vent = normalizeVector(position(-34., 0.));
+    const auto inventory = isolatedLobe(failures, planetRadius, {vent, 32., lobeVolumeCubicMeters});
+    const auto& grid = *inventory.grid;
+    const auto cell = locateSurfaceCell(grid, vent);
+    const MetricCube cube{position(4., 65.), {across, axes[1], seam}, 128.};
+    std::vector<TerrainPiece> pieces;
+    requireSimulationCondition(failures,
+                               inventory.terrain->lava.indices.size() == 1 &&
+                                   locateSurfaceCell(grid, normalizeVector(cube.centerMeters)) != cell &&
+                                   !appendTerrainPieces(*inventory.terrain, grid, cube, cell, pieces) && pieces.empty(),
+                               "A clipped panel detects its own hidden lobe and leaves no partial pieces");
+}
+} // namespace
+
+int runLavaSampleTests() {
+    using namespace world;
+    int failures = 0;
+    const auto inventory = isolatedLobe(failures, referenceRadiusMeters, {axes[2], 32., lobeVolumeCubicMeters});
+    const auto& grid = *inventory.grid;
+    const auto cell = locateSurfaceCell(grid, axes[2]);
+    checkHeightBounds(failures, *inventory.terrain, cell);
+    checkOverlappingLimits(failures, grid, inventory.terrain->lava, cell);
+    checkLavaContact(failures, inventory, cell, columnAddress(grid, grid.transitionIntervals + 1, cell));
+
+    constexpr MaterialFrame frame{{0., 0., planetRadius}, axes};
+    constexpr double volume = 1024. * std::numbers::pi;
+    checkHiddenLobe(failures, {axes[2], 32., lobeVolumeCubicMeters});
+    checkHiddenLobe(failures, lavaLobe(frame, 0, volume));
+    checkPanelCrossing(failures);
+    const auto sector = isolatedLobe(failures, planetRadius, lavaLobe(frame, 1, volume));
+    const MetricCube cube{{0., 0., planetRadius + 65.}, axes, 128.};
+    requireSimulationCondition(failures,
+                               materialAtPoint(sector, {26., 0., planetRadius + 1.5}).state == MaterialState::Single &&
+                                   !sampleMaterial(sector, {}, cube),
+                               "A hidden sector rises between its zero at the vent and the corner rays");
     return failures;
 }
 
