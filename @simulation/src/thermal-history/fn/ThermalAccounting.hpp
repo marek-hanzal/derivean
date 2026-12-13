@@ -9,6 +9,10 @@ namespace derivean::simulation::planet {
 inline constexpr world::QuantityCount thermalCountsPerJoule =
     std::uint64_t{1} << static_cast<unsigned>(world::internalEnergyFractionBits);
 
+[[nodiscard]] inline bool validCumulativeHeat(ThermalAmount amount) noexcept {
+    return amount.wholeJoules >= 0 && amount.fractionalCounts >= 0 && amount.fractionalCounts < thermalCountsPerJoule;
+}
+
 // Both inputs have canonical tails. Combine the carry with an operand
 // before adding whole joules so cancellation at the signed limits is safe.
 [[nodiscard]] inline bool addThermalAmount(ThermalAmount& total, ThermalAmount operand) noexcept {

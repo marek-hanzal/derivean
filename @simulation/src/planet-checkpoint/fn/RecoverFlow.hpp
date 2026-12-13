@@ -12,8 +12,13 @@ namespace derivean::simulation::planet {
 // velocities, transfer rates or other redundant, potentially stale fields.
 [[nodiscard]] inline std::shared_ptr<const MantleFlow> recoverFlow(const PlanetState& state,
                                                                    time::SimulationClock start,
-                                                                   std::vector<world::QuantityCount> input) {
+                                                                   std::vector<world::QuantityCount> input,
+                                                                   ThermalBudget inputBudget) {
     using world::archive::require;
+    require(validCumulativeHeat(inputBudget.absorbed) && validCumulativeHeat(inputBudget.emitted) &&
+                validCumulativeHeat(inputBudget.radiogenic) &&
+                (!time::areSimulationClocksEqual(start, {}) || inputBudget == ThermalBudget{}),
+            "Invalid initial mantle accounts");
     if (time::areSimulationClocksEqual(state.clock, {})) {
         require(input.empty() && time::areSimulationClocksEqual(start, {}), "Unexpected initial mantle flow");
         return {};
@@ -23,7 +28,8 @@ namespace derivean::simulation::planet {
     const bool closed = history.appliedEnergyCounts.empty();
     require(validThermalInterval(start, start) && time::compareSimulationClocks(start, state.clock) < 0 &&
                 (closed ? time::areSimulationClocksEqual(next, state.clock)
-                        : (input.empty() && time::areSimulationClocksEqual(history.anchor, start))),
+                        : (input.empty() && inputBudget == ThermalBudget{} &&
+                           time::areSimulationClocksEqual(history.anchor, start))),
             "Invalid mantle interval");
     SilicateColumnState columns;
     require(readSilicateColumns(state, columns) && columns.meltingIntervals.size() == mantleLayers,
@@ -45,6 +51,7 @@ namespace derivean::simulation::planet {
     auto flow = std::make_shared<MantleFlow>();
     flow->start = start;
     flow->closedIntervalInputCounts = std::move(input);
+    flow->closedIntervalInputBudget = inputBudget;
     flow->durationSeconds = time::computeSimulationClockDifferenceSeconds(state.clock, start);
     const auto midpoint =
         time::advanceSimulationClock(start, time::computeSimulationClockDifferenceSeconds(next, start) / 2.);
@@ -52,7 +59,7 @@ namespace derivean::simulation::planet {
     const auto sunlight = insolation::meanSunlightWattsPerSquareMeter(*state.grid, planetOrbit(), midpoint, &spin);
     std::vector<MantleResponse> responses;
     std::vector<double> conductances;
-    auto budget = closed ? ThermalBudget{} : history.anchorBudget;
+    auto budget = closed ? inputBudget : history.anchorBudget;
     // Ignore any cached solution when checking an in-memory candidate for save.
     auto snapshot = state;
     auto materials = std::make_shared<PlanetMaterials>(*state.materials);
@@ -62,7 +69,7 @@ namespace derivean::simulation::planet {
     require(sunlight && materials->contacts && diffuse(columns, *materials->contacts, seconds) &&
                 mixMantle(columns, snapshot, seconds, start, flow.get(), responses, conductances) &&
                 exchangeHeat(columns, budget, *state.grid, *sunlight, start, seconds) &&
-                columns.energyCounts == expected && (closed || budget == history.budget),
+                columns.energyCounts == expected && budget == history.budget,
             "Inconsistent mantle energy or interval");
     return flow;
 }

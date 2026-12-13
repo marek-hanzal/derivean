@@ -16,18 +16,19 @@
 namespace derivean::simulation::planet {
 namespace {
 using world::archive::require;
-constexpr std::uint32_t physicsVersion = 12;
+constexpr std::uint32_t physicsVersion = 13;
 
 // Keep both directions on the same field order. The interval's signed changes
 // and all fractional tails use the world's exact quantity representation.
+void budgetFields(auto& stream, auto& value) {
+    stream(value.absorbed.wholeJoules, value.absorbed.fractionalCounts, value.emitted.wholeJoules,
+           value.emitted.fractionalCounts, value.radiogenic.wholeJoules, value.radiogenic.fractionalCounts);
+}
+
 void thermalFields(auto& stream, auto& history) {
-    const auto budget = [&](auto& value) {
-        stream(value.absorbed.wholeJoules, value.absorbed.fractionalCounts, value.emitted.wholeJoules,
-               value.emitted.fractionalCounts, value.radiogenic.wholeJoules, value.radiogenic.fractionalCounts);
-    };
-    budget(history.budget);
+    budgetFields(stream, history.budget);
     stream(history.anchor.epochSeconds, history.anchor.localSeconds);
-    budget(history.anchorBudget);
+    budgetFields(stream, history.anchorBudget);
     stream(history.appliedEnergyCounts);
 }
 
@@ -66,7 +67,8 @@ std::shared_ptr<const world::MaterialInventory> saveCheckpoint(const std::filesy
     require(static_cast<bool>(flow) == !time::areSimulationClocksEqual(state.clock, {}),
             "Missing or unexpected mantle interval");
     if (flow) {
-        const auto verified = recoverFlow(state, flow->start, flow->closedIntervalInputCounts);
+        const auto verified =
+            recoverFlow(state, flow->start, flow->closedIntervalInputCounts, flow->closedIntervalInputBudget);
         require(verified->durationSeconds == flow->durationSeconds &&
                     verified->outwardHeatCounts == flow->outwardHeatCounts && flow->responses && flow->motions &&
                     flow->conductanceWattsPerKelvin && *verified->responses == *flow->responses &&
@@ -74,6 +76,7 @@ std::shared_ptr<const world::MaterialInventory> saveCheckpoint(const std::filesy
                     *verified->conductanceWattsPerKelvin == *flow->conductanceWattsPerKelvin,
                 "Mismatched mantle interval");
         encoder(flow->start.epochSeconds, flow->start.localSeconds, flow->closedIntervalInputCounts);
+        budgetFields(encoder, flow->closedIntervalInputBudget);
     }
     thermalFields(encoder, state.thermal);
     return world::saveInventory(path, *state.materials->inventory, encoder.bytes, capacity);
@@ -97,8 +100,10 @@ PlanetCheckpoint loadCheckpoint(const std::filesystem::path& path, std::size_t r
     }
     time::SimulationClock start{};
     std::vector<world::QuantityCount> input;
+    ThermalBudget inputBudget{};
     if (!time::areSimulationClocksEqual(state.clock, {})) {
         decoder(start.epochSeconds, start.localSeconds, input);
+        budgetFields(decoder, inputBudget);
     }
     thermalFields(decoder, state.thermal);
     decoder.finish();
@@ -106,7 +111,7 @@ PlanetCheckpoint loadCheckpoint(const std::filesystem::path& path, std::size_t r
     state.materials = buildPlanetMaterials(std::move(inventory), std::move(profile));
     require(state.materials != nullptr, "Invalid checkpoint materials or thermal history");
     validate(state, checkpoint.revision, checkpoint.completedTicks);
-    if (auto flow = recoverFlow(state, start, std::move(input))) {
+    if (auto flow = recoverFlow(state, start, std::move(input), inputBudget)) {
         auto materials = std::make_shared<PlanetMaterials>(*state.materials);
         materials->mantleFlow = std::move(flow);
         state.materials = std::move(materials);

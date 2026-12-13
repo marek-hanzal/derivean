@@ -2,6 +2,7 @@
 
 #include "mantle-flow/schema/MantleMotion.hpp"
 #include "mantle-flow/schema/MantleResponse.hpp"
+#include "thermal-history/schema/ThermalBudget.hpp"
 #include "time/schema/SimulationClock.hpp"
 #include "world-balance/schema/MaterialBalance.hpp"
 
@@ -23,6 +24,7 @@ struct MantleFlow {
     // At a closed boundary the thermal continuation is empty. Preserve
     // just the input needed to reconstruct this interval on cold load.
     std::vector<world::QuantityCount> closedIntervalInputCounts;
+    ThermalBudget closedIntervalInputBudget{};
     std::shared_ptr<const std::vector<double>> conductanceWattsPerKelvin;
 };
 

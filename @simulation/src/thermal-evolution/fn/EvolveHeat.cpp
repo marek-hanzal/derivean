@@ -68,6 +68,7 @@ bool evolveHeat(const PlanetState& confirmed, PlanetState& candidate,
             flow->durationSeconds = seconds;
             if (!partial) {
                 flow->closedIntervalInputCounts = columns.energyCounts;
+                flow->closedIntervalInputBudget = history.budget;
             }
         }
         if (partial) {

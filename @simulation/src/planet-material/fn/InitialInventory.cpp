@@ -31,12 +31,8 @@ const auto& recipes() {
 constexpr auto originEvent = "initial assembly";
 
 bool validHistory(const world::WorldGrid& grid, time::SimulationClock clock, const ThermalHistory& history) {
-    const auto canonical = [](ThermalAmount amount) {
-        return amount.wholeJoules >= 0 && amount.fractionalCounts >= 0 &&
-               amount.fractionalCounts < thermalCountsPerJoule;
-    };
-    const auto cumulative = [&](ThermalAmount before, ThermalAmount after) {
-        return canonical(before) && canonical(after) && before <= after;
+    const auto cumulative = [](ThermalAmount before, ThermalAmount after) {
+        return validCumulativeHeat(before) && validCumulativeHeat(after) && before <= after;
     };
     const auto& before = history.anchorBudget;
     const auto& after = history.budget;
