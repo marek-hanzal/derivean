@@ -1,5 +1,6 @@
 #pragma once
 
+#include "world-lava/schema/LavaRelief.hpp"
 #include "world-terrain-base/schema/TerrainBase.hpp"
 #include "world-terrain/schema/TerrainRift.hpp"
 
@@ -17,6 +18,7 @@ struct Terrain {
     std::vector<std::uint32_t> indices;
     double minimumHeightMeters{};
     double maximumHeightMeters{};
+    LavaRelief lava{};
 };
 
 } // namespace derivean::world

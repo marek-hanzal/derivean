@@ -1,5 +1,6 @@
 #pragma once
 
+#include "world-lava/schema/LavaChannel.hpp"
 #include "world-frame/schema/MaterialFrame.hpp"
 
 #include <cstdint>
@@ -20,6 +21,7 @@ struct TerrainRift {
     // Length of the narrowing portion at each end. A rectangular
     // fracture has zero tip length, a pointed one has a positive length.
     double tipLengthMeters{};
+    LavaChannel lava{};
 };
 
 } // namespace derivean::world
