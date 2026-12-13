@@ -1,14 +1,14 @@
 #include "SimulationTestSupport.hpp"
 #include "hydrostatics/fn/Hydrostatics.hpp"
 #include "planet-checkpoint/fn/PlanetCheckpoint.hpp"
-#include "planet-chronology/constant/PlanetGenerationTime.hpp"
-#include "planet/fn/EvaluatePlanet.hpp"
 #include "planet/fn/PlanetState.hpp"
+#include "thermal-history/fn/ThermalInterval.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world-archive/fn/Encoding.hpp"
 #include "world-archive/fn/InventoryCheckpoint.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
 #include "world-material/fn/Inventory.hpp"
+#include "world-volume/fn/Coordinates.hpp"
 #include "world-volume/fn/Volume.hpp"
 
 #include <chrono>
@@ -20,8 +20,37 @@
 namespace derivean::simulation::test {
 namespace {
 
+bool sameHistory(const planet::ThermalHistory& first, const planet::ThermalHistory& second) {
+    return first.budget == second.budget && first.anchor.epochSeconds == second.anchor.epochSeconds &&
+           first.anchor.localSeconds == second.anchor.localSeconds && first.anchorBudget == second.anchorBudget &&
+           first.appliedEnergyCounts == second.appliedEnergyCounts;
+}
+
+bool sameMaterialPlanes(const world::MaterialInventory& first, const world::MaterialInventory& second) {
+    world::archive::Encoder before;
+    world::archive::Encoder after;
+    for (std::uint32_t block = 0; block <= world::centerBlock; ++block) {
+        for (std::uint32_t plane = 0; plane < world::intervalCount(*first.grid, block, 2); ++plane) {
+            const auto left = world::readBlock(first, block, plane);
+            const auto right = world::readBlock(second, block, plane);
+            if (!left || !right) {
+                return false;
+            }
+            before.bytes.clear();
+            after.bytes.clear();
+            before(*left);
+            after(*right);
+            if (before.bytes != after.bytes) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 void checkContinuation(int& failures, const std::filesystem::path& path, const planet::PlanetState& start) {
-    const auto middle = planet::advancePlanet(start, time::advanceSimulationClock(start.clock, 0.125)).value();
+    // Both endpoints have a nonzero low term smaller than a binary64 unit of the high term.
+    const auto middle = planet::advancePlanet(start, {0.125, 0x1p-60}).value();
     const auto stored = planet::saveCheckpoint(path, middle, 3, 2, 1);
     const auto saved = world::blockResidency(*stored);
     requireSimulationCondition(failures,
@@ -50,13 +79,20 @@ void checkContinuation(int& failures, const std::filesystem::path& path, const p
         "Preserve the measured interval and reconstruct the instantaneous sunlight");
     const auto& inventory = *restored.materials->inventory;
     const auto cold = world::blockResidency(inventory);
-    requireSimulationCondition(failures, cold.reads == cold.stored,
+    requireSimulationCondition(failures, cold.reads == cold.stored && cold.cached == 1 && cold.capacity == 1,
                                "Cold validation and hydrostatics share one read of each stored plane");
+    requireSimulationCondition(failures, sameMaterialPlanes(*middle.materials->inventory, inventory),
+                               "Restoration preserves every portion, identity and balance bit");
+    requireSimulationCondition(failures,
+                               !middle.thermal.appliedEnergyCounts.empty() &&
+                                   middle.thermal.budget != planet::ThermalBudget{} &&
+                                   sameHistory(middle.thermal, restored.thermal),
+                               "A real unfinished thermal step keeps its exact anchor, transfers and budgets");
     world::evictStoredBlocks(inventory);
-    for (const double depthMeters : {6'371'000., 3'000'000., 750., -0.01}) {
+    for (const double depthMeters : {6'371'000., 3'000'000., 2'000'000., 800'000., 200'000., 750., -0.01}) {
         const auto sample =
             world::sampleVolume(*restored.grid, {}, restored.grid->cellDirections.at(2681), depthMeters).value();
-        const auto before = world::materialAt(*start.materials->inventory, sample.address);
+        const auto before = world::materialAt(*middle.materials->inventory, sample.address);
         const auto after = world::materialAt(inventory, sample.address);
         requireSimulationCondition(
             failures,
@@ -91,16 +127,22 @@ void checkContinuation(int& failures, const std::filesystem::path& path, const p
                 description.c_str());
         }
     }
-    const auto target = time::advanceSimulationClock(start.clock, 0.25);
+    requireSimulationCondition(failures, world::blockResidency(inventory).reads == blocks.reads,
+                               "Hydrostatic queries need no additional plane reads");
+    constexpr time::SimulationClock target{0.25, 0x1p-60};
     const auto direct = planet::advancePlanet(start, target).value();
     const auto divided = planet::advancePlanet(middle, target).value();
     const auto continued = planet::advancePlanet(restored, target).value();
-    requireSimulationCondition(
-        failures,
-        continued.materials == restored.materials && direct.materials == start.materials &&
-            divided.materials == start.materials && world::blockResidency(inventory).reads == blocks.reads,
-        "A hydrostatic query and a static jump read no material planes and preserve the snapshot");
+    requireSimulationCondition(failures,
+                               continued.grid == restored.grid && continued.materials != restored.materials &&
+                                   continued.materials->inventory != restored.materials->inventory &&
+                                   continued.materials->hydrostaticProfile == restoredProfile,
+                               "Continuation publishes a new immutable inventory with the restored grid and profile");
     for (const auto* result : {&divided, &continued}) {
+        requireSimulationCondition(failures,
+                                   sameHistory(direct.thermal, result->thermal) &&
+                                       sameMaterialPlanes(*direct.materials->inventory, *result->materials->inventory),
+                                   "Direct, paused and resumed endpoints agree on every balance and thermal count");
         requireSimulationCondition(failures,
                                    time::areSimulationClocksEqual(result->clock, direct.clock) &&
                                        result->astronomy.planet.wrappedSpinPhaseRadians ==
@@ -112,30 +154,37 @@ void checkContinuation(int& failures, const std::filesystem::path& path, const p
                                        direct.incidentSolarEnergy->durationSeconds == 0.25,
                                    "A stop or cold load changes only the last interval at the same endpoint");
     }
+    const auto boundary = planet::nextThermalAnchor(middle.thermal.anchor);
+    const auto uninterrupted = planet::advancePlanet(start, boundary).value();
+    const auto completed = planet::advancePlanet(restored, boundary).value();
+    requireSimulationCondition(
+        failures,
+        time::areSimulationClocksEqual(completed.thermal.anchor, boundary) &&
+            completed.thermal.appliedEnergyCounts.empty() && !completed.incidentSolarEnergy &&
+            sameHistory(uninterrupted.thermal, completed.thermal) &&
+            sameMaterialPlanes(*uninterrupted.materials->inventory, *completed.materials->inventory),
+        "Completing the saved partial step once matches uninterrupted evolution");
 }
 
 void checkRejection(int& failures, const std::filesystem::path& path, const planet::PlanetState& start) {
+    planet::saveCheckpoint(path, start, 1, 0, 1);
+    const auto rejectsSave = [&](const planet::PlanetState& candidate, std::string_view reason) {
+        try {
+            planet::saveCheckpoint(path, candidate, 4, 3, 1);
+        } catch (const std::runtime_error& error) {
+            return std::string_view(error.what()).contains(reason);
+        }
+        return false;
+    };
     auto invalid = start;
     invalid.materials.reset();
-    bool rejected = false;
-    try {
-        planet::saveCheckpoint(path, invalid, 4, 3);
-    } catch (const std::runtime_error&) {
-        rejected = true;
-    }
-    requireSimulationCondition(failures, rejected && planet::loadCheckpoint(path, 1).revision == 3,
+    requireSimulationCondition(failures, rejectsSave(invalid, "Inconsistent checkpoint grid"),
                                "An invalid candidate cannot replace the last confirmed checkpoint");
 
     auto stale = std::make_shared<planet::HydrostaticProfile>(*start.materials->hydrostaticProfile);
     stale->shells.front().outerPressurePascals += 1.;
     invalid.materials = std::make_shared<const planet::PlanetMaterials>(start.materials->inventory, stale);
-    bool inconsistentReference = false;
-    try {
-        planet::saveCheckpoint(path, invalid, 4, 3);
-    } catch (const std::runtime_error& error) {
-        inconsistentReference = std::string_view(error.what()).contains("Inconsistent hydrostatic reference");
-    }
-    requireSimulationCondition(failures, inconsistentReference && planet::loadCheckpoint(path, 1).revision == 3,
+    requireSimulationCondition(failures, rejectsSave(invalid, "Inconsistent hydrostatic reference"),
                                "A one-pascal error in a detached profile cannot replace the confirmed checkpoint");
 
     // A well-formed inventory can still be inconsistent with the static scenario.
@@ -143,30 +192,26 @@ void checkRejection(int& failures, const std::filesystem::path& path, const plan
     auto changed = std::make_shared<world::MaterialInventory>(*start.materials->inventory);
     auto& block = world::writableBlock(*changed, {world::centerBlock, {0, 0, 0}});
     ++block.portions.front().balance.internalEnergy;
-    invalid.materials = std::make_shared<const planet::PlanetMaterials>(changed);
-    bool invalidStock = false;
-    try {
-        planet::saveCheckpoint(path, invalid, 4, 3);
-    } catch (const std::runtime_error& error) {
-        invalidStock = std::string_view(error.what()).contains("Invalid initial material");
-    }
-    requireSimulationCondition(failures, invalidStock, "A changed balance cannot replace the static planet");
+    invalid.materials = std::make_shared<const planet::PlanetMaterials>(changed, start.materials->hydrostaticProfile);
+    requireSimulationCondition(
+        failures, rejectsSave(invalid, "Invalid checkpoint materials") && planet::loadCheckpoint(path, 1).revision == 1,
+        "Rejected candidates leave the original static planet intact");
     const auto continuation = world::loadInventory(path, changed->definitions, 1).second;
     world::saveInventory(path, *changed, continuation);
     bool mismatched = false;
     try {
         static_cast<void>(planet::loadCheckpoint(path, 1));
     } catch (const std::runtime_error& error) {
-        mismatched = std::string_view(error.what()).contains("Invalid initial material");
+        mismatched = std::string_view(error.what()).contains("Invalid checkpoint materials");
     }
     requireSimulationCondition(failures, mismatched, "Reject a checksummed checkpoint with one extra energy count");
 
     // Write a checksummed world with the old continuation tag. The version must be
     // rejected before attempting to interpret any fields using the current layout.
     world::archive::Encoder previous;
-    previous(std::uint32_t{9}, std::uint64_t{47}, std::uint64_t{1}, std::uint64_t{0}, 0., 0., false);
-    const auto grid =
-        world::buildWorldGrid(world::planetPanelWidth, std::array{4'778'250., 6'371'000., 7'963'750.}, 6'371'000.);
+    previous(std::uint32_t{10}, std::uint64_t{47}, std::uint64_t{1}, std::uint64_t{0}, 0., 0., false);
+    const auto grid = world::buildWorldGrid(world::planetPanelWidth,
+                                            std::array{3'480'000., 4'778'250., 6'371'000., 7'963'750.}, 6'371'000.);
     const auto unassigned = world::makeInventory(grid, {}, {}, {}).value();
     world::saveInventory(path, unassigned, previous.bytes);
     bool incompatible = false;
@@ -190,14 +235,10 @@ int runPlanetCheckpointTests() {
     std::filesystem::create_directories(directory);
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     const auto path = directory / ("planet-" + std::to_string(stamp) + ".world");
-    auto start = planet::initializePlanet({.seed = 47}).value();
-    start.clock = chronology::planetGenerationEnd;
-    if (!planet::evaluatePlanet(start)) {
-        requireSimulationCondition(failures, false, "Cannot prepare the live clock fixture");
-        return failures;
-    }
-    checkContinuation(failures, path, start);
+    const auto start = planet::initializePlanet({.seed = 47}).value();
     checkRejection(failures, path, start);
+    std::filesystem::remove(path);
+    checkContinuation(failures, path, start);
     std::filesystem::remove(path);
     return failures;
 }
