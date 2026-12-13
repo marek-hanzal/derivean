@@ -35,9 +35,11 @@ inline void checkSweptVolume(int& failures) {
                                    world::internalEnergyJoules(left.change) == -60.,
                                "A co-moving face transports no mass but still performs pressure work");
     left.change = right.change = {};
+    right.density = 3.;
+    right.specificTotalEnergy = 12.;
     requireSimulationCondition(failures,
-                               sweep(3.) && world::massKilograms(right.change) == -2. &&
-                                   world::internalEnergyJoules(right.change) == 20.,
+                               sweep(3.) && world::massKilograms(right.change) == -3. &&
+                                   world::internalEnergyJoules(right.change) == 24.,
                                "An overtaking face reverses the donor without reversing pressure work");
 }
 

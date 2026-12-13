@@ -168,13 +168,10 @@ bool fluxes(Transport& transport, planet::PlanetMaterials& materials, world::Mat
     }
     for (std::size_t depth = moving; depth < profile.size(); ++depth) {
         const auto& shell = *profile[depth].shell;
-        const double inner = shell.innerRadiusMeters, outer = shell.outerRadiusMeters;
-        const double span = (outer - inner) * (outer + inner);
         const auto start = depth * count;
         for (const auto& side : sides) {
-            if (!transportAcross(transport, transport.cells[start + side.left], transport.cells[start + side.right],
-                                 side.normal, seconds * span * side.areaPerSquaredRadiusDifference,
-                                 shell.sampleRadiusMeters * side.angularDistance, shell.samplePressurePascals, 0.)) {
+            if (!alignedSide(transport, side, transport.cells[start + side.left], transport.cells[start + side.right],
+                             shell, seconds)) {
                 return false;
             }
         }

@@ -94,14 +94,19 @@ VolumeAddress displacedOwner(const MaterialInventory& inventory, VolumeAddress r
     if (shift) {
         const auto& grid = *inventory.grid;
         const auto& radii = grid.sphericalRadiiMeters;
-        const auto face = [&](std::size_t index) {
-            return radii[index] + faceDisplacementMeters(grid, radii[index], shift);
+        const auto atOrAbove = [&](std::size_t index) {
+            const double displacement = faceDisplacementMeters(grid, radii[index], shift);
+            // Stationary cuts keep the same rounding convention as sampleVolume.
+            if (!displacement) {
+                return radii[index] - radiusMeters <= projectionRoundoff * grid.outerRadiusMeters;
+            }
+            return radiusMeters >= radii[index] + displacement;
         };
         auto interval = root.root[2] - grid.transitionIntervals;
-        while (interval && radiusMeters < face(interval)) {
+        while (interval && !atOrAbove(interval)) {
             --interval;
         }
-        while (interval + 2 < radii.size() && radiusMeters >= face(interval + 1)) {
+        while (interval + 2 < radii.size() && atOrAbove(interval + 1)) {
             ++interval;
         }
         root.root[2] = interval + grid.transitionIntervals;

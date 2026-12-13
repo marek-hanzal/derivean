@@ -99,6 +99,33 @@ void checkExchange(int& failures, const planet::PlanetState& initial, const plan
     }
 }
 
+void checkRaisedStock(int& failures, const planet::PlanetState& initial) {
+    auto raised = *initial.materials;
+    auto inventory = std::make_shared<world::MaterialInventory>(*raised.inventory);
+    inventory->surfaceDisplacementsMeters.resize(initial.grid->totalCellCount);
+    inventory->surfaceDisplacementsMeters[2681] = .5;
+    raised.inventory = inventory;
+    const auto exchange = [&](double depth) {
+        return planet::applyMaterialTransfer(raised, {{2681, -.125}, {2681, depth}}, {}, nullptr);
+    };
+    const auto upper = exchange(-.375);
+    const auto crossing = exchange(750.);
+    requireSimulationCondition(failures,
+                               upper && upper->inventory->history.size() == 2 && crossing &&
+                                   crossing->inventory->history.size() == 2 && !exchange(-.625),
+                               "A raised column permits exchanges only within its actual support");
+    if (upper) {
+        const double gravity = raised.magmaOcean.layers.front().shell.gravityMetersPerSecondSquared;
+        for (const auto& event : upper->inventory->history) {
+            const double lift = world::computeVectorLength(event.recipientCenterMeters) -
+                                world::computeVectorLength(event.sourceCenterMeters);
+            requireSimulationNear(failures, "Work in the continued surface field",
+                                  event.gravitationalEnergyChangeJoules,
+                                  world::massKilograms(event.amount) * gravity * lift, 1.e-12, "J");
+        }
+    }
+}
+
 void checkPressureResponse(int& failures, const planet::PlanetState& initial) {
     const planet::MaterialTransfer request{{2681, 750.}, {2681, 100000.}};
     const planet::MaterialAction action = request;
@@ -157,6 +184,7 @@ void checkPressureResponse(int& failures, const planet::PlanetState& initial) {
 int runPlanetTransferTests() {
     int failures = 0;
     const auto state = planet::initializePlanet().value();
+    checkRaisedStock(failures, state);
     checkPressureResponse(failures, state);
     const planet::MaterialAction shallow = planet::MaterialTransfer{{2681, .063}, {2681, 750.}};
     requireSimulationCondition(failures,

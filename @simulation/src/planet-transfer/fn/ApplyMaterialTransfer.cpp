@@ -20,12 +20,15 @@ std::optional<double> potentialChange(const PlanetMaterials& materials, world::V
     const auto [lower, upper] = std::minmax(from, to);
     const auto& layers = materials.magmaOcean.layers;
     if (layers.empty() ||
-        !(lower >= layers.back().shell.innerRadiusMeters && upper <= layers.front().shell.outerRadiusMeters)) {
+        !(lower >= layers.back().shell.innerRadiusMeters && upper <= materials.inventory->grid->outerRadiusMeters)) {
         return {};
     }
     const auto& elements = materials.liquidCore.elements;
     double enclosed = std::accumulate(elements.begin(), elements.end(), 0.);
-    double integral = 0.;
+    // Above the assembly radius the flow reference continues the surface gradient.
+    // The transfer geometry independently requires full stock at both sites.
+    const auto& top = layers.front().shell;
+    double integral = top.gravityMetersPerSecondSquared * std::max(0., upper - std::max(lower, top.outerRadiusMeters));
     for (const auto& layer : layers | std::views::reverse) {
         const auto& shell = layer.shell;
         const double inner = shell.innerRadiusMeters;

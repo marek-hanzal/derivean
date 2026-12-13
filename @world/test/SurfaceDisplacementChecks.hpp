@@ -114,7 +114,7 @@ inline void checkSurface(int& failures, const Path& path) {
         requireSimulationCondition(failures, rejected([&] {
                                        saveInventory(path, inventory);
                                    }),
-                                   "The surface must remain strictly inside the pair of neighboring intervals");
+                                   "The surface must remain strictly between the fixed spherical endpoints");
     }
     inventory.surfaceDisplacementsMeters.pop_back();
     requireSimulationCondition(failures, !validSurfaceDisplacements(inventory), "Reject a missing surface column");

@@ -14,6 +14,19 @@ bool surfaceSide(const planet::PlanetMaterials& materials, Transport& transport,
     while (first || second) {
         auto* left = first ? &transport.cells[(first - 1) * count + side.left] : nullptr;
         auto* right = second ? &transport.cells[(second - 1) * count + side.right] : nullptr;
+        if (first == second) {
+            const auto& shell = *moving[first - 1].shell;
+            if (inner == shell.innerRadiusMeters && left->innerRadius == inner && right->innerRadius == inner &&
+                left->outerRadius == shell.outerRadiusMeters && right->outerRadius == shell.outerRadiusMeters) {
+                if (!alignedSide(transport, side, *left, *right, shell, seconds)) {
+                    return false;
+                }
+                --first;
+                --second;
+                inner = shell.outerRadiusMeters;
+                continue;
+            }
+        }
         const double outer =
             left && right ? std::min(left->outerRadius, right->outerRadius) : (left ? left : right)->outerRadius;
         if (!(outer > inner)) {
