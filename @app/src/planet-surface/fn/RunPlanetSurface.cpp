@@ -26,7 +26,7 @@
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
-#include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 
 #include "planet-view/fn/PlanetView.hpp"
 #include <atomic>
@@ -119,13 +119,16 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
     session.playerWorker = &playerWorker;
     session.planetWorker = &planetWorker;
     session.explorer = buildSurfaceSpawn(session.planetState.grid.get());
-    session.terrain = std::make_shared<const SurfaceRelief>(
-        SurfaceRelief{.planetaryCells = buildPlanetarySurfaceRelief(session.planetState.grid)});
     session.hasLanded = !window && launchMode == PlanetLaunchMode::Player;
     auto map = buildPlanetSessionMap(session.planetState, session.nextSurfaceMapRevision++, session.worldRunIdentifier,
                                      session.snapshotRevision);
     if (!map) {
         std::fprintf(stderr, "[surface] Incomplete planet geometry or sunlight.\n");
+        return 1;
+    }
+    session.terrain = prepareSurfaceRelief(*map->inventory);
+    if (!session.terrain) {
+        std::fprintf(stderr, "[surface] Invalid material boundary.\n");
         return 1;
     }
     session.surfaceMap = std::move(*map);

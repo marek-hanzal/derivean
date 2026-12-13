@@ -3,6 +3,7 @@
 #include "planet-chronology/fn/PlanPlanetAdvance.hpp"
 #include "planet-session/fn/PlanetSessionMap.hpp"
 #include "planet/fn/PlanetState.hpp"
+#include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 
 #include <chrono>
@@ -18,13 +19,17 @@ void preparePlanetStep(PlanetStepResult& result, const simulation::planet::Plane
     const auto start = std::chrono::steady_clock::now();
     result.inputClock = confirmed.clock;
     result.inputMaterials = confirmed.materials;
+    result.inputTerrain = request.terrain;
     auto candidate = simulation::planet::advancePlanet(confirmed, result.target, progress);
     if (candidate && !(progress && progress->cancelled.load(std::memory_order_relaxed))) {
         // The writer assigns the visual revision only after reconciling intervening view changes.
         if (auto map = buildPlanetSessionMap(*candidate, 0, request.worldRunIdentifier, request.snapshotRevision + 1,
                                              request.volumeDepthMeters)) {
-            result.surfaceMap = std::move(*map);
-            result.candidate = std::move(candidate);
+            result.terrain = engine::surfaceExplorer::prepareSurfaceRelief(*map->inventory, result.inputTerrain);
+            if (result.terrain) {
+                result.surfaceMap = std::move(*map);
+                result.candidate = std::move(candidate);
+            }
         }
     }
     result.computeWallMilliseconds =
@@ -141,6 +146,7 @@ void PlanetStepWorker::run(std::stop_token stop) {
                 if (!next) {
                     break;
                 }
+                request.terrain = result.terrain;
                 ++request.snapshotRevision;
                 target = *next;
             }

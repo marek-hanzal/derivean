@@ -18,6 +18,8 @@
 #include "planet-view-mcp/fn/PlanetViewMcp.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "world-archive/schema/BlockReadError.hpp"
+#include "world-body/fn/Surface.hpp"
+#include "world-grid/fn/WorldGrid.hpp"
 #include "world-material/schema/MaterialInventory.hpp"
 
 #include <limits>
@@ -59,6 +61,9 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
             "Orbit source la2004-boundary holds the nearest supported elements outside the modeled interval. "
             "For comparisons across views, use moon.earthCenteredPositionMeters in planet-fixed axes. "
             "The phase name is geocentric. The other moon readings use the current observer. "
+            "player.cellIndex follows the feet. groundCellIndex uses the local voxel center, which can fall "
+            "across a cell boundary. player.surfaceDisplacementMeters gives that column’s exact shift and "
+            "groundElevationMeters its nearest 0.125 m collision and terrain height above the reference sphere. "
             "player.footVoxel is a geometric probe centered at the player’s feet in the geographic frame. "
             "player.targetClock sums committed automatic intervals since landing, excluding manual jumps. "
             "player.elapsedClock reports completed movement up to that limit. Player pose may change within "
@@ -109,7 +114,16 @@ McpTools buildPlanetSurfaceMcpTools(PlanetSurfaceSessionState& session) {
                     if (state.is_null()) {
                         return state;
                     }
+                    const auto direction =
+                        engine::surfaceExplorer::surfaceGroundDirection(session.explorer, grid.planetRadiusMeters);
+                    const auto column = world::locateSurfaceCell(grid, {direction.x, direction.y, direction.z});
+                    if (column >= grid.totalCellCount) {
+                        return nlohmann::json(nullptr);
+                    }
                     auto& player = state["player"];
+                    player["groundCellIndex"] = column;
+                    player["surfaceDisplacementMeters"] =
+                        world::surfaceDisplacementMeters(*session.planetState.materials->inventory, column);
                     player["footVoxel"] = simulation::planet::describeVoxel(
                         *session.planetState.materials->inventory, session.planetState.materials->inventory->partition,
                         engine::surfaceExplorer::captureFootVoxel(session.explorer, grid, ground));

@@ -11,6 +11,9 @@ class SurfacePlayerCollision;
 
 [[nodiscard]] SurfaceExplorerView readSurfaceExplorerView(const SurfaceExplorer& explorer, double radiusMeters,
                                                           const SurfaceRelief* relief = nullptr) noexcept;
+[[nodiscard]] glm::dvec3 surfaceGroundDirection(const SurfaceExplorer& explorer, double radiusMeters) noexcept;
+void reconcileSurfaceSupport(SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& previous,
+                             const SurfaceRelief& next) noexcept;
 [[nodiscard]] double readSurfaceExplorerGroundElevationMeters(const SurfaceExplorer& explorer, double radiusMeters,
                                                               const SurfaceRelief* relief) noexcept;
 [[nodiscard]] glm::dvec3 surfaceDirectionToWorld(const SurfaceExplorer& explorer, glm::dvec3 direction) noexcept;
