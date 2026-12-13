@@ -141,12 +141,10 @@ bool verifyPlanetPacingAndRollback(const PlanetState& planet) {
     applyPlanetTimeControl(session, {Action::Live});
     constexpr auto period = SDL_NS_PER_SECOND / 128;
     const auto now = session.liveOriginNanoseconds + 16 * period;
-    advanceLivePlanetClock(session, now);
-    if (!session.computing || session.timeline.acceptedTicks != 1 || !drainDuePulses(session, now) ||
-        session.timeline.completedTicks != 16 || !areSimulationClocksEqual(session.playerTargetClock, {0.125})) {
+    if (!verifyLiveThermalBatch(session, now)) {
         return false;
     }
-    // A movement backlog of one full batch stalls the source as well.
+    // A movement backlog of sixteen pulses stalls the source as well.
     advanceLivePlanetClock(session, now + 4 * period);
     if (session.computing || !runPlayerStep(session) || !areSimulationClocksEqual(session.motion.confirmed, {0.125})) {
         return false;

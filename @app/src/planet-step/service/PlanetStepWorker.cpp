@@ -133,8 +133,7 @@ void PlanetStepWorker::run(std::stop_token stop) {
                 result.target = target;
                 // Only the admitted tick can report progress. Later pulses are speculative.
                 preparePlanetStep(result, confirmed, request, index == 0 ? progress.get() : nullptr);
-                if (!result.candidate || result.candidate->materials != result.inputMaterials ||
-                    index + 1 == request.tickCount ||
+                if (!result.candidate || index + 1 == request.tickCount ||
                     (!isPlanetGenerationComplete(confirmed.clock) && isPlanetGenerationComplete(target))) {
                     break;
                 }
