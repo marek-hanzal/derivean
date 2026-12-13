@@ -5,6 +5,7 @@
 #include "world-lava/fn/LavaRelief.hpp"
 #include "world-terrain-base/fn/TerrainBase.hpp"
 #include "world-terrain-sample/fn/ClipTerrain.hpp"
+#include "world-terrain-sample/fn/TangentStencil.hpp"
 #include "world-terrain/fn/BuildTerrain.hpp"
 #include "world-terrain/fn/EquivalentHeight.hpp"
 #include "world-terrain/fn/RiftSection.hpp"
@@ -53,16 +54,7 @@ Vector3Double baseGradient(const TerrainBase& base, Vector3Double direction, dou
     return addVectors(derivative(east), derivative(north));
 }
 
-Vector3Double cornerOffset(const MetricCube& cube, unsigned corner, double halfEdge) {
-    Vector3Double offset{};
-    for (unsigned axis = 0; axis < 3; ++axis) {
-        const double sign = (corner & (1u << axis)) ? 1. : -1.;
-        offset = addVectors(offset, scaleVector(cube.axes[axis], sign * halfEdge));
-    }
-    return offset;
-}
-
-// Compare the bed at all corners and estimate curvature of the smooth
+// Compare the bed with its tangent and estimate curvature of the smooth
 // spherical coordinates. The position budget is one eighth of a voxel.
 // It controls subdivision only. No plane is snapped to a voxel boundary.
 bool fitsTangent(const Terrain& terrain, const MetricCube& cube, Vector3Double center, double radius, double reach,
@@ -107,17 +99,15 @@ bool fitsTangent(const Terrain& terrain, const MetricCube& cube, Vector3Double c
                                                                   angularReach, cube.axes) <= toleranceMeters)) {
         return false;
     }
-    for (unsigned corner = 0; corner < 8; ++corner) {
-        const auto offset = cornerOffset(cube, corner, edge * .5);
+    const auto& bounds = terrain.lava.maximumThicknessMeters;
+    const bool volcanic = column < bounds.size() && bounds[column] > 0.;
+    return fitsTangentStencil(cube, edge, volcanic, [&](Vector3Double offset) {
         std::uint32_t cell{};
         const double actual = bedThicknessMeters(terrain, normalizeVector(addVectors(center, offset)), cell);
         const double denominator = 1. + computeDotProduct(direction, offset) / radius;
         const double predicted = bed + computeDotProduct(gradient, offset) / denominator;
-        if (!(std::abs(actual - predicted) <= toleranceMeters)) {
-            return false;
-        }
-    }
-    return true;
+        return std::abs(actual - predicted) <= toleranceMeters;
+    });
 }
 
 bool appendPatch(const Terrain& terrain, const MetricCube& cube, VolumeAddress rock, std::uint32_t column,
