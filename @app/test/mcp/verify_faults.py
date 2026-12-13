@@ -1,4 +1,4 @@
-# 269 lines. One end-to-end fixture follows the same material section through both query paths and a restart.
+# 329 lines. One end-to-end fixture follows the same material section through both query paths and a restart.
 """Follow transported fault sections through a partial checkpoint and the first live pulse."""
 
 from concurrent.futures import ThreadPoolExecutor
@@ -19,12 +19,19 @@ SEED = "42"
 SECONDS_PER_YEAR = 31_557_600
 GENERATION_SECONDS = 4_568_000_000 * SECONDS_PER_YEAR
 CHECKPOINT_SECONDS = 100_000 * SECONDS_PER_YEAR
-EARLY_YEARS = (0, 60, 8400, 8450, 8650)
-FIRST_MARKER = 6504
+LAST_INTACT_YEAR = 22_300
+PARTIAL_FAILURE_YEAR = 22_500
+EARLY_YEARS = (0, 60, LAST_INTACT_YEAR, PARTIAL_FAILURE_YEAR, 23_000)
+CLOSING_MARKER = 5306
 PERSISTENT_MARKER = 5308
-CROSSING = (5570, 5571, 5572)
-# The eastern end of the crossing intersects cell 5572 without nucleating there.
-SITES = (FIRST_MARKER, PERSISTENT_MARKER, 5658, 4752, *CROSSING)
+SLIDING_MARKER = 5658
+CROSSING_MARKER = 5256
+# The same finite section leaves 5257 and reaches 251 across a panel seam.
+CHECKPOINT_CROSSING = (5255, 5256, 5257)
+LIVE_CROSSING = (251, 5255, 5256)
+CUT_MARKERS = (CLOSING_MARKER, PERSISTENT_MARKER, SLIDING_MARKER, CROSSING_MARKER)
+TRACKED_MARKERS = (*CUT_MARKERS, 4752, 6504, 5570, 5571, 5257)
+SITES = (*TRACKED_MARKERS, 5572, 5255, 251)
 DEPTH_METERS = 10
 
 
@@ -32,8 +39,14 @@ def seconds(clock):
     return Fraction(clock["epochSeconds"]) + Fraction(clock["localSeconds"])
 
 
-def query(binary, index, *arguments):
-    command = [binary, "--cell", str(index), "--depth", str(DEPTH_METERS), *arguments]
+def cell_site(index, depth=DEPTH_METERS):
+    return dict(cellIndex=index, depthMeters=depth)
+
+
+def query(binary, site, *arguments):
+    location = (["--cell", str(site["cellIndex"])] if "cellIndex" in site else
+                ["--latitude", str(site["latitudeDegrees"]), "--longitude", str(site["longitudeDegrees"])])
+    command = [binary, *location, "--depth", str(site["depthMeters"]), *arguments]
     result = subprocess.run(command, capture_output=True, timeout=600)
     assert result.returncode == 0, (command, result.stderr.decode(errors="replace"))
     return [json.loads(line) for line in result.stdout.splitlines()]
@@ -41,19 +54,19 @@ def query(binary, index, *arguments):
 
 def reference_history(binary, destination):
     # One independent history for the opening site. Reuse its final checkpoint for the other rays.
-    targets = [f"{year * SECONDS_PER_YEAR}s" for year in EARLY_YEARS if year != 8450]
+    targets = [f"{year * SECONDS_PER_YEAR}s" for year in EARLY_YEARS if year != PARTIAL_FAILURE_YEAR]
     epochs = (CHECKPOINT_SECONDS, CHECKPOINT_SECONDS + SECONDS_PER_YEAR, GENERATION_SECONDS)
     targets.extend(f"{epoch}.125s" for epoch in epochs)
     arguments = [argument for target in targets for argument in ("--at", target)]
-    return query(binary, FIRST_MARKER, "--seed", SEED, *arguments, "--save-checkpoint", destination)
+    return query(binary, cell_site(CLOSING_MARKER), "--seed", SEED, *arguments, "--save-checkpoint", destination)
 
 
-def compare_query(state, faults, reference):
+def compare_query(state, faults, reference, depth=DEPTH_METERS):
     index = faults["cellIndex"]
     assert reference["seed"] == state["seed"] == SEED and reference["totalCellCount"] == state["cellCount"]
     assert seconds(reference["observedClock"]) == seconds(state["elapsedClock"]), (
         index, reference["observedClock"], state["elapsedClock"])
-    assert reference["cellIndex"] == index and reference["volume"]["depthMeters"] == DEPTH_METERS
+    assert reference["cellIndex"] == index and reference["volume"]["depthMeters"] == depth
     expected = reference["volume"]["faults"]
     assert faults == expected, (index, state["elapsedClock"], faults, expected)
 
@@ -123,7 +136,7 @@ def probe(client, state, index, depth=DEPTH_METERS):
     assert selected["view"] == view and view["layer"] == "faults" and not selected["running"]
     assert identify(selected) == identify(state) and selected["elapsedClock"] == state["elapsedClock"]
     sample = selected["probedCell"]
-    cell = client.call("game_get_planet_cell", dict(cellIndex=index, depthMeters=depth))
+    cell = client.call("game_get_planet_cell", cell_site(index, depth))
     verify_snapshot(cell, state)
     volume, faults = cell["volume"], sample["faults"]
     assert faults["cellIndex"] == cell["cellIndex"] == sample["gridCellIndex"] == index
@@ -133,39 +146,80 @@ def probe(client, state, index, depth=DEPTH_METERS):
     return volume
 
 
-def cut(client, state, volume):
+def middle_depth(volume, trace):
+    return trace["depthMeters"] / 2 - volume["surfaceHeightMeters"]
+
+
+def cut(client, state, volume, live):
     index = volume["faults"]["cellIndex"]
     trace = marker(volume["faults"], index)
     top = -volume["surfaceHeightMeters"]
-    middle = top + trace["depthMeters"] / 2
-    depths = (top - 1, middle, top + trace["depthMeters"] + 1)
-    slices = [probe(client, state, index, depth)["faults"] for depth in depths]
-    for faults, intersects in zip(slices, (False, True, False), strict=True):
+    middle = middle_depth(volume, trace)
+    slices = []
+    for depth, intersects in ((top - 1, False), (middle, True), (top + trace["depthMeters"] + 1, False)):
+        faults = probe(client, state, index, depth)["faults"]
         reading = marker(faults, index)
         assert section(reading) == section(trace) and reading["atDepth"] is intersects, (index, faults)
+        assert reading["insideOpening"] is (intersects and not live), (index, depth, reading)
+        slices.append((cell_site(index, depth), faults))
 
-    # After transport the column centre can miss an open gap. Aim at the actual midpoint of the two walls.
-    prime, north, west = trace["originMeters"]
+    # Aim with the transported plate marker, independently of the fault frame and the column centre.
+    anchors = [point for point in volume["plates"]["markers"] if point["markerIndex"] == index]
+    assert len(anchors) == 1 and anchors[0]["cellIndex"] == trace["cellIndex"] == index, (index, anchors)
+    direction = anchors[0]["directionUnit"]
+    radius = volume["planetRadiusMeters"] + volume["surfaceHeightMeters"]
+    position = [radius * component for component in direction]
+    tolerance = 16 * math.ulp(state["planetRadiusMeters"])
+    assert math.dist(position, trace["originMeters"]) <= tolerance, (
+        index, position, trace["originMeters"], tolerance, "m")
+    prime, north, west = direction
     site = dict(latitudeDegrees=math.degrees(math.atan2(north, math.hypot(prime, west))),
                 longitudeDegrees=math.degrees(math.atan2(-west, prime)), depthMeters=middle)
     cell = client.call("game_get_planet_cell", site)
     verify_snapshot(cell, state)
     verify_geometry(cell["volume"], state["elapsedClock"])
     centered = cell["volume"]["faults"]
+    assert cell["cellIndex"] == centered["cellIndex"] == trace["cellIndex"] and cell["volume"]["depthMeters"] == middle
     reading = marker(centered, index)
     assert section(reading) == section(trace) and reading["atDepth"]
-    assert abs(reading["signedPlaneDistanceMeters"]) <= 16 * math.ulp(state["planetRadiusMeters"]), (site, reading)
-    assert reading["insideOpening"] is (trace["openingMeters"] > 0), (site, reading)
-    return slices, centered
+    assert abs(reading["signedPlaneDistanceMeters"]) <= tolerance, (site, reading)
+    # At live time 5306 is closed and the two finite walls at 5308 no longer overlap vertically.
+    assert reading["insideOpening"] is (not live or index in (SLIDING_MARKER, CROSSING_MARKER)), (site, reading)
+    slices.append((site, centered))
+    return slices
+
+
+def crossing_cells(faults, index):
+    expected = section(marker(faults[index], index))
+    visited = set()
+    for cell, reading in faults.items():
+        if any(trace["markerIndex"] == index for trace in reading["traces"]):
+            assert section(marker(reading, index)) == expected, (cell, index, reading, expected)
+            visited.add(cell)
+    return visited
 
 
 def survey(client, state):
     volumes = {index: probe(client, state, index) for index in SITES}
     faults = {index: volume["faults"] for index, volume in volumes.items()}
-    crossing = [section(marker(faults[index], CROSSING[1])) for index in CROSSING]
-    assert all(trace == crossing[0] for trace in crossing), (state["elapsedClock"], crossing)
-    cuts = {index: cut(client, state, volumes[index]) for index in (FIRST_MARKER, PERSISTENT_MARKER, 5658)}
+    live = state["phase"] == "live"
+    crossing = LIVE_CROSSING if live else CHECKPOINT_CROSSING
+    visited = crossing_cells(faults, CROSSING_MARKER)
+    assert len(visited) >= 3 and visited == set(crossing), (state["elapsedClock"], visited, crossing)
+    # The original crossing also persists in 5572, but its other end has left 5570.
+    assert crossing_cells(faults, 5571) == ({5571, 5572} if live else {5570, 5571, 5572})
+    cuts = {index: cut(client, state, volumes[index], live) for index in CUT_MARKERS}
     return faults, cuts
+
+
+def compare_survey(binary, path, state, readings, cuts):
+    # The independent history already covers the closing marker at the reference depth.
+    samples = [(cell_site(index), readings[index]) for index in SITES[1:]]
+    for slices in cuts.values():
+        samples.extend(slices)
+    for site, faults in samples:
+        expected, = query(binary, site, "--load-checkpoint", path)
+        compare_query(state, faults, expected, site["depthMeters"])
 
 
 def opening_history(client):
@@ -178,19 +232,22 @@ def opening_history(client):
         if year:
             state = client.step(target - int(seconds(state["elapsedClock"])))
         assert seconds(state["elapsedClock"]) == target and state["seed"] == SEED
-        volume = probe(client, state, FIRST_MARKER)
+        volume = probe(client, state, CLOSING_MARKER)
         faults = volume["faults"]
         if year == 60:
             melt = volume["materialProfile"]["silicate"]["meltMassFraction"]
             assert 0 < melt < 1 and volume["silicateStrength"]["shearModulusPascals"] == 0, (year, melt)
-        if year <= 8400:
+        if year <= LAST_INTACT_YEAR:
             assert faults["traces"] == [], (year, faults)
         else:
-            opened = marker(faults, FIRST_MARKER)
-            assert seconds(opened["firstFailure"]) > 8400 * SECONDS_PER_YEAR
-            assert opened["tensileFailure"] and opened["openingMeters"] > 0 and opened["insideOpening"], opened
+            opened = marker(faults, CLOSING_MARKER)
+            assert seconds(opened["firstFailure"]) > LAST_INTACT_YEAR * SECONDS_PER_YEAR
+            middle = probe(client, state, CLOSING_MARKER, middle_depth(volume, opened))
+            reading = marker(middle["faults"], CLOSING_MARKER)
+            assert section(reading) == section(opened) and reading["atDepth"] and reading["insideOpening"], reading
+            assert opened["tensileFailure"] and opened["openingMeters"] > 0, opened
         # The game alone stops inside the failure interval. Only its completed history must persist.
-        if year != 8450:
+        if year != PARTIAL_FAILURE_YEAR:
             readings.append((state, faults))
     return readings
 
@@ -211,12 +268,12 @@ def verify_faults(game, simulation, directory):
         with open_game(game, "--generation-inspector", "--seed", SEED, "--save-checkpoint", checkpoint) as client:
             discover(client)
             readings = opening_history(client)
-            first = marker(readings[-1][1], FIRST_MARKER)
+            first = marker(readings[-1][1], CLOSING_MARKER)
             client.step(CHECKPOINT_SECONDS - EARLY_YEARS[-1] * SECONDS_PER_YEAR)
             partial = client.step(0.125)
             assert partial["elapsedClock"] == dict(epochSeconds=CHECKPOINT_SECONDS, localSeconds=0.125)
             saved, cuts = survey(client, partial)
-            opened = marker(saved[FIRST_MARKER], FIRST_MARKER)
+            opened = marker(saved[CLOSING_MARKER], CLOSING_MARKER)
             save(client, client.call("game_get_state"))
             live, (evolved, final_cuts) = continuation(client)
 
@@ -228,36 +285,39 @@ def verify_faults(game, simulation, directory):
         assert survey(client, restored) == (saved, cuts), "Fault section changed on cold restart"
         later = client.step(SECONDS_PER_YEAR)
         assert later["elapsedClock"] == dict(epochSeconds=CHECKPOINT_SECONDS + SECONDS_PER_YEAR, localSeconds=0.125)
-        advanced = probe(client, later, FIRST_MARKER)["faults"]
-        assert marker(advanced, FIRST_MARKER)["openingMeters"] != opened["openingMeters"], advanced
+        advanced = probe(client, later, CLOSING_MARKER)["faults"]
+        assert marker(advanced, CLOSING_MARKER)["openingMeters"] != opened["openingMeters"], advanced
         resumed, repeated = continuation(client)
         assert resumed["elapsedClock"] == live["elapsedClock"] and repeated == (evolved, final_cuts)
 
-    readings.extend(((partial, saved[FIRST_MARKER]), (later, advanced), (live, evolved[FIRST_MARKER])))
+    readings.extend(((partial, saved[CLOSING_MARKER]), (later, advanced), (live, evolved[CLOSING_MARKER])))
     for (state, faults), expected in zip(readings, reference.result(), strict=True):
         compare_query(state, faults, expected)
-    for state, survey_readings, path in ((partial, saved, checkpoint), (live, evolved, final)):
-        for index in SITES[1:]:
-            expected, = query(simulation, index, "--load-checkpoint", path)
-            compare_query(state, survey_readings[index], expected)
+    compare_survey(simulation, checkpoint, partial, saved, cuts)
+    compare_survey(simulation, final, live, evolved, final_cuts)
 
-    closed = marker(evolved[FIRST_MARKER], FIRST_MARKER)
+    closed = marker(evolved[CLOSING_MARKER], CLOSING_MARKER)
     for field in ("firstFailure", "lengthMeters", "depthMeters"):
         assert first[field] == opened[field] == closed[field], (field, first[field], opened[field], closed[field])
-    assert opened["insideOpening"] and opened["openingMeters"] > 0
+    assert opened["openingMeters"] > 0
     assert closed["openingMeters"] == 0 and closed["normalStressPascals"] < 0 and not closed["insideOpening"]
-    assert marker(evolved[PERSISTENT_MARKER], PERSISTENT_MARKER)["openingMeters"] > 0
-    for index in SITES:
-        witnessed = CROSSING[1] if index == CROSSING[2] else index
-        before, after = (marker(result[index], witnessed) for result in (saved, evolved))
+    persistent = marker(evolved[PERSISTENT_MARKER], PERSISTENT_MARKER)
+    assert persistent["openingMeters"] > 0 and abs(persistent["verticalSlipMeters"]) > persistent["depthMeters"]
+    for index in TRACKED_MARKERS:
+        before, after = (marker(result[index], index) for result in (saved, evolved))
         assert before["firstFailure"] == after["firstFailure"] and before["originMeters"] != after["originMeters"]
         assert before["axes"][2] != after["axes"][2] and before["axes"][0] != after["axes"][0], index
         assert after["accumulatedSlipMeters"] > before["accumulatedSlipMeters"], index
+    origins = [marker(result[CROSSING_MARKER], CROSSING_MARKER)["originMeters"] for result in (saved, evolved)]
+    movement = math.dist(*origins)
+    assert movement > 60_000, (CROSSING_MARKER, movement, "m")
+    slip = marker(evolved[SLIDING_MARKER], SLIDING_MARKER)["accumulatedSlipMeters"]
     onset = float(seconds(first["firstFailure"]) / SECONDS_PER_YEAR)
-    print(f"Seed {SEED}, marker {FIRST_MARKER} first failed at {onset:.3f} years, "
+    print(f"Seed {SEED}, marker {CLOSING_MARKER} first failed at {onset:.3f} years, "
           f"{opened['openingMeters']:.6f} m open at 100,000 years + 0.125 s, closed at generation end + 0.125 s. "
-          f"Marker 5658 slipped {marker(evolved[5658], 5658)['accumulatedSlipMeters']:.6f} m. "
-          f"Sections, crossing {CROSSING}, restart, continuation and command-line readings agree.")
+          f"Marker {SLIDING_MARKER} slipped {slip:.6f} m. "
+          f"Marker {CROSSING_MARKER} moved {movement:.3f} m from {CHECKPOINT_CROSSING} to {LIVE_CROSSING}. "
+          "Sections, restart, continuation and command-line readings agree.")
 
 
 if __name__ == "__main__":
