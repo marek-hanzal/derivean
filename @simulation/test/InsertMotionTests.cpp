@@ -22,7 +22,8 @@ constexpr MetricCube boundary{{radius, 0., 0.}, axes, .125};
 constexpr double lowPressure = 2.e7;
 constexpr double temperature = 3947.93;
 
-std::pair<MaterialInventory, MagmaOcean> exchange(double highPressure, MetricCube source) {
+std::pair<MaterialInventory, MagmaOcean> exchange(double highPressure, MetricCube source,
+                                                  double adjacentOffsetMeters = 0.) {
     auto grid = buildWorldGrid(3, std::array{radius / 2., radius, 1.1 * radius}, radius);
     auto inventory =
         makeInventory(grid, materialCatalog(), {{{{"oxygen", .5}, {"silicon", .5}}}}, {"assembly"}).value();
@@ -43,7 +44,14 @@ std::pair<MaterialInventory, MagmaOcean> exchange(double highPressure, MetricCub
         layer.shell.referenceTemperatureKelvin = temperature;
         layer.shell.temperatureResponseToPotentialTemperature = 1.;
     }
-    const TransferInterval interval{0., 1., {{source, deeper}, {deeper, source}}};
+    TransferInterval interval{0., 1., {{source, deeper}, {deeper, source}}};
+    if (adjacentOffsetMeters > 0.) {
+        auto adjacent = deeper;
+        source.centerMeters.coordinateY += adjacentOffsetMeters;
+        adjacent.centerMeters.coordinateY += adjacentOffsetMeters;
+        interval.moves.push_back({source, adjacent});
+        interval.moves.push_back({adjacent, source});
+    }
     return {prepareTransfers(inventory, std::array{interval},
                              [](auto, auto) {
                                  return 0.;
@@ -183,6 +191,12 @@ int runInsertMotionTests() {
     int failures = 0;
     checkWork(failures);
     checkArrival(failures);
+    auto [paired, ocean] = exchange(2.2e9, shallower, .15);
+    const auto energy = totalEnergy(paired);
+    requireSimulationCondition(failures,
+                               advanceInserts(paired, ocean, 1.e-6) && !advanceInserts(paired, ocean, .1) &&
+                                   totalEnergy(paired) == energy,
+                               "A pulse crossing another insert cannot disappear during a long observation");
     checkCut(failures);
     checkRollback(failures);
     return failures;

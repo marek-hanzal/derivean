@@ -137,6 +137,10 @@ void checkPressureResponse(int& failures, const planet::PlanetState& initial) {
                                nearFace && outside && nearFace->pressurePascals < outside->pressurePascals &&
                                    nearFace->speedMetersPerSecond > outside->speedMetersPerSecond,
                                "Contact launches a local rarefaction in the surrounding material");
+    const planet::MaterialTransfer adjacent{{2681, 100000.125}, {2681, 100010.}};
+    requireSimulationCondition(failures,
+                               !planet::applyMaterialTransfer(*first->materials, adjacent, first->clock, nullptr),
+                               "A second exchange cannot strip motion from the surrounding material");
     const auto continued = planet::advancePlanet(*first, {0., .001});
     const auto direct = planet::advancePlanet(initial, {0., .001}, nullptr, &action);
     requireSimulationCondition(failures,

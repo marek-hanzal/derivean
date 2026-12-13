@@ -1,5 +1,6 @@
 #include "insert-motion/fn/FaceMotion.hpp"
 #include "silicate-motion/fn/ConservativeFlux.hpp"
+#include "world-transfer/fn/Parcel.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -17,6 +18,16 @@ void append(std::vector<world::FacePulse>& pulses, world::FacePulse pulse, doubl
         pulse.outerMeters = reach;
     }
     pulses.push_back(pulse);
+}
+
+// Even an interval ending after a pulse left the fine region must respect
+// any intervening contact. Reflection from a second body is unresolved.
+bool freePath(const InsertSystem& system, const InsertBody& body, double outer) {
+    auto envelope = body.cube;
+    envelope.edgeMeters = 2. * std::min(body.cube.edgeMeters, outer);
+    return std::ranges::none_of(system.bodies, [&](const InsertBody& other) {
+        return &body != &other && world::transfer::overlaps(other.cube, envelope);
+    });
 }
 
 const auto& address(const InsertPortion& host) {
@@ -40,6 +51,9 @@ bool propagate(Outgoing& outgoing, InsertSystem& system, const world::MaterialIn
                 const double distance = pulse.soundSpeedMetersPerSecond * seconds;
                 pulse.innerMeters += distance;
                 pulse.outerMeters += distance;
+                if (!freePath(system, body, pulse.outerMeters)) {
+                    return false;
+                }
                 append(result, pulse, body.cube.edgeMeters);
             }
         }
@@ -60,7 +74,8 @@ bool emit(Outgoing& outgoing, const InsertSystem& midpoint, const InsertSystem& 
             const auto& host = midpoint.portions[contact.host];
             const double speed = host.state.soundSpeedMetersPerSecond;
             const double inner = .5 * edge + speed * remaining;
-            if (std::abs(velocity) >= speed) {
+            const double outer = inner + (speed - velocity) * seconds;
+            if (std::abs(velocity) >= speed || !freePath(result, result.bodies[index], outer)) {
                 return false;
             }
             if (inner >= edge) {
@@ -80,8 +95,7 @@ bool emit(Outgoing& outgoing, const InsertSystem& midpoint, const InsertSystem& 
                 return false;
             }
             append(outgoing.at({contact.host, contact.layoutIndex}),
-                   {inner, inner + (speed - velocity) * seconds, speed, velocity, pressure, packet->internalEnergy},
-                   edge);
+                   {inner, outer, speed, velocity, pressure, packet->internalEnergy}, edge);
         }
     }
     return true;

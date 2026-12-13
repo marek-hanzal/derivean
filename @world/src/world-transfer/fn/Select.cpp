@@ -34,9 +34,6 @@ bool capturedInterface(const MaterialInventory& inventory, Parcel& parcel, const
         }
         for (const auto& insert : layout->second.inserts) {
             if (sameSite(insert.cube, cube)) {
-                if (!insert.outgoing.empty()) {
-                    return {};
-                }
                 if (insert.cut) {
                     parcel.cut = insert.cut;
                 }
@@ -102,6 +99,22 @@ std::optional<Parcel> select(const MaterialInventory& inventory, const MaterialM
         move.source.edgeMeters != move.recipient.edgeMeters || !rightHanded(move.source) ||
         !rightHanded(move.recipient)) {
         return {};
+    }
+    // A pressure pulse belongs to its surrounding stock. Until a transfer
+    // can split it conservatively, protect the envelope of all six faces.
+    for (const auto& [root, layout] : inventory.layouts) {
+        for (const auto& insert : layout.inserts) {
+            if (insert.outgoing.empty()) {
+                continue;
+            }
+            auto envelope = insert.cube;
+            for (const auto& pulse : insert.outgoing) {
+                envelope.edgeMeters = std::max(envelope.edgeMeters, 2. * pulse.outerMeters);
+            }
+            if (overlaps(move.source, envelope) || overlaps(move.recipient, envelope)) {
+                return {};
+            }
+        }
     }
     auto source = sampleMaterial(inventory, {}, move.source);
     const auto target = intersectCube(*inventory.grid, inventory.partition, move.recipient);
