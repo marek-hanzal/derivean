@@ -186,7 +186,33 @@ def verify_inventory_evolution(before, after):
                                for share in voxel["shares"]]
         return fixed(dict(result, materialProfile=profile, voxel=voxel))
 
-    assert stable(first) == stable(last), ("Material identity, fixed mass, metal energy or geometry changed", depth)
+    previous, current = stable(first), stable(last)
+    if not touches_surface:
+        # The clipping planes of a moving sector can change the last bits of
+        # a fully occupied cube. Allow a few rounding steps only in the
+        # integrated share measures. Grid parts, contacts and stocks stay exact.
+        def compare_measure(left, right, field):
+            def check(original, final):
+                tolerance = 8 * max(math.ulp(original), math.ulp(final))
+                assert math.isfinite(final) and abs(original - final) <= tolerance, (
+                    field, depth, original, final, tolerance)
+
+            if isinstance(left[field], list):
+                for pair in zip(left[field], right[field], strict=True):
+                    check(*pair)
+            else:
+                check(left[field], right[field])
+            right[field] = left[field]
+
+        original, final = previous["voxel"], current["voxel"]
+        for left, right in zip(original["components"], final["components"], strict=True):
+            compare_measure(left, right, "boundarySquareMeters")
+        for left, right in zip(original["shares"], final["shares"], strict=True):
+            compare_measure(left, right, "volumeCubicMeters")
+            compare_measure(left, right, "volumeFraction")
+            if "frame" in left and "frame" in right:
+                compare_measure(left["frame"], right["frame"], "localVolumeFraction")
+    assert previous == current, ("Material identity, fixed mass, metal energy or geometry changed", depth)
 
 
 def verify_surface_cooling(before, after):
