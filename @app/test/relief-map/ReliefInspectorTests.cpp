@@ -9,6 +9,10 @@
 #include <cstdio>
 
 namespace derivean::application::test {
+
+bool verifyThrustSection(const render::device::GraphicsDevice& graphicsDevice, ui::DiagnosticHud& inspector,
+                         Rml::Context& context, unsigned scale);
+
 namespace {
 
 bool hasReading(const Rml::Element& panel, const char* label, const char* value) {
@@ -116,8 +120,9 @@ bool verifyReliefInspector(const render::device::GraphicsDevice& graphicsDevice,
     publish(samplePlateCell);
     if (!element("overlay-relief")->IsVisible(true) || !element("overlay-relief")->IsClassSet("is-active") ||
         !element("probe-relief")->IsVisible(true) || element("volume-depth-controls")->IsVisible(true) ||
-        !text("relief-legend").contains("Motion unavailable") || !text("relief-change").contains("No transfer") ||
-        !text("relief-profile").contains("99546.875 m") || text("relief-neighbors").contains("Slip")) {
+        element("relief-thrust")->IsVisible(true) || !text("relief-legend").contains("Motion unavailable") ||
+        !text("relief-change").contains("No transfer") || !text("relief-profile").contains("99546.875 m") ||
+        text("relief-neighbors").contains("Slip")) {
         std::fprintf(stderr, "Year zero profile: %s %s\n", text("relief-legend").c_str(),
                      text("relief-profile").c_str());
         return false;
@@ -145,11 +150,13 @@ bool verifyReliefInspector(const render::device::GraphicsDevice& graphicsDevice,
                          neighbors.c_str());
             return false;
         }
-        if (!verifyControls(inspector, *context, static_cast<float>(scale))) {
+        if (!verifyThrustSection(graphicsDevice, inspector, *context, scale) ||
+            !verifyControls(inspector, *context, static_cast<float>(scale))) {
             return false;
         }
         publish(adjacent);
-        if (!hasReading(*element("relief-change"), "Total support", "0 m") ||
+        if (element("relief-thrust")->IsVisible(true) || !text("relief-thrust").empty() ||
+            !hasReading(*element("relief-change"), "Total support", "0 m") ||
             !hasReading(*element("relief-change"), "Upper support", "0 m") ||
             !text("relief-change").contains("-1024 kg") || !text("relief-change").contains("+512 kg") ||
             !text("relief-neighbors").contains("+2e-09") || !text("relief-neighbors").contains("-1e-09")) {
@@ -169,7 +176,7 @@ bool verifyReliefInspector(const render::device::GraphicsDevice& graphicsDevice,
     view.depthMeters = 1000.;
     const bool rejected = applyPlanetView(session, view) && readPlanetView(session).layer == Mode::SurfaceHeight &&
                           readPlanetView(session).flat && map.volumeDepthMeters == 750.;
-    std::printf("[relief-inspector] initial, seam, 800x600 at 1x and 2x, invalid view %s\n",
+    std::printf("[relief-inspector] initial, seam, thrust sections at 800x600, 1x and 2x, invalid view %s\n",
                 rejected ? "PASS" : "FAIL");
     return rejected;
 }
