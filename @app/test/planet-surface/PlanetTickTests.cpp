@@ -8,6 +8,7 @@
 #include "planet-surface/fn/AdvancePlanetSurfaceTimeline.hpp"
 #include "planet-surface/fn/CompletePlanetTick.hpp"
 #include "planet-view/fn/PlanetView.hpp"
+#include "planet-ticks/PlanetTerrainChecks.hpp"
 #include "planet/fn/PlanetState.hpp"
 #include "simulation-tick/fn/SimulationTick.hpp"
 
@@ -221,7 +222,7 @@ bool verifyPlanetTicks() {
     const bool synchronized = verifySlowPlanetTick() && verifyBoundedPacing(*planet) &&
                               verifyLandingDuringBatch(*planet) && verifyMovementBudget() &&
                               verifyFinalGenerationPulse();
-    const bool atomic = verifyMaterialProbe() && verifyThermalTick() && verifyPlanetPublication() &&
+    const bool atomic = verifyPlanetTerrain(*planet) && verifyMaterialProbe() && verifyThermalTick() && verifyPlanetPublication() &&
                         verifyPlanetPacingAndRollback(*planet) && verifyRejectedMotion(*planet) &&
                         verifyResetLocation();
     const bool gravity = verifySurfaceFreeFall();
