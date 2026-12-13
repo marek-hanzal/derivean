@@ -64,9 +64,15 @@ bool evolveHeat(const PlanetState& confirmed, PlanetState& candidate,
     history = {};
     history.anchor = confirmed.thermal.anchor;
     history.budget = confirmed.thermal.anchorBudget;
-    if (!beginFaultHistory(workspace.faults, grid, confirmed.materials->mantleFlow.get(), history.anchor)) {
+    const auto* previous = confirmed.materials->mantleFlow.get();
+    const bool replay = !time::areSimulationClocksEqual(history.anchor, confirmed.clock);
+    if ((replay && (!previous || !time::areSimulationClocksEqual(previous->start, history.anchor))) ||
+        !beginFaultHistory(workspace.faults, grid, previous, history.anchor)) {
         return false;
     }
+    // A partial observation already contains the tentative transfers. Restart
+    // its portions at the same boundary as the recovered mass and energy.
+    workspace.underthrusts = replay ? previous->openingUnderthrusts : confirmed.materials->inventory->underthrusts;
     while (time::compareSimulationClocks(history.anchor, target) < 0) {
         if (progress && progress->cancelled.load(std::memory_order_relaxed)) {
             return false;
@@ -126,7 +132,8 @@ bool evolveHeat(const PlanetState& confirmed, PlanetState& candidate,
     if (!survey) {
         return false;
     }
-    candidate.materials = publishSilicateColumns(*confirmed.materials, columns, std::move(flow), std::move(survey));
+    candidate.materials = publishSilicateColumns(*confirmed.materials, columns, std::move(workspace.underthrusts),
+                                                 std::move(flow), std::move(survey));
     return true;
 }
 
