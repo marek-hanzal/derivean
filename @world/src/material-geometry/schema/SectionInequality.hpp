@@ -7,5 +7,7 @@ struct SectionInequality {
     double offset;
     double horizontal;
     double vertical;
+    // Rounding can represent a shared triangle with a slightly different query plane.
+    bool withinContactBand = false;
 };
 } // namespace derivean::world

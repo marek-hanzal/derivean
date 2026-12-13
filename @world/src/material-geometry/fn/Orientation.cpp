@@ -125,8 +125,9 @@ bool withinRelativeBand(const Integer& first, const Integer& second) {
     return (abs(first - second) << shift) <= std::max(abs(first), abs(second));
 }
 
-bool coincident(const ExactVector& faceNormal, const ExactVector& sectionNormal, std::size_t axis,
-                const ExactVector& facePosition, const ExactVector& sectionPosition, int exponent) {
+bool withinContactBand(const ExactVector& faceNormal, const ExactVector& sectionNormal, std::size_t axis,
+                       const ExactVector& facePosition, const ExactVector& sectionPosition,
+                       const std::array<Vector3Double, 3>& corners, int exponent) {
     // Normalize both equations on the same axis. Compare each slope and the
     // intercept by cross multiplication so the triangle area cancels out.
     for (std::size_t index = 0; index < 3; ++index) {
@@ -140,9 +141,18 @@ bool coincident(const ExactVector& faceNormal, const ExactVector& sectionNormal,
     if (withinRelativeBand(sectionValue, faceValue)) {
         return true;
     }
-    // One binary64 spacing at one metre, in the same integer units as both intercepts.
-    const Integer spacing = abs(faceNormal[axis] * sectionNormal[axis]) * powerOfTwo(1 - exponent);
-    return abs(sectionValue - faceValue) <= spacing;
+    // A tile origin rounds at the scale of its coordinates, even when the
+    // intercept cancels to zero. Use the same projected scale for both owners.
+    Integer scale = 0;
+    for (const auto& corner : corners) {
+        const auto position = relativePosition(corner, {}, exponent);
+        for (std::size_t index = 0; index < 3; ++index) {
+            const Integer term = abs(faceNormal[index] * position[index]);
+            scale = std::max(scale, term);
+        }
+    }
+    constexpr int shift = std::numeric_limits<double>::digits - 1;
+    return (abs(sectionValue - faceValue) << shift) <= scale * abs(sectionNormal[axis]);
 }
 
 SectionInequality scaledInequality(const ExactVector& coefficients, int direction) {
@@ -163,7 +173,7 @@ SectionInequality scaledInequality(const ExactVector& coefficients, int directio
 SectionInequality preciseSectionInequality(const BoundaryPlane& boundary, Vector3Double origin,
                                            Vector3Double horizontal, Vector3Double vertical) {
     const auto& face = boundary.cornersMeters;
-    const int exponent = std::min(1, commonExponent({face[0], face[1], face[2], origin, horizontal, vertical}));
+    const int exponent = commonExponent({face[0], face[1], face[2], origin, horizontal, vertical});
     const auto faceNormal =
         exactNormal(relativePosition(face[1], face[0], exponent), relativePosition(face[2], face[0], exponent));
     const auto across = relativePosition(horizontal, {}, exponent);
@@ -177,17 +187,17 @@ SectionInequality preciseSectionInequality(const BoundaryPlane& boundary, Vector
             axis = index;
         }
     }
-    if (sectionNormal[axis] != 0 &&
-        coincident(faceNormal, sectionNormal, axis, facePosition, sectionPosition, exponent)) {
-        return {};
-    }
     const std::array inward{boundary.inward.coordinateX, boundary.inward.coordinateY, boundary.inward.coordinateZ};
     const int direction = faceNormal[axis].sign() * (inward[axis] > 0 ? 1 : -1);
     // Keep all three coefficients on one scale. Rounding just the offset to zero
     // would move a shallow intersection when the section origin changes.
-    return scaledInequality({projection(faceNormal, sectionPosition) - projection(faceNormal, facePosition),
-                             projection(faceNormal, across), projection(faceNormal, up)},
-                            direction);
+    auto result = scaledInequality({projection(faceNormal, sectionPosition) - projection(faceNormal, facePosition),
+                                    projection(faceNormal, across), projection(faceNormal, up)},
+                                   direction);
+    result.withinContactBand =
+        sectionNormal[axis] != 0 &&
+        withinContactBand(faceNormal, sectionNormal, axis, facePosition, sectionPosition, face, exponent);
+    return result;
 }
 
 bool containsPosition(const MaterialVolume& volume, Vector3Double position) {

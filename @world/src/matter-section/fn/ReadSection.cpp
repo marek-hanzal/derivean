@@ -42,11 +42,11 @@ SectionInequality sectionInequality(const BoundaryPlane& boundary, const Section
         return result;
     }
     // A distant parallel plane can decide the entire rectangle without exact
-    // arithmetic. Bound roundoff on the original positions, including the
-    // one-metre reference used by the intercept comparison in docs/matter.md.
+    // arithmetic. Include every vertex contributing to the projected scale.
     const double separation = std::abs(result.offset) - std::abs(result.horizontal) - std::abs(result.vertical);
     if (separation > 0) {
-        const double reference = scale(plane.originMeters) + scale(corners.front()) + 2 * magnitude + scale({1, 1, 1});
+        const double reference =
+            scale(plane.originMeters) + scale(corners[0]) + scale(corners[1]) + scale(corners[2]) + 2 * magnitude;
         if (separation > 64 * std::numeric_limits<double>::epsilon() * reference) {
             return result;
         }
@@ -54,15 +54,47 @@ SectionInequality sectionInequality(const BoundaryPlane& boundary, const Section
     return preciseSectionInequality(boundary, plane.originMeters, horizontal, vertical);
 }
 
-Polygon intersectPlane(const SectionPlane& plane, Vector3Double normal, const MaterialVolume& volume) {
+SpaceBox sectionBounds(const MaterialVolume& rectangle, SpaceBox coverage) {
+    auto bounds = volumeBounds(rectangle);
+    double scaleMeters = 0;
+    for (const auto& corner : {bounds.lowerMeters, bounds.upperMeters, coverage.lowerMeters, coverage.upperMeters}) {
+        scaleMeters = std::max(
+            {scaleMeters, std::abs(corner.coordinateX), std::abs(corner.coordinateY), std::abs(corner.coordinateZ)});
+    }
+    // Include both owners across a cell wall even when the rounded rectangle
+    // lies entirely on one side. The bound is derived in docs/matter.md.
+    const double marginMeters = 128 * std::numeric_limits<double>::epsilon() * scaleMeters;
+    const Vector3Double margin{marginMeters, marginMeters, marginMeters};
+    return {subtractVectors(bounds.lowerMeters, margin), addVectors(bounds.upperMeters, margin)};
+}
+
+bool sharedTriangle(const MatterSnapshot& snapshot, std::uint32_t point, const BoundaryPlane& boundary) {
+    // The opposite owner must contain all three original vertices. A nearby
+    // independent surface can bound a real gap, even at the last binary digit.
+    const auto& corners = boundary.cornersMeters;
+    for (auto other : candidates(snapshot, {corners.front(), corners.front()})) {
+        const auto& positions = snapshot.fields->extents[other].cornersMeters;
+        if (other != point && std::ranges::all_of(corners, [&](Vector3Double corner) {
+                return std::ranges::find(positions, corner) != positions.end();
+            })) {
+            return true;
+        }
+    }
+    return false;
+}
+
+Polygon intersectPlane(const SectionPlane& plane, Vector3Double normal, const MatterSnapshot& snapshot,
+                       std::uint32_t point) {
+    const auto& volume = snapshot.fields->extents[point];
     // Clip the query rectangle against each tetrahedral face in dimensionless section coordinates.
     Polygon polygon{{0, 0}, {1, 0}, {1, 1}, {0, 1}};
     Polygon next;
     for (const auto& boundary : volumePlanes(volume)) {
-        const auto [offset, horizontal, vertical] = sectionInequality(boundary, plane);
-        if (horizontal == 0 && vertical == 0) {
+        const auto [offset, horizontal, vertical, withinBand] = sectionInequality(boundary, plane);
+        const bool exactContact = horizontal == 0 && vertical == 0 && offset == 0;
+        if (exactContact || (withinBand && sharedTriangle(snapshot, point, boundary))) {
             const bool inwardPositive = computeDotProduct(boundary.inward, normal) > 0;
-            if (offset < 0 || (offset == 0 && plane.positiveNormalSide != inwardPositive)) {
+            if (plane.positiveNormalSide != inwardPositive) {
                 return {};
             }
             continue;
@@ -121,8 +153,8 @@ std::expected<SectionReading, std::string> readSection(const MatterView& view, S
         }
     }
     SectionReading reading{view->fields, plane, {}};
-    for (const auto point : candidates(*view, volumeBounds(rectangle))) {
-        auto polygon = intersectPlane(plane, normal, view->fields->extents[point]);
+    for (const auto point : candidates(*view, sectionBounds(rectangle, view->layout.coverage))) {
+        auto polygon = intersectPlane(plane, normal, *view, point);
         const double occupiedArea = area * polygonArea(polygon);
         if (occupiedArea > 0) {
             reading.patches.push_back({point, std::move(polygon), occupiedArea});

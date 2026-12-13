@@ -8,6 +8,7 @@ void checkPartition(int& failures, const world::MatterView& view, const world::S
     using namespace world;
     for (const int count : {1, 8}) {
         const double width = 1.0 / count;
+        double edgeUncertainty = 0;
         double first = 0;
         double second = 0;
         for (int column = 0; column < count; ++column) {
@@ -21,43 +22,29 @@ void checkPartition(int& failures, const world::MatterView& view, const world::S
                 first += coveredFirst;
                 second += coveredSecond;
                 if (count > 1) {
+                    // A tile origin can round away from the intended section.
+                    // Measure that displacement in the local metre frame.
+                    const double localHeight = tile.originMeters.coordinateZ - plane.originMeters.coordinateZ;
+                    const double intendedHeight = column * width * plane.horizontalSpanMeters.coordinateZ;
+                    const double edgeStrip = 4 * area * std::abs(localHeight - intendedHeight);
+                    edgeUncertainty = std::max(edgeUncertainty, edgeStrip);
+                    const double tileTolerance = 1e-14 + width * edgeStrip;
                     const bool forward = plane.horizontalSpanMeters.coordinateX > 0;
                     const int physicalColumn = forward ? column : count - column - 1;
                     // In the inclined control A is above the band. In adjacentLayers A is below.
                     const int fromFirst = firstAtLeft ? physicalColumn : count - physicalColumn - 1;
                     const double coveredWidth = std::clamp(firstFraction - fromFirst * width, 0.0, width);
                     requireSimulationNear(failures, "partitioned interface tile A", coveredFirst,
-                                          area * coveredWidth * width, 1e-14, "m2");
+                                          area * coveredWidth * width, tileTolerance, "m2");
                     requireSimulationNear(failures, "partitioned interface tile B", coveredSecond,
-                                          area * (width - coveredWidth) * width, 1e-14, "m2");
+                                          area * (width - coveredWidth) * width, tileTolerance, "m2");
                 }
             }
         }
-        requireSimulationNear(failures, "partitioned interface total A", first, area * firstFraction, 1e-13, "m2");
-        requireSimulationNear(failures, "partitioned interface total B", second, area * (1 - firstFraction), 1e-13,
-                              "m2");
-    }
-}
-
-void checkAlignedFace(int& failures) {
-    // The aligned triangle has a small area from cancellation in the normal.
-    // The height comparison still has the full precision of the Z coordinate.
-    using namespace world;
-    const MaterialVolume lower{{Vector3Double{0, 0, 0.25}, Vector3Double{0.5, 0.5, 0.25},
-                                Vector3Double{1, 1 + 1.0 / 64, 0.25}, Vector3Double{0, 0, -0.5}}};
-    MatterView view;
-    const auto accepted = commitMatter(view, ControlPoints{{lower, {{0, 1}}, 0, {}}}, controlLayout);
-    if (!accepted) {
-        requireSimulationCondition(failures, false, accepted.error().c_str());
-        return;
-    }
-    for (bool positive : {false, true}) {
-        for (double height : {std::nextafter(0.25, 0.0), 0.25, std::nextafter(0.25, 1.0)}) {
-            const auto reading = readSection(view, {{0, 0, height}, {1, 0, 0}, {0, 1.25, 0}, positive}).value();
-            const bool inside = height < 0.25 || (height == 0.25 && !positive);
-            requireSimulationNear(failures, "aligned triangle adjacent height", componentArea(reading, 0),
-                                  inside ? 1.0 / 256 : 0, 1e-14, "m2");
-        }
+        requireSimulationNear(failures, "partitioned interface total A", first, area * firstFraction,
+                              1e-13 + edgeUncertainty, "m2");
+        requireSimulationNear(failures, "partitioned interface total B", second, area * (1 - firstFraction),
+                              1e-13 + edgeUncertainty, "m2");
     }
 }
 
@@ -140,14 +127,57 @@ void checkThirds(int& failures, const world::MatterView& view) {
     }
 }
 
-void checkOriginThird(int& failures, const world::MatterView& view, double width, double rise) {
-    // Dividing the span then rounding a tile origin can displace the intercept
-    // of a nominal plane through the origin by a fraction of a metre's last bit.
-    for (bool positive : {false, true}) {
-        checkPartition(failures, view, {{0, 0, 0}, {width, 0, rise}, {0, 1, 0}, positive}, !positive,
-                       std::hypot(width, rise));
-        checkPartition(failures, view, {{width, 1, rise}, {-width, 0, -rise}, {0, -1, 0}, positive}, !positive,
-                       std::hypot(width, rise));
+void checkTranslatedThirds(int& failures) {
+    // At large coordinates the rounding of a tile origin depends on its absolute
+    // position even if the supporting plane passes nearly through zero.
+    for (double left : {-6371000.0, -33.0, 0.0, 32.0, 6371000.0}) {
+        const double height = left / 3;
+        const double rise = (left + 1) / 3 - height;
+        auto points = adjacentLayers(1, 1, [=](double horizontal) {
+            return horizontal * rise;
+        });
+        const world::Vector3Double translation{left, 0, height};
+        for (auto& point : points) {
+            for (auto& corner : point.extent.cornersMeters) {
+                corner = addVectors(corner, translation);
+            }
+        }
+        auto layout = controlLayout;
+        layout.coverage = planetBox(layout.coverage, translation);
+        world::MatterView current;
+        const auto accepted = commitMatter(current, points, layout);
+        if (!accepted) {
+            requireSimulationCondition(failures, false, accepted.error().c_str());
+            continue;
+        }
+        for (double spacing : {0.5, 0.27}) {
+            layout.cellWidthMeters = spacing;
+            const auto view = rebuildIndex(current, layout).value();
+            for (bool positive : {false, true}) {
+                const double area = std::hypot(1.0, rise);
+                checkPartition(failures, view, {translation, {1, 0, rise}, {0, 1, 0}, positive}, !positive, area);
+                checkPartition(failures, view, {{left + 1, 1, height + rise}, {-1, 0, -rise}, {0, -1, 0}, positive},
+                               !positive, area);
+            }
+        }
+    }
+}
+
+double nearCellBoundary(double horizontal) {
+    return 0.5 + (horizontal - 1) * 0x1p-50;
+}
+
+void checkCellBoundary(int& failures, const world::MatterView& view) {
+    // At a half-metre cell wall the lower material ends in the preceding cell.
+    // The thin tilted rectangle can lie entirely in the next one within the contact band.
+    for (double offset : {0x1p-51, 0x1p-50, 0x1p-48}) {
+        for (bool positive : {false, true}) {
+            const bool below = offset <= 0x1p-50 && !positive;
+            checkPartition(failures, view, {{0, 0, nearCellBoundary(0) + offset}, {1, 0, 0x1p-50}, {0, 1, 0}, positive},
+                           below, 1);
+            checkPartition(failures, view,
+                           {{1, 1, nearCellBoundary(1) + offset}, {-1, 0, -0x1p-50}, {0, -1, 0}, positive}, below, 1);
+        }
     }
 }
 
@@ -164,7 +194,6 @@ void checkUnequalFaces(int& failures, const world::MatterView& view) {
 
 int runSectionPartitionTests() {
     int failures = 0;
-    checkAlignedFace(failures);
     const auto check = [&](const ControlPoints& points, auto verify) {
         world::MatterView current;
         const auto accepted = commitMatter(current, points, controlLayout);
@@ -179,6 +208,7 @@ int runSectionPartitionTests() {
         }
     };
     check(inclinedLayer(), checkUpperInterface);
+    check(adjacentLayers(1, 1, nearCellBoundary), checkCellBoundary);
     check(adjacentLayers(1, 1,
                          [](double horizontal) {
                              return horizontal / 4;
@@ -186,20 +216,7 @@ int runSectionPartitionTests() {
           [](int& failureCount, const world::MatterView& view) {
               checkCrossing(failureCount, view, 0, 0, 0.5, true);
           });
-    check(adjacentLayers(1, 1,
-                         [](double horizontal) {
-                             return horizontal / 3;
-                         }),
-          [](int& failureCount, const world::MatterView& view) {
-              checkOriginThird(failureCount, view, 1, 1.0 / 3);
-          });
-    check(adjacentLayers(1.5, 3,
-                         [](double horizontal) {
-                             return -horizontal / 3;
-                         }),
-          [](int& failureCount, const world::MatterView& view) {
-              checkOriginThird(failureCount, view, 1.5, -0.5);
-          });
+    checkTranslatedThirds(failures);
     check(adjacentLayers(1.5, 1,
                          [](double horizontal) {
                              return horizontal / 3 - 0.25;
