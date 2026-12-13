@@ -15,7 +15,10 @@ namespace derivean::application {
     return planet.grid && planet.grid == map.grid && planet.materials && map.inventory &&
            planet.materials->inventory == map.inventory && map.inventory->grid == map.grid &&
            render::world::coversPlanetGrid(map.cellArea, *map.grid) &&
-           render::world::coversPlanetGrid(map.cellVolume, *map.grid);
+           render::world::coversPlanetGrid(map.cellVolume, *map.grid) &&
+           render::world::coversPlanetGrid(map.material, *map.grid) && !map.materialLegend.empty() &&
+           render::world::coversPlanetGrid(map.density, *map.grid) &&
+           render::world::coversPlanetGrid(map.specificInternalEnergy, *map.grid);
 }
 
 [[nodiscard]] inline bool matchesPlanetSunlight(const simulation::planet::PlanetState& planet,

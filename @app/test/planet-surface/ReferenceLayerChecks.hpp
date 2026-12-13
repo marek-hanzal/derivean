@@ -1,5 +1,9 @@
 #pragma once
 
+#include "MaterialMapFixture.hpp"
+#include "planet-generation-inspector/schema/PlanetGenerationDiagnosticsReading.hpp"
+#include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
+#include "planet-surface-map/fn/ReadMapMaterial.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include "world-material/fn/Inventory.hpp"
@@ -24,8 +28,8 @@ template <typename ElementLookup, typename ClickElement>
         const bool available = render::world::selectPlanetSurfaceMapLayer(map, mode) != nullptr;
         return element(identifier)->IsClassSet("is-active") &&
                element("surface-map-scale")->IsVisible(true) == available &&
-               element("voxel-reading")->IsVisible(true) == (mode == Mode::CellVolume) &&
-               element("volume-depth-controls")->IsVisible(true) == (mode == Mode::CellVolume);
+               element("voxel-reading")->IsVisible(true) == render::world::usesVolumeDepth(mode) &&
+               element("volume-depth-controls")->IsVisible(true) == render::world::usesVolumeDepth(mode);
     };
     if (!selectLayer("overlay-cell-volume", Mode::CellVolume) ||
         element("surface-map-scale-title")->GetInnerRML() != "Grid cell volume" ||
@@ -38,8 +42,12 @@ template <typename ElementLookup, typename ClickElement>
 
     // A voxel centered on the reference sphere spans two grid cells. A missing profile and an
     // explicitly empty cell must remain distinguishable, even at the same probe and revision.
+    const auto replace = [&](std::shared_ptr<const world::MaterialInventory> stock) {
+        map = render::world::buildPlanetSurfaceMap(map.grid, map.visualRevision, map.worldRunIdentifier,
+                                                   map.snapshotRevision, map.solarIrradiance.values, std::move(stock));
+    };
     auto inventory = world::makeInventory(map.grid, {}, {}, {}).value();
-    map.inventory = std::make_shared<const world::MaterialInventory>(inventory);
+    replace(std::make_shared<const world::MaterialInventory>(inventory));
     hud.publishPlanetMap(true, Mode::CellVolume, map, selectedCell);
     context.Update();
     const auto shares = [&] {
@@ -54,11 +62,69 @@ template <typename ElementLookup, typename ClickElement>
     if (!sample || !world::assignMaterial(inventory, sample->address, {})) {
         return false;
     }
-    map.inventory = std::make_shared<const world::MaterialInventory>(std::move(inventory));
+    replace(std::make_shared<const world::MaterialInventory>(std::move(inventory)));
     hud.publishPlanetMap(true, Mode::CellVolume, map, selectedCell);
     context.Update();
     if (!shares().contains("Material unavailable") || !shares().contains("Empty space")) {
         return false;
+    }
+    const auto textContains = [&](const char* name, const char* text) {
+        return element(name)->GetInnerRML().contains(text);
+    };
+    if (!selectLayer("overlay-material", Mode::Material) || !textContains("surface-map-here", "Empty") ||
+        !textContains("material-legend", "Empty") || !textContains("material-legend", "Unavailable") ||
+        element("surface-map-ramp")->IsVisible(true) || !selectLayer("overlay-density", Mode::Density) ||
+        !textContains("surface-map-here", "Empty · 0 kg/m³") ||
+        !selectLayer("overlay-specific-internal-energy", Mode::SpecificInternalEnergy) ||
+        !textContains("surface-map-here", "Empty · Undefined")) {
+        return false;
+    }
+    replace(materialMapFixture(map.grid));
+    const auto checkProbe = [&](const char* name, const char* density, const char* energy) {
+        PlanetGenerationDiagnosticsReading reading{};
+        reading.launchMode = PlanetLaunchMode::GenerationInspector;
+        reading.navigationOpen = true;
+        reading.sessionStage = PlanetSessionStage::GenerationInspector;
+        reading.probedCell.material = render::world::readMapMaterial(map, selectedCell);
+        hud.publishPlanetGenerationDiagnostics(reading);
+        context.Update();
+        return element("probe-material")->GetInnerRML() == name && element("probe-density")->GetInnerRML() == density &&
+               element("probe-specific-internal-energy")->GetInnerRML() == energy;
+    };
+    if (!checkProbe("Empty", "0 kg/m³", "Undefined") || !render::world::setVolumeDepth(map, .001) ||
+        !selectLayer("overlay-density", Mode::Density) || !textContains("surface-map-here", "3210 kg/m³") ||
+        !textContains("surface-map-maximum", "kg/m³") || !element("surface-map-ramp")->IsVisible(true) ||
+        !checkProbe("silicate v1", "3210 kg/m³", "3900000 J/kg") ||
+        !render::world::setVolumeDepth(map, map.grid->planetRadiusMeters) ||
+        !selectLayer("overlay-specific-internal-energy", Mode::SpecificInternalEnergy) ||
+        !textContains("surface-map-here", "4750000 J/kg") || !textContains("surface-map-maximum", "J/kg") ||
+        !checkProbe("metal v1", "9520 kg/m³", "4750000 J/kg") || !selectLayer("overlay-material", Mode::Material) ||
+        !textContains("material-legend", "metal v1") || !textContains("voxel-parts", "metal")) {
+        return false;
+    }
+    // With an even panel width the origin touches eight cells. Their shares and contacts need a scrollbar.
+    if (!selectLayer("overlay-density", Mode::Density)) {
+        return false;
+    }
+    auto* summary = element("voxel-summary");
+    auto* voxel = element("voxel-reading");
+    auto* scale = element("surface-map-scale");
+    std::printf(
+        "[material-legend] center summary %.0f × %.0f px, viewport %.0f × %.0f px, scale %.0f, scroll height %.0f\n",
+        summary->GetClientWidth(), summary->GetClientHeight(), voxel->GetClientWidth(), voxel->GetClientHeight(),
+        scale->GetClientWidth(), voxel->GetScrollHeight());
+    if (summary->GetClientWidth() < .8f * scale->GetClientWidth() ||
+        summary->GetClientHeight() > 0.4f * voxel->GetClientHeight() ||
+        voxel->GetScrollWidth() > voxel->GetClientWidth() + 1.f) {
+        return false;
+    }
+    if (map.grid->panelWidth % 2 == 0) {
+        voxel->SetScrollTop(voxel->GetScrollHeight());
+        context.Update();
+        if (voxel->GetScrollTop() <= 0.f ||
+            voxel->GetScrollTop() + voxel->GetClientHeight() < voxel->GetScrollHeight() - 1.f) {
+            return false;
+        }
     }
     using Depth = ui::PlanetGridControlAction::Depth;
     const auto selectDepth = [&](const char* identifier, Depth depth) {

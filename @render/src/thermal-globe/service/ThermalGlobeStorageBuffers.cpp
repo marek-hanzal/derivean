@@ -19,7 +19,9 @@ void ThermalGlobeStorageBuffers::release() noexcept {
         graphicsDeviceHandle_ = nullptr;
     }
     uploadedGrid_.reset();
+    uploadedInventory_.reset();
     pendingGrid_.reset();
+    pendingInventory_.reset();
 }
 
 bool ThermalGlobeStorageBuffers::initialize(const device::GraphicsDevice& graphicsDevice) {
@@ -80,7 +82,8 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
     }
     if (uploadedGrid_ == regionalMap->grid && regionalMap->visualRevision != 0U &&
         uploadedVisualRevision_ == regionalMap->visualRevision && uploadedMapMode_ == mapMode &&
-        (mapMode != Mode::CellVolume || uploadedVolumeDepthMeters_ == regionalMap->volumeDepthMeters)) {
+        (!usesVolumeDepth(mapMode) || (uploadedVolumeDepthMeters_ == regionalMap->volumeDepthMeters &&
+                                       uploadedInventory_.lock() == regionalMap->inventory))) {
         return true;
     }
 
@@ -100,6 +103,7 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
     recordResizableStorageBufferCopy(copyPass, cellVisuals_, colorBytes, true);
     SDL_EndGPUCopyPass(copyPass);
     pendingGrid_ = regionalMap->grid;
+    pendingInventory_ = regionalMap->inventory;
     pendingVisualRevision_ = regionalMap->visualRevision;
     pendingVolumeDepthMeters_ = regionalMap->volumeDepthMeters;
     pendingMapMode_ = mapMode;
@@ -109,6 +113,7 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
 void ThermalGlobeStorageBuffers::finishSubmission(bool wasSubmitted) noexcept {
     if (wasSubmitted && pendingGrid_) {
         uploadedGrid_ = std::move(pendingGrid_);
+        uploadedInventory_ = std::move(pendingInventory_);
         uploadedVisualRevision_ = pendingVisualRevision_;
         uploadedVolumeDepthMeters_ = pendingVolumeDepthMeters_;
         uploadedMapMode_ = pendingMapMode_;

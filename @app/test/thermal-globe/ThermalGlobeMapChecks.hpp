@@ -7,6 +7,7 @@
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "thermal-globe/GlobeProjectionChecks.hpp"
+#include "thermal-globe/MaterialLayerChecks.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -58,6 +59,12 @@ bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, floa
                                verifyOuterVolumeSlice(map) && readsLandingCell(camera, CellVolume) &&
                                readsLandingCell(flatCamera, CellVolume);
     std::printf("[globe-volume] center and outer layer match both projections (%s)\n", volumeMatches ? "PASS" : "FAIL");
+
+    const bool materialMatches = verifyMaterialLayers(map, [&](auto mode) {
+        return readsLandingCell(camera, mode) && readsLandingCell(flatCamera, mode);
+    });
+    std::printf("[globe-material] material, density and energy on both projections (%s)\n",
+                materialMatches ? "PASS" : "FAIL");
 
     // With no interval the globe must draw the same sphere as the natural view. A measured
     // zero uses the energy palette, and a damaged layer must fail instead of falling back.
@@ -131,7 +138,7 @@ bool verifyThermalGlobeMapLayers(const engine::camera::CameraState& camera, floa
     const bool gridStable = stable(sphereWidth, sphereZoomedWidth) && stable(flatWidth, flatZoomedWidth);
     std::printf("[thermal-globe-grid] sphere %d/%d px, flat %d/%d px across zoom levels (%s)\n", sphereWidth,
                 sphereZoomedWidth, flatWidth, flatZoomedWidth, gridStable ? "PASS" : "FAIL");
-    return cellMatches && volumeMatches && gridStable;
+    return cellMatches && volumeMatches && materialMatches && gridStable;
 }
 
 template <typename RenderFrame, typename ReadPixel, typename UnmapPixels>

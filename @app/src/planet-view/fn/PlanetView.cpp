@@ -6,6 +6,7 @@
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet-surface-navigation/fn/HandleSurfaceNavigation.hpp"
 #include "planet-surface/fn/PublishPlanetSurfaceFrame.hpp"
+#include "world-archive/schema/BlockReadError.hpp"
 #include <numeric>
 
 namespace derivean::application {
@@ -25,8 +26,9 @@ PlanetView readPlanetView(const PlanetSurfaceSessionState& session) {
 }
 
 namespace {
-bool setDepth(PlanetSurfaceSessionState& session, double depthMeters) {
+bool setDepth(PlanetSurfaceSessionState& session, double depthMeters) try {
     auto& map = session.surfaceMap;
+    map.depthReadFailed = false;
     if (depthMeters == map.volumeDepthMeters) {
         return true;
     }
@@ -35,6 +37,11 @@ bool setDepth(PlanetSurfaceSessionState& session, double depthMeters) {
     }
     map.visualRevision = session.nextSurfaceMapRevision++;
     return true;
+} catch (const world::BlockReadError& failure) {
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Checkpoint read failed at depth %.17g m: %s", depthMeters,
+                 failure.what());
+    session.surfaceMap.depthReadFailed = true;
+    return false;
 }
 } // namespace
 
@@ -95,7 +102,8 @@ const char* applyPlanetView(PlanetSurfaceSessionState& session, const PlanetView
         return "Finish generation and choose a landing site before entering the surface.";
     }
     if (!setDepth(session, view.depthMeters)) {
-        return "depthMeters lies outside the world grid.";
+        return session.surfaceMap.depthReadFailed ? "Checkpoint read failed. Previous depth retained."
+                                                  : "depthMeters lies outside the world grid.";
     }
     const double radiusMeters = session.planetState.grid->planetRadiusMeters;
     if (navigation.opened != view.mapOpen) {

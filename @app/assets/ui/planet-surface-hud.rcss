@@ -190,12 +190,14 @@
     display: block;
 }
 
+#voxel-reading scrollbarvertical,
 .surface-inspector-scroll scrollbarvertical,
 #surface-map-panels scrollbarvertical {
     width: 8dp;
     background-color: #121b2a;
 }
 
+#voxel-reading scrollbarvertical sliderbar,
 .surface-inspector-scroll scrollbarvertical sliderbar,
 #surface-map-panels scrollbarvertical sliderbar {
     border-radius: 3dp;

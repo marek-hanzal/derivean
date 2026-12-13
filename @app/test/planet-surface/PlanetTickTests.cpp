@@ -1,4 +1,5 @@
 #include "GpuContractTests.hpp"
+#include "MaterialProbeChecks.hpp"
 #include "PlanetTickCollisionChecks.hpp"
 #include "PlanetTickPacingChecks.hpp"
 #include "PlanetTickPublicationChecks.hpp"
@@ -61,7 +62,9 @@ bool verifySlowPlanetTick() {
     }
     const auto selectedDepth = session.surfaceMap.volumeDepthMeters;
     const auto selectedVolumes = session.surfaceMap.cellVolume.values;
+    setPlanetLayer(session, engine::camera::OrbitalDiagnosticOverlayMode::Density);
     const auto selectedRevision = session.surfaceMap.visualRevision;
+    const auto* selectedDensity = session.surfaceMap.density.colors.data();
     const auto late = start + 10 * SDL_NS_PER_SECOND;
     auto pose = initial;
     pose.yawRadians += 0.25;
@@ -100,6 +103,7 @@ bool verifySlowPlanetTick() {
         !session.planetState.incidentSolarEnergy || session.planetState.materials != initialMaterials ||
         session.surfaceMap.inventory != initialMaterials->inventory ||
         session.surfaceMap.visualRevision != selectedRevision ||
+        session.surfaceMap.density.colors.data() != selectedDensity ||
         session.surfaceMap.volumeDepthMeters != selectedDepth ||
         session.surfaceMap.cellVolume.values != selectedVolumes ||
         session.surfaceMap.solarEnergy.durationSeconds != jumpSeconds ||
@@ -219,7 +223,7 @@ bool verifyPlanetTicks() {
     const bool synchronized = verifySlowPlanetTick() && verifyBoundedPacing(*planet) &&
                               verifyLandingDuringBatch(*planet) && verifyMovementBudget(*planet) &&
                               verifyFinalGenerationPulse(*planet);
-    const bool atomic = verifyPlanetPublication() && verifyPlanetPacingAndRollback(*planet) &&
+    const bool atomic = verifyMaterialProbe() && verifyPlanetPublication() && verifyPlanetPacingAndRollback(*planet) &&
                         verifyRejectedMotion(*planet) && verifyResetLocation();
     const bool gravity = verifySurfaceFreeFall();
     const bool replay = verifyLiveSource(*planet, 30, slow) && verifyLiveSource(*planet, 60, regular) &&

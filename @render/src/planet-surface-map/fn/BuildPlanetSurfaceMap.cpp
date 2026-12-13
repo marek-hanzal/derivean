@@ -1,5 +1,7 @@
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 
+#include "material-slice/fn/ReadMaterialSlice.hpp"
+#include "planet-surface-map/fn/BuildMaterialLayers.hpp"
 #include "planet-surface-map/fn/ColorPlanetSurfaceMapLayer.hpp"
 #include "world-volume/fn/Volume.hpp"
 
@@ -22,31 +24,37 @@ PlanetSurfaceMapLayer buildSolarEnergyLayer(std::span<const double> joulesPerSqu
     return layer;
 }
 
-namespace {
-
-[[nodiscard]] PlanetSurfaceMapLayer buildCellVolumeLayer(const PlanetSurfaceMap& map, double depthMeters) {
-    PlanetSurfaceMapLayer layer;
-    layer.values = map.inventory
-                       ? ::derivean::world::sampleVolumeSlice(*map.grid, depthMeters, map.inventory->partition)
-                       : ::derivean::world::sampleVolumeSlice(*map.grid, depthMeters);
-    colorPlanetSurfaceMapLayer(layer, engine::camera::OrbitalDiagnosticOverlayMode::CellVolume);
-    return layer;
-}
-
-} // namespace
-
 bool setVolumeDepth(PlanetSurfaceMap& map, double depthMeters) {
-    if (!map.grid || map.grid->totalCellCount == 0U) {
+    if (!map.grid || map.grid->totalCellCount == 0U || (map.inventory && map.inventory->grid != map.grid)) {
         return false;
     }
     if (depthMeters == map.volumeDepthMeters && map.cellVolume.values.size() == map.grid->totalCellCount) {
         return true;
     }
-    auto layer = buildCellVolumeLayer(map, depthMeters);
-    if (layer.values.size() != map.grid->totalCellCount) {
+    // Complete the entire slice before changing any displayed value, including on a failed disk read.
+    PlanetSurfaceMap slice;
+    if (map.inventory) {
+        const auto readings = engine::readMaterialSlice(*map.inventory, depthMeters);
+        if (readings.size() != map.grid->totalCellCount) {
+            return false;
+        }
+        slice.cellVolume.values.reserve(readings.size());
+        for (const auto& point : readings) {
+            slice.cellVolume.values.push_back(point.volumeCubicMeters);
+        }
+        buildMaterialLayers(slice, readings);
+    } else {
+        slice.cellVolume.values = ::derivean::world::sampleVolumeSlice(*map.grid, depthMeters);
+    }
+    colorPlanetSurfaceMapLayer(slice.cellVolume, engine::camera::OrbitalDiagnosticOverlayMode::CellVolume);
+    if (slice.cellVolume.values.size() != map.grid->totalCellCount) {
         return false;
     }
-    map.cellVolume = std::move(layer);
+    map.cellVolume = std::move(slice.cellVolume);
+    map.material = std::move(slice.material);
+    map.materialLegend = std::move(slice.materialLegend);
+    map.density = std::move(slice.density);
+    map.specificInternalEnergy = std::move(slice.specificInternalEnergy);
     map.volumeDepthMeters = depthMeters;
     if (map.visualRevision != 0U) {
         ++map.visualRevision;
@@ -62,7 +70,7 @@ PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const ::derivean::world::
         .grid = std::move(grid),
         .worldRunIdentifier = worldRunIdentifier,
         .snapshotRevision = snapshotRevision,
-        .visualRevision = visualRevision,
+        .visualRevision = 0,
         .cellArea = {},
         .cellVolume = {},
         .inventory = std::move(inventory),
@@ -70,7 +78,10 @@ PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const ::derivean::world::
         .solarEnergy = {},
     };
     if (surfaceMap.grid) {
-        surfaceMap.cellVolume = buildCellVolumeLayer(surfaceMap, surfaceMap.volumeDepthMeters);
+        if (!setVolumeDepth(surfaceMap, 0.)) {
+            return {};
+        }
+        surfaceMap.visualRevision = visualRevision;
         constexpr double squareMetersPerSquareKilometer = 1'000'000.0;
         auto& layer = surfaceMap.cellArea;
         layer.values.reserve(surfaceMap.grid->totalCellCount);

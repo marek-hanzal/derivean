@@ -7,6 +7,12 @@
 
 namespace derivean::render::world {
 
+[[nodiscard]] inline bool usesVolumeDepth(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
+    using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
+    return mode == Mode::CellVolume || mode == Mode::Material || mode == Mode::Density ||
+           mode == Mode::SpecificInternalEnergy;
+}
+
 [[nodiscard]] inline bool isEmptyPlanetSurfaceMapLayer(const PlanetSurfaceMapLayer& layer) noexcept {
     return layer.durationSeconds == 0.0 && layer.values.empty() && layer.colors.empty();
 }
@@ -27,6 +33,12 @@ namespace derivean::render::world {
         return &map.cellArea;
     case Mode::CellVolume:
         return &map.cellVolume;
+    case Mode::Material:
+        return &map.material;
+    case Mode::Density:
+        return &map.density;
+    case Mode::SpecificInternalEnergy:
+        return &map.specificInternalEnergy;
     case Mode::SolarIrradiance:
         return &map.solarIrradiance;
     case Mode::SolarEnergy:

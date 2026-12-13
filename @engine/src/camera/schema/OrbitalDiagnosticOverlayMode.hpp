@@ -10,6 +10,9 @@ enum class OrbitalDiagnosticOverlayMode : std::uint32_t {
     SolarIrradiance = 2U,
     SolarEnergy = 3U,
     CellVolume = 4U,
+    Material = 5U,
+    Density = 6U,
+    SpecificInternalEnergy = 7U,
 };
 
 } // namespace derivean::engine::camera

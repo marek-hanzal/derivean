@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet-surface-map/schema/MaterialSwatch.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMapLayer.hpp"
 #include "world-material/schema/MaterialInventory.hpp"
 
@@ -15,8 +16,13 @@ struct PlanetSurfaceMap {
     std::uint64_t visualRevision = 0U;
     PlanetSurfaceMapLayer cellArea;   // Square kilometers, indexed by surface cell.
     PlanetSurfaceMapLayer cellVolume; // Cubic meters sampled once per surface direction.
+    PlanetSurfaceMapLayer material{}; // Indices into the current slice's categorical legend.
+    std::vector<MaterialSwatch> materialLegend{};
+    PlanetSurfaceMapLayer density{}; // kg/m³. Undefined point quantities use NaN and their category color.
+    PlanetSurfaceMapLayer specificInternalEnergy{}; // J/kg
     std::shared_ptr<const ::derivean::world::MaterialInventory> inventory;
-    double volumeDepthMeters = 0.0;        // Depth below the reference sphere, negative above it.
+    double volumeDepthMeters = 0.0; // Depth below the reference sphere, negative above it.
+    bool depthReadFailed = false;
     PlanetSurfaceMapLayer solarIrradiance; // Incident watts per square meter at the same snapshot.
     PlanetSurfaceMapLayer solarEnergy;     // Incident joules per square meter over the last step, empty if unavailable.
 };

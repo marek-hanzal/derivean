@@ -2,6 +2,7 @@
 
 #include "planet-chronology/fn/ClassifyGeologicalEon.hpp"
 #include "planet-generation-inspector/schema/PlanetGenerationDiagnosticsReading.hpp"
+#include "planet-map-inspector/fn/FormatMaterialReading.hpp"
 #include "planet-map-inspector/fn/FormatSolarEnergy.hpp"
 #include "ui/binding/fn/SetDocumentElementNumber.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
@@ -124,7 +125,16 @@ void DiagnosticHud::publishPlanetGenerationDiagnostics(const PlanetGenerationDia
     const auto energy = cell.incidentSolarEnergyJoulesPerSquareMeter;
     setDocumentElementText(document, "probe-solar-energy", energy ? formatSolarEnergy(*energy).c_str() : "Unavailable");
     setDocumentElementNumber(document, "probe-cell-area", "%.0f km²", cell.gridCellAreaSquareKilometers);
-    setDocumentElementNumber(document, "probe-cell-depth", "%.3f m", cell.volumeDepthMeters);
+    setDocumentElementText(document, "probe-cell-depth", std::format("{} m", cell.volumeDepthMeters).c_str());
+    const auto& material = cell.material;
+    setDocumentElementText(document, "probe-material", materialLabel(material.state, material.identity).c_str());
+    const auto density = material.densityKilogramsPerCubicMeter;
+    setDocumentElementText(document, "probe-density", density ? formatDensity(*density).c_str() : "Unavailable");
+    const auto specific = material.specificInternalEnergyJoulesPerKilogram;
+    setDocumentElementText(document, "probe-specific-internal-energy",
+                           specific ? formatSpecificInternalEnergy(*specific).c_str()
+                           : material.state == world::MaterialState::Empty ? "Undefined"
+                                                                           : "Unavailable");
     setDocumentElementNumber(document, "probe-cell-volume", "%.5g km³", cell.gridCellVolumeCubicMeters * 1.0e-9);
     setDocumentElementText(document, "probe-cell-coordinates", cellCoordinates.c_str());
     setDocumentElementText(document, "probe-cell-solar-time", localSolarClock.c_str());
