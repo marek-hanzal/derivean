@@ -1,27 +1,9 @@
 #include "matter-query/fn/ReadMatter.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
-#include "world-time/fn/ExactSum.hpp"
+#include "matter/fn/MaterialTotals.hpp"
 #include <map>
 
 namespace derivean::world {
-namespace {
-
-struct Accumulator {
-    double sum = 0;
-    double remainder = 0;
-};
-
-void accumulate(Accumulator& accumulator, double amount) {
-    const auto [sum, roundoff] = exactSum(accumulator.sum, amount);
-    accumulator.sum = sum;
-    accumulator.remainder += roundoff;
-}
-
-double combined(Accumulator accumulator) {
-    return accumulator.sum + accumulator.remainder;
-}
-} // namespace
-
 SpaceBox planetBox(SpaceBox localBox, Vector3Double localOriginMeters) {
     return {addVectors(localOriginMeters, localBox.lowerMeters), addVectors(localOriginMeters, localBox.upperMeters)};
 }
@@ -47,8 +29,8 @@ std::expected<VolumeReading, std::string> readVolume(const MatterView& view, Spa
     VolumeReading result;
     result.fields = view->fields;
     result.queryCubicMeters = boxVolume(box);
-    Accumulator volume, energy, horizontalMomentum, lateralMomentum, verticalMomentum;
-    std::map<std::uint32_t, Accumulator> masses;
+    CompensatedSum volume, energy, horizontalMomentum, lateralMomentum, verticalMomentum;
+    std::map<std::uint32_t, CompensatedSum> masses;
     for (const auto point : candidates(*view, box)) {
         const auto& extent = fields.extents[point];
         const double intersection = intersectVolume(extent, box);
@@ -89,11 +71,7 @@ std::expected<VolumeReading, std::string> readVolume(const MatterView& view, Spa
 }
 
 double totalMassKilograms(const VolumeReading& reading) {
-    Accumulator total;
-    for (const auto& component : reading.components) {
-        accumulate(total, component.kilograms);
-    }
-    return combined(total);
+    return componentMassKilograms(reading.components);
 }
 
 double meanDensityKilogramsPerCubicMeter(const VolumeReading& reading) {

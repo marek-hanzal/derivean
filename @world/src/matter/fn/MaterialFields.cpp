@@ -1,5 +1,6 @@
 #include "matter/fn/MaterialFields.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter/fn/MaterialTotals.hpp"
 #include <algorithm>
 #include <limits>
 
@@ -11,10 +12,7 @@ std::span<const ComponentMass> pointComponents(const MaterialFields& fields, std
 }
 
 PointProperties pointProperties(const MaterialFields& fields, std::uint32_t point) {
-    double mass = 0;
-    for (const auto& component : pointComponents(fields, point)) {
-        mass += component.kilograms;
-    }
+    const double mass = componentMassKilograms(pointComponents(fields, point));
     const double volume = materialVolumeCubicMeters(fields.extents.at(point));
     const auto momentum = fields.momentumKilogramMetersPerSecond.at(point);
     return {point,
@@ -51,13 +49,13 @@ std::string validateMaterialPoint(const MaterialFields& fields, std::uint32_t po
     if (!std::isfinite(fields.internalEnergyJoules[point]) || !finitePosition(momentum)) {
         return "non-finite energy or momentum";
     }
-    double mass = 0;
-    for (const auto& component : pointComponents(fields, point)) {
+    const auto components = pointComponents(fields, point);
+    for (const auto& component : components) {
         if (!std::isfinite(component.kilograms) || component.kilograms < 0) {
             return "negative or non-finite component mass";
         }
-        mass += component.kilograms;
     }
+    const double mass = componentMassKilograms(components);
     if (!(mass > 0) || !std::isfinite(mass) || !std::isfinite(mass / volume) || !(mass / volume > 0)) {
         return "material points require positive finite mass and density";
     }

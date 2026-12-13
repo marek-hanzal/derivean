@@ -5,6 +5,36 @@
 namespace derivean::simulation::test {
 namespace {
 
+void checkMixtureTotals(int& failures, const world::MatterView& accepted) {
+    using namespace world;
+    const MaterialVolume extent{{Vector3Double{}, {2, 0, 0}, {0, 2, 0}, {0, 0, 2}}};
+    const SpaceBox bounds{{}, {2, 2, 2}};
+    for (const bool overflow : {false, true}) {
+        // Two half-steps at one kilogram must add up to one representable step.
+        // At the maximum, two 3/8 steps together exceed the rounding threshold.
+        const double dominant = overflow ? std::numeric_limits<double>::max() : 1;
+        const double trace = overflow ? 0x1.8p969 : 0x1p-53;
+        ControlPoints points{{extent, {{0, dominant}, {1, trace}, {2, trace}}, 0, {}}};
+        do {
+            auto current = accepted;
+            const auto committed = commitMatter(current, points, controlLayout);
+            if (overflow) {
+                requireSimulationCondition(failures, !committed && !committed.error().empty() && current == accepted,
+                                           "compensated component overflow must preserve the previous revision");
+            } else if (!committed) {
+                requireSimulationCondition(failures, false, committed.error().c_str());
+            } else {
+                const auto point = readPosition(current, {0.125, 0.125, 0.125}).value().material.value();
+                const auto volume = readVolume(current, bounds).value();
+                constexpr double expected = 0x1.0000000000001p+0;
+                requireSimulationCondition(failures,
+                                           point.massKilograms == expected && totalMassKilograms(volume) == expected,
+                                           "point and full volume must both contain exactly 1 + 2^-52 kg");
+            }
+        } while (std::ranges::next_permutation(points.front().components, {}, &ComponentMass::component).found);
+    }
+}
+
 void checkRejections(int& failures, world::MatterView& current, const ControlPoints& points) {
     const auto accepted = current;
     const auto reject = [&](ControlPoints invalid, world::SpatialLayout layout, const char* description) {
@@ -152,6 +182,7 @@ int runMatterTests() {
         requireSimulationCondition(failures, readVolume(rebuilt, shifted).value().components == whole.components,
                                    "local origin leaves composition unchanged");
     }
+    checkMixtureTotals(failures, current);
     checkRejections(failures, current, points);
     const auto replaced = commitMatter(current, separatedLayers(true), controlLayout);
     const auto filled = readVolume(current, unitCube).value();
