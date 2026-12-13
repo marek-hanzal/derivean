@@ -1,4 +1,4 @@
-// 257 lines. One reversible loading fixture follows both stocks from requests to exact balances.
+// 461 lines. One reversible four-wall experiment follows both stocks from normal tractions to exact balances.
 #include "SimulationTestSupport.hpp"
 #include "isostatic-transfer/fn/IsostaticTransfer.hpp"
 #include "mantle-transport/fn/SettleCirculation.hpp"
@@ -15,54 +15,157 @@
 #include <limits>
 #include <numbers>
 #include <stdexcept>
+#include <string>
+#include <utility>
 
 namespace derivean::simulation::test {
 namespace {
 
 using namespace planet;
 
+// The Stokes coefficients and transverse wall weight below use seven cells per panel side.
 constexpr unsigned width = 7;
 constexpr unsigned count = world::surfaceCellCount(width);
 constexpr unsigned center = width * width / 2;
 constexpr unsigned basal = 2 * count, top = 3 * count;
 constexpr double radius = planetReferenceRadiusMeters;
+constexpr double base = radius * 63. / 64.;
 constexpr double wavelength = 2. * std::numbers::pi * radius / width;
 constexpr double viscosity = 1.e21;
 constexpr double seconds = 2.e9;
 constexpr double rounding = std::numeric_limits<double>::epsilon();
 
+double wallArea() {
+    // At the panel centre the wall half-arc is atan(halfChord). Centres are two half chords apart.
+    const double halfChord = std::sin(std::numbers::pi / (4. * width));
+    return wavelength * wavelength / 16. * (std::atan(halfChord) / halfChord);
+}
+
+struct Experiment {
+    double upperViscosity;
+    double basalViscosity;
+    double duration;
+    double surfaceExcess;
+    double basalExcess;
+    double common;
+};
+
+// Bertin et al., Appendix B (B4–B8), with decay at depth. Solve for the four upper
+// and two lower exponential coefficients at kD=7/64 for each unit traction, using
+// 50 and 90 decimal digits. Last three entries are Fhh-Fhb, Fbb-Fhb and Fhb.
+constexpr Experiment lid{3. * viscosity,       viscosity,         seconds, 0.011286353503615286,
+                         0.010682686140062023, 2.9838843075879584};
+constexpr Experiment uniform{viscosity,       viscosity, seconds, 0.0055626770141300125, 0.004821698019662133,
+                             0.99443732298587};
+constexpr Experiment melt{viscosity, 1.e-4, 0.125, 0.02734374456811714, 0.02734374456811714, 4596.5734139378665};
+
+struct StockResponse {
+    double upper{};
+    double lower{};
+};
+
+// Integrate the pressure equation by Taylor recurrence, without diagonalizing.
+// For the uncapped pulses here the infinity norm of F K times duration / (2 k viscosity)
+// is below 0.09. The first omitted interface term is bounded by 0.09^10/11! times the first.
+StockResponse reference(const Experiment& experiment, const MantleNetwork& network, double surfaceLoad,
+                        double basalLoad) {
+    const double surfaceWeight = network.densityKilogramsPerCubicMeter * network.gravityMetersPerSecondSquared;
+    const double basalWeight = (network.basalDensityKilogramsPerCubicMeter - network.densityKilogramsPerCubicMeter) *
+                               network.basalGravityMetersPerSecondSquared;
+    const double step = experiment.duration * radius / (2. * width * experiment.upperViscosity);
+    StockResponse displacement;
+    for (int order = 1; order <= 10; ++order) {
+        const double upper = step * (experiment.surfaceExcess * surfaceLoad - experiment.basalExcess * basalLoad);
+        const double lower =
+            step * (experiment.common * (surfaceLoad + basalLoad) + experiment.basalExcess * basalLoad);
+        displacement.upper += upper;
+        displacement.lower += lower;
+        surfaceLoad = -surfaceWeight * (upper + lower) / (order + 1.);
+        basalLoad = -basalWeight * lower / (order + 1.);
+    }
+    // Two aligned neighbours relax one cosine.
+    return {0.5 * wallArea() * displacement.upper, 0.5 * wallArea() * displacement.lower};
+}
+
 MantleWorkspace request(const world::WorldGrid& grid, const MantleNetwork& network, const SilicateColumnState& columns,
-                        double upperViscosity = viscosity, double acceleration = 0.) {
+                        const Experiment& experiment = uniform, double upperAcceleration = 0.,
+                        double deepAcceleration = 0.) {
     MantleWorkspace workspace;
     auto& responses = workspace.responses;
-    responses.resize(top, {network.basalDensityKilogramsPerCubicMeter, 0., viscosity});
-    responses.resize(4 * count, {network.densityKilogramsPerCubicMeter, 0., upperViscosity});
-    for (unsigned layer = 0; layer < 4; ++layer) {
-        responses[layer * count + center].buoyancyMetersPerSecondSquared = acceleration;
+    responses.resize(top, {network.basalDensityKilogramsPerCubicMeter, 0., experiment.basalViscosity});
+    responses.resize(4 * count, {network.densityKilogramsPerCubicMeter, 0., experiment.upperViscosity});
+    for (unsigned layer = 0; layer < 3; ++layer) {
+        responses[layer * count + center].buoyancyMetersPerSecondSquared = deepAcceleration;
     }
+    responses[top + center].buoyancyMetersPerSecondSquared = upperAcceleration;
     workspace.rates.resize(3 * network.edges.size());
-    if (!requestReliefTransfer(grid, network, columns, responses, seconds, workspace) ||
-        !limitSurfaceTransfer(grid, network.edges, columns.heightMeters, network.densityKilogramsPerCubicMeter,
-                              workspace.plate.exchange, workspace.surfaceKilograms)) {
+    if (!requestReliefTransfer(grid, network, columns, responses, experiment.duration, workspace)) {
         throw std::runtime_error("Rejected the four-wall relief request");
     }
     return workspace;
 }
 
-MantleFlow settle(const MantleNetwork& network, const SilicateColumnState& columns, MantleWorkspace& workspace) {
+MantleFlow settle(const world::WorldGrid& grid, const MantleNetwork& network, const SilicateColumnState& columns,
+                  MantleWorkspace& workspace, double duration = seconds) {
     MantleFlow flow;
-    if (!settleCirculation(network, columns.massKilograms, workspace.rates, seconds, workspace, &flow)) {
+    if (!limitSurfaceTransfer(grid, network.edges, columns.heightMeters, network.densityKilogramsPerCubicMeter,
+                              workspace.plate.exchange, workspace.surfaceKilograms) ||
+        !settleCirculation(network, columns.massKilograms, workspace.rates, duration, workspace, &flow)) {
         throw std::runtime_error("Rejected simultaneous relief transfers");
     }
     return flow;
 }
 
-// A prescribed upper load cannot spread laterally. Stop only that request before shared admission.
-void relax(int& failures, const PlanetMaterials& materials, SilicateColumnState& columns) {
+// An imposed upper stock requires a reaction on both cuts. Eliminate its
+// potential from the two integrated rates before bounding either request.
+void holdUpperStock(MantleWorkspace& workspace) {
+    for (std::size_t edge = 0; edge < workspace.surfaceKilograms.size(); ++edge) {
+        const double reaction = -workspace.surfaceKilograms[edge] / workspace.plate.mobility.at(edge);
+        workspace.basalKilograms[edge] += workspace.plate.basalMobility.at(edge) * reaction;
+        workspace.surfaceKilograms[edge] = 0.;
+    }
+}
+
+void checkRequest(int& failures, const std::string& inputs, const MantleNetwork& network,
+                  const MantleWorkspace& workspace, StockResponse expectedVolume) {
+    const auto face = network.edgeBySide[center][1];
+    const auto check = [&](const char* stock, double actual, double kilograms) {
+        const auto label = std::format("{}, {} stock", inputs, stock);
+        // Allow both traction projections and the wall geometry to round.
+        if (kilograms == 0.) {
+            requireSimulationCondition(failures, actual == 0., label.c_str());
+        } else {
+            requireSimulationNear(failures, label.c_str(), actual, kilograms, 64. * rounding * std::abs(kilograms),
+                                  "kg");
+        }
+    };
+    check("upper", workspace.surfaceKilograms.at(face), network.densityKilogramsPerCubicMeter * expectedVolume.upper);
+    check("basal", workspace.basalKilograms.at(face),
+          network.basalDensityKilogramsPerCubicMeter * expectedVolume.lower);
+}
+
+StockResponse relax(int& failures, const PlanetMaterials& materials, SilicateColumnState& columns, bool prescribed) {
     const auto& network = *materials.network;
-    auto workspace = request(*materials.inventory->grid, network, columns, 3. * viscosity);
-    std::ranges::fill(workspace.surfaceKilograms, 0.);
-    const auto flow = settle(network, columns, workspace);
+    const auto& grid = *materials.inventory->grid;
+    auto workspace = request(grid, network, columns, lid);
+    if (prescribed) {
+        holdUpperStock(workspace);
+    }
+    const double upperDensity = network.densityKilogramsPerCubicMeter;
+    const double lowerDensity = network.basalDensityKilogramsPerCubicMeter;
+    const double surfaceLoad = upperDensity * network.gravityMetersPerSecondSquared *
+                               (columns.heightMeters[center] - columns.heightMeters[center + 1]);
+    const double basalLoad = (lowerDensity - upperDensity) * network.basalGravityMetersPerSecondSquared *
+                             (columns.basalDisplacementsMeters[center] - columns.basalDisplacementsMeters[center + 1]);
+    auto expectedVolume = reference(lid, network, surfaceLoad, basalLoad);
+    if (prescribed) {
+        const auto constraint = reference(lid, network, 1., -1.);
+        expectedVolume.lower -= expectedVolume.upper * constraint.lower / constraint.upper;
+        expectedVolume.upper = 0.;
+    }
+    const auto inputs = std::format("Pressure drops {} and {} Pa, prescribed {}", surfaceLoad, basalLoad, prescribed);
+    checkRequest(failures, inputs, network, workspace, expectedVolume);
+    const auto flow = settle(grid, network, columns, workspace);
     for (unsigned stock = 0; stock < 4 * count; ++stock) {
         workspace.opening.push_back({.mass = columns.massCounts[stock], .internalEnergy = columns.energyCounts[stock]});
     }
@@ -71,8 +174,11 @@ void relax(int& failures, const PlanetMaterials& materials, SilicateColumnState&
     }
     auto expected = columns.massCounts;
     for (unsigned edge = 0; edge < network.edges.size(); ++edge) {
-        expected[basal + network.edges[edge].first] -= flow.basalTransfers.at(edge);
-        expected[basal + network.edges[edge].second] += flow.basalTransfers.at(edge);
+        const auto& wall = network.edges[edge];
+        expected[basal + wall.first] -= flow.basalTransfers.at(edge);
+        expected[basal + wall.second] += flow.basalTransfers.at(edge);
+        expected[top + wall.first] -= flow.surfaceTransfers.at(edge);
+        expected[top + wall.second] += flow.surfaceTransfers.at(edge);
     }
     world::QuantityCount energyChange{};
     for (unsigned stock = 0; stock < 4 * count; ++stock) {
@@ -85,149 +191,238 @@ void relax(int& failures, const PlanetMaterials& materials, SilicateColumnState&
     if (!restoreSurfaceColumns(materials, columns)) {
         throw std::runtime_error("Cannot restore the relaxed interfaces");
     }
+    return expectedVolume;
 }
 
-void checkLoad(int& failures, const PlanetMaterials& materials, const SilicateColumnState& initial) {
+// For the east neighbour two transverse walls also sample the centre.
+// Projecting the three row directions onto their corner chord gives Lagrange
+// weight 0.006108125085787248. Include the ratio of wall widths over normal spacings.
+double admitted(const SilicateColumnState& opening, unsigned stock, unsigned cell, double demand) {
+    constexpr double transverse = 0.006265245322844196;
+    const auto accept = [&](double mass, unsigned donor, unsigned outlets) {
+        return mass / (1. + outlets * std::abs(mass) / opening.massKilograms[stock + donor]);
+    };
+    const double axial = demand > 0. ? accept(demand, center, 4) : accept(demand, center + 1, 1);
+    const unsigned sideDonor = demand > 0. ? center + 1 : center + 1 + width;
+    return cell == center ? -4. * axial : axial - 2. * accept(transverse * demand, sideDonor, 2);
+}
+
+void checkLoad(int& failures, const PlanetMaterials& materials, const SilicateColumnState& initial, double height,
+               bool prescribed) {
     const auto& network = *materials.network;
     const auto& areas = materials.inventory->grid->cellAreasSquareMeters;
     const double density = network.basalDensityKilogramsPerCubicMeter;
     const double upperDensity = network.densityKilogramsPerCubicMeter;
-    requireSimulationCondition(failures, density > upperDensity && areas[center] != areas[center + 1],
-                               "Light over dense rock with unequal centre and neighbour areas");
-    // Crameri et al. (2012), (10), (23), below the step cap. Each central wall has
-    // half arc atan(sin(angle)) and the centres are two half chords apart.
-    const double decay =
-        4. * std::numbers::pi * viscosity / (density * network.gravityMetersPerSecondSquared * wavelength);
-    const double halfChord = std::sin(std::numbers::pi / (4. * width));
-    const double geometry = std::atan(halfChord) / halfChord;
-    // Eksinchol et al. (2019), Appendix A (2), depth R/64.
-    const double share = (1. + width / 64.) / std::exp(width / 64.);
-    // Independent Stokes propagator at kD=7/64 and viscosity ratio 1/3 (see relief contract).
-    const double basalDecay = decay * 3. * share / 2.9838843075879586;
-    const auto perturb = [&](SilicateColumnState& columns, world::QuantityCount change) {
+    auto columns = initial;
+    const auto perturb = [&](world::QuantityCount change) {
         columns.massCounts[top + center] += change;
         if (!restoreSurfaceColumns(materials, columns)) {
-            throw std::runtime_error("Cannot reconstruct the prescribed load");
+            throw std::runtime_error("Cannot reconstruct the load");
         }
     };
-    for (double height : {64., -64.}) {
-        auto columns = initial;
-        const double ratio = height / radius;
-        world::QuantityCount load{};
-        if (!world::quantizeMass(upperDensity * areas[center] * height * (1. + ratio + ratio * ratio / 3.), load)) {
-            throw std::runtime_error("Load exceeds the mass range");
-        }
-        perturb(columns, load);
-        relax(failures, materials, columns);
-        const double demand = share * geometry * upperDensity * height * wavelength * wavelength *
-                              (1. - std::exp(-seconds / basalDecay)) / 32.;
-        const bool loading = height > 0.;
-        const double donor = initial.massKilograms[basal + (loading ? center : center + 1)];
-        const double accepted = demand / (1. + (loading ? 4. : 1.) * std::abs(demand) / donor);
-        for (auto cell : {center, center + 1}) {
-            const double moved = (cell == center ? -4. : 1.) * accepted;
-            const auto inputs = std::format("Load {} m, cell {}, area {} m²", height, cell, areas[cell]);
-            // Independent exp subtraction loses about five bits here, plus geometry and admission roundoff.
-            const auto change = columns.massCounts[basal + cell] - initial.massCounts[basal + cell];
-            requireSimulationNear(failures, inputs.c_str(), world::massKilograms({.mass = change}), moved,
-                                  128. * rounding * std::abs(moved), "kg");
-            const double initialRadius = radius + (cell == center ? height : 0.);
-            const auto shifted = [&](double before) {
-                return std::cbrt(before * before * before + 3. * radius * radius * moved / (areas[cell] * density));
-            };
-            // Directly subtracting radii loses radius-scale rounding at both boundaries.
-            const double base = radius * 63. / 64.;
-            requireSimulationNear(failures, inputs.c_str(), columns.basalDisplacementsMeters[cell],
-                                  shifted(base) - base, 8. * rounding * radius, "m");
-            requireSimulationNear(failures, inputs.c_str(), columns.heightMeters[cell], shifted(initialRadius) - radius,
-                                  8. * rounding * radius, "m");
-        }
-        const double root = columns.basalDisplacementsMeters[center];
-        perturb(columns, -load);
-        const double unloaded = columns.heightMeters[center];
-        relax(failures, materials, columns);
-        requireSimulationCondition(failures,
-                                   root * height < 0. && unloaded * height < 0. &&
-                                       (columns.basalDisplacementsMeters[center] - root) * height > 0. &&
-                                       (columns.heightMeters[center] - unloaded) * height > 0.,
-                                   "Removing the same mass reverses the motion of the root and the surface");
+    const double ratio = height / radius;
+    world::QuantityCount load{};
+    if (!world::quantizeMass(upperDensity * areas[center] * height * (1. + ratio + ratio * ratio / 3.), load)) {
+        throw std::runtime_error("Load exceeds the mass range");
     }
+    perturb(load);
+    const auto opening = columns;
+    requireSimulationNear(failures, "Prescribed opening load", columns.heightMeters[center], height,
+                          8. * rounding * std::abs(height), "m");
+    const auto demandVolume = relax(failures, materials, columns, prescribed);
+    for (auto cell : {center, center + 1}) {
+        const auto inputs =
+            std::format("Load {} m, prescribed {}, cell {}, area {} m²", height, prescribed, cell, areas[cell]);
+        const auto check = [&](unsigned stock, double demand) {
+            const double moved = admitted(opening, stock, cell, demand);
+            const auto change = columns.massCounts[stock + cell] - opening.massCounts[stock + cell];
+            // Allow rounding of the traction, geometry, projection and donor fractions.
+            if (demand == 0.) {
+                requireSimulationCondition(failures, change == 0, "The imposed stock stays exact");
+            } else {
+                requireSimulationNear(failures, inputs.c_str(), world::massKilograms({.mass = change}), moved,
+                                      128. * rounding * std::abs(moved), "kg");
+            }
+            return moved;
+        };
+        const double lowerVolume = check(basal, density * demandVolume.lower) / density;
+        const double upperVolume = check(top, upperDensity * demandVolume.upper) / upperDensity;
+        const auto shifted = [&](double before, double volume) {
+            return std::cbrt(before * before * before + 3. * radius * radius * volume / areas[cell]);
+        };
+        // Directly subtracting radii loses radius-scale rounding at both boundaries.
+        requireSimulationNear(failures, inputs.c_str(), columns.basalDisplacementsMeters[cell],
+                              shifted(base, lowerVolume) - base, 8. * rounding * radius, "m");
+        const double initialRadius = radius + (cell == center ? height : 0.);
+        requireSimulationNear(failures, inputs.c_str(), columns.heightMeters[cell],
+                              shifted(initialRadius, lowerVolume + upperVolume) - radius, 8. * rounding * radius, "m");
+    }
+    const double root = columns.basalDisplacementsMeters[center];
+    perturb(-load);
+    const double unloaded = columns.heightMeters[center];
+    relax(failures, materials, columns, prescribed);
+    requireSimulationCondition(failures,
+                               root * height < 0. && unloaded * height < 0. &&
+                                   (columns.basalDisplacementsMeters[center] - root) * height > 0. &&
+                                   (columns.heightMeters[center] - unloaded) * height > 0.,
+                               "Removing the same mass reverses the motion of the root and the surface");
+}
+
+void checkBasalPressure(int& failures, const world::WorldGrid& grid, const MantleNetwork& network,
+                        SilicateColumnState columns) {
+    const double upperDensity = network.densityKilogramsPerCubicMeter;
+    const double lowerDensity = network.basalDensityKilogramsPerCubicMeter;
+    const auto check = [&](const Experiment& experiment, StockResponse expected) {
+        const auto inputs = std::format("Base {} m, surface {} m, {} s, viscosity ratio {}",
+                                        columns.basalDisplacementsMeters[center], columns.heightMeters[center],
+                                        experiment.duration, experiment.basalViscosity / experiment.upperViscosity);
+        auto workspace = request(grid, network, columns, experiment);
+        checkRequest(failures, inputs, network, workspace, expected);
+        const auto flow = settle(grid, network, columns, workspace, experiment.duration);
+        const auto face = network.edgeBySide[center][1];
+        const double upper = world::massKilograms({.mass = flow.surfaceTransfers.at(face)}) / upperDensity;
+        const double lower = world::massKilograms({.mass = flow.basalTransfers.at(face)}) / lowerDensity;
+        requireSimulationCondition(failures, upper < 0. && lower + upper > 0.,
+                                   "A raised base draws in upper rock while both cuts subside after admission");
+    };
+    columns.basalDisplacementsMeters[center] = 16.;
+    const double pressure = 16. * (lowerDensity - upperDensity) * network.basalGravityMetersPerSecondSquared;
+    auto pulse = uniform;
+    pulse.duration = 0.125;
+    for (const auto& experiment : {pulse, melt, uniform}) {
+        check(experiment, reference(experiment, network, 0., pressure));
+    }
+    // At 10^15 s even the slower exponent exceeds 4. Both cuts lose 1/16 of their
+    // displacement per axial wall. The upper stock must move against its own head.
+    columns.heightMeters[center] = 8.;
+    columns.basalDisplacementsMeters[center] = 24.;
+    auto interval = uniform;
+    interval.duration = 1.e15;
+    check(interval, {-wallArea(), 1.5 * wallArea()});
 }
 
 void checkSupport(int& failures, const world::WorldGrid& grid, const MantleNetwork& network,
                   SilicateColumnState columns) {
-    // Integrate the half-space velocity mode through the full mantle under one column.
-    constexpr double acceleration = 0.001;
-    // The four perpendicular differences at the centre and the reverse
-    // differences in its four neighbors are the only nonzero gradients.
+    // All three lower layers share the same impulse. Integrate their single
+    // half-space mode from the contact down to the core (Eksinchol et al., Appendix A, eq. 2).
     const double ratio = grid.cellAreasSquareMeters[center + 1] / grid.cellAreasSquareMeters[center];
     const double scaledWaveNumber = std::sqrt(2. * (1. + ratio)) / std::sin(std::numbers::pi / (2. * width));
-    const double depth = scaledWaveNumber * (1. - metalBoundaryRadiusMeters / radius);
-    const double support = acceleration * radius / (scaledWaveNumber * network.gravityMetersPerSecondSquared) *
-                           (2. - (2. + depth) * std::exp(-depth));
-    columns.heightMeters[center] = support;
-    const auto workspace = request(grid, network, columns, viscosity, acceleration);
-    // Allow rounding of four layer integrals and cancellation against the imposed surface load.
-    const double scale = support * network.densityKilogramsPerCubicMeter * wavelength * wavelength / (16. * 16.);
-    const auto check = [&](const char* layer, const auto& masses) {
-        const auto inputs = std::format("{} at full support {} m, basal density {} kg/m³", layer, support,
-                                        network.basalDensityKilogramsPerCubicMeter);
-        const auto [least, greatest] = std::ranges::minmax(masses);
-        requireSimulationNear(failures, inputs.c_str(), std::max(-least, greatest), 0., 32. * rounding * scale, "kg");
-    };
-    check("Surface", workspace.surfaceKilograms);
-    check("Base", workspace.basalKilograms);
+    const double depth = scaledWaveNumber * (base - metalBoundaryRadiusMeters) / radius;
+    const double effectiveDepth = radius / scaledWaveNumber * (2. - (2. + depth) * std::exp(-depth));
+    const double density = network.densityKilogramsPerCubicMeter;
+    const double lowerDensity = network.basalDensityKilogramsPerCubicMeter;
+    const double weight = density * network.gravityMetersPerSecondSquared;
+    const double contrast = (lowerDensity - density) * network.basalGravityMetersPerSecondSquared;
+    const double share = (1. + width / 64.) / std::exp(width / 64.);
+    for (const auto& [upperAcceleration, deepAcceleration] :
+         {std::pair{0.001, 0.}, std::pair{0., 0.001}, std::pair{0.001, 0.001}}) {
+        const double surfaceSupportPascals = density * upperAcceleration * (radius - base) / 2.;
+        const double basalSupportPascals = surfaceSupportPascals + lowerDensity * deepAcceleration * effectiveDepth;
+        const double support = (surfaceSupportPascals + basalSupportPascals) / weight;
+        columns.heightMeters[center] =
+            (surfaceSupportPascals + (contrast == 0. ? share * basalSupportPascals : 0.)) / weight;
+        columns.basalDisplacementsMeters[center] = contrast == 0. ? 0. : basalSupportPascals / contrast;
+        const auto workspace = request(grid, network, columns, uniform, upperAcceleration, deepAcceleration);
+        const auto& reading = workspace.plate.exchange[center];
+        const auto inputs = std::format("Upper {} and deep {} m/s², basal density {} kg/m³", upperAcceleration,
+                                        deepAcceleration, lowerDensity);
+        const double tolerance = 16. * rounding * support;
+        requireSimulationNear(failures, inputs.c_str(), reading.upperSupportMeters, surfaceSupportPascals / weight,
+                              tolerance, "m");
+        requireSimulationNear(failures, inputs.c_str(), reading.dynamicSupportMeters, support, tolerance, "m");
+        requireSimulationNear(failures, inputs.c_str(), reading.excessHeadMeters,
+                              columns.heightMeters[center] - surfaceSupportPascals / weight, tolerance, "m");
+        requireSimulationNear(failures, inputs.c_str(), reading.basalLoadPascals,
+                              contrast == 0. ? -basalSupportPascals : 0., tolerance * weight, "Pa");
+        // Allow rounding of the depth integral and cancellation against the imposed loads.
+        const double massTolerance = 32. * rounding * support * density * wallArea() / 16.;
+        if (contrast == 0.) {
+            // At zero surface speed the contact can still rise, with coefficient Fbb - Fhb².
+            const double residual = uniform.basalExcess + share * (1. - share);
+            const double rising =
+                wallArea() * density * basalSupportPascals * residual * seconds * radius / (4. * viscosity * width);
+            const auto face = network.edgeBySide[center][1];
+            requireSimulationNear(failures, inputs.c_str(), workspace.surfaceKilograms[face], rising, massTolerance,
+                                  "kg");
+            requireSimulationNear(failures, inputs.c_str(), workspace.basalKilograms[face], -rising, massTolerance,
+                                  "kg");
+            columns.heightMeters[center] = support;
+            const auto full = request(grid, network, columns, uniform, upperAcceleration, deepAcceleration);
+            // The complete support balances total pressure. The surface only sees Fhb times the basal force.
+            const double moved = full.surfaceKilograms[face] + full.basalKilograms[face];
+            const double decay = 2. * viscosity * width / (radius * weight);
+            const double expected = -0.5 * wallArea() * density * (1. - share) * basalSupportPascals / weight *
+                                    std::expm1(-seconds / decay);
+            requireSimulationNear(failures, inputs.c_str(), moved, expected, massTolerance, "kg");
+        } else {
+            for (const auto* masses : {&workspace.surfaceKilograms, &workspace.basalKilograms}) {
+                const auto [least, greatest] = std::ranges::minmax(*masses);
+                requireSimulationNear(failures, inputs.c_str(), std::max(-least, greatest), 0., massTolerance, "kg");
+            }
+        }
+    }
 }
 
 void checkCompensation(int& failures, const world::WorldGrid& grid, MantleNetwork network,
                        SilicateColumnState columns) {
     const std::vector<world::QuantityCount> stationary(network.faces.size());
     auto flat = request(grid, network, columns);
-    settle(network, columns, flat);
+    settle(grid, network, columns, flat);
     requireSimulationCondition(failures, flat.faceMassCounts == stationary, "Both layers at rest without a load");
-    // Hemingway & Matsuyama (2017), section 2.3 (3). Double density below,
-    // half gravity at the contact. A 16 m root balances an 8 m rise exactly.
+    // Hemingway & Matsuyama (2017), section 2.3 (3). A 16 m root balances an 8 m rise.
     network.basalDensityKilogramsPerCubicMeter = 2. * network.densityKilogramsPerCubicMeter;
     network.basalGravityMetersPerSecondSquared = network.gravityMetersPerSecondSquared / 2.;
     columns.heightMeters[center] = 8.;
     columns.basalDisplacementsMeters[center] = -16.;
     auto workspace = request(grid, network, columns);
-    requireSimulationCondition(failures, workspace.surfaceKilograms[network.edgeBySide[center][1]] > 0.,
-                               "Free upper rock would still spread");
-    std::ranges::fill(workspace.surfaceKilograms, 0.);
-    settle(network, columns, workspace);
-    requireSimulationCondition(failures, workspace.faceMassCounts == stationary,
-                               "Equal pressure and fixed upper rock leave all faces at rest");
+    const auto edge = network.edgeBySide[center][1];
+    const double scale = workspace.surfaceKilograms[edge];
+    requireSimulationCondition(failures, scale > 0. && workspace.basalKilograms[edge] < 0.,
+                               "At equal total pressure, free upper rock spreads and the root rises");
+    holdUpperStock(workspace);
+    const auto [least, greatest] = std::ranges::minmax(workspace.basalKilograms);
+    // Cancellation of the free response against the imposed reaction rounds on the scale of the free transfer.
+    requireSimulationNear(failures, "Fixed upper rock, 8 m rise and 16 m root", std::max(-least, greatest), 0.,
+                          16. * rounding * scale, "kg");
+    // Exact balanced tractions at both cuts with upper buoyancy alone.
+    network.gravityMetersPerSecondSquared = 8.;
+    network.basalGravityMetersPerSecondSquared = 4.;
+    columns.basalDisplacementsMeters[center] = 16.;
+    auto balanced = request(grid, network, columns, uniform, 128. / (radius - base));
+    settle(grid, network, columns, balanced);
+    requireSimulationCondition(failures, balanced.faceMassCounts == stationary,
+                               "Zero residual at both displaced cuts keeps every face at rest");
 }
 
 void checkHomogeneous(int& failures, const world::WorldGrid& grid, const MantleNetwork& network,
                       SilicateColumnState columns) {
-    // Infinitesimal relief keeps demand / opening mass below one rounding unit.
-    // Finite demands would have distinct donor fractions in the two layers.
+    // Infinitesimal relief keeps both donor fractions within one rounding unit of unity.
     columns.heightMeters[center] = 1.e-11;
+    columns.basalDisplacementsMeters[center] = -16.; // A buried displacement has zero weight at equal densities.
     auto workspace = request(grid, network, columns);
-    const auto flow = settle(network, columns, workspace);
-    const auto density = network.densityKilogramsPerCubicMeter;
-    std::vector<double> original(network.edges.size()), mobility(network.edges.size());
-    auto& exchange = workspace.plate.exchange;
-    if (!requestSurfaceTransfer(grid, network.edges, workspace.responses, columns.heightMeters, density,
-                                network.gravityMetersPerSecondSquared, seconds, original, mobility, exchange) ||
-        !limitSurfaceTransfer(grid, network.edges, columns.heightMeters, density, exchange, original)) {
-        throw std::runtime_error("Rejected single-layer reference");
-    }
-    const double depth = width / 64.;
-    const double upper = -std::expm1(std::log1p(depth) - depth);
+    const auto flow = settle(grid, network, columns, workspace);
+    const double density = network.densityKilogramsPerCubicMeter;
+    // Eksinchol et al., Appendix A (2), homogeneous half-space relaxation.
+    const double decay = 2. * viscosity * width / (radius * density * network.gravityMetersPerSecondSquared);
+    const double mass = -0.5 * wallArea() * density * 1.e-11 * std::expm1(-seconds / decay);
+    const auto potential = reference(uniform, network, density, -density);
     for (auto edge : network.edgeBySide[center]) {
         const auto inputs = std::format("Single normal mode, 1e-11 m, edge {}", edge);
+        const double expected = network.edges[edge].first == center ? mass : -mass;
         const auto accepted = flow.basalTransfers.at(edge) + flow.surfaceTransfers.at(edge);
         // Allow both splits, pressure conversion, quantization and addition to round.
-        const double tolerance = 8. * rounding * std::abs(original[edge]);
+        const double tolerance = 8. * rounding * mass;
         const double requested = workspace.basalKilograms[edge] + workspace.surfaceKilograms[edge];
-        requireSimulationNear(failures, inputs.c_str(), requested, original[edge], tolerance, "kg");
-        requireSimulationNear(failures, inputs.c_str(), world::massKilograms({.mass = accepted}), original[edge],
-                              tolerance, "kg");
-        requireSimulationNear(failures, inputs.c_str(), workspace.plate.mobility[edge], upper * mobility[edge],
-                              8. * rounding * mobility[edge], "kg s/m²");
+        requireSimulationNear(failures, inputs.c_str(), requested, expected, tolerance, "kg");
+        requireSimulationNear(failures, inputs.c_str(), world::massKilograms({.mass = accepted}), expected, tolerance,
+                              "kg");
+        const auto check = [&](double actual, double volume) {
+            const double mobility = density * volume / seconds;
+            requireSimulationNear(failures, inputs.c_str(), actual, mobility, 32. * rounding * std::abs(mobility),
+                                  "kg s/m²");
+        };
+        check(workspace.plate.mobility[edge], potential.upper);
+        check(workspace.plate.basalMobility[edge], potential.lower);
     }
 }
 
@@ -245,7 +440,16 @@ int runReliefRelaxationTests() {
         throw std::runtime_error("Missing relief fixture");
     }
     auto network = *state.materials->network;
-    checkLoad(failures, *state.materials, initial);
+    const auto& areas = state.grid->cellAreasSquareMeters;
+    requireSimulationCondition(failures,
+                               network.basalDensityKilogramsPerCubicMeter > network.densityKilogramsPerCubicMeter &&
+                                   areas[center] != areas[center + 1],
+                               "Light over dense rock with unequal centre and neighbour areas");
+    for (const double height : {64., -64.}) {
+        checkLoad(failures, *state.materials, initial, height, false);
+        checkLoad(failures, *state.materials, initial, height, true);
+    }
+    checkBasalPressure(failures, *state.grid, network, initial);
     checkSupport(failures, *state.grid, network, initial);
     checkCompensation(failures, *state.grid, network, initial);
     network.basalDensityKilogramsPerCubicMeter = network.densityKilogramsPerCubicMeter;
