@@ -28,6 +28,9 @@ int runMaterialPropertiesTests();
 int runPlanetChronologyTests();
 int runInitialInventoryTests();
 int runInitialEnergyFieldTests();
+int runMantleRheologyTests();
+int runMantleMixingTests();
+int runMantleCirculationTests();
 int runMantleExchangeTests();
 int runThermalArchiveTests();
 int runMeanSunlightTests();
@@ -65,6 +68,9 @@ struct SimulationTestSuite {
 constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "initialEnergyField", .core = runInitialEnergyFieldTests},
     {.name = "initialInventory", .core = runInitialInventoryTests},
+    {.name = "mantleRheology", .core = runMantleRheologyTests},
+    {.name = "mantleMixing", .core = runMantleMixingTests},
+    {.name = "mantleCirculation", .core = runMantleCirculationTests},
     {.name = "mantleExchange", .core = runMantleExchangeTests},
     {.name = "thermalArchive", .integration = runThermalArchiveTests},
     {.name = "meanSunlight", .core = runMeanSunlightTests},

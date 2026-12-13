@@ -79,8 +79,8 @@ void checkContinuation(int& failures, const std::filesystem::path& path, const p
         "Preserve the measured interval and reconstruct the instantaneous sunlight");
     const auto& inventory = *restored.materials->inventory;
     const auto cold = world::blockResidency(inventory);
-    requireSimulationCondition(failures, cold.reads == cold.stored && cold.cached == 1 && cold.capacity == 1,
-                               "Cold validation and hydrostatics share one read of each stored plane");
+    requireSimulationCondition(failures, cold.reads == cold.stored + 6 * 4 && cold.cached == 1 && cold.capacity == 1,
+                               "Validation and hydrostatics share one scan, flow replay reads only 24 silicate planes");
     requireSimulationCondition(failures, sameMaterialPlanes(*middle.materials->inventory, inventory),
                                "Restoration preserves every portion, identity and balance bit");
     requireSimulationCondition(failures,
@@ -209,7 +209,7 @@ void checkRejection(int& failures, const std::filesystem::path& path, const plan
     // Write a checksummed world with the old continuation tag. The version must be
     // rejected before attempting to interpret any fields using the current layout.
     world::archive::Encoder previous;
-    previous(std::uint32_t{10}, std::uint64_t{47}, std::uint64_t{1}, std::uint64_t{0}, 0., 0., false);
+    previous(std::uint32_t{11}, std::uint64_t{47}, std::uint64_t{1}, std::uint64_t{0}, 0., 0., false);
     const auto grid = world::buildWorldGrid(world::planetPanelWidth,
                                             std::array{3'480'000., 4'778'250., 6'371'000., 7'963'750.}, 6'371'000.);
     const auto unassigned = world::makeInventory(grid, {}, {}, {}).value();

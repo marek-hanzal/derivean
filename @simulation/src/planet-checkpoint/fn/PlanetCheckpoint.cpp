@@ -1,5 +1,6 @@
 #include "planet-checkpoint/fn/PlanetCheckpoint.hpp"
 
+#include "planet-checkpoint/fn/RecoverFlow.hpp"
 #include "planet-material/fn/BuildPlanetMaterials.hpp"
 #include "planet-material/fn/InitialInventory.hpp"
 #include "planet/fn/EvaluatePlanet.hpp"
@@ -15,7 +16,7 @@
 namespace derivean::simulation::planet {
 namespace {
 using world::archive::require;
-constexpr std::uint32_t physicsVersion = 11;
+constexpr std::uint32_t physicsVersion = 12;
 
 // Keep both directions on the same field order. The interval's signed changes
 // and all fractional tails use the world's exact quantity representation.
@@ -61,6 +62,14 @@ std::shared_ptr<const world::MaterialInventory> saveCheckpoint(const std::filesy
     if (const auto& solar = state.incidentSolarEnergy) {
         encoder(solar->durationSeconds, solar->joulesPerSquareMeter);
     }
+    const auto& flow = state.materials->mantleFlow;
+    require(static_cast<bool>(flow) == !time::areSimulationClocksEqual(state.clock,{}),"Missing or unexpected mantle interval");
+    if (flow) {
+        const auto verified = recoverFlow(state,flow->start,flow->closedIntervalInputCounts);
+        require(verified->durationSeconds==flow->durationSeconds && verified->outwardHeatCounts==flow->outwardHeatCounts,
+            "Mismatched mantle interval");
+        encoder(flow->start.epochSeconds,flow->start.localSeconds,flow->closedIntervalInputCounts);
+    }
     thermalFields(encoder, state.thermal);
     return world::saveInventory(path, *state.materials->inventory, encoder.bytes, capacity);
 }
@@ -81,12 +90,22 @@ PlanetCheckpoint loadCheckpoint(const std::filesystem::path& path, std::size_t r
         auto& solar = state.incidentSolarEnergy.emplace();
         decoder(solar.durationSeconds, solar.joulesPerSquareMeter);
     }
+    time::SimulationClock start{};
+    std::vector<world::QuantityCount> input;
+    if (!time::areSimulationClocksEqual(state.clock,{})) {
+        decoder(start.epochSeconds,start.localSeconds,input);
+    }
     thermalFields(decoder, state.thermal);
     decoder.finish();
     auto profile = validatedPlanetProfile(inventory, state.clock, state.thermal);
     state.materials = buildPlanetMaterials(std::move(inventory), std::move(profile));
     require(state.materials != nullptr, "Invalid checkpoint materials or thermal history");
     validate(state, checkpoint.revision, checkpoint.completedTicks);
+    if (auto flow = recoverFlow(state,start,std::move(input))) {
+        auto materials = std::make_shared<PlanetMaterials>(*state.materials);
+        materials->mantleFlow = std::move(flow);
+        state.materials = std::move(materials);
+    }
     require(evaluatePlanet(state), "Cannot rebuild checkpoint sky");
     return checkpoint;
 }

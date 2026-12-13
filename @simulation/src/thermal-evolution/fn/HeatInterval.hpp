@@ -1,0 +1,112 @@
+#pragma once
+
+#include "mantle-exchange/fn/MantleExchange.hpp"
+#include "planet/schema/PlanetState.hpp"
+#include "radiogenic/fn/RadiogenicEnergy.hpp"
+#include "thermal-exchange/fn/RadiateHeat.hpp"
+#include "time/fn/SimulationClockOperations.hpp"
+
+namespace derivean::simulation::planet {
+
+[[nodiscard]] inline bool diffuse(SilicateColumnState& columns, std::span<const ThermalContact> contacts, double seconds) {
+    auto& energy = columns.energyCounts;
+    const auto width = energy.size() / columns.meltingIntervals.size();
+    auto& temperature = columns.temperatureKelvin;
+    std::size_t index = 0;
+    for (const auto& interval : columns.meltingIntervals) {
+        for (const auto end = index + width; index < end; ++index) {
+            const double joules = world::internalEnergyJoules({.internalEnergy = energy[index]});
+            const auto state = silicateThermalState(joules / columns.massKilograms[index], interval);
+            if (!state) {
+                return false;
+            }
+            temperature[index] = state->temperatureKelvin;
+            columns.meltMassFraction[index] = state->meltMassFraction;
+        }
+    }
+    for (const auto& face : contacts) {
+        if (!conductHeat(temperature[face.first], temperature[face.second],
+                         columns.conductivityWattsPerMeterKelvin * face.areaOverDistanceMeters, seconds,
+                         energy[face.first], energy[face.second])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+[[nodiscard]] inline bool exchangeHeat(SilicateColumnState& columns, ThermalBudget& budget, const world::WorldGrid& grid,
+                  std::span<const double> incident, time::SimulationClock start, double seconds) {
+    const double heating = radiogenicJoulesPerKilogram(start, seconds);
+    const auto firstSurface = columns.energyCounts.size() - grid.totalCellCount;
+    for (std::size_t index = 0; index < columns.energyCounts.size(); ++index) {
+        const double mass = columns.massKilograms[index];
+        auto& stock = columns.energyCounts[index];
+        world::QuantityCount released{};
+        if (!world::quantizeHeat(heating * mass, released) || !addThermalCounts(budget.radiogenic, released) ||
+            __builtin_add_overflow(stock, released, &stock) || stock <= 0) {
+            return false;
+        }
+        if (index >= firstSurface) {
+            const auto cell = index - firstSurface;
+            const double areaSeconds = grid.cellAreasSquareMeters[cell] * seconds;
+            // Black surface in vacuum. Absorptivity and emissivity are both one.
+            world::QuantityCount absorbed{};
+            world::QuantityCount emitted{};
+            if (!world::quantizeHeat(incident[cell] * areaSeconds, absorbed) ||
+                !addThermalCounts(budget.absorbed, absorbed) || __builtin_add_overflow(stock, absorbed, &stock) ||
+                !radiateHeat(mass, areaSeconds, stock, emitted) || !addThermalCounts(budget.emitted, emitted)) {
+                return false;
+            }
+            stock -= emitted;
+        }
+    }
+    return true;
+}
+
+[[nodiscard]] inline bool mixMantle(SilicateColumnState& columns, const PlanetState& confirmed, double seconds, time::SimulationClock start,
+               MantleFlow* flow, std::vector<MantleResponse>& responses, std::vector<double>& conductances) {
+    const auto& grid = *confirmed.grid;
+    const auto& profile = *confirmed.materials->hydrostaticProfile;
+    const auto& previous = confirmed.materials->mantleFlow;
+    if (previous && time::areSimulationClocksEqual(start,previous->start)) {
+        if (flow) {
+            flow->responses = previous->responses;
+            flow->motions = previous->motions;
+            flow->conductanceWattsPerKelvin = previous->conductanceWattsPerKelvin;
+        }
+        return transferMixingHeat(columns,*previous->conductanceWattsPerKelvin,seconds,flow);
+    }
+    if (!mantleResponses(columns,grid,profile,responses) ||
+        !mixingConductances(columns,grid,profile,responses,conductances) ||
+        !transferMixingHeat(columns,conductances,seconds,flow)) {
+        return false;
+    }
+    // Only the last interval's resolved rates are observed. They do
+    // not yet transport portions or contribute to the heat equation.
+    if (flow) {
+        // Boussinesq. The density anomaly already entered the acceleration.
+        // Use the reference mass per volume for pressure and inertia.
+        auto forcing = responses;
+        for (std::size_t layer = 0; layer < mantleLayers; ++layer) {
+            const auto& radii = grid.sphericalRadiiMeters;
+            const auto sample = sampleHydrostaticProfile(profile,std::midpoint(radii[layer],radii[layer+1]));
+            if (!sample) {
+                return false;
+            }
+            const auto end = (layer + 1) * grid.totalCellCount;
+            for (auto index = layer * grid.totalCellCount; index<end; ++index) {
+                forcing[index].densityKilogramsPerCubicMeter = sample->referenceDensityKilogramsPerCubicMeter;
+            }
+        }
+        auto motion = mantleCirculation(grid,forcing);
+        if (!motion) {
+            return false;
+        }
+        flow->responses = std::make_shared<const std::vector<MantleResponse>>(std::move(responses));
+        flow->motions = std::make_shared<const std::vector<MantleMotion>>(std::move(*motion));
+        flow->conductanceWattsPerKelvin = std::make_shared<const std::vector<double>>(std::move(conductances));
+    }
+    return true;
+}
+
+} // namespace derivean::simulation::planet
