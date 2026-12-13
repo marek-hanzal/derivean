@@ -73,6 +73,7 @@ struct ControlBindings {
     Trace& trace;
     bool breakBalance = false;
     Gate* gate = nullptr;
+    bool rejectProjection = false;
 
     template <class Input>
     std::expected<Input, std::string> read(std::type_identity<Input>, const State&,
@@ -104,6 +105,9 @@ struct ControlBindings {
             state.points.at(0).internalEnergyJoules -= output.value;
             state.points.at(1).internalEnergyJoules += output.value;
             state.continuation.pendingJoules -= output.value;
+            if (rejectProjection && state.continuation.pendingJoules == 4) {
+                return std::unexpected("cannot project second half");
+            }
             if (breakBalance && (state.continuation.pendingJoules == 4 || state.continuation.pendingJoules == 14)) {
                 state.points.at(1).internalEnergyJoules += 1;
             }

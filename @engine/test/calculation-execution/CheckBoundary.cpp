@@ -91,10 +91,21 @@ template <Proposal proposal> bool checkEffects() {
     return true;
 }
 
-struct BoundaryContacts : contacts::ContactBindings {
+struct BoundaryContacts {
+    contacts::ContactBindings bindings;
+
+    auto read(auto input, const contacts::State& state, const execution::Occurrence& occurrence) const {
+        return bindings.read(input, state, occurrence);
+    }
+
+    auto apply(const auto& field, contacts::State& state, const execution::Occurrence& occurrence) const {
+        return bindings.apply(field, state, occurrence);
+    }
+
     std::expected<void, std::string> validate(const contacts::State& before, const contacts::State& after) const {
-        if (after.continuation != before.continuation + approved.approved.size() ||
-            approved.balance.before != approved.balance.after) {
+        const auto& settlement = bindings.approved;
+        if (after.continuation != before.continuation + settlement.approved.size() ||
+            settlement.balance.before != settlement.balance.after) {
             return std::unexpected("non-conservative boundary transfer");
         }
         return {};

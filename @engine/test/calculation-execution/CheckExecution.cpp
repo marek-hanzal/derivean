@@ -28,6 +28,12 @@ void checkRetry(WorkQueue& workers) {
                 first.counts.acceptedIntervals == 2 && store.read() == base,
             "second half rejected after an accepted half and separate area");
     require(!executeSample(first, workers), "a failed attempt cannot be resumed");
+    auto projection = controlAttempt(store, base, rejected);
+    projection.bindings.rejectProjection = true;
+    const auto discarded = executeSample(projection, workers);
+    require(!discarded && discarded.error().reason == "cannot project second half" &&
+                projection.counts.acceptedIntervals == 2 && !projection.working && store.read() == base,
+            "failed projection retained a partially updated candidate");
     Trace trace;
     auto attempt = controlAttempt(store, base, trace);
     require(executeSample(attempt, workers, 0) == ExecutionStatus::paused && attempt.counts.evaluations == 0,
