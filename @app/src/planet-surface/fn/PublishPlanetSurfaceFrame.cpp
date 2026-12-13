@@ -97,6 +97,9 @@ render::world::SpaceSkyLayout preparePlanetSurfaceFrame(PlanetSurfaceSessionStat
         {playerDirection.x, playerDirection.y, playerDirection.z});
     const auto probedCell = resolveCurrentProbedPlanetCell(session, sessionStage);
     if (!probedCell) {
+        // A missing probe must also remove the previous map section from the screen.
+        session.inspector->publishPlanetMap(false, session.navigation.mapMode, session.surfaceMap,
+                                            session.planetState.grid->totalCellCount);
         return skyLayout;
     }
     session.inspector->publishSurfaceSolarClock(session.timeline.confirmedClock, playerCoordinates.longitudeDegrees,

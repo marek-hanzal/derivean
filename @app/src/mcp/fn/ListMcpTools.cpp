@@ -1,4 +1,4 @@
-// 270 lines keep the single native tools/list response and its conditional tool schemas together.
+// 276 lines keep the single native tools/list response and its conditional tool schemas together.
 #include "mcp/fn/ListMcpTools.hpp"
 
 #include "planet-cell-mcp/constant/PlanetCellMcpLimits.hpp"
@@ -47,7 +47,7 @@ nlohmann::json listMcpTools(const McpTools& tools) {
                 "ends after a step. probedCell.surfaceHeightMeters is signed outward from the reference sphere. "
                 "probedCell.shellThicknessMeters describes the full column. probedCell.silicateStrength reports "
                 "local strength at the map depth. supportDurationSeconds is the held load duration. "
-                "probedCell.relief, faults and plates match the same fields under game_get_planet_cell.volume. ") +
+                "probedCell.relief, faults, plates and magma match the fields under game_get_planet_cell.volume. ") +
                 tools.readingsDescription),
         buildToolDefinition(
             "game_step",
@@ -122,6 +122,9 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "faults draws finite surface traces. Cyan means open, amber records slip, pink indicates both, "
             "gray a closed trace without slip. Width scales to the current maximum of opening and accumulated slip. "
             "The HUD lists every trace crossing the probed column and whether depthMeters intersects its section. "
+            "magma tracks melt paths in the last thermal interval independently of depthMeters. Orange to gold "
+            "means surface delivery, purple an intrusion, dark no transfer. The HUD selects the greatest mass "
+            "delivered, then greatest mass extracted, then lowest marker index. "
             "plates shows accepted surface motion after a thermal interval. Gray means no assigned region. The probe "
             "compares depthMeters and both sides of each edge (second minus first, + opening, + slip along up cross "
             "normal). mantle-flow and mixing-heat require a thermal interval (even partial) and a cut through silicate "
@@ -174,6 +177,9 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "transfers in the same face order, positive out of the volume. "
             "outwardSurfaceMassCounts (layer 3) and outwardBasalMassCounts (layer 2) report the lateral "
             "adjustments included in those transfers, in exact counts with massFractionBits. "
+            "volume.magma.paths lists paths from the column during the last thermal interval. Each transfer "
+            "is already included in the radial mass balance. byCell and planet give cumulative budgets. "
+            "held is the remaining liquid at outlets and is part of the upper stock. "
             "volume.plates reports the current region, accepted surface and layer motion, four interfaces and "
             "material markers ending in this column. The layer is null outside silicate. "
             "volume.faults.traces includes closed sections. atDepth tests the cut against their vertical extent. "

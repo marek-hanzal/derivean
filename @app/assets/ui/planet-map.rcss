@@ -173,10 +173,39 @@
     border-radius: 2dp;
 }
 
+#magma-scale {
+    display: block;
+    text-align: center;
+    font-size: 10dp;
+    line-height: 12dp;
+}
+
+#magma-key,
 #plate-key,
 #fault-key {
     justify-content: space-around;
     align-items: center;
+}
+
+.magma-key-swatch {
+    display: inline-block;
+    width: 12dp;
+    height: 8dp;
+    margin-right: 5dp;
+    vertical-align: middle;
+}
+
+#magma-key-inactive {
+    border: 1dp #657590;
+}
+
+#magma-key-low,
+#magma-key-high {
+    width: 6dp;
+}
+
+#magma-key-low {
+    margin-right: 0;
 }
 
 .fault-stroke {

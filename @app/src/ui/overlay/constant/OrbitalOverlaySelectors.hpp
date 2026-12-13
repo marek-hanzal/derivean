@@ -33,6 +33,7 @@ inline constexpr auto orbitalOverlaySelectors = [] {
          true},
         {"overlay-faults", Faults, "Faults", "Fault traces · surface", true},
         {"overlay-plates", Plates, "Plates", "Plates · surface motion", true},
+        {"overlay-magma", Magma, "Magma", "Magma · Last interval"},
         {"overlay-mantle-flow", MantleFlow, "Mantle flow", "Radial velocity · log scale", true},
         {"overlay-mixing-heat", MixingHeat, "Mixing heat", "Net mixing heat · log scale", true},
         {"overlay-gravity", Gravity, "Gravity", "Gravity", true},

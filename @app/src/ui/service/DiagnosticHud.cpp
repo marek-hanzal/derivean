@@ -99,6 +99,8 @@ void DiagnosticHud::shutdown() noexcept {
     displayedShellProfile_.reset();
     displayedInventory_.reset();
     displayedFaultSurvey_.reset();
+    displayedMagmaFlow_.reset();
+    displayedMagmaCell_.reset();
     displayedPlateFlow_.reset();
     displayedReliefMaterials_.reset();
     planetGridControls_.reset();
