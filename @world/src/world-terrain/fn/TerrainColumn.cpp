@@ -16,7 +16,8 @@ TerrainColumn terrainColumn(const Terrain& terrain, Vector3Double direction) noe
     if (!std::isfinite(bed)) {
         return {.surfaceHeightMeters = bed};
     }
-    bed += lavaThicknessMeters(terrain.lava, cell, direction, radius);
+    const double sheet = lavaThicknessMeters(terrain.lava, cell, direction, radius);
+    bed += sheet;
     for (const auto index : terrainRiftIndices(terrain, cell)) {
         const auto& rift = terrain.rifts[index];
         const auto& axes = rift.frame.axes;
@@ -38,13 +39,14 @@ TerrainColumn terrainColumn(const Terrain& terrain, Vector3Double direction) noe
         section.floorHeightMeters *= scale;
         section.ceilingHeightMeters *= scale;
         section.surfaceHeightMeters = radialHeightMeters(radius, bed + section.surfaceHeightMeters);
-        if (hasTerrainGap(section)) {
+        section.surfaceLavaThicknessMeters += sheet;
+        if (hasTerrainGap(section) || section.undercutLavaThicknessMeters > 0.) {
             section.floorHeightMeters = radialHeightMeters(radius, bed + section.floorHeightMeters);
             section.ceilingHeightMeters = radialHeightMeters(radius, bed + section.ceilingHeightMeters);
         }
         return section;
     }
-    return {.surfaceHeightMeters = radialHeightMeters(radius, bed)};
+    return {.surfaceHeightMeters = radialHeightMeters(radius, bed), .surfaceLavaThicknessMeters = sheet};
 }
 
 } // namespace derivean::world

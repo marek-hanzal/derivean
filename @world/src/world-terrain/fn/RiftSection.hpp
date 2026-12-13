@@ -62,19 +62,21 @@ namespace derivean::world {
     auto section = riftSection(rift, transverseMeters);
     if (std::abs(transverseMeters) >= rift.halfMouthMeters) {
         if (hasTerrainGap(section)) {
-            section.floorHeightMeters += lava.fillMeters;
-            if (section.floorHeightMeters >= section.ceilingHeightMeters) {
-                return {.surfaceHeightMeters = section.surfaceHeightMeters, .faultMarkerIndex = rift.markerIndex};
-            }
+            const double clearance = section.ceilingHeightMeters - section.floorHeightMeters;
+            section.undercutLavaThicknessMeters = std::min(clearance, lava.fillMeters);
+            section.floorHeightMeters = lava.fillMeters >= clearance ? section.ceilingHeightMeters
+                                                                     : section.floorHeightMeters + lava.fillMeters;
         }
         return section;
     }
 
     const double floor = section.surfaceHeightMeters + lava.fillMeters;
     section.surfaceHeightMeters = floor;
+    section.surfaceLavaThicknessMeters = lava.fillMeters;
     if (lava.fillMeters >= rift.overlapMeters && lava.roofMeters > 0.) {
         const double ceiling = floor + lava.gapMeters;
         section.surfaceHeightMeters = ceiling + lava.roofMeters;
+        section.surfaceLavaThicknessMeters += lava.roofMeters;
         if (ceiling > floor) {
             section.floorHeightMeters = floor;
             section.ceilingHeightMeters = ceiling;

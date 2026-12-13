@@ -188,7 +188,7 @@ int runLavaProbeTests() {
                                    quiet.at("planet").at("pulseCount") == 0 && !quiet.at("intervalClosed"),
                                "A partial interval with no delivery reports empty observations");
     const world::MaterialFrame frame{{radius, 0., 0.}, {normal, strike, outward}};
-    const world::TerrainRift rift{4, frame, 20., 1., 1., 10., 0., 20., 5., {2., 3., 1.}};
+    const world::TerrainRift rift{4, frame, 20., 1., 1., 2., 0., 1., 5., {2., 3., 1.}};
     inventory->terrain = world::buildTerrain(*inventory->grid, {}, {rift});
     if (!inventory->terrain) {
         throw std::runtime_error("Failed to build test channel");

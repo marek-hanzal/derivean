@@ -1,4 +1,4 @@
-// 387 lines. All CPU suites share this registry, command-line filter, scheduling and result reporting.
+// 403 lines. All CPU suites share this registry, command-line filter, scheduling and result reporting.
 #include "SimulationTestSupport.hpp"
 
 #include <algorithm>
@@ -15,6 +15,14 @@ int runLavaChannelTests();
 int runLavaSampleTests();
 int runLavaCutsTests();
 int runLavaPulseTests();
+int runLavaArchiveTests();
+int runLavaCoolingTests();
+int runLavaReliefTests();
+int runLavaVelocityTests();
+int runLavaProbeTests();
+int runLavaDrainageTests();
+int runLavaRoutingTests();
+int runLavaBurialTests();
 int runMagmaReferenceTests();
 int runMagmaProbeTests();
 int runFissureVelocityTests();
@@ -149,6 +157,14 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "lavaSample", .core = runLavaSampleTests},
     {.name = "lavaCuts", .core = runLavaCutsTests},
     {.name = "lavaPulse", .core = runLavaPulseTests},
+    {.name = "lavaArchive", .core = runLavaArchiveTests},
+    {.name = "lavaCooling", .core = runLavaCoolingTests},
+    {.name = "lavaRelief", .core = runLavaReliefTests},
+    {.name = "lavaVelocity", .core = runLavaVelocityTests},
+    {.name = "lavaProbe", .core = runLavaProbeTests},
+    {.name = "lavaDrainage", .core = runLavaDrainageTests},
+    {.name = "lavaRouting", .core = runLavaRoutingTests},
+    {.name = "lavaBurial", .core = runLavaBurialTests},
     {.name = "magmaReference", .core = runMagmaReferenceTests},
     {.name = "magmaProbe", .core = runMagmaProbeTests},
     {.name = "fissureVelocity", .core = runFissureVelocityTests},
