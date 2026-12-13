@@ -40,6 +40,7 @@ inline void storeColumn(atmosphere::AtmosphereColumn& column, double area) noexc
     }
     column.gasEnthalpyJoules *= area;
     column.massFromRockKilograms *= area;
+    column.dissolvedCorrectionChangeJoules *= area;
     column.energyFromRockJoules *= area;
     column.energyResidualJoules *= area;
 }

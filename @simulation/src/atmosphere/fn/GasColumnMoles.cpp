@@ -30,7 +30,7 @@ std::optional<GasAmounts> reduce(InitialAtmosphere& summary, std::span<const Atm
         return {};
     }
     GasAmounts totals{};
-    double area = 0., vaporMass = 0., inheritedMassPerArea = 0.;
+    double area = 0., vaporMass = 0., inheritedMassPerArea = 0., inheritedHeatPerArea = 0.;
     for (std::size_t index = 0; index < columns.size(); ++index) {
         const auto& column = columns[index];
         const double vapor = totalKilograms(column.vaporElements);
@@ -44,12 +44,19 @@ std::optional<GasAmounts> reduce(InitialAtmosphere& summary, std::span<const Atm
         if (validate) {
             const auto properties = gasProperties(column.contactTemperatureKelvin);
             const double initial = (mass - column.massFromRockKilograms) / areas[index];
+            // Undo local exchange. Before contact every column received the
+            // same gas per unit area with the same composition and temperature.
+            const double initialHeat =
+                (column.gasEnthalpyJoules + column.dissolvedCorrectionChangeJoules - column.energyFromRockJoules) /
+                areas[index];
             if (index == 0) {
                 inheritedMassPerArea = initial;
+                inheritedHeatPerArea = initialHeat;
             }
             const double vaporBars = column.surfacePressurePascals / chemistry::referencePressurePascals *
                                      (vapor / vaporKilogramsPerMole) / count;
             if (!properties || !(initial > 0.) || !matches(initial, inheritedMassPerArea) ||
+                !matches(initialHeat, inheritedHeatPerArea) ||
                 !matches(vaporBars, saturationBars(column.contactTemperatureKelvin)) ||
                 !std::isfinite(column.energyFromRockJoules) || !std::isfinite(column.massFromRockKilograms) ||
                 !(std::abs(column.energyResidualJoules) <=

@@ -38,7 +38,8 @@ void reservoirs(Stream& stream, Materials& materials, const world::WorldGrid& gr
     for (auto& column : gas.columns) {
         stream(column.gasMoles, column.momentumKilogramMetersPerSecond, column.vaporElements,
                column.contactTemperatureKelvin, column.surfacePressurePascals, column.gasEnthalpyJoules,
-               column.energyFromRockJoules, column.massFromRockKilograms, column.energyResidualJoules);
+               column.dissolvedCorrectionChangeJoules, column.energyFromRockJoules, column.massFromRockKilograms,
+               column.energyResidualJoules);
     }
 
     auto& ocean = materials.magmaOcean;

@@ -131,6 +131,11 @@ int runPlanetChemistryTests() {
     changed.atmosphere.columns.front().energyFromRockJoules *= .99;
     requireSimulationCondition(failures, !planet::chemicalBalance(changed), "Changed rock energy transfer");
     changed = original;
+    std::swap(changed.atmosphere.columns.front().energyFromRockJoules,
+              changed.atmosphere.columns.back().energyFromRockJoules);
+    requireSimulationCondition(failures, !planet::chemicalBalance(changed),
+                               "Swapped gas transfers preserve the sum but violate local closure");
+    changed = original;
     changed.atmosphere.columns.front().gasEnthalpyJoules *= .99;
     requireSimulationCondition(failures, !planet::chemicalBalance(changed), "Changed gas thermal state");
     changed = original;

@@ -33,6 +33,7 @@ namespace derivean::simulation::planet {
         {"vaporElementMassesKilograms", describeNamedAmounts(chemistry::elementNames, column.vaporElements)},
         {"silicateVaporKilogramsPerSquareMeter", silicateVaporKilogramsPerSquareMeter(column, areaSquareMeters)},
         {"gasEnthalpyJoules", column.gasEnthalpyJoules},
+        {"dissolvedCorrectionChangeJoules", column.dissolvedCorrectionChangeJoules},
         {"energyFromRockJoules", column.energyFromRockJoules},
         {"massFromRockKilograms", column.massFromRockKilograms},
         {"energyResidualJoules", column.energyResidualJoules},

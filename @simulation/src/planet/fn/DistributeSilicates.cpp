@@ -83,15 +83,20 @@ Settlement distributeSilicates(PlanetInterior& solution, std::span<const impact:
     // Disjoint column ranges read the same radial state. Avoid thread startup
     // on small grids and leave one logical processor available to the caller's host.
     const std::size_t processors = std::max(2u, std::thread::hardware_concurrency());
-    const auto count = std::min(processors - 1, std::max<std::size_t>(1, polygons.size() / 512));
-    std::vector<Settlement> outcomes(count);
-    std::vector<double> changes(count);
+    // Fix range boundaries independently of hardware. Each range stops at
+    // its first failure, so even rejected histories must keep these boundaries.
+    const auto ranges = std::max<std::size_t>(1, polygons.size() / 512);
+    const auto count = std::min(processors - 1, ranges);
+    std::vector<Settlement> outcomes(ranges);
+    std::vector<double> changes(ranges);
     const auto solve = [&](std::size_t worker) {
-        double largest = 0.;
-        outcomes[worker] =
-            solveColumns(solution, polygons, sphereFractions, inherited, areas, heatingScale, heating,
-                         polygons.size() * worker / count, polygons.size() * (worker + 1) / count, largest);
-        changes[worker] = largest;
+        for (auto range = worker; range < ranges; range += count) {
+            double largest = 0.;
+            outcomes[range] =
+                solveColumns(solution, polygons, sphereFractions, inherited, areas, heatingScale, heating,
+                             polygons.size() * range / ranges, polygons.size() * (range + 1) / ranges, largest);
+            changes[range] = largest;
+        }
     };
     {
         std::vector<std::jthread> workers;

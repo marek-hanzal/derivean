@@ -123,6 +123,7 @@ std::optional<SurfacePair> surfaceContact(const SurfacePair& before, double grav
             column.contactTemperatureKelvin = temperature;
             column.surfacePressurePascals = split->pressurePascals;
             column.gasEnthalpyJoules = gasHeat;
+            column.dissolvedCorrectionChangeJoules = correction - initialCorrection;
             column.energyFromRockJoules = exchange;
             column.massFromRockKilograms = rockMass - remaining;
             column.energyResidualJoules = residual;

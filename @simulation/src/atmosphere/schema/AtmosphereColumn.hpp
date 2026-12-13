@@ -38,6 +38,7 @@ struct AtmosphereColumn {
     double contactTemperatureKelvin{};
     double surfacePressurePascals{};
     double gasEnthalpyJoules{};
+    double dissolvedCorrectionChangeJoules{};
     double energyFromRockJoules{};
     double massFromRockKilograms{};
     double energyResidualJoules{};
