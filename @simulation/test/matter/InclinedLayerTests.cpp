@@ -66,34 +66,47 @@ void checkBand(int& failures, const world::SectionReading& reading) {
     }
 }
 
-void checkSectionNormal(int& failures) {
+void checkSectionNormal(int& failures, world::Vector3Double origin, world::Vector3Double base, world::Vector3Double tip,
+                        world::Vector3Double span, double area) {
     using namespace world;
+    const MaterialVolume lower{{origin, base, tip, Vector3Double{1, 0, 0}}};
+    const MaterialVolume upper{{origin, base, tip, Vector3Double{0, 0, 1}}};
+    const ControlPoints points{{lower, {{0, 1}}, 0, {}}, {upper, {{1, 1}}, 0, {}}};
+    MatterView view;
+    const auto accepted = commitMatter(view, points, controlLayout);
+    if (!accepted) {
+        requireSimulationCondition(failures, false, accepted.error().c_str());
+        return;
+    }
+    for (const bool positive : {false, true}) {
+        const auto face = readSection(view, {origin, span, {0, 1, 0}, positive}).value();
+        requireSimulationNear(failures, "slanted contact below", componentArea(face, 0), positive ? 0 : area, 1e-14,
+                              "m2");
+        requireSimulationNear(failures, "slanted contact above", componentArea(face, 1), positive ? area : 0, 1e-14,
+                              "m2");
+    }
+}
+
+void checkSectionNormals(int& failures) {
+    using namespace world;
+    MatterView view;
+    const auto accepted = commitMatter(view, separatedLayers(true), controlLayout);
+    if (!accepted) {
+        requireSimulationCondition(failures, false, accepted.error().c_str());
+        return;
+    }
     for (double width : {0.25, 0.3, 0.4, 0.45}) {
-        // Both horizontal corners satisfy Z = X exactly. The shared triangle
-        // has base sqrt(2) * width and perpendicular height one metre.
-        const Vector3Double origin{};
-        const Vector3Double base{width, 0, width};
-        const Vector3Double tip{2 * width, 1, 2 * width};
-        const MaterialVolume lower{{origin, base, tip, Vector3Double{1, 0, 0}}};
-        const MaterialVolume upper{{origin, base, tip, Vector3Double{0, 0, 1}}};
-        const ControlPoints points{{lower, {{0, 1}}, 0, {}}, {upper, {{1, 1}}, 0, {}}};
-        MatterView view;
-        const auto accepted = commitMatter(view, points, controlLayout);
-        if (!accepted) {
-            requireSimulationCondition(failures, false, accepted.error().c_str());
-            continue;
-        }
-        const double area = width / std::sqrt(2.0);
-        for (const bool positive : {false, true}) {
-            const auto face = readSection(view, {origin, {1, 0, 1}, {0, 1, 0}, positive}).value();
-            requireSimulationNear(failures, "slanted contact below", componentArea(face, 0), positive ? 0 : area, 1e-14,
-                                  "m2");
-            requireSimulationNear(failures, "slanted contact above", componentArea(face, 1), positive ? area : 0, 1e-14,
-                                  "m2");
-        }
+        // Z = X. The triangle has base sqrt(2) * width and perpendicular height one metre.
+        checkSectionNormal(failures, {}, {width, 0, width}, {2 * width, 1, 2 * width}, {1, 0, 1},
+                           width / std::sqrt(2.0));
         const Vector3Double direction{width, width, width};
-        const auto line = readSection(view, {origin, direction, scaleVector(direction, 2), true});
+        const auto line = readSection(view, {{}, direction, scaleVector(direction, 2), true});
         requireSimulationCondition(failures, !line, "proportional section spans have zero area");
+    }
+    // Z = 3X through a nonzero origin. Subtracting the origin rounds each edge independently.
+    for (double offset : {0.03, 0.06, 0.12}) {
+        checkSectionNormal(failures, {-offset, 0, -3 * offset}, {0.125, 0, 0.375}, {0.5, 1, 1.5}, {0.625, 0, 1.875},
+                           (0.125 + offset) * std::sqrt(10.0) / 2);
     }
 }
 } // namespace
@@ -101,7 +114,7 @@ void checkSectionNormal(int& failures) {
 int runInclinedLayerTests() {
     using namespace world;
     int failures = 0;
-    checkSectionNormal(failures);
+    checkSectionNormals(failures);
     MatterView current;
     const auto accepted = commitMatter(current, inclinedLayer(), controlLayout);
     if (!accepted) {

@@ -5,5 +5,6 @@ namespace derivean::world {
 struct BoundaryPlane {
     Vector3Double origin;
     Vector3Double inward;
+    Vector3Double absoluteProductSums;
 };
 } // namespace derivean::world

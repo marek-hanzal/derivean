@@ -11,14 +11,14 @@ Vector3Double sectionPosition(const SectionPlane& plane, SectionCoordinate coord
 namespace {
 using Polygon = std::vector<SectionCoordinate>;
 
-// A plane reconstructed from rounded corners can leave a cancellation residual when
-// projected onto a parallel span. Bound the dot product error by its own absolute terms.
-// Axis-aligned faces have no cancellation, so adjacent representable heights remain distinct.
-double sectionProjection(Vector3Double inward, Vector3Double span) {
-    const double value = computeDotProduct(inward, span);
-    const double magnitude = std::abs(inward.coordinateX * span.coordinateX) +
-                             std::abs(inward.coordinateY * span.coordinateY) +
-                             std::abs(inward.coordinateZ * span.coordinateZ);
+// Use the six original triple products. A normal component formed from two
+// rounded edges can already have lost precision before the final dot product.
+// Axis-aligned faces have no cancellation, so adjacent heights remain distinct.
+double sectionProjection(const BoundaryPlane& boundary, Vector3Double span) {
+    const double value = computeDotProduct(boundary.inward, span);
+    const double magnitude =
+        computeDotProduct(boundary.absoluteProductSums,
+                          {std::abs(span.coordinateX), std::abs(span.coordinateY), std::abs(span.coordinateZ)});
     return std::abs(value) <= 16 * std::numeric_limits<double>::epsilon() * magnitude ? 0 : value;
 }
 
@@ -27,9 +27,9 @@ Polygon intersectPlane(const SectionPlane& plane, Vector3Double side, const Mate
     Polygon polygon{{0, 0}, {1, 0}, {1, 1}, {0, 1}};
     Polygon next;
     for (const auto& boundary : volumePlanes(volume)) {
-        const double offset = sectionProjection(boundary.inward, subtractVectors(plane.originMeters, boundary.origin));
-        const double horizontal = sectionProjection(boundary.inward, plane.horizontalSpanMeters);
-        const double vertical = sectionProjection(boundary.inward, plane.verticalSpanMeters);
+        const double offset = sectionProjection(boundary, subtractVectors(plane.originMeters, boundary.origin));
+        const double horizontal = sectionProjection(boundary, plane.horizontalSpanMeters);
+        const double vertical = sectionProjection(boundary, plane.verticalSpanMeters);
         if (horizontal == 0 && vertical == 0 && offset == 0) {
             if (computeDotProduct(boundary.inward, side) < 0) {
                 return {};

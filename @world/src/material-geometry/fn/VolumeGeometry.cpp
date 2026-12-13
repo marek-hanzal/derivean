@@ -76,11 +76,18 @@ std::array<BoundaryPlane, 4> volumePlanes(const MaterialVolume& volume) {
         // Canonical order gives neighbours the same arithmetic on their shared face.
         std::array face{corners[(opposite + 1) % 4], corners[(opposite + 2) % 4], corners[(opposite + 3) % 4]};
         std::ranges::sort(face, {}, coordinates);
-        auto normal = orientedAreaVector(subtractVectors(face[1], face[0]), subtractVectors(face[2], face[0]));
+        const auto first = subtractVectors(face[1], face[0]);
+        const auto second = subtractVectors(face[2], face[0]);
+        auto normal = orientedAreaVector(first, second);
         if (computeDotProduct(normal, subtractVectors(corners[opposite], face[0])) < 0) {
             normal = scaleVector(normal, -1.0);
         }
-        planes[opposite] = {face[0], normal};
+        // Preserve the scale before cancellation, including rounding of the two edge differences.
+        const Vector3Double absoluteProductSums{
+            std::abs(first.coordinateY * second.coordinateZ) + std::abs(first.coordinateZ * second.coordinateY),
+            std::abs(first.coordinateZ * second.coordinateX) + std::abs(first.coordinateX * second.coordinateZ),
+            std::abs(first.coordinateX * second.coordinateY) + std::abs(first.coordinateY * second.coordinateX)};
+        planes[opposite] = {face[0], normal, absoluteProductSums};
     }
     return planes;
 }
