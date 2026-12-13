@@ -1,0 +1,128 @@
+#include "SimulationTestSupport.hpp"
+#include "fault-history/fn/AdvectFault.hpp"
+#include "fault-history/schema/FaultState.hpp"
+#include "terrain-publication/fn/PublishTerrain.hpp"
+#include "world-grid/fn/WorldGrid.hpp"
+#include "world-material/schema/MaterialInventory.hpp"
+#include "world-terrain-base/schema/TerrainStencil.hpp"
+#include "world-terrain/fn/EquivalentHeight.hpp"
+#include "world-terrain/fn/TerrainColumn.hpp"
+#include "world-terrain/schema/Terrain.hpp"
+
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <numbers>
+#include <numeric>
+#include <stdexcept>
+
+namespace derivean::simulation::test {
+namespace {
+
+constexpr double radiusMeters = 100'000.;
+
+world::Vector3Double equator(double offsetMeters) {
+    const double angle = std::numbers::pi / 4. + offsetMeters / radiusMeters;
+    return {std::cos(angle), std::sin(angle), 0.};
+}
+
+// Integrate the published patch, including the interior correction. The stencil
+// weights are corner integrals divided by the integral of the interior basis.
+double bedVolumeCubicMeters(const world::WorldGrid& grid, const world::Terrain& terrain, std::uint32_t cell) {
+    const auto& patch = terrain.base.patches.at(cell);
+    const auto& weights = grid.terrainStencil->panelCorrectionWeights.at(cell % (grid.panelWidth * grid.panelWidth));
+    const double weighted =
+        std::inner_product(weights.begin(), weights.end(), patch.cornerThicknessMeters.begin(), patch.correctionMeters);
+    return grid.cellAreasSquareMeters.at(cell) * weighted / std::accumulate(weights.begin(), weights.end(), 0.);
+}
+
+void checkRejection(int& failures, world::MaterialInventory& inventory, planet::FaultState& faults,
+                    std::uint32_t source) {
+    const auto accepted = inventory.terrain;
+    auto& first = faults.markers.at(source);
+    first.response.openingMeters *= 0.5;
+    auto& last = faults.markers.back();
+    last = first;
+    last.depthMeters = last.lengthMeters + 1.;
+    requireSimulationCondition(failures, !planet::publishTerrain(inventory, faults) && inventory.terrain == accepted,
+                               "A late invalid depth cannot publish the earlier change in opening");
+    last = first;
+    requireSimulationCondition(failures,
+                               !planet::publishTerrain(inventory, faults) && inventory.terrain == accepted &&
+                                   world::hasTerrainGap(world::terrainColumn(*accepted, equator(.875))),
+                               "Two coincident valid profiles fail indexing and leave the previous roof intact");
+}
+
+} // namespace
+
+int runTerrainPublicationTests() {
+    int failures{};
+    const auto grid = world::buildWorldGrid(3, std::array{99'800., 99'900., radiusMeters, 100'100.}, radiusMeters);
+    if (!grid) {
+        throw std::runtime_error("Cannot build the 3 x 3 panel fixture");
+    }
+    const auto cellsPerPanel = grid->panelWidth * grid->panelWidth;
+    world::MaterialInventory inventory{};
+    inventory.grid = grid;
+    inventory.surfaceDisplacementsMeters.resize(grid->totalCellCount);
+    inventory.basalDisplacementsMeters.resize(grid->totalCellCount);
+    const auto source = world::locateSurfaceCell(*grid, equator(-64.));
+    const auto host = world::locateSurfaceCell(*grid, equator(.125));
+    inventory.basalDisplacementsMeters.at(host) = 88.;
+    planet::FaultState faults;
+    faults.markers.resize(grid->totalCellCount);
+    auto& marker = faults.markers.at(source);
+    marker.direction = equator(-64.);
+    marker.normal = {-marker.direction.coordinateY, marker.direction.coordinateX, 0.};
+    marker.lengthMeters = 96.;
+    marker.depthMeters = 16.;
+    marker.response = {.openingMeters = 24., .strikeSlipMeters = 8., .verticalSlipMeters = 6., .fractured = true};
+    marker.accumulatedSlipMeters = 10.;
+    marker.tensileFailure = true;
+    if (!planet::publishTerrain(inventory, faults) || !inventory.terrain || inventory.terrain->rifts.size() != 1) {
+        throw std::runtime_error("Cannot publish the initial contact 64 m before the seam");
+    }
+    const auto original = inventory.terrain;
+    planet::advectFault(marker, {0., 0., 64.125 / radiusMeters});
+    if (!planet::publishTerrain(inventory, faults) || !inventory.terrain) {
+        throw std::runtime_error("Cannot republish the contact on the next panel");
+    }
+    const auto& terrain = *inventory.terrain;
+    requireSimulationCondition(
+        failures,
+        source / cellsPerPanel != host / cellsPerPanel && world::locateSurfaceCell(*grid, marker.direction) == host &&
+            terrain.rifts.size() == 1 && terrain.rifts.front().frame.axes[2] == marker.direction &&
+            terrain.rifts.front().overlapMeters == 6. && original->rifts.front().overlapMeters == 10.,
+        "The new 12 m host limits the 16 m wall after a 6 m throw");
+    // Half widths 0.375 and 1.125 m leave half of the 6 m overlap under
+    // both roofs at 0.75 m. Allow 0.25 nm in the projection times the slope 8.
+    for (double offsetMeters : {-.625, .875}) {
+        const auto direction = equator(offsetMeters);
+        const bool low = offsetMeters < 0.;
+        const auto column = world::terrainColumn(terrain, direction);
+        requireSimulationCondition(failures,
+                                   world::locateSurfaceCell(*grid, direction) == (low ? source : host) &&
+                                       !world::terrainColumn(*original, direction).faultMarkerIndex &&
+                                       column.faultMarkerIndex == source,
+                                   "The sampled roof follows the original marker across the seam");
+        requireSimulationNear(failures, low ? "Clearance 0.75 m on the low side" : "Clearance 0.75 m on the high side",
+                              world::equivalentHeightMeters(radiusMeters, column.ceilingHeightMeters) -
+                                  world::equivalentHeightMeters(radiusMeters, column.floorHeightMeters),
+                              3., 2.e-9, "m");
+    }
+    // The symmetric void and lift cancel. The low triangular flank loses
+    // 3 x 18 / 2 m² less 0.125 x 9 m² of mouth beyond the seam, over 32 m.
+    // The cut bends by < 2 nm at 16 m along strike, costing < 6e-7 m³.
+    requireSimulationNear(failures, "Low panel bed restores the deficit", bedVolumeCubicMeters(*grid, terrain, source),
+                          828., 1.e-6, "m³");
+    requireSimulationNear(failures, "High panel bed removes the surplus", bedVolumeCubicMeters(*grid, terrain, host),
+                          -828., 1.e-6, "m³");
+    checkRejection(failures, inventory, faults, source);
+    faults.markers.assign(grid->totalCellCount, {});
+    inventory.basalDisplacementsMeters.at(host) = 0.;
+    requireSimulationCondition(failures, planet::publishTerrain(inventory, faults) && !inventory.terrain,
+                               "Returning both boundaries to rest without fractures clears the previous profile");
+    return failures;
+}
+
+} // namespace derivean::simulation::test
