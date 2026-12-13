@@ -13,16 +13,24 @@ OUTER_RADIUS_METERS = 1.25 * RADIUS_METERS
 PLANET_MASS_KILOGRAMS = 5.9722e24
 # Nominal SI value from CODATA 2022 (docs/credits.md), independent of the sampled gravity.
 GRAVITATIONAL_CONSTANT = 6.67430e-11
-# Independent analytic shell volumes, including the Cartesian center in the inner sphere.
+# Dziewonski & Anderson (1981), PREM Table I, density in g/cm³ at the two
+# upper midpoints. Only the ratio survives the common dry silicate mass budget.
+BASAL_RADIUS_METERS = RADIUS_METERS - SILICATE_CUTS_METERS[-1]
+DENSITY_RATIO = (2.6910 + 0.6924 * 127 / 128) / (7.1089 - 3.8045 * 123 / 128)
+WEIGHTED_VOLUME = 4 * math.pi / 3 * (BASAL_RADIUS_METERS**3 - CORE_RADIUS_METERS**3
+                                     + DENSITY_RATIO * (RADIUS_METERS**3 - BASAL_RADIUS_METERS**3))
+BASAL_DENSITY = 0.675 * PLANET_MASS_KILOGRAMS / WEIGHTED_VOLUME
+# The upper silicate density also converts the common circulation mass rate.
 DENSITY = {
     "metal": 0.325 * PLANET_MASS_KILOGRAMS / (4 * math.pi * CORE_RADIUS_METERS**3 / 3),
-    "silicate": 0.675 * PLANET_MASS_KILOGRAMS / (4 * math.pi * (RADIUS_METERS**3 - CORE_RADIUS_METERS**3) / 3),
+    "silicate": DENSITY_RATIO * BASAL_DENSITY,
 }
 REFERENCE_ENERGY = {"metal": 4_500_000, "silicate": 4_000_000}
 DEVIATION_FIELD = "specificEnergyDeviationJoulesPerKilogram"
 # The reference grid has 21 transition planes and four silicate intervals.
 BOTTOM_SILICATE_PLANE = 21
 TOP_SILICATE_PLANE = BOTTOM_SILICATE_PLANE + len(SILICATE_CUTS_METERS)
+BASAL_PLANE = TOP_SILICATE_PLANE - 1
 MAXIMUM_HEIGHT_METERS = SILICATE_CUTS_METERS[-1] / 2
 COOLING_DEPTH_METERS = 50_000
 
@@ -43,32 +51,33 @@ def reference_radius(depth_meters):
     return radius
 
 
-def verify_hydrostatics(sample, depth):
+def reference_hydrostatics(depth):
+    # The reference pressure uses undeformed radii, even when another stock occupies the point.
     radius = reference_radius(depth)
-    # Superpose a silicate sphere and the excess density of the metal core.
-    # This two-material solution is independent of the grid's subdivision of the mantle.
-    silicate_factor = 4 * math.pi * DENSITY["silicate"] / 3
-    metal_factor = 4 * math.pi * DENSITY["metal"] / 3
-    excess_factor = metal_factor - silicate_factor
-    mass = (silicate_factor * min(radius, RADIUS_METERS)**3
-            + excess_factor * min(radius, CORE_RADIUS_METERS)**3)
+    mass = pressure = density = enclosed = bottom = 0
+    for outer, rock in ((CORE_RADIUS_METERS, DENSITY["metal"]), (BASAL_RADIUS_METERS, BASAL_DENSITY),
+                        (RADIUS_METERS, DENSITY["silicate"])):
+        factor = 4 * math.pi * rock / 3
+        if radius >= bottom:
+            mass += factor * (min(radius, outer)**3 - bottom**3)
+        if bottom <= radius < outer:
+            density = rock
+        if radius < outer:
+            # M(r) = factor*r³ + excess. Mean 1/r² on [inner, outer] is 1/(inner*outer).
+            # The central sphere has no excess. Factor out even nanometre-scale overburden.
+            inner = max(radius, bottom)
+            excess = enclosed - factor * bottom**3
+            mean = factor * (inner + outer) / 2 + (excess / (inner * outer) if bottom else 0)
+            pressure += rock * GRAVITATIONAL_CONSTANT * (outer - inner) * mean
+        enclosed += factor * (outer**3 - bottom**3)
+        bottom = outer
     gravity = GRAVITATIONAL_CONSTANT * mass / radius**2 if radius else 0
-    pressure = density = 0
-    if radius < RADIUS_METERS:
-        density = DENSITY["silicate"]
-        # Average gravity over [inner, R] uses mean(r) = (inner + R)/2 and mean(1/r²) = 1/(inner R).
-        # Multiply by the thickness directly to retain nanometre-scale overburden.
-        inner = max(radius, CORE_RADIUS_METERS)
-        mean_gravity = GRAVITATIONAL_CONSTANT * (silicate_factor * (inner + RADIUS_METERS) / 2
-                                                + excess_factor * CORE_RADIUS_METERS**3 / (inner * RADIUS_METERS))
-        pressure = density * (RADIUS_METERS - inner) * mean_gravity
-        if radius < CORE_RADIUS_METERS:
-            density = DENSITY["metal"]
-            mean_gravity = GRAVITATIONAL_CONSTANT * metal_factor * (radius + CORE_RADIUS_METERS) / 2
-            pressure += density * (CORE_RADIUS_METERS - radius) * mean_gravity
+    return {"enclosedMassKilograms": mass, "gravityMetersPerSecondSquared": gravity,
+            "pressurePascals": pressure, "referenceDensityKilogramsPerCubicMeter": density}
 
-    expected = {"enclosedMassKilograms": mass, "gravityMetersPerSecondSquared": gravity,
-                "pressurePascals": pressure, "referenceDensityKilogramsPerCubicMeter": density}
+
+def verify_hydrostatics(sample, depth):
+    expected = reference_hydrostatics(depth)
     assert sample.keys() == expected.keys(), (depth, sample)
     for field, value in expected.items():
         require_match(f"{field} at depth {depth} m", sample[field], value)
@@ -120,19 +129,30 @@ def verify_silicate(reading, energy, depth):
         depth, fraction, expected, reading)
 
 
-def sector_volume(area, lower, upper):
-    # Integrate area * (1 + height / radius)^2 between signed heights.
+def sector_volume(area, lower, upper, radius=RADIUS_METERS):
+    # Area is measured at the reference surface even when the swept face lies deeper.
     # Factoring out the thickness also preserves sub-metre displacements.
-    return area * (upper - lower) * (1 + (lower + upper) / RADIUS_METERS
-                                    + (lower**2 + lower * upper + upper**2) / (3 * RADIUS_METERS**2))
+    return area * (upper - lower) * (radius**2 + radius * (lower + upper)
+                                    + (lower**2 + lower * upper + upper**2) / 3) / RADIUS_METERS**2
+
+
+def owner_density(material, address):
+    if material == "silicate" and address["root"][2] <= BASAL_PLANE:
+        return BASAL_DENSITY
+    return DENSITY[material]
 
 
 def verify_material_profile(volume, area, *, initial):
     depth = volume["depthMeters"]
     height = volume["surfaceHeightMeters"]
-    assert type(height) in (int, float) and abs(height) <= MAXIMUM_HEIGHT_METERS, (depth, height)
+    relief = volume["relief"]
+    basal = relief["basalDisplacementMeters"]
+    assert all(type(value) in (int, float) and math.isfinite(value) for value in (height, basal))
+    assert relief["surfaceHeightMeters"] == height
+    assert max(abs(height), abs(basal), abs(height - basal)) <= MAXIMUM_HEIGHT_METERS, (depth, height, basal)
+    assert relief["thicknessMeters"] == SILICATE_CUTS_METERS[-1] + (height - basal)
     if initial:
-        assert height == 0
+        assert height == basal == 0 and "change" not in relief
     assert volume["planetRadiusMeters"] == RADIUS_METERS
     assert volume["outerBoundaryRadiusMeters"] == OUTER_RADIUS_METERS
     # Fixed cuts snap the requested ray to the grid. A moving interface uses the requested radius directly.
@@ -143,19 +163,22 @@ def verify_material_profile(volume, area, *, initial):
     base = dict(address, horizontalLevel=0, depthLevel=0, offset=[0, 0, 0])
     owner = profile["ownerAddress"]
     support = profile["ownerVolumeCubicMeters"]
-    if radius >= RADIUS_METERS - SILICATE_CUTS_METERS[-1]:
-        plane = TOP_SILICATE_PLANE + int(empty)
+    if radius >= RADIUS_METERS - SILICATE_CUTS_METERS[-2]:
+        above_base = (RADIUS_METERS - depth if basal else radius) >= BASAL_RADIUS_METERS + basal
+        plane = BASAL_PLANE + int(above_base) + int(empty)
         assert owner == dict(base, root=[*base["root"][:2], plane]), (depth, height, owner)
-        lower, upper = ((height, OUTER_RADIUS_METERS - RADIUS_METERS) if empty
-                        else (-SILICATE_CUTS_METERS[-1], height))
+        limits = (-SILICATE_CUTS_METERS[-2], basal - SILICATE_CUTS_METERS[-1],
+                  height, OUTER_RADIUS_METERS - RADIUS_METERS)
+        lower, upper = limits[plane - BASAL_PLANE:plane - BASAL_PLANE + 2]
         require_match("displaced owner volume (m³)", support, sector_volume(area, lower, upper))
     else:
         assert owner == base, (depth, owner, base)
     if owner != base:
-        assert profile["scope"] == "displaced-surface"
+        surface = max(owner["root"][2], base["root"][2]) > TOP_SILICATE_PLANE
+        assert profile["scope"] == ("displaced-surface" if surface else "displaced-base"), (depth, owner, base)
     elif owner == address:
         assert profile["scope"] == "volume"
-        if not height or radius < RADIUS_METERS - SILICATE_CUTS_METERS[-1]:
+        if not (height or basal) or radius < RADIUS_METERS - SILICATE_CUTS_METERS[-2]:
             assert support == volume["volumeCubicMeters"]
     else:
         assert profile["scope"] == "containing-volume" and support > volume["volumeCubicMeters"]
@@ -186,7 +209,7 @@ def verify_material_profile(volume, area, *, initial):
         assert "silicate" not in profile, (volume["depthMeters"], material, profile)
     mass = portion["massKilograms"]
     assert mass > 0 and profile["densityKilogramsPerCubicMeter"] == mass / profile["ownerVolumeCubicMeters"]
-    require_match("density (kg/m³)", profile["densityKilogramsPerCubicMeter"], DENSITY[material])
+    require_match("density (kg/m³)", profile["densityKilogramsPerCubicMeter"], owner_density(material, owner))
     expected = energy - REFERENCE_ENERGY[material]
     assert profile[DEVIATION_FIELD] == expected, (address, profile[DEVIATION_FIELD], expected, "J/kg")
     assert profile["ownerSpecificInternalEnergyJoulesPerKilogram"] == profile["specificInternalEnergyJoulesPerKilogram"]
@@ -216,7 +239,7 @@ def verify_voxel_material(voxel):
         assert stock["material"] == material and stock["version"] == point["version"] == 1
         assert stock["owner"] == {"volume": point["volume"], "ordinal": 0}
         assert stock["originAddress"] == point["volume"] and point["ordinal"] == 0
-        mass = share["volumeCubicMeters"] * DENSITY[material]
+        mass = share["volumeCubicMeters"] * owner_density(material, point["volume"])
         require_match("projected voxel mass (kg)", share["projectedMassKilograms"], mass)
         energy = verify_stock(stock)
         require_match("projected voxel energy (J)", share["projectedInternalEnergyJoules"], mass * energy)

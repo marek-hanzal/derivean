@@ -10,7 +10,7 @@ from mcp_client import connected, discover, game_process, open_game
 from verify_checkpoint_mcp import SITES, compare, save
 from verify_planet_geometry_mcp import verify_intersection
 from verify_shell_mcp import verify_shell_views
-from verify_surface_mcp import verify_player_ground
+from verify_surface_mcp import verify_player_ground, verify_relief
 from verify_thermal_evolution import (verify_cell_profiles, verify_inventory_evolution, verify_surface_cooling,
                                       verify_thermal_budget)
 
@@ -27,6 +27,7 @@ def observe(client, state, site):
     assert cell["seed"] == state["seed"] and cell["totalCellCount"] == state["cellCount"]
     assert cell["solarEnergyIntervalSeconds"] == state["solarEnergyIntervalSeconds"]
     verify_cell_profiles(cell, site["depthMeters"])
+    verify_relief(cell)
     verify_intersection(cell["volume"]["voxel"], site.get("voxelEdgeMeters", 0.125))
     # Run identifiers belong to one process. Compare the saved revision across restarts.
     return {**{field: value for field, value in cell.items() if field != "worldRunIdentifier"},
@@ -50,11 +51,11 @@ def verify_case(game, simulation, path, seed, sites):
         verify_thermal_budget(state["thermalBudget"])
         verify_player_ground(client, state)
         cells = [observe(client, state, site) for site in sites]
-        thicknesses = {}
+        columns = {}
         for cell in cells:
-            thickness = cell["volume"]["shellThicknessMeters"]
-            expected = thicknesses.setdefault(cell["cellIndex"], thickness)
-            assert thickness == expected, (cell["cellIndex"], state["elapsedClock"], thickness, expected, "m")
+            section = cell["volume"]["shellThicknessMeters"], cell["volume"]["relief"]
+            expected = columns.setdefault(cell["cellIndex"], section)
+            assert section == expected, (cell["cellIndex"], state["elapsedClock"], section, expected)
         return cells
 
     with (game_process(game, "--generation-inspector", "--seed", seed, "--save-checkpoint", path) as (_, endpoint),

@@ -2,7 +2,8 @@
 
 import math
 
-from verify_planet_material_mcp import (BOTTOM_SILICATE_PLANE, DENSITY, DEVIATION_FIELD, MAXIMUM_HEIGHT_METERS,
+from verify_planet_material_mcp import (BASAL_DENSITY, BASAL_PLANE, BASAL_RADIUS_METERS, BOTTOM_SILICATE_PLANE,
+                                        DENSITY, DEVIATION_FIELD, MAXIMUM_HEIGHT_METERS, SILICATE_CUTS_METERS,
                                         TOP_SILICATE_PLANE, balance_counts, sector_volume, signed_count,
                                         verify_hydrostatics, verify_material_profile, verify_voxel_material)
 from verify_silicate_strength import verify_strength
@@ -24,18 +25,27 @@ def verify_thermal_budget(budget):
     assert counts("netInput") == expected, (counts("netInput"), expected, "energy counts")
 
 
-def verify_surface_gain(area, opening, closing, gain):
-    """Compare the exact count change with the volume swept by the moving boundary."""
-    assert abs(opening) <= MAXIMUM_HEIGHT_METERS, opening
-    if gain == 0:
-        assert opening == closing, (opening, closing, "m without a mass change")
-    expected = sector_volume(area, opening, closing) * DENSITY["silicate"]
-    # The two binary64 heights can round to the same value for a tiny live transfer.
-    # Allow roundoff in both inversions and in the independent analytic density.
-    tolerance = 32 * math.ulp(max(abs(opening), abs(closing))) * area * DENSITY["silicate"]
-    actual = gain / 2**50
+def interfaces(volume):
+    return volume["surfaceHeightMeters"], volume["relief"]["basalDisplacementMeters"]
+
+
+def verify_layer_gain(area, plane, opening, closing, gain):
+    """The upper stock gains the surface sweep minus the sweep of its moving lower face."""
+    surface, base = opening
+    height, basal = closing
+    swept = sector_volume(area, base, basal, BASAL_RADIUS_METERS)
+    if plane == BASAL_PLANE:
+        density, volume, positions = BASAL_DENSITY, swept, (base, basal)
+    else:
+        density, volume = DENSITY["silicate"], sector_volume(area, surface, height) - swept
+        positions = (*opening, *closing)
+    if gain == 0 and plane == BASAL_PLANE:
+        assert base == basal, (base, basal, "m without a basal mass change")
+    # Tiny live transfers may be smaller than one rounding step of either displacement.
+    tolerance = 32 * max(map(math.ulp, positions)) * area * density
+    actual, expected = gain / 2**50, volume * density
     assert math.isclose(actual, expected, rel_tol=1e-11, abs_tol=tolerance), (
-        opening, closing, actual, expected, "kg", tolerance, "kg absolute or 1e-11 relative")
+        plane, opening, closing, actual, expected, "kg", tolerance, "kg absolute or 1e-11 relative")
 
 
 def verify_mantle_flow(cell):
@@ -62,24 +72,30 @@ def verify_mantle_flow(cell):
     gain = signed_count(flow["massGainCounts"])
     outward = list(map(signed_count, flow["outwardMassCounts"]))
     surface = list(map(signed_count, flow["outwardSurfaceMassCounts"]))
-    assert len(outward) == 6 and len(surface) == 4
+    basal = list(map(signed_count, flow["outwardBasalMassCounts"]))
+    assert len(outward) == 6 and len(surface) == len(basal) == 4 and flow["massFractionBits"] == 50
     assert flow["massGainKilograms"] == gain / 2**50
     assert flow["outwardMassKilograms"] == [count / 2**50 for count in outward]
-    # The circulation closes exactly. The free surface is already included in the lateral faces.
-    assert gain == -sum(outward) == -sum(surface), (address, gain, outward, surface)
+    # The closed circulation cancels. Each mobile layer reports only its own net lateral contribution.
+    assert gain == -sum(outward) == -sum(surface) - sum(basal), (address, gain, outward, surface, basal)
     plane = profile["ownerAddress"]["root"][2]
     assert BOTTOM_SILICATE_PLANE <= plane <= TOP_SILICATE_PLANE
-    opening = flow["openingHeightMeters"]
-    assert abs(opening) <= MAXIMUM_HEIGHT_METERS
+    assert flow["silicateLayer"] == plane - BOTTOM_SILICATE_PLANE and flow["cellIndex"] == cell["cellIndex"]
+    assert plane == TOP_SILICATE_PLANE or not any(surface)
+    assert plane == BASAL_PLANE or not any(basal)
+    opening = flow["openingHeightMeters"], flow["openingBasalDisplacementMeters"]
+    assert max(map(abs, opening)) <= MAXIMUM_HEIGHT_METERS
+    change = volume["relief"]["change"]
+    assert opening == (change["openingSurfaceHeightMeters"], change["openingBasalDisplacementMeters"])
+    assert change["durationSeconds"] == duration
+    assert start != ORIGIN or opening == (0, 0)
+    if plane >= BASAL_PLANE:
+        layer = "surface" if plane == TOP_SILICATE_PLANE else "basal"
+        assert signed_count(change[layer + "MassGainCounts"]) == gain
+        verify_layer_gain(cell["areaSquareMeters"], plane, opening, interfaces(volume), gain)
     if plane == TOP_SILICATE_PLANE:
         assert outward[5] == 0 and signed_count(flow["upperMixingHeatCounts"]) == 0
-        if start == ORIGIN:
-            assert opening == 0
-        verify_surface_gain(cell["areaSquareMeters"], opening, volume["surfaceHeightMeters"], gain)
-    else:
-        assert not any(surface) and gain == 0, (plane, surface, gain)
-        if plane == BOTTOM_SILICATE_PLANE:
-            assert outward[4] == 0
+    assert plane != BOTTOM_SILICATE_PLANE or outward[4] == 0
 
 
 def verify_cell_profiles(cell, depth, probe=None):
@@ -95,8 +111,8 @@ def verify_cell_profiles(cell, depth, probe=None):
     if probe is not None:
         assert probe["volumeDepthMeters"] == depth
         assert probe["surfaceHeightMeters"] == volume["surfaceHeightMeters"]
-        assert probe["materialProfile"] == volume["materialProfile"]
-        assert probe["hydrostatics"] == volume["hydrostatics"]
+        for field in ("materialProfile", "hydrostatics", "relief"):
+            assert probe[field] == volume[field], (depth, field)
     voxel = volume["voxel"]
     verify_voxel_material(voxel)
     for portion in volume["materialProfile"]["portions"]:
@@ -108,29 +124,31 @@ def verify_stock_change(before, after):
     """Check mass across snapshots, including two partial steps recomputed from one opening."""
     first, last = (cell["volume"] for cell in (before, after))
     initial, current = (volume["materialProfile"] for volume in (first, last))
-    if not initial["portions"] or not current["portions"]:
+    # A probe crossed by the moving base can switch between two different silicate stocks.
+    if initial["ownerAddress"] != current["ownerAddress"] or not initial["portions"]:
         return
     original, final = (balance_counts(profile["portions"][0])[0] for profile in (initial, current))
-    if "silicate" not in current or current["ownerAddress"]["root"][2] != TOP_SILICATE_PLANE:
+    plane = current["ownerAddress"]["root"][2]
+    if "silicate" not in current or plane < BASAL_PLANE:
         assert original == final, (current["ownerAddress"], original, final, "mass counts")
         return
-    verify_surface_gain(after["areaSquareMeters"], first["surfaceHeightMeters"], last["surfaceHeightMeters"],
-                        final - original)
+    verify_layer_gain(after["areaSquareMeters"], plane, interfaces(first), interfaces(last), final - original)
     if last.get("mantleFlow") is None:
         return
     flow = last["mantleFlow"]
     gain = signed_count(flow["massGainCounts"])
     if flow["start"] == before["observedClock"]:
-        assert flow["openingHeightMeters"] == first["surfaceHeightMeters"]
+        assert (flow["openingHeightMeters"], flow["openingBasalDisplacementMeters"]) == interfaces(first)
         assert final - original == gain, (original, final, gain, "mass counts")
     elif first.get("mantleFlow") and first["mantleFlow"]["start"] == flow["start"]:
         previous = first["mantleFlow"]
-        assert flow["openingHeightMeters"] == previous["openingHeightMeters"]
+        for field in ("openingHeightMeters", "openingBasalDisplacementMeters"):
+            assert flow[field] == previous[field]
         assert final - original == gain - signed_count(previous["massGainCounts"])
 
 
 def verify_inventory_evolution(before, after):
-    """Keep immutable geometry, metal energy and every nonsurface mass bit across snapshots."""
+    """Keep immutable geometry, metal energy and every stationary mass bit across snapshots."""
     assert before["cellIndex"] == after["cellIndex"] and before["areaSquareMeters"] == after["areaSquareMeters"]
     verify_stock_change(before, after)
     first, last = (cell["volume"] for cell in (before, after))
@@ -149,32 +167,35 @@ def verify_inventory_evolution(before, after):
             return value
         if value.get("material") == "silicate" and "exactBalance" in value:
             mass, _, *momentum = balance_counts(value)
-            if value["originAddress"]["root"][2] == TOP_SILICATE_PLANE:
+            if value["originAddress"]["root"][2] >= BASAL_PLANE:
                 return dict(value, exactBalance=momentum, massKilograms=None, componentMassesKilograms=None,
                             binary64MassStepKilograms=None, internalEnergyJoules=None)
             return dict(value, exactBalance=(mass, *momentum), internalEnergyJoules=None)
         return {key: None if key in thermal_fields else fixed(item) for key, item in value.items()}
 
     # The grid intersection stays fixed. Material shares and contacts can move through the metric cube.
-    crosses = first["materialProfile"]["state"] != last["materialProfile"]["state"]
+    crosses = first["materialProfile"]["ownerAddress"] != last["materialProfile"]["ownerAddress"]
     reach = math.sqrt(3) * first["voxel"]["edgeMeters"] / 2
     columns = {(part["address"]["block"], *part["address"]["root"][:2]) for part in first["voxel"]["parts"]}
-    touches_surface = crosses or any(abs(depth + volume["surfaceHeightMeters"]) <= reach for volume in (first, last))
-    if len(columns) > 1 and abs(depth) <= MAXIMUM_HEIGHT_METERS + reach:
-        # A rotated seam probe can touch a second column whose height differs from the central ray.
-        touches_surface = True
+    # A seam probe may touch another column with different displacements.
+    touches = crosses or any(abs(depth - cut + shift) <= reach
+                             for volume in (first, last)
+                             for cut, shift in zip((0, SILICATE_CUTS_METERS[-1]), interfaces(volume), strict=True))
+    if len(columns) > 1 and min(abs(depth), abs(depth - SILICATE_CUTS_METERS[-1])) <= MAXIMUM_HEIGHT_METERS + reach:
+        touches = True
 
     def stable(volume):
-        changing = ("mantleFlow", "surfaceHeightMeters", "silicateStrength", "shellThicknessMeters", "faults", "plates")
+        changing = ("mantleFlow", "relief", "surfaceHeightMeters", "silicateStrength",
+                    "shellThicknessMeters", "faults", "plates")
         result = {key: value for key, value in volume.items() if key not in changing}
         profile = result["materialProfile"].copy()
         voxel = result["voxel"].copy()
         if crosses:
             profile = {"accounting": profile["accounting"]}
             del voxel["centerMaterial"]
-        elif profile["ownerAddress"]["block"] != 6 and profile["ownerAddress"]["root"][2] >= TOP_SILICATE_PLANE:
+        elif profile["ownerAddress"]["block"] != 6 and profile["ownerAddress"]["root"][2] >= BASAL_PLANE:
             del profile["ownerVolumeCubicMeters"], profile["densityKilogramsPerCubicMeter"]
-        if touches_surface:
+        if touches:
             for field in ("shares", "contacts", "components"):
                 del voxel[field]
             # An exposed or buried portion can enter or leave the cube, but retained owners keep their identity.
@@ -182,15 +203,15 @@ def verify_inventory_evolution(before, after):
             retained = {stock["identifier"] for stock in other["voxel"]["ownerStocks"]}
             voxel["ownerStocks"] = [stock for stock in voxel["ownerStocks"] if stock["identifier"] in retained]
         else:
-            # Even a fixed cube can straddle the lower face of the variable-mass surface owner.
+            # Both mobile stocks may round their projected mass differently after transport.
             voxel["shares"] = [dict(share, projectedMassKilograms=None)
                                if share["owners"] and share["owners"][0]["name"] == "silicate"
-                               and share["owners"][0]["volume"]["root"][2] == TOP_SILICATE_PLANE else share
+                               and share["owners"][0]["volume"]["root"][2] >= BASAL_PLANE else share
                                for share in voxel["shares"]]
         return fixed(dict(result, materialProfile=profile, voxel=voxel))
 
     previous, current = stable(first), stable(last)
-    if not touches_surface:
+    if not touches:
         # The clipping planes of a moving sector can change the last bits of
         # a fully occupied cube. Allow a few rounding steps only in the
         # integrated share measures. Grid parts, contacts and stocks stay exact.
