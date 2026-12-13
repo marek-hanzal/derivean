@@ -70,7 +70,7 @@ void checkRepair(const EventTrace& trace) {
 }
 
 auto replay(auto& queue, bool inspect, bool shortened) {
-    EventStore store{startEvent(firstDay(), shortened ? 5 : 20)};
+    EventStore store{startEvent(firstDay(), shortened ? 0.5 : 2)};
     const auto initial = store.read();
     EventTrace trace;
     const auto evidence = advanceEvent(
@@ -98,6 +98,31 @@ auto replay(auto& queue, bool inspect, bool shortened) {
     compare(following->continuation.independentIntegralJoules, 11, "following integral J");
     compare(following->continuation.alertJoules, 0, "following alert J");
     return std::array{committed, following};
+}
+
+// An additional replay exposes each exact 1/40 boundary as a separate sample. The reference itself never
+// calls the graph. Binary quarter seconds and half-joules permit exact comparisons throughout this control.
+void checkQuarterSeconds(WorkQueue& queue, bool shortened, const EventStore::View& whole) {
+    EventStore store{startEvent(firstDay(), shortened ? 0.5 : 2)};
+    const auto reference = quarterSecondReference(shortened);
+    EventTrace trace;
+    for (std::size_t tick = 1; tick < reference.size(); ++tick) {
+        const auto base = store.read();
+        const auto prepared = simulation::time::prepareDayTimeSample(base->time, {1, 4}).value();
+        const auto event = advanceEvent(store, base, prepared, trace, queue);
+        const auto energies = eventEnergies(event.after);
+        const auto& expected = reference[tick];
+        const auto label = std::format(" at {}/40", tick);
+        compare(energies[0], expected.lowerJoules(), "A J" + label);
+        compare(energies[1], expected.upperJoules(), "B J" + label);
+        compare(store.read()->continuation.pendingJoules, expected.remainingReturnTicks / 2.0, "return J" + label);
+        require(event.boundaries.size() == 1 && event.boundaries.front().seconds == tick / 4.0,
+                "sample evidence contained a boundary of a previous revision");
+    }
+    const auto final = store.read();
+    require(final->time == whole->time && final->continuation == whole->continuation &&
+                final->matter->fields->internalEnergyJoules == whole->matter->fields->internalEnergyJoules,
+            "forty commitments differ from a single uninterrupted sample");
 }
 
 void checkTransition() {
@@ -161,7 +186,9 @@ void checkShortEvents() {
                 section.acceptedIntervals == section.boundaries.size() + 1 && section.repetitions > 0 &&
                 section.wakePositions == std::vector{LocalCoordinate{3, 10}, LocalCoordinate{4, 10}},
             "section evidence differs from the accepted event");
-    replay(serial, false, true);
+    checkQuarterSeconds(serial, false, baseline.front());
+    const auto shortened = replay(serial, false, true);
+    checkQuarterSeconds(serial, true, shortened.front());
     for (const auto threads : {1U, 4U}) {
         WorkQueue workers{threads};
         for (const auto order : {CompletionOrder::forward, CompletionOrder::reverse, CompletionOrder::unrestricted}) {
