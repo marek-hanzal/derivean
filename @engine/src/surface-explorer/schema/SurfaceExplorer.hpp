@@ -16,6 +16,8 @@ struct SurfaceExplorer {
     double altitudeMeters = 0.0;
     double radialVelocityMetersPerSecond = 0.0;
     bool flying = false;
+    // Altitude is relative to the floor of this column's opening or, on a fresh landing, its top.
+    bool insideSurfaceGap = false;
 };
 
 } // namespace derivean::engine::surfaceExplorer
