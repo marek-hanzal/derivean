@@ -1,4 +1,4 @@
-// 269 lines. One shared sector and edge fixture checks the load, relaxation, seams and simultaneous bounds.
+// 425 lines. One shared sector and edge fixture checks the load, relaxation, seams and simultaneous bounds.
 #include "SimulationTestSupport.hpp"
 #include "free-surface/fn/FreeSurface.hpp"
 #include "planet/constant/PlanetConstants.hpp"
@@ -28,6 +28,8 @@ struct SurfaceCase {
     std::vector<planet::MantleResponse> responses;
     std::vector<double> heights;
     std::vector<double> requests;
+    std::vector<double> mobility;
+    std::vector<planet::SurfaceExchange> columns;
     std::vector<double> changes;
 };
 
@@ -38,6 +40,8 @@ SurfaceCase surfaceCase(const world::WorldGrid& grid) {
                       std::vector<planet::MantleResponse>(4 * count, {density, 0., viscosity}),
                       std::vector<double>(count),
                       std::vector<double>(2 * count),
+                      std::vector<double>(2 * count),
+                      std::vector<planet::SurfaceExchange>(count),
                       std::vector<double>(count)};
     for (unsigned cell = 0; cell < count; ++cell) {
         const auto adjacent = world::surfaceNeighbors(grid, cell);
@@ -53,9 +57,17 @@ SurfaceCase surfaceCase(const world::WorldGrid& grid) {
     return state;
 }
 
+bool request(SurfaceCase& state, double seconds) {
+    return planet::requestSurfaceTransfer(state.grid, state.edges, state.responses, state.heights, density, gravity,
+                                          seconds, state.requests, state.mobility, state.columns);
+}
+
+bool limit(SurfaceCase& state) {
+    return planet::limitSurfaceTransfer(state.grid, state.edges, state.heights, density, state.columns, state.requests);
+}
+
 bool measure(SurfaceCase& state, double seconds) {
-    if (!planet::freeSurfaceTransfer(state.grid, state.edges, state.responses, state.heights, density, gravity, seconds,
-                                     state.requests)) {
+    if (!request(state, seconds) || !limit(state)) {
         return false;
     }
     std::ranges::fill(state.changes, 0.);
@@ -210,6 +222,147 @@ void checkPanels(int& failures, unsigned width) {
                           scale * scale, "of amplitude");
 }
 
+std::size_t edgeIndex(const SurfaceCase& state, unsigned first, unsigned second) {
+    return std::ranges::find_if(state.edges,
+                                [&](const auto& edge) {
+                                    return edge.first == first && edge.second == second;
+                                }) -
+           state.edges.begin();
+}
+
+void checkMobility(int& failures) {
+    constexpr unsigned width = 5;
+    const auto grid = world::buildWorldGrid(width, planet::referenceRadiiMeters, planet::planetReferenceRadiusMeters);
+    auto state = surfaceCase(*grid);
+    // Across +X to +Z at the middle of the seam. The two panel axes turn by a quarter turn.
+    const auto first = world::surfaceIndex(width, 0, width / 2, width - 1);
+    const auto second = world::surfaceIndex(width, 4, width - 1, width / 2);
+    const auto index = edgeIndex(state, first, second);
+    if (index == state.edges.size()) {
+        requireSimulationCondition(failures, false, "Rotated seam joins +X and +Z");
+        return;
+    }
+    state.responses[3 * grid->totalCellCount + second].dynamicViscosityPascalSeconds = 3. * viscosity;
+    // Endpoints are proportional to (1, ±tan(a), 1). The centres lie a on either side of the seam.
+    const double halfAngle = std::numbers::pi / (4. * width);
+    const double widthToDistance = std::atan(std::tan(halfAngle) / std::sqrt(2.)) / std::sin(halfAngle);
+    const double wavelength = 2. * std::numbers::pi * grid->planetRadiusMeters / width;
+    const double massPerMeter = density * wavelength * wavelength / 16. * widthToDistance;
+    const double relaxation = 4. * std::numbers::pi * (2. * viscosity) / (density * gravity * wavelength);
+    const double shortInterval = relaxation * std::log(16. / 15.);
+    // Allow rounding of the independent angular geometry, logarithm and exponential.
+    constexpr double relativeTolerance = 32. * std::numeric_limits<double>::epsilon();
+    for (double seconds : {0., shortInterval, relaxation}) {
+        // At log(16/15) relaxation times the remaining amplitude is 15/16.
+        // At one relaxation time the numerical bound already applies.
+        const double fraction = seconds == shortInterval ? 1. / 32. : 1. / 16.;
+        const double response = seconds == 0. ? 0.5 / relaxation : fraction / seconds;
+        const double expected = massPerMeter * response / gravity;
+        for (double drop : {-10., 0., 10.}) {
+            state.heights[first] = drop;
+            state.columns[first] = {99., 10., 20., 30., 40., 0., 0.};
+            if (!request(state, seconds)) {
+                requireSimulationCondition(failures, false, "Accept seam pressure request");
+                return;
+            }
+            const auto& column = state.columns[first];
+            requireSimulationCondition(failures,
+                                       column.excessHeadMeters == drop && column.maximumFallMeters == 0. &&
+                                           column.maximumRiseMeters == 0. && column.incomingKilograms == 0. &&
+                                           column.outgoingKilograms == 0. && column.incomingFraction == 1. &&
+                                           column.outgoingFraction == 1.,
+                                       "Pressure preparation resets all bounds and demands");
+            const auto inputs = std::format("+X to +Z, {} s, {} J/kg", seconds, drop * gravity);
+            requireSimulationNear(failures, inputs.c_str(), state.mobility[index], expected,
+                                  expected * relativeTolerance, "kg s/m²");
+            const double mass = state.requests[index];
+            if (seconds == 0. || drop == 0.) {
+                requireSimulationCondition(failures, mass == 0. && std::signbit(mass) == std::signbit(drop),
+                                           inputs.c_str());
+            } else {
+                const double expectedMass = massPerMeter * drop * fraction;
+                requireSimulationNear(failures, inputs.c_str(), mass, expectedMass,
+                                      std::abs(expectedMass) * relativeTolerance, "kg");
+            }
+        }
+    }
+}
+
+void checkCorrection(int& failures) {
+    const auto grid = world::buildWorldGrid(5, planet::referenceRadiiMeters, planet::planetReferenceRadiusMeters);
+    auto state = surfaceCase(*grid);
+    const auto center = grid->panelWidth * grid->panelWidth / 2;
+    const auto neighbors = world::surfaceNeighbors(*grid, center);
+    const auto west = edgeIndex(state, neighbors[0], center);
+    const auto east = edgeIndex(state, center, neighbors[1]);
+    const auto north = edgeIndex(state, center, neighbors[3]);
+    state.heights[neighbors[0]] = -8.;
+    state.heights[neighbors[1]] = 2.;
+    state.heights[neighbors[3]] = 8.;
+    state.heights[world::surfaceNeighbors(*grid, neighbors[1])[1]] = 20.;
+    if (!request(state, 1.) || !(state.requests.at(east) < 0.)) {
+        requireSimulationCondition(failures, false, "Opening pressure drives the east edge toward the centre");
+        return;
+    }
+    // A reaction reverses the east edge. Two outflows now share a four-metre fall.
+    // The north inflow competes separately and cannot replenish that budget.
+    const double capacity = -massChange(grid->cellAreasSquareMeters[center], grid->planetRadiusMeters, -4.);
+    std::ranges::fill(state.requests, 0.);
+    state.requests.at(west) = -3. * capacity;
+    state.requests.at(east) = capacity;
+    state.requests.at(north) = -0.5 * capacity;
+    requireSimulationCondition(failures, limit(state), "Accept simultaneous corrected demands");
+    // The independent cubic expansion and the integrated sector round differently.
+    const double tolerance = 8. * std::numeric_limits<double>::epsilon() * capacity;
+    requireSimulationNear(failures, "Three shares toward west", state.requests[west], -0.75 * capacity, tolerance,
+                          "kg");
+    requireSimulationNear(failures, "Reversed east edge", state.requests[east], 0.25 * capacity, tolerance, "kg");
+    requireSimulationNear(failures, "Independent northern inflow", state.requests[north], -0.5 * capacity, tolerance,
+                          "kg");
+    std::ranges::fill(state.requests, 0.);
+    state.requests[east] = 0.125 * capacity;
+    requireSimulationCondition(failures,
+                               limit(state) && state.requests[east] == 0.125 * capacity &&
+                                   state.columns[center].incomingKilograms == 0.,
+                               "Retry starts with unused pressure bounds");
+    std::ranges::fill(state.heights, 0.);
+    requireSimulationCondition(failures, request(state, 1.), "Prepare zero pressure");
+    state.requests[east] = 1.;
+    requireSimulationCondition(failures, limit(state) && state.requests[east] == 0., "No height budget at equal heads");
+}
+
+void checkInvalidInputs(int& failures) {
+    const auto grid = world::buildWorldGrid(3, planet::referenceRadiiMeters, planet::planetReferenceRadiusMeters);
+    auto state = surfaceCase(*grid);
+    const auto invalid = std::numeric_limits<double>::quiet_NaN();
+    requireSimulationCondition(failures, !request(state, -1.) && !request(state, invalid), "Reject invalid duration");
+    const auto prepare = [&](std::span<double> mobility) {
+        return planet::requestSurfaceTransfer(*grid, state.edges, state.responses, state.heights, density, gravity, 1.,
+                                              state.requests, mobility, state.columns);
+    };
+    requireSimulationCondition(failures, !prepare(state.requests) && !prepare(std::span{state.mobility}.subspan(1)),
+                               "Reject aliased mass and mobility or missing mobility");
+    requireSimulationCondition(failures, request(state, 1.), "Prepare valid limit inputs");
+    state.requests.back() = invalid;
+    requireSimulationCondition(failures, !limit(state), "Reject nonfinite correction before accumulating demands");
+    state.requests.back() = 0.;
+    state.columns.back().excessHeadMeters = invalid;
+    requireSimulationCondition(failures, !limit(state), "Reject nonfinite opening head");
+    state.columns.back().excessHeadMeters = 0.;
+    for (double height : {grid->sphericalRadiiMeters[3] - grid->planetRadiusMeters,
+                          grid->outerRadiusMeters - grid->planetRadiusMeters, invalid}) {
+        state.heights.back() = height;
+        requireSimulationCondition(failures, !request(state, 1.) && !limit(state),
+                                   "Reject invalid height in either pass");
+    }
+    state.heights.back() = 0.;
+    state.edges.back().second = grid->totalCellCount;
+    requireSimulationCondition(failures, !limit(state) && !request(state, 1.), "Reject out-of-grid endpoint");
+    state.edges.back().second = grid->totalCellCount - 1;
+    state.columns.pop_back();
+    requireSimulationCondition(failures, !limit(state) && !request(state, 1.), "Reject missing column");
+}
+
 void checkLimits(int& failures) {
     const auto grid = world::buildWorldGrid(8, planet::referenceRadiiMeters, planet::planetReferenceRadiusMeters);
     auto state = surfaceCase(*grid);
@@ -247,9 +400,9 @@ void checkLimits(int& failures) {
     requireSimulationCondition(failures, !measure(state, 1.), "Reject zero viscosity");
     state.responses.back().dynamicViscosityPascalSeconds = viscosity;
     state.edges.back().secondSide ^= 1u;
-    requireSimulationCondition(failures, !measure(state, 1.), "Reject nonreciprocal side");
+    requireSimulationCondition(failures, !limit(state) && !request(state, 1.), "Reject nonreciprocal side");
     state.edges.back() = state.edges.front();
-    requireSimulationCondition(failures, !measure(state, 1.), "Reject repeated edge");
+    requireSimulationCondition(failures, !limit(state) && !request(state, 1.), "Reject repeated edge");
 }
 
 } // namespace
@@ -262,6 +415,9 @@ int runFreeSurfaceTests() {
     checkUplift(failures);
     checkPanels(failures, 16);
     checkPanels(failures, 32);
+    checkMobility(failures);
+    checkCorrection(failures);
+    checkInvalidInputs(failures);
     checkLimits(failures);
     return failures;
 }

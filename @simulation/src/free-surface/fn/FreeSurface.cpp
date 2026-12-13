@@ -1,21 +1,15 @@
 #include "free-surface/fn/FreeSurface.hpp"
 
-#include "free-surface/schema/SurfaceExchange.hpp"
+#include "free-surface/fn/SurfaceInputs.hpp"
 #include "mantle-circulation/fn/FaceNormalStencil.hpp"
-#include "world-volume/fn/SectorVolume.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <numbers>
-#include <vector>
 
 namespace derivean::simulation::planet {
 namespace {
-
-bool positiveFinite(double value) {
-    return value > 0. && std::isfinite(value);
-}
 
 // Eksinchol, Rudge & Maclennan (2019), Appendix A, vertical velocity for
 // unit surface speed at depth z is (1 + k z) exp(-k z). Project the body
@@ -31,17 +25,9 @@ bool pressureHeads(const world::WorldGrid& grid, std::span<const MantleResponse>
                    double waveNumberPerMeter, std::span<SurfaceExchange> columns) {
     const auto& radii = grid.sphericalRadiiMeters;
     const auto radius = grid.planetRadiusMeters;
-    std::array<double, 4> weights{};
-    if (radii.size() != weights.size() + 2 || radii[weights.size()] != radius ||
-        radii.back() != grid.outerRadiusMeters || responses.size() != weights.size() * columns.size()) {
+    std::array<double, surfaceLoadLayers> weights{};
+    if (responses.size() != weights.size() * columns.size()) {
         return false;
-    }
-    double previousRadius = 0.;
-    for (double boundary : radii) {
-        if (!(boundary > previousRadius) || !std::isfinite(boundary)) {
-            return false;
-        }
-        previousRadius = boundary;
     }
     double deeper = remainingDepthMeters(radius - radii.front(), waveNumberPerMeter);
     for (unsigned layer = 0; layer < weights.size(); ++layer) {
@@ -50,19 +36,21 @@ bool pressureHeads(const world::WorldGrid& grid, std::span<const MantleResponse>
         deeper = shallower;
     }
     for (std::size_t cell = 0; cell < columns.size(); ++cell) {
-        if (!positiveFinite(grid.cellAreasSquareMeters[cell]) ||
-            !(radius + heightMeters[cell] > radii[weights.size() - 1] && radius + heightMeters[cell] < radii.back())) {
+        if (!validSurfaceColumn(grid, cell, heightMeters[cell])) {
             return false;
         }
         double support = 0.;
         for (unsigned layer = 0; layer < weights.size(); ++layer) {
             const auto& response = responses[layer * columns.size() + cell];
-            if (!positiveFinite(response.dynamicViscosityPascalSeconds)) {
+            if (!positiveFinite(response.dynamicViscosityPascalSeconds) ||
+                !positiveFinite(response.densityKilogramsPerCubicMeter) ||
+                !std::isfinite(response.expansivityPerKelvin) ||
+                !std::isfinite(response.buoyancyMetersPerSecondSquared)) {
                 return false;
             }
             support += weights[layer] * response.buoyancyMetersPerSecondSquared;
         }
-        columns[cell].excessHeadMeters = heightMeters[cell] - support;
+        columns[cell] = {.excessHeadMeters = heightMeters[cell] - support};
         if (!std::isfinite(columns[cell].excessHeadMeters)) {
             return false;
         }
@@ -72,22 +60,10 @@ bool pressureHeads(const world::WorldGrid& grid, std::span<const MantleResponse>
 
 // The same face-normal reconstruction as for closed circulation. Taking
 // centre differences directly would drive spurious flow along panel seams.
-std::optional<double> normalDifference(const world::WorldGrid& grid, const MantleEdge& edge,
-                                       std::span<const SurfaceExchange> columns) {
-    constexpr std::array<unsigned, 4> startCorner{3, 1, 0, 2};
+bool normalDifference(const world::WorldGrid& grid, const MantleEdge& edge, std::span<const SurfaceExchange> columns,
+                      double& dropMeters, double& widthToDistance) {
     const auto& corners = grid.cellPolygonCornerDirections[edge.first];
-    const auto start = startCorner[edge.firstSide];
-    const auto& opposite = grid.cellPolygonCornerDirections[edge.second];
-    const auto reverse = startCorner[edge.secondSide];
-    // Panel corner coordinates are shared exactly, including on rotated joins.
-    const auto samePoint = [](const auto& first, const auto& second) {
-        return first.coordinateX == second.coordinateX && first.coordinateY == second.coordinateY &&
-               first.coordinateZ == second.coordinateZ;
-    };
-    if (!samePoint(corners[start], opposite[(reverse + 1) % 4]) ||
-        !samePoint(corners[(start + 1) % 4], opposite[reverse])) {
-        return {};
-    }
+    const auto start = surfaceStartCorner[edge.firstSide];
     const auto chord = world::subtractVectors(corners[(start + 1) % 4], corners[start]);
     const auto normal = world::normalizeVector(world::computeCrossProduct(chord, corners[start]));
     const auto first = faceNormalStencil(grid, edge.first, edge.firstSide);
@@ -101,57 +77,26 @@ std::optional<double> normalDifference(const world::WorldGrid& grid, const Mantl
     const double distance = sampleFaceNormal(second, projection) - sampleFaceNormal(first, projection);
     const double width = 2. * std::asin(0.5 * world::computeVectorLength(chord));
     if (!positiveFinite(distance) || !positiveFinite(width)) {
-        return {};
-    }
-    return (sampleFaceNormal(first, head) - sampleFaceNormal(second, head)) * (width / distance);
-}
-
-void recordRequest(SurfaceExchange& column, double neighborHeadMeters, double outwardKilograms) {
-    const double drop = column.excessHeadMeters - neighborHeadMeters;
-    column.maximumFallMeters = std::max(column.maximumFallMeters, 0.5 * drop);
-    column.maximumRiseMeters = std::max(column.maximumRiseMeters, -0.5 * drop);
-    column.outgoingKilograms += std::max(0., outwardKilograms);
-    column.incomingKilograms += std::max(0., -outwardKilograms);
-}
-
-// Limit each direction separately. Even if all opposing requests disappear
-// during settlement, no column goes past the midpoint towards the most
-// extreme neighbouring head. Use the actual sector, including for a fall.
-bool limitRequests(SurfaceExchange& column, double heightMeters, double radius, double area, double density) {
-    const double current = radius + heightMeters;
-    const double angle = area / (radius * radius);
-    const auto capacity = [&](double change) {
-        return density * world::integratedVolumeCubicMeters(angle, current, current + change, change);
-    };
-    const double incoming = capacity(column.maximumRiseMeters);
-    const double outgoing = -capacity(-std::min(column.maximumFallMeters, current));
-    if (!std::isfinite(incoming) || !std::isfinite(outgoing) || !std::isfinite(column.incomingKilograms) ||
-        !std::isfinite(column.outgoingKilograms)) {
         return false;
     }
-    if (column.incomingKilograms > incoming) {
-        column.incomingFraction = incoming / column.incomingKilograms;
-    }
-    if (column.outgoingKilograms > outgoing) {
-        column.outgoingFraction = outgoing / column.outgoingKilograms;
-    }
+    dropMeters = sampleFaceNormal(first, head) - sampleFaceNormal(second, head);
+    widthToDistance = width / distance;
     return true;
 }
 
 } // namespace
 
-bool freeSurfaceTransfer(const world::WorldGrid& grid, std::span<const MantleEdge> edges,
-                         std::span<const MantleResponse> responses, std::span<const double> heightMeters,
-                         double densityKilogramsPerCubicMeter, double gravityMetersPerSecondSquared, double seconds,
-                         std::span<double> signedMassKilograms) {
+bool requestSurfaceTransfer(const world::WorldGrid& grid, std::span<const MantleEdge> edges,
+                            std::span<const MantleResponse> responses, std::span<const double> heightMeters,
+                            double densityKilogramsPerCubicMeter, double gravityMetersPerSecondSquared, double seconds,
+                            std::span<double> signedMassKilograms, std::span<double> mobility,
+                            std::span<SurfaceExchange> columns) {
     const auto count = grid.totalCellCount;
     const auto radius = grid.planetRadiusMeters;
-    if (!grid.panelWidth || grid.panelWidth > world::planetPanelWidth ||
-        count != world::surfaceCellCount(grid.panelWidth) || grid.cellDirections.size() != count ||
-        grid.cellPolygonCornerDirections.size() != count || grid.cellAreasSquareMeters.size() != count ||
-        heightMeters.size() != count || edges.size() != 2 * count || signedMassKilograms.size() != edges.size() ||
-        !positiveFinite(densityKilogramsPerCubicMeter) || !positiveFinite(gravityMetersPerSecondSquared) ||
-        !positiveFinite(radius) || !(seconds >= 0.) || !std::isfinite(seconds)) {
+    if (!validSurfaceInputs(grid, edges, heightMeters, densityKilogramsPerCubicMeter, columns, signedMassKilograms) ||
+        mobility.size() != edges.size() || sharedSurfaceStorage(signedMassKilograms, mobility) ||
+        sharedSurfaceStorage(heightMeters, mobility) || !positiveFinite(gravityMetersPerSecondSquared) ||
+        !(seconds >= 0.) || !std::isfinite(seconds)) {
         return false;
     }
 
@@ -168,25 +113,21 @@ bool freeSurfaceTransfer(const world::WorldGrid& grid, std::span<const MantleEdg
     if (!positiveFinite(gravityTime) || !positiveFinite(resistance) || !positiveFinite(referenceMassPerMeter)) {
         return false;
     }
-    std::vector<SurfaceExchange> columns(count);
     if (!pressureHeads(grid, responses, heightMeters, gravityMetersPerSecondSquared, waveNumber, columns)) {
         return false;
     }
 
     const auto surface = responses.last(count);
-    std::uint32_t nextSide = 0;
     for (std::size_t index = 0; index < edges.size(); ++index) {
-        const auto& edge = edges[index];
-        if (edge.first >= edge.second || edge.second >= count || edge.firstSide >= 4 || edge.secondSide >= 4 ||
-            4 * edge.first + edge.firstSide < nextSide) {
+        if (!validSurfaceEdge(grid, edges, index)) {
             return false;
         }
-        nextSide = 4 * edge.first + edge.firstSide + 1;
+        const auto& edge = edges[index];
         const double viscositySum =
             surface[edge.first].dynamicViscosityPascalSeconds + surface[edge.second].dynamicViscosityPascalSeconds;
         const double relaxation = std::max(gravityTime, resistance * viscositySum);
-        const auto difference = normalDifference(grid, edge, columns);
-        if (!difference || !positiveFinite(relaxation)) {
+        double dropMeters{}, widthToDistance{};
+        if (!positiveFinite(relaxation) || !normalDifference(grid, edge, columns, dropMeters, widthToDistance)) {
             return false;
         }
         // The two aligned neighbours contribute twice the cosine amplitude.
@@ -195,28 +136,18 @@ bool freeSurfaceTransfer(const world::WorldGrid& grid, std::span<const MantleEdg
         // For panel tangents x,y in [-1,1], the inverse metric in the
         // first angular direction is (1+x²+y²)/(1+x²), at most two.
         const double fraction = std::min(-0.5 * std::expm1(-seconds / relaxation), 1. / 16.);
-        const double request = fraction * referenceMassPerMeter * *difference;
-        if (!std::isfinite(request)) {
+        // Keep the opening request independent of division by time, even at signed zero.
+        const double request = fraction * referenceMassPerMeter * (dropMeters * widthToDistance);
+        // d(kg/s)/d(g * drop). The exponential has slope 1/(2 tau) at zero,
+        // also the representable limit if the fraction underflows.
+        const double fractionPerSecond = fraction == 0. ? 0.5 / relaxation : fraction / seconds;
+        const double sensitivity =
+            fractionPerSecond * referenceMassPerMeter * widthToDistance / gravityMetersPerSecondSquared;
+        if (!std::isfinite(request) || !positiveFinite(sensitivity)) {
             return false;
         }
         signedMassKilograms[index] = request;
-        auto& first = columns[edge.first];
-        auto& second = columns[edge.second];
-        recordRequest(first, second.excessHeadMeters, request);
-        recordRequest(second, first.excessHeadMeters, -request);
-    }
-    for (std::uint32_t cell = 0; cell < count; ++cell) {
-        if (!limitRequests(columns[cell], heightMeters[cell], radius, grid.cellAreasSquareMeters[cell],
-                           densityKilogramsPerCubicMeter)) {
-            return false;
-        }
-    }
-    for (std::size_t index = 0; index < edges.size(); ++index) {
-        const auto& first = columns[edges[index].first];
-        const auto& second = columns[edges[index].second];
-        auto& request = signedMassKilograms[index];
-        request *= request > 0. ? std::min(first.outgoingFraction, second.incomingFraction)
-                                : std::min(second.outgoingFraction, first.incomingFraction);
+        mobility[index] = sensitivity;
     }
     return true;
 }
