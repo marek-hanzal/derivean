@@ -57,11 +57,21 @@ void splitSurface(const TerrainTangent& tangent, VolumeAddress rock, Fragment co
     emit(rock, std::move(column), pieces);
 }
 
+// Leave the roof and exterior for the surface cut. Where the raised floor
+// meets or exceeds the old underside, the second cut has no free volume.
+void splitGap(const TerrainTangent& tangent, VolumeAddress rock, Fragment& column, TerrainCoordinate floor,
+              TerrainCoordinate ceiling, std::vector<TerrainPiece>& pieces) {
+    emit(rock, take(column, tangent, floor), pieces);
+    auto empty = rock;
+    ++empty.root[2];
+    emit(empty, take(column, tangent, ceiling), pieces);
+}
+
 void splitProfile(const TerrainTangent& tangent, VolumeAddress rock, Fragment column, const TerrainRift& rift,
-                  TerrainCoordinate across, TerrainCoordinate rise, TerrainCoordinate scale,
+                  TerrainCoordinate across, TerrainCoordinate rise, TerrainCoordinate scale, const LavaChannel& lava,
                   std::vector<TerrainPiece>& pieces) {
     const auto lip = riftSection(rift, rift.halfMouthMeters);
-    const auto floor = rise - scale * lip.floorHeightMeters;
+    const bool openSides = hasTerrainGap(lip) && lava.fillMeters < rift.overlapMeters;
     for (double sign : {-1., 1.}) {
         const auto distance = across * sign;
         auto flank = take(column, tangent, scale * rift.halfMouthMeters - distance);
@@ -72,14 +82,12 @@ void splitProfile(const TerrainTangent& tangent, VolumeAddress rock, Fragment co
         // opening up to the sloping underside. Cross-multiply by the
         // unscaled strip width even when the scaled width tends to zero.
         const auto span = scale * rift.halfBaseMeters - distance;
-        auto overhang = hasTerrainGap(lip) ? take(flank, tangent, span * -1.) : Fragment{};
+        auto overhang = openSides ? take(flank, tangent, span * -1.) : Fragment{};
         if (overhang) {
-            emit(rock, take(overhang, tangent, floor), pieces);
             const double width = rift.halfBaseMeters - rift.halfMouthMeters;
-            const auto underside = floor * width - span * rift.overlapMeters;
-            auto empty = rock;
-            ++empty.root[2];
-            emit(empty, take(overhang, tangent, underside), pieces);
+            const auto underside = (rise - scale * lip.floorHeightMeters) * width - span * rift.overlapMeters;
+            const auto floor = rise - scale * (lip.floorHeightMeters + lava.fillMeters);
+            splitGap(tangent, rock, overhang, floor, underside, pieces);
         }
         const auto inward = scale * riftHalfWidthMeters(rift) - distance;
         const auto surface = rise * rift.flankWidthMeters - inward * riftLipMeters(rift, sign);
@@ -87,8 +95,12 @@ void splitProfile(const TerrainTangent& tangent, VolumeAddress rock, Fragment co
         splitSurface(tangent, rock, std::move(flank), surface, pieces);
     }
     if (column && rift.halfMouthMeters > 0.) {
-        const auto bottom = rise - scale * riftSection(rift, 0.).surfaceHeightMeters;
-        splitSurface(tangent, rock, std::move(column), bottom, pieces);
+        const auto mouth = riftSection(rift, 0., lava);
+        if (hasTerrainGap(mouth)) {
+            splitGap(tangent, rock, column, rise - scale * mouth.floorHeightMeters,
+                     rise - scale * mouth.ceilingHeightMeters, pieces);
+        }
+        splitSurface(tangent, rock, std::move(column), rise - scale * mouth.surfaceHeightMeters, pieces);
     }
 }
 
@@ -145,12 +157,12 @@ bool carveProfile(const MetricCube& cube, const TerrainTangent& tangent, VolumeA
         }
     };
     const auto carveStrip = [&](Fragment strip, TerrainCoordinate transverse, TerrainCoordinate height,
-                                TerrainCoordinate scale) {
+                                TerrainCoordinate scale, const LavaChannel& lava) {
         for (double sign : {-1., 1.}) {
             exclude(strip, scale * halfWidth - transverse * sign);
         }
         if (strip) {
-            splitProfile(tangent, rock, std::move(strip), rift, transverse, height, scale, pieces);
+            splitProfile(tangent, rock, std::move(strip), rift, transverse, height, scale, lava, pieces);
         }
     };
     for (auto& window : pending) {
@@ -170,11 +182,11 @@ bool carveProfile(const MetricCube& cube, const TerrainTangent& tangent, VolumeA
             auto end = take(column, tangent, join);
             if (end) {
                 const auto remainingLength = denominator * rift.halfLengthMeters - outward;
-                carveStrip(std::move(end), across * tip, rise * tip, remainingLength);
+                carveStrip(std::move(end), across * tip, rise * tip, remainingLength, {});
             }
         }
         if (column && tip < rift.halfLengthMeters) {
-            carveStrip(std::move(column), across, rise, denominator);
+            carveStrip(std::move(column), across, rise, denominator, rift.lava);
         }
     }
     return true;
