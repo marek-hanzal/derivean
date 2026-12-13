@@ -1,5 +1,6 @@
 #include "world-terrain-range/fn/TerrainHeightRange.hpp"
 
+#include "world-lava/fn/LavaRelief.hpp"
 #include "world-terrain-base/fn/InteriorBubble.hpp"
 #include "world-terrain-base/fn/TerrainBase.hpp"
 #include "world-terrain/fn/BuildTerrain.hpp"
@@ -76,7 +77,9 @@ std::optional<TerrainHeightRange> terrainHeightRange(const Terrain& terrain,
     right += padding;
     bottom -= padding;
     top += padding;
-    if (left <= 0. || right >= 1. || bottom <= 0. || top >= 1. || !excludesRifts(terrain, cell, corners)) {
+    // The entire lobe can lie inside the hull without reaching a single corner.
+    if (left <= 0. || right >= 1. || bottom <= 0. || top >= 1. || !excludesRifts(terrain, cell, corners) ||
+        (!terrain.lava.lobes.empty() && !excludesLava(terrain.lava, cell, terrain.radiusMeters, corners))) {
         return {};
     }
     if (terrain.base.patches.empty()) {

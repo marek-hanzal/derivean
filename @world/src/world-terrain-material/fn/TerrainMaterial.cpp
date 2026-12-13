@@ -83,7 +83,8 @@ bool measureTerrain(const MaterialInventory& inventory, const MetricCube& cube, 
     const auto& grid = *inventory.grid;
     // The undisturbed reference sphere already has exact curved contacts,
     // including the topology of a grazing probe.
-    if (terrain.rifts.empty() && terrain.minimumHeightMeters == 0. && terrain.maximumHeightMeters == 0.) {
+    if (terrain.rifts.empty() && terrain.lava.lobes.empty() && terrain.minimumHeightMeters == 0. &&
+        terrain.maximumHeightMeters == 0.) {
         return true;
     }
     const auto [minimum, maximum] = radialExtent(cube);
