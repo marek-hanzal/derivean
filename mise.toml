@@ -27,7 +27,7 @@ description = "Check small CPU integrations"
 run = "mise -C @simulation run test-integration"
 
 [tasks.test-engine]
-description = "Run headless camera, scheduling and Jolt checks"
+description = "Run CPU graph execution, worker queue, camera and Jolt checks"
 run = "mise -C @app run test-engine"
 
 [tasks.test]

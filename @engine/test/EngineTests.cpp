@@ -2,6 +2,7 @@
 #include "camera/fn/CameraOperations.hpp"
 #include "jolt/service/JoltLibrary.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
+#include "work-queue/WorkQueueTests.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -48,5 +49,7 @@ int main() {
     const bool registration = initialized && checkJolt();
     std::printf("Worker joined, camera %s, Jolt registration and shutdown %s\n", camera ? "PASS" : "FAIL",
                 registration ? "PASS" : "FAIL");
-    return camera && registration && derivean::engine::test::checkExecution() ? 0 : 1;
+    const bool queue = derivean::engine::test::checkWorkQueue();
+    const bool execution = derivean::engine::test::checkExecution();
+    return camera && registration && queue && execution ? 0 : 1;
 }

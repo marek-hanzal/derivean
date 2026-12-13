@@ -33,7 +33,9 @@ int runNarrowVolumeTests();
 int runMatterTests();
 int runMaterialGeometryTests();
 int runMaterialPropertiesTests();
+int runPhysicalTransferTests();
 int runPlanetChronologyTests();
+int runSampleTimeTests();
 int runSignedClockOffsetContinuityTests();
 int runSilicateThermalTests();
 int runSimulationClockRolloverContinuityTests();
@@ -77,7 +79,9 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "matter", .integration = runMatterTests},
     {.name = "materialGeometry", .core = runMaterialGeometryTests},
     {.name = "materialProperties", .core = runMaterialPropertiesTests},
+    {.name = "physicalTransfer", .core = runPhysicalTransferTests},
     {.name = "planetChronology", .core = runPlanetChronologyTests},
+    {.name = "sampleTime", .core = runSampleTimeTests},
     {.name = "signedClockOffsetContinuity", .core = runSignedClockOffsetContinuityTests},
     {.name = "silicateThermal", .core = runSilicateThermalTests},
     {.name = "simulationClockRollover", .core = runSimulationClockRolloverContinuityTests},
