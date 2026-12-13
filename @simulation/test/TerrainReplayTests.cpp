@@ -25,7 +25,9 @@
 namespace derivean::simulation::test {
 namespace {
 
-constexpr std::uint32_t markerIndex = 698;
+// The original bare-rock control at 698 is now filled by lava. Keep both
+// that filled point and a separate isolated, still mobile roof at 821.
+constexpr std::uint32_t markerIndex = 821;
 
 planet::PlanetState cooledBoundary() {
     // Only the reference grid can be checkpointed. Start hot at a long
@@ -54,11 +56,11 @@ std::shared_ptr<const world::Terrain> referenceTerrain(const planet::PlanetState
                                           (grid.planetRadiusMeters - radii.at(radii.size() - 3)));
     const auto profile = planet::resolveRift(marker, markerIndex, grid.planetRadiusMeters, thicknessMeters);
     if (!profile || profile->halfLengthMeters == 0.) {
-        throw std::runtime_error("Seed 42 marker 698 must have a resolved closing profile");
+        throw std::runtime_error("Seed 42 marker 821 must have a resolved closing profile");
     }
     auto terrain = world::buildTerrain(grid, inventory.surfaceDisplacementsMeters, {*profile});
     if (!terrain || terrain->indices.size() != 1) {
-        throw std::runtime_error("Seed 42 marker 698 must fit inside a single owner");
+        throw std::runtime_error("Seed 42 marker 821 must fit inside a single owner");
     }
     return terrain;
 }
@@ -80,12 +82,12 @@ void checkPublished(int& failures, const world::MaterialInventory& inventory, wo
     }
     const auto found = std::ranges::find(terrain->rifts, markerIndex, &world::TerrainRift::markerIndex);
     requireSimulationCondition(failures, found != terrain->rifts.end() && sameProfile(*found, reference.rifts.front()),
-                               (std::string(stage) + " carries the closing frame and complete profile of 698").c_str());
+                               (std::string(stage) + " carries the closing frame and complete profile of 821").c_str());
     const auto expected = world::terrainColumn(reference, direction);
     const auto actual = world::terrainColumn(*terrain, direction);
     char description[384];
     std::snprintf(description, sizeof(description),
-                  "%s marker 698, exact floor/ceiling/top in m, expected %.17g/%.17g/%.17g, actual %.17g/%.17g/%.17g",
+                  "%s marker 821, exact floor/ceiling/top in m, expected %.17g/%.17g/%.17g, actual %.17g/%.17g/%.17g",
                   stage, expected.floorHeightMeters, expected.ceilingHeightMeters, expected.surfaceHeightMeters,
                   actual.floorHeightMeters, actual.ceilingHeightMeters, actual.surfaceHeightMeters);
     requireSimulationCondition(failures,
@@ -109,10 +111,24 @@ int runTerrainReplayTests() {
     // states. Keep this direction fixed as the marker moves during replay.
     const auto direction = world::normalizeVector(world::addVectors(
         world::scaleVector(marker.direction, start.grid->planetRadiusMeters), world::scaleVector(marker.normal, 2.)));
+    const auto& filled = partial.materials->mantleFlow->faults->markers.at(698);
+    const auto filledDirection = world::normalizeVector(world::addVectors(
+        world::scaleVector(filled.direction, start.grid->planetRadiusMeters), world::scaleVector(filled.normal, 2.)));
+    const auto filledPoint = world::scaleVector(filledDirection, start.grid->planetRadiusMeters + 8.);
+    const auto filledProfile = [&](const world::MaterialInventory& inventory) {
+        const auto& rifts = inventory.terrain->rifts;
+        const auto profile = std::ranges::find(rifts, 698U, &world::TerrainRift::markerIndex);
+        const auto section = world::terrainColumn(*inventory.terrain, filledDirection);
+        return profile != rifts.end() && profile->lava.fillMeters > 0. && !world::hasTerrainGap(section) &&
+               section.faultMarkerIndex == 698 &&
+               world::materialAtPoint(inventory, filledPoint).state == world::MaterialState::Single;
+    };
+    requireSimulationCondition(failures, filledProfile(*partial.materials->inventory),
+                               "Lava fills the original 698 side gap at +8 m");
     const auto partialReference = referenceTerrain(partial);
     checkPublished(failures, *partial.materials->inventory, direction, *partialReference, "Partial tick");
 
-    const auto point = world::scaleVector(direction, start.grid->planetRadiusMeters + 8.);
+    const auto point = world::scaleVector(direction, start.grid->planetRadiusMeters - 6.);
     std::shared_ptr<const world::Terrain> finalReference;
     world::MaterialRegion finalRock;
     {
@@ -122,7 +138,7 @@ int runTerrainReplayTests() {
         checkPublished(failures, *direct.materials->inventory, direction, *finalReference, "Direct");
         requireSimulationCondition(
             failures, marker.direction != direct.materials->mantleFlow->faults->markers.at(markerIndex).direction,
-            "Marker 698 moves between the partial and final states");
+            "Marker 821 moves between the partial and final states");
     }
     {
         const auto continued = planet::advancePlanet(partial, end).value();
@@ -142,6 +158,8 @@ int runTerrainReplayTests() {
     world::evictStoredBlocks(*restored.materials->inventory);
     checkPublished(failures, *restored.materials->inventory, direction, *partialReference, "Cold load");
 
+    requireSimulationCondition(failures, filledProfile(*restored.materials->inventory),
+                               "Rebuilt 698 retains rock instead of the former gap");
     const auto resumed = planet::advancePlanet(restored, end).value();
     checkPublished(failures, *resumed.materials->inventory, direction, *finalReference, "Cold continuation");
     requireSimulationCondition(failures,
@@ -149,7 +167,7 @@ int runTerrainReplayTests() {
                                        world::MaterialState::Empty &&
                                    finalRock.state == world::MaterialState::Single &&
                                    world::materialAtPoint(*resumed.materials->inventory, point) == finalRock,
-                               "At +8 m the saved gap fills with the same rock owner as in the direct step");
+                               "At -6 m the saved gap fills with the same rock owner as in the direct step");
     return failures;
 }
 

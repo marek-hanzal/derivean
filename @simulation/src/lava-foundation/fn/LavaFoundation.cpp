@@ -40,7 +40,14 @@ bool fitChannel(world::TerrainRift* rift, world::LavaDeposit& deposit, double de
             if (space < deposit.gapVolumeCubicMeters) {
                 deposit.gapVolumeCubicMeters = space;
             }
-            rift->lava = {depth, deposit.gapVolumeCubicMeters / area, thickness};
+            // The product and division by area, followed by two height
+            // sums, can put a full channel one spacing above its low lip.
+            // Direct the projection error into air, never either rock stock.
+            double gap = deposit.gapVolumeCubicMeters / area;
+            if (depth + gap + thickness > limit) {
+                gap = std::min(gap, std::max(0., std::nextafter(limit - thickness, 0.) - depth));
+            }
+            rift->lava = {depth, gap, thickness};
             return true;
         }
         floor += roof;
