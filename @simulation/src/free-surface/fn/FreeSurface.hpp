@@ -2,6 +2,7 @@
 
 #include "free-surface/schema/SurfaceExchange.hpp"
 #include "mantle-flow/schema/MantleEdge.hpp"
+#include "plate-transport/schema/PlateSection.hpp"
 #include "world-grid/schema/WorldGrid.hpp"
 
 #include <optional>
@@ -9,12 +10,13 @@
 
 namespace derivean::simulation::planet {
 
-// Keep the opening heads from requestReliefTransfer. Recount both directions after
-// any signed correction, then settle the bounded masses together with circulation.
+// Reuse the opening heads, sections and signed wall responses from requestReliefTransfer.
+// Empty sections mean two mobile interfaces. A zero shear modulus leaves one common mode.
 [[nodiscard]] bool limitSurfaceTransfer(const world::WorldGrid& grid, std::span<const MantleEdge> edges,
                                         std::span<const double> heightMeters, double densityKilogramsPerCubicMeter,
-                                        std::span<SurfaceExchange> columns, std::span<double> signedMassKilograms,
-                                        std::span<double> basalMassKilograms);
+                                        std::span<const PlateSection> sections, std::span<const double> mobility,
+                                        std::span<const double> basalMobility, std::span<SurfaceExchange> columns,
+                                        std::span<double> signedMassKilograms, std::span<double> basalMassKilograms);
 
 // Net change since assembly in a sector of fixed solid angle. Positive is outward.
 [[nodiscard]] std::optional<double> surfaceHeightMeters(double referenceRadiusMeters, double cellAreaSquareMeters,
