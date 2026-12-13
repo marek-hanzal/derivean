@@ -147,7 +147,7 @@ nlohmann::json buildPlanetMcpState(const PlanetMcpStateInput& input) {
             {"moonAboveHorizon", input.skyObservation.moonAboveHorizon},
         }},
     };
-    for (const auto* field : {"faults", "hydrostatics", "magma", "plates", "relief", "supportDurationSeconds",
+    for (const auto* field : {"faults", "hydrostatics", "lava", "magma", "plates", "relief", "supportDurationSeconds",
                               "shellThicknessMeters", "silicateStrength"}) {
         if (auto reading = volume.find(field); reading != volume.end()) {
             state.at("probedCell")[field] = std::move(*reading);

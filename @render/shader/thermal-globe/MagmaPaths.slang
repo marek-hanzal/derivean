@@ -30,7 +30,7 @@ float magmaMarkerDistancePixels(uint cell, float3 marker, float2 clipCoordinates
     return length((projected - clipCoordinates) / pixelSize);
 }
 
-// The fill describes the column's strongest transfer. Limit the ring to its
+// The ring marks the strongest magma transfer or lava pulse. Limit it to its
 // owner and fade it when the whole column is only a few pixels across.
 float3 drawMagmaPath(float3 color, GlobeRegion region, float3 direction, float3 rightStep, float3 downStep,
                      float2 clipCoordinates, float2 pixelSize, float coverage) {

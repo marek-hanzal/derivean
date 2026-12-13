@@ -1,5 +1,5 @@
 <rml>
-<!-- 295 lines keep the single embedded HUD document and its shared panels in one RmlUi context. -->
+<!-- 300 lines keep the single embedded HUD document and its shared panels in one RmlUi context. -->
 <head>
     <title>DeRivean · Planet surface</title>
     <link type="text/rcss" href="hud.rcss"/>
@@ -73,6 +73,7 @@
                 </div>
                 <div id="surface-inspector-scroll" class="surface-inspector-scroll">
                     <div id="surface-inspector-location" class="surface-inspector-page">
+                        <div id="probe-lava" class="surface-inspector-section" style="display: none;"></div>
                         <div id="probe-magma" class="surface-inspector-section" style="display: none;"></div>
                         <div id="probe-relief" class="surface-inspector-section" style="display: none;">
                             <div id="relief-heading" class="panel-heading"></div>
@@ -226,6 +227,10 @@
                 <span id="surface-map-minimum" class="metric-value"></span>
                 <span id="surface-map-here" class="metric-label"></span>
                 <span id="surface-map-maximum" class="metric-value"></span>
+            </div>
+            <div id="lava-legend" style="display: none;">
+                <div id="lava-local" class="metric-value"></div>
+                <div id="lava-key" class="metric-label"></div>
             </div>
             <div id="magma-legend" style="display: none;">
                 <div id="magma-key" class="metric-row" style="margin-bottom: 0;">

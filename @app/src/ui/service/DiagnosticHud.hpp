@@ -154,6 +154,7 @@ class DiagnosticHud {
 
     void publishReliefReadings(const render::world::PlanetSurfaceMap& map, std::size_t cell,
                                const std::shared_ptr<const simulation::planet::PlanetMaterials>& materials);
+    void publishLavaReadings(const render::world::PlanetSurfaceMap& map, std::optional<std::uint32_t> cell);
     void publishMagmaReadings(const render::world::PlanetSurfaceMap& map, std::optional<std::uint32_t> cell);
     void publishPlateReadings(const render::world::PlanetSurfaceMap& map, std::size_t cell);
     void publishFaultReadings(const render::world::PlanetSurfaceMap& map, std::size_t cell);
@@ -177,6 +178,9 @@ class DiagnosticHud {
     bool displayedShellFromLayer_ = false;
     std::weak_ptr<const simulation::planet::PlanetMaterials> displayedReliefMaterials_;
     std::size_t displayedReliefCell_{};
+    std::weak_ptr<const world::MaterialInventory> displayedLavaInventory_;
+    std::weak_ptr<const simulation::planet::MantleFlow> displayedLavaFlow_;
+    std::optional<std::uint32_t> displayedLavaCell_;
     std::weak_ptr<const simulation::planet::MantleFlow> displayedMagmaFlow_;
     std::optional<std::uint32_t> displayedMagmaCell_;
     std::weak_ptr<const simulation::planet::MantleFlow> displayedPlateFlow_;

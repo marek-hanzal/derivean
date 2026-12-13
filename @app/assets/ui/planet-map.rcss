@@ -108,6 +108,7 @@
     pointer-events: auto;
 }
 
+#lava-legend,
 #relief-legend,
 #plate-legend,
 #fault-legend,
@@ -128,6 +129,7 @@
     overflow-y: auto;
 }
 
+#lava-legend div,
 #relief-legend div,
 #voxel-reading div {
     display: block;

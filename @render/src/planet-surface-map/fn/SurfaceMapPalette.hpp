@@ -20,6 +20,7 @@ namespace derivean::render::world {
     switch (mode) {
     case Mode::SolarIrradiance:
         return {minimum, std::max(1600.0, maximum)};
+    case Mode::Lava:
     case Mode::Magma:
     case Mode::SolarEnergy:
         // Zero stays at the base of the ramp even when the observed minimum is positive.
@@ -80,7 +81,7 @@ namespace derivean::render::world {
     if ((mode == Mode::ShearStrength || mode == Mode::ShellThickness) && value == 0.) {
         return 0.;
     }
-    return mode == Mode::SolarEnergy ? 0.0 : 0.5;
+    return mode == Mode::SolarEnergy || mode == Mode::Lava ? 0.0 : 0.5;
 }
 
 // Diagnostic display colors shared by the grid and legend.
@@ -108,6 +109,11 @@ namespace derivean::render::world {
     };
     // Positive arrivals only. Intrusions and inactive cells have separate swatches.
     static constexpr std::array magmaColors{glm::vec3{236, 82, 26}, glm::vec3{255, 151, 34}, glm::vec3{255, 226, 91}};
+    // Separate even the smallest positive deposit from the dark unoccupied cells.
+    static constexpr std::array lavaColors{
+        glm::vec3{98, 86, 157},   glm::vec3{171, 102, 167}, glm::vec3{228, 129, 128},
+        glm::vec3{251, 180, 103}, glm::vec3{255, 242, 174},
+    };
     static constexpr std::array deviationColors{
         glm::vec3{20, 33, 99},   glm::vec3{23, 75, 156},   glm::vec3{23, 124, 191},
         glm::vec3{76, 182, 232}, glm::vec3{245, 245, 245}, glm::vec3{255, 163, 83},
@@ -117,6 +123,8 @@ namespace derivean::render::world {
     switch (mode) {
     case Mode::Magma:
         return magmaColors;
+    case Mode::Lava:
+        return lavaColors;
     case Mode::Relief:
         return reliefColors;
     case Mode::SurfaceHeight:
@@ -152,8 +160,13 @@ namespace derivean::render::world {
                                                engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
     const auto colors = surfaceMapPalette(mode);
     const double bounded = std::isfinite(fraction) ? std::clamp(fraction, 0.0, 1.0) : 0.5;
-    const double weightOnRamp =
-        mode == engine::camera::OrbitalDiagnosticOverlayMode::Magma ? std::sqrt(bounded) : bounded;
+    using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
+    if (mode == Mode::Lava && bounded == 0.) {
+        return glm::vec3{19, 25, 39} / 255.f;
+    }
+    const double weightOnRamp = mode == Mode::Lava    ? std::cbrt(bounded)
+                                : mode == Mode::Magma ? std::sqrt(bounded)
+                                                      : bounded;
     const double position = weightOnRamp * (colors.size() - 1U);
     const auto first = std::min(static_cast<std::size_t>(position), colors.size() - 2U);
     const float weight = static_cast<float>(position - static_cast<double>(first));
