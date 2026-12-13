@@ -56,7 +56,8 @@ bool beginPlanetTick(PlanetSurfaceSessionState& session, const SimulationClock& 
     if (!isPlanetGenerationComplete(session.timeline.confirmedClock)) {
         session.activeGenerationStepStart = std::chrono::steady_clock::now();
     }
-    session.planetWorker->request({session.planetState, target, intervalSeconds, tickCount});
+    session.planetWorker->request({session.planetState, target, session.worldRunIdentifier, session.snapshotRevision,
+                                   session.surfaceMap.volumeDepthMeters, intervalSeconds, tickCount});
     return true;
 } catch (const std::exception& failure) {
     std::fprintf(stderr, "[surface] Tick admission failed: %s\n", failure.what());

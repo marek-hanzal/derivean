@@ -85,11 +85,12 @@ bool setVolumeDepth(PlanetSurfaceMap& map, double depthMeters) {
     return true;
 }
 
-PlanetSurfaceMap buildPlanetSurfaceMap(
-    std::shared_ptr<const ::derivean::world::WorldGrid> grid, std::uint64_t visualRevision,
-    std::uint64_t worldRunIdentifier, std::uint64_t snapshotRevision, std::span<const double> wattsPerSquareMeter,
-    std::shared_ptr<const ::derivean::world::MaterialInventory> inventory,
-    std::shared_ptr<const simulation::planet::HydrostaticProfile> hydrostaticProfile) {
+PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const ::derivean::world::WorldGrid> grid,
+                                       std::uint64_t visualRevision, std::uint64_t worldRunIdentifier,
+                                       std::uint64_t snapshotRevision, std::span<const double> wattsPerSquareMeter,
+                                       std::shared_ptr<const ::derivean::world::MaterialInventory> inventory,
+                                       std::shared_ptr<const simulation::planet::HydrostaticProfile> hydrostaticProfile,
+                                       double depthMeters) {
     PlanetSurfaceMap surfaceMap{
         .grid = std::move(grid),
         .worldRunIdentifier = worldRunIdentifier,
@@ -103,7 +104,7 @@ PlanetSurfaceMap buildPlanetSurfaceMap(
         .solarEnergy = {},
     };
     if (surfaceMap.grid) {
-        if (!setVolumeDepth(surfaceMap, 0.)) {
+        if (!setVolumeDepth(surfaceMap, depthMeters)) {
             return {};
         }
         surfaceMap.visualRevision = visualRevision;

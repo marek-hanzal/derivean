@@ -47,14 +47,15 @@ namespace derivean::application {
 
 [[nodiscard]] inline std::optional<render::world::PlanetSurfaceMap> buildPlanetSessionMap(
     const simulation::planet::PlanetState& planet, std::uint64_t visualRevision, std::uint64_t worldRunIdentifier,
-    std::uint64_t snapshotRevision) {
+    std::uint64_t snapshotRevision, double depthMeters = 0.) {
     if (!planet.grid || !planet.materials || !planet.materials->inventory ||
         planet.materials->inventory->grid != planet.grid) {
         return {};
     }
     auto map = render::world::buildPlanetSurfaceMap(planet.grid, visualRevision, worldRunIdentifier, snapshotRevision,
                                                     planet.incidentSolarIrradianceWattsPerSquareMeter,
-                                                    planet.materials->inventory, planet.materials->hydrostaticProfile);
+                                                    planet.materials->inventory, planet.materials->hydrostaticProfile,
+                                                    depthMeters);
     if (const auto& energy = planet.incidentSolarEnergy) {
         map.solarEnergy = render::world::buildSolarEnergyLayer(energy->joulesPerSquareMeter, energy->durationSeconds);
     }

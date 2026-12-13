@@ -44,6 +44,28 @@ inline bool verifyPlanetPublication() {
     if (!rolledBack() || requestPlanetAdvance(session, intervalSeconds)) {
         return false;
     }
+    // A job must identify its own run even if a different session shares the same immutable input.
+    ++session.worldRunIdentifier;
+    ++session.surfaceMap.worldRunIdentifier;
+    if (drainPlanet(session) || !rolledBack()) {
+        std::fprintf(stderr, "[planet-ticks] Foreign run committed %llu ticks, expected zero\n",
+                     static_cast<unsigned long long>(session.timeline.completedTicks));
+        return false;
+    }
+    if (requestPlanetAdvance(session, intervalSeconds)) {
+        return false;
+    }
+    // A stale result cannot advance another revision of the same run.
+    ++session.snapshotRevision;
+    ++session.surfaceMap.snapshotRevision;
+    if (drainPlanet(session) || session.snapshotRevision != 2 || map.snapshotRevision != 2) {
+        return false;
+    }
+    --session.snapshotRevision;
+    --session.surfaceMap.snapshotRevision;
+    if (!rolledBack() || requestPlanetAdvance(session, intervalSeconds)) {
+        return false;
+    }
     // A replacement holder can reference the same immutable inventory. The worker must still
     // have consumed exactly the version being advanced at publication.
     const auto replacement = std::make_shared<const PlanetMaterials>(*initialPlanet.materials);
@@ -79,7 +101,8 @@ inline bool verifyPlanetPublication() {
     const auto target = advanceSimulationClock(session.planetState.clock, jumpSeconds);
     return !requestPlanetAdvance(session, jumpSeconds) && drainPlanet(session) &&
            areSimulationClocksEqual(session.timeline.confirmedClock, target) &&
-           session.planetState.materials == replacement && session.planetState.grid == initialPlanet.grid &&
+           matchesPlanetGeometry(session.planetState, map) && session.planetState.grid == initialPlanet.grid &&
+           map.hydrostaticProfile == initialPlanet.materials->hydrostaticProfile &&
            map.cellVolume.values == initialVolumes && map.visualRevision > previousRevision &&
            map.snapshotRevision == 3 && session.snapshotRevision == 3 && !session.planetState.incidentSolarEnergy &&
            render::world::isEmptyPlanetSurfaceMapLayer(map.solarEnergy) &&

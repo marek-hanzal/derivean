@@ -1,7 +1,7 @@
 #include "planet-step/service/PlanetStepWorker.hpp"
 
 #include "planet-chronology/fn/PlanPlanetAdvance.hpp"
-#include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
+#include "planet-session/fn/PlanetSessionMap.hpp"
 #include "planet/fn/PlanetState.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 
@@ -14,19 +14,18 @@ namespace derivean::application {
 
 namespace {
 void preparePlanetStep(PlanetStepResult& result, const simulation::planet::PlanetState& confirmed,
-                       simulation::planet::StepProgress* progress) {
+                       const PlanetStepRequest& request, simulation::planet::StepProgress* progress) {
     const auto start = std::chrono::steady_clock::now();
     result.inputClock = confirmed.clock;
     result.inputMaterials = confirmed.materials;
     auto candidate = simulation::planet::advancePlanet(confirmed, result.target, progress);
     if (candidate && !(progress && progress->cancelled.load(std::memory_order_relaxed))) {
-        result.solarIrradiance =
-            render::world::buildSolarIrradianceLayer(candidate->incidentSolarIrradianceWattsPerSquareMeter);
-        if (const auto& energy = candidate->incidentSolarEnergy) {
-            result.solarEnergy =
-                render::world::buildSolarEnergyLayer(energy->joulesPerSquareMeter, energy->durationSeconds);
+        // The writer assigns the visual revision only after reconciling intervening view changes.
+        if (auto map = buildPlanetSessionMap(*candidate, 0, request.worldRunIdentifier, request.snapshotRevision + 1,
+                                             request.volumeDepthMeters)) {
+            result.surfaceMap = std::move(*map);
+            result.candidate = std::move(candidate);
         }
-        result.candidate = std::move(candidate);
     }
     result.computeWallMilliseconds =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -133,7 +132,7 @@ void PlanetStepWorker::run(std::stop_token stop) {
                 auto& result = results.emplace_back();
                 result.target = target;
                 // Only the admitted tick can report progress. Later pulses are speculative.
-                preparePlanetStep(result, confirmed, index == 0 ? progress.get() : nullptr);
+                preparePlanetStep(result, confirmed, request, index == 0 ? progress.get() : nullptr);
                 if (!result.candidate || result.candidate->materials != result.inputMaterials ||
                     index + 1 == request.tickCount ||
                     (!isPlanetGenerationComplete(confirmed.clock) && isPlanetGenerationComplete(target))) {
@@ -143,6 +142,7 @@ void PlanetStepWorker::run(std::stop_token stop) {
                 if (!next) {
                     break;
                 }
+                ++request.snapshotRevision;
                 target = *next;
             }
         } catch (const std::exception& failure) {
