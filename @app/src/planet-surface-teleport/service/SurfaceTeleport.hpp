@@ -4,31 +4,34 @@
 #include "world/service/OrbitalGlobePicker.hpp"
 
 #include <cstdint>
+#include <memory>
 
 namespace derivean::engine::surfaceExplorer {
 struct SurfaceExplorer;
-}
+struct SurfaceRelief;
+} // namespace derivean::engine::surfaceExplorer
 
 namespace derivean::application {
 
-// Retains the projection and snapshot identity of the presented surface while the GPU reads the crosshair pixel.
+// Keep the presented and in-flight frames separate. A later draw may precede the GPU readback.
 class SurfaceTeleport {
   public:
     [[nodiscard]] bool initialize(const render::device::GraphicsDevice& graphicsDevice);
     void rememberPresentedDepth(SDL_GPUTexture* depth, glm::uvec2 sizePixels,
                                 const render::world::SurfaceDepthProjection& projection,
                                 const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
-                                std::uint64_t worldRunIdentifier = 0U, std::uint64_t reliefRevision = 0U) noexcept;
+                                std::uint64_t worldRunIdentifier,
+                                const std::shared_ptr<const engine::surfaceExplorer::SurfaceRelief>& relief) noexcept;
     void request();
 
     [[nodiscard]] bool pending() const noexcept {
-        return awaitingDestination_;
+        return requestedRelief_ != nullptr;
     }
 
     void cancel() noexcept;
     [[nodiscard]] bool applyCompleted(engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
-                                      std::uint64_t currentWorldRunIdentifier = 0U,
-                                      std::uint64_t currentReliefRevision = 0U);
+                                      std::uint64_t currentWorldRunIdentifier,
+                                      const engine::surfaceExplorer::SurfaceRelief& currentRelief);
 
   private:
     render::world::OrbitalGlobePicker picker_;
@@ -37,10 +40,9 @@ class SurfaceTeleport {
     glm::dmat4 cameraRelativeToPlanet_{1.0};
     glm::mat4 cameraRelativeViewProjection_{1.0f};
     std::uint64_t presentedWorldRunIdentifier_ = 0U;
-    std::uint64_t presentedReliefRevision_ = 0U;
+    std::shared_ptr<const engine::surfaceExplorer::SurfaceRelief> presentedRelief_;
     std::uint64_t requestedWorldRunIdentifier_ = 0U;
-    std::uint64_t requestedReliefRevision_ = 0U;
-    bool awaitingDestination_ = false;
+    std::shared_ptr<const engine::surfaceExplorer::SurfaceRelief> requestedRelief_;
 };
 
 } // namespace derivean::application

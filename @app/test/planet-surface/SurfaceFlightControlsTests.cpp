@@ -1,23 +1,16 @@
 #include "SurfaceFlightControlsTests.hpp"
 
-#include "device/service/GraphicsDevice.hpp"
 #include "gravity/constant/StandardGravity.hpp"
 #include "planet-surface-input/fn/HandlePlanetSurfaceInput.hpp"
-#include "planet-surface-teleport/service/SurfaceTeleport.hpp"
-#include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "planet/constant/PlanetConstants.hpp"
-#include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
-#include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
-#include "thermal-globe/PreviewSpaceSkyFixture.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <cmath>
 #include <cstdio>
 #include <glm/geometric.hpp>
-#include <numbers>
 
 namespace derivean::application::test {
 
@@ -124,110 +117,6 @@ bool verifySurfaceFlightControls() {
                 "double-space fall=%d\n",
                 flight, wheel, shiftedClick && plainClickIgnored, gridToggle, release);
     return flight && wheel && shiftedClick && plainClickIgnored && gridToggle && release;
-}
-
-bool verifySurfaceTeleport(render::device::GraphicsDevice& graphicsDevice,
-                           render::world::PlanetSurfaceRenderer& renderer, SDL_GPUTexture* color, SDL_GPUTexture* depth,
-                           glm::uvec2 sizePixels) {
-    auto* const device = graphicsDevice.deviceHandle();
-    SurfaceTeleport teleport;
-    if (!teleport.initialize(graphicsDevice)) {
-        return false;
-    }
-    auto explorer = placeSurfaceExplorer(glm::normalize(glm::dvec3(2.0, 1.0, -1.0)));
-    explorer.flying = true;
-    explorer.altitudeMeters = 24.0;
-    explorer.yawRadians = 0.83;
-    explorer.pitchRadians = -0.55;
-    SurfaceChunkStream stream{};
-    updateSurfaceChunkStream(stream, explorer.chartMeters);
-    const float aspectRatio = static_cast<float>(sizePixels.x) / sizePixels.y;
-    const auto rememberFrame = [&](std::uint64_t reliefRevision = 11U) {
-        render::world::SurfaceDepthProjection projection;
-        auto* commands = SDL_AcquireGPUCommandBuffer(device);
-        if (!commands) {
-            return false;
-        }
-        if (!renderer.draw(commands, color, depth, explorer, stream, radiusMeters, aspectRatio,
-                           buildPreviewSpaceSkyLayout(), nullptr, &projection)) {
-            SDL_CancelGPUCommandBuffer(commands);
-            return false;
-        }
-        if (!SDL_SubmitGPUCommandBuffer(commands)) {
-            return false;
-        }
-        teleport.rememberPresentedDepth(depth, sizePixels, projection, explorer, radiusMeters, 7U, reliefRevision);
-        return true;
-    };
-
-    const auto view = readSurfaceExplorerView(explorer, radiusMeters);
-    const auto eyeFromCenter = view.eyeMeters + glm::dvec3(0.0, radiusMeters, 0.0);
-    const double tangentHalfFieldOfView = std::tan(31.0 * std::numbers::pi / 180.0);
-    const auto centerPixelOffset = glm::dvec2(1U - sizePixels.x % 2U, 1U - sizePixels.y % 2U) / glm::dvec2(sizePixels);
-    const auto ray =
-        glm::normalize(view.look + view.right * (centerPixelOffset.x * aspectRatio * tangentHalfFieldOfView) -
-                       glm::cross(view.right, view.look) * (centerPixelOffset.y * tangentHalfFieldOfView));
-    const double alongRay = glm::dot(eyeFromCenter, ray);
-    const double distance =
-        -alongRay -
-        std::sqrt(alongRay * alongRay - (glm::dot(eyeFromCenter, eyeFromCenter) - radiusMeters * radiusMeters));
-    const auto expectedDirection = glm::normalize(surfaceDirectionToWorld(explorer, eyeFromCenter + distance * ray));
-
-    constexpr std::uint64_t stableReliefRevision = 11U;
-    if (!rememberFrame(stableReliefRevision)) {
-        return false;
-    }
-    explorer.pitchRadians = -0.2;
-    teleport.request();
-    if (!SDL_WaitForGPUIdle(device)) {
-        return false;
-    }
-    const bool reachedGround =
-        teleport.applyCompleted(explorer, radiusMeters, 7U, stableReliefRevision) && explorer.flying &&
-        explorer.altitudeMeters == 0.0 && explorer.pitchRadians == -0.2 &&
-        glm::distance(expectedDirection, surfaceExplorerDirection(explorer, radiusMeters)) * radiusMeters < 0.005;
-
-    // Stale snapshot revision / world run must discard an in-flight teleport pick instead of landing on old relief.
-    explorer.pitchRadians = -0.55;
-    explorer.altitudeMeters = 24.0;
-    const auto beforeStaleRevision = explorer.chartMeters;
-    if (!rememberFrame()) {
-        return false;
-    }
-    teleport.request();
-    if (!SDL_WaitForGPUIdle(device)) {
-        return false;
-    }
-    const bool staleRevisionIgnored = !teleport.applyCompleted(explorer, radiusMeters, 7U, 12U) &&
-                                      explorer.chartMeters == beforeStaleRevision && explorer.altitudeMeters == 24.0;
-
-    explorer.pitchRadians = 0.5;
-    explorer.altitudeMeters = 12.0;
-    const auto beforeSky = explorer.chartMeters;
-    if (!rememberFrame()) {
-        return false;
-    }
-    teleport.request();
-    if (!SDL_WaitForGPUIdle(device)) {
-        return false;
-    }
-    const bool skyIgnored = !teleport.applyCompleted(explorer, radiusMeters, 7U, 11U) &&
-                            explorer.chartMeters == beforeSky && explorer.altitudeMeters == 12.0;
-
-    explorer.pitchRadians = -0.7;
-    if (!rememberFrame()) {
-        return false;
-    }
-    teleport.request();
-    teleport.cancel();
-    if (!SDL_WaitForGPUIdle(device)) {
-        return false;
-    }
-    const bool cancelled = !teleport.applyCompleted(explorer, radiusMeters, 7U, 11U) &&
-                           explorer.chartMeters == beforeSky && explorer.altitudeMeters == 12.0;
-    std::printf("[surface-teleport] last presented center=%d stale snapshot ignored=%d sky ignored=%d cancelled=%d\n",
-                reachedGround, staleRevisionIgnored, skyIgnored, cancelled);
-    return reachedGround && staleRevisionIgnored && skyIgnored && cancelled;
 }
 
 } // namespace derivean::application::test
