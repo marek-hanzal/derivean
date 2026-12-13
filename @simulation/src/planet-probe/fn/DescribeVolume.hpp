@@ -1,5 +1,6 @@
 #pragma once
 
+#include "fault-probe/fn/DescribeFaults.hpp"
 #include "hydrostatics/fn/Hydrostatics.hpp"
 #include "planet-probe/fn/DescribeMantleFlow.hpp"
 #include "planet-probe/fn/DescribeMaterial.hpp"
@@ -16,6 +17,8 @@
 #include "world-voxel/fn/ProbeVoxel.hpp"
 
 #include <nlohmann/json.hpp>
+
+#include <cmath>
 
 namespace derivean::simulation::planet {
 
@@ -47,15 +50,20 @@ namespace derivean::simulation::planet {
 
     const auto cube = world::probeCube(grid, direction, depthMeters, probe);
     const auto& inventory = *materials.inventory;
+    const auto column = world::locateSurfaceCell(grid, direction);
+    if (column >= grid.totalCellCount || (!inventory.surfaceDisplacementsMeters.empty() &&
+                                          inventory.surfaceDisplacementsMeters.size() != grid.totalCellCount)) {
+        return nullptr;
+    }
+    const double surfaceHeightMeters = world::surfaceDisplacementMeters(inventory, column);
+    if (!std::isfinite(surfaceHeightMeters)) {
+        return nullptr;
+    }
     const auto root = world::baseVolume(sample->address);
     // Use the requested radius for both probes. The norm of the projected centre can cross a radial cut.
     const double radiusMeters = grid.planetRadiusMeters - depthMeters;
     const auto owner = world::displacedOwner(inventory, root, radiusMeters);
     const auto view = world::materialAt(inventory, owner);
-    const auto column = world::locateSurfaceCell(grid, direction);
-    if (column >= grid.totalCellCount) {
-        return nullptr;
-    }
     const auto center = world::materialWithinView(view, cube.centerMeters);
     const auto specificEnergy = world::specificInternalEnergyInRegion(inventory, center);
     auto profile = describeMaterial(view, sample->address, center, specificEnergy);
@@ -81,7 +89,7 @@ namespace derivean::simulation::planet {
     nlohmann::json volume{{"address", describeAddress(sample->address)},
                           {"volumeCubicMeters", sample->volumeCubicMeters},
                           {"depthMeters", depthMeters},
-                          {"surfaceHeightMeters", world::surfaceDisplacementMeters(inventory, column)},
+                          {"surfaceHeightMeters", surfaceHeightMeters},
                           {"innerRadiusOnRayMeters", sample->innerRadiusOnRayMeters},
                           {"outerRadiusOnRayMeters", sample->outerRadiusOnRayMeters},
                           {"planetRadiusMeters", grid.planetRadiusMeters},
@@ -90,6 +98,10 @@ namespace derivean::simulation::planet {
                           {"voxel", std::move(voxel)},
                           {"faceParts", std::move(faces)},
                           {"materialProfile", std::move(profile)}};
+    if (materials.faultSurvey) {
+        volume["faults"] = describeFaults(*materials.faultSurvey, grid.totalCellCount, column, cube.centerMeters,
+                                          depthMeters + surfaceHeightMeters);
+    }
     if (materials.hydrostaticProfile) {
         const auto hydrostatics = sampleHydrostaticProfile(*materials.hydrostaticProfile, radiusMeters);
         if (!hydrostatics) {
@@ -117,12 +129,11 @@ namespace derivean::simulation::planet {
                 };
             }
         }
-        // The entire column supports the surface, even if the selected point is in space or metal.
+        // Column support is independent of the selected point. Unsupported stock layouts omit
+        // this reading even with a mantle network. Checkpoint read failures still propagate.
         if (const auto thickness = shellThicknessMeters(inventory, *materials.hydrostaticProfile, column)) {
             volume["supportDurationSeconds"] = supportDurationSeconds;
             volume["shellThicknessMeters"] = *thickness;
-        } else if (materials.network) {
-            return nullptr;
         }
         volume["hydrostatics"] = {
             {"enclosedMassKilograms", hydrostatics->enclosedMassKilograms},
