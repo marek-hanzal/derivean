@@ -1,9 +1,8 @@
 #include "shell-support/fn/ShellThickness.hpp"
 
 #include "hydrostatics/fn/Hydrostatics.hpp"
+#include "shell-support/fn/SupportSection.hpp"
 #include "silicate-sample/fn/SampleSilicate.hpp"
-#include "silicate-strength/fn/SilicateStrength.hpp"
-#include "silicate-thermal/fn/SilicateThermalState.hpp"
 #include "world-body/fn/Surface.hpp"
 #include "world-material/fn/Inventory.hpp"
 #include "world-material/fn/TransportedStock.hpp"
@@ -60,56 +59,6 @@ bool validProfile(const world::MaterialInventory& inventory, const HydrostaticPr
     return true;
 }
 
-std::optional<SilicateStrength> strengthAtRadius(const HydrostaticProfile& profile, double radiusMeters,
-                                                 double energyJoulesPerKilogram, double durationSeconds) {
-    const auto sample = sampleHydrostaticProfile(profile, radiusMeters);
-    if (!sample) {
-        return {};
-    }
-    const auto thermal = silicateThermalState(energyJoulesPerKilogram, sample->pressurePascals);
-    return thermal ? silicateStrength(*thermal, sample->pressurePascals, durationSeconds) : std::nullopt;
-}
-
-bool integrateLayer(const HydrostaticProfile& profile, double bottomMeters, double topMeters,
-                    const SilicateStrength& top, double energyJoulesPerKilogram, double durationSeconds,
-                    double& connectedFraction, double& thicknessMeters) {
-    // At fixed stock energy both melting limits rise with pressure. The connected
-    // area x = G/G_intact and viscosity therefore cannot decrease with depth.
-    // In partial melt, Bower (14–15) with our end members gives
-    // d log(eta)/d log(x) = 11.5 ln(10) (8x/3) sech²(8x/3).
-    // This is unimodal and > 1 at both 1/64 and 1. Hence G/eta cannot rise
-    // from x >= 1/64 onward, nor in solid rock. The running minimum is then
-    // constant to the next stock boundary, even as the local response changes.
-    constexpr double monotoneModulusPascals = intactShearModulusPascals / 64.;
-    connectedFraction = std::min(connectedFraction, top.retainedShearModulusPascals / intactShearModulusPascals);
-    // Below the cutoff, t G/eta <= 1 also guarantees increasing retained
-    // modulus, since x exp(-a x) rises up to a x = 1 for fixed viscosity.
-    if (top.shearModulusPascals < monotoneModulusPascals &&
-        (monotoneModulusPascals / top.dynamicViscosityPascalSeconds) * durationSeconds > 1.) {
-        // Close to disconnection the Maxwell factor can fall faster than x rises.
-        // Resolve just this interval. At half-metre spacing a monotone prefix
-        // varying by <= 1/64 has a trapezoid bracket half-width below 4 mm.
-        // Below 1e-14 even the full mantle can add less than 30 nm.
-        constexpr double spacingMeters = 0.5;
-        while (topMeters > bottomMeters && connectedFraction > 1.e-14) {
-            const double nextMeters = std::max(bottomMeters, topMeters - spacingMeters);
-            const auto next = strengthAtRadius(profile, nextMeters, energyJoulesPerKilogram, durationSeconds);
-            if (!next || nextMeters == topMeters) {
-                return false;
-            }
-            const double previous = connectedFraction;
-            connectedFraction = std::min(previous, next->retainedShearModulusPascals / intactShearModulusPascals);
-            thicknessMeters += (topMeters - nextMeters) * 0.5 * (previous + connectedFraction);
-            topMeters = nextMeters;
-            if (next->shearModulusPascals >= monotoneModulusPascals) {
-                break;
-            }
-        }
-    }
-    thicknessMeters += (topMeters - bottomMeters) * connectedFraction;
-    return true;
-}
-
 const world::MaterialPortion* dryStock(const world::MaterialInventory& inventory, const world::MaterialBlock& block,
                                        const world::MaterialRange& range) {
     if (range.state != world::MaterialState::Single || range.count != 1 || range.first >= block.portions.size()) {
@@ -137,11 +86,7 @@ bool integrateColumns(const world::MaterialInventory& inventory, const Hydrostat
     const auto surface = radii.size() - 2;
     for (auto layer = surface; layer > 0; --layer) {
         const auto plane = grid.transitionIntervals + static_cast<std::uint32_t>(layer - 1);
-        const double pressure = profile.shells[layer].outerPressurePascals;
-        const auto interval = silicateMeltingInterval(pressure);
-        if (!interval) {
-            return false;
-        }
+        std::vector<SupportSection> sections;
         // Pin one plane until all its requested columns have been read. Even a
         // one-plane archive cache needs only one read per silicate plane.
         for (std::size_t start = 0; start < thicknesses.size(); start += planeSize) {
@@ -167,19 +112,8 @@ bool integrateColumns(const world::MaterialInventory& inventory, const Hydrostat
                     return false;
                 }
                 const auto energy = world::specificInternalEnergyJoulesPerKilogram({.portions = {portion, 1}});
-                if (!energy) {
-                    return false;
-                }
-                // The spherical reference has zero pressure above the datum.
-                // A depression starts inside it, at the actual displaced radius.
-                std::optional<SilicateStrength> top;
-                if (shift < 0.) {
-                    top = strengthAtRadius(profile, outer, *energy, durationSeconds);
-                } else if (const auto thermal = silicateThermalState(*energy, *interval)) {
-                    top = silicateStrength(*thermal, pressure, durationSeconds);
-                }
-                if (!top || !integrateLayer(profile, inner, outer, *top, *energy, durationSeconds, connected[index],
-                                            thicknesses[index])) {
+                if (!energy || !integrateSupport(profile, layer, outer, *energy, durationSeconds, sections,
+                                                 connected[index], thicknesses[index])) {
                     return false;
                 }
             }

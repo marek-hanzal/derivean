@@ -1,0 +1,172 @@
+#include "shell-support/fn/SupportSection.hpp"
+
+#include "hydrostatics/fn/Hydrostatics.hpp"
+#include "silicate-strength/fn/SilicateStrength.hpp"
+#include "silicate-thermal/fn/SilicateThermalState.hpp"
+#include "world-volume/fn/Quadrature.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <numeric>
+
+namespace derivean::simulation::planet {
+namespace {
+
+std::optional<SupportSample> sampleAt(const HydrostaticProfile& profile, double radiusMeters) {
+    const auto sample = sampleHydrostaticProfile(profile, radiusMeters);
+    if (!sample) {
+        return {};
+    }
+    const auto interval = silicateMeltingInterval(sample->pressurePascals);
+    if (!interval) {
+        return {};
+    }
+    return SupportSample{radiusMeters, sample->pressurePascals, *interval};
+}
+
+std::optional<SilicateStrength> strength(const SupportSample& sample, double energyJoulesPerKilogram,
+                                         double durationSeconds) {
+    const auto thermal = silicateThermalState(energyJoulesPerKilogram, sample.interval);
+    return thermal ? silicateStrength(*thermal, sample.pressurePascals, durationSeconds) : std::nullopt;
+}
+
+double retention(const SilicateStrength& response) {
+    return response.retainedShearModulusPascals / response.shearModulusPascals;
+}
+
+bool prepareSection(const HydrostaticProfile& profile, SupportSection& section) {
+    // NIST DLMF §3.5(v). Share the six pressure samples across the plane.
+    const double outer = section.outer.radiusMeters;
+    const double inner = section.inner.radiusMeters;
+    std::size_t index{};
+    world::integrateSegment(std::midpoint(outer, inner), (outer - inner) * 0.5, [&](double radius, double weight) {
+        if (const auto sample = sampleAt(profile, radius)) {
+            section.samples[index] = *sample;
+            section.weightsMeters[index++] = weight;
+        }
+    });
+    return index == section.samples.size();
+}
+
+bool prepareSections(const HydrostaticProfile& profile, std::size_t layer, std::vector<SupportSection>& sections) {
+    auto outer = sampleAt(profile, profile.shells[layer].outerRadiusMeters);
+    const auto inner = sampleAt(profile, profile.shells[layer - 1].outerRadiusMeters);
+    if (!outer || !inner) {
+        return false;
+    }
+    // Split the dry melting laws at every change of fit. Also subdivide the
+    // broad logarithmic and deep intervals to control the quadrature error.
+    for (double pressure : {2.7e9, 5.e9, 10.e9, 22.5e9, 36.e9, 61.e9, 95.e9}) {
+        if (pressure <= outer->pressurePascals || pressure >= inner->pressurePascals) {
+            continue;
+        }
+        double lower = inner->radiusMeters;
+        double upper = outer->radiusMeters;
+        while (upper - lower > 1.e-6) {
+            const double middle = std::midpoint(lower, upper);
+            const auto sample = sampleHydrostaticProfile(profile, middle);
+            if (!sample) {
+                return false;
+            }
+            (sample->pressurePascals > pressure ? lower : upper) = middle;
+        }
+        const auto boundary = sampleAt(profile, std::midpoint(lower, upper));
+        if (!boundary || !prepareSection(profile, sections.emplace_back(*outer, *boundary))) {
+            return false;
+        }
+        outer = boundary;
+    }
+    return prepareSection(profile, sections.emplace_back(*outer, *inner));
+}
+
+bool integrateSection(const HydrostaticProfile& profile, const SupportSection& section, double energyJoulesPerKilogram,
+                      double durationSeconds, double& integralMeters) {
+    if (energyJoulesPerKilogram > silicateHeatCapacityJoulesPerKilogramKelvin * section.outer.interval.solidusKelvin) {
+        const auto top = strength(section.outer, energyJoulesPerKilogram, durationSeconds);
+        const auto bottom = strength(section.inner, energyJoulesPerKilogram, durationSeconds);
+        if (!top || !bottom) {
+            return false;
+        }
+        // Both modulus and viscosity are nondecreasing. Their opposite
+        // endpoints bound the exponent even near loss of crystal contact.
+        const double leastDecay = (top->shearModulusPascals / bottom->dynamicViscosityPascalSeconds) * durationSeconds;
+        const double mostDecay = (bottom->shearModulusPascals / top->dynamicViscosityPascalSeconds) * durationSeconds;
+        const double width = section.outer.radiusMeters - section.inner.radiusMeters;
+        const bool freezes = energyJoulesPerKilogram <=
+                             silicateHeatCapacityJoulesPerKilogramKelvin * section.inner.interval.solidusKelvin;
+        // Refine sharp partial-melt transitions and isolate the solidus kink.
+        // If retention is below roundoff everywhere, still integrate it.
+        if (std::exp(-leastDecay) > std::numeric_limits<double>::epsilon() && width > 1.e-6 &&
+            (freezes || mostDecay - leastDecay > 1.)) {
+            const auto middle =
+                sampleAt(profile, std::midpoint(section.outer.radiusMeters, section.inner.radiusMeters));
+            if (!middle) {
+                return false;
+            }
+            SupportSection upper{section.outer, *middle};
+            SupportSection lower{*middle, section.inner};
+            return prepareSection(profile, upper) && prepareSection(profile, lower) &&
+                   integrateSection(profile, upper, energyJoulesPerKilogram, durationSeconds, integralMeters) &&
+                   integrateSection(profile, lower, energyJoulesPerKilogram, durationSeconds, integralMeters);
+        }
+    }
+    for (std::size_t index = 0; index < section.samples.size(); ++index) {
+        const auto response = strength(section.samples[index], energyJoulesPerKilogram, durationSeconds);
+        if (!response || response->shearModulusPascals == 0.) {
+            return false;
+        }
+        integralMeters += section.weightsMeters[index] * retention(*response);
+    }
+    return true;
+}
+
+} // namespace
+
+bool integrateSupport(const HydrostaticProfile& profile, std::size_t layer, double outerMeters,
+                      double energyJoulesPerKilogram, double durationSeconds, std::vector<SupportSection>& sections,
+                      double& connectedFraction, double& thicknessMeters) {
+    const auto surface = sampleAt(profile, outerMeters);
+    if (!surface) {
+        return false;
+    }
+    const auto top = strength(*surface, energyJoulesPerKilogram, durationSeconds);
+    if (!top) {
+        return false;
+    }
+    // At fixed stock energy both melting limits rise with depth. Only the
+    // actual top of each stock can reduce the common crystal contact area.
+    connectedFraction = std::min(connectedFraction, top->shearModulusPascals / intactShearModulusPascals);
+    if (connectedFraction == 0.) {
+        return true;
+    }
+    if (durationSeconds == 0.) {
+        thicknessMeters += connectedFraction * (outerMeters - profile.shells[layer - 1].outerRadiusMeters);
+        return true;
+    }
+    if (sections.empty() && !prepareSections(profile, layer, sections)) {
+        return false;
+    }
+    // In-plane shear resultant (Appendix B, B.2, docs/credits.md). The
+    // relaxation rate uses the full local modulus even on a narrower path.
+    // Material above the reference sphere has constant zero pressure.
+    double integralMeters = std::max(0., outerMeters - sections.front().outer.radiusMeters) * retention(*top);
+    for (const auto& section : sections) {
+        if (outerMeters <= section.inner.radiusMeters) {
+            continue;
+        }
+        if (outerMeters < section.outer.radiusMeters) {
+            SupportSection clipped{*surface, section.inner};
+            if (!prepareSection(profile, clipped) ||
+                !integrateSection(profile, clipped, energyJoulesPerKilogram, durationSeconds, integralMeters)) {
+                return false;
+            }
+        } else if (!integrateSection(profile, section, energyJoulesPerKilogram, durationSeconds, integralMeters)) {
+            return false;
+        }
+    }
+    thicknessMeters += connectedFraction * integralMeters;
+    return true;
+}
+
+} // namespace derivean::simulation::planet
