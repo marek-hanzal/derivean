@@ -1,0 +1,53 @@
+#pragma once
+#include "calculation-execution/schema/CommittedSample.hpp"
+#include <mutex>
+#include <utility>
+
+namespace derivean::engine::execution {
+// A fresh lease supersedes every older attempt, even after reloading the same revision.
+// Retain the immutable snapshot outside the critical section, including during validation.
+template <typename Time, typename Continuation> class SampleStore {
+  public:
+    using Sample = CommittedSample<Time, Continuation>;
+    using View = std::shared_ptr<const Sample>;
+    using Lease = std::shared_ptr<const View>;
+
+    explicit SampleStore(Sample sample) : current(std::make_shared<const Sample>(std::move(sample))) {
+    }
+
+    [[nodiscard]] View read() const {
+        const std::lock_guard lock(mutex);
+        return current;
+    }
+
+    void replace(Sample sample) {
+        auto replacement = std::make_shared<const Sample>(std::move(sample));
+        const std::lock_guard lock(mutex);
+        active.reset();
+        current.swap(replacement);
+    }
+
+    [[nodiscard]] Lease begin() {
+        const std::lock_guard lock(mutex);
+        auto lease = std::make_shared<const View>(current);
+        active = lease;
+        return lease;
+    }
+
+    [[nodiscard]] bool publish(const Lease& lease, Sample sample) {
+        auto replacement = std::make_shared<const Sample>(std::move(sample));
+        const std::lock_guard lock(mutex);
+        if (!lease || active.lock() != lease) {
+            return false;
+        }
+        active.reset();
+        current.swap(replacement);
+        return true;
+    }
+
+  private:
+    mutable std::mutex mutex;
+    View current;
+    std::weak_ptr<const View> active;
+};
+} // namespace derivean::engine::execution
