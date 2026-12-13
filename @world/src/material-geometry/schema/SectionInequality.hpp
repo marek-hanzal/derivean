@@ -7,6 +7,7 @@ struct SectionInequality {
     double offset;
     double horizontal;
     double vertical;
+    double changePerMeter;
     // Rounding can represent a shared triangle with a slightly different query plane.
     bool withinContactBand = false;
 };

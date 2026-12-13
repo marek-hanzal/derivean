@@ -120,25 +120,22 @@ int orientationSign(const DirectedSegment& first, const DirectedSegment& second,
 }
 
 namespace {
-bool withinRelativeBand(const Integer& first, const Integer& second) {
-    constexpr int shift = std::numeric_limits<double>::digits - 1 - 4;
-    return (abs(first - second) << shift) <= std::max(abs(first), abs(second));
-}
-
 bool withinContactBand(const ExactVector& faceNormal, const ExactVector& sectionNormal, std::size_t axis,
                        const ExactVector& facePosition, const ExactVector& sectionPosition,
                        const std::array<Vector3Double, 3>& corners, int exponent) {
-    // Normalize both equations on the same axis. Compare each slope and the
-    // intercept by cross multiplication so the triangle area cancels out.
+    // Normalize slopes on the dominant axis, including zero slope components.
+    const Integer denominator = abs(sectionNormal[axis] * faceNormal[axis]);
+    constexpr int slopeShift = std::numeric_limits<double>::digits - 1 - 2;
     for (std::size_t index = 0; index < 3; ++index) {
-        if (index != axis &&
-            !withinRelativeBand(faceNormal[index] * sectionNormal[axis], sectionNormal[index] * faceNormal[axis])) {
+        const Integer difference = faceNormal[index] * sectionNormal[axis] - sectionNormal[index] * faceNormal[axis];
+        if ((abs(difference) << slopeShift) > denominator) {
             return false;
         }
     }
     const Integer sectionValue = projection(sectionNormal, sectionPosition) * faceNormal[axis];
     const Integer faceValue = projection(faceNormal, facePosition) * sectionNormal[axis];
-    if (withinRelativeBand(sectionValue, faceValue)) {
+    constexpr int interceptShift = std::numeric_limits<double>::digits - 1 - 4;
+    if ((abs(sectionValue - faceValue) << interceptShift) <= std::max(abs(sectionValue), abs(faceValue))) {
         return true;
     }
     // A tile origin rounds at the scale of its coordinates, even when the
@@ -155,9 +152,10 @@ bool withinContactBand(const ExactVector& faceNormal, const ExactVector& section
     return (abs(sectionValue - faceValue) << shift) <= scale * abs(sectionNormal[axis]);
 }
 
-SectionInequality scaledInequality(const ExactVector& coefficients, int direction) {
+SectionInequality scaledInequality(const ExactVector& coefficients, const Integer& changePerMeter, int direction) {
     // Keep headroom for summation and edge interpolation even for widely spaced exponents.
-    const Integer largest = std::max({abs(coefficients[0]), abs(coefficients[1]), abs(coefficients[2])});
+    const Integer largest =
+        std::max({abs(coefficients[0]), abs(coefficients[1]), abs(coefficients[2]), abs(changePerMeter)});
     if (largest == 0) {
         return {};
     }
@@ -166,14 +164,14 @@ SectionInequality scaledInequality(const ExactVector& coefficients, int directio
         const Integer magnitude = abs(coefficient) >> shift;
         return direction * coefficient.sign() * magnitude.convert_to<double>();
     };
-    return {scaled(coefficients[0]), scaled(coefficients[1]), scaled(coefficients[2])};
+    return {scaled(coefficients[0]), scaled(coefficients[1]), scaled(coefficients[2]), scaled(changePerMeter)};
 }
 } // namespace
 
 SectionInequality preciseSectionInequality(const BoundaryPlane& boundary, Vector3Double origin,
-                                           Vector3Double horizontal, Vector3Double vertical) {
+                                           Vector3Double horizontal, Vector3Double vertical, Vector3Double movement) {
     const auto& face = boundary.cornersMeters;
-    const int exponent = commonExponent({face[0], face[1], face[2], origin, horizontal, vertical});
+    const int exponent = commonExponent({face[0], face[1], face[2], origin, horizontal, vertical, movement});
     const auto faceNormal =
         exactNormal(relativePosition(face[1], face[0], exponent), relativePosition(face[2], face[0], exponent));
     const auto across = relativePosition(horizontal, {}, exponent);
@@ -193,7 +191,7 @@ SectionInequality preciseSectionInequality(const BoundaryPlane& boundary, Vector
     // would move a shallow intersection when the section origin changes.
     auto result = scaledInequality({projection(faceNormal, sectionPosition) - projection(faceNormal, facePosition),
                                     projection(faceNormal, across), projection(faceNormal, up)},
-                                   direction);
+                                   projection(faceNormal, relativePosition(movement, {}, exponent)), direction);
     result.withinContactBand =
         sectionNormal[axis] != 0 &&
         withinContactBand(faceNormal, sectionNormal, axis, facePosition, sectionPosition, face, exponent);

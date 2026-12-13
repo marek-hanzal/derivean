@@ -8,7 +8,6 @@ void checkPartition(int& failures, const world::MatterView& view, const world::S
     using namespace world;
     for (const int count : {1, 8}) {
         const double width = 1.0 / count;
-        double edgeUncertainty = 0;
         double first = 0;
         double second = 0;
         for (int column = 0; column < count; ++column) {
@@ -22,29 +21,21 @@ void checkPartition(int& failures, const world::MatterView& view, const world::S
                 first += coveredFirst;
                 second += coveredSecond;
                 if (count > 1) {
-                    // A tile origin can round away from the intended section.
-                    // Measure that displacement in the local metre frame.
-                    const double localHeight = tile.originMeters.coordinateZ - plane.originMeters.coordinateZ;
-                    const double intendedHeight = column * width * plane.horizontalSpanMeters.coordinateZ;
-                    const double edgeStrip = 4 * area * std::abs(localHeight - intendedHeight);
-                    edgeUncertainty = std::max(edgeUncertainty, edgeStrip);
-                    const double tileTolerance = 1e-14 + width * edgeStrip;
                     const bool forward = plane.horizontalSpanMeters.coordinateX > 0;
                     const int physicalColumn = forward ? column : count - column - 1;
                     // In the inclined control A is above the band. In adjacentLayers A is below.
                     const int fromFirst = firstAtLeft ? physicalColumn : count - physicalColumn - 1;
                     const double coveredWidth = std::clamp(firstFraction - fromFirst * width, 0.0, width);
                     requireSimulationNear(failures, "partitioned interface tile A", coveredFirst,
-                                          area * coveredWidth * width, tileTolerance, "m2");
+                                          area * coveredWidth * width, 1e-14, "m2");
                     requireSimulationNear(failures, "partitioned interface tile B", coveredSecond,
-                                          area * (width - coveredWidth) * width, tileTolerance, "m2");
+                                          area * (width - coveredWidth) * width, 1e-14, "m2");
                 }
             }
         }
-        requireSimulationNear(failures, "partitioned interface total A", first, area * firstFraction,
-                              1e-13 + edgeUncertainty, "m2");
-        requireSimulationNear(failures, "partitioned interface total B", second, area * (1 - firstFraction),
-                              1e-13 + edgeUncertainty, "m2");
+        requireSimulationNear(failures, "partitioned interface total A", first, area * firstFraction, 1e-13, "m2");
+        requireSimulationNear(failures, "partitioned interface total B", second, area * (1 - firstFraction), 1e-13,
+                              "m2");
     }
 }
 

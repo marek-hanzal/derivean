@@ -11,5 +11,6 @@ using DirectedSegment = std::array<Vector3Double, 2>;
                                   const DirectedSegment& displacement);
 
 [[nodiscard]] SectionInequality preciseSectionInequality(const BoundaryPlane& boundary, Vector3Double origin,
-                                                         Vector3Double horizontal, Vector3Double vertical);
+                                                         Vector3Double horizontal, Vector3Double vertical,
+                                                         Vector3Double direction);
 } // namespace derivean::world
