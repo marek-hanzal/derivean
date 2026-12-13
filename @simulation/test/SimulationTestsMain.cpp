@@ -1,4 +1,4 @@
-// 261 lines. All CPU suites share this registry, command-line filter, scheduling and result reporting.
+// 263 lines. All CPU suites share this registry, command-line filter, scheduling and result reporting.
 #include "SimulationTestSupport.hpp"
 
 #include <algorithm>
@@ -43,6 +43,7 @@ int runFaultHistoryTests();
 int runFaultResponseTests();
 int runPlateContactTests();
 int runLayerMotionTests();
+int runPlateRheologyTests();
 int runSurfaceStrainTests();
 int runShellSupportTests();
 int runFreeSurfaceTests();
@@ -97,6 +98,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "faultResponse", .core = runFaultResponseTests},
     {.name = "plateContact", .core = runPlateContactTests},
     {.name = "layerMotion", .core = runLayerMotionTests},
+    {.name = "plateRheology", .core = runPlateRheologyTests},
     {.name = "surfaceStrain", .core = runSurfaceStrainTests},
     {.name = "shellSupport", .core = runShellSupportTests},
     {.name = "freeSurface", .core = runFreeSurfaceTests},
