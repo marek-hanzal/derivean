@@ -13,7 +13,7 @@ namespace derivean::simulation::planet {
 
 // Integrated pressure of the deflected strip. Use the actual occupied volume per unit area.
 [[nodiscard]] std::optional<double> bendLoadNewtonsPerMeter(double reachMeters, double radiusMeters,
-                                                          double equivalentThicknessMeters,
-                                                          double pressureGradientPascalsPerMeter) noexcept;
+                                                            double equivalentThicknessMeters,
+                                                            double pressureGradientPascalsPerMeter) noexcept;
 
 } // namespace derivean::simulation::planet
