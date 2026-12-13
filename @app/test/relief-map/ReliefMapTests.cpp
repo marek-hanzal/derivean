@@ -37,6 +37,8 @@ PlanetState movedReliefFixture(PlanetState planet) {
     const auto& network = *materials->network;
     flow->openingHeightsMeters = inventory->surfaceDisplacementsMeters;
     flow->openingBasalDisplacementsMeters = inventory->basalDisplacementsMeters;
+    flow->sheetTransfers.resize(network.edges.size());
+    flow->openingDynamicSupportMeters.resize(planet.grid->totalCellCount);
     flow->surfaceTransfers.resize(network.edges.size());
     flow->basalTransfers.resize(network.edges.size());
     const auto edge = network.edgeBySide[samplePlateCell][3];
