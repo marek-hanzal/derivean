@@ -13,6 +13,7 @@ struct SilicateColumnState {
     std::vector<double> massKilograms;
     std::vector<world::QuantityCount> energyCounts;
     std::vector<double> temperatureKelvin;
+    std::vector<double> meltMassFraction;
     std::vector<SilicateMeltingInterval> meltingIntervals;
     double conductivityWattsPerMeterKelvin{};
 };

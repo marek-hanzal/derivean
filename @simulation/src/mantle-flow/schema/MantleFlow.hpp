@@ -20,6 +20,10 @@ struct MantleFlow {
     // Actual heat transferred by unresolved mixing through each upper
     // face. Positive towards the surface. The outer boundary has no mixing.
     std::vector<world::QuantityCount> outwardHeatCounts;
+    // At a closed boundary the thermal continuation is empty. Preserve
+    // just the input needed to reconstruct this interval on cold load.
+    std::vector<world::QuantityCount> closedIntervalInputCounts;
+    std::shared_ptr<const std::vector<double>> conductanceWattsPerKelvin;
 };
 
 } // namespace derivean::simulation::planet

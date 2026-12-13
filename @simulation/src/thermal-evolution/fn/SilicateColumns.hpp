@@ -29,6 +29,7 @@ namespace derivean::simulation::planet {
     columns.massKilograms.reserve(count);
     columns.energyCounts.reserve(count);
     columns.temperatureKelvin.resize(count);
+    columns.meltMassFraction.resize(count);
     const auto planeSize = grid.panelWidth * grid.panelWidth;
     for (std::size_t layer = 0; layer < layers; ++layer) {
         const double center = std::midpoint(radii[layer], radii[layer + 1]);
@@ -81,7 +82,7 @@ namespace derivean::simulation::planet {
 }
 
 [[nodiscard]] inline std::shared_ptr<const PlanetMaterials> publishSilicateColumns(const PlanetMaterials& previous,
-                                                                                   const SilicateColumnState& columns) {
+                                                                                   const SilicateColumnState& columns, std::shared_ptr<const MantleFlow> flow) {
     auto inventory = *previous.inventory;
     const auto& grid = *inventory.grid;
     const auto planeSize = grid.panelWidth * grid.panelWidth;
@@ -97,7 +98,7 @@ namespace derivean::simulation::planet {
     }
     return std::make_shared<const PlanetMaterials>(
         std::make_shared<const world::MaterialInventory>(std::move(inventory)), previous.hydrostaticProfile,
-        previous.contacts);
+        previous.contacts, std::move(flow));
 }
 
 } // namespace derivean::simulation::planet

@@ -1,6 +1,8 @@
 #include "thermal-evolution/fn/EvolveHeat.hpp"
 
 #include "insolation-mean/fn/MeanSunlight.hpp"
+#include "mantle-exchange/fn/MantleExchange.hpp"
+#include "planet/fn/EvaluatePlanet.hpp"
 #include "radiogenic/fn/RadiogenicEnergy.hpp"
 #include "thermal-evolution/fn/SilicateColumns.hpp"
 #include "thermal-exchange/fn/RadiateHeat.hpp"
@@ -41,6 +43,7 @@ bool diffuse(SilicateColumnState& columns, std::span<const ThermalContact> conta
                 return false;
             }
             temperature[index] = state->temperatureKelvin;
+            columns.meltMassFraction[index] = state->meltMassFraction;
         }
     }
     for (const auto& face : contacts) {
@@ -82,6 +85,38 @@ bool exchangeHeat(SilicateColumnState& columns, ThermalBudget& budget, const wor
     return true;
 }
 
+bool mixMantle(SilicateColumnState& columns, const PlanetState& confirmed, double seconds, time::SimulationClock start,
+               MantleFlow* flow, std::vector<MantleResponse>& responses, std::vector<double>& conductances) {
+    const auto& grid = *confirmed.grid;
+    const auto& profile = *confirmed.materials->hydrostaticProfile;
+    const auto& previous = confirmed.materials->mantleFlow;
+    if (previous && time::areSimulationClocksEqual(start,previous->start)) {
+        if (flow) {
+            flow->responses = previous->responses;
+            flow->motions = previous->motions;
+            flow->conductanceWattsPerKelvin = previous->conductanceWattsPerKelvin;
+        }
+        return transferMixingHeat(columns,*previous->conductanceWattsPerKelvin,seconds,flow);
+    }
+    if (!mantleResponses(columns,grid,profile,responses) ||
+        !mixingConductances(columns,grid,profile,responses,conductances) ||
+        !transferMixingHeat(columns,conductances,seconds,flow)) {
+        return false;
+    }
+    // Only the last interval's resolved rates are observed. They do
+    // not yet transport portions or contribute to the heat equation.
+    if (flow) {
+        auto motion = mantleCirculation(grid,responses);
+        if (!motion) {
+            return false;
+        }
+        flow->responses = std::make_shared<const std::vector<MantleResponse>>(std::move(responses));
+        flow->motions = std::make_shared<const std::vector<MantleMotion>>(std::move(*motion));
+        flow->conductanceWattsPerKelvin = std::make_shared<const std::vector<double>>(std::move(conductances));
+    }
+    return true;
+}
+
 } // namespace
 
 bool evolveHeat(const PlanetState& confirmed, PlanetState& candidate,
@@ -92,6 +127,12 @@ bool evolveHeat(const PlanetState& confirmed, PlanetState& candidate,
     if (!contacts || !readSilicateColumns(confirmed, columns) || !stableConduction(columns, *contacts)) {
         return false;
     }
+    if (columns.meltingIntervals.size() != mantleLayers) {
+        return false;
+    }
+    std::vector<MantleResponse> responses;
+    std::vector<double> conductances;
+    std::shared_ptr<MantleFlow> flow;
     insolation::SpinProjection spin;
     const auto target = candidate.clock;
     auto& history = candidate.thermal;
@@ -109,6 +150,14 @@ bool evolveHeat(const PlanetState& confirmed, PlanetState& candidate,
         if (!(seconds > 0.) || !std::isfinite(seconds)) {
             return false;
         }
+        if (time::compareSimulationClocks(target, next) <= 0) {
+            flow = std::make_shared<MantleFlow>();
+            flow->start = history.anchor;
+            flow->durationSeconds = seconds;
+            if (!partial) {
+                flow->closedIntervalInputCounts = columns.energyCounts;
+            }
+        }
         if (partial) {
             history.anchorBudget = history.budget;
             history.appliedEnergyCounts = columns.energyCounts;
@@ -118,6 +167,7 @@ bool evolveHeat(const PlanetState& confirmed, PlanetState& candidate,
         const auto midpoint = time::advanceSimulationClock(history.anchor, interval / 2.);
         const auto sunlight = insolation::meanSunlightWattsPerSquareMeter(grid, orbit, midpoint, &spin);
         if (!sunlight || !diffuse(columns, *contacts, seconds) ||
+            !mixMantle(columns,confirmed,seconds,history.anchor,flow.get(),responses,conductances) ||
             !exchangeHeat(columns, history.budget, grid, *sunlight, history.anchor, seconds)) {
             return false;
         }
@@ -135,7 +185,7 @@ bool evolveHeat(const PlanetState& confirmed, PlanetState& candidate,
             progress->fraction.store(elapsed / requested, std::memory_order_relaxed);
         }
     }
-    candidate.materials = publishSilicateColumns(*confirmed.materials, columns);
+    candidate.materials = publishSilicateColumns(*confirmed.materials, columns, std::move(flow));
     return true;
 }
 

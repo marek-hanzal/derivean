@@ -1,9 +1,11 @@
 #pragma once
 
 #include "planet/schema/PlanetState.hpp"
+#include "astronomy/schema/PlanetaryOrbitConfiguration.hpp"
 
 namespace derivean::simulation::planet {
 
+[[nodiscard]] astronomy::PlanetaryOrbitConfiguration planetOrbit();
 [[nodiscard]] bool hasReferenceGrid(const PlanetState& state);
 
 // Evaluate a private candidate at its split clock. An interval reading is supplied

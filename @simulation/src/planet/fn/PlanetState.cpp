@@ -16,15 +16,11 @@
 #include <utility>
 
 namespace derivean::simulation::planet {
-namespace {
-
 astronomy::PlanetaryOrbitConfiguration planetOrbit() {
     auto orbit = astronomy::makeInitialOrbitConfiguration();
     orbit.modernSolarCoronaDensityModel = astronomy::SolarCoronaDensityModel::PredictiveScienceEclipse2020;
     return orbit;
 }
-
-} // namespace
 
 bool hasReferenceGrid(const PlanetState& state) {
     return state.grid && state.materials && state.materials->inventory &&
