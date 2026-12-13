@@ -59,14 +59,10 @@ namespace derivean::simulation::chemistry {
     const double remaining = moles[oxygen] - (dry + dissolved);
     const double ferrous = remaining - moles[iron];
     const double ferric = ferrous - 0.5 * moles[iron];
-    // Change only the formal sulfur valence. S²⁻ replaces one O²⁻, S⁶⁺ consumes three.
-    // These are charge-budget endpoints (Thomas & Wood, 2026), not a speciation law.
-    const double sulfide = ferrous + moles[sulfur];
-    const double sulfate = ferrous - 3. * moles[sulfur];
-    if (!std::isfinite(ferric) || !std::isfinite(sulfide) || !std::isfinite(sulfate)) {
+    if (!std::isfinite(ferric)) {
         return {};
     }
-    return OxygenBudget{moles[oxygen], dry, dissolved, moles[iron], ferrous, ferric, sulfide, sulfate};
+    return OxygenBudget{moles[oxygen], dry, dissolved, moles[iron], ferrous, ferric};
 }
 
 } // namespace derivean::simulation::chemistry

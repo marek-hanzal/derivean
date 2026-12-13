@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace derivean::simulation::convection {
+namespace derivean::simulation::magma {
 
 // Karki & Stixrude (2010), figure 2. Dry MgSiO3 liquid, pressure in GPa.
 // Use the liquid endmember at the local liquidus in a crystal-bearing mixture.
@@ -20,17 +20,4 @@ namespace derivean::simulation::convection {
     return std::exp(std::lerp(std::log(1.0e21), liquidLogarithm, liquidWeight));
 }
 
-// Equations 4–8. The branches meet at a viscous Reynolds number of 9/8.
-// Positive driving is the excess outward acceleration per metre displaced.
-[[nodiscard]] inline double mixingSpeedMetersPerSecond(double drivingPerSecondSquared, double lengthMeters,
-                                                       double kinematicViscositySquareMetersPerSecond) noexcept {
-    if (drivingPerSecondSquared <= 0.0) {
-        return 0.0;
-    }
-    const double viscous = lengthMeters * lengthMeters * lengthMeters * drivingPerSecondSquared /
-                           (18.0 * kinematicViscositySquareMetersPerSecond);
-    const double turbulent = lengthMeters * std::sqrt(drivingPerSecondSquared) / 4.0;
-    return std::min(viscous, turbulent);
-}
-
-} // namespace derivean::simulation::convection
+} // namespace derivean::simulation::magma

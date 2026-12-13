@@ -15,11 +15,8 @@ namespace derivean::simulation::planet {
         return nullptr;
     }
     using chemistry::milligramsPerMoleOfOxygenAtoms;
-    return {
-        {"withFeO", budget->balanceWithFerrousIronMoles * milligramsPerMoleOfOxygenAtoms},
-        {"withFerrousIronAndSulfide", budget->balanceWithFerrousIronAndSulfideMoles * milligramsPerMoleOfOxygenAtoms},
-        {"withFerrousIronAndSulfate", budget->balanceWithFerrousIronAndSulfateMoles * milligramsPerMoleOfOxygenAtoms},
-        {"withFe2O3", budget->balanceWithFerricIronMoles * milligramsPerMoleOfOxygenAtoms}};
+    return {{"withFeO", budget->balanceWithFerrousIronMoles * milligramsPerMoleOfOxygenAtoms},
+            {"withFe2O3", budget->balanceWithFerricIronMoles * milligramsPerMoleOfOxygenAtoms}};
 }
 
 [[nodiscard]] inline nlohmann::json describeChemistry(const PlanetMaterials& materials) {
@@ -51,8 +48,6 @@ namespace derivean::simulation::planet {
               {"dryOxidesWithoutIron", oxygen.dryOxidesWithoutIronMoles},
               {"dissolvedEquivalents", oxygen.dissolvedEquivalentsMoles},
               {"balanceWithFeO", oxygen.balanceWithFerrousIronMoles},
-              {"balanceWithFerrousIronAndSulfide", oxygen.balanceWithFerrousIronAndSulfideMoles},
-              {"balanceWithFerrousIronAndSulfate", oxygen.balanceWithFerrousIronAndSulfateMoles},
               {"balanceWithFe2O3", oxygen.balanceWithFerricIronMoles}}},
             {"gasMoles", std::move(gases)},
             {"gasStandardReference",

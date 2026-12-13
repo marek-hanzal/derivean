@@ -1,13 +1,12 @@
 #include "planet-probe/fn/SilicateProfile.hpp"
 
+#include "magma/constant/RetainedSilicate.hpp"
 #include "magma/fn/ReadSilicate.hpp"
 #include "magma/fn/SilicateDensity.hpp"
-#include "magma/fn/SilicateInventory.hpp"
 #include "pyrolite/fn/LiquidState.hpp"
-#include "rheology/fn/SilicateResponse.hpp"
-#include "silicate-equilibrium/fn/OxideBalance.hpp"
 #include "world-balance/fn/Quantities.hpp"
 #include "world-grid/constant/Resolution.hpp"
+#include "world-material/fn/Inventory.hpp"
 #include "world-volume/fn/Volume.hpp"
 
 namespace derivean::simulation::planet {
@@ -44,29 +43,6 @@ std::optional<SilicateProfile> silicateProfile(const world::MaterialView& view, 
         const double volume = world::volumeCubicMeters(*inventory.grid, view.owner);
         if (volume > 0. && std::isfinite(volume)) {
             result.storedDensityKilogramsPerCubicMeter = mass / volume;
-        }
-    }
-
-    // Only a completely molten portion in the dry phase model has a known liquid recipe.
-    // A crystal mass fraction alone supplies neither crystal volume nor liquid composition.
-    if (phase->meltFraction == 1.) {
-        result.homogeneousLiquid =
-            pyrolite::liquidAtPressureTemperature(shell.samplePressurePascals, phase->temperatureKelvin);
-    }
-    if (portion.composition >= inventory.compositions.size()) {
-        return result;
-    }
-    if (const auto fractions = magma::silicateFractions(inventory.compositions[portion.composition])) {
-        auto elements = *fractions;
-        for (auto& quantity : elements) {
-            quantity *= mass;
-        }
-        result.oxideComparison =
-            silicate::oxideBalance(elements, shell.samplePressurePascals, phase->temperatureKelvin);
-        if (phase->meltFraction == 1.) {
-            result.response = rheology::evaluateSilicateResponse({.pressurePascals = shell.samplePressurePascals,
-                                                                  .temperatureKelvin = phase->temperatureKelvin,
-                                                                  .liquidElements = *fractions});
         }
     }
     return result;

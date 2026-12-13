@@ -34,14 +34,6 @@ void checkOxides(int& failures) {
     requireSimulationNear(failures, "Dissolved equivalents", wet.dissolvedEquivalentsMoles, 3., 1.e-14, "mol");
     requireSimulationNear(failures, "Surplus with FeO", wet.balanceWithFerrousIronMoles, .04, 1.e-14, "mol");
     requireSimulationCondition(failures, wet.balanceWithFerricIronMoles < 0., "Both endpoints use the same oxygen");
-    glass[sulfur] = .02 * kilogramsPerMole[sulfur];
-    const auto sulfurBudget = oxygenBudget(oxideAmounts(glass).value()).value();
-    requireSimulationNear(failures, "One oxygen displaced per sulfide",
-                          sulfurBudget.balanceWithFerrousIronAndSulfideMoles, .06, 1.e-14, "mol");
-    requireSimulationNear(failures, "Three extra oxygen atoms per sulfate equivalent",
-                          sulfurBudget.balanceWithFerrousIronAndSulfateMoles, -.02, 1.e-14, "mol");
-    requireSimulationCondition(failures, sulfurBudget.availableMoles == wet.availableMoles,
-                               "Sulfur endpoints preserve the stock");
     glass[oxygen] = 0.;
     const auto dry = oxideAmounts(glass).value();
     requireSimulationCondition(

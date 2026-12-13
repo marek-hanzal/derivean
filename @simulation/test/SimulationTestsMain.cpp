@@ -29,16 +29,11 @@ int runMaterialPropertiesTests();
 int runFormationChemistryTests();
 int runPlanetChemistryTests();
 int runInitialAtmosphereTests();
-int runEquilibriumTests();
-int runOxideEquilibriumTests();
-int runHalogenTests();
 int runPyroliteTests();
-int runRheologyTests();
-int runSuspensionTests();
 int runMantleProfileTests();
 int runFormationTests();
 int runImpactTests();
-int runConvectionTests();
+int runViscosityTests();
 int runMagmaMaterialTests();
 int runMagmaOceanTests();
 int runRadiogenicHeatingTests();
@@ -67,12 +62,7 @@ struct SimulationTestSuite {
 };
 
 constexpr SimulationTestSuite simulationTestSuites[]{
-    {.name = "equilibrium", .core = runEquilibriumTests},
-    {.name = "oxide-equilibrium", .core = runOxideEquilibriumTests},
-    {.name = "halogen", .core = runHalogenTests},
     {.name = "pyrolite", .core = runPyroliteTests},
-    {.name = "suspension", .core = runSuspensionTests},
-    {.name = "rheology", .core = runRheologyTests},
     {.name = "planetState", .integration = runPlanetStateTests},
     {.name = "worldMaterial", .core = runWorldMaterialTests, .integration = runSilicateInventoryTests},
     {.name = "materialLayout", .core = runMaterialLayoutTests},
@@ -93,7 +83,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "mantleProfile", .core = runMantleProfileTests},
     {.name = "formation", .core = runFormationTests},
     {.name = "impact", .core = runImpactTests},
-    {.name = "convection", .core = runConvectionTests},
+    {.name = "viscosity", .core = runViscosityTests},
     {.name = "magmaOcean", .core = runMagmaMaterialTests, .integration = runMagmaOceanTests},
     {.name = "radiogenicHeating", .core = runRadiogenicHeatingTests},
     {.name = "planetChronology", .core = runPlanetChronologyTests},

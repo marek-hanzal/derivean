@@ -35,7 +35,6 @@ inline void publishMaterialReading(Rml::ElementDocument& document, const render:
                                    std::size_t cellIndex) {
     const auto clearDetails = [&] {
         setDocumentElementText(document, "material-oxygen", "");
-        setDocumentElementText(document, "material-sulfur", "");
         clearSilicateProfile(document);
         setDocumentElementText(document, "material-composition", "");
         setDocumentElementText(document, "material-origin", "");
@@ -106,13 +105,8 @@ inline void publishMaterialReading(Rml::ElementDocument& document, const render:
             std::format("O balance (mg/kg) · FeO {:+.2f} · Fe2O3 {:+.2f}", scale * budget->balanceWithFerrousIronMoles,
                         scale * budget->balanceWithFerricIronMoles);
         setDocumentElementText(document, "material-oxygen", text.c_str());
-        const auto sulfur = std::format("O with Fe(II) · sulfide {:+.2f} · sulfate {:+.2f} mg/kg",
-                                        scale * budget->balanceWithFerrousIronAndSulfideMoles,
-                                        scale * budget->balanceWithFerrousIronAndSulfateMoles);
-        setDocumentElementText(document, "material-sulfur", sulfur.c_str());
     } else {
         setDocumentElementText(document, "material-oxygen", "");
-        setDocumentElementText(document, "material-sulfur", "");
     }
     setDocumentElementText(document, "material-origin", source.c_str());
     const auto resolution =
