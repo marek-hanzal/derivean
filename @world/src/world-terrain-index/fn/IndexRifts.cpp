@@ -25,7 +25,8 @@ bool validRift(const TerrainRift& rift, double radius) {
            computeVectorLength(subtractVectors(orientation, up)) <= projectionRoundoff &&
            computeVectorLength(subtractVectors(scaleVector(up, radius), rift.frame.originMeters)) <=
                projectionRoundoff * radius &&
-           rift.halfLengthMeters > 0. && rift.halfLengthMeters < radius && rift.halfMouthMeters >= 0. &&
+           rift.halfLengthMeters > 0. && rift.halfLengthMeters < radius && rift.tipLengthMeters >= 0. &&
+           rift.tipLengthMeters <= rift.halfLengthMeters && rift.halfMouthMeters >= 0. &&
            rift.halfBaseMeters >= rift.halfMouthMeters && rift.flankWidthMeters > 0. &&
            rift.halfBaseMeters <= riftHalfWidthMeters(rift) && riftHalfWidthMeters(rift) < radius &&
            rift.overlapMeters >= 0. && std::isfinite(rift.overlapMeters) && std::isfinite(rift.halfStepMeters) &&
@@ -77,6 +78,7 @@ bool separateContacts(Terrain& terrain) {
         if (factor < 1.) {
             auto& rift = terrain.rifts[index];
             rift.halfLengthMeters *= factor;
+            rift.tipLengthMeters *= factor;
             rift.halfMouthMeters *= factor;
             rift.halfBaseMeters *= factor;
             rift.overlapMeters *= factor;

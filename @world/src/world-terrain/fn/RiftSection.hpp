@@ -24,6 +24,17 @@ namespace derivean::world {
     return lift + (transverseMeters < 0. ? -rift.halfStepMeters : rift.halfStepMeters);
 }
 
+// Similar cross sections close linearly at each tip. Multiplying both
+// transverse distance and equivalent height by k multiplies every area
+// by k², including the volume displaced into the flanks.
+[[nodiscard]] inline double riftSectionScale(const TerrainRift& rift, double alongMeters) noexcept {
+    const double remaining = rift.halfLengthMeters - std::abs(alongMeters);
+    if (remaining <= 0.) {
+        return 0.;
+    }
+    return remaining >= rift.tipLengthMeters ? 1. : remaining / rift.tipLengthMeters;
+}
+
 // Return equivalent offsets, including the volume displaced into both
 // flanks. Their triangular cross sections recover the entire opening.
 [[nodiscard]] inline TerrainColumn riftSection(const TerrainRift& rift, double transverseMeters) noexcept {

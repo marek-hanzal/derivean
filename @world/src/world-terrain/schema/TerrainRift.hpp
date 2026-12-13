@@ -17,6 +17,9 @@ struct TerrainRift {
     double overlapMeters{};
     double halfStepMeters{};
     double flankWidthMeters{};
+    // Length of the narrowing portion at each end. A rectangular
+    // fracture has zero tip length, a pointed one has a positive length.
+    double tipLengthMeters{};
 };
 
 } // namespace derivean::world

@@ -26,10 +26,14 @@ TerrainColumn terrainColumn(const Terrain& terrain, Vector3Double direction) noe
         // with the carried fracture. The two planar area factors cancel.
         const double along =
             radius * std::atan2(computeDotProduct(direction, axes[1]), computeDotProduct(direction, axes[2]));
-        if (std::abs(along) >= rift.halfLengthMeters) {
+        const double scale = riftSectionScale(rift, along);
+        if (scale <= 0. || std::abs(across) >= scale * riftHalfWidthMeters(rift)) {
             continue;
         }
-        auto section = riftSection(rift, across);
+        auto section = riftSection(rift, across / scale);
+        section.surfaceHeightMeters *= scale;
+        section.floorHeightMeters *= scale;
+        section.ceilingHeightMeters *= scale;
         section.surfaceHeightMeters = radialHeightMeters(radius, bed + section.surfaceHeightMeters);
         if (hasTerrainGap(section)) {
             section.floorHeightMeters = radialHeightMeters(radius, bed + section.floorHeightMeters);
