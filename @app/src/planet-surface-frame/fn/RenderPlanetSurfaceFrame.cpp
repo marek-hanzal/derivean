@@ -37,7 +37,7 @@ bool renderSurfaceFrame(SDL_Window* window, PresentedFrame* capture, FrameIdenti
                         std::uint32_t height, render::device::GraphicsDevice& graphicsDevice,
                         render::world::PlanetSurfaceRenderer& renderer, ui::DiagnosticHud& inspector,
                         const SurfaceExplorer& explorer, const SurfaceChunkStream& stream,
-                        const SurfaceNavigation& navigation, const SurfaceRelief& relief,
+                        const SurfaceNavigation& navigation, const std::shared_ptr<const SurfaceRelief>& relief,
                         const render::world::PlanetSurfaceMap& surfaceMap, const PlanetSurfaceInput& controls,
                         SurfaceTeleport& teleport, const render::world::SpaceSkyLayout& skyLayout) {
     if (!surfaceMap.grid) {
@@ -85,9 +85,10 @@ bool renderSurfaceFrame(SDL_Window* window, PresentedFrame* capture, FrameIdenti
                                                  navigation.mapMode, navigation.showRegionGrid, skyLayout);
         } else {
             auto* depth = graphicsDevice.prepareDepthTarget(width, height);
-            drawn = depth != nullptr &&
-                    renderer.draw(commands, screen, depth, explorer, stream, radiusMeters, aspectRatio, skyLayout,
-                                  &relief, controls.lookCaptured ? &depthProjection : nullptr, controls.showVoxelGrid);
+            drawn =
+                depth != nullptr &&
+                renderer.draw(commands, screen, depth, explorer, stream, radiusMeters, aspectRatio, skyLayout,
+                              relief.get(), controls.lookCaptured ? &depthProjection : nullptr, controls.showVoxelGrid);
             if (controls.lookCaptured) {
                 pickableDepth = depth;
             }
@@ -114,7 +115,7 @@ bool renderSurfaceFrame(SDL_Window* window, PresentedFrame* capture, FrameIdenti
     }
     if (drawn && submitted && pickableDepth) {
         teleport.rememberPresentedDepth(pickableDepth, {width, height}, depthProjection, explorer, radiusMeters,
-                                        surfaceMap.worldRunIdentifier, relief.revision);
+                                        surfaceMap.worldRunIdentifier, relief);
     }
     return drawn && submitted;
 }

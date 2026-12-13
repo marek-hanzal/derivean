@@ -164,7 +164,7 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
                                      session.timeline.confirmedClock, readPlanetView(session)};
         return renderSurfaceFrame(window, mcp ? &frame : nullptr, identity, session.viewport.pixelWidth,
                                   session.viewport.pixelHeight, *graphicsDevice, *renderer, inspector,
-                                  surfaceCameraPose(session), session.stream, session.navigation, *session.terrain,
+                                  surfaceCameraPose(session), session.stream, session.navigation, session.terrain,
                                   session.surfaceMap, session.controls, teleport, skyLayout);
     };
     auto mcpTools = buildPlanetSurfaceMcpTools(session);
@@ -213,7 +213,7 @@ int runPlanetSurface(SDL_Window* window, PlanetLaunchMode launchMode, McpSession
         if (window) {
             auto destination = surfaceCameraPose(session);
             if (teleport.applyCompleted(destination, session.planetState.grid->planetRadiusMeters,
-                                        session.worldRunIdentifier, session.terrain->revision)) {
+                                        session.worldRunIdentifier, *session.terrain)) {
                 session.explorer = destination;
                 placePlayerAtCurrentTime(session);
             }
