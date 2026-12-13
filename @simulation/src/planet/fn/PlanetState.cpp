@@ -7,6 +7,7 @@
 #include "planet-material/fn/InitialInventory.hpp"
 #include "planet/constant/PlanetConstants.hpp"
 #include "planet/fn/EvaluatePlanet.hpp"
+#include "thermal-evolution/fn/EvolveHeat.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
 
@@ -77,7 +78,8 @@ std::optional<PlanetState> advancePlanet(const PlanetState& confirmed, time::Sim
     if (!evaluatePlanet(candidate) ||
         !insolation::integrateIncidentSunlight(*candidate.grid, planetOrbit(), confirmed.clock, target,
                                                confirmed.astronomy.planet.solarDaySeconds,
-                                               candidate.incidentSolarEnergy, progress)) {
+                                               candidate.incidentSolarEnergy, progress) ||
+        !evolveHeat(confirmed, candidate, planetOrbit(), progress)) {
         return std::nullopt;
     }
     if (progress) {

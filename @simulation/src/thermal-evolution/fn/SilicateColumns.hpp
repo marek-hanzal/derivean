@@ -1,0 +1,91 @@
+#pragma once
+
+#include "hydrostatics/fn/Hydrostatics.hpp"
+#include "planet/schema/PlanetState.hpp"
+#include "silicate-thermal/constant/SilicateEnergy.hpp"
+#include "thermal-evolution/schema/SilicateColumnState.hpp"
+#include "thermal-history/fn/ThermalInterval.hpp"
+#include "world-balance/fn/Quantities.hpp"
+#include "world-material/fn/Inventory.hpp"
+#include "world-volume/fn/Volume.hpp"
+
+#include <numeric>
+
+namespace derivean::simulation::planet {
+
+[[nodiscard]] inline bool readSilicateColumns(const PlanetState& confirmed, SilicateColumnState& columns) {
+    const auto& grid = *confirmed.grid;
+    const auto& radii = grid.sphericalRadiiMeters;
+    const auto& inventory = *confirmed.materials->inventory;
+    const auto& history = confirmed.thermal;
+    const auto layers = radii.size() - 2;
+    const std::size_t count = layers * grid.totalCellCount;
+    const bool partial = !time::areSimulationClocksEqual(history.anchor, confirmed.clock);
+    if (!validThermalInterval(history.anchor, confirmed.clock) ||
+        history.appliedEnergyCounts.size() != (partial ? count : 0) || !inventory.partition.empty() ||
+        !inventory.layouts.empty() || !inventory.partIndex.empty()) {
+        return false;
+    }
+    columns.massKilograms.reserve(count);
+    columns.energyCounts.reserve(count);
+    columns.temperatureKelvin.resize(count);
+    world::MaterialView cursor{};
+    for (std::size_t layer = 0; layer < layers; ++layer) {
+        const double center = std::midpoint(radii[layer], radii[layer + 1]);
+        const auto sample = sampleHydrostaticProfile(*confirmed.materials->hydrostaticProfile, center);
+        if (!sample || !(sample->referenceDensityKilogramsPerCubicMeter > 0.)) {
+            return false;
+        }
+        columns.layerPressurePascals.push_back(sample->pressurePascals);
+        if (layer == 0) {
+            // One dry, incompressible end member throughout. Lebrun et al.
+            // (2013), Table 1 and section 2, k = diffusivity * density * capacity.
+            constexpr double diffusivitySquareMetersPerSecond = 1.e-6;
+            columns.conductivityWattsPerMeterKelvin = diffusivitySquareMetersPerSecond *
+                                                      sample->referenceDensityKilogramsPerCubicMeter *
+                                                      silicateHeatCapacityJoulesPerKilogramKelvin;
+        }
+        const auto plane = static_cast<std::uint32_t>(layer) + grid.transitionIntervals;
+        for (std::uint32_t cell = 0; cell < grid.totalCellCount; ++cell) {
+            const auto address = world::columnAddress(grid, plane, cell);
+            world::readMaterialRange(inventory, address, cursor);
+            if (cursor.state != world::MaterialState::Single || cursor.portions.size() != 1 ||
+                world::definitionAt(cursor, 0).identity.name != "silicate") {
+                return false;
+            }
+            const auto& balance = cursor.portions.front().balance;
+            auto energy = balance.internalEnergy;
+            if (partial &&
+                __builtin_sub_overflow(energy, history.appliedEnergyCounts[columns.energyCounts.size()], &energy)) {
+                return false;
+            }
+            if (energy <= 0 || balance.mass <= 0) {
+                return false;
+            }
+            columns.massKilograms.push_back(world::massKilograms(balance));
+            columns.energyCounts.push_back(energy);
+        }
+    }
+    return true;
+}
+
+[[nodiscard]] inline std::shared_ptr<const PlanetMaterials> publishSilicateColumns(const PlanetMaterials& previous,
+                                                                                   const SilicateColumnState& columns) {
+    auto inventory = *previous.inventory;
+    const auto& grid = *inventory.grid;
+    const auto planeSize = grid.panelWidth * grid.panelWidth;
+    for (std::uint32_t layer = 0; layer < columns.layerPressurePascals.size(); ++layer) {
+        for (std::uint32_t cell = 0; cell < grid.totalCellCount; cell += planeSize) {
+            const auto address = world::columnAddress(grid, grid.transitionIntervals + layer, cell);
+            auto& block = world::writableBlock(inventory, address);
+            for (std::size_t offset = 0; offset < planeSize; ++offset) {
+                auto& balance = block.portions.at(block.ranges.at(offset).first).balance;
+                balance.internalEnergy = columns.energyCounts[layer * grid.totalCellCount + cell + offset];
+            }
+        }
+    }
+    return std::make_shared<const PlanetMaterials>(
+        std::make_shared<const world::MaterialInventory>(std::move(inventory)), previous.hydrostaticProfile);
+}
+
+} // namespace derivean::simulation::planet
