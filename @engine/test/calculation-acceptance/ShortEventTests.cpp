@@ -18,8 +18,9 @@ void checkBoundaries(const EventTrace& trace, bool shortened) {
     }
     double previous = 0;
     for (const auto& row : boundaries) {
+        require(row.seconds > previous && row.seconds <= 10, "unordered or invalid boundary");
         const auto tick = static_cast<std::size_t>(4 * row.seconds);
-        require(row.seconds > previous && row.seconds * 4 == tick, "unordered boundary or non-reference tick");
+        require(row.seconds * 4 == tick, "non-reference tick");
         const auto& target = reference.at(tick);
         const auto at = std::format(" at {} s", row.seconds);
         compare(row.lowerJoules, target.lowerJoules(), "A J" + at);
@@ -119,8 +120,9 @@ void checkTransition() {
     checkBoundaries(trace, false);
     const auto final = store.read();
     const auto uninterrupted = replay(queue, false, false).front();
-    require(eventEnergies(final->matter) == eventEnergies(uninterrupted->matter) &&
-                final->continuation.pendingJoules == 0 && final->continuation.receivedJoules == 20 &&
+    auto expected = uninterrupted->continuation;
+    expected.originSeconds = initialTime.elapsedSeconds;
+    require(eventEnergies(final->matter) == eventEnergies(uninterrupted->matter) && final->continuation == expected &&
                 final->time.elapsedSeconds == day.elapsedSeconds + 6,
             "transition changed the result");
     // S09a can resume from just the accepted data, including at the end of the first Day Time second.
@@ -153,6 +155,12 @@ void checkTransition() {
 void checkShortEvents() {
     WorkQueue serial;
     const auto baseline = replay(serial, false, false);
+    const auto section = runShortEvent();
+    compareMatter(*section.after->fields, *baseline.front()->matter->fields);
+    require(section.before->fields != section.after->fields &&
+                section.acceptedIntervals == section.boundaries.size() + 1 && section.repetitions > 0 &&
+                section.wakePositions == std::vector{LocalCoordinate{3, 10}, LocalCoordinate{4, 10}},
+            "section evidence differs from the accepted event");
     replay(serial, false, true);
     for (const auto threads : {1U, 4U}) {
         WorkQueue workers{threads};
