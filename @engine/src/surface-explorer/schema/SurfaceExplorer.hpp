@@ -2,6 +2,7 @@
 
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
+#include <optional>
 
 namespace derivean::engine::surfaceExplorer {
 
@@ -18,6 +19,9 @@ struct SurfaceExplorer {
     bool flying = false;
     // Altitude is relative to the floor of this column's opening or, on a fresh landing, its top.
     bool insideSurfaceGap = false;
+    // Timed commands store yaw in the steering frame. A planet-fixed chart carries the rotation
+    // from that frame so even commands already in flight survive a change of chart.
+    std::optional<double> terrainChartYawOffsetRadians{};
 };
 
 } // namespace derivean::engine::surfaceExplorer

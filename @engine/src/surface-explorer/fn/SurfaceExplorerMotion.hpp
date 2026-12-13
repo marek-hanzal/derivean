@@ -9,6 +9,8 @@ namespace derivean::engine::surfaceExplorer {
 
 class SurfacePlayerCollision;
 
+// Yaw relative to the local voxel axes. Timed input continues to use the steering frame.
+[[nodiscard]] double surfaceChartYawRadians(const SurfaceExplorer& explorer) noexcept;
 [[nodiscard]] SurfaceExplorerView readSurfaceExplorerView(const SurfaceExplorer& explorer, double radiusMeters,
                                                           const SurfaceRelief* relief = nullptr) noexcept;
 [[nodiscard]] glm::dvec3 surfaceGroundDirection(const SurfaceExplorer& explorer, double radiusMeters) noexcept;

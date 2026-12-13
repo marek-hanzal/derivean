@@ -1,9 +1,11 @@
 #include "surface-explorer/fn/SurfaceSupport.hpp"
 
+#include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
+#include "world-grid/fn/Panel.hpp"
 
 #include <algorithm>
 #include <array>
@@ -15,6 +17,21 @@
 namespace derivean::engine::surfaceExplorer {
 
 namespace {
+
+[[nodiscard]] glm::ivec2 footCell(const SurfaceExplorer& explorer, double radiusMeters) noexcept {
+    const auto cells = explorer.chartMeters * static_cast<double>(surfaceCellsPerMeter);
+    if (!explorer.terrainChartYawOffsetRadians) {
+        return glm::ivec2(glm::floor(cells));
+    }
+    // A round trip through planet coordinates can straddle an exact voxel cut. Use the same
+    // half-open convention and roundoff budget as the world grid, leaving the feet untouched.
+    const auto index = [&](double coordinate) {
+        const double cut = std::round(coordinate);
+        const double uncertainty = world::projectionRoundoff * radiusMeters * surfaceCellsPerMeter;
+        return static_cast<int>(std::abs(coordinate - cut) <= uncertainty ? cut : std::floor(coordinate));
+    };
+    return {index(cells.x), index(cells.y)};
+}
 
 [[nodiscard]] glm::dvec3 columnDirection(const SurfaceExplorer& explorer, double radiusMeters,
                                          glm::ivec2 cell) noexcept {
@@ -41,7 +58,7 @@ template <typename Visit>
 void visitFootprint(const SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& relief,
                     Visit visit) noexcept {
     constexpr double spacing = 1.0 / surfaceCellsPerMeter;
-    const auto center = glm::ivec2(glm::floor(explorer.chartMeters * static_cast<double>(surfaceCellsPerMeter)));
+    const auto center = footCell(explorer, radiusMeters);
     for (int south = -footprintExtent; south <= footprintExtent; ++south) {
         for (int east = -footprintExtent; east <= footprintExtent; ++east) {
             const auto cell = center + glm::ivec2{east, south};
@@ -118,7 +135,7 @@ void placeFeet(SurfaceExplorer& explorer, const SurfaceVoxelColumn& column, doub
 } // namespace
 
 glm::dvec3 surfaceGroundDirection(const SurfaceExplorer& explorer, double radiusMeters) noexcept {
-    const auto cell = glm::ivec2(glm::floor(explorer.chartMeters * static_cast<double>(surfaceCellsPerMeter)));
+    const auto cell = footCell(explorer, radiusMeters);
     return columnDirection(explorer, radiusMeters, cell);
 }
 
@@ -132,6 +149,9 @@ double readSurfaceExplorerGroundElevationMeters(const SurfaceExplorer& explorer,
 }
 
 void settleSurfaceLanding(SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& relief) noexcept {
+    if (hasDetailedTerrain(&relief)) {
+        alignTerrainChart(explorer, radiusMeters);
+    }
     const auto column = sampleSurfaceVoxelColumn(relief, surfaceGroundDirection(explorer, radiusMeters));
     double landing = surfaceVoxelColumnElevationMeters(column);
     visitFootprint(explorer, radiusMeters, relief, [&](glm::dvec3, const SurfaceVoxelColumn& neighbor) {
@@ -143,9 +163,9 @@ void settleSurfaceLanding(SurfaceExplorer& explorer, double radiusMeters, const 
 
 void reconcileSurfaceSupport(SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& previous,
                              const SurfaceRelief& next) noexcept {
-    const auto direction = surfaceGroundDirection(explorer, radiusMeters);
-    const auto before = sampleSurfaceVoxelColumn(previous, direction);
-    const auto after = sampleSurfaceVoxelColumn(next, direction);
+    const auto before = sampleSurfaceVoxelColumn(previous, surfaceGroundDirection(explorer, radiusMeters));
+    const bool chartChanged = hasDetailedTerrain(&next) && alignTerrainChart(explorer, radiusMeters);
+    const auto after = sampleSurfaceVoxelColumn(next, surfaceGroundDirection(explorer, radiusMeters));
     const double feet = supportMeters(before, explorer.insideSurfaceGap) + explorer.altitudeMeters;
     const bool grounded =
         !explorer.flying && explorer.altitudeMeters == 0.0 && explorer.radialVelocityMetersPerSecond == 0.0;
@@ -157,19 +177,25 @@ void reconcileSurfaceSupport(SurfaceExplorer& explorer, double radiusMeters, con
     if (below && floor <= highestFeetInGapMeters(after)) {
         requested = std::min(requested, highestFeetInGapMeters(after));
     }
-    const double fitted =
-        fitFeetMeters(explorer, radiusMeters, next, requested, requested == feet ? &previous : nullptr);
+    const double fitted = fitFeetMeters(explorer, radiusMeters, next, requested,
+                                        requested == feet && !chartChanged ? &previous : nullptr);
     if (fitted != feet || before != after || (explorer.insideSurfaceGap && !hasSurfaceGap(after))) {
         placeFeet(explorer, after, feet, fitted);
     }
 }
 
+bool fitsSurfaceFootprint(const SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& relief,
+                          double feetElevationMeters) noexcept {
+    const double fitted = fitFeetMeters(explorer, radiusMeters, relief, feetElevationMeters);
+    return std::abs(fitted - feetElevationMeters) <= surfacePlayerContactToleranceMeters;
+}
+
 void applySurfaceContact(SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief* relief,
-                         double feetElevationMeters, bool chartChanged) noexcept {
+                         double feetElevationMeters, bool refitFootprint) noexcept {
     const auto column = relief ? sampleSurfaceVoxelColumn(*relief, surfaceGroundDirection(explorer, radiusMeters))
                                : SurfaceVoxelColumn{};
     double fitted = feetElevationMeters;
-    if (chartChanged && relief) {
+    if (refitFootprint && relief) {
         fitted = fitFeetMeters(explorer, radiusMeters, *relief, feetElevationMeters);
     } else if (hasSurfaceGap(column) && fitted < column.ceilingLayer * surfaceVoxelHeightMeters) {
         // The swept contact permits a small penetration. Keep the published head on the free side.
