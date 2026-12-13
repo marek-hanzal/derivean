@@ -55,6 +55,17 @@ void checkAccounts(int& failures, const nlohmann::json& reading) {
     checkAmount(failures, whole.at("emplaced"), 5, 8, 15, 22, "Planet intrusion and heat");
     checkAmount(failures, whole.at("held"), 5, 6, 9, 4, "Planet liquid includes remote outlet once");
 
+    const auto& source = reading.at("opening").at("byCell");
+    const auto& globe = reading.at("opening").at("planet");
+    checkAmount(failures, source.at("extracted"), 9, 9, 15, 21, "Opening local extraction");
+    checkAmount(failures, source.at("delivered"), 6, 8, 10, 16, "Opening local delivery");
+    checkAmount(failures, source.at("emplaced"), 3, 1, 5, 5, "Opening local intrusion and heat");
+    checkAmount(failures, source.at("held"), 1, 0, 2, 0, "Opening local liquid before cooling");
+    checkAmount(failures, globe.at("extracted"), 16, 22, 31, 36, "Opening planetary extraction");
+    checkAmount(failures, globe.at("delivered"), 12, 15, 21, 19, "Opening planetary delivery");
+    checkAmount(failures, globe.at("emplaced"), 4, 7, 10, 17, "Opening planetary intrusion and heat");
+    checkAmount(failures, globe.at("held"), 3, 5, 6, 1, "Opening planetary liquid includes the remote batch");
+
     const auto& outlets = reading.at("outlets");
     const auto& first = outlets.at(0);
     requireSimulationCondition(
@@ -137,6 +148,9 @@ void checkRejections(int& failures, world::MaterialInventory& inventory, planet:
     flow.start.localSeconds = std::numeric_limits<double>::infinity();
     requireSimulationCondition(failures, rejected(), "An invalid split clock cannot date the paths");
     flow.start.localSeconds = .125;
+    flow.openingMagma.byCell.emplace_back();
+    requireSimulationCondition(failures, rejected(), "An extra opening account leaves no partial JSON");
+    flow.openingMagma.byCell.pop_back();
     magma.byCell.pop_back();
     requireSimulationCondition(failures, rejected(), "Incomplete cumulative accounts cannot supply a planet total");
 }
@@ -157,10 +171,12 @@ int runMagmaProbeTests() {
     flow->start = {1.e17, .125};
     flow->durationSeconds = 1200.;
     const auto quiet = probeMagma(materials);
-    requireSimulationCondition(failures,
-                               quiet.at("paths").is_array() && quiet.at("paths").empty() &&
-                                   quiet.at("outlets").is_array() && quiet.at("outlets").empty(),
-                               "An interval without damaged markers publishes empty paths and batches");
+    requireSimulationCondition(
+        failures,
+        quiet.at("intervalClosed") == false && quiet.at("opening").at("byCell") == quiet.at("byCell") &&
+            quiet.at("opening").at("planet") == quiet.at("planet") && quiet.at("paths") == nlohmann::json::array() &&
+            quiet.at("outlets") == nlohmann::json::array(),
+        "An interval without damaged markers publishes empty paths and batches");
     planet::MagmaPath path{.cellIndex = column,
                            .direction = east,
                            .sourceHeightMeters = -1000.,
@@ -177,8 +193,7 @@ int runMagmaProbeTests() {
                                    empty.at("paths").size() == 1 &&
                                    empty.at("paths").front().at("state") == "noTransfer",
                                "An accepted interval can have a trace before the first extraction");
-    checkAmount(failures, empty.at("planet").at("extracted"), 0, 0, 0, 0,
-                "Zero gross extraction before dense accounts");
+    checkAmount(failures, empty.at("planet").at("extracted"), 0, 0, 0, 0, "No extraction before dense accounts");
 
     path.markerIndex = 2;
     path.feederWidthMeters = .25;
@@ -219,14 +234,14 @@ int runMagmaProbeTests() {
     const auto remote = probeMagma(materials, 0);
     requireSimulationCondition(failures,
                                remote.at("planet") == reading.at("planet") && remote.at("paths").size() == 1 &&
-                                   remote.at("outlets").size() == 1 &&
-                                   remote.at("paths").front().at("markerIndex") == 1,
+                                   remote.at("outlets").size() == 1 && remote.at("paths").at(0).at("markerIndex") == 1,
                                "Changing the probe changes the paths and batches but preserves planetary accounts");
     const auto stored = probeMagma({inventory});
     requireSimulationCondition(failures,
                                stored.at("byCell") == reading.at("byCell") &&
                                    stored.at("outlets") == reading.at("outlets") && !stored.contains("paths") &&
-                                   !stored.contains("start"),
+                                   !stored.contains("start") && !stored.contains("intervalClosed") &&
+                                   !stored.contains("opening"),
                                "An inventory alone has no interval to describe");
     checkRejections(failures, *inventory, *flow, materials);
     return failures;

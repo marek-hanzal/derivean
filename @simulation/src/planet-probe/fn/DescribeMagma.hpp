@@ -103,6 +103,8 @@ namespace derivean::simulation::planet {
     }
     reading["start"] = {{"epochSeconds", flow.start.epochSeconds}, {"localSeconds", flow.start.localSeconds}};
     reading["durationSeconds"] = flow.durationSeconds;
+    // Only closed intervals retain their inputs on the flow. A partial interval replays from openingMagma.
+    reading["intervalClosed"] = !flow.closedIntervalInputCounts.empty();
     auto paths = nlohmann::json::array();
     std::optional<std::uint32_t> previousMarker;
     for (const auto& path : flow.magmaPaths) {
@@ -123,19 +125,12 @@ namespace derivean::simulation::planet {
     return true;
 }
 
-[[nodiscard]] inline bool appendMagma(nlohmann::json& volume, const PlanetMaterials& materials, std::uint32_t column) {
-    if (!materials.inventory || !materials.inventory->grid) {
-        return false;
-    }
-    const auto count = materials.inventory->grid->totalCellCount;
-    const auto& magma = materials.inventory->magma;
-    const auto& flow = materials.mantleFlow;
+[[nodiscard]] inline bool appendMagmaAccounts(nlohmann::json& reading, const world::MagmaInventory& magma,
+                                              std::uint32_t count, std::uint32_t column,
+                                              nlohmann::json* outlets = nullptr) {
     if (column >= count || (!magma.byCell.empty() && magma.byCell.size() != count) ||
         (magma.byCell.empty() && !magma.outlets.empty())) {
         return false;
-    }
-    if (!flow && magma.byCell.empty()) {
-        return true;
     }
 
     world::MaterialBalance extracted{};
@@ -156,7 +151,6 @@ namespace derivean::simulation::planet {
 
     world::MaterialBalance held{};
     world::MaterialBalance localHeld{};
-    auto outlets = nlohmann::json::array();
     for (const auto& outlet : magma.outlets) {
         const auto liquid = magmaProbeBalance(outlet.liquid);
         if (outlet.cellIndex >= count || outlet.markerIndex >= count || liquid.mass <= 0 ||
@@ -166,20 +160,40 @@ namespace derivean::simulation::planet {
         if (outlet.cellIndex != column) {
             continue;
         }
+        if (!world::postChange(localHeld, liquid)) {
+            return false;
+        }
+        if (!outlets) {
+            continue;
+        }
         auto entry = describeMagmaLocation(column, outlet.markerIndex, outlet.direction);
-        if (entry.is_null() || !std::isfinite(outlet.heightMeters) || !std::isfinite(outlet.widthMeters) ||
-            !world::postChange(localHeld, liquid)) {
+        if (entry.is_null() || !std::isfinite(outlet.heightMeters) || !std::isfinite(outlet.widthMeters)) {
             return false;
         }
         entry["heightMeters"] = outlet.heightMeters;
         entry["depthMeters"] = -outlet.heightMeters;
         entry["widthMeters"] = outlet.widthMeters;
         entry["liquid"] = describeMagmaAmount(liquid);
-        outlets.push_back(std::move(entry));
+        outlets->push_back(std::move(entry));
     }
     // Held is the current subset of the upper stock. Cooled arrivals stay in gross delivery.
     byCell["held"] = describeMagmaAmount(localHeld);
     planet["held"] = describeMagmaAmount(held);
+    reading["byCell"] = std::move(byCell);
+    reading["planet"] = std::move(planet);
+    return true;
+}
+
+[[nodiscard]] inline bool appendMagma(nlohmann::json& volume, const PlanetMaterials& materials, std::uint32_t column) {
+    if (!materials.inventory || !materials.inventory->grid) {
+        return false;
+    }
+    const auto count = materials.inventory->grid->totalCellCount;
+    const auto& magma = materials.inventory->magma;
+    const auto& flow = materials.mantleFlow;
+    if (!flow && magma.byCell.empty()) {
+        return column < count && magma.outlets.empty();
+    }
     nlohmann::json reading{{"cellIndex", column},
                            {"massFractionBits", world::massFractionBits},
                            {"energyFractionBits", world::internalEnergyFractionBits},
@@ -187,10 +201,13 @@ namespace derivean::simulation::planet {
                            {"hostSilicateLayer", 3},
                            {"extractionIncludedInRadialTransfer", true},
                            {"heldIncludedInHostStock", true}};
-    reading["byCell"] = std::move(byCell);
-    reading["planet"] = std::move(planet);
+    auto outlets = nlohmann::json::array();
+    if (!appendMagmaAccounts(reading, magma, count, column, &outlets)) {
+        return false;
+    }
     reading["outlets"] = std::move(outlets);
-    if (flow && !appendMagmaInterval(reading, *flow, count, column)) {
+    if (flow && (!appendMagmaInterval(reading, *flow, count, column) ||
+                 !appendMagmaAccounts(reading["opening"], flow->openingMagma, count, column))) {
         return false;
     }
     volume["magma"] = std::move(reading);
