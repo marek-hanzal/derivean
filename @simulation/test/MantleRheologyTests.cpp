@@ -18,7 +18,7 @@ void checkThermalLoading(int& failures) {
         for (const double contrast : {-100., 0., 100.}) {
             const auto context =
                 std::format("Reference 2000 K, 4000 kg/m³, 10 m/s², contrast {} K, melt {}", contrast, fraction);
-            const auto response = mantleResponse(2000. + contrast, fraction, 2000., 4000., 10.);
+            const auto response = mantleResponse(2000. + contrast, fraction, 2000., 4000., 10., 2000.);
             if (!response) {
                 requireSimulationCondition(failures, false, context.c_str());
                 continue;
@@ -37,11 +37,11 @@ void checkThermalLoading(int& failures) {
         }
     }
 
-    const auto warm = mantleResponse(std::nextafter(2000., 2001.), 0., 2000., 4000., 10.).value();
+    const auto warm = mantleResponse(std::nextafter(2000., 2001.), 0., 2000., 4000., 10., 2000.).value();
     requireSimulationCondition(failures,
                                warm.densityKilogramsPerCubicMeter == 4000. && warm.buoyancyMetersPerSecondSquared > 0.,
                                "One step above 2000 K still rises at 10 m/s² when the density rounds to 4000 kg/m³");
-    const auto weightless = mantleResponse(1900., 0., 2000., 4000., 0.).value();
+    const auto weightless = mantleResponse(1900., 0., 2000., 4000., 0., 2000.).value();
     requireSimulationCondition(
         failures, weightless.buoyancyMetersPerSecondSquared == 0. && weightless.densityKilogramsPerCubicMeter > 4000.,
         "Cooling by 100 K at zero gravity changes density with no acceleration");
@@ -57,7 +57,7 @@ void checkMeltWeakening(int& failures) {
                                   3.161719467745101e9,  5.516545524835189,    0.01017918606755842};
     for (std::size_t index = 0; index < fractions.size(); ++index) {
         const auto context = std::format("Viscosity at 2000 K, melt mass fraction {}", fractions[index]);
-        const auto response = mantleResponse(2000., fractions[index], 2000., 4000., 10.);
+        const auto response = mantleResponse(2000., fractions[index], 2000., 4000., 10., 2000.);
         if (!response) {
             requireSimulationCondition(failures, false, context.c_str());
             continue;
@@ -66,11 +66,17 @@ void checkMeltWeakening(int& failures) {
                               expected[index] * 1.e-13, "Pa s");
     }
 
-    // The solid endpoint has no additional temperature dependence.
-    const auto cold = mantleResponse(277., 0., 300., 4000., 10.).value();
-    const auto solid = mantleResponse(1200., 0., 1200., 4000., 10.).value();
-    requireSimulationCondition(failures, cold.dynamicViscosityPascalSeconds == solid.dynamicViscosityPascalSeconds,
-                               "Solid at 277 and 1200 K has the same viscosity");
+    // Foley & Becker (2009), equation 5 with temperature divided by the
+    // local solidus and the same independent log interpolation as above.
+    const auto cold = mantleResponse(277., 0., 300., 4000., 10., 2000.).value();
+    const auto solid = mantleResponse(1200., 0., 1200., 4000., 10., 2000.).value();
+    requireSimulationNear(failures, "Cold rock, T / solidus = 277 / 2000", cold.dynamicViscosityPascalSeconds,
+                          8.003155894141418e+23, 2.e11, "Pa s");
+    requireSimulationNear(failures, "Warm rock, T / solidus = 0.6", solid.dynamicViscosityPascalSeconds,
+                          7.676962383560561e+21, 2.e9, "Pa s");
+    const auto onset = mantleResponse(std::nextafter(2000., 0.), 0., 2000., 4000., 10., 2000.).value();
+    requireSimulationNear(failures, "Left limit at melting onset", onset.dynamicViscosityPascalSeconds,
+                          expected.front(), 1.e8, "Pa s");
     requireSimulationNear(failures, "Cold lid at 277 K, reference 300 K, 10 m/s²", cold.buoyancyMetersPerSecondSquared,
                           -0.0069, 4.e-18, "m/s²");
 }
@@ -80,23 +86,27 @@ void checkResponseDomain(int& failures) {
     constexpr double maximum = std::numeric_limits<double>::max();
     for (const double invalid : {-1., infinity, -infinity, std::numeric_limits<double>::quiet_NaN()}) {
         const auto context = std::format("Reject {} in any mantle input", invalid);
-        requireSimulationCondition(
-            failures,
-            !mantleResponse(invalid, 0., 2000., 4000., 10.) && !mantleResponse(2000., invalid, 2000., 4000., 10.) &&
-                !mantleResponse(2000., 0., invalid, 4000., 10.) && !mantleResponse(2000., 0., 2000., invalid, 10.) &&
-                !mantleResponse(2000., 0., 2000., 4000., invalid),
-            context.c_str());
+        requireSimulationCondition(failures,
+                                   !mantleResponse(invalid, 0., 2000., 4000., 10., 2000.) &&
+                                       !mantleResponse(2000., invalid, 2000., 4000., 10., 2000.) &&
+                                       !mantleResponse(2000., 0., invalid, 4000., 10., 2000.) &&
+                                       !mantleResponse(2000., 0., 2000., invalid, 10., 2000.) &&
+                                       !mantleResponse(2000., 0., 2000., 4000., invalid, 2000.) &&
+                                       !mantleResponse(2000., 0., 2000., 4000., 10., invalid),
+                                   context.c_str());
     }
-    requireSimulationCondition(failures, mantleResponse(0., 0., 0., 4000., 0.).has_value(),
+    requireSimulationCondition(failures, mantleResponse(0., 0., 0., 4000., 0., 2000.).has_value(),
                                "Accept the dry silicate energy reference at 0 K");
-    requireSimulationCondition(failures, !mantleResponse(2000., std::nextafter(1., 2.), 2000., 4000., 10.),
+    requireSimulationCondition(failures, !mantleResponse(2000., std::nextafter(1., 2.), 2000., 4000., 10., 2000.),
                                "Reject one step beyond full melt");
-    requireSimulationCondition(
-        failures, !mantleResponse(2000., 0., 2000., 0., 10.) && !mantleResponse(40000., 1., 2000., 4000., 10.),
-        "Reject zero reference density or negative density from a 38000 K contrast");
-    requireSimulationCondition(
-        failures, !mantleResponse(1900., 0., 2000., maximum, 10.) && !mantleResponse(1900., 0., 40000., 4000., maximum),
-        "Reject overflow of density or buoyancy for finite inputs");
+    requireSimulationCondition(failures,
+                               !mantleResponse(2000., 0., 2000., 0., 10., 2000.) &&
+                                   !mantleResponse(40000., 1., 2000., 4000., 10., 2000.),
+                               "Reject zero reference density or negative density from a 38000 K contrast");
+    requireSimulationCondition(failures,
+                               !mantleResponse(1900., 0., 2000., maximum, 10., 2000.) &&
+                                   !mantleResponse(1900., 0., 40000., 4000., maximum, 2000.),
+                               "Reject overflow of density or buoyancy for finite inputs");
 }
 
 } // namespace

@@ -9,6 +9,7 @@
 #include "thermal-evolution/schema/SilicateColumnState.hpp"
 
 #include <algorithm>
+#include <numbers>
 #include <numeric>
 
 namespace derivean::simulation::planet {
@@ -37,7 +38,8 @@ namespace derivean::simulation::planet {
         for (auto index = first; index < end; ++index) {
             const auto response =
                 mantleResponse(temperature[index], columns.meltMassFraction[index], reference,
-                               sample->referenceDensityKilogramsPerCubicMeter, sample->gravityMetersPerSecondSquared);
+                               sample->referenceDensityKilogramsPerCubicMeter, sample->gravityMetersPerSecondSquared,
+                               columns.meltingIntervals[layer].solidusKelvin);
             if (!response) {
                 return false;
             }
@@ -63,7 +65,11 @@ namespace derivean::simulation::planet {
         const double lowerLength = (radius - radii[layer]) * 0.5;
         const double upperLength = (radii[layer + 2] - radius) * 0.5;
         const double distance = lowerLength + upperLength;
-        const double length = std::min({distance, radius - radii.front(), grid.planetRadiusMeters - radius});
+        // Keep unresolved overturn below the horizontal sampling scale.
+        // Using mean solid angle avoids a mixing-length imprint of panel skew.
+        const double widthMeters = radius * std::sqrt(4. * std::numbers::pi / width);
+        const double length =
+            std::min({widthMeters, distance, radius - radii.front(), grid.planetRadiusMeters - radius});
         const double areaScale = radius / grid.planetRadiusMeters;
         const double factor = sample->referenceDensityKilogramsPerCubicMeter *
                               silicateHeatCapacityJoulesPerKilogramKelvin * areaScale * areaScale / distance;

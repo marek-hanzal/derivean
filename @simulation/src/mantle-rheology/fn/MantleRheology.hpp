@@ -2,6 +2,7 @@
 
 #include "mantle-flow/schema/MantleResponse.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 
@@ -12,10 +13,11 @@ namespace derivean::simulation::planet {
 [[nodiscard]] inline std::optional<MantleResponse> mantleResponse(double temperatureKelvin, double meltMassFraction,
                                                                   double referenceTemperatureKelvin,
                                                                   double referenceDensityKilogramsPerCubicMeter,
-                                                                  double gravityMetersPerSecondSquared) noexcept {
-    if (!(temperatureKelvin >= 0. && referenceTemperatureKelvin >= 0. && meltMassFraction >= 0. &&
-          meltMassFraction <= 1. && referenceDensityKilogramsPerCubicMeter > 0. &&
-          gravityMetersPerSecondSquared >= 0.)) {
+                                                                  double gravityMetersPerSecondSquared,
+                                                                  double solidusKelvin) noexcept {
+    if (!(solidusKelvin > 0. && std::isfinite(solidusKelvin) && temperatureKelvin >= 0. &&
+          referenceTemperatureKelvin >= 0. && meltMassFraction >= 0. && meltMassFraction <= 1. &&
+          referenceDensityKilogramsPerCubicMeter > 0. && gravityMetersPerSecondSquared >= 0.)) {
         return {};
     }
 
@@ -34,7 +36,12 @@ namespace derivean::simulation::planet {
     // Keep the finite tails. Replace the liquid endpoint with the peridotite
     // estimate of Huang et al. (2024), section 4, Figure 3b. Both logs use Pa s.
     const double liquidWeight = 0.5 * (1. + std::tanh((meltMassFraction - 0.4) / 0.15));
-    const double viscosity = std::pow(10., std::lerp(21., -2., liquidWeight));
+    // Foley & Becker (2009), equation 5. Below onset, scale the
+    // temperature by the local solidus. Above onset use melt weakening.
+    const double relative = std::min(1., temperatureKelvin / solidusKelvin);
+    const double logStrength = 18.43 * (1. / (1. + relative) - 0.5);
+    const double viscosity =
+        std::pow(10., std::lerp(21., -2., liquidWeight)) * std::exp((1. - liquidWeight) * logStrength);
     return MantleResponse{density, buoyancy, viscosity, expansivityPerKelvin};
 }
 

@@ -24,7 +24,9 @@ def verify_fixed_inventory(before, after):
         if value.get("material") == "silicate" and "exactBalance" in value:
             mass, _, *momentum = balance_counts(value)
             return dict(value, exactBalance=(mass, *momentum), internalEnergyJoules=None)
-        return {key: None if key in thermal_fields else fixed(item) for key, item in value.items()}
+        # Flow is an interval observation, absent before the first tick.
+        return {key: None if key in thermal_fields else fixed(item)
+                for key, item in value.items() if key != "mantleFlow"}
 
     assert fixed(before) == fixed(after), ("Material identity, mass, metal energy or geometry changed", depth)
 
