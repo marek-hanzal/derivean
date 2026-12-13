@@ -2,7 +2,6 @@
 
 #include "insolation-mean/fn/MeanSunlight.hpp"
 #include "radiogenic/fn/RadiogenicEnergy.hpp"
-#include "thermal-contact/fn/ThermalContacts.hpp"
 #include "thermal-evolution/fn/SilicateColumns.hpp"
 #include "thermal-exchange/fn/RadiateHeat.hpp"
 
@@ -89,7 +88,7 @@ bool evolveHeat(const PlanetState& confirmed, PlanetState& candidate,
                 const astronomy::PlanetaryOrbitConfiguration& orbit, StepProgress* progress) {
     SilicateColumnState columns;
     const auto& grid = *confirmed.grid;
-    auto contacts = thermalContacts(grid);
+    const auto& contacts = confirmed.materials->contacts;
     if (!contacts || !readSilicateColumns(confirmed, columns) || !stableConduction(columns, *contacts)) {
         return false;
     }

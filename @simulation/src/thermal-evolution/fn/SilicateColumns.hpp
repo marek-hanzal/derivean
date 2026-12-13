@@ -29,7 +29,7 @@ namespace derivean::simulation::planet {
     columns.massKilograms.reserve(count);
     columns.energyCounts.reserve(count);
     columns.temperatureKelvin.resize(count);
-    world::MaterialView cursor{};
+    const auto planeSize = grid.panelWidth * grid.panelWidth;
     for (std::size_t layer = 0; layer < layers; ++layer) {
         const double center = std::midpoint(radii[layer], radii[layer + 1]);
         const auto sample = sampleHydrostaticProfile(*confirmed.materials->hydrostaticProfile, center);
@@ -50,24 +50,31 @@ namespace derivean::simulation::planet {
                                                       silicateHeatCapacityJoulesPerKilogramKelvin;
         }
         const auto plane = static_cast<std::uint32_t>(layer) + grid.transitionIntervals;
-        for (std::uint32_t cell = 0; cell < grid.totalCellCount; ++cell) {
+        // The unrefined shell uses panel-major planes in the same order as
+        // surface cells. Keep even a cold plane pinned until the last range.
+        for (std::uint32_t cell = 0; cell < grid.totalCellCount; cell += planeSize) {
             const auto address = world::columnAddress(grid, plane, cell);
-            world::readMaterialRange(inventory, address, cursor);
-            if (cursor.state != world::MaterialState::Single || cursor.portions.size() != 1 ||
-                world::definitionAt(cursor, 0).identity.name != "silicate") {
+            const auto block = world::readBlock(inventory, address.block, plane);
+            if (!block || block->ranges.size() != planeSize) {
                 return false;
             }
-            const auto& balance = cursor.portions.front().balance;
-            auto energy = balance.internalEnergy;
-            if (partial &&
-                __builtin_sub_overflow(energy, history.appliedEnergyCounts[columns.energyCounts.size()], &energy)) {
-                return false;
+            for (const auto& range : block->ranges) {
+                if (range.state != world::MaterialState::Single || range.count != 1 ||
+                    world::definitionAt(inventory, *block, range.first).identity.name != "silicate") {
+                    return false;
+                }
+                const auto& balance = block->portions.at(range.first).balance;
+                auto energy = balance.internalEnergy;
+                if (partial &&
+                    __builtin_sub_overflow(energy, history.appliedEnergyCounts[columns.energyCounts.size()], &energy)) {
+                    return false;
+                }
+                if (energy <= 0 || balance.mass <= 0) {
+                    return false;
+                }
+                columns.massKilograms.push_back(world::massKilograms(balance));
+                columns.energyCounts.push_back(energy);
             }
-            if (energy <= 0 || balance.mass <= 0) {
-                return false;
-            }
-            columns.massKilograms.push_back(world::massKilograms(balance));
-            columns.energyCounts.push_back(energy);
         }
     }
     return true;
@@ -89,7 +96,8 @@ namespace derivean::simulation::planet {
         }
     }
     return std::make_shared<const PlanetMaterials>(
-        std::make_shared<const world::MaterialInventory>(std::move(inventory)), previous.hydrostaticProfile);
+        std::make_shared<const world::MaterialInventory>(std::move(inventory)), previous.hydrostaticProfile,
+        previous.contacts);
 }
 
 } // namespace derivean::simulation::planet

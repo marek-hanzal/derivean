@@ -3,6 +3,7 @@
 #include "hydrostatics/fn/Hydrostatics.hpp"
 #include "planet/schema/PlanetMaterials.hpp"
 
+#include "thermal-contact/fn/ThermalContacts.hpp"
 #include <utility>
 
 namespace derivean::simulation::planet {
@@ -11,12 +12,17 @@ namespace derivean::simulation::planet {
 // backing store alone preserves the immutable inventory's physical content.
 [[nodiscard]] inline std::shared_ptr<const PlanetMaterials> buildPlanetMaterials(
     world::MaterialInventory inventory, std::optional<HydrostaticProfile> profile) {
-    if (!profile) {
+    if (!profile || !inventory.grid) {
+        return {};
+    }
+    auto contacts = thermalContacts(*inventory.grid);
+    if (!contacts) {
         return {};
     }
     return std::make_shared<const PlanetMaterials>(
         std::make_shared<const world::MaterialInventory>(std::move(inventory)),
-        std::make_shared<const HydrostaticProfile>(std::move(*profile)));
+        std::make_shared<const HydrostaticProfile>(std::move(*profile)),
+        std::make_shared<const std::vector<ThermalContact>>(std::move(*contacts)));
 }
 
 } // namespace derivean::simulation::planet

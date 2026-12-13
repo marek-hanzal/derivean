@@ -74,6 +74,7 @@ void checkTick(int& failures, const planet::PlanetState& initial) {
         next && next->grid == initial.grid && next->materials != initial.materials &&
             next->materials->inventory != initial.materials->inventory &&
             next->materials->hydrostaticProfile == initial.materials->hydrostaticProfile &&
+            initial.materials->contacts && next->materials->contacts == initial.materials->contacts &&
             next->thermal.budget.emitted > next->thermal.budget.absorbed &&
             next->thermal.budget.radiogenic > planet::ThermalAmount{} &&
             initial.thermal.budget == planet::ThermalBudget{} &&

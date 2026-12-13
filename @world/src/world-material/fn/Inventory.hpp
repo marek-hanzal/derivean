@@ -29,6 +29,8 @@ MaterialBlock& writableBlock(MaterialInventory& inventory, const VolumeAddress& 
 // Advance a cursor only within one immutable inventory. Sequential scans pin each plane once.
 void readMaterialRange(const MaterialInventory& inventory, const VolumeAddress& address, MaterialView& cursor);
 [[nodiscard]] MaterialView materialAt(const MaterialInventory& inventory, const VolumeAddress& address);
+[[nodiscard]] const MaterialDefinition& definitionAt(const MaterialInventory& inventory, const MaterialBlock& block,
+                                                     std::size_t portionIndex);
 [[nodiscard]] const MaterialDefinition& definitionAt(const MaterialView& view, std::size_t index);
 [[nodiscard]] std::optional<double> specificInternalEnergyJoulesPerKilogram(const MaterialView& view);
 

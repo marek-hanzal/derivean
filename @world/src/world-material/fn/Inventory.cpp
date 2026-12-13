@@ -218,12 +218,17 @@ const MaterialDefinition& definitionAt(const MaterialView& view, std::size_t ind
     if (index >= view.portions.size()) {
         throw std::out_of_range("Unknown material contribution");
     }
+    return definitionAt(*view.inventory, *view.block, view.first + index);
+}
+
+const MaterialDefinition& definitionAt(const MaterialInventory& inventory, const MaterialBlock& block,
+                                       std::size_t portionIndex) {
     const auto code = std::visit(
         [&](const auto& codes) -> std::size_t {
-            return codes.at(view.first + index);
+            return codes.at(portionIndex);
         },
-        view.block->codes);
-    return view.inventory->definitions.at(view.block->palette.at(code - 1));
+        block.codes);
+    return inventory.definitions.at(block.palette.at(code - 1));
 }
 
 std::optional<double> specificInternalEnergyJoulesPerKilogram(const MaterialView& view) {
