@@ -9,9 +9,9 @@ from verify_player_passage_mcp import under_roof, walk_under_roof
 from verify_surface_mcp import verify_player_ground
 from verify_voxel_journey import compare_query, observe
 
-MARKER = 9765
+MARKER = 10154
+CELL = 10196
 RADIUS = 6371000.0
-BEARING = -13.12588192085394
 VOXEL = 0.125
 
 
@@ -22,6 +22,12 @@ def location(trace, distance):
     first, second, third = (radial * up + across * horizontal for up, horizontal in zip(upward, normal))
     return dict(latitudeDegrees=math.degrees(math.asin(second)),
                 longitudeDegrees=math.degrees(math.atan2(-third, first)))
+
+
+def normal_bearing(trace):
+    normal, strike, _ = trace["axes"]
+    # Strike is up cross normal. The two components share a factor of cos(latitude).
+    return math.degrees(math.atan2(strike[1], normal[1]))
 
 
 def equivalent(height):
@@ -35,11 +41,13 @@ def section(client, state, trace):
     mean = trace["openingMeters"] * overlap / trace["lengthMeters"]
     mouth = mean * overlap / depth
     base = 2 * mean - mouth
-    assert 2.9 < mouth < 3 and 4.7 < base < 4.8, (mouth, base, "m")
+    assert 2.1 < mouth < 2.2 and 4.0 < base < 4.1, (mouth, base, "m")
+    # Probe halfway down the current fault, independently of the reconstructed terrain.
+    height = math.hypot(*trace["originMeters"]) - RADIUS - depth / 2
     profiles = []
     for index in range(-32, 33):
         distance = index * VOXEL
-        site = dict(**location(trace, distance), depthMeters=-60.0)
+        site = dict(**location(trace, distance), depthMeters=-height)
         volume = observe(client, state, site)["volume"]
         terrain = volume["terrain"]
         assert terrain["faultMarkerIndex"] == MARKER, site
@@ -52,11 +60,15 @@ def section(client, state, trace):
             actual = equivalent(terrain["ceilingHeightMeters"]) - equivalent(terrain["floorHeightMeters"])
             # Geographic round trip over an Earth radius, amplified by the steep roof gradient.
             assert abs(actual - expected) < 1e-6, (site, actual, expected, "m")
-            expected_rock = equivalent(60.) - equivalent(terrain["floorHeightMeters"]) >= expected
+            expected_rock = equivalent(height) - equivalent(terrain["floorHeightMeters"]) >= expected
         assert terrain["containsPoint"] == expected_rock, (site, terrain)
         if slot:
-            assert terrain["surfaceHeightMeters"] < 60, terrain
+            assert terrain["surfaceHeightMeters"] < height, terrain
         profiles.append(terrain)
+    # The inclined ceiling must cross the probe level on both banks.
+    for bank in (profiles[:32], profiles[33:]):
+        occupancy = {point["containsPoint"] for point in bank if point["floorHeightMeters"] is not None}
+        assert occupancy == {False, True}, (height, "m", occupancy)
     return profiles
 
 
@@ -81,7 +93,7 @@ def verify_faces(client, state, trace, profiles, simulation, archive):
 
 def enter(client, state, trace, offset):
     visited = client.call("game_visit_surface", dict(**identify(state), **location(trace, offset),
-                                                   yawDegrees=BEARING, pitchDegrees=0))
+                                                   yawDegrees=normal_bearing(trace), pitchDegrees=0))
     assert visited["elapsedClock"] == state["elapsedClock"]
     verify_player_ground(client, visited)
     return visited
@@ -93,9 +105,12 @@ def verify_passage(game, simulation, archive):
         with open_game(game, "--generation-inspector", "--load-checkpoint", archive) as client:
             discover(client)
             state = client.call("game_get_state")
-            assert int(state["seed"]) == 42 and state["elapsedClock"]["epochSeconds"] == 144155116800000000
-            cell = client.call("game_get_planet_cell", dict(cellIndex=MARKER, depthMeters=750))
+            assert int(state["seed"]) == 42 and state["planetRadiusMeters"] == RADIUS
+            assert state["elapsedClock"] == {"epochSeconds": 144155116800000000, "localSeconds": 0}
+            cell = observe(client, state, dict(cellIndex=CELL, depthMeters=750))
+            assert cell["volume"]["lava"]["deposits"] == [], (MARKER, CELL)
             trace, = [record for record in cell["volume"]["faults"]["traces"] if record["markerIndex"] == MARKER]
+            assert trace["cellIndex"] == CELL
             if not attempt:
                 profiles = section(client, state, trace)
                 verify_faces(client, state, trace, profiles, simulation, archive)
@@ -109,8 +124,9 @@ def verify_passage(game, simulation, archive):
                 assert previous is None or signature == previous, (attempt, offset)
                 previous = signature
             # The oblique route has enough travel under rock to cover a whole body width.
-            samples = walk_under_roof(client, placed, BEARING - 72, 5.875)
+            samples = walk_under_roof(client, placed, normal_bearing(trace) + 75, 5.875)
             covered = [sample for sample in samples if under_roof(sample["player"])]
+            assert under_roof(samples[-1]["player"])
             for sample in (covered[0], covered[-1]):
                 assert sample["player"]["groundElevationMeters"] == player["groundElevationMeters"]
             verify_player_ground(client, samples[-1])
