@@ -3,11 +3,9 @@
 
 #include "world-balance/fn/Quantities.hpp"
 #include "world-body/fn/Ownership.hpp"
-#include "world-body/fn/Surface.hpp"
 #include "world-layout/fn/Connections.hpp"
 #include "world-layout/fn/Connectivity.hpp"
 #include "world-layout/fn/OccupiedSpace.hpp"
-#include "world-material/fn/TransportedStock.hpp"
 #include "world-strata/fn/StratumPieces.hpp"
 #include "world-terrain-material/fn/TerrainMaterial.hpp"
 
@@ -98,25 +96,16 @@ bool addRoot(MaterialSample& sample, const MaterialInventory& inventory, const M
     return std::abs(sum - root.volumeCubicMeters) <= volume * 1.e-9;
 }
 
-bool sampleTerrain(MaterialSample& sample, const MaterialInventory& inventory, const MetricCube& cube,
-                   std::vector<TerrainFragment>& fragments) {
-    // Read each owning plane once per column, including with a one-plane archive cache.
+bool sampleTerrain(MaterialSample& sample, const MetricCube& cube, std::vector<TerrainFragment>& fragments) {
+    // Project the combined volume once per stock without joining disconnected pieces.
     std::ranges::stable_sort(fragments, {}, [](const TerrainFragment& fragment) -> const VolumeAddress& {
-        return fragment.geometry.owner;
+        return fragment.stock.owner;
     });
     for (auto first = fragments.begin(); first != fragments.end();) {
-        const auto& owner = first->geometry.owner;
-        const auto view = materialAt(inventory, owner);
-        // The reconstruction redistributes only the uniform upper stock and
-        // its empty exterior. Never erase a parcel or infer a missing stock.
-        if (inventory.layouts.contains(owner) || inventory.partIndex.contains(owner) ||
-            std::ranges::any_of(view.portions, isAdvected) ||
-            (surfaceSide(*inventory.grid, owner) < 0 && !view.portions.empty())) {
-            return false;
-        }
+        const auto& view = first->stock;
         auto last = first;
         double volume = 0.;
-        while (last != fragments.end() && last->geometry.owner == owner) {
+        while (last != fragments.end() && last->stock.owner == view.owner) {
             volume += last->volumeCubicMeters;
             ++last;
         }
@@ -169,7 +158,7 @@ std::optional<MaterialSample> sampleMaterial(const MaterialInventory& inventory,
         return {};
     }
     const bool sampled = fragments.empty() ? sampleRoots(sample, inventory, cube, geometry->parts)
-                                           : sampleTerrain(sample, inventory, cube, fragments);
+                                           : sampleTerrain(sample, cube, fragments);
     if (!sampled) {
         return {};
     }
