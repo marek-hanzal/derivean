@@ -1,5 +1,6 @@
 #include "SampleTimeChecks.hpp"
 #include <initializer_list>
+#include <type_traits>
 #include <vector>
 
 namespace derivean::simulation::test {
@@ -8,11 +9,20 @@ using namespace sample;
 using namespace time;
 using enum SampleTimeError;
 
+template <typename Duration>
+concept DayTimeInput = requires(const SampleTime& time, Duration duration) { prepareDayTimeSample(time, duration); };
+static_assert(DayTimeInput<ExactSeconds> && DayTimeInput<int> && !DayTimeInput<double>);
+static_assert(!std::is_invocable_v<decltype(deepTimeBoundary), int, double>);
+static_assert(!std::is_invocable_v<decltype(deepTimeTarget), const SampleTime&, double>);
+
 std::vector<SampleTime> jump(int& failures, std::initializer_list<unsigned> advances) {
     auto time = deepTimeBoundary(0, 7).value();
     std::vector<SampleTime> boundaries;
     for (const auto advance : advances) {
         const auto target = deepTimeTarget(time, advance).value();
+        const auto description = std::format("N=7 step {} + {} | expected step {}, actual {}", time.step, advance,
+                                             time.step + advance, target);
+        requireSimulationCondition(failures, target == time.step + advance, description.c_str());
         for (auto index = time.step; index < target; ++index) {
             const auto next = prepareDeepTimeSample(time).value();
             requireSimulationCondition(failures,
@@ -96,6 +106,29 @@ void checkDayTime(int& failures) {
                                "one full second agrees with 128 individual samples");
 }
 
+void checkVariableDurations(int& failures) {
+    const auto start = enterDayTime(deepTimeBoundary(7, 7).value()).value();
+    const auto third = prepareDayTimeSample(start, {1, 3}).value();
+    const auto fifth = prepareDayTimeSample(third.after, {1, 5}).value();
+    const auto last = prepareDayTimeSample(fifth.after, {7, 15}).value();
+    requireSeconds(failures, "Day Time 1/3 + 1/5", fifth.after.elapsedSeconds, Integer{horizon} * 15 + 8, 15);
+    requireSeconds(failures, "Day Time 1/3 + 1/5 + 7/15", last.after.elapsedSeconds, horizon + 1);
+    requireSimulationCondition(failures,
+                               validatePreparedSample(third.after, fifth).has_value() &&
+                                   validatePreparedSample(start, fifth) == std::unexpected(InconsistentSample),
+                               "day sample validation requires its own confirmed start");
+    auto changed = fifth;
+    changed.physical.beginSeconds += ExactSeconds{1, 128};
+    requireSimulationCondition(failures,
+                               validatePreparedSample(third.after, changed) == std::unexpected(InconsistentSample),
+                               "a valid end cannot hide a shifted day interval");
+    changed = fifth;
+    changed.after.stepCount += 1;
+    requireSimulationCondition(failures,
+                               validatePreparedSample(third.after, changed) == std::unexpected(InconsistentSample),
+                               "a day interval cannot change the run's division");
+}
+
 void checkInvalidTimes(int& failures) {
     const auto start = deepTimeBoundary(0, 7).value();
     const auto day = enterDayTime(deepTimeBoundary(7, 7).value()).value();
@@ -156,6 +189,7 @@ int runSampleTimeTests() {
     checkLastSteps(failures, 1'441'551'168'000'000, 100, 1);
     checkLastSteps(failures, maximumIndex, 9'610'341'120'000'000, 1'229'782'938'247'303'441);
     checkDayTime(failures);
+    checkVariableDurations(failures);
     checkInvalidTimes(failures);
     sample::checkPhysicalIntervals(failures);
     return failures;

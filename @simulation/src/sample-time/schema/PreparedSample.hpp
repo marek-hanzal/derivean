@@ -3,7 +3,7 @@
 #include "sample-time/schema/SampleTime.hpp"
 
 namespace derivean::simulation::time {
-// Only publish after with the accepted matter and continuation of this complete root.
+// Publish the successor clock only with the accepted matter and continuation of this complete root.
 struct PreparedSample {
     PhysicalInterval physical;
     SampleTime after;
