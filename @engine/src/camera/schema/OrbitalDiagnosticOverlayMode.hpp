@@ -26,6 +26,7 @@ enum class OrbitalDiagnosticOverlayMode : std::uint32_t {
     Faults = 18U,
     Plates = 19U,
     Relief = 20U,
+    Magma = 21U,
 };
 
 } // namespace derivean::engine::camera

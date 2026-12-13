@@ -5,6 +5,7 @@
 #include "thermal-globe/ThermalGlobeGrid.slang"
 #include "thermal-globe/FaultTraces.slang"
 #include "thermal-globe/IntersectGlobeColumns.slang"
+#include "thermal-globe/MagmaPaths.slang"
 #include "thermal-globe/SurfaceLocationArrow.slang"
 #include "thermal-globe/PlateMotion.slang"
 #include "world/CameraDisplayTransform.slang"
@@ -34,8 +35,11 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
     const bool perCellColors = uniforms.regionalGridCounts.z > 1u;
     const bool displaced = any(uniforms.mapCenterRadiansAndHeightBoundsMeters.zw != 0.0);
     const bool showFaults = uniforms.regionalGridCounts.w == 1u;
-    const bool showMotionLayer = uniforms.regionalGridCounts.w >= 2u;
+    const bool showMotionLayer = uniforms.regionalGridCounts.w == 2u || uniforms.regionalGridCounts.w == 3u;
+    const bool showMagma = uniforms.regionalGridCounts.w == 4u;
+    const bool showSymbols = showMotionLayer || showMagma;
     const bool showGrid = regionalMap && uniforms.regionalMapOptionsAndMetersPerOrbitalUnit.z > 0.5;
+    const bool sampleMapDirections = showGrid || showFaults || showSymbols;
 
     if (uniforms.mapScaleAndVisibility.z > 0.5) {
         const float2 normalizedCoordinates = input.clipCoordinates / uniforms.mapScaleAndVisibility.xy;
@@ -49,8 +53,8 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
         const float2 location = showFaults || showMotionLayer ?
             float2(degreesAtPixel.x, clamp(degreesAtPixel.y, -latitudeLimit, latitudeLimit)) : degreesAtPixel;
         const float3 direction = directionFromThermalMapCoordinates(location);
-        const float3 rightDirectionStep = showGrid || showFaults || showMotionLayer ? ddx(direction) : float3(0.0);
-        const float3 downDirectionStep = showGrid || showFaults || showMotionLayer ? ddy(direction) : float3(0.0);
+        const float3 rightDirectionStep = sampleMapDirections ? ddx(direction) : float3(0.0);
+        const float3 downDirectionStep = sampleMapDirections ? ddy(direction) : float3(0.0);
         const float2 graticuleDistance = abs(frac(degreesAtPixel / 30.0 + 0.5) - 0.5) * 30.0;
         const bool insideMap = abs(normalizedCoordinates.x) <= 1.0 && abs(degreesAtPixel.y) <= 90.0;
         const float2 lineWeight = 1.0 - smoothstep(float2(0.0), graticuleWidth, graticuleDistance);
@@ -84,10 +88,13 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
             if (showMotionLayer) {
                 displayColor = drawPlateMotion(displayColor, region, direction, rightDirectionStep, downDirectionStep,
                                                input.clipCoordinates, pixelSize, 1.0);
+            } else if (showMagma) {
+                displayColor = drawMagmaPath(displayColor, region, direction, rightDirectionStep, downDirectionStep,
+                                             input.clipCoordinates, pixelSize, 1.0);
             }
         }
         return float4(drawFlatSurfaceLocationArrow(displayColor, input.clipCoordinates, pixelSize,
-            uniforms.flatMarkerLocationAndHeading, showMotionLayer), 1.0);
+            uniforms.flatMarkerLocationAndHeading, showSymbols), 1.0);
     }
 
     const float3 rightRayStep = ddx(input.worldRay);
@@ -116,7 +123,7 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
     const MoonDiscSample moon = evaluateMoonDisc(ray, pixelAngle, uniforms.spaceSky);
     const bool foregroundMoon = planetCoverage > 0.0 && moon.nearDistanceMeters > 0.0 &&
         moon.nearDistanceMeters < distanceToSurface * uniforms.regionalMapOptionsAndMetersPerOrbitalUnit.w;
-    const bool sampleSurfaceDirections = showGrid || showFaults || showMotionLayer || uniforms.globeMarkerNormalAndDepth.w > 0.0;
+    const bool sampleSurfaceDirections = sampleMapDirections || uniforms.globeMarkerNormalAndDepth.w > 0.0;
     const float3 rightDirectionStep = sampleSurfaceDirections ? ddx(normal) : float3(0.0);
     const float3 downDirectionStep = sampleSurfaceDirections ? ddy(normal) : float3(0.0);
     float3 globeColor = float3(0.0);
@@ -167,8 +174,11 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
     if (showMotionLayer && surfaceOverlayCoverage > 0.0) {
         displayColor = drawPlateMotion(displayColor, locatedRegion, normal, rightDirectionStep, downDirectionStep,
                                        input.clipCoordinates, pixelSize, surfaceOverlayCoverage);
+    } else if (showMagma && surfaceOverlayCoverage > 0.0) {
+        displayColor = drawMagmaPath(displayColor, locatedRegion, normal, rightDirectionStep, downDirectionStep,
+                                     input.clipCoordinates, pixelSize, surfaceOverlayCoverage);
     }
     return float4(drawGlobeSurfaceLocationArrow(displayColor, normal, rightDirectionStep, downDirectionStep,
         pixelSize.y, planetCoverage, uniforms.globeMarkerNormalAndDepth, uniforms.globeMarkerHeadingAndProjectionScale,
-        showMotionLayer), 1.0);
+        showSymbols), 1.0);
 }

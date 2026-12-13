@@ -14,7 +14,7 @@ struct ThermalGlobeUniforms {
     float4 globeMarkerHeadingAndProjectionScale;
     float4 projectedGlobeAxis;
     float4 regionalMapOptionsAndMetersPerOrbitalUnit;
-    // Columns, panel width, colors, survey (0 none, 1 faults, 2 plates, 3 relief).
+    // Columns, panel width, colors, survey (0 none, 1 faults, 2 plates, 3 relief, 4 magma).
     uint4 regionalGridCounts;
 };
 
