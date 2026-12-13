@@ -22,7 +22,7 @@
 namespace derivean::simulation::planet {
 namespace {
 using world::archive::require;
-constexpr std::uint32_t physicsVersion = 19;
+constexpr std::uint32_t physicsVersion = 20;
 
 // Keep both directions on the same field order. The interval's signed changes
 // and all fractional tails use the world's exact quantity representation.
@@ -94,7 +94,7 @@ std::shared_ptr<const world::MaterialInventory> saveCheckpoint(const std::filesy
                 sameSamples(verified->plateSurvey, flow->plateSurvey) &&
                 verified->outwardHeatCounts == flow->outwardHeatCounts && verified->transfers == flow->transfers &&
                 verified->thrustTransfers == flow->thrustTransfers && verified->magmaPaths == flow->magmaPaths &&
-                verified->sheetTransfers == flow->sheetTransfers &&
+                verified->lavaPulses == flow->lavaPulses && verified->sheetTransfers == flow->sheetTransfers &&
                 verified->surfaceTransfers == flow->surfaceTransfers &&
                 verified->basalTransfers == flow->basalTransfers &&
                 verified->openingBasalDisplacementsMeters == flow->openingBasalDisplacementsMeters &&
@@ -159,7 +159,9 @@ PlanetCheckpoint loadCheckpoint(const std::filesystem::path& path, std::size_t r
     if (auto flow = recoverFlow(state, start, std::move(input), std::move(surfaceMass), inputBudget, &openingFaults,
                                 openingUnderthrusts, openingMagma, survey)) {
         auto restored = std::make_shared<world::MaterialInventory>(*state.materials->inventory);
-        require(flow->faults && publishTerrain(*restored, *flow->faults) && world::validUnderthrusts(*restored),
+        require(flow->faults && state.materials->network &&
+                    publishTerrain(*restored, *flow->faults, state.materials->network->densityKilogramsPerCubicMeter) &&
+                    world::validUnderthrusts(*restored),
                 "Cannot reconstruct checkpoint terrain or local underthrust intervals");
         auto materials = std::make_shared<PlanetMaterials>(*state.materials);
         materials->inventory = std::move(restored);

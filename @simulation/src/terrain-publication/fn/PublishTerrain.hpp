@@ -1,5 +1,7 @@
 #pragma once
 
+#include "lava-foundation/schema/LavaFoundation.hpp"
+
 #include <memory>
 #include <optional>
 #include <span>
@@ -18,10 +20,11 @@ struct FaultState;
 // result rejects the geometry. A null pointer denotes the undeformed sphere.
 [[nodiscard]] std::optional<std::shared_ptr<const world::Terrain>> reconstructTerrain(
     const world::WorldGrid& grid, std::span<const double> surfaceDisplacementsMeters,
-    std::span<const double> basalDisplacementsMeters, const FaultState& faults);
+    std::span<const double> basalDisplacementsMeters, const FaultState& faults, const LavaFoundation& foundation = {});
 
 // Use the closing markers and both closing interfaces, also for a partial interval.
 // Failure leaves the previous geometry untouched.
-[[nodiscard]] bool publishTerrain(world::MaterialInventory& inventory, const FaultState& faults);
+[[nodiscard]] bool publishTerrain(world::MaterialInventory& inventory, const FaultState& faults,
+                                  double densityKilogramsPerCubicMeter = 0.);
 
 } // namespace derivean::simulation::planet

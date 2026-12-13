@@ -122,7 +122,8 @@ namespace derivean::simulation::planet {
             }
         }
     }
-    if (flow && (!flow->faults || !publishTerrain(inventory, *flow->faults))) {
+    if (flow && (!flow->faults || !previous.network ||
+                 !publishTerrain(inventory, *flow->faults, previous.network->densityKilogramsPerCubicMeter))) {
         return {};
     }
     return std::make_shared<const PlanetMaterials>(

@@ -132,11 +132,13 @@ namespace derivean::simulation::planet {
 }
 
 [[nodiscard]] inline bool exposedOpeningMagma(const world::WorldGrid& grid, const SilicateColumnState& columns,
-                                              const world::MagmaInventory& magma, const FaultState& faults) {
+                                              const world::MagmaInventory& magma, const FaultState& faults,
+                                              double densityKilogramsPerCubicMeter) {
     if (magma.outlets.empty()) {
         return true;
     }
-    const auto terrain = reconstructTerrain(grid, columns.heightMeters, columns.basalDisplacementsMeters, faults);
+    const auto terrain = reconstructTerrain(grid, columns.heightMeters, columns.basalDisplacementsMeters, faults,
+                                            {magma.lava, densityKilogramsPerCubicMeter});
     return terrain && *terrain && std::ranges::all_of(magma.outlets, [&](const auto& outlet) {
                return world::terrainColumn(**terrain, outlet.direction).surfaceHeightMeters == outlet.heightMeters;
            });
@@ -212,7 +214,8 @@ namespace derivean::simulation::planet {
             "Invalid opening underthrusts");
     workspace.underthrusts = openingUnderthrusts;
     require(validOpeningMagma(*state.materials->inventory, columns, openingMagma) &&
-                exposedOpeningMagma(*state.grid, columns, openingMagma, *openingFaults),
+                exposedOpeningMagma(*state.grid, columns, openingMagma, *openingFaults,
+                                    state.materials->network->densityKilogramsPerCubicMeter),
             "Invalid opening magma");
     workspace.magma = openingMagma;
     auto budget = closed ? inputBudget : history.anchorBudget;

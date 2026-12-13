@@ -1,6 +1,8 @@
 #include "world-terrain/fn/BuildTerrain.hpp"
 
 #include "world-face/fn/FaceParts.hpp"
+#include "world-lava/fn/LavaChannel.hpp"
+#include "world-lava/fn/LavaRelief.hpp"
 #include "world-terrain-balance/fn/RiftTransfer.hpp"
 #include "world-terrain-base/fn/TerrainBase.hpp"
 #include "world-terrain-index/fn/IndexRifts.hpp"
@@ -13,13 +15,13 @@ namespace {
 // A contact can straddle two stock owners. Its area-integrated change
 // is the flux through their common edge. Charge both sides once, then
 // subtract this redistribution before fitting the underlying surface.
-std::vector<double> bedHeights(const Terrain& terrain, const WorldGrid& grid, std::span<const double> heights) {
+void bedHeights(const Terrain& terrain, const WorldGrid& grid, std::span<const double> heights,
+                std::span<double> volumes) {
     std::vector<std::uint32_t> uses(terrain.rifts.size());
     for (auto index : terrain.indices) {
         ++uses[index];
     }
     const double radius = grid.planetRadiusMeters;
-    std::vector<double> volumes(grid.totalCellCount);
     constexpr std::array sides{2U, 1U, 3U, 0U};
     for (std::uint32_t cell = 0; cell < grid.totalCellCount; ++cell) {
         const auto& corners = grid.cellPolygonCornerDirections[cell];
@@ -46,7 +48,6 @@ std::vector<double> bedHeights(const Terrain& terrain, const WorldGrid& grid, st
         volumes[cell] =
             correction == 0. ? height : radialHeightMeters(radius, equivalentHeightMeters(radius, height) - correction);
     }
-    return volumes;
 }
 
 bool boundTerrain(Terrain& terrain) {
@@ -55,6 +56,9 @@ bool boundTerrain(Terrain& terrain) {
         const auto limits = terrainRiftLimits(rift);
         fall = std::max(fall, -limits.min);
         rise = std::max(rise, limits.max);
+    }
+    if (!terrain.lava.maximumThicknessMeters.empty()) {
+        rise += std::ranges::max(terrain.lava.maximumThicknessMeters);
     }
     const double radius = terrain.radiusMeters;
     const double minimum = equivalentHeightMeters(radius, terrain.base.minimumHeightMeters) - fall;
@@ -71,31 +75,42 @@ bool boundTerrain(Terrain& terrain) {
 
 std::shared_ptr<const Terrain> buildTerrain(const WorldGrid& grid, std::span<const double> surfaceDisplacementsMeters,
                                             std::vector<TerrainRift> rifts) {
-    if (!grid.terrainStencil ||
+    Terrain terrain{};
+    terrain.radiusMeters = grid.planetRadiusMeters;
+    terrain.rifts = std::move(rifts);
+    if (!indexRifts(terrain, grid) || !fitTerrainBed(terrain, grid, surfaceDisplacementsMeters)) {
+        return {};
+    }
+    return std::make_shared<const Terrain>(std::move(terrain));
+}
+
+bool fitTerrainBed(Terrain& terrain, const WorldGrid& grid, std::span<const double> surfaceDisplacementsMeters) {
+    if (!grid.terrainStencil || terrain.radiusMeters != grid.planetRadiusMeters ||
         (!surfaceDisplacementsMeters.empty() && surfaceDisplacementsMeters.size() != grid.totalCellCount) ||
-        grid.cellAreasSquareMeters.size() != grid.totalCellCount) {
-        return {};
+        grid.cellAreasSquareMeters.size() != grid.totalCellCount || terrain.offsets.size() != grid.totalCellCount + 1) {
+        return false;
     }
-    auto terrain = std::make_shared<Terrain>();
-    terrain->radiusMeters = grid.planetRadiusMeters;
-    terrain->rifts = std::move(rifts);
-    if (!indexRifts(*terrain, grid)) {
-        return {};
-    }
+
     std::vector<double> adjusted;
-    if (terrain->indices.size() > terrain->rifts.size()) {
-        adjusted = bedHeights(*terrain, grid, surfaceDisplacementsMeters);
+    const auto hasChannel = [](const TerrainRift& rift) {
+        return rift.lava.fillMeters != 0. || rift.lava.roofMeters != 0.;
+    };
+    if (terrain.indices.size() > terrain.rifts.size() || !terrain.lava.lobes.empty() ||
+        std::ranges::any_of(terrain.rifts, hasChannel)) {
+        adjusted.resize(grid.totalCellCount);
+        if (!indexLava(terrain.lava, grid, adjusted) || !addLavaChannelVolumes(terrain, grid, adjusted)) {
+            return false;
+        }
+        // Every local increment already belongs to one of the coarse stocks.
+        bedHeights(terrain, grid, surfaceDisplacementsMeters, adjusted);
         surfaceDisplacementsMeters = adjusted;
     }
     auto base = buildTerrainBase(grid, *grid.terrainStencil, surfaceDisplacementsMeters);
     if (!base) {
-        return {};
+        return false;
     }
-    terrain->base = std::move(*base);
-    if (!boundTerrain(*terrain)) {
-        return {};
-    }
-    return terrain;
+    terrain.base = std::move(*base);
+    return boundTerrain(terrain);
 }
 
 } // namespace derivean::world

@@ -12,6 +12,10 @@ namespace derivean::world {
                                                           std::span<const double> surfaceDisplacementsMeters,
                                                           std::vector<TerrainRift> rifts);
 
+// After disjoint indexing, local deposits must be fitted to the same angular stocks.
+[[nodiscard]] bool fitTerrainBed(Terrain& terrain, const WorldGrid& grid,
+                                 std::span<const double> surfaceDisplacementsMeters);
+
 [[nodiscard]] inline std::span<const std::uint32_t> terrainRiftIndices(const Terrain& terrain,
                                                                        std::uint32_t cell) noexcept {
     const auto offset = terrain.offsets[cell];
