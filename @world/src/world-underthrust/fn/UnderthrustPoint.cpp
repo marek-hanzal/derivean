@@ -5,6 +5,7 @@
 #include "world-interface-sector/fn/InterfaceSector.hpp"
 #include "world-material/schema/MaterialInventory.hpp"
 #include "world-terrain/fn/TerrainColumn.hpp"
+#include "world-underthrust/fn/UnderthrustFloor.hpp"
 #include "world-underthrust/fn/UnderthrustKey.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 
@@ -20,16 +21,16 @@ std::optional<UnderthrustSpan> pointBounds(const MaterialInventory& inventory, c
         return underthrustSpan(section, distance);
     }
     const auto terrain = terrainColumn(*inventory.terrain, scaleVector(position, 1. / radius));
-    if (!terrainContains(terrain, radius - section.referenceRadiusMeters)) {
+    const double reference = section.referenceRadiusMeters;
+    const double height = radius - reference;
+    if (!terrainContains(terrain, height) || insideUndercutLava(terrain, reference, height)) {
         return {};
     }
     const auto column = underthrustColumn(section, distance, terrain);
     if (!column) {
         return {};
     }
-    // Only the two ends of the marked rock are ownership cuts. At a gap
-    // the void includes the floor and excludes the ceiling. A cap
-    // seated at the base uses the same radial tie rule as a free cap.
+    // Only the two outside cuts use the marked body's cap tolerance.
     return UnderthrustSpan{column->outer.topRadiusMeters, column->inner.value_or(column->outer).bottomRadiusMeters};
 }
 

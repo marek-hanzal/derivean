@@ -8,6 +8,7 @@
 #include "world-terrain/fn/EquivalentHeight.hpp"
 #include "world-terrain/fn/TerrainColumn.hpp"
 #include "world-terrain/fn/TerrainLimits.hpp"
+#include "world-underthrust/fn/UnderthrustFloor.hpp"
 #include "world-underthrust/fn/UnderthrustKey.hpp"
 #include "world-volume/fn/SectorVolume.hpp"
 
@@ -188,15 +189,23 @@ std::optional<UnderthrustColumn> underthrustColumn(const UnderthrustSection& sec
         // contact one binary64 spacing below the known basal radius.
         return std::max(section.baseRadiusMeters, reference + radialHeightMeters(reference, equivalent));
     };
-    const double surface = height(terrain.surfaceHeightMeters);
+    // A filled undercut still interrupts the older rock. Remove that
+    // fill with the void before measuring the surface deposit and bend.
+    if (!(terrain.surfaceLavaThicknessMeters >= 0. && terrain.undercutLavaThicknessMeters >= 0.)) {
+        return {};
+    }
+    const double surface = height(terrain.surfaceHeightMeters) - terrain.surfaceLavaThicknessMeters;
     const double base = height(section.baseRadiusMeters - reference);
-    const bool separated = hasTerrainGap(terrain);
-    if (separated && (!(terrain.ceilingHeightMeters <= terrain.surfaceHeightMeters) ||
-                      terrain.floorHeightMeters < section.baseRadiusMeters - reference)) {
+    const bool filled = terrain.undercutLavaThicknessMeters > 0.;
+    const bool separated = hasTerrainGap(terrain) || filled;
+    const double floor = separated ? underthrustFloorMeters(terrain, reference) : 0.;
+    if (separated && !(terrain.floorHeightMeters <= terrain.ceilingHeightMeters &&
+                       terrain.ceilingHeightMeters <= terrain.surfaceHeightMeters &&
+                       terrain.floorHeightMeters >= section.baseRadiusMeters - reference && floor >= base)) {
         return {};
     }
     const double ceiling = separated ? height(terrain.ceilingHeightMeters) : 0.;
-    const double gap = separated ? ceiling - height(terrain.floorHeightMeters) : 0.;
+    const double gap = ceiling - floor;
     const double thickness = section.equivalentThicknessMeters;
     const double capacity = surface - gap - base;
     if (!(capacity >= thickness) || !std::isfinite(capacity)) {
@@ -211,8 +220,9 @@ std::optional<UnderthrustColumn> underthrustColumn(const UnderthrustSection& sec
     if (top <= ceiling) {
         return UnderthrustColumn{{radius(top - gap), radius(bottom - gap)}};
     }
+    const double floorRadius = filled ? radius(floor) : reference + terrain.floorHeightMeters;
     return UnderthrustColumn{{radius(top), reference + terrain.ceilingHeightMeters},
-                             UnderthrustSpan{reference + terrain.floorHeightMeters, radius(bottom - gap)}};
+                             UnderthrustSpan{floorRadius, radius(bottom - gap)}};
 }
 
 bool validUnderthrusts(const MaterialInventory& inventory) noexcept {

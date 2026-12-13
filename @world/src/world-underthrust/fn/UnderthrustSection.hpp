@@ -21,7 +21,7 @@ struct TerrainColumn;
 [[nodiscard]] std::optional<UnderthrustSpan> underthrustSpan(const UnderthrustSection& section,
                                                              double distanceMeters) noexcept;
 
-// The same marked volume along a particular ray, skipping the local gap.
+// The same marked volume along a particular ray, excluding void and deposited lava.
 [[nodiscard]] std::optional<UnderthrustColumn> underthrustColumn(const UnderthrustSection& section,
                                                                  double distanceMeters,
                                                                  const TerrainColumn& terrain) noexcept;
