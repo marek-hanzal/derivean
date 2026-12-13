@@ -15,18 +15,15 @@
 
 namespace derivean::simulation::planet {
 
-bool publishTerrain(world::MaterialInventory& inventory, const FaultState& faults) {
-    if (!inventory.grid) {
-        return false;
-    }
-    const auto& grid = *inventory.grid;
+std::optional<std::shared_ptr<const world::Terrain>> reconstructTerrain(const world::WorldGrid& grid,
+                                                                        std::span<const double> surface,
+                                                                        std::span<const double> base,
+                                                                        const FaultState& faults) {
     const auto& radii = grid.sphericalRadiiMeters;
-    const auto& surface = inventory.surfaceDisplacementsMeters;
-    const auto& base = inventory.basalDisplacementsMeters;
     const auto count = grid.totalCellCount;
     if (radii.size() < 3 || radii[radii.size() - 2] != grid.planetRadiusMeters || surface.size() != count ||
         base.size() != count || faults.markers.size() != count) {
-        return false;
+        return std::nullopt;
     }
     const double referenceThicknessMeters = grid.planetRadiusMeters - radii[radii.size() - 3];
     const auto availableBase = [&](std::uint32_t cell) {
@@ -42,13 +39,13 @@ bool publishTerrain(world::MaterialInventory& inventory, const FaultState& fault
         // Only its current host supplies the thickness of the upper stock.
         const auto cell = world::locateSurfaceCell(grid, marker.direction);
         if (cell >= count) {
-            return false;
+            return std::nullopt;
         }
         const double thicknessMeters =
             world::equivalentHeightMeters(grid.planetRadiusMeters, surface[cell]) - availableBase(cell);
         const auto rift = resolveRift(marker, index, grid.planetRadiusMeters, thicknessMeters);
         if (!rift) {
-            return false;
+            return std::nullopt;
         }
         if (rift->halfLengthMeters != 0.) {
             rifts.push_back(*rift);
@@ -58,12 +55,11 @@ bool publishTerrain(world::MaterialInventory& inventory, const FaultState& fault
         return displacementMeters == 0.;
     };
     if (rifts.empty() && std::ranges::all_of(surface, stationary) && std::ranges::all_of(base, stationary)) {
-        inventory.terrain.reset();
-        return true;
+        return std::shared_ptr<const world::Terrain>{};
     }
     auto terrain = world::buildTerrain(grid, surface, std::move(rifts));
     if (!terrain) {
-        return false;
+        return std::nullopt;
     }
     // Check the final reconstruction, including neighbouring owners, bed
     // corrections and vertical throws. Reject before changing the inventory.
@@ -71,10 +67,22 @@ bool publishTerrain(world::MaterialInventory& inventory, const FaultState& fault
     for (std::uint32_t cell = 0; cell < count; ++cell) {
         const auto limits = world::terrainColumnLimits(*terrain, cell);
         if (!(limits.min >= availableBase(cell) && limits.max <= outer)) {
-            return false;
+            return std::nullopt;
         }
     }
-    inventory.terrain = std::move(terrain);
+    return terrain;
+}
+
+bool publishTerrain(world::MaterialInventory& inventory, const FaultState& faults) {
+    if (!inventory.grid) {
+        return false;
+    }
+    auto terrain = reconstructTerrain(*inventory.grid, inventory.surfaceDisplacementsMeters,
+                                      inventory.basalDisplacementsMeters, faults);
+    if (!terrain) {
+        return false;
+    }
+    inventory.terrain = std::move(*terrain);
     return true;
 }
 
