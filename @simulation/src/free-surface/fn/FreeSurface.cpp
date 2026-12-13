@@ -115,7 +115,8 @@ bool requestNormalTransfer(const world::WorldGrid& grid, std::span<const MantleE
                            std::span<double> mobility) {
     const auto count = grid.totalCellCount;
     const auto radius = grid.planetRadiusMeters;
-    if (!count || layers.size() != 2 * count || columns.size() != count || signedMassKilograms.size() != edges.size() ||
+    if (!count || grid.sphericalRadiiMeters.size() != surfaceLoadLayers + 2 || layers.size() != 2 * count ||
+        columns.size() != count || signedMassKilograms.size() != edges.size() ||
         (!mobility.empty() && mobility.size() != edges.size()) || !positiveFinite(densityKilogramsPerCubicMeter) ||
         !positiveFinite(gravityMetersPerSecondSquared) || !std::isfinite(seconds) || seconds < 0.) {
         return false;

@@ -73,6 +73,12 @@ bool settleCirculation(const MantleNetwork& network, std::span<const double> mas
     if (!sections.empty() && sections.size() != width) {
         return false;
     }
+    for (const auto& section : sections) {
+        const double modulus = section.strength.shearModulusPascals;
+        if (!(modulus >= 0. && modulus <= intactShearModulusPascals)) {
+            return false;
+        }
+    }
     if (flow) {
         flow->sheetTransfers.assign(edges, 0);
     }
@@ -101,7 +107,7 @@ bool settleCirculation(const MantleNetwork& network, std::span<const double> mas
             const double share = std::min(sections[upperFirst].strength.shearModulusPascals,
                                           sections[upperSecond].strength.shearModulusPascals) /
                                  intactShearModulusPascals;
-            if (!(share >= 0. && share <= 1.) || !world::quantizeMass(kilograms * (1. - share), radial)) {
+            if (!world::quantizeMass(kilograms * (1. - share), radial)) {
                 return false;
             }
             if (flow) {

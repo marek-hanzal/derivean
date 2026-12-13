@@ -84,6 +84,8 @@ def verify_boundaries(client, state, column):
             expected = dict(address, root=[*address["root"][:2], TOP_SILICATE_PLANE - 1 + layer])
             assert profile["ownerAddress"] == expected, (site, profile["ownerAddress"], expected)
             displaced |= address != expected
+            if address != expected:
+                assert profile["scope"] == ("displaced-base" if boundary == 1 else "displaced-surface"), site
             support = sector_volume(surface["areaSquareMeters"], edges[layer], edges[layer + 1])
             check(site, "owner m³", profile["ownerVolumeCubicMeters"], support, support)
             center = volume["voxel"]["centerMaterial"]

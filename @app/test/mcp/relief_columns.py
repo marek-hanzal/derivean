@@ -69,6 +69,13 @@ def verify_flow(site, cell, change, layer, name, other):
     assert flow["durationSeconds"] == change["durationSeconds"] == duration > 0, (site, duration, "s")
     assert flow["openingHeightMeters"] == change["openingSurfaceHeightMeters"], site
     assert flow["openingBasalDisplacementMeters"] == change["openingBasalDisplacementMeters"], site
+    assert math.isfinite(change["openingDynamicSupportMeters"]), site
+    sheet = counts(flow, "outwardSheetMassCounts")
+    assert len(sheet) == 4, site
+    if layer == 3:
+        assert signed_count(change["sheetMassGainCounts"]) == -sum(sheet), (site, sheet)
+    else:
+        assert sheet == [0] * 4, site
     outward = counts(flow, "outwardMassCounts")
     mobile = counts(flow, "outward" + name.capitalize() + "MassCounts")
     assert len(outward) == 6 and len(mobile) == 4 and counts(flow, "outward" + other + "MassCounts") == [0] * 4

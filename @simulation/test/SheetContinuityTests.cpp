@@ -1,3 +1,4 @@
+// 261 lines. One integer face replay fixture resolves competing loops and both relief budgets.
 #include "SimulationTestSupport.hpp"
 #include "mantle-transport/fn/SettleCirculation.hpp"
 #include "silicate-strength/constant/StrengthReference.hpp"
@@ -7,6 +8,7 @@
 #include <array>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -191,6 +193,17 @@ void checkSquare(int& failures, int direction, bool converging) {
 
 int runSheetContinuityTests() {
     int failures{};
+    const auto network = makeNetwork(2, {{.first = 0, .second = 1}});
+    for (const unsigned endpoint : {0u, 1u}) {
+        planet::MantleWorkspace workspace;
+        workspace.surfaceKilograms = {0.};
+        workspace.plate.sections.resize(2);
+        workspace.plate.sections[endpoint].strength.shearModulusPascals = std::numeric_limits<double>::quiet_NaN();
+        const std::vector<double> masses(8, 20.);
+        requireSimulationCondition(
+            failures, !planet::settleCirculation(network, masses, std::array{0., 0., 5.}, 2., workspace, nullptr),
+            "Invalid modulus on either side cannot be masked by a weaker neighbor");
+    }
     for (const int direction : {-1, 1}) {
         // 5 m^3/s times 2 s times 2 kg/m^3 requests one complete turnover.
         // The connected share is a game assumption bounded by the weaker end.
