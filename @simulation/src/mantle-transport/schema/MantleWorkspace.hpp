@@ -1,5 +1,6 @@
 #pragma once
 
+#include "counterflow-heat/schema/HeatAllowance.hpp"
 #include "fault-history/schema/FaultWorkspace.hpp"
 #include "mantle-flow/schema/MantleResponse.hpp"
 #include "plate-transport/schema/PlateWorkspace.hpp"
@@ -23,6 +24,8 @@ struct MantleWorkspace {
     std::vector<world::QuantityCount> faceMassCounts;
     std::vector<world::MaterialBalance> opening;
     std::vector<world::MaterialBalance> result;
+    std::vector<HeatAllowance> heatAllowances;
+    std::vector<double> counterflowJoules;
     FaultWorkspace faults;
     PlateWorkspace plate;
 };
