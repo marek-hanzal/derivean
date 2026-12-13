@@ -38,6 +38,7 @@ int runSilicateStrengthTests();
 int runFractureSectionTests();
 int runFaultProbeTests();
 int runFaultIndexTests();
+int runFaultHistoryTests();
 int runFaultResponseTests();
 int runSurfaceStrainTests();
 int runShellSupportTests();
@@ -89,6 +90,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "fractureSection", .core = runFractureSectionTests},
     {.name = "faultProbe", .core = runFaultProbeTests},
     {.name = "faultIndex", .core = runFaultIndexTests},
+    {.name = "faultHistory", .core = runFaultHistoryTests},
     {.name = "faultResponse", .core = runFaultResponseTests},
     {.name = "surfaceStrain", .core = runSurfaceStrainTests},
     {.name = "shellSupport", .core = runShellSupportTests},
