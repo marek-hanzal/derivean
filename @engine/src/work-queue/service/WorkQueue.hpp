@@ -43,9 +43,10 @@ class WorkQueue final {
         }
 
         const auto workerCount = std::min(count - 1, workers_.size());
-        // Keep claims bounded so a slow region cannot hold an entire partition.
+        // Multiple claims per thread distribute clustered expensive regions. Bound each claim even in large batches.
+        constexpr std::size_t targetClaimsPerThread = 4;
         constexpr std::size_t maximumClaim = 16;
-        const auto claim = std::min(maximumClaim, count / (workerCount + 1));
+        const auto claim = std::clamp<std::size_t>(count / (workerCount + 1) / targetClaimsPerThread, 1, maximumClaim);
         std::atomic<std::size_t> next{0};
         std::mutex failureMutex;
         std::atomic<std::size_t> failedIndex{count};
@@ -75,6 +76,7 @@ class WorkQueue final {
                     }
                     return;
                 }
+                index = next.load(std::memory_order_relaxed);
             }
         };
         dispatch(workerCount, consume);

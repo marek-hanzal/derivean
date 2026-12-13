@@ -104,7 +104,7 @@ void checkFailureInsideClaim(std::size_t first) {
     std::condition_variable changed;
     std::size_t arrived = 0;
     std::size_t thrown = 0;
-    std::array<unsigned, 65> visits{};
+    std::array<unsigned, 129> visits{};
     try {
         queue.runBatch(visits.size(), [&](std::size_t index) {
             ++visits.at(index);
