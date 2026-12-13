@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <utility>
 
 namespace derivean::simulation::planet {
 
@@ -35,13 +36,23 @@ namespace derivean::simulation::planet {
     // Bower, Sanan & Wolf (2018), equations 10, 14–15 and Table 2.
     // Keep the finite tails. Replace the liquid endpoint with the peridotite
     // estimate of Huang et al. (2024), section 4, Figure 3b. Both logs use Pa s.
-    const double liquidWeight = 0.5 * (1. + std::tanh((meltMassFraction - 0.4) / 0.15));
+    const auto atFraction = [](double fraction) {
+        const double weight = 0.5 * (1. + std::tanh((fraction - 0.4) / 0.15));
+        return std::pair{std::pow(10., std::lerp(21., -2., weight)), 1. - weight};
+    };
+    static const auto solid = atFraction(0.);
+    static const auto liquid = atFraction(1.);
+    const auto [baseViscosity, solidWeight] = meltMassFraction == 0.   ? solid
+                                              : meltMassFraction == 1. ? liquid
+                                                                       : atFraction(meltMassFraction);
     // Foley & Becker (2009), equation 5. Below onset, scale the
     // temperature by the local solidus. Above onset use melt weakening.
-    const double relative = std::min(1., temperatureKelvin / solidusKelvin);
-    const double logStrength = 18.43 * (1. / (1. + relative) - 0.5);
-    const double viscosity =
-        std::pow(10., std::lerp(21., -2., liquidWeight)) * std::exp((1. - liquidWeight) * logStrength);
+    double viscosity = baseViscosity;
+    if (temperatureKelvin < solidusKelvin) {
+        const double relative = temperatureKelvin / solidusKelvin;
+        const double logStrength = 18.43 * (1. / (1. + relative) - 0.5);
+        viscosity *= std::exp(solidWeight * logStrength);
+    }
     return MantleResponse{density, buoyancy, viscosity, expansivityPerKelvin};
 }
 
