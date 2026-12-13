@@ -13,7 +13,8 @@ constexpr std::uint32_t findField(const auto& plan, std::string_view name) {
 
 constexpr Problem mismatch(const PlannedField& actual, const PlannedField& expected) {
     if (actual.quantity == Quantity::localCoordinate &&
-        (expected.quantity == Quantity::change || expected.quantity == Quantity::intervalPosition)) {
+        (expected.quantity == Quantity::change || expected.quantity == Quantity::changes ||
+         expected.quantity == Quantity::intervalPosition)) {
         return Problem::missingInterval;
     }
     if (actual.unit != expected.unit) {
@@ -46,7 +47,8 @@ constexpr Problem checkStock(const auto& plan, std::uint32_t index, const Planne
     if (index == noIndex) {
         return Problem::missingStock;
     }
-    if ((expected.quantity != Quantity::components && expected.quantity != Quantity::componentMass) ||
+    if ((expected.quantity != Quantity::components && expected.quantity != Quantity::componentMass &&
+         expected.quantity != Quantity::transferStocks) ||
         (expected.origin != Origin::committed && expected.origin != Origin::intermediate)) {
         return Problem::invalidStock;
     }

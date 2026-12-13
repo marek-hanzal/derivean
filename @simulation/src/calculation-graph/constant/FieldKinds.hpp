@@ -15,7 +15,27 @@ enum class Quantity : std::uint8_t {
     requestedMass,
     localCoordinate,
     intervalPosition,
-    change
+    change,
+    changes,
+    context,
+    decision,
+    transferStocks,
+    transferRequests,
+    settlement
 };
-enum class Shape : std::uint8_t { mixture, component, scalar, vector, transfer, coordinate, position, location };
+enum class Shape : std::uint8_t {
+    mixture,
+    component,
+    scalar,
+    vector,
+    transfer,
+    coordinate,
+    position,
+    location,
+    locations,
+    context,
+    decision,
+    stocks,
+    settlement
+};
 } // namespace derivean::simulation::graph

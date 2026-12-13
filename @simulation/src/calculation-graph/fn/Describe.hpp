@@ -13,6 +13,10 @@ consteval Port portOf(std::type_identity<Field<name, quantity, scope, origin>>) 
 
 template <Name name, typename Stock> consteval Port portOf(std::type_identity<Request<name, Stock>>) {
     constexpr auto stock = portOf(std::type_identity<Stock>{}).field;
+    if constexpr (stock.quantity == Quantity::transferStocks) {
+        return {{name.view(), stock.unit, Quantity::transferRequests, Shape::transfer, stock.scope, Origin::proposal},
+                stock};
+    }
     return {{name.view(), "kg", Quantity::requestedMass, Shape::transfer, stock.scope, Origin::proposal}, stock};
 }
 

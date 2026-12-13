@@ -1,13 +1,18 @@
 #pragma once
+#include "calculation-graph/schema/CalculationDecision.hpp"
 #include "calculation-graph/schema/ChangeLocation.hpp"
 #include "calculation-graph/schema/Measurement.hpp"
 #include "interval/schema/IntervalPosition.hpp"
 #include "interval/schema/LocalCoordinate.hpp"
 #include "matter/schema/ComponentMass.hpp"
+#include "physical-transfer/schema/TransferSettlement.hpp"
 #include "world-vector/schema/Vector3Double.hpp"
 #include <vector>
 
 namespace derivean::simulation::graph {
+// Include CalculationContext.hpp when binding the physical clock. Other graphs need no clock arithmetic.
+struct CalculationContext;
+
 template <Quantity quantity> consteval auto measure() {
     if constexpr (quantity == Quantity::components) {
         return Measurement<std::vector<world::ComponentMass>>{"kg", Shape::mixture};
@@ -25,6 +30,16 @@ template <Quantity quantity> consteval auto measure() {
         return Measurement<interval::IntervalPosition>{"1", Shape::position};
     } else if constexpr (quantity == Quantity::change) {
         return Measurement<ChangeLocation>{"1", Shape::location};
+    } else if constexpr (quantity == Quantity::changes) {
+        return Measurement<std::vector<ChangeLocation>>{"1", Shape::locations};
+    } else if constexpr (quantity == Quantity::context) {
+        return Measurement<CalculationContext>{"s", Shape::context};
+    } else if constexpr (quantity == Quantity::decision) {
+        return Measurement<CalculationDecision>{"1", Shape::decision};
+    } else if constexpr (quantity == Quantity::transferStocks) {
+        return Measurement<std::vector<transfer::TransferStock>>{"kg, J, kg m/s", Shape::stocks};
+    } else if constexpr (quantity == Quantity::settlement) {
+        return Measurement<transfer::TransferSettlement>{"kg, J, kg m/s", Shape::settlement};
     }
 }
 } // namespace derivean::simulation::graph
