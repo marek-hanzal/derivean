@@ -126,6 +126,18 @@ void checkRejection(int& failures, const std::filesystem::path& path, const plan
     requireSimulationCondition(failures, rejected && planet::loadCheckpoint(path, 1).revision == 3,
                                "An invalid candidate cannot replace the last confirmed checkpoint");
 
+    auto stale = std::make_shared<planet::HydrostaticProfile>(*start.materials->hydrostaticProfile);
+    stale->shells.front().outerPressurePascals += 1.;
+    invalid.materials = std::make_shared<const planet::PlanetMaterials>(start.materials->inventory, stale);
+    bool inconsistentReference = false;
+    try {
+        planet::saveCheckpoint(path, invalid, 4, 3);
+    } catch (const std::runtime_error& error) {
+        inconsistentReference = std::string_view(error.what()).contains("Inconsistent hydrostatic reference");
+    }
+    requireSimulationCondition(failures, inconsistentReference && planet::loadCheckpoint(path, 1).revision == 3,
+                               "A one-pascal error in a detached profile cannot replace the confirmed checkpoint");
+
     // A well-formed inventory can still be inconsistent with the static scenario.
     // Use a single energy count, far below the projection precision of this cell.
     auto changed = std::make_shared<world::MaterialInventory>(*start.materials->inventory);
