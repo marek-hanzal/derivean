@@ -7,7 +7,9 @@ namespace {
 using namespace samples;
 using namespace simulation::graph;
 
-inline auto oneChange(const Context& context, const Sample& sample, const Pulse& pulse) {
+enum class Proposal { repeated, changed, simultaneous, late };
+
+template <Proposal proposal> auto oneChange(const Context& context, const Sample& sample) {
     Decision<"cutAtSharedBoundary"> decision{};
     auto& frame = context.value.interval;
     Forward requests;
@@ -21,12 +23,12 @@ inline auto oneChange(const Context& context, const Sample& sample, const Pulse&
                                                                                    : interval::LocalCoordinate{0, 1})
                 .value();
         const bool atOrigin = start == interval::LocalCoordinate{0, 1};
-        const double impulse = !atOrigin && pulse.value == 2 ? 2 : 1;
-        if (!atOrigin || pulse.value != 4) {
+        const double impulse = !atOrigin && proposal == Proposal::changed ? 2 : 1;
+        if (!atOrigin || proposal != Proposal::late) {
             requests.value.push_back({31, position, lowerArea, upperArea, {{}, impulse}});
         }
         positions.value.push_back({upperArea, position});
-        if (pulse.value == 3) {
+        if constexpr (proposal == Proposal::simultaneous) {
             requests.value.push_back({32, position, lowerArea, upperArea, {{}, 1}});
             if (atOrigin) {
                 requests.value.push_back({31, {frame, {0, 1}}, lowerArea, upperArea, {{}, 1}});
@@ -45,34 +47,45 @@ Observed approved(const Settlement& result) {
     return {approvedJoules(result, lowerArea)};
 }
 
+template <Proposal proposal>
 using BoundaryGraph =
-    Graph<Source<Context>, Source<Sample>, Source<Stocks>, Source<Pulse>, Node<"request", "connected", oneChange>,
+    Graph<Source<Context>, Source<Sample>, Source<Stocks>, Node<"request", "connected", oneChange<proposal>>,
           Balance<"balance", "connected", settleBoundary, Stocks>, Node<"afterBalance", "connected", approved>,
           Publish<Onset>, Wake<Onset, "contact">, Node<"arrival", "contact", independent>>;
 
-bool checkEffects(double amount) {
-    EventStore store(startEvent(firstDay(), amount));
+template <Proposal proposal> bool checkEffects() {
+    EventStore store(startEvent(firstDay()));
     const auto base = store.read();
     const auto prepared = simulation::time::prepareDayTimeSample(base->time, 1).value();
     const auto root = interval::rootInterval(1);
     EventTrace trace;
     WorkQueue queue(2);
-    auto attempt = execution::beginSample<BoundaryGraph>(
+    auto attempt = execution::beginSample<BoundaryGraph<proposal>>(
         store, base, prepared, EventBindings{prepared.physical, trace, root}, {{1, "connected", lowerArea, root}});
     const auto result = execution::executeSample(attempt, queue);
-    if (amount == 4) {
-        return !result && result.error().reason.contains("late transfer") && store.read() == base;
+    if constexpr (proposal == Proposal::late || proposal == Proposal::changed) {
+        const auto reason = proposal == Proposal::late ? "late transfer" : "conflicting transfer";
+        if (!result && result.error().reason.contains(reason) && store.read() == base) {
+            return true;
+        }
+        std::fprintf(stderr, "Boundary 1/2, identity 31 expected %s and rollback, got %s, unchanged revision %d\n",
+                     reason, result ? "commit" : result.error().reason.c_str(), store.read() == base);
+        return false;
     }
-    if (amount == 2) {
-        return !result && result.error().reason.contains("conflicting transfer") && store.read() == base;
-    }
+    constexpr double amount = proposal == Proposal::simultaneous ? 3 : 1;
+    constexpr std::size_t wakes = proposal == Proposal::simultaneous ? 2 : 1;
     const auto readings = eventEnergies(store.read()->matter);
     const auto expected = std::array{1000 - amount, 100 + amount};
     const auto& accepted = trace.acceptedForecasts;
     if (!result || trace.sentJoules != amount || readings != expected || accepted.size() != 2 ||
-        accepted[0].second != amount || accepted[1].second != 0 || trace.wakes.size() != (amount == 3 ? 2 : 1)) {
-        std::fprintf(stderr, "Shared boundary expected %.1f/%.1f J, got %.17g/%.17g J: %s\n", expected[0], expected[1],
-                     readings[0], readings[1], result ? "wrong transfer or wake count" : result.error().reason.c_str());
+        accepted[0].second != amount || accepted[1].second != 0 || trace.wakes.size() != wakes) {
+        std::fprintf(stderr,
+                     "Boundary 1/2 expected %.1f/%.1f J, %.1f J sent, %zu wakes, readings [%.1f, 0] J, "
+                     "got %.17g/%.17g J, %.17g J sent, %zu wakes, %zu readings [%.17g, %.17g] J (%s)\n",
+                     expected[0], expected[1], amount, wakes, amount, readings[0], readings[1], trace.sentJoules,
+                     trace.wakes.size(), accepted.size(), accepted.empty() ? 0 : accepted[0].second,
+                     accepted.size() < 2 ? 0 : accepted[1].second,
+                     result ? "committed" : result.error().reason.c_str());
         return false;
     }
     return true;
@@ -157,7 +170,8 @@ template <bool late> bool checkCompetition() {
 
 bool checkBoundary() {
     // At 1/2, offer the same 1 J twice, then change its amount, then add a second identity and an effect at 0.
-    return checkEffects(1) && checkEffects(2) && checkEffects(3) && checkEffects(4) && checkCompetition<false>() &&
+    return checkEffects<Proposal::repeated>() && checkEffects<Proposal::changed>() &&
+           checkEffects<Proposal::simultaneous>() && checkEffects<Proposal::late>() && checkCompetition<false>() &&
            checkCompetition<true>();
 }
 } // namespace derivean::engine::test
