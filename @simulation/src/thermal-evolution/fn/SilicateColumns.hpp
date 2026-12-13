@@ -26,6 +26,7 @@ namespace derivean::simulation::planet {
         !inventory.layouts.empty() || !inventory.partIndex.empty()) {
         return false;
     }
+    columns.massCounts.reserve(count);
     columns.massKilograms.reserve(count);
     columns.energyCounts.reserve(count);
     columns.temperatureKelvin.resize(count);
@@ -73,6 +74,7 @@ namespace derivean::simulation::planet {
                 if (energy <= 0 || balance.mass <= 0) {
                     return false;
                 }
+                columns.massCounts.push_back(balance.mass);
                 columns.massKilograms.push_back(world::massKilograms(balance));
                 columns.energyCounts.push_back(energy);
             }

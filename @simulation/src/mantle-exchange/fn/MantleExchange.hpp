@@ -103,18 +103,19 @@ namespace derivean::simulation::planet {
     }
     for (std::size_t cell = 0; cell < width; ++cell) {
         ColumnValues mass{};
-        ColumnValues energy{};
+        ColumnValues specificEnergy{};
         std::array<double, mantleLayers - 1> conductance{};
         for (std::size_t layer = 0; layer < mantleLayers; ++layer) {
             const auto index = layer * width + cell;
             mass[layer] = columns.massKilograms[index];
-            energy[layer] = world::internalEnergyJoules({.internalEnergy = columns.energyCounts[index]});
+            specificEnergy[layer] =
+                world::specificEnergyJoulesPerKilogram(columns.energyCounts[index], columns.massCounts[index]);
             if (layer < conductance.size()) {
                 conductance[layer] = wattsPerKelvin[index] * seconds;
             }
         }
         ColumnHeat heat{};
-        if (!mixColumn(mass, energy, intervals, conductance, heat)) {
+        if (!mixColumn(mass, specificEnergy, intervals, conductance, heat)) {
             return false;
         }
         world::QuantityCount incoming{};

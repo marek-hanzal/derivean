@@ -17,7 +17,8 @@ bool includePortion(SilicateThermalState& mean, double& totalWeight, const world
     if (!(mass > 0.)) {
         return false;
     }
-    const auto state = silicateThermalState(world::internalEnergyJoules(balance) / mass, pressurePascals);
+    const auto state = silicateThermalState(
+        world::specificEnergyJoulesPerKilogram(balance.internalEnergy, balance.mass), pressurePascals);
     const double weight = mass / relativeSupport;
     const double combinedWeight = totalWeight + weight;
     if (!state || !(weight > 0.) || !std::isfinite(combinedWeight)) {

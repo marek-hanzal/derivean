@@ -45,8 +45,8 @@ void checkRadiation(int& failures) {
             const double radiation = sigma * std::pow(temperature, 4.) * exposure;
             world::QuantityCount available{};
             world::QuantityCount emitted{};
-            const bool valid =
-                world::quantizeHeat(stored + radiation, available) && radiateHeat(2., exposure, available, emitted);
+            const bool valid = world::quantizeHeat(stored + radiation, available) &&
+                               radiateHeat(world::makeBalance(2., 0.)->mass, exposure, available, emitted);
             requireSimulationCondition(failures, valid, "Finite positive input admits one radiative solution");
             if (!valid) {
                 continue;

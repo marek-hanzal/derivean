@@ -20,7 +20,8 @@ using ColumnHeat = std::array<world::QuantityCount, mantleLayers - 1>;
 // conductance K presents C*K/(C+K) to the next layer. This stays bounded
 // even for nearly instantaneous equilibration. Recover the heat at each
 // interface directly, without subtracting nearly equal final temperatures.
-[[nodiscard]] inline bool mixColumn(const ColumnValues& massKilograms, const ColumnValues& energyJoules,
+[[nodiscard]] inline bool mixColumn(const ColumnValues& massKilograms,
+                                    const ColumnValues& specificEnergyJoulesPerKilogram,
                                     std::span<const SilicateMeltingInterval, mantleLayers> intervals,
                                     const std::array<double, mantleLayers - 1>& conductanceJoulesPerKelvin,
                                     ColumnHeat& heatCounts) noexcept {
@@ -30,7 +31,7 @@ using ColumnHeat = std::array<world::QuantityCount, mantleLayers - 1>;
     std::array<Phase, mantleLayers> phases{};
     for (std::size_t layer = 0; layer < mantleLayers; ++layer) {
         const auto [solidus, liquidus] = intervals[layer];
-        const double specific = energyJoules[layer] / massKilograms[layer];
+        const double specific = specificEnergyJoulesPerKilogram[layer];
         phases[layer] = specific <= capacity * solidus             ? Phase::Solid
                         : specific >= capacity * liquidus + latent ? Phase::Liquid
                                                                    : Phase::Melting;
@@ -55,7 +56,7 @@ using ColumnHeat = std::array<world::QuantityCount, mantleLayers - 1>;
             const auto [solidus, liquidus] = intervals[layer];
             const double extra = phases[layer] == Phase::Melting ? latent / (liquidus - solidus) : 0.;
             const double intercept = phases[layer] == Phase::Liquid ? latent : -extra * solidus;
-            const double specific = energyJoules[layer] / massKilograms[layer];
+            const double specific = specificEnergyJoulesPerKilogram[layer];
             const double freeTemperature = (specific - intercept) / (capacity + extra);
             const double lower = layer ? coupling[layer - 1] : 0.;
             const double combined = massKilograms[layer] * (capacity + extra) + lower;

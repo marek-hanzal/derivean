@@ -19,9 +19,9 @@ namespace derivean::simulation::planet {
 // Solve c*T + intercept + exposure*T^4 = available specific energy.
 // Each phase interval is affine in T. The positive root is unique and the
 // smaller of the two single-term bounds starts Newton on the convex side.
-[[nodiscard]] inline bool radiateHeat(double massKilograms, double areaSeconds, world::QuantityCount available,
-                                      world::QuantityCount& emitted) noexcept {
-    if (!(massKilograms > 0.) || !(areaSeconds >= 0.) || available <= 0) {
+[[nodiscard]] inline bool radiateHeat(world::QuantityCount massCounts, double areaSeconds,
+                                      world::QuantityCount available, world::QuantityCount& emitted) noexcept {
+    if (massCounts <= 0 || !(areaSeconds >= 0.) || available <= 0) {
         return false;
     }
     static const auto surface = silicateMeltingInterval(0.);
@@ -32,9 +32,10 @@ namespace derivean::simulation::planet {
     const double liquidus = surface->liquidusKelvin;
     constexpr double capacity = silicateHeatCapacityJoulesPerKilogramKelvin;
     constexpr double latent = silicateFusionEnergyJoulesPerKilogram;
+    const double massKilograms = world::massKilograms({.mass = massCounts});
     const double exposure =
         material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth * areaSeconds / massKilograms;
-    const double supplied = world::internalEnergyJoules({.internalEnergy = available}) / massKilograms;
+    const double supplied = world::specificEnergyJoulesPerKilogram(available, massCounts);
     if (!std::isfinite(exposure) || !std::isfinite(supplied)) {
         return false;
     }

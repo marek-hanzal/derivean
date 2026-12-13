@@ -10,6 +10,7 @@ namespace derivean::simulation::planet {
 // Private working arrays in radial interval, surface cell order.
 // The committed inventory owns every quantity between ticks.
 struct SilicateColumnState {
+    std::vector<world::QuantityCount> massCounts;
     std::vector<double> massKilograms;
     std::vector<world::QuantityCount> energyCounts;
     std::vector<double> temperatureKelvin;

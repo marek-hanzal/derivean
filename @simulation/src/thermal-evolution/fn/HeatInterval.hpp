@@ -11,13 +11,20 @@ namespace derivean::simulation::planet {
 [[nodiscard]] inline bool diffuse(SilicateColumnState& columns, std::span<const ThermalContact> contacts,
                                   double seconds) {
     auto& energy = columns.energyCounts;
+    if (columns.meltingIntervals.empty() || energy.size() % columns.meltingIntervals.size() != 0 ||
+        columns.massCounts.size() != energy.size() || columns.massKilograms.size() != energy.size() ||
+        columns.temperatureKelvin.size() != energy.size() || columns.meltMassFraction.size() != energy.size()) {
+        return false;
+    }
     const auto width = energy.size() / columns.meltingIntervals.size();
     auto& temperature = columns.temperatureKelvin;
     std::size_t index = 0;
     for (const auto& interval : columns.meltingIntervals) {
         for (const auto end = index + width; index < end; ++index) {
-            const double joules = world::internalEnergyJoules({.internalEnergy = energy[index]});
-            const auto state = silicateThermalState(joules / columns.massKilograms[index], interval);
+            // Round the ratio once. Separate projections start circulation in a uniform liquid shell.
+            const double specificEnergy =
+                world::specificEnergyJoulesPerKilogram(energy[index], columns.massCounts[index]);
+            const auto state = silicateThermalState(specificEnergy, interval);
             if (!state) {
                 return false;
             }
@@ -59,7 +66,8 @@ namespace derivean::simulation::planet {
             world::QuantityCount emitted{};
             if (!world::quantizeHeat(incident[cell] * areaSeconds, absorbed) ||
                 !addThermalCounts(budget.absorbed, absorbed) || __builtin_add_overflow(stock, absorbed, &stock) ||
-                !radiateHeat(mass, areaSeconds, stock, emitted) || !addThermalCounts(budget.emitted, emitted)) {
+                !radiateHeat(columns.massCounts[index], areaSeconds, stock, emitted) ||
+                !addThermalCounts(budget.emitted, emitted)) {
                 return false;
             }
             stock -= emitted;

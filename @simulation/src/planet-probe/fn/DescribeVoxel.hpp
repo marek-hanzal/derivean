@@ -19,7 +19,7 @@ inline nlohmann::json describeRegion(const world::MaterialInventory& inventory, 
         record["name"] = identity.name;
         record["version"] = identity.version;
         record["specificInternalEnergyJoulesPerKilogram"] =
-            world::internalEnergyJoules(balance) / world::massKilograms(balance);
+            world::specificEnergyJoulesPerKilogram(balance.internalEnergy, balance.mass);
         owners.push_back(std::move(record));
     }
     nlohmann::json result{{"state", materialStateName(region.state)}, {"owners", std::move(owners)}};

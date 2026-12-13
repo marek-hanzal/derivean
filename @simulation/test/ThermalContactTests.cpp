@@ -138,7 +138,8 @@ constexpr double conductivity = 4.;
 constexpr double capacity = planet::silicateHeatCapacityJoulesPerKilogramKelvin;
 
 planet::SilicateColumnState solidShell(std::size_t count) {
-    return {.massKilograms = std::vector<double>(count, 1.),
+    return {.massCounts = std::vector<world::QuantityCount>(count, world::makeBalance(1., 0.)->mass),
+            .massKilograms = std::vector<double>(count, 1.),
             .energyCounts = std::vector<world::QuantityCount>(count),
             .temperatureKelvin = std::vector<double>(count),
             .meltMassFraction = std::vector<double>(count),

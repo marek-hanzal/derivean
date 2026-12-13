@@ -120,7 +120,8 @@ def verify_stock(stock, *, initial=False):
     energy = energy_count / 2**32
     assert stock["massKilograms"] == mass and stock["internalEnergyJoules"] == energy
     assert stock["componentMassesKilograms"] == {material: mass}
-    return energy / mass
+    # Divide the integer counts first to round specific energy only once.
+    return (energy_count << 18) / mass_count
 
 
 def verify_silicate(reading, energy, depth):
