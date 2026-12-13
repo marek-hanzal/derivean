@@ -133,6 +133,9 @@ namespace derivean::simulation::planet {
     // Draw from the mixed state once. Thermal transfers never spend heat
     // already carried out on a material face. Only the final step is retained.
     workspace.faults.openingHeightsMeters = columns.heightMeters;
+    if (flow) {
+        flow->openingUnderthrusts = workspace.underthrusts;
+    }
     if (!transferMixingHeat(columns, reuse ? *previous->conductanceWattsPerKelvin : workspace.conductances, seconds,
                             flow) ||
         !transportMantle(columns, materials, reuse ? *previous->responses : workspace.responses,

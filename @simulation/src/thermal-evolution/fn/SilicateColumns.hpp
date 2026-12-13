@@ -9,9 +9,12 @@
 #include "thermal-history/fn/ThermalInterval.hpp"
 #include "world-balance/fn/Quantities.hpp"
 #include "world-material/fn/Inventory.hpp"
+#include "world-underthrust/schema/Underthrust.hpp"
 #include "world-volume/fn/Volume.hpp"
 
 #include <numeric>
+#include <utility>
+#include <vector>
 
 namespace derivean::simulation::planet {
 
@@ -96,9 +99,10 @@ namespace derivean::simulation::planet {
 }
 
 [[nodiscard]] inline std::shared_ptr<const PlanetMaterials> publishSilicateColumns(
-    const PlanetMaterials& previous, const SilicateColumnState& columns, std::shared_ptr<const MantleFlow> flow,
-    std::shared_ptr<const FaultSurvey> survey) {
+    const PlanetMaterials& previous, const SilicateColumnState& columns, std::vector<world::Underthrust> underthrusts,
+    std::shared_ptr<const MantleFlow> flow, std::shared_ptr<const FaultSurvey> survey) {
     auto inventory = *previous.inventory;
+    inventory.underthrusts = std::move(underthrusts);
     inventory.surfaceDisplacementsMeters = columns.heightMeters;
     inventory.basalDisplacementsMeters = columns.basalDisplacementsMeters;
     const auto& grid = *inventory.grid;
