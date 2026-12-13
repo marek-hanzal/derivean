@@ -6,6 +6,7 @@
 #include "world-volume/fn/Volume.hpp"
 
 #include <limits>
+#include <utility>
 
 namespace derivean::simulation::test::checkpoint {
 using namespace world;
@@ -22,9 +23,14 @@ inline void checkMagmaAccounts(int& failures, const MaterialInventory& inventory
     stopped.byCell[3].extracted = {1, 2};
     requireSimulationCondition(failures, validMagma(grid, stopped), "An intrusion needs no surface delivery");
     stopped.byCell[3].delivered = {1, 1};
+    stopped.lava.push_back({.markerIndex = 3, .pulses = 1, .delivered = {1, 1}, .floorMass = 1});
     requireSimulationCondition(failures, validMagma(grid, stopped), "A cooled delivery remains in the gross budget");
     auto repeated = magma;
-    repeated.outlets.assign(grid.totalCellCount + 1, magma.outlets.back());
+    const auto count = grid.totalCellCount + 1;
+    repeated.outlets.assign(count, magma.outlets.back());
+    repeated.byCell[1].delivered = {3 * count, 5 * count};
+    repeated.assimilated = {};
+    repeated.byCell[5].delivered = repeated.lava.front().delivered;
     requireSimulationCondition(failures, validMagma(grid, repeated),
                                "Several intervals can leave more active batches than there are markers");
     auto changed = magma;
@@ -52,10 +58,14 @@ inline void checkMagmaAccounts(int& failures, const MaterialInventory& inventory
     --changed.byCell[1].delivered.internalEnergy;
     reject("Two nonadjacent batches together exceed gross delivered energy by one count");
     constexpr auto maximum = std::numeric_limits<QuantityCount>::max();
-    changed.byCell[1] = {{maximum, maximum}, {maximum, maximum}};
+    MagmaInventory full;
+    full.byCell.resize(grid.totalCellCount);
+    full.byCell[1] = {{maximum, maximum}, {maximum, maximum}};
+    full.outlets = {magma.outlets.front(), magma.outlets.back()};
+    changed = full;
     changed.outlets.front().liquid.mass = maximum;
     reject("Reject overflow while adding mass for the same cell");
-    changed.byCell[1] = {{maximum, maximum}, {maximum, maximum}};
+    changed = std::move(full);
     changed.outlets.front().liquid.internalEnergy = maximum;
     reject("Reject overflow while adding energy for the same cell");
     changed.outlets.back().cellIndex = grid.totalCellCount;

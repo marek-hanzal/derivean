@@ -17,6 +17,40 @@ bool validAmount(const MagmaAmount& amount) noexcept {
     return amount == MagmaAmount{} || (amount.mass > 0 && amount.internalEnergy > 0);
 }
 
+bool accumulate(MagmaAmount& total, const MagmaAmount& amount) noexcept {
+    return !__builtin_add_overflow(total.mass, amount.mass, &total.mass) &&
+           !__builtin_add_overflow(total.internalEnergy, amount.internalEnergy, &total.internalEnergy);
+}
+
+bool debit(QuantityCount& remaining, QuantityCount amount) noexcept {
+    if (amount < 0 || amount > remaining) {
+        return false;
+    }
+    remaining -= amount;
+    return true;
+}
+
+bool validDeposit(const LavaDeposit& deposit) noexcept {
+    const auto gap = deposit.gapVolumeCubicMeters;
+    if (!deposit.pulses || deposit.delivered.mass <= 0 || !std::isfinite(gap) || gap < 0. ||
+        (gap > 0.) != (deposit.roofMass > 0) || (deposit.roofMass > 0 && deposit.floorMass <= 0)) {
+        return false;
+    }
+    // Subtract each nonnegative share only while the original delivery covers it.
+    auto remaining = deposit.delivered;
+    if (!debit(remaining.internalEnergy, deposit.emittedEnergy) ||
+        !debit(remaining.internalEnergy, deposit.conductedEnergy) || remaining.internalEnergy <= 0 ||
+        !debit(remaining.mass, deposit.floorMass) || !debit(remaining.mass, deposit.roofMass)) {
+        return false;
+    }
+    for (const auto mass : deposit.stationMass) {
+        if (!debit(remaining.mass, mass)) {
+            return false;
+        }
+    }
+    return remaining.mass == 0;
+}
+
 bool validOutlet(const WorldGrid& grid, const MagmaOutlet& outlet) noexcept {
     // Match the roundoff allowed on a normalized fault marker. The marker may
     // have moved since delivery, but the archived ray still belongs to this cell.
@@ -64,23 +98,39 @@ bool fitsUpperStocks(const MaterialInventory& inventory, const std::vector<Magma
 
 bool validate(const WorldGrid& grid, const MagmaInventory& magma, const MaterialInventory* inventory) noexcept try {
     if (magma.byCell.empty()) {
-        return magma.outlets.empty();
+        return magma == MagmaInventory{};
     }
     if (!grid.panelWidth || grid.panelWidth > planetPanelWidth ||
-        grid.totalCellCount != surfaceCellCount(grid.panelWidth) || magma.byCell.size() != grid.totalCellCount) {
+        grid.totalCellCount != surfaceCellCount(grid.panelWidth) || magma.byCell.size() != grid.totalCellCount ||
+        magma.lava.size() > grid.totalCellCount || magma.assimilated.mass < 0 || magma.assimilated.internalEnergy < 0) {
         return false;
     }
-    bool extracted = false;
+    MagmaBudget total{};
     for (const auto& budget : magma.byCell) {
         if (!validAmount(budget.extracted) || !validAmount(budget.delivered) ||
             budget.delivered.mass > budget.extracted.mass ||
-            budget.delivered.internalEnergy > budget.extracted.internalEnergy) {
+            budget.delivered.internalEnergy > budget.extracted.internalEnergy ||
+            !accumulate(total.extracted, budget.extracted) || !accumulate(total.delivered, budget.delivered)) {
             return false;
         }
-        extracted = extracted || budget.extracted.mass > 0;
     }
-    if (!extracted || magma.outlets.empty()) {
-        return extracted;
+    if (!total.extracted.mass) {
+        return false;
+    }
+
+    // Markers move between cells. Balance the original deliveries planet-wide,
+    // before emplacement losses, and still check each live outlet in its host.
+    auto accounted = magma.assimilated;
+    std::uint32_t firstAvailableMarker{};
+    for (const auto& deposit : magma.lava) {
+        if (deposit.markerIndex < firstAvailableMarker || deposit.markerIndex >= grid.totalCellCount ||
+            !validDeposit(deposit) || !accumulate(accounted, deposit.delivered)) {
+            return false;
+        }
+        firstAvailableMarker = deposit.markerIndex + 1;
+    }
+    if (magma.outlets.empty()) {
+        return accounted == total.delivered;
     }
 
     std::vector<MagmaAmount> active(grid.totalCellCount);
@@ -90,13 +140,12 @@ bool validate(const WorldGrid& grid, const MagmaInventory& magma, const Material
         }
         auto& claim = active[outlet.cellIndex];
         const auto& delivered = magma.byCell[outlet.cellIndex].delivered;
-        if (__builtin_add_overflow(claim.mass, outlet.liquid.mass, &claim.mass) ||
-            __builtin_add_overflow(claim.internalEnergy, outlet.liquid.internalEnergy, &claim.internalEnergy) ||
-            claim.mass > delivered.mass || claim.internalEnergy > delivered.internalEnergy) {
+        if (!accumulate(claim, outlet.liquid) || !accumulate(accounted, outlet.liquid) || claim.mass > delivered.mass ||
+            claim.internalEnergy > delivered.internalEnergy) {
             return false;
         }
     }
-    return !inventory || fitsUpperStocks(*inventory, active);
+    return accounted == total.delivered && (!inventory || fitsUpperStocks(*inventory, active));
 } catch (const std::exception&) {
     // A missing range or unreadable plane cannot back an active batch.
     return false;
