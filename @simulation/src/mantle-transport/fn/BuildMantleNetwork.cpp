@@ -4,6 +4,7 @@
 #include "mantle-circulation/fn/MantleCirculation.hpp"
 #include "mantle-exchange/fn/MixColumn.hpp"
 #include "planet-material/fn/InitialPortions.hpp"
+#include "surface-strain/fn/SurfaceStrain.hpp"
 #include "world-face/fn/FaceParts.hpp"
 #include "world-grid/fn/Panel.hpp"
 
@@ -80,6 +81,12 @@ std::shared_ptr<const MantleNetwork> buildMantleNetwork(const world::WorldGrid& 
     }
     for (std::uint32_t stock = 0; stock < (mantleLayers - 1) * width; ++stock) {
         network->faces.push_back({stock, stock + width});
+    }
+    if (grid.panelWidth > 1) {
+        network->strain = prepareSurfaceStrain(grid, *network);
+        if (!network->strain) {
+            return {};
+        }
     }
     return network;
 }

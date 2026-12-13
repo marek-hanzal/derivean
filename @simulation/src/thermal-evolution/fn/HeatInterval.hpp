@@ -1,5 +1,6 @@
 #pragma once
 
+#include "fault-history/fn/FaultHistory.hpp"
 #include "mantle-exchange/fn/MantleExchange.hpp"
 #include "mantle-transport/fn/TransportMantle.hpp"
 #include "planet/schema/PlanetState.hpp"
@@ -10,7 +11,7 @@
 namespace derivean::simulation::planet {
 
 [[nodiscard]] inline bool diffuse(SilicateColumnState& columns, std::span<const ThermalContact> contacts,
-                                  double seconds) {
+                                  double seconds, std::span<double> surfaceSpecificEnergy = {}) {
     auto& energy = columns.energyCounts;
     if (columns.meltingIntervals.empty() || energy.size() % columns.meltingIntervals.size() != 0 ||
         columns.massCounts.size() != energy.size() || columns.massKilograms.size() != energy.size() ||
@@ -18,6 +19,9 @@ namespace derivean::simulation::planet {
         return false;
     }
     const auto width = energy.size() / columns.meltingIntervals.size();
+    if (!surfaceSpecificEnergy.empty() && surfaceSpecificEnergy.size() != width) {
+        return false;
+    }
     auto& temperature = columns.temperatureKelvin;
     std::size_t index = 0;
     for (const auto& interval : columns.meltingIntervals) {
@@ -25,6 +29,9 @@ namespace derivean::simulation::planet {
             // Round the ratio once. Separate projections start circulation in a uniform liquid shell.
             const double specificEnergy =
                 world::specificEnergyJoulesPerKilogram(energy[index], columns.massCounts[index]);
+            if (index >= energy.size() - surfaceSpecificEnergy.size()) {
+                surfaceSpecificEnergy[index - (energy.size() - surfaceSpecificEnergy.size())] = specificEnergy;
+            }
             const auto state = silicateThermalState(specificEnergy, interval);
             if (!state) {
                 return false;
@@ -86,7 +93,9 @@ namespace derivean::simulation::planet {
     const auto& materials = *confirmed.materials;
     const auto& profile = *materials.hydrostaticProfile;
     const auto& previous = materials.mantleFlow;
-    if (!materials.network || !materials.contacts || !diffuse(columns, *materials.contacts, seconds)) {
+    workspace.faults.openingSpecificEnergy.resize(grid.totalCellCount);
+    if (!materials.network || !materials.contacts ||
+        !diffuse(columns, *materials.contacts, seconds, workspace.faults.openingSpecificEnergy)) {
         return false;
     }
     const auto& network = *materials.network;
@@ -119,12 +128,14 @@ namespace derivean::simulation::planet {
     }
     // Draw from the mixed state once. Thermal transfers never spend heat
     // already carried out on a material face. Only the final step is retained.
+    workspace.faults.openingHeightsMeters = columns.heightMeters;
     if (!transferMixingHeat(columns, reuse ? *previous->conductanceWattsPerKelvin : workspace.conductances, seconds,
                             flow) ||
         !transportMantle(columns, materials, reuse ? *previous->responses : workspace.responses,
                          reuse ? *previous->loopRatesCubicMetersPerSecond : workspace.rates, seconds, workspace,
                          flow) ||
-        !exchangeHeat(columns, budget, grid, incident, start, seconds)) {
+        !exchangeHeat(columns, budget, grid, incident, start, seconds) ||
+        !evolveFaults(workspace.faults, grid, network, columns, workspace.faceMassCounts, start, seconds, flow)) {
         return false;
     }
     if (flow && reuse) {

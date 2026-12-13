@@ -11,6 +11,7 @@
 namespace derivean::simulation::planet {
 
 struct MantleCirculationGeometry;
+struct SurfaceStrainGeometry;
 
 // Fixed reference geometry. Every lateral pair appears once per layer,
 // followed by radial faces in order from the core towards the surface.
@@ -22,6 +23,7 @@ struct MantleNetwork {
     std::shared_ptr<const MantleCirculationGeometry> circulation;
     double densityKilogramsPerCubicMeter{};
     double gravityMetersPerSecondSquared{};
+    std::shared_ptr<const SurfaceStrainGeometry> strain;
 };
 
 } // namespace derivean::simulation::planet

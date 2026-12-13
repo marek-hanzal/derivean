@@ -66,6 +66,9 @@ bool evolveHeat(const PlanetState& confirmed, PlanetState& candidate,
     auto& history = candidate.thermal;
     history.anchor = confirmed.thermal.anchor;
     history.budget = confirmed.thermal.anchorBudget;
+    if (!beginFaultHistory(workspace.faults, grid, confirmed.materials->mantleFlow.get(), history.anchor)) {
+        return false;
+    }
     while (time::compareSimulationClocks(history.anchor, target) < 0) {
         if (progress && progress->cancelled.load(std::memory_order_relaxed)) {
             return false;
@@ -121,7 +124,14 @@ bool evolveHeat(const PlanetState& confirmed, PlanetState& candidate,
             progress->fraction.store(elapsed / requested, std::memory_order_relaxed);
         }
     }
-    candidate.materials = publishSilicateColumns(*confirmed.materials, columns, std::move(flow));
+    if (!flow || !flow->faults) {
+        return false;
+    }
+    auto survey = surveyFaults(grid, columns, *flow->faults);
+    if (!survey) {
+        return false;
+    }
+    candidate.materials = publishSilicateColumns(*confirmed.materials, columns, std::move(flow), std::move(survey));
     return true;
 }
 

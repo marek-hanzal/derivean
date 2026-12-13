@@ -130,7 +130,8 @@ namespace derivean::simulation::planet {
 }
 
 [[nodiscard]] inline std::shared_ptr<const PlanetMaterials> publishSilicateColumns(
-    const PlanetMaterials& previous, const SilicateColumnState& columns, std::shared_ptr<const MantleFlow> flow) {
+    const PlanetMaterials& previous, const SilicateColumnState& columns, std::shared_ptr<const MantleFlow> flow,
+    std::shared_ptr<const FaultSurvey> survey) {
     auto inventory = *previous.inventory;
     inventory.surfaceDisplacementsMeters = columns.heightMeters;
     const auto& grid = *inventory.grid;
@@ -149,7 +150,7 @@ namespace derivean::simulation::planet {
     }
     return std::make_shared<const PlanetMaterials>(
         std::make_shared<const world::MaterialInventory>(std::move(inventory)), previous.hydrostaticProfile,
-        previous.contacts, std::move(flow), previous.network);
+        previous.contacts, std::move(flow), previous.network, std::move(survey));
 }
 
 } // namespace derivean::simulation::planet

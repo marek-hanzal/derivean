@@ -1,5 +1,6 @@
 #pragma once
 
+#include "fault-history/schema/FaultWorkspace.hpp"
 #include "mantle-flow/schema/MantleResponse.hpp"
 #include "world-balance/schema/MaterialBalance.hpp"
 
@@ -18,6 +19,7 @@ struct MantleWorkspace {
     std::vector<world::QuantityCount> faceMassCounts;
     std::vector<world::MaterialBalance> opening;
     std::vector<world::MaterialBalance> result;
+    FaultWorkspace faults;
 };
 
 } // namespace derivean::simulation::planet

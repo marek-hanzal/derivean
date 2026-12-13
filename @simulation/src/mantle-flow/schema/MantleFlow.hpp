@@ -11,6 +11,8 @@
 
 namespace derivean::simulation::planet {
 
+struct FaultState;
+
 // One physical interval. All fields are ordered by silicate layer from the
 // core outwards, then surface index. Rates are evaluated at the left endpoint.
 struct MantleFlow {
@@ -33,6 +35,8 @@ struct MantleFlow {
     std::vector<world::QuantityCount> surfaceTransfers;
     std::vector<double> openingHeightsMeters;
     std::shared_ptr<const std::vector<double>> conductanceWattsPerKelvin;
+    std::shared_ptr<const FaultState> openingFaults;
+    std::shared_ptr<const FaultState> faults;
 };
 
 } // namespace derivean::simulation::planet

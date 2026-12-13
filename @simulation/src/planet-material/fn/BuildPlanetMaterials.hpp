@@ -1,5 +1,6 @@
 #pragma once
 
+#include "fault-survey/schema/FaultSurvey.hpp"
 #include "hydrostatics/fn/Hydrostatics.hpp"
 #include "mantle-transport/fn/BuildMantleNetwork.hpp"
 #include "planet/schema/PlanetMaterials.hpp"
@@ -21,10 +22,13 @@ namespace derivean::simulation::planet {
     if (!contacts || !network) {
         return {};
     }
+    auto survey = std::make_shared<FaultSurvey>();
+    survey->tracesByCell.resize(inventory.grid->totalCellCount);
     return std::make_shared<const PlanetMaterials>(
         std::make_shared<const world::MaterialInventory>(std::move(inventory)),
         std::make_shared<const HydrostaticProfile>(std::move(*profile)),
-        std::make_shared<const std::vector<ThermalContact>>(std::move(*contacts)), nullptr, std::move(network));
+        std::make_shared<const std::vector<ThermalContact>>(std::move(*contacts)), nullptr, std::move(network),
+        std::move(survey));
 }
 
 } // namespace derivean::simulation::planet

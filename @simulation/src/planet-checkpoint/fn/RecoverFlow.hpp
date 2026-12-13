@@ -34,11 +34,10 @@ namespace derivean::simulation::planet {
 
 // Re-evaluate one interval from its physical inputs. Never deserialize
 // velocities, transfer rates or other redundant, potentially stale fields.
-[[nodiscard]] inline std::shared_ptr<const MantleFlow> recoverFlow(const PlanetState& state,
-                                                                   time::SimulationClock start,
-                                                                   std::vector<world::QuantityCount> input,
-                                                                   std::vector<world::QuantityCount> surfaceMass,
-                                                                   ThermalBudget inputBudget) {
+[[nodiscard]] inline std::shared_ptr<const MantleFlow> recoverFlow(
+    const PlanetState& state, time::SimulationClock start, std::vector<world::QuantityCount> input,
+    std::vector<world::QuantityCount> surfaceMass, ThermalBudget inputBudget, const FaultState* openingFaults,
+    std::shared_ptr<const FaultSurvey>& survey) {
     using world::archive::require;
     require(validCumulativeHeat(inputBudget.absorbed) && validCumulativeHeat(inputBudget.emitted) &&
                 validCumulativeHeat(inputBudget.radiogenic) &&
@@ -94,6 +93,8 @@ namespace derivean::simulation::planet {
     insolation::SpinProjection spin;
     const auto sunlight = insolation::meanSunlightWattsPerSquareMeter(*state.grid, planetOrbit(), midpoint, &spin);
     MantleWorkspace workspace;
+    require(openingFaults && validFaultState(*openingFaults, *state.grid, start), "Invalid opening fault history");
+    workspace.faults.state = *openingFaults;
     auto budget = closed ? inputBudget : history.anchorBudget;
     // Ignore any cached solution when checking an in-memory candidate for save.
     auto snapshot = state;
@@ -105,6 +106,8 @@ namespace derivean::simulation::planet {
                 columns.energyCounts == expectedEnergy && columns.massCounts == expectedMass &&
                 columns.heightMeters == materials->inventory->surfaceDisplacementsMeters && budget == history.budget,
             "Inconsistent mantle energy, mass, height or interval");
+    survey = surveyFaults(*state.grid, columns, *flow->faults);
+    require(survey != nullptr, "Invalid reconstructed faults");
     return flow;
 }
 

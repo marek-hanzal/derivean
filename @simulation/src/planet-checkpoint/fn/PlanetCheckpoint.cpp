@@ -1,5 +1,6 @@
 #include "planet-checkpoint/fn/PlanetCheckpoint.hpp"
 
+#include "planet-checkpoint/fn/FaultFields.hpp"
 #include "planet-checkpoint/fn/RecoverFlow.hpp"
 #include "planet-material/fn/BuildPlanetMaterials.hpp"
 #include "planet-material/fn/InitialInventory.hpp"
@@ -16,7 +17,7 @@
 namespace derivean::simulation::planet {
 namespace {
 using world::archive::require;
-constexpr std::uint32_t physicsVersion = 14;
+constexpr std::uint32_t physicsVersion = 15;
 
 // Keep both directions on the same field order. The interval's signed changes
 // and all fractional tails use the world's exact quantity representation.
@@ -71,9 +72,12 @@ std::shared_ptr<const world::MaterialInventory> saveCheckpoint(const std::filesy
     require(static_cast<bool>(flow) == !time::areSimulationClocksEqual(state.clock, {}),
             "Missing or unexpected mantle interval");
     if (flow) {
-        const auto verified = recoverFlow(state, flow->start, flow->closedIntervalInputCounts,
-                                          flow->closedIntervalSurfaceMassCounts, flow->closedIntervalInputBudget);
-        require(verified->durationSeconds == flow->durationSeconds &&
+        std::shared_ptr<const FaultSurvey> survey;
+        const auto verified =
+            recoverFlow(state, flow->start, flow->closedIntervalInputCounts, flow->closedIntervalSurfaceMassCounts,
+                        flow->closedIntervalInputBudget, flow->openingFaults.get(), survey);
+        require(verified->durationSeconds == flow->durationSeconds && flow->faults &&
+                    sameFaultState(*verified->faults, *flow->faults) &&
                     verified->outwardHeatCounts == flow->outwardHeatCounts && verified->transfers == flow->transfers &&
                     verified->surfaceTransfers == flow->surfaceTransfers &&
                     verified->openingHeightsMeters == flow->openingHeightsMeters &&
@@ -85,6 +89,7 @@ std::shared_ptr<const world::MaterialInventory> saveCheckpoint(const std::filesy
         encoder(flow->start.epochSeconds, flow->start.localSeconds, flow->closedIntervalInputCounts,
                 flow->closedIntervalSurfaceMassCounts);
         budgetFields(encoder, flow->closedIntervalInputBudget);
+        faultFields(encoder, *flow->openingFaults);
     }
     thermalFields(encoder, state.thermal);
     return world::saveInventory(path, *state.materials->inventory, encoder.bytes, capacity);
@@ -110,9 +115,13 @@ PlanetCheckpoint loadCheckpoint(const std::filesystem::path& path, std::size_t r
     std::vector<world::QuantityCount> input;
     std::vector<world::QuantityCount> surfaceMass;
     ThermalBudget inputBudget{};
+    FaultState openingFaults;
     if (!time::areSimulationClocksEqual(state.clock, {})) {
         decoder(start.epochSeconds, start.localSeconds, input, surfaceMass);
         budgetFields(decoder, inputBudget);
+        require(state.grid && state.grid->totalCellCount == world::planetSurfaceCellCount, "Unexpected fault grid");
+        openingFaults.markers.resize(world::planetSurfaceCellCount);
+        faultFields(decoder, openingFaults);
     }
     thermalFields(decoder, state.thermal);
     decoder.finish();
@@ -120,9 +129,12 @@ PlanetCheckpoint loadCheckpoint(const std::filesystem::path& path, std::size_t r
     state.materials = buildPlanetMaterials(std::move(inventory), std::move(profile));
     require(state.materials != nullptr, "Invalid checkpoint materials or thermal history");
     validate(state, checkpoint.revision, checkpoint.completedTicks);
-    if (auto flow = recoverFlow(state, start, std::move(input), std::move(surfaceMass), inputBudget)) {
+    std::shared_ptr<const FaultSurvey> survey;
+    if (auto flow =
+            recoverFlow(state, start, std::move(input), std::move(surfaceMass), inputBudget, &openingFaults, survey)) {
         auto materials = std::make_shared<PlanetMaterials>(*state.materials);
         materials->mantleFlow = std::move(flow);
+        materials->faultSurvey = std::move(survey);
         state.materials = std::move(materials);
     }
     require(evaluatePlanet(state), "Cannot rebuild checkpoint sky");
