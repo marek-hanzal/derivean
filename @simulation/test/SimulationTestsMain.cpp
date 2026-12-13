@@ -12,6 +12,7 @@
 namespace derivean::simulation::test {
 int runAstronomyCalendarAndBoundaryTests();
 int runAstronomyOrbitalAndTidalSpinTests();
+int runCalculationGraphTests();
 int runEclipseAstronomyTests();
 int runGeographicCoordinatesTests();
 int runInsolationTests();
@@ -53,6 +54,7 @@ struct SimulationTestSuite {
 constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "astronomyCalendarBoundary", .integration = runAstronomyCalendarAndBoundaryTests},
     {.name = "astronomyOrbitalTidalSpin", .core = runAstronomyOrbitalAndTidalSpinTests},
+    {.name = "calculationGraph", .core = runCalculationGraphTests},
     {.name = "eclipseAstronomy", .integration = runEclipseAstronomyTests},
     {.name = "geographicCoordinates", .core = runGeographicCoordinatesTests},
     {.name = "insolation", .core = runInsolationTests},
