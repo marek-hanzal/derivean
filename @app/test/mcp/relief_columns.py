@@ -81,8 +81,10 @@ def verify_flow(site, cell, change, layer, name, other):
     mobile = counts(flow, "outward" + name.capitalize() + "MassCounts")
     assert len(outward) == 6 and len(mobile) == 4 and counts(flow, "outward" + other + "MassCounts") == [0] * 4
     gain = signed_count(change[name + "MassGainCounts"])
-    assert gain == signed_count(flow["massGainCounts"]) == -sum(outward) == -sum(mobile), (
-        site, layer, gain, outward, mobile, "mass counts")
+    magma = signed_count(change["magmaMassGainCounts"])
+    radial = magma if layer == 3 else -magma
+    assert gain == signed_count(flow["massGainCounts"]) == -sum(outward) == radial - sum(mobile), (
+        site, layer, gain, outward, mobile, radial, "mass counts")
     assert flow["massGainKilograms"] == change[name + "MassGainKilograms"] == gain / COUNTS_PER_KILOGRAM, site
     assert flow["outwardMassKilograms"] == [value / COUNTS_PER_KILOGRAM for value in outward], site
     return gain
@@ -143,8 +145,9 @@ def verify_column(column, initial, anchor, opening):
     check(site, "combined height m", combined, height, max(scale, abs(opening_height), abs(rise), abs(adjustment)))
 
     sheet = signed_count(change["sheetMassGainCounts"])
-    upper_adjustment = surface_gain - sheet
-    compensation = basal_gain + sheet
+    magma = signed_count(change["magmaMassGainCounts"])
+    upper_adjustment = surface_gain - magma - sheet
+    compensation = basal_gain + magma + sheet
     assert signed_count(change["upperAdjustmentMassGainCounts"]) == upper_adjustment, site
     assert signed_count(change["compensationMassGainCounts"]) == compensation, site
     exchanged = sheet / COUNTS_PER_KILOGRAM
@@ -159,5 +162,11 @@ def verify_column(column, initial, anchor, opening):
           abs(displacement(radius, solid_angle, upper_volume)))
     check(site, "upper adjustment m", change["upperAdjustmentHeightGainMeters"], upper_rise, abs(upper_rise))
     check(site, "basal compensation m", change["compensationHeightGainMeters"], lower_rise, abs(lower_rise))
-    check(site, "processes m", math.fsum((sheet_rise, upper_rise, lower_rise)), math.fsum((rise, adjustment)),
-          max(abs(displacement(radius, solid_angle, upper_volume)), abs(upper_rise), abs(lower_rise), abs(adjustment)))
+    magma_mass = magma / COUNTS_PER_KILOGRAM
+    magma_volume = magma_mass / SURFACE_DENSITY - magma_mass / BASAL_DENSITY
+    magma_rise = displacement(radius + sheet_rise + upper_rise + lower_rise, solid_angle, magma_volume)
+    magma_scale = abs(displacement(radius, solid_angle, magma_mass / SURFACE_DENSITY))
+    check(site, "magma m", change["magmaHeightGainMeters"], magma_rise, magma_scale)
+    check(site, "processes m", math.fsum((sheet_rise, upper_rise, lower_rise, magma_rise)),
+          math.fsum((rise, adjustment)), max(abs(displacement(radius, solid_angle, upper_volume)), magma_scale,
+                                            abs(upper_rise), abs(lower_rise), abs(rise), abs(adjustment)))

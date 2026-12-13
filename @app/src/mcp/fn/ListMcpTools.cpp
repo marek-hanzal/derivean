@@ -1,4 +1,4 @@
-// 276 lines keep the single native tools/list response and its conditional tool schemas together.
+// 278 lines keep the single native tools/list response and its conditional tool schemas together.
 #include "mcp/fn/ListMcpTools.hpp"
 
 #include "planet-cell-mcp/constant/PlanetCellMcpLimits.hpp"
@@ -160,7 +160,8 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "volume.surfaceHeightMeters is the signed rock surface height above the reference sphere at that cell. "
             "volume.relief gives surface and base offsets from R and 63R/64 (+ up), upper thickness, densities and "
             "pressure anomaly at the compensation radius. Its optional change reports net mass gains (positive in) "
-            "and the two contributions to height change over the measured interval. "
+            "and both layer contributions to height change. magmaMassGainCounts is included positively "
+            "in the surface gain and negatively in the basal gain. "
             "volume.materialProfile reports owner portions, densityKilogramsPerCubicMeter and point "
             "specificInternalEnergyJoulesPerKilogram. For known materials, specificEnergyDeviationJoulesPerKilogram "
             "is the signed difference from that material's initial mean (J/kg). "
@@ -179,7 +180,8 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "adjustments included in those transfers, in exact counts with massFractionBits. "
             "volume.magma.paths lists paths from the column during the last thermal interval. Each transfer "
             "is already included in the radial mass balance. byCell and planet give cumulative budgets. "
-            "held is the remaining liquid at outlets and is part of the upper stock. "
+            "held is the remaining liquid at outlets and is part of the upper stock. Paths give the route "
+            "after fault motion. outlets give the final coordinates after the radial mass change. "
             "volume.plates reports the current region, accepted surface and layer motion, four interfaces and "
             "material markers ending in this column. The layer is null outside silicate. "
             "volume.faults.traces includes closed sections. atDepth tests the cut against their vertical extent. "

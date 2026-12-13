@@ -77,8 +77,10 @@ def verify_mantle_flow(cell):
     assert len(outward) == 6 and len(surface) == len(basal) == 4 and flow["massFractionBits"] == 50
     assert flow["massGainKilograms"] == gain / 2**50
     assert flow["outwardMassKilograms"] == [count / 2**50 for count in outward]
-    # The closed circulation cancels. Each mobile layer reports only its own net lateral contribution.
-    assert gain == -sum(outward) == -sum(surface) - sum(basal), (address, gain, outward, surface, basal)
+    change = volume["relief"]["change"]
+    magma = signed_count(change["magmaMassGainCounts"])
+    radial = {2: -magma, 3: magma}.get(flow["silicateLayer"], 0)
+    assert gain == -sum(outward) == radial - sum(surface) - sum(basal), (address, gain, outward, surface, basal, radial)
     plane = profile["ownerAddress"]["root"][2]
     assert BOTTOM_SILICATE_PLANE <= plane <= TOP_SILICATE_PLANE
     assert flow["silicateLayer"] == plane - BOTTOM_SILICATE_PLANE and flow["cellIndex"] == cell["cellIndex"]
@@ -86,7 +88,6 @@ def verify_mantle_flow(cell):
     assert plane == BASAL_PLANE or not any(basal)
     opening = flow["openingHeightMeters"], flow["openingBasalDisplacementMeters"]
     assert max(map(abs, opening)) <= MAXIMUM_HEIGHT_METERS
-    change = volume["relief"]["change"]
     assert opening == (change["openingSurfaceHeightMeters"], change["openingBasalDisplacementMeters"])
     assert change["durationSeconds"] == duration
     assert start != ORIGIN or opening == (0, 0)
@@ -182,7 +183,7 @@ def verify_inventory_evolution(before, after):
 
     def stable(volume):
         changing = ("mantleFlow", "relief", "surfaceHeightMeters", "silicateStrength",
-                    "shellThicknessMeters", "faults", "plates", "terrain")
+                    "shellThicknessMeters", "faults", "plates", "terrain", "magma")
         result = {key: value for key, value in volume.items() if key not in changing}
         profile = result["materialProfile"].copy()
         voxel = result["voxel"].copy()
