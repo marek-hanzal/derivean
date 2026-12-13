@@ -1,5 +1,6 @@
 #include "SimulationTestSupport.hpp"
 #include "planet-checkpoint/fn/PlanetCheckpoint.hpp"
+#include "planet-probe/fn/DescribeVolume.hpp"
 #include "planet/fn/PlanetState.hpp"
 #include "terrain-publication/fn/PublishTerrain.hpp"
 #include "thermal-evolution/fn/SilicateColumns.hpp"
@@ -56,6 +57,10 @@ planet::PlanetState makeBoundary() {
     inventory->magma.outlets.push_back(
         {0, 0, grid.cellDirections.front(), column.surfaceHeightMeters, 1., {mass, energy}});
     return state;
+}
+
+nlohmann::json observeMagma(const planet::PlanetState& state) {
+    return planet::describeVolume(*state.materials, state.grid->cellDirections.front(), 0.).at("magma");
 }
 
 bool rejects(std::string_view reason, auto operation) {
@@ -126,10 +131,25 @@ int runMagmaCheckpointTests() {
     const auto partial = planet::advancePlanet(start, time::advanceSimulationClock(start.clock, 0.125)).value();
     const auto closing = planet::nextThermalAnchor(start.clock);
     const auto direct = planet::advancePlanet(start, closing).value();
+    const auto boundary = observeMagma(start);
+    const nlohmann::json opening{{"byCell", boundary.at("byCell")}, {"planet", boundary.at("planet")}};
+    const auto closed = observeMagma(direct);
+    // The split clock is still short of the boundary, but the duration rounds to the full interval.
+    const auto beforeClosing = time::advanceSimulationClock(closing, -0x1p-36);
+    const auto tentative = observeMagma(planet::advancePlanet(partial, beforeClosing).value());
+    requireSimulationCondition(failures,
+                               tentative.at("durationSeconds") == closed.at("durationSeconds") &&
+                                   tentative.at("intervalClosed") == false && tentative.at("opening") == opening,
+                               "A rounded duration cannot commit a tentative magma observation");
     for (const auto* expected : {&partial, &direct}) {
         const auto stored = planet::saveCheckpoint(path, *expected, 3, 2, 1);
         const auto restored = planet::loadCheckpoint(path, 1).planet;
         const auto& flow = *restored.materials->mantleFlow;
+        const auto reading = observeMagma(restored);
+        requireSimulationCondition(failures,
+                                   reading.at("intervalClosed") == (expected == &direct) &&
+                                       reading.at("opening") == opening && reading == observeMagma(*expected),
+                                   "Cold partial and closed probes preserve the same opening accounts and held liquid");
         requireSimulationCondition(
             failures,
             flow.openingMagma == start.materials->inventory->magma &&
@@ -142,7 +162,8 @@ int runMagmaCheckpointTests() {
             const auto resumed = planet::advancePlanet(restored, closing).value();
             requireSimulationCondition(
                 failures,
-                resumed.materials->inventory->magma == direct.materials->inventory->magma &&
+                observeMagma(resumed) == closed &&
+                    resumed.materials->inventory->magma == direct.materials->inventory->magma &&
                     resumed.materials->mantleFlow->openingMagma == start.materials->inventory->magma &&
                     resumed.materials->mantleFlow->transfers == direct.materials->mantleFlow->transfers &&
                     resumed.thermal.budget == direct.thermal.budget,
