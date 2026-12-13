@@ -21,7 +21,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <map>
 #include <stdexcept>
 #include <utility>
 
@@ -29,7 +28,6 @@ namespace derivean::engine::surfaceExplorer {
 
 namespace {
 
-using TileCoordinates = std::pair<int, int>;
 constexpr double tileWidthMeters = smallestSurfaceChunkMeters;
 constexpr int tileWidthCells = static_cast<int>(cellsPerSurfaceChunkSide);
 
@@ -59,7 +57,9 @@ struct SurfacePlayerCollision::Resources {
     JPH::TempAllocatorImplWithMallocFallback allocator{1024 * 1024};
     JPH::PhysicsSystem world;
     JPH::Ref<JPH::CharacterVirtual> character;
-    std::map<TileCoordinates, JPH::BodyID> tiles;
+    JPH::BodyID terrainBody;
+    SurfaceCollisionPatch patch;
+    glm::ivec2 firstTile{};
     const SurfaceRelief* currentRelief = nullptr;
     std::uint64_t currentRevision = 0;
     glm::dvec3 chartUp{};
@@ -68,7 +68,6 @@ struct SurfacePlayerCollision::Resources {
     bool invalidated = true;
 
     Resources() {
-        // A 4 m query square needs nine 2 m tiles at most.
         world.Init(64, 0, 64, 64, layers, layers, layers);
         // A flat foot leaves stair climbing to WalkStairs instead of rolling up a voxel on a round cap.
         const auto cylinder = new JPH::CylinderShape(0.5f * surfacePlayerHeightMeters, surfacePlayerRadiusMeters,
@@ -90,77 +89,60 @@ struct SurfacePlayerCollision::Resources {
     }
 
     ~Resources() {
-        clearTerrain();
+        removeTerrain();
     }
 
-    void removeBody(JPH::BodyID body) {
-        auto& bodies = world.GetBodyInterface();
-        bodies.RemoveBody(body);
-        bodies.DestroyBody(body);
-    }
-
-    void clearTerrain() {
-        for (const auto& [coordinates, body] : tiles) {
-            removeBody(body);
+    void removeTerrain() {
+        if (!terrainBody.IsInvalid()) {
+            auto& bodies = world.GetBodyInterface();
+            bodies.RemoveBody(terrainBody);
+            bodies.DestroyBody(terrainBody);
         }
-        tiles.clear();
-    }
-
-    [[nodiscard]] JPH::BodyID addStaticBody(const JPH::Shape* shape, JPH::RVec3Arg position) {
-        const JPH::BodyCreationSettings settings(shape, position, JPH::Quat::sIdentity(), JPH::EMotionType::Static, 0);
-        const auto body = world.GetBodyInterface().CreateAndAddBody(settings, JPH::EActivation::DontActivate);
-        if (body.IsInvalid()) {
-            throw std::runtime_error("Jolt surface collision body capacity exhausted");
-        }
-        return body;
     }
 
     void refreshTerrain(const SurfaceExplorer& explorer, const SurfaceRelief* relief, double radiusMeters,
                         glm::dvec2 center) {
-        bool terrainChanged = false;
         const auto revision = relief ? relief->revision : 0;
-        if (invalidated || relief != currentRelief || revision != currentRevision || explorer.up != chartUp ||
-            explorer.east != chartEast || radiusMeters != chartRadiusMeters) {
-            clearTerrain();
-            currentRelief = relief;
-            currentRevision = revision;
-            chartUp = explorer.up;
-            chartEast = explorer.east;
-            chartRadiusMeters = radiusMeters;
-            invalidated = false;
-            terrainChanged = true;
+        const bool reusable = !invalidated && relief == currentRelief && revision == currentRevision &&
+                              explorer.up == chartUp && explorer.east == chartEast && radiusMeters == chartRadiusMeters;
+        const auto minimum = glm::ivec2(glm::floor(center / tileWidthMeters)) - SurfaceCollisionPatch::reach;
+        if (reusable && minimum == firstTile) {
+            return;
         }
-        constexpr double margin = surfaceCollisionTileMarginMeters;
-        const auto minimum = glm::ivec2(glm::floor((center - margin) / tileWidthMeters));
-        const auto maximum = glm::ivec2(glm::floor((center + margin) / tileWidthMeters));
-        for (auto tile = tiles.begin(); tile != tiles.end();) {
-            const auto [east, south] = tile->first;
-            if (east < minimum.x || east > maximum.x || south < minimum.y || south > maximum.y) {
-                removeBody(tile->second);
-                tile = tiles.erase(tile);
-                terrainChanged = true;
-            } else {
-                ++tile;
-            }
-        }
-        for (int south = minimum.y; south <= maximum.y; ++south) {
-            for (int east = minimum.x; east <= maximum.x; ++east) {
-                const TileCoordinates coordinates{east, south};
-                if (tiles.contains(coordinates)) {
-                    continue;
+
+        SurfaceCollisionPatch next;
+        constexpr int width = SurfaceCollisionPatch::width;
+        for (int south = 0; south < width; ++south) {
+            for (int east = 0; east < width; ++east) {
+                const auto coordinates = minimum + glm::ivec2{east, south};
+                const auto previous = coordinates - firstTile;
+                auto& tile = next.tiles[south][east];
+                if (reusable && previous.x >= 0 && previous.x < width && previous.y >= 0 && previous.y < width) {
+                    tile = patch.tiles[previous.y][previous.x];
+                } else {
+                    tile = readSurfaceCollisionTile(explorer, relief, radiusMeters, tileWidthCells * coordinates);
                 }
-                const auto shape =
-                    buildSurfaceCollisionTile(explorer, relief, radiusMeters, tileWidthCells * glm::ivec2{east, south});
-                tiles.emplace(coordinates,
-                              addStaticBody(shape, {east * tileWidthMeters, 0.0, south * tileWidthMeters}));
-                terrainChanged = true;
             }
         }
-        // This is a query-only world. Reclaim old broad-phase nodes when static tiles change,
-        // since a dynamic world update does not do it for us.
-        if (terrainChanged) {
-            world.OptimizeBroadPhase();
+        const auto shape = buildSurfaceCollisionPatch(next, allocator);
+        const JPH::RVec3 origin{minimum.x * tileWidthMeters, 0.0, minimum.y * tileWidthMeters};
+        const JPH::BodyCreationSettings settings(shape, origin, JPH::Quat::sIdentity(), JPH::EMotionType::Static, 0);
+        const auto body = world.GetBodyInterface().CreateAndAddBody(settings, JPH::EActivation::DontActivate);
+        if (body.IsInvalid()) {
+            throw std::runtime_error("Jolt surface collision body capacity exhausted");
         }
+        removeTerrain();
+        terrainBody = body;
+        patch = std::move(next);
+        firstTile = minimum;
+        currentRelief = relief;
+        currentRevision = revision;
+        chartUp = explorer.up;
+        chartEast = explorer.east;
+        chartRadiusMeters = radiusMeters;
+        invalidated = false;
+        // Reclaim stale broad-phase nodes in this query-only world.
+        world.OptimizeBroadPhase();
     }
 };
 

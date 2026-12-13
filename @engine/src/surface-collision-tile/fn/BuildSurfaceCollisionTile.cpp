@@ -7,6 +7,7 @@
 #include "world-grid/fn/WorldGrid.hpp"
 
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 
 #include <array>
 #include <cstdint>
@@ -94,21 +95,42 @@ void appendQuad(JPH::TriangleList& triangles, JPH::Float3 first, JPH::Float3 sec
     triangles.emplace_back(first, third, fourth);
 }
 
+template <typename Append> void forEachHorizontalFace(const SurfaceVoxelColumn& column, Append append) {
+    append(layerHeightMeters(column.topLayer), true);
+    if (hasSurfaceGap(column)) {
+        append(layerHeightMeters(column.floorLayer), true);
+        append(layerHeightMeters(column.ceilingLayer), false);
+    }
+}
+
 void appendHorizontalFaces(JPH::TriangleList& triangles, const SurfaceVoxelColumn& column, float west, float north,
                            float east, float south) {
-    const auto appendUpward = [&](std::int32_t layer) {
-        const float height = layerHeightMeters(layer);
-        appendQuad(triangles, {west, height, north}, {west, height, south}, {east, height, south},
-                   {east, height, north});
-    };
-    appendUpward(column.topLayer);
-    if (hasSurfaceGap(column)) {
-        appendUpward(column.floorLayer);
-        // Jolt MeshShape triangles face the empty space, so the underside winds in reverse.
-        const float ceiling = layerHeightMeters(column.ceilingLayer);
-        appendQuad(triangles, {west, ceiling, north}, {east, ceiling, north}, {east, ceiling, south},
-                   {west, ceiling, south});
-    }
+    forEachHorizontalFace(column, [&](float height, bool upward) {
+        const float start = upward ? north : south;
+        const float end = upward ? south : north;
+        appendQuad(triangles, {west, height, start}, {west, height, end}, {east, height, end}, {east, height, start});
+    });
+}
+
+void appendUniformTile(JPH::TriangleList& triangles, const SurfaceVoxelColumn& column) {
+    // Match every boundary vertex of a mixed neighbor. Jolt cannot weld a long edge to
+    // sixteen shorter edges, even when both faces are coplanar and share a body.
+    constexpr float side = width * cellMeters;
+    triangles.reserve((hasSurfaceGap(column) ? 3 : 1) * 4 * width);
+    forEachHorizontalFace(column, [&](float height, bool upward) {
+        const JPH::Float3 center{0.5f * side, height, 0.5f * side};
+        const auto appendEdge = [&](JPH::Float3 start, JPH::Float3 end) {
+            triangles.emplace_back(center, upward ? start : end, upward ? end : start);
+        };
+        for (int cell = 0; cell < width; ++cell) {
+            const float start = static_cast<float>(cell) * cellMeters;
+            const float end = start + cellMeters;
+            appendEdge({0.0f, height, start}, {0.0f, height, end});
+            appendEdge({start, height, side}, {end, height, side});
+            appendEdge({side, height, end}, {side, height, start});
+            appendEdge({end, height, 0.0f}, {start, height, 0.0f});
+        }
+    });
 }
 
 void appendExposedWalls(JPH::TriangleList& triangles, const SurfaceVoxelColumn& inside,
@@ -122,20 +144,16 @@ void appendExposedWalls(JPH::TriangleList& triangles, const SurfaceVoxelColumn& 
 }
 
 void appendMixedTile(JPH::TriangleList& triangles, const TileColumns& columns) {
-    triangles.reserve(2 * (width + 2) * (width + 2));
-    for (int south = -1; south <= width; ++south) {
-        for (int east = -1; east <= width; ++east) {
+    triangles.reserve(2 * width * width);
+    for (int south = 0; south < width; ++south) {
+        for (int east = 0; east < width; ++east) {
             const float westEdge = static_cast<float>(east) * cellMeters;
             const float northEdge = static_cast<float>(south) * cellMeters;
             const float eastEdge = westEdge + cellMeters;
             const float southEdge = northEdge + cellMeters;
             const auto& column = columns[south + 1][east + 1];
-            // Overlap support across tile joins using the actual neighboring faces. Only the tile
-            // containing the occupied side owns a wall, including where a passage ends at the join.
+            // The one-cell halo supplies neighboring occupancy only. Each face belongs to one tile.
             appendHorizontalFaces(triangles, column, westEdge, northEdge, eastEdge, southEdge);
-            if (east < 0 || east == width || south < 0 || south == width) {
-                continue;
-            }
             appendExposedWalls(triangles, column, columns[south + 1][east], {westEdge, northEdge},
                                {westEdge, southEdge});
             appendExposedWalls(triangles, column, columns[south + 1][east + 2], {eastEdge, southEdge},
@@ -148,19 +166,70 @@ void appendMixedTile(JPH::TriangleList& triangles, const TileColumns& columns) {
     }
 }
 
+[[nodiscard]] JPH::RefConst<JPH::Shape> buildMesh(const JPH::TriangleList& triangles) {
+    const auto shape = JPH::MeshShapeSettings(triangles).Create();
+    if (shape.HasError()) {
+        throw std::runtime_error(shape.GetError().c_str());
+    }
+    return shape.Get();
+}
+
+[[nodiscard]] JPH::RefConst<JPH::Shape> tileShape(const SurfaceCollisionTile& tile) {
+    if (const auto* mesh = std::get_if<JPH::RefConst<JPH::Shape>>(&tile)) {
+        return *mesh;
+    }
+    JPH::TriangleList triangles;
+    appendUniformTile(triangles, std::get<SurfaceVoxelColumn>(tile));
+    return buildMesh(triangles);
+}
+
 } // namespace
+
+SurfaceCollisionTile readSurfaceCollisionTile(const SurfaceExplorer& explorer, const SurfaceRelief* relief,
+                                              double radiusMeters, glm::ivec2 minimumCell) {
+    TileColumns columns{};
+    if (const auto uniform = readTileColumns(explorer, relief, radiusMeters, minimumCell, columns)) {
+        return *uniform;
+    }
+    JPH::TriangleList triangles;
+    appendMixedTile(triangles, columns);
+    return buildMesh(triangles);
+}
 
 JPH::RefConst<JPH::Shape> buildSurfaceCollisionTile(const SurfaceExplorer& explorer, const SurfaceRelief* relief,
                                                     double radiusMeters, glm::ivec2 minimumCell) {
-    TileColumns columns{};
-    JPH::TriangleList triangles;
-    if (const auto uniform = readTileColumns(explorer, relief, radiusMeters, minimumCell, columns)) {
-        constexpr float farEdge = (width + 1) * cellMeters;
-        appendHorizontalFaces(triangles, *uniform, -cellMeters, -cellMeters, farEdge, farEdge);
-    } else {
-        appendMixedTile(triangles, columns);
+    return tileShape(readSurfaceCollisionTile(explorer, relief, radiusMeters, minimumCell));
+}
+
+JPH::RefConst<JPH::Shape> buildSurfaceCollisionPatch(const SurfaceCollisionPatch& patch,
+                                                     JPH::TempAllocator& allocator) {
+    constexpr float side = smallestSurfaceChunkMeters;
+    const auto& first = patch.tiles.front().front();
+    if (const auto* column = std::get_if<SurfaceVoxelColumn>(&first)) {
+        bool uniform = true;
+        for (const auto& row : patch.tiles) {
+            for (const auto& tile : row) {
+                uniform = uniform && tile == first;
+            }
+        }
+        if (uniform) {
+            constexpr float extent = SurfaceCollisionPatch::width * side;
+            JPH::TriangleList triangles;
+            appendHorizontalFaces(triangles, *column, 0.0f, 0.0f, extent, extent);
+            return buildMesh(triangles);
+        }
     }
-    const auto shape = JPH::MeshShapeSettings(triangles).Create();
+
+    // Jolt 5.7.0 flushes InternalEdgeRemovingCollector at OnBodyEnd. Adjacent tiles must
+    // share one body for a flat seam to be recognized as an internal edge.
+    JPH::StaticCompoundShapeSettings settings;
+    for (int south = 0; south < SurfaceCollisionPatch::width; ++south) {
+        for (int east = 0; east < SurfaceCollisionPatch::width; ++east) {
+            settings.AddShape({east * side, 0.0f, south * side}, JPH::Quat::sIdentity(),
+                              tileShape(patch.tiles[south][east]));
+        }
+    }
+    const auto shape = settings.Create(allocator);
     if (shape.HasError()) {
         throw std::runtime_error(shape.GetError().c_str());
     }
