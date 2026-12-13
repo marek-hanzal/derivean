@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <span>
+#include <stdexcept>
 
 namespace derivean::simulation::planet {
 namespace {
@@ -81,6 +82,8 @@ bool integrateLayer(const HydrostaticProfile& profile, double bottomMeters, doub
     // constant to the next stock boundary, even as the local response changes.
     constexpr double monotoneModulusPascals = intactShearModulusPascals / 64.;
     connectedFraction = std::min(connectedFraction, top.retainedShearModulusPascals / intactShearModulusPascals);
+    // Below the cutoff, t G/eta <= 1 also guarantees increasing retained
+    // modulus, since x exp(-a x) rises up to a x = 1 for fixed viscosity.
     if (top.shearModulusPascals < monotoneModulusPascals &&
         (monotoneModulusPascals / top.dynamicViscosityPascalSeconds) * durationSeconds > 1.) {
         // Close to disconnection the Maxwell factor can fall faster than x rises.
@@ -105,6 +108,24 @@ bool integrateLayer(const HydrostaticProfile& profile, double bottomMeters, doub
     }
     thicknessMeters += (topMeters - bottomMeters) * connectedFraction;
     return true;
+}
+
+const world::MaterialPortion* dryStock(const world::MaterialInventory& inventory, const world::MaterialBlock& block,
+                                       const world::MaterialRange& range) {
+    if (range.state != world::MaterialState::Single || range.count != 1 || range.first >= block.portions.size()) {
+        return nullptr;
+    }
+    const auto& portion = block.portions[range.first];
+    if (portion.balance.mass <= 0 || portion.balance.internalEnergy < 0 || world::isAdvected(portion)) {
+        return nullptr;
+    }
+    try {
+        const auto& identity = world::definitionAt(inventory, block, range.first).identity;
+        return isDrySilicate(inventory, identity, portion) ? &portion : nullptr;
+    } catch (const std::out_of_range&) {
+        // A missing local code, palette entry or definition leaves no identified stock.
+        return nullptr;
+    }
 }
 
 bool integrateColumns(const world::MaterialInventory& inventory, const HydrostaticProfile& profile,
@@ -132,14 +153,8 @@ bool integrateColumns(const world::MaterialInventory& inventory, const Hydrostat
             const auto end = std::min(start + planeSize, thicknesses.size());
             for (auto index = start; index < end; ++index) {
                 const auto cell = firstCell + index;
-                const auto& range = block->ranges[cell % planeSize];
-                if (range.state != world::MaterialState::Single || range.count != 1 ||
-                    range.first >= block->portions.size()) {
-                    return false;
-                }
-                const auto& portion = block->portions[range.first];
-                if (portion.balance.mass <= 0 || portion.balance.internalEnergy < 0 || world::isAdvected(portion) ||
-                    !isDrySilicate(inventory, world::definitionAt(inventory, *block, range.first).identity, portion)) {
+                const auto* portion = dryStock(inventory, *block, block->ranges[cell % planeSize]);
+                if (!portion) {
                     return false;
                 }
                 if (connected[index] == 0.) {
@@ -151,7 +166,7 @@ bool integrateColumns(const world::MaterialInventory& inventory, const Hydrostat
                 if (!(2. * std::abs(shift) <= radii[layer] - inner && outer < radii.back())) {
                     return false;
                 }
-                const auto energy = world::specificInternalEnergyJoulesPerKilogram({.portions = {&portion, 1}});
+                const auto energy = world::specificInternalEnergyJoulesPerKilogram({.portions = {portion, 1}});
                 if (!energy) {
                     return false;
                 }
