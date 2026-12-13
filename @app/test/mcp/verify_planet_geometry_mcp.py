@@ -120,6 +120,7 @@ def verify_volume_slices(client, state):
                          ("temperature", 0), ("temperature", 750), ("melt-fraction", 750),
                          ("melt-fraction", PARTIAL_MELT_DEPTH_METERS), ("temperature", PARTIAL_MELT_DEPTH_METERS),
                          ("pressure", SHELL_DEPTH_METERS), ("material", 2_000_000),
+                         ("shear-strength", 2_000_000), ("shell-thickness", top),
                          ("density", CORE_DEPTH_METERS - 0.125), ("material", CORE_DEPTH_METERS),
                          ("temperature", CORE_DEPTH_METERS + 28e-9), ("melt-fraction", CORE_DEPTH_METERS + 28.4e-9),
                          ("density", CORE_DEPTH_METERS + 0.125),
@@ -134,6 +135,7 @@ def verify_volume_slices(client, state):
         assert current["elapsedClock"] == cell["observedClock"] == state["elapsedClock"]
         volume = cell["volume"]
         verify_cell_profiles(cell, depth, probe)
+        assert volume["shellThicknessMeters"] == 0, (depth, volume["shellThicknessMeters"], "m at molten start")
         assert probe["gridCellVolumeCubicMeters"] == volume["volumeCubicMeters"] > 0
         voxel = volume["voxel"]
         assert voxel == probe["voxel"]

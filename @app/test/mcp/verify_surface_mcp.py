@@ -10,12 +10,13 @@ HEIGHT_FIELD = "surfaceHeightMeters"
 MATERIAL_LAYERS = ("material", "density", "specific-internal-energy", "energy-deviation", "temperature", "melt-fraction")
 PROFILE_LAYERS = (*MATERIAL_LAYERS, "gravity", "pressure")
 MANTLE_LAYERS = ("mantle-flow", "mixing-heat")
+STRENGTH_LAYERS = ("shear-strength", "shell-thickness")
 
 
 def map_frames():
     yield from ({"layer": layer, "depthMeters": depth} for layer in PROFILE_LAYERS
                 for depth in (0.125, RADIUS_METERS, PARTIAL_MELT_DEPTH_METERS, -0.125))
-    for layer in ("surface-height", *MANTLE_LAYERS):
+    for layer in ("surface-height", *MANTLE_LAYERS, *STRENGTH_LAYERS):
         yield {"projection": "globe", "layer": layer, "depthMeters": 750}
         yield {"projection": "flat", "layer": layer, "depthMeters": PARTIAL_MELT_DEPTH_METERS}
 
@@ -26,11 +27,11 @@ def verify_snapshot(result, state):
         assert result[field] == state[field]
 
 
-def read_column(client, state, index, depth, **options):
+def read_column(client, state, index, depth, *, probe=None, **options):
     cell = client.call("game_get_planet_cell", {"cellIndex": index, "depthMeters": depth, **options})
     verify_snapshot(cell, state)
     assert cell["cellIndex"] == index
-    verify_cell_profiles(cell, depth)
+    verify_cell_profiles(cell, depth, probe)
     return cell
 
 
