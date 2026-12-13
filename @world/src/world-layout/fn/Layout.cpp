@@ -119,10 +119,14 @@ MaterialRegion materialAtPoint(const MaterialInventory& inventory, Vector3Double
     if (!inventory.grid) {
         return {};
     }
-    const double radius = computeVectorLength(positionMeters);
-    if (!std::isfinite(radius) || radius > inventory.grid->outerRadiusMeters) {
+    const double measuredRadius = computeVectorLength(positionMeters);
+    const double outerRadius = inventory.grid->outerRadiusMeters;
+    if (!std::isfinite(measuredRadius) || measuredRadius - outerRadius > projectionRoundoff * outerRadius) {
         return {};
     }
+    // A direction rescaled to the closed outer cut can round just outside it.
+    // Use the same distance allowance as the other radial cuts in sampleVolume.
+    const double radius = std::min(measuredRadius, outerRadius);
     auto sample = sampleVolume(*inventory.grid, {}, radius == 0. ? Vector3Double{1., 0., 0.} : positionMeters,
                                inventory.grid->planetRadiusMeters - radius);
     if (!sample) {

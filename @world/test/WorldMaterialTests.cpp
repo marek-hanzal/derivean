@@ -2,8 +2,10 @@
 #include "world-balance/fn/Posting.hpp"
 #include "world-balance/fn/Quantities.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
+#include "world-layout/fn/Layout.hpp"
 #include "world-material/fn/Inventory.hpp"
 #include "world-volume/fn/Partition.hpp"
+#include "world-voxel/fn/ProbeVoxel.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -12,6 +14,34 @@ namespace derivean::simulation::test {
 namespace {
 
 using namespace world;
+
+void checkExteriorProjection(int& failures) {
+    // Cell 2681 on the 42-wide grid, projected onto the closed exterior. Reuse its
+    // direction on a small grid so the radial round trip is independent of panel width.
+    constexpr Vector3Double direction{-0.8564146831507577, 0.5160400692871946, -0.016016784129617465};
+    constexpr double radiusMeters = 6'371'000.;
+    constexpr double outerMeters = 7'963'750.;
+    constexpr double topDepthMeters = radiusMeters - outerMeters;
+    const auto grid = buildWorldGrid(3, std::array{radiusMeters, outerMeters}, radiusMeters);
+    auto inventory = makeInventory(grid, {}, {}, {}).value();
+    const auto top = sampleVolume(*grid, {}, direction, topDepthMeters).value();
+    requireSimulationCondition(failures, assignMaterial(inventory, top.address, {}), "Assign empty outer volume");
+    const auto position = probeCube(*grid, direction, topDepthMeters).centerMeters;
+    const auto state = materialAtPoint(inventory, position).state;
+    requireSimulationCondition(failures, state == MaterialState::Empty,
+                               "Cell 2681 at depth -1592750 m must retain its empty outer owner");
+    if (state != MaterialState::Empty) {
+        std::fprintf(stderr, "Expected empty, actual state %d at radial offset %.17g m\n", static_cast<int>(state),
+                     computeVectorLength(position) - outerMeters);
+    }
+    constexpr double separationMeters = 1.0e-6;
+    const auto inside = probeCube(*grid, direction, topDepthMeters + separationMeters);
+    const auto outside = probeCube(*grid, direction, topDepthMeters - separationMeters);
+    requireSimulationCondition(failures,
+                               materialAtPoint(inventory, inside.centerMeters).state == MaterialState::Empty &&
+                                   materialAtPoint(inventory, outside.centerMeters).state == MaterialState::Unavailable,
+                               "One micrometre inside remains empty and one micrometre outside is unavailable");
+}
 
 void checkPalette(int& failures, const std::shared_ptr<const WorldGrid>& grid) {
     std::vector<MaterialDefinition> definitions;
@@ -138,6 +168,7 @@ void checkRanges(int& failures, const std::shared_ptr<const WorldGrid>& grid) {
 int runWorldMaterialTests() {
     int failures = 0;
     const auto grid = world::buildWorldGrid(3, std::array{2., 3., 5.}, 3.);
+    checkExteriorProjection(failures);
     checkPalette(failures, grid);
     checkRanges(failures, grid);
     checkIdentity(failures, grid);
