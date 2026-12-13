@@ -59,10 +59,10 @@ void checkSection(int& failures, double sign) {
 
     // The available 8 m leave 4 m in common. Sixteen such spacings across
     // 64 m divide 16 m of extension into 1 m per joint. The two widths
-    // are 0.5 and 1.5 m. The swept block spans 24 m of the 56 m common length.
+    // are 0.5 and 1.5 m. One surface crack spans 16 m of the 56 m common length.
     requireSimulationCondition(failures,
                                rift.overlapMeters == 4. && rift.halfMouthMeters == 0.25 &&
-                                   rift.halfBaseMeters == 0.75 && rift.halfLengthMeters == 12. &&
+                                   rift.halfBaseMeters == 0.75 && rift.halfLengthMeters == 8. &&
                                    rift.flankWidthMeters == 12. && rift.halfStepMeters == sign * 2.,
                                "12 m failed, 8 m available, 4 m throw and 8 m slip along strike");
     const auto roof = world::riftSection(rift, sign * 0.5);

@@ -50,13 +50,12 @@ namespace derivean::simulation::planet {
         .flankWidthMeters = depthMeters + verticalTravelMeters,
     };
 
-    // The block spans two depths plus the swept strike distance, restricted
-    // to the common length of the two walls. Pure strike slip leaves a flat bed.
+    // Use the surface span of one semicircular crack (He & Hutchinson 2000, Fig. 1a).
+    // Regional slip can remove common wall length, but does not extend one crack.
     if (strikeTravelMeters >= marker.lengthMeters || (response.openingMeters == 0. && verticalTravelMeters == 0.)) {
         return rift;
     }
-    rift.halfLengthMeters =
-        std::min(0.5 * (marker.lengthMeters - strikeTravelMeters), depthMeters + 0.5 * strikeTravelMeters);
+    rift.halfLengthMeters = std::min(0.5 * (marker.lengthMeters - strikeTravelMeters), depthMeters);
 
     // Clipping the void at a flank or the flanks at a projection pole
     // would break the equal-area balance of the transverse section.

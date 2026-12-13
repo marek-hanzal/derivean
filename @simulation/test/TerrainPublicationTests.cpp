@@ -152,12 +152,12 @@ int runTerrainPublicationTests() {
                               3., 2.e-9, "m");
     }
     // The symmetric void and lift cancel. The low triangular flank loses
-    // 3 x 18 / 2 m² less 0.125 x 9 m² of mouth beyond the seam, over 32 m.
-    // The cut bends by < 2 nm at 16 m along strike, costing < 6e-7 m³.
+    // 3 x 18 / 2 m² less 0.125 x 9 m² of mouth beyond the seam, over 24 m.
+    // The cut bends by < 2 nm at 12 m along strike, costing < 6e-7 m³.
     requireSimulationNear(failures, "Low panel bed restores the deficit", bedVolumeCubicMeters(*grid, terrain, source),
-                          828., 1.e-6, "m³");
+                          621., 1.e-6, "m³");
     requireSimulationNear(failures, "High panel bed removes the surplus", bedVolumeCubicMeters(*grid, terrain, host),
-                          -828., 1.e-6, "m³");
+                          -621., 1.e-6, "m³");
     checkRejection(failures, inventory, faults, source);
     faults.markers.assign(grid->totalCellCount, {});
     inventory.basalDisplacementsMeters.at(host) = 0.;
