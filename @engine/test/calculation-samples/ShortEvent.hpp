@@ -7,8 +7,8 @@ namespace derivean::engine::test {
 namespace samples {
 using EventStore = execution::SampleStore<clock::SampleTime, EventContinuation>;
 
-inline EventStore::Sample startEvent(const clock::SampleTime& time, double pulseJoules = 20) {
-    return {eventMatter(), time, {time.elapsedSeconds, pulseJoules}};
+inline EventStore::Sample startEvent(const clock::SampleTime& time, double pulseDurationSeconds = 2) {
+    return {eventMatter(), time, {time.elapsedSeconds, forwardWatts * pulseDurationSeconds}};
 }
 
 inline clock::SampleTime firstDay() {
@@ -40,6 +40,8 @@ inline void requireCommitted(const std::expected<execution::ExecutionStatus, exe
 inline ShortEventEvidence advanceEvent(EventStore& store, const EventStore::View& before,
                                        const clock::PreparedSample& sample, EventTrace& trace, auto& queue,
                                        bool inspect = false) {
+    const auto firstBoundary = trace.boundaries.size();
+    const auto firstWake = trace.wakes.size();
     auto attempt = beginEvent(store, before, sample, trace);
     const auto budget = inspect ? 2 : std::numeric_limits<std::size_t>::max();
     auto status = execution::executeSample(attempt, queue, budget);
@@ -55,17 +57,17 @@ inline ShortEventEvidence advanceEvent(EventStore& store, const EventStore::View
     }
     requireCommitted(status);
     const auto after = store.read();
-    if (after->matter->fields == before->matter->fields ||
+    if (after != attempt.published || after->matter->fields == before->matter->fields ||
         after->matter->fields->revision != before->matter->fields->revision + 1 || after->time != sample.after) {
         throw std::runtime_error("event did not publish exactly one new revision and its physical time");
     }
     ShortEventEvidence evidence{before->matter,
                                 after->matter,
-                                trace.boundaries,
+                                {trace.boundaries.begin() + firstBoundary, trace.boundaries.end()},
                                 {},
                                 attempt.counts.acceptedIntervals,
                                 attempt.counts.repetitions};
-    for (const auto& [area, position] : trace.wakes) {
+    for (const auto& [area, position] : std::span(trace.wakes).subspan(firstWake)) {
         if ((area == lowerArea || area == upperArea) && !std::ranges::contains(evidence.wakePositions, position)) {
             evidence.wakePositions.push_back(position);
         }
