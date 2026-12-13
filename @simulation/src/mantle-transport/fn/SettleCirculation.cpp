@@ -1,6 +1,7 @@
 #include "mantle-transport/fn/SettleCirculation.hpp"
 
 #include "mantle-exchange/fn/MixColumn.hpp"
+#include "silicate-strength/constant/StrengthReference.hpp"
 #include "world-balance/fn/Quantities.hpp"
 
 #include <algorithm>
@@ -68,20 +69,49 @@ bool settleCirculation(const MantleNetwork& network, std::span<const double> mas
         }
         demands[index] = available / total;
     }
+    const auto& sections = workspace.plate.sections;
+    if (!sections.empty() && sections.size() != width) {
+        return false;
+    }
+    if (flow) {
+        flow->sheetTransfers.assign(edges, 0);
+    }
     auto& counts = workspace.faceMassCounts;
     counts.assign(network.faces.size(), 0);
     for (std::size_t loop = 0; loop < ratesCubicMetersPerSecond.size(); ++loop) {
         const auto [first, second] = network.faces[loop];
         const double fraction =
             std::min({demands[first], demands[second], demands[first + width], demands[second + width]});
+        // Keep the conservative four-donor bound. The connected part
+        // moves horizontally without recrossing the base as fresh rock.
+        // Its return displaces the shared interface instead (England &
+        // McKenzie, 1982, equation 18). The rest circulates as before.
+        const double kilograms = ratesCubicMetersPerSecond[loop] * factor * fraction;
         world::QuantityCount accepted{};
-        // A single integer for the four legs keeps every closed loop at zero
-        // divergence. Shared faces then carry the signed net flow only once.
-        if (!world::quantizeMass(ratesCubicMetersPerSecond[loop] * factor * fraction, accepted) ||
-            __builtin_sub_overflow(counts[loop], accepted, &counts[loop]) ||
+        if (!world::quantizeMass(kilograms, accepted)) {
+            return false;
+        }
+        auto radial = accepted;
+        if (loop >= basal && !sections.empty()) {
+            const auto upperFirst = first + width - top;
+            const auto upperSecond = second + width - top;
+            if (upperFirst >= width || upperSecond >= width) {
+                return false;
+            }
+            const double share = std::min(sections[upperFirst].strength.shearModulusPascals,
+                                          sections[upperSecond].strength.shearModulusPascals) /
+                                 intactShearModulusPascals;
+            if (!(share >= 0. && share <= 1.) || !world::quantizeMass(kilograms * (1. - share), radial)) {
+                return false;
+            }
+            if (flow) {
+                flow->sheetTransfers[loop - basal] = accepted - radial;
+            }
+        }
+        if (__builtin_sub_overflow(counts[loop], accepted, &counts[loop]) ||
             __builtin_add_overflow(counts[loop + edges], accepted, &counts[loop + edges]) ||
-            __builtin_add_overflow(counts[lateral + first], accepted, &counts[lateral + first]) ||
-            __builtin_sub_overflow(counts[lateral + second], accepted, &counts[lateral + second])) {
+            __builtin_add_overflow(counts[lateral + first], radial, &counts[lateral + first]) ||
+            __builtin_sub_overflow(counts[lateral + second], radial, &counts[lateral + second])) {
             return false;
         }
     }
@@ -107,8 +137,21 @@ bool settleCirculation(const MantleNetwork& network, std::span<const double> mas
         }
         return true;
     };
-    return admit(basal, workspace.basalKilograms, flow ? &flow->basalTransfers : nullptr) &&
-           admit(surface, workspace.surfaceKilograms, flow ? &flow->surfaceTransfers : nullptr);
+    if (!admit(basal, workspace.basalKilograms, flow ? &flow->basalTransfers : nullptr) ||
+        !admit(surface, workspace.surfaceKilograms, flow ? &flow->surfaceTransfers : nullptr)) {
+        return false;
+    }
+    if (flow) {
+        for (std::size_t edge = 0; edge < edges; ++edge) {
+            const auto sheet = flow->sheetTransfers[edge];
+            auto& lower = flow->basalTransfers[edge];
+            auto& upper = flow->surfaceTransfers[edge];
+            if (__builtin_sub_overflow(lower, sheet, &lower) || __builtin_add_overflow(upper, sheet, &upper)) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 } // namespace derivean::simulation::planet

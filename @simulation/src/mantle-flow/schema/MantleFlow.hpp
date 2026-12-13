@@ -34,6 +34,9 @@ struct MantleFlow {
     // One signed balance per shared face in MantleNetwork order. Both
     // adjustments below are already included in their layer's net flux.
     std::vector<world::MaterialBalance> transfers;
+    // The part of the upper loop carried by the connected sheet adds
+    // to the upper budget and subtracts from the lower budget.
+    std::vector<world::QuantityCount> sheetTransfers;
     std::vector<world::QuantityCount> basalTransfers;
     std::vector<world::QuantityCount> surfaceTransfers;
     std::vector<double> openingBasalDisplacementsMeters;

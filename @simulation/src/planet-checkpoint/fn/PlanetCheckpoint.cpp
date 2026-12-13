@@ -82,6 +82,7 @@ std::shared_ptr<const world::MaterialInventory> saveCheckpoint(const std::filesy
                 sameFaultState(*verified->faults, *flow->faults) &&
                 sameSamples(verified->plateSurvey, flow->plateSurvey) &&
                 verified->outwardHeatCounts == flow->outwardHeatCounts && verified->transfers == flow->transfers &&
+                verified->sheetTransfers == flow->sheetTransfers &&
                 verified->surfaceTransfers == flow->surfaceTransfers &&
                 verified->basalTransfers == flow->basalTransfers &&
                 verified->openingBasalDisplacementsMeters == flow->openingBasalDisplacementsMeters &&

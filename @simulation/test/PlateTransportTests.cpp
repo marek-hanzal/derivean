@@ -295,8 +295,8 @@ void checkTransport(int& failures, const PlanetState& state, double height, doub
                                workspace.surfaceKilograms == inputs.surfaceKilograms &&
                                    workspace.plate.coupledRates == inputs.plate.coupledRates,
                                "Replaying the full duration recovers both opening requests exactly");
-    const auto lower = flow.transfers.at(loop).mass - flow.basalTransfers.at(wall);
-    const auto acceptedSurface = flow.surfaceTransfers.at(wall);
+    const auto lower = flow.transfers.at(loop).mass - flow.basalTransfers.at(wall) - flow.sheetTransfers.at(wall);
+    const auto acceptedSurface = flow.surfaceTransfers.at(wall) - flow.sheetTransfers.at(wall);
     requireSimulationCondition(failures, flow.transfers.at(loop + edges).mass == acceptedSurface - lower,
                                "Accepted circulation and its return leg cancel in exact counts");
     if (limited) {
