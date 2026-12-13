@@ -8,6 +8,7 @@ void checkContacts();
 }
 
 void checkWakeRoutes();
+void checkWakeCycles();
 void checkWakeFrames();
 void checkShortEvents();
 void checkSteps();
@@ -15,6 +16,7 @@ void checkSteps();
 bool checkCalculationAcceptance() try {
     contacts::checkContacts();
     checkWakeRoutes();
+    checkWakeCycles();
     checkWakeFrames();
     checkShortEvents();
     checkSteps();

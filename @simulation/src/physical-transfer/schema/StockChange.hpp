@@ -6,6 +6,7 @@ namespace derivean::simulation::transfer::detail {
 // The stock keeps planet-frame momentum. Only the local kinetic balance changes frame.
 struct StockChange {
     TransferSums amounts;
+    bool hasWithdrawals = false;
     bool withdrawsStandaloneEnergy = false;
     double frameKilograms = 0;
     world::Vector3Double frameMomentum{};

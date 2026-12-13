@@ -146,11 +146,13 @@ void checkEnergy(int& failures) {
 
 int checkTransferPorts();
 int checkTransferFrames();
+int checkTransferOverlap();
 int checkTransferRejections();
 
 int runPhysicalTransferTests() {
     int failures = checkTransferPorts();
     failures += checkTransferFrames();
+    failures += checkTransferOverlap();
     failures += checkTransferRejections();
     checkTiming(failures);
     checkEnergy(failures);
