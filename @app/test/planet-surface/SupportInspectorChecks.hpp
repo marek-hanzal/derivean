@@ -41,9 +41,10 @@ bool verifySupportInspector(ui::DiagnosticHud& inspector, Rml::Context& context,
     };
     if (!publish(Mode::Temperature) || !select("overlay-shear-strength", Mode::ShearStrength) ||
         !element("volume-depth-controls")->IsVisible(true) || element("surface-map-ramp")->IsVisible(true) ||
-        !text("material-legend").contains("No shear reading") || text("probe-shear-strength") != "No reading" ||
-        text("probe-shell-thickness") != "0 km" || !map.shellThickness.values.empty() ||
-        !moveVolumeSlice(session, ui::PlanetGridControlAction::Depth::Inward) || !publish(Mode::ShearStrength) ||
+        text("probe-shear-limit") != "No reading" || !text("material-legend").contains("No shear reading") ||
+        text("probe-shear-strength") != "No reading" || text("probe-shell-thickness") != "0 km" ||
+        !map.shellThickness.values.empty() || !moveVolumeSlice(session, ui::PlanetGridControlAction::Depth::Inward) ||
+        !publish(Mode::ShearStrength) || text("probe-shear-limit") != "0 MPa" ||
         text("probe-shear-strength") != "0 MPa" || text("surface-map-here") != "Cell 0 · 0 MPa" ||
         !element("surface-map-ramp")->IsVisible(true) || !select("overlay-shell-thickness", Mode::ShellThickness) ||
         element("volume-depth-controls")->IsVisible(true) || text("surface-map-here") != "Cell 0 · 0 km") {
@@ -55,7 +56,9 @@ bool verifySupportInspector(ui::DiagnosticHud& inspector, Rml::Context& context,
 
     session.planetState = cooledSupportFixture(initial);
     map = buildPlanetSessionMap(session.planetState, 2, 1, 2, 750.).value();
+    const auto limit = 2.5e6 + map.hydrostatics->selected.pressurePascals / 65.;
     if (!publish(Mode::ShearStrength) || !map.shellThickness.values.empty() ||
+        text("probe-shear-limit") != std::format("{:.9g} MPa", limit / 1.e6) ||
         text("surface-map-minimum") != std::format("{:.9g} MPa", map.shearStrength.minimum / 1.e6) ||
         text("surface-map-maximum") != std::format("{:.9g} MPa", map.shearStrength.maximum / 1.e6) ||
         text("probe-shear-strength") != std::format("{:.9g} MPa", map.shearStrength.values.at(0) / 1.e6) ||
@@ -69,8 +72,9 @@ bool verifySupportInspector(ui::DiagnosticHud& inspector, Rml::Context& context,
     controls->SetScrollTop(controls->GetScrollHeight());
     context.Update();
     const auto fits = [&] {
-        for (const char* identifier : {"overlay-shear-strength", "overlay-shell-thickness", "surface-map-scale",
-                                       "surface-map-here", "probe-shear-strength", "probe-shell-thickness"}) {
+        for (const char* identifier :
+             {"overlay-shear-strength", "overlay-shell-thickness", "surface-map-scale", "surface-map-here",
+              "probe-shear-limit", "probe-shear-strength", "probe-shell-thickness"}) {
             auto* panel = element(identifier);
             if (panel->GetScrollWidth() > panel->GetClientWidth() + 1.f) {
                 std::fprintf(stderr, "Clipped support reading at %s\n", identifier);

@@ -9,9 +9,13 @@ namespace derivean::application::ui {
 
 void DiagnosticHud::publishSupportReadings(const render::world::PlanetSurfaceMap& map, std::size_t cell) {
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
-    const auto shear = render::world::readShearStrengthPascals(map, cell);
-    setDocumentElementText(*document_, "probe-shear-strength",
-                           shear ? formatCellValue(Mode::ShearStrength, *shear).c_str() : "No reading");
+    const auto strength = render::world::readMapStrength(map, cell);
+    setDocumentElementText(*document_, "probe-shear-limit",
+                           strength ? formatCellValue(Mode::ShearStrength, strength->shearStrengthPascals).c_str()
+                                    : "No reading");
+    setDocumentElementText(
+        *document_, "probe-shear-strength",
+        strength ? formatCellValue(Mode::ShearStrength, strength->retainedShearStrengthPascals).c_str() : "No reading");
 
     // A paused one-block checkpoint must not reload the same column every frame or on a slice change.
     const bool fromLayer = !map.shellThickness.values.empty();

@@ -198,6 +198,10 @@
     gap: 8dp;
 }
 
+.surface-hud.is-compact .surface-inspector .metric-row {
+    margin-bottom: 2dp;
+}
+
 .surface-inspector-section {
     display: block;
     margin-bottom: 10dp;

@@ -85,7 +85,8 @@
                             <div class="metric-row"><span class="metric-label">Reference density</span><span id="probe-reference-density" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Gravity</span><span id="probe-gravity" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Hydrostatic pressure</span><span id="probe-pressure" class="metric-value"></span></div>
-                            <div class="metric-row"><span class="metric-label">Shear strength · 100 kyr</span><span id="probe-shear-strength" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Shear limit · instant</span><span id="probe-shear-limit" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Retained · 100 kyr</span><span id="probe-shear-strength" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Effective shell · 100 kyr</span><span id="probe-shell-thickness" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Specific internal energy</span><span id="probe-specific-internal-energy" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Energy deviation</span><span id="probe-energy-deviation" class="metric-value"></span></div>
