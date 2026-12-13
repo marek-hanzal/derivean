@@ -1,5 +1,6 @@
 #pragma once
 
+#include "SilicateLayerChecks.hpp"
 #include "hydrostatics/fn/Hydrostatics.hpp"
 #include "planet-material/fn/InitialInventory.hpp"
 #include "planet-session/fn/PlanetSessionMap.hpp"
@@ -27,7 +28,8 @@ bool verifyHydrostaticLayers(render::world::PlanetSurfaceMap& map, const CheckPi
     const auto& grid = *planet.grid;
     map = buildPlanetSurfaceMap(planet.grid, 1, 1, 1, {}, planet.materials->inventory);
     if (map.hydrostatics || selectPlanetSurfaceMapLayer(map, Gravity) || selectPlanetSurfaceMapLayer(map, Pressure) ||
-        matchesPlanetGeometry(planet, map)) {
+        selectPlanetSurfaceMapLayer(map, Temperature) || selectPlanetSurfaceMapLayer(map, MeltFraction) ||
+        !setVolumeDepth(map, 750.) || readMapMaterial(map, 0).silicate || matchesPlanetGeometry(planet, map)) {
         return false;
     }
     auto projection = buildPlanetSessionMap(planet, 2, 1, 1);
@@ -65,8 +67,12 @@ bool verifyHydrostaticLayers(render::world::PlanetSurfaceMap& map, const CheckPi
         map.pressure.colors.front() != centerPressure || !checkPixel(Pressure)) {
         return false;
     }
+    if (!verifySilicateLayers(map, checkPixel)) {
+        return false;
+    }
     map.pressure.colors.clear();
-    return !selectPlanetSurfaceMapLayer(map, Pressure) && !matchesPlanetGeometry(planet, map);
+    return !selectPlanetSurfaceMapLayer(map, Pressure) && !selectPlanetSurfaceMapLayer(map, Temperature) &&
+           !selectPlanetSurfaceMapLayer(map, MeltFraction) && !matchesPlanetGeometry(planet, map);
 }
 
 } // namespace derivean::application::test

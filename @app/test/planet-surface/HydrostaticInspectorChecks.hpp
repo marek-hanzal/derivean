@@ -2,12 +2,14 @@
 
 #include "planet-generation-inspector/schema/PlanetGenerationDiagnosticsReading.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
+#include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "planet-surface/fn/PublishPlanetSurfaceFrame.hpp"
 #include "planet-surface/schema/PlanetSurfaceSessionState.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <RmlUi/Core/Box.h>
 #include <RmlUi/Core/Core.h>
+#include <algorithm>
 #include <cstdio>
 #include <format>
 
@@ -49,6 +51,23 @@ bool verifyHydrostaticInspector(ui::DiagnosticHud& inspector, Rml::Context& cont
         inspector.publishPlanetMap(true, mode, slice, selectedCell);
         context.Update();
         const auto& sample = *probe->hydrostatics;
+        if (render::world::isSilicateLayer(mode)) {
+            const auto& silicate = probe->material.silicate;
+            const auto here = text("surface-map-here");
+            if (!silicate) {
+                return !element("silicate-reading")->IsVisible(true) && !element("surface-map-ramp")->IsVisible(true) &&
+                       text("material-legend").contains("No silicate reading") &&
+                       here.contains(text("probe-material")) && !here.contains(" K") && !here.contains("%");
+            }
+            const auto interval = text("silicate-reading");
+            return element("silicate-reading")->IsVisible(true) && element("surface-map-ramp")->IsVisible(true) &&
+                   element("volume-depth-controls")->IsVisible(true) && !element("voxel-reading")->IsVisible(true) &&
+                   here == std::format("Cell {} · {:.1f} K · {:.2f}% melt", selectedCell, silicate->temperatureKelvin,
+                                       100. * silicate->meltMassFraction) &&
+                   interval.contains(text("probe-pressure")) &&
+                   interval.contains(std::format("Melting starts {:.1f} K · Ends {:.1f} K", silicate->solidusKelvin,
+                                                 silicate->liquidusKelvin));
+        }
         const auto value = mode == Mode::Gravity ? text("probe-gravity") : text("probe-pressure");
         return element("volume-depth-controls")->IsVisible(true) && element("hydrostatic-reading")->IsVisible(true) &&
                !element("voxel-reading")->IsVisible(true) && text("surface-map-here") == "All cells · " + value &&
@@ -102,7 +121,47 @@ bool verifyHydrostaticInspector(ui::DiagnosticHud& inspector, Rml::Context& cont
     const bool center = publish(grid.planetRadiusMeters, Mode::Pressure) && text("probe-gravity") == "0 m/s²" &&
                         text("probe-pressure").ends_with(" GPa") && text("probe-pressure") != "0 GPa" &&
                         text("profile-probe").contains("6371");
-    return readable && center && click("surface-inspect-location");
+    if (!readable || !center || !click("surface-inspect-location") || !click("overlay-temperature") ||
+        inspector.consumePendingOrbitalDiagnosticOverlayMode() != Mode::Temperature ||
+        !publish(0., Mode::Temperature) || !text("surface-map-here").contains("Empty") ||
+        !publish(750., Mode::Temperature) || !text("surface-map-here").contains("100.00% melt") ||
+        text("surface-map-minimum") != std::format("{:.1f} K", slice.temperature.minimum) ||
+        text("surface-map-maximum") != std::format("{:.1f} K", slice.temperature.maximum)) {
+        return false;
+    }
+
+    // Tens of kelvin of variation must use the visible ramp even around 3600 K.
+    const auto& temperatures = slice.temperature;
+    const auto [cold, hot] = std::ranges::minmax_element(temperatures.values);
+    const auto red = [&](auto iterator) {
+        return temperatures.colors.at(static_cast<std::size_t>(iterator - temperatures.values.begin())).r;
+    };
+    if (red(hot) - red(cold) < .5f) {
+        std::fprintf(stderr,
+                     "750 m temperature scale %.1f to %.1f K spans %.3f of red, expected at least half the channel\n",
+                     *cold, *hot, red(hot) - red(cold));
+        return false;
+    }
+    inspector.resizeViewport(1600, 1200, 2.f);
+    context.Update();
+    const auto fitsLegend = [&] {
+        const auto top = element("surface-map-scale")->GetAbsoluteOffset(Rml::BoxArea::Border).y;
+        return bottom(*element("surface-inspector")) <= top && bottom(*element("surface-map-panels")) <= top &&
+               fits(*element("surface-map-scale")) && fits(*element("silicate-reading")) &&
+               fits(*element("overlay-temperature")) && fits(*element("overlay-melt-fraction"));
+    };
+    const bool silicateReadable = fitsLegend() && click("overlay-melt-fraction") &&
+                                  inspector.consumePendingOrbitalDiagnosticOverlayMode() == Mode::MeltFraction &&
+                                  publish(1'400'000., Mode::MeltFraction) && fitsLegend() &&
+                                  text("surface-map-minimum") == "0.00%" && text("surface-map-maximum") == "100.00%" &&
+                                  !text("surface-map-here").contains("100.00% melt") &&
+                                  publish(grid.planetRadiusMeters, Mode::MeltFraction) && fitsLegend() &&
+                                  text("surface-map-here").contains("metal v1");
+    std::printf("[silicate-inspector] 800x600, temperature, melt mass fraction and melting interval %s\n",
+                silicateReadable ? "PASS" : "FAIL");
+    inspector.resizeViewport(2880, 1800, 2.f);
+    context.Update();
+    return silicateReadable;
 }
 
 } // namespace derivean::application::test
