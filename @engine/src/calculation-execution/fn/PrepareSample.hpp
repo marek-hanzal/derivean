@@ -1,5 +1,5 @@
 #pragma once
-#include "calculation-execution/fn/RouteChanges.hpp"
+#include "calculation-execution/fn/OwnBoundary.hpp"
 #include "calculation-execution/schema/ExecutionAttempt.hpp"
 
 namespace derivean::engine::execution::detail {
@@ -35,6 +35,9 @@ template <typename Attempt> Evaluation prepare(Attempt& attempt, const auto& bas
         const auto bounds = interval::intervalBounds(root.interval);
         if (!bounds || (identity && *identity != bounds->rootIdentity)) {
             return reject(attempt.current, "missing or unrelated sample interval");
+        }
+        if (!claimArea(attempt.areaOwners, root.area, root.group)) {
+            return reject(attempt.current, "overlapping areas require a common group");
         }
         identity = bounds->rootIdentity;
         if (attempt.groups.empty() || attempt.groups.back().roots.front().group != root.group) {

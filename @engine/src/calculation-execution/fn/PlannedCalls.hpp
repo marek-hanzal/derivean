@@ -38,11 +38,16 @@ template <std::size_t field, class Graph> const auto& outputAt(const PassResults
     }
 }
 
-template <class Graph, std::size_t node> void visitOutputs(const PassResults<Graph>& results, auto&& visitor) {
+template <class Graph, std::size_t node> void visitOutputs(auto& results, auto&& visitor) {
     constexpr auto destinations = Graph::template outputFields<node>;
-    [&]<std::size_t... indices>(std::index_sequence<indices...>) {
-        (visitor(destinations[indices], outputAt<destinations[indices]>(results)), ...);
-    }(std::make_index_sequence<destinations.size()>{});
+    auto& result = std::get<node>(results.values).value();
+    if constexpr (requires { std::get<0>(result); }) {
+        [&]<std::size_t... indices>(std::index_sequence<indices...>) {
+            (visitor(destinations[indices], std::get<indices>(result)), ...);
+        }(std::make_index_sequence<destinations.size()>{});
+    } else {
+        visitor(destinations[0], result);
+    }
 }
 
 template <class Graph, typename Function> void dispatch(std::size_t node, Function&& function) {

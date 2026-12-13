@@ -98,7 +98,8 @@ Evaluation emitChange(ExecutionGroup<Graph>& group, const Occurrence& source, st
             return reject(source, "invalid change position in source interval");
         }
         Delivery delivery{source.node, field, route.recipient, change.area, change.position, *identity};
-        if (std::ranges::find(group.outgoing, delivery) == group.outgoing.end()) {
+        if (std::ranges::find(group.previousChanges, delivery) == group.previousChanges.end() &&
+            std::ranges::find(group.outgoing, delivery) == group.outgoing.end()) {
             group.outgoing.push_back(std::move(delivery));
         }
     }
@@ -112,6 +113,7 @@ Evaluation startPass(ExecutionGroup<Graph>& group, const auto& bindings, Executi
     group.occurrences.fill({});
     group.results = {};
     group.outgoing.clear();
+    group.closing.clear();
     group.cut.reset();
     group.repeat.reset();
     ++group.generation;

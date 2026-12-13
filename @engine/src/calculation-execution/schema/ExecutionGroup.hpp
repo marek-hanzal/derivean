@@ -1,5 +1,6 @@
 #pragma once
 #include "calculation-execution/schema/Activation.hpp"
+#include "calculation-execution/schema/ClosingRequest.hpp"
 #include "calculation-execution/schema/Delivery.hpp"
 #include "calculation-execution/schema/PassResults.hpp"
 #include "calculation-graph/schema/CalculationDecision.hpp"
@@ -18,6 +19,10 @@ template <class Graph> struct ExecutionGroup {
     std::array<std::string, size> errors{};
     PassResults<Graph> results;
     PassResults<Graph> previous;
+    // An empty accepted set also closes its endpoint. No set means the first interval.
+    std::optional<std::vector<ClosingRequest>> closed;
+    std::vector<ClosingRequest> closing;
+    std::vector<Delivery> previousChanges;
     std::vector<Delivery> incoming;
     std::vector<Delivery> outgoing;
     std::optional<interval::IntervalPosition> cut;

@@ -6,6 +6,7 @@
 #include "calculation-execution/schema/WorkIndex.hpp"
 #include "calculation-execution/schema/WorkingState.hpp"
 #include "calculation-execution/service/SampleStore.hpp"
+#include <unordered_map>
 
 namespace derivean::engine::execution {
 template <class Graph, class Time, class Continuation, class Bindings> struct ExecutionAttempt {
@@ -22,6 +23,7 @@ template <class Graph, class Time, class Continuation, class Bindings> struct Ex
     std::optional<WorkingState<Continuation>> working{};
     std::vector<detail::ExecutionGroup<Graph>> groups{};
     std::vector<detail::WorkIndex> work{};
+    std::unordered_map<std::uint64_t, std::uint64_t> areaOwners{};
     std::size_t next = 0;
     Occurrence current{simulation::graph::noIndex, 0, {}, 0, 0, 0};
 };
