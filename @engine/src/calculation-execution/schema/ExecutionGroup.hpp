@@ -3,6 +3,7 @@
 #include "calculation-execution/schema/ClosingRequest.hpp"
 #include "calculation-execution/schema/Delivery.hpp"
 #include "calculation-execution/schema/PassResults.hpp"
+#include "calculation-execution/schema/Subdivision.hpp"
 #include "calculation-graph/schema/CalculationDecision.hpp"
 #include <string>
 
@@ -30,7 +31,7 @@ template <class Graph> struct ExecutionGroup {
     std::vector<Occurrence> feedbackSources;
     std::vector<Delivery> incoming;
     std::vector<Delivery> outgoing;
-    std::optional<interval::IntervalPosition> cut;
+    std::optional<Subdivision> cut;
     std::optional<std::size_t> repeat;
     std::uint64_t iteration = 1;
     std::uint64_t generation = 0;

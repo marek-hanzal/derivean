@@ -112,7 +112,9 @@ struct BoundaryContacts {
     }
 };
 
-template <bool late> auto compete(const Stocks& stocks, const Context& context) {
+enum class Replay { single, late, reordered, changed, duplicate };
+
+template <Replay replay> auto compete(const Stocks& stocks, const Context& context) {
     auto first = contacts::propose<contacts::Case::simultaneous, 0>(stocks, context);
     auto second = contacts::propose<contacts::Case::simultaneous, 2>(stocks, context);
     Decision<"cutAtContact"> decision;
@@ -127,19 +129,33 @@ template <bool late> auto compete(const Stocks& stocks, const Context& context) 
                                                                           : interval::LocalCoordinate{0, 1})
                                   .value();
         first.value.front().position = second.value.front().position = boundary;
-        if constexpr (late) {
+        if constexpr (replay == Replay::late) {
             if (end == middle) {
                 second.value.clear();
             } else {
                 first.value.clear();
+            }
+        } else if constexpr (replay != Replay::single) {
+            // The ending and starting intervals name the same two-component parcels in opposite orders.
+            auto& components = first.value.front().amount.components;
+            components = {{7, 100}, {3, 300}};
+            second.value.front().amount.components = {{3, 225}, {7, 75}};
+            if (begin == middle) {
+                std::ranges::reverse(components);
+                std::ranges::reverse(second.value.front().amount.components);
+                if constexpr (replay == Replay::changed) {
+                    components = {{3, 301}, {7, 99}};
+                } else if constexpr (replay == Replay::duplicate) {
+                    components = {{3, 300}, {7, 50}, {7, 50}};
+                }
             }
         }
     }
     return std::tuple{first, second, decision};
 }
 
-template <bool late> bool checkCompetition() {
-    using Competition = Graph<Source<Context>, Source<Stocks>, Node<"propose", "contacts", compete<late>>,
+template <Replay replay> bool checkCompetition() {
+    using Competition = Graph<Source<Context>, Source<Stocks>, Node<"propose", "contacts", compete<replay>>,
                               Balance<"distribute", "contacts", contacts::distribute<false>, Stocks>>;
     std::array<world::MaterialVolume, 3> extents{};
     const auto center = simulation::test::separatedLayers().front().extent;
@@ -149,7 +165,10 @@ template <bool late> bool checkCompetition() {
             corner.coordinateX += static_cast<double>(area) - 1;
         }
     }
-    const simulation::test::ControlPoints input{{center, {{0, 600}}, 6000, {1200, 0, 0}}};
+    simulation::test::ControlPoints input{{center, {{0, 600}}, 6000, {1200, 0, 0}}};
+    if constexpr (replay != Replay::single && replay != Replay::late) {
+        input.front().components = {{3, 450}, {7, 150}};
+    }
     world::MatterView matter;
     simulation::commitMatter(matter, input, simulation::test::controlLayout).value();
     execution::SampleStore<simulation::time::SampleTime, std::size_t> store{{matter, firstDay(), 0}};
@@ -160,20 +179,26 @@ template <bool late> bool checkCompetition() {
     auto attempt = execution::beginSample<Competition>(store, base, prepared, BoundaryContacts{{extents, settlement}},
                                                        {{1, "contacts", 1, interval::rootInterval(1)}});
     const auto result = execution::executeSample(attempt, queue);
-    if constexpr (late) {
-        if (!result && result.error().reason.contains("late transfer") && store.read() == base) {
+    if constexpr (replay == Replay::late || replay == Replay::changed || replay == Replay::duplicate) {
+        const auto reason = replay == Replay::late      ? "late transfer"
+                            : replay == Replay::changed ? "conflicting transfer"
+                                                        : "duplicate component";
+        if (!result && result.error().reason.contains(reason) && store.read() == base) {
             return true;
         }
     } else if (result && store.read()->continuation == 2 && settlement.approved.empty()) {
         const auto& fields = *store.read()->matter->fields;
-        if (fields.components.size() == 2 && fields.components[0].kilograms == 350 &&
-            fields.components[1].kilograms == 250) {
+        const std::vector<world::ComponentMass> expected =
+            replay == Replay::single ? std::vector<world::ComponentMass>{{0, 350}, {0, 250}}
+                                     : std::vector<world::ComponentMass>{{3, 262.5}, {7, 87.5}, {3, 187.5}, {7, 62.5}};
+        if (fields.components == expected && fields.internalEnergyJoules == std::vector<double>{3500, 2500} &&
+            fields.momentumKilogramMetersPerSecond == std::vector<world::Vector3Double>{{700, 0, 0}, {500, 0, 0}}) {
             return true;
         }
     }
     const auto& amounts = store.read()->matter->fields->components;
-    std::fprintf(stderr, "Shared 600 kg at 1/2, late=%d, expected %s, got %.17g and %.17g kg (%s)\n", late,
-                 late ? "rejection" : "350 and 250 kg", amounts.front().kilograms, amounts.back().kilograms,
+    std::fprintf(stderr, "Shared 600 kg at 1/2, replay=%d, first and last component %.17g and %.17g kg (%s)\n",
+                 static_cast<int>(replay), amounts.front().kilograms, amounts.back().kilograms,
                  result ? "committed" : result.error().reason.c_str());
     return false;
 }
@@ -182,7 +207,9 @@ template <bool late> bool checkCompetition() {
 bool checkBoundary() {
     // At 1/2, offer the same 1 J twice, then change its amount, then add a second identity and an effect at 0.
     return checkEffects<Proposal::repeated>() && checkEffects<Proposal::changed>() &&
-           checkEffects<Proposal::simultaneous>() && checkEffects<Proposal::late>() && checkCompetition<false>() &&
-           checkCompetition<true>();
+           checkEffects<Proposal::simultaneous>() && checkEffects<Proposal::late>() &&
+           checkCompetition<Replay::single>() && checkCompetition<Replay::late>() &&
+           checkCompetition<Replay::reordered>() && checkCompetition<Replay::changed>() &&
+           checkCompetition<Replay::duplicate>();
 }
 } // namespace derivean::engine::test
