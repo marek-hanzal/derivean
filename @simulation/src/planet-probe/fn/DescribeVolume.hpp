@@ -12,6 +12,7 @@
 #include "shell-support/fn/ShellThickness.hpp"
 #include "silicate-sample/fn/SampleSilicate.hpp"
 #include "silicate-strength/fn/SilicateStrength.hpp"
+#include "thrust-probe/fn/DescribeUnderthrusts.hpp"
 #include "world-body/fn/Surface.hpp"
 #include "world-face/fn/FaceParts.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
@@ -108,6 +109,9 @@ namespace derivean::simulation::planet {
                           {"materialProfile", std::move(profile)}};
     if (const auto relief = reliefProfile(materials, column)) {
         volume["relief"] = describeRelief(*relief);
+    }
+    if (!inventory.underthrusts.empty() && !appendUnderthrusts(volume, materials, column, cube.centerMeters)) {
+        return nullptr;
     }
     if (materials.faultSurvey) {
         volume["faults"] = describeFaults(*materials.faultSurvey, grid.totalCellCount, column, cube.centerMeters,
