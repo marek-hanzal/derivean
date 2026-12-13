@@ -5,7 +5,7 @@
 
 namespace derivean::world {
 
-// A column has a single displacement. Move as few material boundaries as
+// With no basal field, move as few material boundaries as
 // possible while sharing contraction over at least twice the displacement.
 // The two ends of the spherical domain remain fixed.
 [[nodiscard]] inline double faceDisplacementMeters(const WorldGrid& grid, double radius, double shift) {
@@ -26,9 +26,14 @@ namespace derivean::world {
     return inventory.surfaceDisplacementsMeters.empty() ? 0. : inventory.surfaceDisplacementsMeters[column];
 }
 
+[[nodiscard]] inline double basalDisplacementMeters(const MaterialInventory& inventory, std::size_t column) noexcept {
+    return inventory.basalDisplacementsMeters.empty() ? 0. : inventory.basalDisplacementsMeters[column];
+}
+
 [[nodiscard]] double radialDisplacementMeters(const MaterialInventory& inventory, const VolumeAddress& root,
                                               bool outer);
 [[nodiscard]] bool validSurfaceDisplacements(const MaterialInventory& inventory);
+[[nodiscard]] bool validColumnDisplacements(const MaterialInventory& inventory, std::size_t column);
 [[nodiscard]] int surfaceSide(const WorldGrid& grid, const VolumeAddress& root);
 [[nodiscard]] double surfaceDisplacementMeters(const MaterialInventory& inventory, const VolumeAddress& root);
 [[nodiscard]] double surfaceVolumeChangeCubicMeters(const MaterialInventory& inventory, const VolumeAddress& root);

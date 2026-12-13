@@ -78,6 +78,7 @@ template <class Stream, class Inventory> void inventoryMetadata(Stream& stream, 
     stream(inventory.definitions, inventory.compositions, inventory.events, inventory.nextIdentifier,
            inventory.partition, inventory.layouts, inventory.movingParts, inventory.partIndex, inventory.remainders,
            inventory.faceContinuation.remainders, inventory.faceContinuation.nextOutlet, inventory.history,
-           inventory.lastTransferInstant, inventory.surfaceDisplacementsMeters, inventory.massResiduals);
+           inventory.lastTransferInstant, inventory.surfaceDisplacementsMeters, inventory.basalDisplacementsMeters,
+           inventory.massResiduals);
 }
 } // namespace derivean::world::archive

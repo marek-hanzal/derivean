@@ -110,7 +110,7 @@ void validateBlock(const MaterialInventory& inventory, const MaterialBlock& bloc
 }
 
 RecordedOwners recordOwners(const MaterialInventory& inventory) {
-    require(validSurfaceDisplacements(inventory), "Invalid surface displacement field");
+    require(validSurfaceDisplacements(inventory), "Invalid surface or basal displacement field");
     RecordedOwners owners;
     const auto& grid = *inventory.grid;
     require(

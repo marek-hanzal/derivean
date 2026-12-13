@@ -107,7 +107,7 @@ std::optional<MaterialSample> sampleMaterial(const MaterialInventory& inventory,
     std::vector<SpatialPiece> pieces;
     std::span<const VoxelPart> roots = geometry->parts;
     std::optional<std::vector<VoxelPart>> displaced;
-    if (!inventory.surfaceDisplacementsMeters.empty()) {
+    if (!inventory.surfaceDisplacementsMeters.empty() || !inventory.basalDisplacementsMeters.empty()) {
         displaced = materialParts(inventory, cube, roots);
         if (!displaced) {
             return {};
