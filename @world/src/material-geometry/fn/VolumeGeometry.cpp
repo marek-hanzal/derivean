@@ -72,15 +72,4 @@ std::array<BoundaryPlane, 4> volumePlanes(const MaterialVolume& volume) {
     return planes;
 }
 
-bool containsPosition(const MaterialVolume& volume, Vector3Double position) {
-    for (const auto& plane : volumePlanes(volume)) {
-        const double value = planeEvaluation(plane, position);
-        // An infinitesimal step toward +X, then +Y, then +Z selects one owner on shared faces and edges.
-        if (value < 0 || (value == 0 && coordinates(plane.inward) < coordinates({}))) {
-            return false;
-        }
-    }
-    return true;
-}
-
 } // namespace derivean::world
