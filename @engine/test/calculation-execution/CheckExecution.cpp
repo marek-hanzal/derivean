@@ -107,6 +107,24 @@ void checkSequence(WorkQueue& workers) {
                 {{1, "paired", 1, interval::rootInterval(next.after.step)}});
         });
     };
+    auto interrupted = request(2, false);
+    const auto unchanged = store.read();
+    require(execution::executeSequence(interrupted, workers, 0) == ExecutionStatus::paused && !interrupted.active &&
+                interrupted.remaining == 2 && store.read() == unchanged,
+            "zero sequence budget");
+    require(execution::executeSequence(interrupted, workers, 2) == ExecutionStatus::paused && !interrupted.active &&
+                interrupted.remaining == 1 && interrupted.current == store.read(),
+            "a sequence paused exactly at the publication boundary ran ahead");
+    store.replace(*interrupted.current);
+    const auto restored = store.read();
+    const auto trials = trace.trials.size();
+    require(!execution::executeSequence(interrupted, workers) && trace.trials.size() == trials &&
+                store.read() == restored && !execution::executeSequence(interrupted, workers),
+            "old sequence followed replacement session through a matching revision number");
+    auto retry = request(1, false);
+    require(execution::executeSequence(retry, workers) == ExecutionStatus::committed && store.read()->time.step == 2,
+            "fresh request after session replacement");
+    store.replace(initial);
     auto failed = request(5, true);
     const auto result = execution::executeSequence(failed, workers);
     require(!result && result.error().reason == "energy imbalance" && failed.remaining == 3 &&

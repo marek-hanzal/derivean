@@ -1,3 +1,4 @@
+#include "calculation-acceptance/CheckCalculationAcceptance.hpp"
 #include "calculation-execution/CheckExecution.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "jolt/service/JoltLibrary.hpp"
@@ -51,5 +52,6 @@ int main() {
                 registration ? "PASS" : "FAIL");
     const bool queue = derivean::engine::test::checkWorkQueue();
     const bool execution = derivean::engine::test::checkExecution();
-    return camera && registration && queue && execution ? 0 : 1;
+    const bool acceptance = derivean::engine::test::checkCalculationAcceptance();
+    return camera && registration && queue && execution && acceptance ? 0 : 1;
 }
