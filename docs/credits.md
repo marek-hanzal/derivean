@@ -59,6 +59,9 @@ The distinction between algebraic solver levels and physical volumes draws on [N
 
 ## Planetary Geometry & Numerical Methods
 
+- **ISO/IEC JTC1/SC22/WG21 (2023).** *Working Draft, Standard for Programming Language C++, N4950*. [Numerics library, rand.eng.mers and rand.predef](https://raw.githubusercontent.com/cplusplus/draft/n4950/source/numerics.tex), [editor’s report](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2023/n4951.html).
+  - **Informs:** The specified sequence and single-integer initialization of `std::mt19937_64` for starting material energy. Direction sampling, wave form, wavelengths, amplitude and mass correction are DeRivean initial conditions.
+
 Historical methods for coupled planetary evolution and their literature are preserved in the local tag `ancient/pre-astra` in this file.
 
 - **DeRivean, original implementation.** [Engine Origin, revision 8dcee47f](https://github.com/marek-hanzal/derivean/tree/8dcee47f).
