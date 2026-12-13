@@ -5,6 +5,7 @@
 #include "world-body/fn/Surface.hpp"
 #include "world-layout/fn/PatchGeometry.hpp"
 #include "world-layout/fn/PulseSupport.hpp"
+#include "world-magma/fn/ValidateMagma.hpp"
 #include "world-strata/fn/Strata.hpp"
 #include "world-transfer/fn/InsertSupport.hpp"
 #include "world-underthrust/fn/UnderthrustSection.hpp"
@@ -173,6 +174,7 @@ void validateMetadata(const MaterialInventory& inventory, RecordedOwners& owners
     const auto& grid = *inventory.grid;
     require(validPartition(grid, inventory.partition), "Invalid checkpoint subdivision");
     require(validUnderthrusts(inventory), "Invalid checkpoint underthrusts");
+    require(validMagma(inventory), "Invalid checkpoint magma");
     for (const auto& [route, residual] : inventory.massResiduals) {
         require(surfaceSide(grid, route.first) && surfaceSide(grid, route.second) && route.first != route.second &&
                     std::abs(residual) <= std::ldexp(.5, -massFractionBits),
