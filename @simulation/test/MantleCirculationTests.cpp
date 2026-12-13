@@ -1,4 +1,4 @@
-// 294 lines. One circulation fixture checks pressure, the normal drive and the resulting closed face rates.
+// 296 lines. One circulation fixture checks pressure, the normal drive and the resulting closed face rates.
 #include "SimulationTestSupport.hpp"
 #include "mantle-circulation/fn/CirculationBalance.hpp"
 #include "mantle-circulation/fn/MantleCirculation.hpp"
@@ -278,8 +278,10 @@ void checkColumns(int& failures, unsigned width) {
 
 } // namespace
 
+int runMantleLoopRatesTests();
+
 int runMantleCirculationTests() {
-    int failures = 0;
+    int failures = runMantleLoopRatesTests();
     checkPressure(failures);
     checkStationary(failures);
     checkPerturbation(failures);

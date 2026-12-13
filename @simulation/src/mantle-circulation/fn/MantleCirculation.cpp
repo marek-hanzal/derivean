@@ -1,43 +1,15 @@
 #include "mantle-circulation/fn/MantleCirculation.hpp"
 
 #include "mantle-circulation/fn/CirculationBalance.hpp"
-#include "mantle-circulation/fn/FaceNormalStencil.hpp"
-#include "mantle-circulation/schema/CirculationScale.hpp"
-#include "world-face/fn/FaceParts.hpp"
-#include "world-grid/fn/Panel.hpp"
+#include "mantle-circulation/fn/CirculationGeometry.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <numbers>
-#include <numeric>
 
 namespace derivean::simulation::planet {
 namespace {
 
-bool validInputs(const world::WorldGrid& grid, std::span<const MantleResponse> responses) {
-    const auto& radii = grid.sphericalRadiiMeters;
-    const auto columns = grid.totalCellCount;
-    if (grid.panelWidth == 0 || grid.panelWidth > world::planetPanelWidth || grid.transitionIntervals == 0 ||
-        columns != world::surfaceCellCount(grid.panelWidth) || grid.cellDirections.size() != columns ||
-        grid.cellAreasSquareMeters.size() != columns || grid.cellPolygonCornerDirections.size() != columns ||
-        radii.size() < 3 || radii[radii.size() - 2] != grid.planetRadiusMeters ||
-        radii.back() != grid.outerRadiusMeters || responses.size() != (radii.size() - 2) * columns) {
-        return false;
-    }
-    double previousRadius = 0.;
-    for (double radius : radii) {
-        if (!(radius > previousRadius) || !std::isfinite(radius)) {
-            return false;
-        }
-        previousRadius = radius;
-    }
-    for (std::size_t cell = 0; cell < columns; ++cell) {
-        const double area = grid.cellAreasSquareMeters[cell];
-        const double squaredLength = world::computeVectorLengthSquared(grid.cellDirections[cell]);
-        if (!(area > 0.) || !std::isfinite(area) || !(std::abs(squaredLength - 1.) <= world::projectionRoundoff)) {
-            return false;
-        }
-    }
+bool validResponses(std::span<const MantleResponse> responses) {
     return std::ranges::all_of(responses, [](const MantleResponse& response) {
         return response.densityKilogramsPerCubicMeter > 0. && std::isfinite(response.densityKilogramsPerCubicMeter) &&
                response.dynamicViscosityPascalSeconds > 0. && std::isfinite(response.dynamicViscosityPascalSeconds) &&
@@ -50,54 +22,16 @@ double radialArea(const world::WorldGrid& grid, std::size_t cell, double radiusM
     return grid.cellAreasSquareMeters[cell] * ratio * ratio;
 }
 
-// Reference overturn on a spherical square of solid angle 4 pi / N.
-// For panel half-angle a, spherical excess gives Omega = 4 asin(sin² a).
-// Opposite cell centres span a normal chord 2 sin a, and the shared arc
-// subtends 2 atan(sin a). Only the drag scale uses this equivalent square.
-CirculationScale circulationScale(std::uint32_t columns) {
-    const double quarter = std::numbers::pi / columns;
-    const double halfChord = std::sqrt(std::sin(quarter));
-    return {quarter, 2. * halfChord, 2. * std::atan(halfChord)};
-}
-
-double sideAreaFactor(const std::vector<double>& radii, std::size_t layer) {
-    return std::midpoint(radii[layer], radii[layer + 1]) * (radii[layer + 1] - radii[layer]);
-}
-
 void transfer(MantleMotion& first, unsigned side, MantleMotion& second, unsigned opposite, double rate) {
     first.outwardVolumeRateCubicMetersPerSecond[side] += rate;
     second.outwardVolumeRateCubicMetersPerSecond[opposite] -= rate;
 }
 
-bool circulateBetweenColumns(const world::WorldGrid& grid, std::span<const MantleResponse> responses,
-                             std::span<MantleMotion> motions, std::uint32_t cell, std::uint32_t neighbor,
-                             const world::FacePart& face, const CirculationScale& scale) {
-    const auto& radii = grid.sphericalRadiiMeters;
-    const auto layers = radii.size() - 2;
-    const auto columns = grid.totalCellCount;
-    // The same plane through the origin cuts every layer. Use perpendicular
-    // distances to that plane even on skew cells and rotated panel joins.
-    const auto normal = world::scaleVector(face.outwardAreaVectorSquareMeters, 1. / face.areaSquareMeters);
-    const auto firstStencil = faceNormalStencil(grid, cell, face.side);
-    const auto secondStencil = faceNormalStencil(grid, neighbor, face.neighborSide);
-    const auto projection = [&](std::uint32_t column) {
-        return world::computeDotProduct(normal, grid.cellDirections[column]);
-    };
-    const double firstProjection = -sampleFaceNormal(firstStencil, projection);
-    const double secondProjection = sampleFaceNormal(secondStencil, projection);
-    if (!(firstProjection > 0. && secondProjection > 0.)) {
-        return false;
-    }
-    const double edgeAngle = face.areaSquareMeters / sideAreaFactor(radii, 0);
-    // Express the reference pressure loss per normal distance and per
-    // unit edge width. For separation d and width w relative to the square,
-    // a leg loses d (R Q/w + K Q|Q|/w²). This removes the panel metric
-    // from mobility while keeping the actual pressure and volume rate.
-    const double separation = (firstProjection + secondProjection) / scale.centerChord;
-    const double widthRatio = edgeAngle / scale.edgeAngle;
+bool circulateBetweenColumns(const CirculationEdge& edge, std::span<const CirculationLayer> layers, std::size_t columns,
+                             std::span<const MantleResponse> responses, const auto& recordRate) {
     const auto upwardLeg = [&](const FaceNormalStencil& stencil, std::size_t layer) {
-        const double lowerLength = 0.5 * (radii[layer] - radii[layer - 1]);
-        const double upperLength = 0.5 * (radii[layer + 1] - radii[layer]);
+        const double lowerLength = layers[layer - 1].halfThicknessMeters;
+        const double upperLength = layers[layer].halfThicknessMeters;
         const auto offset = (layer - 1) * columns;
         const auto head = [&](std::uint32_t column) {
             const auto& lower = responses[offset + column];
@@ -105,41 +39,32 @@ bool circulateBetweenColumns(const world::WorldGrid& grid, std::span<const Mantl
             return lower.densityKilogramsPerCubicMeter * lower.buoyancyMetersPerSecondSquared * lowerLength +
                    upper.densityKilogramsPerCubicMeter * upper.buoyancyMetersPerSecondSquared * upperLength;
         };
-        const double area = scale.quarterSolidAngle * radii[layer] * radii[layer];
         const auto index = offset + stencil.center;
         auto leg = circulationLeg(responses[index], responses[index + columns], lowerLength, upperLength,
-                                  area * widthRatio, std::sqrt(area), sampleFaceNormal(stencil, head));
-        leg.viscousPascalsPerVolumeRate *= separation;
-        leg.inertialPascalsPerSquaredVolumeRate *= separation;
+                                  layers[layer].innerQuarterAreaSquareMeters * edge.widthRatio,
+                                  layers[layer].radialShearLengthMeters, sampleFaceNormal(stencil, head));
+        leg.viscousPascalsPerVolumeRate *= edge.separation;
+        leg.inertialPascalsPerSquaredVolumeRate *= edge.separation;
         return leg;
     };
     const auto lateralLeg = [&](std::size_t layer) {
         const auto offset = layer * columns;
-        const double radius = std::midpoint(radii[layer], radii[layer + 1]);
-        // Interior sides serve two loops. Resolve shear across the narrower dimension.
-        const double shares = layer == 0 || layer + 1 == layers ? 1. : 2.;
-        const double height = (radii[layer + 1] - radii[layer]) / shares;
-        const double width = edgeAngle * radius;
-        return circulationLeg(responses[offset + cell], responses[offset + neighbor], radius * firstProjection,
-                              radius * secondProjection, height * width, std::min(height, scale.edgeAngle * radius),
-                              0.);
+        const double radius = layers[layer].midpointRadiusMeters;
+        const double width = edge.edgeAngle * radius;
+        return circulationLeg(responses[offset + edge.first.center], responses[offset + edge.second.center],
+                              radius * edge.firstProjection, radius * edge.secondProjection,
+                              layers[layer].lateralHeightMeters * width, layers[layer].lateralShearLengthMeters, 0.);
     };
     auto bottom = lateralLeg(0);
-    for (std::size_t layer = 1; layer < layers; ++layer) {
+    for (std::size_t layer = 1; layer < layers.size(); ++layer) {
         const auto top = lateralLeg(layer);
-        auto down = upwardLeg(secondStencil, layer);
+        auto down = upwardLeg(edge.second, layer);
         down.buoyancyHeadPascals = -down.buoyancyHeadPascals;
-        const auto balance = balanceCirculation({upwardLeg(firstStencil, layer), top, down, bottom});
+        const auto balance = balanceCirculation({upwardLeg(edge.first, layer), top, down, bottom});
         if (!balance) {
             return false;
         }
-        const double rate = balance->volumeRateCubicMetersPerSecond;
-        const auto first = layer * columns + cell;
-        const auto second = layer * columns + neighbor;
-        transfer(motions[first - columns], 5, motions[first], 4, rate);
-        transfer(motions[first], face.side, motions[second], face.neighborSide, rate);
-        transfer(motions[second], 4, motions[second - columns], 5, rate);
-        transfer(motions[second - columns], face.neighborSide, motions[first - columns], face.side, rate);
+        recordRate(layer, balance->volumeRateCubicMetersPerSecond);
         bottom = top;
     }
     return true;
@@ -185,33 +110,82 @@ bool reconstructColumn(const world::WorldGrid& grid, std::span<MantleMotion> mot
 
 } // namespace
 
+std::shared_ptr<const MantleCirculationGeometry> prepareMantleCirculation(const world::WorldGrid& grid,
+                                                                          std::span<const MantleEdge> edges) {
+    if (!validCirculationGrid(grid) || edges.size() != 2 * grid.totalCellCount) {
+        return {};
+    }
+    auto geometry = std::make_shared<MantleCirculationGeometry>();
+    const auto scale = circulationScale(grid.totalCellCount);
+    geometry->columns = grid.totalCellCount;
+    geometry->layers = circulationLayers(grid, scale);
+    geometry->edges.reserve(edges.size());
+    const auto append = [&](const MantleEdge& edge, const CirculationEdge& prepared) {
+        const auto index = geometry->edges.size();
+        if (index >= edges.size() || edges[index].first != edge.first || edges[index].second != edge.second ||
+            edges[index].firstSide != edge.firstSide || edges[index].secondSide != edge.secondSide) {
+            return false;
+        }
+        geometry->edges.push_back(prepared);
+        return true;
+    };
+    if (!visitCirculationEdges(grid, scale, append,
+                               [](auto, const auto&) {
+                                   return true;
+                               }) ||
+        geometry->edges.size() != edges.size()) {
+        return {};
+    }
+    return geometry;
+}
+
+bool mantleLoopRates(const MantleCirculationGeometry& geometry, std::span<const MantleResponse> responses,
+                     std::span<double> volumeRatesCubicMetersPerSecond) {
+    const auto edgeCount = geometry.edges.size();
+    if (geometry.columns == 0 || geometry.layers.empty() || edgeCount != 2 * geometry.columns ||
+        responses.size() != geometry.layers.size() * geometry.columns ||
+        volumeRatesCubicMetersPerSecond.size() != (geometry.layers.size() - 1) * edgeCount ||
+        !validResponses(responses)) {
+        return false;
+    }
+    for (std::size_t index = 0; index < edgeCount; ++index) {
+        const auto store = [&](std::size_t layer, double rate) {
+            volumeRatesCubicMetersPerSecond[(layer - 1) * edgeCount + index] = rate;
+        };
+        if (!circulateBetweenColumns(geometry.edges[index], geometry.layers, geometry.columns, responses, store)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 std::optional<std::vector<MantleMotion>> mantleCirculation(const world::WorldGrid& grid,
                                                            std::span<const MantleResponse> responses) {
-    if (!validInputs(grid, responses)) {
+    if (!validCirculationGrid(grid) ||
+        responses.size() != (grid.sphericalRadiiMeters.size() - 2) * grid.totalCellCount ||
+        !validResponses(responses)) {
         return {};
     }
     std::vector<MantleMotion> motions(responses.size());
-    const auto scale = circulationScale(grid.totalCellCount);
-    for (std::uint32_t cell = 0; cell < grid.totalCellCount; ++cell) {
-        const auto faces = world::faceParts(grid, {}, world::columnAddress(grid, grid.transitionIntervals, cell));
-        if (faces.size() != 6) {
-            return {};
-        }
-        for (unsigned side = 0; side < 4; ++side) {
-            const auto& face = faces[side];
-            if (face.side != side || !face.neighbor || face.neighborSide >= 4) {
-                return {};
-            }
-            const auto& address = *face.neighbor;
-            const auto neighbor = world::surfaceIndex(grid.panelWidth, address.block, address.root[0], address.root[1]);
-            if (neighbor > cell && !circulateBetweenColumns(grid, responses, motions, cell, neighbor, face, scale)) {
-                return {};
-            }
-        }
-        // Every lower-numbered neighbor already contributed its tubes.
-        if (!reconstructColumn(grid, motions, cell, faces)) {
-            return {};
-        }
+    const auto columns = grid.totalCellCount;
+    const auto scale = circulationScale(columns);
+    const auto layers = circulationLayers(grid, scale);
+    const auto accumulate = [&](const MantleEdge& edge, const CirculationEdge& prepared) {
+        const auto transferAroundLoop = [&](std::size_t layer, double rate) {
+            const auto first = layer * columns + edge.first;
+            const auto second = layer * columns + edge.second;
+            transfer(motions[first - columns], 5, motions[first], 4, rate);
+            transfer(motions[first], edge.firstSide, motions[second], edge.secondSide, rate);
+            transfer(motions[second], 4, motions[second - columns], 5, rate);
+            transfer(motions[second - columns], edge.secondSide, motions[first - columns], edge.firstSide, rate);
+        };
+        return circulateBetweenColumns(prepared, layers, columns, responses, transferAroundLoop);
+    };
+    const auto finish = [&](std::uint32_t cell, std::span<const world::FacePart> faces) {
+        return reconstructColumn(grid, motions, cell, faces);
+    };
+    if (!visitCirculationEdges(grid, scale, accumulate, finish)) {
+        return {};
     }
     return motions;
 }
