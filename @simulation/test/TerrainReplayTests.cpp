@@ -67,7 +67,8 @@ bool sameProfile(const world::TerrainRift& first, const world::TerrainRift& seco
     return first.frame.axes == second.frame.axes && first.frame.originMeters == second.frame.originMeters &&
            first.halfLengthMeters == second.halfLengthMeters && first.halfMouthMeters == second.halfMouthMeters &&
            first.halfBaseMeters == second.halfBaseMeters && first.overlapMeters == second.overlapMeters &&
-           first.halfStepMeters == second.halfStepMeters && first.flankWidthMeters == second.flankWidthMeters;
+           first.halfStepMeters == second.halfStepMeters && first.flankWidthMeters == second.flankWidthMeters &&
+           first.tipLengthMeters == second.tipLengthMeters;
 }
 
 void checkPublished(int& failures, const world::MaterialInventory& inventory, world::Vector3Double direction,

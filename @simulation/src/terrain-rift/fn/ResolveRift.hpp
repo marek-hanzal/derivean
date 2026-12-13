@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <numbers>
 #include <optional>
 
 namespace derivean::simulation::planet {
@@ -56,6 +57,9 @@ namespace derivean::simulation::planet {
         return rift;
     }
     rift.halfLengthMeters = std::min(0.5 * (marker.lengthMeters - strikeTravelMeters), depthMeters);
+    // Keep the axial area of a semi-ellipse. At unit central depth
+    // the two linear tips together remove exactly one tip length.
+    rift.tipLengthMeters = (2. - std::numbers::pi / 2.) * rift.halfLengthMeters;
 
     // Clipping the void at a flank or the flanks at a projection pole
     // would break the equal-area balance of the transverse section.

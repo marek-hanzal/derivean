@@ -4,10 +4,12 @@
 #include "terrain-publication/fn/PublishTerrain.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
 #include "world-material/schema/MaterialInventory.hpp"
+#include "world-terrain-base/fn/TerrainBase.hpp"
 #include "world-terrain-base/schema/TerrainStencil.hpp"
 #include "world-terrain/fn/EquivalentHeight.hpp"
 #include "world-terrain/fn/TerrainColumn.hpp"
 #include "world-terrain/schema/Terrain.hpp"
+#include "world-vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
 #include <array>
@@ -35,6 +37,34 @@ double bedVolumeCubicMeters(const world::WorldGrid& grid, const world::Terrain& 
     const double weighted =
         std::inner_product(weights.begin(), weights.end(), patch.cornerThicknessMeters.begin(), patch.correctionMeters);
     return grid.cellAreasSquareMeters.at(cell) * weighted / std::accumulate(weights.begin(), weights.end(), 0.);
+}
+
+void checkTip(int& failures, const world::Terrain& terrain) {
+    const auto& rift = terrain.rifts.front();
+    const double halfLength = 12.;
+    const double endLength = halfLength * (2. - std::numbers::pi / 2.);
+    requireSimulationNear(failures, "Longitudinal area of the tapered wall",
+                          (2. * rift.halfLengthMeters - rift.tipLengthMeters) * rift.overlapMeters,
+                          std::numbers::pi * halfLength * 6. / 2., 1.e-11, "m²");
+    // On the axis of the halfway section each 6 m void and 3 m step
+    // below the local bed has half its central depth. Subtract the
+    // independent bed value to isolate only the contribution of the tip.
+    for (double sign : {-1., 1.}) {
+        for (const double distance : {halfLength - endLength / 2., halfLength + .25}) {
+            const double angle = sign * distance / radiusMeters;
+            const auto direction = world::addVectors(world::scaleVector(rift.frame.axes[2], std::cos(angle)),
+                                                     world::scaleVector(rift.frame.axes[1], std::sin(angle)));
+            const auto column = world::terrainColumn(terrain, direction);
+            const bool inside = distance < halfLength;
+            requireSimulationCondition(failures, column.faultMarkerIndex.has_value() == inside,
+                                       "Trace ends on both sides at the depth-limited distance");
+            std::uint32_t cell{};
+            const double height = world::equivalentHeightMeters(radiusMeters, column.surfaceHeightMeters);
+            requireSimulationNear(failures, "Local floor below the unbroken bed",
+                                  height - world::terrainBaseThicknessMeters(terrain.base, direction, cell),
+                                  inside ? -4.5 : 0., 1.e-9, "m");
+        }
+    }
 }
 
 void checkStockLimits(int& failures) {
@@ -151,13 +181,19 @@ int runTerrainPublicationTests() {
                                   world::equivalentHeightMeters(radiusMeters, column.floorHeightMeters),
                               3., 2.e-9, "m");
     }
-    // The symmetric void and lift cancel. The low triangular flank loses
-    // 3 x 18 / 2 m² less 0.125 x 9 m² of mouth beyond the seam, over 24 m.
-    // The cut bends by < 2 nm at 12 m along strike, costing < 6e-7 m³.
+    checkTip(failures, terrain);
+    // The low side loses 27 k² minus the part beyond the seam at x=−1/8 m.
+    // The signed transfer on the constant part is −25.875 m². On one tip
+    // integrate over scale k from 0 to 1. Up to k=1/3 the low triangle and
+    // roof contribute −(2.375/36)(18.375 k−1/8)₊² − 4(1.125 k−1/8)₊².
+    // Above k=1/3 integrate −27 k² + 1.125 k. Together this gives −11171/1323 m².
+    // Treating the seam as straight costs under 1e−6 m³ at this radius.
+    constexpr double tipFraction = 2. - std::numbers::pi / 2.;
+    constexpr double deficit = 24. * ((1. - tipFraction) * 25.875 + tipFraction * 11171. / 1323.);
     requireSimulationNear(failures, "Low panel bed restores the deficit", bedVolumeCubicMeters(*grid, terrain, source),
-                          621., 1.e-6, "m³");
+                          deficit, 1.e-6, "m³");
     requireSimulationNear(failures, "High panel bed removes the surplus", bedVolumeCubicMeters(*grid, terrain, host),
-                          -621., 1.e-6, "m³");
+                          -deficit, 1.e-6, "m³");
     checkRejection(failures, inventory, faults, source);
     faults.markers.assign(grid->totalCellCount, {});
     inventory.basalDisplacementsMeters.at(host) = 0.;
