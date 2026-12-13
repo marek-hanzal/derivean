@@ -15,9 +15,10 @@ struct Terrain;
 }
 
 [[nodiscard]] inline bool terrainContains(const TerrainColumn& column, double heightMeters) noexcept {
-    return heightMeters <= column.surfaceHeightMeters &&
-           (!hasTerrainGap(column) || heightMeters <= column.floorHeightMeters ||
-            heightMeters > column.ceilingHeightMeters);
+    // The outward interval owns each exact cut, as in the spherical inventory.
+    return heightMeters < column.surfaceHeightMeters &&
+           (!hasTerrainGap(column) || heightMeters < column.floorHeightMeters ||
+            heightMeters >= column.ceilingHeightMeters);
 }
 
 } // namespace derivean::world

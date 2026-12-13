@@ -49,12 +49,12 @@ int runTerrainPointTests() {
             description);
     };
     // These successive heights round to the same absolute radius at each cut.
-    check(-1.125, true, false, "The floor at -1.125 m belongs to upper rock");
-    check(std::nextafter(-1.125, 0.), false, true, "The first height above -1.125 m belongs to the gap");
-    check(-.625, false, true, "The ceiling at -0.625 m is the last point in the gap");
-    check(std::nextafter(-.625, 0.), true, false, "The first height above -0.625 m belongs to the roof");
-    check(.875, true, false, "The roof at 0.875 m belongs to the same upper stock as the floor");
-    check(std::nextafter(.875, 1.), false, false, "Open space above 0.875 m lies outside the gap");
+    check(std::nextafter(-1.125, -2.), true, false, "The last height below -1.125 m belongs to the floor");
+    check(-1.125, false, true, "The lower boundary of the gap belongs to the gap");
+    check(std::nextafter(-.625, -1.), false, true, "The last height below -0.625 m belongs to the gap");
+    check(-.625, true, false, "The ceiling at -0.625 m belongs to the roof");
+    check(std::nextafter(.875, 0.), true, false, "The last height below the roof surface belongs to rock");
+    check(.875, false, false, "At the surface the outward interval owns the exact boundary");
     requireSimulationCondition(failures, radial(-.625) == upper && radial(.875) == exterior,
                                "The mean cut alone has no local gap or raised roof");
     requireSimulationCondition(failures,

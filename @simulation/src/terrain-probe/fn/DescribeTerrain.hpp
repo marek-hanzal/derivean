@@ -17,7 +17,7 @@ namespace derivean::simulation::planet {
             {"ceilingHeightMeters", gap ? nlohmann::json(column.ceilingHeightMeters) : nullptr},
             {"faultMarkerIndex", column.faultMarkerIndex ? nlohmann::json(*column.faultMarkerIndex) : nullptr},
             {"containsPoint", contains},
-            {"insideGap", gap && heightMeters <= column.surfaceHeightMeters && !contains},
+            {"insideGap", gap && heightMeters < column.surfaceHeightMeters && !contains},
             {"ownerAddress", describeAddress(owner)},
             {"materialState", materialStateName(state)}};
 }

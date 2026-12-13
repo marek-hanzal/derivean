@@ -68,7 +68,8 @@ void checkSection(int& failures, double sign) {
     const auto roof = world::riftSection(rift, sign * 0.5);
     requireSimulationCondition(failures,
                                roof.faultMarkerIndex == 19 && roof.floorHeightMeters == -6. &&
-                                   roof.ceilingHeightMeters == -4. && world::terrainContains(roof, -6.) &&
+                                   roof.ceilingHeightMeters == -4. && world::terrainContains(roof, -7.) &&
+                                   !world::terrainContains(roof, -6.) && world::terrainContains(roof, -4.) &&
                                    !world::terrainContains(roof, -5.) && world::terrainContains(roof, -3.),
                                "Halfway under the high lip, rock below and above 2 m of clear space");
 
