@@ -1,4 +1,5 @@
 #pragma once
+#include "calculation-execution/fn/InvalidateFeedback.hpp"
 #include "calculation-execution/fn/OwnBoundary.hpp"
 #include "calculation-execution/fn/PlannedCalls.hpp"
 #include "calculation-execution/schema/ExecutionLimits.hpp"
@@ -128,6 +129,8 @@ Evaluation finishPass(ExecutionGroup<Graph>& group, const ExecutionLimits& limit
             break;
         }
     }
+    group.previouslyComplete = group.complete;
+    invalidateFeedback(group);
     if (!group.repeat) {
         group.accepted = true;
         return {};
@@ -137,7 +140,6 @@ Evaluation finishPass(ExecutionGroup<Graph>& group, const ExecutionLimits& limit
     }
     ++counts.repetitions;
     ++group.iteration;
-    group.previouslyComplete = group.complete;
     group.previous = std::move(group.results);
     if (std::ranges::any_of(group.outgoing, &Delivery::feedback)) {
         group.previousDeliveries = std::move(group.outgoing);
