@@ -143,6 +143,13 @@ void checkUnequalMasses(int& failures, const interval::IntervalPosition& positio
     const auto later = interval::bindPosition(position.interval, {4, 5}).value();
     const std::array stocks{TransferStock{1, {{{1, heavy}}, 0, {heavy, 0, 0}}}, TransferStock{2, {{{2, 1}}, 0}},
                             TransferStock{3, {}}};
+    const std::array intoLight{TransferRequest{1, position, 1, 2, stocks[0].amount},
+                               TransferRequest{2, later, 2, externalArea, {{}, 0.25}}};
+    const auto occupied = resolveTransfers(stocks, intoLight);
+    requireSimulationCondition(failures,
+                               occupied && occupied->stocks[1].amount.internalEnergyJoules == 0.25 &&
+                                   occupied->balance.outgoing.totalEnergyJoules == 0.25,
+                               "Mixing into an existing 1 kg also makes 0.5 J available before the 0.25 J withdrawal");
     for (const bool heavyFirst : {true, false}) {
         std::vector requests{TransferRequest{heavyFirst ? 1U : 2U, position, 1, 3, stocks[0].amount},
                              TransferRequest{heavyFirst ? 2U : 1U, position, 2, 3, stocks[1].amount}};
