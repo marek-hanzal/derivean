@@ -104,4 +104,12 @@ inline nlohmann::json describeRegion(const world::MaterialInventory& inventory, 
         {"closureErrorCubicMeters", intersection.closureErrorCubicMeters}};
 }
 
+// A player's foot probe starts in Cartesian space, with no prior depth cut.
+[[nodiscard]] inline nlohmann::json describeVoxel(const world::MaterialInventory& inventory,
+                                                  const world::VolumePartition& partition,
+                                                  const world::MetricCube& cube) {
+    const auto center = world::materialAtPoint(inventory, cube.centerMeters);
+    return describeVoxel(inventory, partition, cube, center, world::specificInternalEnergyInRegion(inventory, center));
+}
+
 } // namespace derivean::simulation::planet
