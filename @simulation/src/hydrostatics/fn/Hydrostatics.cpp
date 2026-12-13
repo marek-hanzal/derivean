@@ -1,7 +1,7 @@
 #include "hydrostatics/fn/Hydrostatics.hpp"
 
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
-#include "hydrostatics/schema/HydrostaticMassCount.hpp"
+#include "hydrostatics/fn/ShellMasses.hpp"
 #include "world-balance/constant/Resolution.hpp"
 #include "world-grid/fn/Panel.hpp"
 #include "world-material/fn/Inventory.hpp"
@@ -30,36 +30,6 @@ double massKilograms(HydrostaticMassCount mass) {
            std::ldexp(static_cast<double>(mass.low), -world::massFractionBits);
 }
 
-bool collectShellMasses(const world::MaterialInventory& inventory, std::vector<HydrostaticMassCount>& masses) {
-    const auto& grid = *inventory.grid;
-    // Read in archive order. In a committed plane all ranges partition the portions
-    // and share one shell. The cube plus all transition planes fill the first sphere.
-    for (std::uint32_t block = 0; block <= world::centerBlock; ++block) {
-        for (std::uint32_t plane = 0; plane < world::intervalCount(grid, block, 2); ++plane) {
-            const auto owners = world::readBlock(inventory, block, plane);
-            if (!owners || owners->ranges.size() != grid.panelWidth * grid.panelWidth) {
-                return false;
-            }
-            for (const auto& range : owners->ranges) {
-                if (range.state == world::MaterialState::Unavailable ||
-                    (range.state == world::MaterialState::Empty) != (range.count == 0)) {
-                    return false;
-                }
-            }
-            const auto shell = block == world::centerBlock || plane < grid.transitionIntervals
-                                   ? 0u
-                                   : plane - grid.transitionIntervals + 1;
-            for (const auto& portion : owners->portions) {
-                if (portion.balance.mass <= 0) {
-                    return false;
-                }
-                accumulateMass(masses[shell], {static_cast<world::UnsignedCount>(portion.balance.mass)});
-            }
-        }
-    }
-    return true;
-}
-
 double gravityMetersPerSecondSquared(double massKilograms, double radiusMeters) {
     return newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared * massKilograms /
            (radiusMeters * radiusMeters);
@@ -83,6 +53,33 @@ double pressurePascals(const HydrostaticShell& shell, double radiusMeters, doubl
 
 } // namespace
 
+bool addHydrostaticPlane(const world::WorldGrid& grid, std::uint32_t block, std::uint32_t plane,
+                         const world::MaterialBlock& owners, std::span<HydrostaticMassCount> masses) {
+    if (owners.ranges.size() != grid.panelWidth * grid.panelWidth) {
+        return false;
+    }
+    for (const auto& range : owners.ranges) {
+        if (range.state == world::MaterialState::Unavailable ||
+            (range.state == world::MaterialState::Empty) != (range.count == 0)) {
+            return false;
+        }
+    }
+    // The cube plus all transition planes fill the first sphere. A committed
+    // plane partitions its portions among roots in one radial interval.
+    const auto shell =
+        block == world::centerBlock || plane < grid.transitionIntervals ? 0u : plane - grid.transitionIntervals + 1;
+    if (shell >= masses.size()) {
+        return false;
+    }
+    for (const auto& portion : owners.portions) {
+        if (portion.balance.mass <= 0) {
+            return false;
+        }
+        accumulateMass(masses[shell], {static_cast<world::UnsignedCount>(portion.balance.mass)});
+    }
+    return true;
+}
+
 std::optional<HydrostaticProfile> deriveHydrostaticProfile(const world::MaterialInventory& inventory) {
     if (!inventory.grid || !inventory.grid->panelWidth || !inventory.grid->transitionIntervals ||
         inventory.grid->sphericalRadiiMeters.size() < 2 || !inventory.movingParts.empty() ||
@@ -91,10 +88,22 @@ std::optional<HydrostaticProfile> deriveHydrostaticProfile(const world::Material
     }
     const auto& grid = *inventory.grid;
     std::vector<HydrostaticMassCount> masses(grid.sphericalRadiiMeters.size());
-    if (!collectShellMasses(inventory, masses)) {
+    for (std::uint32_t block = 0; block <= world::centerBlock; ++block) {
+        for (std::uint32_t plane = 0; plane < world::intervalCount(grid, block, 2); ++plane) {
+            const auto owners = world::readBlock(inventory, block, plane);
+            if (!owners || !addHydrostaticPlane(grid, block, plane, *owners, masses)) {
+                return {};
+            }
+        }
+    }
+    return integrateHydrostaticShells(grid, masses);
+}
+
+std::optional<HydrostaticProfile> integrateHydrostaticShells(const world::WorldGrid& grid,
+                                                             std::span<const HydrostaticMassCount> masses) {
+    if (masses.empty() || masses.size() != grid.sphericalRadiiMeters.size()) {
         return {};
     }
-
     HydrostaticProfile profile;
     auto& shells = profile.shells;
     shells.reserve(masses.size());

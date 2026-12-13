@@ -1,5 +1,6 @@
 #include "planet-material/fn/InitialInventory.hpp"
 
+#include "hydrostatics/fn/ShellMasses.hpp"
 #include "planet/constant/PlanetConstants.hpp"
 #include "world-balance/constant/Resolution.hpp"
 #include "world-flux/fn/Proportion.hpp"
@@ -160,7 +161,7 @@ std::optional<world::MaterialInventory> makeInitialInventory(std::shared_ptr<con
     return inventory;
 }
 
-bool hasInitialInventory(const world::MaterialInventory& inventory) {
+std::optional<HydrostaticProfile> validatedInitialProfile(const world::MaterialInventory& inventory) {
     const auto definitions = initialMaterialCatalog();
     const auto& compositions = recipes();
     if (!inventory.grid || inventory.definitions.size() != definitions.size() ||
@@ -170,21 +171,29 @@ bool hasInitialInventory(const world::MaterialInventory& inventory) {
         !inventory.faceContinuation.remainders.empty() || !inventory.faceContinuation.nextOutlet.empty() ||
         !inventory.history.empty() || inventory.lastTransferInstant || !inventory.surfaceDisplacementsMeters.empty() ||
         !inventory.massResiduals.empty()) {
-        return false;
+        return {};
     }
     for (std::size_t index = 0; index < definitions.size(); ++index) {
         const auto& definition = inventory.definitions[index];
         if (definition.identity != definitions[index].identity ||
             definition.structure != definitions[index].structure ||
             inventory.compositions[index].massFractions != compositions[index].massFractions) {
-            return false;
+            return {};
         }
     }
+    std::vector<HydrostaticMassCount> masses(inventory.grid->sphericalRadiiMeters.size());
     world::MaterialView cursor{};
     std::uint64_t nextIdentifier = 1;
     const auto matches = [&](const world::VolumeAddress& address,
                              std::span<const world::MaterialContribution> expected) {
         world::readMaterialRange(inventory, address, cursor);
+        // The validation cursor already pins the plane. Accumulate it on the
+        // first root so even a one-plane cache never has to read it twice.
+        if (address.root[0] == 0 && address.root[1] == 0 &&
+            (!cursor.block ||
+             !addHydrostaticPlane(*inventory.grid, address.block, address.root[2], *cursor.block, masses))) {
+            return false;
+        }
         if (expected.empty()) {
             return cursor.state == world::MaterialState::Empty && cursor.portions.empty();
         }
@@ -200,7 +209,10 @@ bool hasInitialInventory(const world::MaterialInventory& inventory) {
                portion.throughSide == initial.throughSide && portion.donorRadialIndex == 0 &&
                portion.entryRadialIndex == 0 && portion.transportedVolumeCubicMeters == 0.;
     };
-    return visitProfile(*inventory.grid, matches) && nextIdentifier == inventory.nextIdentifier;
+    if (!visitProfile(*inventory.grid, matches) || nextIdentifier != inventory.nextIdentifier) {
+        return {};
+    }
+    return integrateHydrostaticShells(*inventory.grid, masses);
 }
 
 } // namespace derivean::simulation::planet

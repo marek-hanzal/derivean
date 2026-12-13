@@ -49,6 +49,9 @@ void checkContinuation(int& failures, const std::filesystem::path& path, const p
             restored.incidentSolarIrradianceWattsPerSquareMeter == middle.incidentSolarIrradianceWattsPerSquareMeter,
         "Preserve the measured interval and reconstruct the instantaneous sunlight");
     const auto& inventory = *restored.materials->inventory;
+    const auto cold = world::blockResidency(inventory);
+    requireSimulationCondition(failures, cold.reads == cold.stored,
+                               "Cold validation and hydrostatics share one read of each stored plane");
     world::evictStoredBlocks(inventory);
     for (const double depthMeters : {6'371'000., 3'000'000., 750., -0.01}) {
         const auto sample =

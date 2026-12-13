@@ -54,7 +54,8 @@ std::optional<PlanetState> initializePlanet(PlanetConfiguration configuration) {
     if (!inventory) {
         return std::nullopt;
     }
-    initial.materials = buildPlanetMaterials(std::move(*inventory));
+    auto profile = deriveHydrostaticProfile(*inventory);
+    initial.materials = buildPlanetMaterials(std::move(*inventory), std::move(profile));
     if (!evaluatePlanet(initial)) {
         return std::nullopt;
     }

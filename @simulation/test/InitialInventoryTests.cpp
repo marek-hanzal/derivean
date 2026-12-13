@@ -149,15 +149,17 @@ int runInitialInventoryTests() {
 
     auto changed = inventory;
     changed.compositions.front().massFractions.front().first = "silicate";
-    requireSimulationCondition(failures, !planet::hasInitialInventory(changed), "Reject a changed recipe");
+    requireSimulationCondition(failures, !planet::validatedInitialProfile(changed), "Reject a changed recipe");
     changed = inventory;
     const auto outer = world::columnAddress(*grid, grid->transitionIntervals + 2, 0);
     world::writableBlock(changed, outer).ranges.front().state = world::MaterialState::Unavailable;
-    requireSimulationCondition(failures, !planet::hasInitialInventory(changed), "A missing exterior root is not empty");
+    requireSimulationCondition(failures, !planet::validatedInitialProfile(changed),
+                               "A missing exterior root is not empty");
     changed = inventory;
     world::writableBlock(changed, {0, {0, 0, 0}}).portions.front().balance.momentum[1] = 1;
-    requireSimulationCondition(failures, !planet::hasInitialInventory(changed), "Reject one spurious momentum count");
-    requireSimulationCondition(failures, planet::hasInitialInventory(inventory),
+    requireSimulationCondition(failures, !planet::validatedInitialProfile(changed),
+                               "Reject one spurious momentum count");
+    requireSimulationCondition(failures, planet::validatedInitialProfile(inventory).has_value(),
                                "Private edits preserve the original profile");
     requireSimulationCondition(failures, !planet::makeInitialInventory(world::buildWorldGrid(1, radii, 6'371'000.)),
                                "Reject a grid too coarse to represent the local energy instead of overflowing");

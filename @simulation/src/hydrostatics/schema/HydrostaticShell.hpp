@@ -8,6 +8,8 @@ struct HydrostaticShell {
     double outerEnclosedMassKilograms{};
     double outerPressurePascals{};
     double referenceDensityKilogramsPerCubicMeter{};
+
+    bool operator==(const HydrostaticShell&) const = default;
 };
 
 } // namespace derivean::simulation::planet

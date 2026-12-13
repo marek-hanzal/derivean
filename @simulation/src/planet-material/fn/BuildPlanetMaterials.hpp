@@ -9,8 +9,8 @@ namespace derivean::simulation::planet {
 
 // Construction and cold restoration derive the same reference. A change of
 // backing store alone preserves the immutable inventory's physical content.
-[[nodiscard]] inline std::shared_ptr<const PlanetMaterials> buildPlanetMaterials(world::MaterialInventory inventory) {
-    auto profile = deriveHydrostaticProfile(inventory);
+[[nodiscard]] inline std::shared_ptr<const PlanetMaterials> buildPlanetMaterials(
+    world::MaterialInventory inventory, std::optional<HydrostaticProfile> profile) {
     if (!profile) {
         return {};
     }

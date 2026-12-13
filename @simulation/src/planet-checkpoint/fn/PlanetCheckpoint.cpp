@@ -22,8 +22,6 @@ void validate(const PlanetState& state, std::uint64_t revision, std::uint64_t ti
     require(revision > ticks && revision < std::numeric_limits<std::uint64_t>::max() &&
                 time::isFiniteSimulationClock(state.clock) && time::compareSimulationClocks(state.clock, {}) >= 0,
             "Inconsistent checkpoint time");
-    require(hasInitialInventory(*state.materials->inventory), "Invalid initial material inventory in checkpoint");
-    require(state.materials->hydrostaticProfile != nullptr, "Missing hydrostatic profile");
     if (const auto& solar = state.incidentSolarEnergy) {
         require(solar->durationSeconds > 0.0 && std::isfinite(solar->durationSeconds) &&
                     solar->joulesPerSquareMeter.size() == state.grid->totalCellCount &&
@@ -40,6 +38,10 @@ std::shared_ptr<const world::MaterialInventory> saveCheckpoint(const std::filesy
                                                                const PlanetState& state, std::uint64_t revision,
                                                                std::uint64_t completedTicks, std::size_t capacity) {
     validate(state, revision, completedTicks);
+    const auto reference = validatedInitialProfile(*state.materials->inventory);
+    require(reference.has_value(), "Invalid initial material inventory in checkpoint");
+    require(state.materials->hydrostaticProfile && reference->shells == state.materials->hydrostaticProfile->shells,
+            "Inconsistent hydrostatic reference in checkpoint");
     world::archive::Encoder encoder;
     encoder(physicsVersion, state.configuration.seed, revision, completedTicks, state.clock.epochSeconds,
             state.clock.localSeconds, state.incidentSolarEnergy.has_value());
@@ -58,7 +60,8 @@ PlanetCheckpoint loadCheckpoint(const std::filesystem::path& path, std::size_t r
     PlanetCheckpoint checkpoint;
     auto& state = checkpoint.planet;
     state.grid = inventory.grid;
-    state.materials = buildPlanetMaterials(std::move(inventory));
+    auto profile = validatedInitialProfile(inventory);
+    state.materials = buildPlanetMaterials(std::move(inventory), std::move(profile));
     require(state.materials != nullptr, "Invalid initial material inventory for hydrostatics");
     bool interval{};
     decoder(state.configuration.seed, checkpoint.revision, checkpoint.completedTicks, state.clock.epochSeconds,
