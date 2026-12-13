@@ -132,10 +132,8 @@ SurfaceMeasure sharedSurface(const MaterialInventory& inventory, const MetricCub
     return {};
 }
 
-bool boundaryAreas(MaterialComponent& component, const MaterialInventory& inventory, const MetricCube& cube,
-                   const SpatialPiece& piece, double tolerance) {
-    auto window = materialWindow(inventory, cube, piece.root);
-    clipPiece(window, inventory, cube, piece);
+bool boundaryAreas(MaterialComponent& component, const MetricCube& cube, const ContactWindow& window,
+                   double tolerance) {
     for (unsigned side = 0; side < 6; ++side) {
         const auto normal = scaleVector(cube.axes[side / 2], side % 2 ? 1. : -1.);
         const auto surface = intersection::planeArea(window, cube, {normal, cube.edgeMeters * 0.5});
@@ -149,10 +147,8 @@ bool boundaryAreas(MaterialComponent& component, const MaterialInventory& invent
     return true;
 }
 
-} // namespace
-
-bool connectPieces(MaterialSample& sample, const MaterialInventory& inventory, const MetricCube& cube,
-                   const std::vector<SpatialPiece>& pieces) {
+bool connect(MaterialSample& sample, const MetricCube& cube, const auto& pieces, const auto& contactArea,
+             const auto& windowFor) {
     const double area = cube.edgeMeters * cube.edgeMeters;
     const double tolerance = area * 1.e-12;
     if (pieces.size() == 1 && located(sample.shares.front()) &&
@@ -179,7 +175,7 @@ bool connectPieces(MaterialSample& sample, const MaterialInventory& inventory, c
             if (!located(sample.shares[target.share])) {
                 continue;
             }
-            const auto measure = sharedSurface(inventory, cube, source, target);
+            const auto measure = contactArea(source, target);
             if (!std::isfinite(measure.area) || measure.area < -tolerance ||
                 !(computeVectorLength(measure.vector) <= measure.area + tolerance)) {
                 return false;
@@ -204,7 +200,7 @@ bool connectPieces(MaterialSample& sample, const MaterialInventory& inventory, c
         if (inserted) {
             sample.components.push_back({piece.share});
         }
-        if (!boundaryAreas(sample.components[entry->second], inventory, cube, piece, tolerance)) {
+        if (!boundaryAreas(sample.components[entry->second], cube, windowFor(piece), tolerance)) {
             return false;
         }
     }
@@ -214,5 +210,39 @@ bool connectPieces(MaterialSample& sample, const MaterialInventory& inventory, c
         contact.secondComponent = indices.at(representative(contact.secondComponent));
     }
     return true;
+}
+
+} // namespace
+
+bool connectPieces(MaterialSample& sample, const MaterialInventory& inventory, const MetricCube& cube,
+                   const std::vector<SpatialPiece>& pieces) {
+    const auto contactArea = [&](const SpatialPiece& first, const SpatialPiece& second) {
+        return sharedSurface(inventory, cube, first, second);
+    };
+    return connect(sample, cube, pieces, contactArea, [&](const SpatialPiece& piece) {
+        auto window = materialWindow(inventory, cube, piece.root);
+        clipPiece(window, inventory, cube, piece);
+        return window;
+    });
+}
+
+bool connectTerrainPieces(MaterialSample& sample, const MetricCube& cube, const std::vector<TerrainFragment>& pieces) {
+    const auto windowFor = [](const TerrainFragment& piece) -> const ContactWindow& {
+        return piece.geometry.window;
+    };
+    const auto contactArea = [&](const TerrainFragment& first, const TerrainFragment& second) -> SurfaceMeasure {
+        const auto& source = windowFor(first);
+        const auto& target = windowFor(second);
+        const auto wall = oppositeCut(source.planes, target.planes);
+        if (!wall) {
+            return {};
+        }
+        auto overlap = source;
+        for (const auto& plane : target.planes) {
+            intersection::restrictWindow(overlap, plane);
+        }
+        return intersection::planeArea(overlap, cube, *wall);
+    };
+    return connect(sample, cube, pieces, contactArea, windowFor);
 }
 } // namespace derivean::world

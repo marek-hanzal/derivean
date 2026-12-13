@@ -3,16 +3,30 @@
 
 #include "world-balance/fn/Quantities.hpp"
 #include "world-body/fn/Ownership.hpp"
+#include "world-body/fn/Surface.hpp"
 #include "world-layout/fn/Connections.hpp"
 #include "world-layout/fn/Connectivity.hpp"
 #include "world-layout/fn/OccupiedSpace.hpp"
+#include "world-material/fn/TransportedStock.hpp"
 #include "world-strata/fn/StratumPieces.hpp"
-#include "world-volume/fn/Volume.hpp"
+#include "world-terrain-material/fn/TerrainMaterial.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <span>
 
 namespace derivean::world {
 namespace {
 
-bool accumulate(MaterialSample& sample, const MaterialView& view, MaterialShare& share, double volume) {
+bool accumulate(MaterialSample& sample, const MaterialView& view, MaterialRegion region, double volume,
+                std::size_t& shareIndex) {
+    const auto found = std::ranges::find(sample.shares, region, &MaterialShare::region);
+    shareIndex = static_cast<std::size_t>(found - sample.shares.begin());
+    if (found == sample.shares.end()) {
+        sample.shares.push_back({std::move(region)});
+    }
+    auto& share = sample.shares[shareIndex];
     share.volumeCubicMeters += volume;
     const auto& inventory = *view.inventory;
     for (const auto& owner : share.region.owners) {
@@ -75,19 +89,65 @@ bool addRoot(MaterialSample& sample, const MaterialInventory& inventory, const M
         if (amount <= 0.) {
             continue;
         }
-        auto region = pieceRegion(view, piece);
-        const auto found = std::ranges::find(sample.shares, region, &MaterialShare::region);
-        piece.share = static_cast<std::size_t>(found - sample.shares.begin());
-        if (found == sample.shares.end()) {
-            sample.shares.push_back({std::move(region)});
-        }
-        if (!accumulate(sample, view, sample.shares[piece.share], amount) ||
+        if (!accumulate(sample, view, pieceRegion(view, piece), amount, piece.share) ||
             !appendConnected(pieces, inventory, cube, piece)) {
             return false;
         }
         sum += amount;
     }
     return std::abs(sum - root.volumeCubicMeters) <= volume * 1.e-9;
+}
+
+bool sampleTerrain(MaterialSample& sample, const MaterialInventory& inventory, const MetricCube& cube,
+                   std::vector<TerrainFragment>& fragments) {
+    // Read each owning plane once per column, including with a one-plane archive cache.
+    std::ranges::stable_sort(fragments, {}, [](const TerrainFragment& fragment) -> const VolumeAddress& {
+        return fragment.geometry.owner;
+    });
+    for (auto first = fragments.begin(); first != fragments.end();) {
+        const auto& owner = first->geometry.owner;
+        const auto view = materialAt(inventory, owner);
+        // The reconstruction redistributes only the uniform upper stock and
+        // its empty exterior. Never erase a parcel or infer a missing stock.
+        if (inventory.layouts.contains(owner) || inventory.partIndex.contains(owner) ||
+            std::ranges::any_of(view.portions, isAdvected) ||
+            (surfaceSide(*inventory.grid, owner) < 0 && !view.portions.empty())) {
+            return false;
+        }
+        auto last = first;
+        double volume = 0.;
+        while (last != fragments.end() && last->geometry.owner == owner) {
+            volume += last->volumeCubicMeters;
+            ++last;
+        }
+        std::size_t share{};
+        if (!accumulate(sample, view, regionOf(view, nullptr), volume, share)) {
+            return false;
+        }
+        for (; first != last; ++first) {
+            first->share = share;
+        }
+    }
+    return connectTerrainPieces(sample, cube, fragments);
+}
+
+bool sampleRoots(MaterialSample& sample, const MaterialInventory& inventory, const MetricCube& cube,
+                 std::span<const VoxelPart> roots) {
+    std::vector<SpatialPiece> pieces;
+    std::optional<std::vector<VoxelPart>> displaced;
+    if (!inventory.surfaceDisplacementsMeters.empty() || !inventory.basalDisplacementsMeters.empty()) {
+        displaced = materialParts(inventory, cube, roots);
+        if (!displaced) {
+            return false;
+        }
+        roots = *displaced;
+    }
+    for (const auto& root : roots) {
+        if (!addRoot(sample, inventory, cube, root, pieces)) {
+            return false;
+        }
+    }
+    return connectPieces(sample, inventory, cube, pieces);
 }
 
 } // namespace
@@ -104,22 +164,13 @@ std::optional<MaterialSample> sampleMaterial(const MaterialInventory& inventory,
         return {};
     }
     MaterialSample sample;
-    std::vector<SpatialPiece> pieces;
-    std::span<const VoxelPart> roots = geometry->parts;
-    std::optional<std::vector<VoxelPart>> displaced;
-    if (!inventory.surfaceDisplacementsMeters.empty() || !inventory.basalDisplacementsMeters.empty()) {
-        displaced = materialParts(inventory, cube, roots);
-        if (!displaced) {
-            return {};
-        }
-        roots = *displaced;
+    std::vector<TerrainFragment> fragments;
+    if (inventory.terrain && !measureTerrain(inventory, cube, *geometry, fragments)) {
+        return {};
     }
-    for (const auto& root : roots) {
-        if (!addRoot(sample, inventory, cube, root, pieces)) {
-            return {};
-        }
-    }
-    if (!connectPieces(sample, inventory, cube, pieces)) {
+    const bool sampled = fragments.empty() ? sampleRoots(sample, inventory, cube, geometry->parts)
+                                           : sampleTerrain(sample, inventory, cube, fragments);
+    if (!sampled) {
         return {};
     }
     if (!partition.empty()) {
