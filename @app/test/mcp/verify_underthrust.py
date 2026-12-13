@@ -15,6 +15,7 @@ from underthrust_section import station_sites, verify_points, verify_section
 from verify_checkpoint_mcp import compare, save
 from verify_faults import GENERATION_SECONDS, cell_site, query, seconds
 from verify_planet_material_mcp import COOLING_DEPTH_METERS, signed_count
+from verify_relief import verify_magma
 from verify_thermal_evolution import verify_thermal_budget
 from verify_voxel_journey import OPTIONS, observe
 
@@ -74,7 +75,11 @@ def verify_subsets(opening, closing):
     original = stocks(opening)[0]
     current = stocks(closing)[0]
     specific_energy = cell["volume"]["materialProfile"]["specificInternalEnergyJoulesPerKilogram"]
-    remaining = original - sum(max(0, value) for value in counts(flow, "outwardMassCounts"))
+    # Incoming magma cannot undo a withdrawal from the opening host. Restore the
+    # ordinary outward transfer on its inward face before selecting outflows.
+    outward = counts(flow, "outwardMassCounts")
+    outward[4] += signed_count(cell["volume"]["relief"]["change"]["magmaMassGainCounts"])
+    remaining = original - sum(max(0, value) for value in outward)
     assert 0 <= remaining <= original, (original, remaining)
     # Withdraw old material before assigning any new origin. Rounding cumulative shares
     # in face order leaves the unmarked remainder in the same host stock.
@@ -180,6 +185,7 @@ def verify_underthrust(arguments, directory):
             closing = read_columns(client, state, indices)
             totals = {}
             for index in indices:
+                verify_magma(closing[index], opening[index])
                 verify_column(closing[index], origin[index], anchor, opening[index])
                 totals[index] = verify_subsets(opening[index], closing[index])
         host, source = (closing[index] for index in indices)

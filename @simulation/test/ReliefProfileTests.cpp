@@ -1,4 +1,4 @@
-// 292 lines. One seam fixture checks both directions, physical attribution, serialization and rejection.
+// 365 lines. One seam fixture checks both directions, physical attribution, serialization and rejection.
 #include "SimulationTestSupport.hpp"
 #include "hydrostatics/fn/Hydrostatics.hpp"
 #include "mantle-transport/fn/BuildMantleNetwork.hpp"
@@ -18,6 +18,8 @@ namespace {
 constexpr unsigned panelWidth = 11;
 constexpr double radius = planet::planetReferenceRadiusMeters;
 constexpr double base = radius * 63. / 64.;
+// Up to 32 binary64 roundings in the forward and inverse sector calculations at a scale of 70 m.
+constexpr double tolerance = 32. * 70. * std::numeric_limits<double>::epsilon();
 
 world::MaterialInventory smallPlanet() {
     const auto grid = world::buildWorldGrid(panelWidth, planet::referenceRadiiMeters, radius);
@@ -38,7 +40,7 @@ world::QuantityCount counts(double kilograms) {
 }
 
 void checkProbe(int& failures, const planet::PlanetMaterials& materials, std::uint32_t cell, unsigned side,
-                world::QuantityCount surfaceGain, world::QuantityCount basalGain) {
+                world::QuantityCount surfaceGain, world::QuantityCount basalGain, world::QuantityCount magma = 0) {
     const auto direction = materials.inventory->grid->cellDirections.at(cell);
     const auto upper = planet::describeVolume(materials, direction, 750.);
     const auto lower = planet::describeVolume(materials, direction, 120000.);
@@ -65,20 +67,91 @@ void checkProbe(int& failures, const planet::PlanetMaterials& materials, std::ui
             change.at("compensationMassGainCounts") == world::encodeCount(basalGain + surfaceGain / 3) &&
             top.at("outwardSheetMassCounts").at(side) == world::encodeCount(-surfaceGain / 3) &&
             bottom.at("outwardSheetMassCounts").at(side) == world::encodeCount(0) &&
-            change.at("surfaceMassGainCounts") == world::encodeCount(surfaceGain) &&
-            change.at("basalMassGainCounts") == world::encodeCount(basalGain) &&
+            change.at("magmaMassGainCounts") == world::encodeCount(magma) &&
+            change.at("magmaMassGainKilograms") == world::massKilograms({.mass = magma}) &&
+            (magma ? change.at("magmaHeightGainMeters") > 0. : change.at("magmaHeightGainMeters") == 0.) &&
+            change.at("surfaceMassGainCounts") == world::encodeCount(surfaceGain + magma) &&
+            change.at("basalMassGainCounts") == world::encodeCount(basalGain - magma) &&
             change.at("massFractionBits") == world::massFractionBits &&
             top.at("massGainCounts") == change.at("surfaceMassGainCounts") &&
             bottom.at("massGainCounts") == change.at("basalMassGainCounts") &&
             bottom.at("openingBasalDisplacementMeters") == change.at("openingBasalDisplacementMeters") &&
             top.at("openingHeightMeters") == change.at("openingSurfaceHeightMeters"),
-        "Both exact gains on this side of the panel seam agree with the six net faces including circulation");
+        "Both gains agree with the six net faces while sheet and pressure isolate the lateral transfers");
     requireSimulationCondition(failures,
                                top.at("outwardSurfaceMassCounts").at(side) == world::encodeCount(-surfaceGain) &&
                                    bottom.at("outwardBasalMassCounts").at(side) == world::encodeCount(-basalGain) &&
                                    top.at("outwardBasalMassCounts").at(side) == world::encodeCount(0) &&
                                    bottom.at("outwardSurfaceMassCounts").at(side) == world::encodeCount(0),
                                "Each adjustment appears only on its own layer and points out of the selected cell");
+}
+
+void checkMagmaExchange(int& failures, const planet::PlanetMaterials& materials, planet::MantleFlow& flow,
+                        const planet::MantleEdge& edge, const planet::ReliefChange& lateral) {
+    const auto cell = edge.first;
+    const auto& grid = *materials.inventory->grid;
+    const auto direction = grid.cellDirections.at(cell);
+    auto& radial = flow.transfers.at(flow.transfers.size() - grid.totalCellCount + cell).mass;
+    flow.magmaPaths = {{.cellIndex = cell, .markerIndex = 0, .direction = direction},
+                       {.cellIndex = cell, .markerIndex = 1, .direction = direction}};
+    const auto change = [&] {
+        return planet::reliefProfile(materials, cell).value().change.value();
+    };
+    const auto blocked = change();
+    requireSimulationCondition(failures,
+                               blocked.magmaMassGainCounts == 0 && blocked.magmaHeightGainMeters == 0. &&
+                                   blocked.surfaceMassGainCounts == lateral.surfaceMassGainCounts &&
+                                   blocked.basalMassGainCounts == lateral.basalMassGainCounts,
+                               "Two blocked paths leave the original lateral gains unchanged");
+
+    flow.magmaPaths[1].transfer = {.extracted = {.mass = 1}, .delivered = {.mass = 1}};
+    ++radial;
+    const auto single = change();
+    requireSimulationCondition(failures,
+                               single.magmaMassGainCounts == 1 && single.magmaHeightGainMeters > 0. &&
+                                   single.surfaceMassGainCounts == lateral.surfaceMassGainCounts + 1 &&
+                                   single.basalMassGainCounts == lateral.basalMassGainCounts - 1,
+                               "One count of ascending magma survives a net downward face of 16 counts");
+
+    // The first marker stalls in the upper stock. Only the single count reaches the lip.
+    constexpr double kilograms = 0x1p52;
+    const auto intrusion = counts(kilograms);
+    flow.magmaPaths[0].transfer.extracted.mass = intrusion;
+    radial += intrusion;
+    const auto mixed = change();
+    checkProbe(failures, materials, cell, edge.firstSide, lateral.surfaceMassGainCounts, lateral.basalMassGainCounts,
+               intrusion + 1);
+    checkProbe(failures, materials, edge.second, edge.secondSide, -lateral.surfaceMassGainCounts,
+               -lateral.basalMassGainCounts);
+    requireSimulationCondition(failures,
+                               mixed.sheetHeightGainMeters == lateral.sheetHeightGainMeters &&
+                                   mixed.upperAdjustmentHeightGainMeters == lateral.upperAdjustmentHeightGainMeters &&
+                                   mixed.compensationHeightGainMeters == lateral.compensationHeightGainMeters,
+                               "Magma leaves each lateral height contribution unchanged");
+    const auto& network = *materials.network;
+    const double area = grid.cellAreasSquareMeters.at(cell);
+    const double upper = kilograms / network.densityKilogramsPerCubicMeter / area;
+    const double lower = kilograms / network.basalDensityKilogramsPerCubicMeter / area;
+    const double before = materials.inventory->surfaceDisplacementsMeters.at(cell);
+    // Allow rounding in both separate volume projections and the inverse sector at the larger input scale.
+    requireSimulationNear(failures, "Magma moves equal mass between stocks at their respective densities",
+                          sweptDepth(radius + before, mixed.magmaHeightGainMeters), upper - lower,
+                          32. * upper * std::numeric_limits<double>::epsilon(), "m");
+    requireSimulationNear(failures, "Two stock changes and four processes",
+                          mixed.surfaceHeightGainMeters + mixed.basalHeightGainMeters,
+                          mixed.sheetHeightGainMeters + mixed.upperAdjustmentHeightGainMeters +
+                              mixed.compensationHeightGainMeters + mixed.magmaHeightGainMeters,
+                          tolerance, "m");
+    auto& incoming = flow.transfers.at(flow.transfers.size() - 2 * grid.totalCellCount + cell).mass;
+    ++incoming;
+    requireSimulationCondition(failures, !planet::reliefProfile(materials, cell),
+                               "Reject a lower stock imbalance of one count even when the upper gain agrees");
+    --incoming;
+    --radial;
+    requireSimulationCondition(failures, !planet::reliefProfile(materials, cell),
+                               "Reject one missing radial count even when the column total is conserved");
+    radial -= intrusion;
+    flow.magmaPaths.clear();
 }
 
 } // namespace
@@ -144,7 +217,7 @@ int runReliefProfileTests() {
     flow->sheetTransfers[index] = -surfaceGain / 3;
     flow->surfaceTransfers[index] = -surfaceGain;
     flow->basalTransfers[index] = -basalGain;
-    constexpr world::QuantityCount loop = 17;
+    constexpr world::QuantityCount loop = -17;
     flow->transfers[3 * edges + index].mass = -surfaceGain + loop;
     flow->transfers[2 * edges + index].mass = -basalGain - loop;
     flow->transfers[4 * edges + 2 * width + edge.first].mass = loop;
@@ -160,8 +233,6 @@ int runReliefProfileTests() {
                                    change.basalMassGainCounts == basalGain && change.surfaceMassGainKilograms > 0. &&
                                    change.basalMassGainKilograms < 0.,
                                "A gain of upper material and loss of underlying material thicken the upper stock");
-    // Up to 32 binary64 roundings in the forward and inverse sector calculations at a scale of 70 m.
-    constexpr double tolerance = 32. * 70. * std::numeric_limits<double>::epsilon();
     requireSimulationNear(failures, "Surface-only change at opening base -32.25 m",
                           sweptDepth(radius, opening + change.surfaceHeightGainMeters) - sweptDepth(radius, opening),
                           surfaceDepth, tolerance, "m");
@@ -186,6 +257,8 @@ int runReliefProfileTests() {
                           pressure(opening, openingBase), 2.e-9, "Pa");
     requireSimulationNear(failures, "Pressure at the confirmed interfaces", profile.pressureAnomalyPascals,
                           pressure(closing, closingBase), 2.e-9, "Pa");
+
+    checkMagmaExchange(failures, materials, *flow, edge, change);
 
     // A connected sheet moves a positive upper mass and displaces exactly its mass below.
     flow->sheetTransfers[index] = -surfaceGain;
@@ -278,7 +351,7 @@ int runReliefArchiveTests() {
         bool valid = true;
         for (std::uint32_t cell = 0; cell < width; ++cell) {
             const auto profile = planet::reliefProfile(materials, cell);
-            valid = valid && profile && profile->uncompensatedHeightMeters > 1.e-12;
+            valid = valid && profile && !profile->change && profile->uncompensatedHeightMeters > 1.e-12;
         }
         const auto residency = world::blockResidency(*stored);
         requireSimulationCondition(

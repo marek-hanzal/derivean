@@ -24,10 +24,23 @@ std::optional<double> pressureAtInterfaces(const IsostaticProfile& reference, do
     return compensationPressurePascals(reference, base, height);
 }
 
+// Only the selected profile inspects markers. Intrusions and liquid at the lip
+// both entered the same upper stock during this interval.
+bool matchesMagmaPaths(const MantleFlow& flow, std::uint32_t cell, world::QuantityCount expected) {
+    world::QuantityCount extracted{};
+    for (const auto& path : flow.magmaPaths) {
+        const auto mass = path.transfer.extracted.mass;
+        if (path.cellIndex == cell && (mass < 0 || __builtin_add_overflow(extracted, mass, &extracted))) {
+            return false;
+        }
+    }
+    return extracted == expected;
+}
+
 std::optional<ReliefChange> reliefChange(const IsostaticProfile& reference, const MantleNetwork& network,
                                          const MantleFlow& flow, const world::WorldGrid& grid, std::uint32_t cell) {
     const auto transfers = reliefTransfers(network, flow, grid.totalCellCount, cell);
-    if (!transfers) {
+    if (!transfers || !matchesMagmaPaths(flow, cell, transfers->magmaMassGainCounts)) {
         return {};
     }
     const double openingHeight = flow.openingHeightsMeters[cell];
@@ -53,19 +66,21 @@ std::optional<ReliefChange> reliefChange(const IsostaticProfile& reference, cons
     if (!basalRise) {
         return {};
     }
-    // The displaced basal mass includes the return of the connected sheet.
-    // Isolate both normal transfers in counts. Apply the sheet as a single
-    // volume contrast, avoiding subtraction of two nearly equal heights.
+    // Exclude the radial transfer and the sheet return before projecting either
+    // lateral pressure adjustment to kilograms. Both paired processes move equal
+    // masses between stocks. Apply each as a single volume contrast.
     world::QuantityCount upperAdjustment{}, compensation{};
-    if (__builtin_sub_overflow(transfers->surfaceMassGainCounts, transfers->sheetMassGainCounts, &upperAdjustment) ||
-        __builtin_add_overflow(transfers->basalMassGainCounts, transfers->sheetMassGainCounts, &compensation)) {
+    if (__builtin_sub_overflow(transfers->surfaceMassGainCounts, transfers->magmaMassGainCounts, &upperAdjustment) ||
+        __builtin_add_overflow(transfers->basalMassGainCounts, transfers->magmaMassGainCounts, &compensation) ||
+        __builtin_sub_overflow(upperAdjustment, transfers->sheetMassGainCounts, &upperAdjustment) ||
+        __builtin_add_overflow(compensation, transfers->sheetMassGainCounts, &compensation)) {
         return {};
     }
     const double upperDensity = reference.surfaceDensityKilogramsPerCubicMeter;
     const double lowerDensity = reference.basalDensityKilogramsPerCubicMeter;
+    const double contrast = (lowerDensity - upperDensity) / lowerDensity;
     const double sheetMass = world::massKilograms({.mass = transfers->sheetMassGainCounts});
-    const auto sheetRise =
-        rise(openingHeight, upperDensity, sheetMass * ((lowerDensity - upperDensity) / lowerDensity));
+    const auto sheetRise = rise(openingHeight, upperDensity, sheetMass * contrast);
     if (!sheetRise) {
         return {};
     }
@@ -79,6 +94,11 @@ std::optional<ReliefChange> reliefChange(const IsostaticProfile& reference, cons
     if (!compensationRise) {
         return {};
     }
+    const double magmaMass = world::massKilograms({.mass = transfers->magmaMassGainCounts});
+    const auto magmaRise = rise(afterSheet + *adjustmentRise + *compensationRise, upperDensity, magmaMass * contrast);
+    if (!magmaRise) {
+        return {};
+    }
     return ReliefChange{.durationSeconds = flow.durationSeconds,
                         .openingSurfaceHeightMeters = openingHeight,
                         .openingBasalDisplacementMeters = openingBase,
@@ -87,14 +107,17 @@ std::optional<ReliefChange> reliefChange(const IsostaticProfile& reference, cons
                         .openingUpperSupportMeters = flow.openingUpperSupportMeters[cell],
                         .surfaceMassGainKilograms = surfaceGain,
                         .basalMassGainKilograms = basalGain,
+                        .magmaMassGainKilograms = magmaMass,
                         .surfaceHeightGainMeters = *surfaceRise,
                         .basalHeightGainMeters = *basalRise,
                         .sheetHeightGainMeters = *sheetRise,
                         .upperAdjustmentHeightGainMeters = *adjustmentRise,
                         .compensationHeightGainMeters = *compensationRise,
+                        .magmaHeightGainMeters = *magmaRise,
                         .upperAdjustmentMassGainCounts = upperAdjustment,
                         .compensationMassGainCounts = compensation,
                         .sheetMassGainCounts = transfers->sheetMassGainCounts,
+                        .magmaMassGainCounts = transfers->magmaMassGainCounts,
                         .surfaceMassGainCounts = transfers->surfaceMassGainCounts,
                         .basalMassGainCounts = transfers->basalMassGainCounts};
 }

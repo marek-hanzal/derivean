@@ -9,9 +9,10 @@ import tempfile
 import time
 
 from mcp_client import discover, open_game
-from relief_columns import BASE_RADIUS, COMPENSATION_RADIUS, check, counts, verify_column
+from relief_columns import BASE_RADIUS, COMPENSATION_RADIUS, COUNTS_PER_KILOGRAM, check, counts, verify_column
 from verify_faults import GENERATION_SECONDS, seconds
-from verify_planet_material_mcp import OUTER_RADIUS_METERS, RADIUS_METERS, TOP_SILICATE_PLANE, sector_volume
+from verify_planet_material_mcp import (OUTER_RADIUS_METERS, RADIUS_METERS, TOP_SILICATE_PLANE, sector_volume,
+                                        signed_count)
 from verify_surface_mcp import verify_snapshot
 
 # Two sides of a panel join. The first interval lasts 2^20 s. The last starts at 2^57 s
@@ -47,7 +48,7 @@ def compare_query(actual, expected):
     for field in ("seed", "snapshotRevision", "cellIndex", "totalCellCount", "areaSquareMeters"):
         assert actual[field] == expected[field], (site, field, actual[field], expected[field])
     assert seconds(actual["observedClock"]) == seconds(expected["observedClock"]), site
-    for field in ("depthMeters", "address", "materialProfile", "relief", "mantleFlow"):
+    for field in ("depthMeters", "address", "materialProfile", "relief", "mantleFlow", "magma"):
         assert actual["volume"].get(field) == expected["volume"].get(field), (site, field, "CLI mismatch")
 
 
@@ -103,6 +104,28 @@ def verify_boundaries(client, state, column):
         assert displaced == (seconds(state["elapsedClock"]) > 0), (index, boundary, edges, "displaced owner")
 
 
+def verify_magma(column, opening):
+    surface, basal = column
+    site = surface["cellIndex"], surface["observedClock"]
+    volume = surface["volume"]
+    assert volume.get("magma") == basal["volume"].get("magma"), site
+    if "change" not in volume["relief"]:
+        assert "paths" not in volume.get("magma", {}), site
+        return
+    change = volume["relief"]["change"]
+    magma = volume["magma"]
+    assert magma["start"] == volume["mantleFlow"]["start"] and magma["durationSeconds"] == change["durationSeconds"]
+    # Both the stalled material and arrivals are already part of the upper gain.
+    extracted = sum(signed_count(path["transfer"]["extracted"]["massCounts"]) for path in magma["paths"])
+    assert signed_count(change["magmaMassGainCounts"]) == extracted >= 0, (site, extracted, "mass counts")
+    assert change["magmaMassGainKilograms"] == extracted / COUNTS_PER_KILOGRAM, site
+    if opening is not None:
+        previous = opening[0]["volume"].get("magma")
+        before = signed_count(previous["byCell"]["extracted"]["massCounts"]) if previous else 0
+        after = signed_count(magma["byCell"]["extracted"]["massCounts"])
+        assert after - before == extracted, (site, before, after, extracted, "mass counts")
+
+
 def verify_transfers(columns):
     for position, field in enumerate(("outwardSurfaceMassCounts", "outwardBasalMassCounts")):
         cell = columns[CORNER][position]
@@ -138,6 +161,7 @@ def survey(client, state, history, anchor):
     initial = history.get(0, columns)
     for index, column in columns.items():
         opening = history[anchor][index] if anchor in history else None
+        verify_magma(column, opening)
         verify_column(column, initial[index], anchor, opening)
     for index in (CORNER, ACROSS_SEAM):
         verify_boundaries(client, state, columns[index])
