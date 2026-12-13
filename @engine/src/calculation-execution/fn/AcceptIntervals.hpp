@@ -1,5 +1,6 @@
 #pragma once
 #include "calculation-execution/fn/RefineInterval.hpp"
+#include "calculation-execution/fn/RejectValidation.hpp"
 #include "matter/fn/CommitMatter.hpp"
 
 namespace derivean::engine::execution::detail {
@@ -66,7 +67,7 @@ template <typename Attempt> Evaluation acceptIntervals(Attempt& attempt) {
     if (auto valid =
             std::as_const(attempt.bindings).validate(std::as_const(*attempt.working), std::as_const(candidate));
         !valid) {
-        return reject(attempt.current, valid.error());
+        return rejectValidation(attempt.groups, valid.error());
     }
     attempt.working = std::move(candidate);
     attempt.counts.acceptedIntervals += attempt.groups.size();

@@ -98,6 +98,41 @@ void checkAttempts(WorkQueue& workers) {
             "a balance alone cannot accept an unconverged iteration");
 }
 
+void checkDiagnostics(WorkQueue& workers) {
+    // The first plan node shares the same frame but only the second requests a cut.
+    using Shared = Graph<Source<Context>, Source<Initial>, Node<"first", "outside", independent>,
+                         Node<"request", "paired", propose>, Iteration<Previous, Initial, Next>>;
+    auto initial = initialSample();
+    initial.continuation.pendingJoules = 6;
+    Store store(initial);
+    const auto base = store.read();
+    const auto root = interval::rootInterval(1);
+    Trace trace;
+    const auto longSample = chronology::prepareDayTimeSample(base->time, 2).value();
+    auto limited = execution::beginSample<Shared>(store, base, longSample, ControlBindings{longSample.physical, trace},
+                                                  {{1, "paired", 1, root}, {1, "outside", 2, root}}, {2, 0});
+    const auto split = executeSample(limited, workers);
+    const bool located = !split && split.error().occurrence.node == 1 && split.error().occurrence.area == 1 &&
+                         split.error().occurrence.interval == root &&
+                         split.error().reason.contains("subdivision limit") && store.read() == base;
+    const auto shortSample = chronology::prepareDayTimeSample(base->time, 1).value();
+    auto broken =
+        execution::beginSample<Control>(store, base, shortSample, ControlBindings{shortSample.physical, trace, true},
+                                        {{1, "paired", 1, root}, {2, "outside", 2, root}});
+    const auto imbalance = executeSample(broken, workers);
+    const bool joint = !imbalance && imbalance.error().occurrence.node == noIndex &&
+                       imbalance.error().reason.contains("area 1 node propose") &&
+                       imbalance.error().reason.contains("area 2 node separate") &&
+                       imbalance.error().reason.contains("energy imbalance") && store.read() == base;
+    if (!located || !joint) {
+        std::fprintf(stderr, "Expected cut at node 1 area 1 and joint balance failure, got node %u area %llu and %s\n",
+                     split ? noIndex : split.error().occurrence.node,
+                     split ? 0ULL : static_cast<unsigned long long>(split.error().occurrence.area),
+                     imbalance ? "commit" : imbalance.error().reason.c_str());
+        throw std::runtime_error("incorrect execution diagnostics");
+    }
+}
+
 void checkSequence(WorkQueue& workers) {
     auto initial = initialSample();
     initial.time = chronology::deepTimeBoundary(0, 7).value();
@@ -185,6 +220,7 @@ bool checkExecution() try {
     WorkQueue workers(3);
     checkRetry(workers);
     checkAttempts(workers);
+    checkDiagnostics(workers);
     checkSequence(workers);
     checkLateResult(workers);
     require(checkWakeIteration(), "late activation");

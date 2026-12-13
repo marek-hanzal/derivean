@@ -40,8 +40,8 @@ Evaluation decide(ExecutionGroup<Graph>& group, const Occurrence& occurrence,
         }
         return reject(occurrence, "subdivision does not shorten interval");
     }
-    if (!group.cut || *interval::positionIdentity(*local) < *interval::positionIdentity(*group.cut)) {
-        group.cut = *local;
+    if (!group.cut || *interval::positionIdentity(*local) < *interval::positionIdentity(group.cut->position)) {
+        group.cut = Subdivision{*local, occurrence.node};
     }
     return {};
 }
@@ -92,16 +92,14 @@ template <class Graph> void resetInterval(ExecutionGroup<Graph>& group) {
 template <class Graph>
 Evaluation split(ExecutionGroup<Graph>& group, const ExecutionLimits& limits, const auto& bindings,
                  ExecutionCounts& counts) {
-    const auto& occurrence = *std::ranges::find_if(group.occurrences, [&](const auto& entry) {
-        return entry.interval == group.cut->interval;
-    });
+    const auto& occurrence = group.occurrences[group.cut->requester];
     if (counts.subdivisions >= limits.maximumSubdivisions) {
         return reject(occurrence, "sample subdivision limit exhausted");
     }
     auto right = group.roots;
     for (std::size_t index = 0; index < right.size(); ++index) {
         auto& root = group.roots[index];
-        const auto cut = interval::transferPosition(*group.cut, root.interval);
+        const auto cut = interval::transferPosition(group.cut->position, root.interval);
         if (!cut) {
             return reject(occurrence, "cut outside coupled interval");
         }
