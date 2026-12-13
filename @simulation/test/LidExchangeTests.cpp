@@ -38,9 +38,17 @@ constexpr unsigned width = 6;
 constexpr unsigned basal = 2 * width;
 constexpr unsigned surface = 3 * width;
 constexpr std::array radii{1., 2., 3., 4., 5., 6.};
-const HydrostaticProfile profile{{{5., 500000. * std::numbers::pi, 0., 3000.}}};
+
+HydrostaticProfile testProfile() {
+    return {{{5., 500000. * std::numbers::pi, 0., 3000.}}};
+}
+
 constexpr MantleResponse response{.dynamicViscosityPascalSeconds = 1000., .expansivityPerKelvin = 3.e-5};
-const std::vector<MantleResponse> responses(4 * width, response);
+constexpr auto responses = [] {
+    std::array<MantleResponse, 4 * width> result{};
+    result.fill(response);
+    return result;
+}();
 
 // Uniform sphere. Analytic Stokes branch, Re < 1e-6 for all these drops.
 // The full face area follows from the solid angle of a panel.
@@ -82,7 +90,7 @@ void checkExchange(int& failures, const world::WorldGrid& grid, double seconds) 
     std::vector<double> conductance;
     MantleFlow flow;
     if (!diffuse(columns, {}, seconds, opening) ||
-        !mixingConductances(columns, grid, profile, responses, opening, conductance) ||
+        !mixingConductances(columns, grid, testProfile(), responses, opening, conductance) ||
         !transferMixingHeat(columns, conductance, seconds, &flow)) {
         requireSimulationCondition(failures, false, "Solve the six independent two-reservoir exchanges");
         return;
@@ -124,7 +132,7 @@ void checkSubdividedArea(int& failures) {
     columns.temperatureKelvin.assign(3 * count, 2500.);
     columns.temperatureKelvin.resize(4 * count, 1597.947888);
     std::vector<double> conductance;
-    if (!mixingConductances(columns, *grid, profile, localResponses, opening, conductance)) {
+    if (!mixingConductances(columns, *grid, testProfile(), localResponses, opening, conductance)) {
         requireSimulationCondition(failures, false, "Resolve half-open surface on 54 cells");
         return;
     }
@@ -142,7 +150,7 @@ void checkConduction(int& failures, const world::WorldGrid& grid) {
     // surface solidus during conduction. The interval started sealed.
     constexpr std::array contacts{ThermalContact{basal, surface, basal, surface, 2.}};
     if (!diffuse(columns, contacts, 50., opening) ||
-        !mixingConductances(columns, grid, profile, responses, opening, conductance)) {
+        !mixingConductances(columns, grid, testProfile(), responses, opening, conductance)) {
         requireSimulationCondition(failures, false, "Conduct through a cold plate before mixing");
         return;
     }
@@ -158,7 +166,7 @@ void checkConduction(int& failures, const world::WorldGrid& grid) {
                                "No mixing through the initially solid face even after heating to 1460 kJ/kg");
     requireSimulationCondition(failures,
                                diffuse(columns, {}, 1., opening) &&
-                                   mixingConductances(columns, grid, profile, responses, opening, conductance) &&
+                                   mixingConductances(columns, grid, testProfile(), responses, opening, conductance) &&
                                    conductance[basal] > 0.,
                                "Exchange resumes at the next opening state");
 }
@@ -174,7 +182,7 @@ void checkLocality(int& failures, const world::WorldGrid& grid) {
     columns.temperatureKelvin[0] = 2700.;
     columns.temperatureKelvin[width] = 2600.;
     auto exchange = [&] {
-        return mixingConductances(columns, grid, profile, responses, opening, conductance);
+        return mixingConductances(columns, grid, testProfile(), responses, opening, conductance);
     };
     if (!exchange()) {
         requireSimulationCondition(failures, false, "Mix below the cold surface");
@@ -194,9 +202,9 @@ void checkLocality(int& failures, const world::WorldGrid& grid) {
     expected[basal] = 0.;
     requireSimulationCondition(failures, exchange() && conductance == expected, "Cooling restores the sealed face");
     opening[0] = NAN;
-    requireSimulationCondition(failures,
-                               !exchange() && !mixingConductances(columns, grid, profile, responses, {}, conductance),
-                               "Reject nonfinite or missing opening energy");
+    requireSimulationCondition(
+        failures, !exchange() && !mixingConductances(columns, grid, testProfile(), responses, {}, conductance),
+        "Reject nonfinite or missing opening energy");
 }
 
 } // namespace
