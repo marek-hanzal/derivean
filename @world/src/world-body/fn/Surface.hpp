@@ -5,6 +5,8 @@
 
 namespace derivean::world {
 
+struct TerrainColumn;
+
 // With no basal field, move as few material boundaries as
 // possible while sharing contraction over at least twice the displacement.
 // The two ends of the spherical domain remain fixed.
@@ -37,5 +39,11 @@ namespace derivean::world {
 [[nodiscard]] int surfaceSide(const WorldGrid& grid, const VolumeAddress& root);
 [[nodiscard]] double surfaceDisplacementMeters(const MaterialInventory& inventory, const VolumeAddress& root);
 [[nodiscard]] double surfaceVolumeChangeCubicMeters(const MaterialInventory& inventory, const VolumeAddress& root);
+// The radial overload resolves the mean column, including the displaced base.
 [[nodiscard]] VolumeAddress displacedOwner(const MaterialInventory& inventory, VolumeAddress root, double radiusMeters);
+[[nodiscard]] VolumeAddress displacedOwner(const MaterialInventory& inventory, VolumeAddress root,
+                                           Vector3Double pointMeters);
+// A depth probe already knows its exact height and samples the column once for both ownership and reporting.
+[[nodiscard]] VolumeAddress terrainOwner(const WorldGrid& grid, VolumeAddress radialOwner, const TerrainColumn& column,
+                                         double heightMeters);
 } // namespace derivean::world
