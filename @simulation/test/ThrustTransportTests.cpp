@@ -63,7 +63,7 @@ MantleFlow transport(int& failures, const PlanetMaterials& materials, SilicateCo
 
 void checkSection(int& failures, const PlanetMaterials& materials, const SilicateColumnState& closing,
                   const MantleWorkspace& workspace, const MantleFlow& flow) {
-    const auto published = publishSilicateColumns(materials, closing, workspace.underthrusts, nullptr, nullptr);
+    const auto published = publishSilicateColumns(materials, closing, workspace.underthrusts, nullptr, nullptr, {});
     const auto& inventory = *published->inventory;
     const auto& body = inventory.underthrusts.at(0);
     const auto section = world::underthrustSection(inventory, body).value();

@@ -4,6 +4,7 @@
 #include "planet/fn/EvaluatePlanet.hpp"
 #include "thermal-evolution/fn/HeatInterval.hpp"
 #include "thermal-evolution/fn/SilicateColumns.hpp"
+#include "world-magma/fn/ValidateMagma.hpp"
 #include "world-underthrust/fn/UnderthrustSection.hpp"
 
 #include <span>
@@ -72,6 +73,7 @@ bool evolveHeat(const PlanetState& confirmed, PlanetState& candidate,
     // A partial observation already contains the tentative transfers. Restart
     // its portions at the same boundary as the recovered mass and energy.
     workspace.underthrusts = replay ? previous->openingUnderthrusts : confirmed.materials->inventory->underthrusts;
+    workspace.magma = replay ? previous->openingMagma : confirmed.materials->inventory->magma;
     while (time::compareSimulationClocks(history.anchor, target) < 0) {
         if (progress && progress->cancelled.load(std::memory_order_relaxed)) {
             return false;
@@ -132,10 +134,10 @@ bool evolveHeat(const PlanetState& confirmed, PlanetState& candidate,
         return false;
     }
     auto materials = publishSilicateColumns(*confirmed.materials, columns, std::move(workspace.underthrusts),
-                                            std::move(flow), std::move(survey));
+                                            std::move(flow), std::move(survey), std::move(workspace.magma));
     // The final stocks and both moving faces must support every buried section.
     // Accept exactly the geometry a subsequent checkpoint will reconstruct.
-    if (!materials || !world::validUnderthrusts(*materials->inventory)) {
+    if (!materials || !world::validUnderthrusts(*materials->inventory) || !world::validMagma(*materials->inventory)) {
         return false;
     }
     candidate.spinProjection = std::move(spin);

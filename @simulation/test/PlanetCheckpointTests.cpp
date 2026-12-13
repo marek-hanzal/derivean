@@ -272,8 +272,8 @@ void checkRejection(int& failures, const std::filesystem::path& path, const plan
     world::archive::Decoder decoder{continuation};
     std::uint32_t version{};
     decoder(version);
-    requireSimulationCondition(failures, version == 18, "Underthrust continuation requires physics version 18");
-    continuation.at(0) = std::byte{17};
+    requireSimulationCondition(failures, version == 19, "Magma continuation requires physics version 19");
+    continuation.at(0) = std::byte{18};
     world::saveInventory(path, *start.materials->inventory, continuation);
     bool incompatible = false;
     try {

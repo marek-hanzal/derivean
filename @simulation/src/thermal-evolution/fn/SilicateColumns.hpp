@@ -101,9 +101,10 @@ namespace derivean::simulation::planet {
 
 [[nodiscard]] inline std::shared_ptr<const PlanetMaterials> publishSilicateColumns(
     const PlanetMaterials& previous, const SilicateColumnState& columns, std::vector<world::Underthrust> underthrusts,
-    std::shared_ptr<const MantleFlow> flow, std::shared_ptr<const FaultSurvey> survey) {
+    std::shared_ptr<const MantleFlow> flow, std::shared_ptr<const FaultSurvey> survey, world::MagmaInventory magma) {
     auto inventory = *previous.inventory;
     inventory.terrain.reset();
+    inventory.magma = std::move(magma);
     inventory.underthrusts = std::move(underthrusts);
     inventory.surfaceDisplacementsMeters = columns.heightMeters;
     inventory.basalDisplacementsMeters = columns.basalDisplacementsMeters;

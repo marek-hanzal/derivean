@@ -135,6 +135,7 @@ namespace derivean::simulation::planet {
     workspace.faults.openingHeightsMeters = columns.heightMeters;
     if (flow) {
         flow->openingUnderthrusts = workspace.underthrusts;
+        flow->openingMagma = workspace.magma;
     }
     if (!transferMixingHeat(columns, reuse ? *previous->conductanceWattsPerKelvin : workspace.conductances, seconds,
                             flow) ||
