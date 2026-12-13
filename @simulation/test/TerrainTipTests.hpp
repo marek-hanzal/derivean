@@ -1,16 +1,47 @@
 #pragma once
 
 #include "SimulationTestSupport.hpp"
+#include "world-contact/fn/Window.hpp"
 #include "world-layout/fn/SampleMaterial.hpp"
 #include "world-terrain/fn/BuildTerrain.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include "world-voxel/constant/VoxelSize.hpp"
 
 #include <cmath>
+#include <limits>
 
 namespace derivean::simulation::test {
 
-void checkTerrainTips(int& failures, world::MaterialInventory& inventory, const auto& measure) {
+inline void checkShallowCuts(int& failures) {
+    using namespace world;
+    const MetricCube cube{{}, {Vector3Double{1., 0., 0.}, {0., 1., 0.}, {0., 0., 1.}}, 1.};
+    const CutPlane wall{{0., 1., 0.}, .32};
+    constexpr double slope = 1.e-10;
+    for (double orientation : {-1., 1.}) {
+        ContactWindow window;
+        for (const auto& axis : cube.axes) {
+            for (double sign : {-1., 1.}) {
+                intersection::restrictWindow(window, {scaleVector(axis, sign), .5});
+            }
+        }
+        const CutPlane side{{slope, orientation, 0.}, orientation * wall.distanceMeters + .1 * slope};
+        intersection::restrictWindow(window, wall);
+        intersection::restrictWindow(window, side);
+        // At y=0.32 the second cut ends near x=0.1. Use the actual
+        // binary64 plane intercepts and allow roundoff on the unit cube.
+        const double width = .5 + (side.distanceMeters - orientation * wall.distanceMeters) / slope;
+        constexpr double tolerance = 128. * std::numeric_limits<double>::epsilon();
+        const double area = intersection::planeArea(window, cube, wall).area;
+        requireSimulationNear(failures, "Shallow cut at y=0.32, slope 1e-10", area, width, tolerance, "m^2");
+        if (orientation < 0.) {
+            requireSimulationNear(failures, "Triangular wedge between almost opposite walls",
+                                  intersection::windowVolume(window, cube), .5 * slope * width * width, tolerance,
+                                  "m^3");
+        }
+    }
+}
+
+void checkTerrainTips(int& failures, world::MaterialInventory inventory, const auto& measure) {
     using namespace world;
     const auto original = inventory.terrain->rifts.front();
     auto rift = original;
@@ -84,7 +115,16 @@ void checkTerrainTips(int& failures, world::MaterialInventory& inventory, const 
         check("Both ends inside one probe", 0., 0., edge / 2., edge, 7. / 2048.);
         check("Conserved rock across three strips", 0., 0., 0., edge, .5);
     }
+    checkShallowCuts(failures);
     rift = original;
+    rift.halfLengthMeters = .04;
+    rift.tipLengthMeters = 1.e-7;
+    if (publish()) {
+        // A rectangular slot removes 0.08/0.125 of the bed. The two
+        // tips change the resulting fraction by at most 2e-7/0.125.
+        check("Submicrometre tips with a wide opening", 0., 0., 0., edge, .18);
+    }
+    rift.tipLengthMeters = 0.;
     rift.halfLengthMeters = 16.;
     if (publish()) {
         check("A rectangular end still exposes a full wall", 0., 16., 0., edge, .25);
