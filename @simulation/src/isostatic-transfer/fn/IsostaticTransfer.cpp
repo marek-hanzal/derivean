@@ -15,7 +15,8 @@ namespace derivean::simulation::planet {
 namespace {
 
 bool openingLoads(const world::WorldGrid& grid, const IsostaticProfile& reference, const SilicateColumnState& columns,
-                  std::span<const MantleResponse> responses, std::span<SurfaceExchange> exchange) {
+                  std::span<const MantleResponse> responses, std::span<SurfaceExchange> exchange,
+                  std::span<const PlateSection> sections) {
     const auto waveNumbers = buoyancyWaveNumbersPerMeter(grid, responses);
     if (!waveNumbers) {
         return false;
@@ -31,9 +32,12 @@ bool openingLoads(const world::WorldGrid& grid, const IsostaticProfile& referenc
     constexpr auto upper = mantleLayers - 1;
     const double thickness = reference.surfaceRadiusMeters - reference.basalRadiusMeters;
     std::array<LoadProjection, mantleLayers> projections{};
+    std::array<double, mantleLayers> fluid{};
     for (unsigned layer = 0; layer < mantleLayers; ++layer) {
         const double density = layer == upper ? reference.surfaceDensityKilogramsPerCubicMeter
                                               : reference.basalDensityKilogramsPerCubicMeter;
+        fluid[layer] = density * buoyancyDepthMeters(reference.surfaceRadiusMeters - radii[layer + 1],
+                                                     radii[layer + 1] - radii[layer], (*waveNumbers)[layer]);
         projections[layer] =
             loadProjection(thickness, (*waveNumbers)[layer], reference.surfaceRadiusMeters - radii[layer + 1],
                            radii[layer + 1] - radii[layer], density);
@@ -50,7 +54,7 @@ bool openingLoads(const world::WorldGrid& grid, const IsostaticProfile& referenc
             return false;
         }
         const double ratio = responses[(upper - 1) * count + cell].dynamicViscosityPascalSeconds / upperViscosity;
-        double surfaceForce{}, basalForce{};
+        double surfaceForce{}, basalForce{}, fluidSupport{};
         for (unsigned layer = 0; layer < mantleLayers; ++layer) {
             const auto& response = responses[layer * count + cell];
             if (!positiveFinite(response.dynamicViscosityPascalSeconds) ||
@@ -60,10 +64,18 @@ bool openingLoads(const world::WorldGrid& grid, const IsostaticProfile& referenc
             }
             const auto& projection = projections[layer];
             const double acceleration = response.buoyancyMetersPerSecondSquared;
+            fluidSupport += fluid[layer] * acceleration;
             const double scaled = acceleration / (projection.freeDenominator + ratio * projection.mixedDenominator);
             surfaceForce += scaled * (projection.surface + ratio * projection.mixedSurface);
             basalForce += scaled * (projection.base + ratio * projection.mixedBase) + acceleration * projection.normal;
         }
+        // A permeable melt has no independently loaded material cut.
+        // Project its single degree of freedom directly from the surface,
+        // at the wavelength of the forcing (Eksinchol et al., Appendix A).
+        const double connected =
+            sections.empty() ? 1. : sections[cell].strength.shearModulusPascals / intactShearModulusPascals;
+        surfaceForce = std::lerp(fluidSupport, surfaceForce, connected);
+        basalForce *= connected;
         const double upperSupport = surfaceForce / surfaceWeight;
         const double totalSupport = (surfaceForce + basalForce) / surfaceWeight;
         const double basalLoad = basalWeight * openingBase - basalForce;
@@ -132,7 +144,7 @@ bool requestReliefTransfer(const world::WorldGrid& grid, const MantleNetwork& ne
         return false;
     }
     const auto reference = referenceIsostasy(grid, network);
-    if (!openingLoads(grid, reference, columns, responses, plate.exchange)) {
+    if (!openingLoads(grid, reference, columns, responses, plate.exchange, plate.sections)) {
         return false;
     }
     const double substrateDensity = reference.basalDensityKilogramsPerCubicMeter;

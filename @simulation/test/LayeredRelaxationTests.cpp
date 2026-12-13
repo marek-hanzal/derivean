@@ -5,6 +5,7 @@
 #include "planet-material/fn/InitialInventory.hpp"
 #include "planet/constant/PlanetConstants.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
+#include "world-vector/fn/Vector3DoubleOperations.hpp"
 
 #include <cmath>
 #include <format>
@@ -68,10 +69,59 @@ void checkPulse(int& failures, const world::WorldGrid& grid, const MantleNetwork
     check(lowerDensity, lower, workspace.basalKilograms[face], "Basal");
 }
 
+void checkOpenSurface(int& failures) {
+    // A long-wave deep load in homogeneous melt projects directly onto
+    // the free-surface solution, even on a shorter relaxation stencil.
+    constexpr unsigned panelWidth = 31;
+    constexpr unsigned peak = panelWidth * panelWidth / 2;
+    constexpr double acceleration = 0.001;
+    const auto grid = world::buildWorldGrid(panelWidth, referenceRadiiMeters, radius);
+    const auto inventory = makeInitialInventory(grid, std::nullopt).value();
+    auto network = *buildMantleNetwork(*grid, deriveHydrostaticProfile(inventory).value());
+    const double density = network.densityKilogramsPerCubicMeter;
+    network.basalDensityKilogramsPerCubicMeter = density;
+    SilicateColumnState columns;
+    const auto cells = grid->totalCellCount;
+    columns.heightMeters.resize(cells);
+    columns.basalDisplacementsMeters.resize(cells);
+    MantleWorkspace workspace;
+    workspace.plate.sections.resize(cells);
+    auto& responses = workspace.responses;
+    responses.resize(4 * cells, {density, 0., 1.e21});
+    for (unsigned cell = 0; cell < cells; ++cell) {
+        responses[cell].buoyancyMetersPerSecondSquared =
+            acceleration * world::computeDotProduct(grid->cellDirections[peak], grid->cellDirections[cell]);
+    }
+    if (!requestReliefTransfer(*grid, network, columns, responses, 1.e8, workspace)) {
+        throw std::runtime_error("Rejected a degree-one mantle load");
+    }
+    const auto wall = network.edgeBySide[peak][1];
+    const double inward = network.edges[wall].first == peak ? -1. : 1.;
+    const double inflow = inward * (workspace.surfaceKilograms[wall] + workspace.basalKilograms[wall]);
+    requireSimulationCondition(failures, inflow > 0., "Long-wave support raises the light side of a homogeneous melt");
+
+    // Degree one has kR=sqrt(2). Integrate Eksinchol et al., Appendix A (2)
+    // from the outer to the inner edge of the deepest silicate stock.
+    const double waveNumber = std::sqrt(2.) / radius;
+    const auto primitive = [&](double radialPosition) {
+        const double depth = waveNumber * (radius - radialPosition);
+        return (2. + depth) * std::exp(-depth) / waveNumber;
+    };
+    const double target = (primitive(referenceRadiiMeters[1]) - primitive(referenceRadiiMeters[0])) * acceleration /
+                          network.gravityMetersPerSecondSquared;
+    const auto& column = workspace.plate.exchange[peak];
+    // Allow one squared angular spacing for the degree-one gradient (BuoyancyLoadTests).
+    const double angle = std::numbers::pi / (2. * panelWidth);
+    requireSimulationNear(failures, "Melt support uses depth from the free surface", column.upperSupportMeters, target,
+                          target * angle * angle, "m");
+    requireSimulationNear(failures, "No independent basal load in melt", column.basalLoadPascals, 0., 1.e-12, "Pa");
+}
+
 } // namespace
 
 int runLayeredRelaxationTests() {
     int failures{};
+    checkOpenSurface(failures);
     const auto grid = world::buildWorldGrid(width, referenceRadiiMeters, radius);
     const auto inventory = makeInitialInventory(grid, std::nullopt).value();
     const auto network = buildMantleNetwork(*grid, deriveHydrostaticProfile(inventory).value());
