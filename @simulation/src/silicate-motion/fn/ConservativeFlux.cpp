@@ -25,7 +25,7 @@ std::optional<world::MaterialBalance> advect(Transport& transport, FlowCell& don
     // A previous sub-quantum tail can disappear in a direct addition to
     // a macroscopic flux. Carry in units of mass only after quantization.
     double difference = (mass - world::massKilograms(*amount)) + residual;
-    constexpr double quantum = 1. / (std::uint64_t{1} << world::massFractionBits);
+    constexpr double quantum = 1. / (std::uint64_t{1} << static_cast<unsigned>(world::massFractionBits));
     if (std::abs(difference) > .5 * quantum || (std::abs(difference) == .5 * quantum && amount->mass % 2 != 0)) {
         const int carry = difference > 0. ? 1 : -1;
         if (__builtin_add_overflow(amount->mass, carry, &amount->mass)) {

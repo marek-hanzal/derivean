@@ -37,10 +37,14 @@ bool validContribution(const MaterialInventory& inventory, const MaterialContrib
 }
 
 bool validPortion(const MaterialInventory& inventory, const MaterialPortion& portion) {
-    return inventory.grid && portion.entrySide <= 6 &&
-           (portion.entrySide >= 4 ? !portion.entryRadialIndex
-                                   : portion.entryRadialIndex < inventory.grid->transitionIntervals +
-                                                                    inventory.grid->sphericalRadiiMeters.size() - 1) &&
+    if (!inventory.grid || inventory.grid->sphericalRadiiMeters.empty() || portion.entrySide > 6 ||
+        (portion.throughSide != 6 && (portion.throughSide >= 4 || portion.entrySide != 6))) {
+        return false;
+    }
+    const auto limit = inventory.grid->transitionIntervals + inventory.grid->sphericalRadiiMeters.size() - 1;
+    const bool lateral = portion.entrySide < 4 || portion.throughSide < 4;
+    return (lateral ? portion.entryRadialIndex < limit && portion.donorRadialIndex < limit
+                    : !portion.entryRadialIndex && !portion.donorRadialIndex) &&
            (portion.entrySide < 6
                 ? portion.transportedVolumeCubicMeters > 0. && std::isfinite(portion.transportedVolumeCubicMeters)
                 : portion.transportedVolumeCubicMeters == 0.) &&

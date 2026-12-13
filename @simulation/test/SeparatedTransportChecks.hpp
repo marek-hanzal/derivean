@@ -105,7 +105,8 @@ inline void checkRoundTrip(int& failures, unsigned width) {
         return !left.change.mass && !right.change.mass && motion::applyTransport(transport, inventory, work) && !work &&
                motion::pressureVolumes(inventory, ocean);
     };
-    if (!exchange(halfExchange) || !exchange(halfExchange)) {
+    const bool outward = exchange(halfExchange);
+    if (!outward || !exchange(halfExchange)) {
         requireSimulationCondition(failures, false, "Admit conservative opposing strips");
         return;
     }
@@ -160,7 +161,7 @@ inline void checkDiffusion(int& failures) {
     };
     const auto incoming = world::makeBalance(profile(1.), 100. * profile(1.)).value();
     auto retained = world::makeBalance(1., 100.).value();
-    const auto identity = magma::retainedSilicateIdentity();
+    const auto& identity = magma::retainedSilicateIdentity();
     const auto assigned =
         world::postChange(retained, incoming, true) &&
         world::assignMaterial(inventory, root,

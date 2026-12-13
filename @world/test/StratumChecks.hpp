@@ -16,6 +16,7 @@ inline MaterialContribution arriving(VolumeAddress origin, std::uint8_t side, do
     auto entry = portion(origin, 1., 2.);
     entry.portion.entrySide = side;
     entry.portion.entryRadialIndex = side < 4 ? origin.root[2] : 0;
+    entry.portion.donorRadialIndex = entry.portion.entryRadialIndex;
     entry.portion.transportedVolumeCubicMeters = volumeCubicMeters;
     return entry;
 }

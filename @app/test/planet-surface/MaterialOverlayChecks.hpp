@@ -80,8 +80,10 @@ template <typename ElementLookup>
     };
     const std::array portions{portion(60., 0, 6), portion(15., 3, 6), portion(6., 1, 0), portion(11., 2, 1),
                               portion(8., 1, 2)};
-    const world::MaterialView view{
-        .state = world::MaterialState::Separate, .portions = portions, .inventory = map.inventory.get()};
+    const world::MaterialView view{.owner = portions.front().origin,
+                                   .state = world::MaterialState::Separate,
+                                   .portions = portions,
+                                   .inventory = map.inventory.get()};
     ui::publishAdvectedMass(*element("advected-summary")->GetOwnerDocument(), view);
     context.Update();
     if (world::advectedMassFraction(view) != .25 ||

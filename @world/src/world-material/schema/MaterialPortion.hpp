@@ -13,8 +13,10 @@ struct MaterialPortion {
     std::size_t composition{};
     std::size_t originEvent{};
     VolumeAddress origin{};
+    std::uint32_t donorRadialIndex{};
     std::uint64_t identifier{};
     std::uint8_t entrySide{6};
+    std::uint8_t throughSide{6};
     std::uint32_t entryRadialIndex{};
     double transportedVolumeCubicMeters{};
 };

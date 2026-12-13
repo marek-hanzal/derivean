@@ -70,22 +70,26 @@ namespace derivean::simulation::planet {
     for (const auto& [name, fraction] : composition.massFractions) {
         masses[name] = fraction * mass;
     }
-    return {{"identifier", std::to_string(portion.identifier)},
-            {"entrySide", world::isAdvected(portion) ? nlohmann::json(portion.entrySide) : nlohmann::json(nullptr)},
-            {"entryRadialIndex",
-             portion.entrySide < 4 ? nlohmann::json(portion.entryRadialIndex) : nlohmann::json(nullptr)},
-            {"material", identity.name},
-            {"version", identity.version},
-            {"originEvent", inventory.events.at(portion.originEvent)},
-            {"originAddress", describeAddress(portion.origin)},
-            {"elementMassesKilograms", std::move(masses)},
-            {"oxygenBalanceMilligramsPerKilogram", describePortionOxygen(identity, composition)},
-            {"exactBalance", world::encodeBalance(portion.balance)},
-            {"binary64MassStepKilograms", world::massProjectionStepKilograms(portion.balance)},
-            {"massKilograms", mass},
-            {"internalEnergyJoules", internalEnergy},
-            {"energyReference", "silicate-v2-solidus-and-dissolved-formation"},
-            {"momentumKilogramMetersPerSecond", {momentum.coordinateX, momentum.coordinateY, momentum.coordinateZ}}};
+    return {
+        {"identifier", std::to_string(portion.identifier)},
+        {"entrySide", world::isAdvected(portion) ? nlohmann::json(portion.entrySide) : nlohmann::json(nullptr)},
+        {"throughSide", portion.throughSide < 4 ? nlohmann::json(portion.throughSide) : nlohmann::json(nullptr)},
+        {"entryRadialIndex", portion.entrySide < 4 || portion.throughSide < 4 ? nlohmann::json(portion.entryRadialIndex)
+                                                                              : nlohmann::json(nullptr)},
+        {"donorRadialIndex", portion.entrySide < 4 || portion.throughSide < 4 ? nlohmann::json(portion.donorRadialIndex)
+                                                                              : nlohmann::json(nullptr)},
+        {"material", identity.name},
+        {"version", identity.version},
+        {"originEvent", inventory.events.at(portion.originEvent)},
+        {"originAddress", describeAddress(portion.origin)},
+        {"elementMassesKilograms", std::move(masses)},
+        {"oxygenBalanceMilligramsPerKilogram", describePortionOxygen(identity, composition)},
+        {"exactBalance", world::encodeBalance(portion.balance)},
+        {"binary64MassStepKilograms", world::massProjectionStepKilograms(portion.balance)},
+        {"massKilograms", mass},
+        {"internalEnergyJoules", internalEnergy},
+        {"energyReference", "silicate-v2-solidus-and-dissolved-formation"},
+        {"momentumKilogramMetersPerSecond", {momentum.coordinateX, momentum.coordinateY, momentum.coordinateZ}}};
 }
 
 [[nodiscard]] inline nlohmann::json describePortions(const PlanetMaterials& materials,

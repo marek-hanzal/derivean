@@ -69,4 +69,60 @@ inline void checkEntryBands(int& failures) {
         }
     }
 }
+
+inline void checkTurnoverBands(int& failures) {
+    constexpr VolumeAddress lowerDonor{0, {0, 1, 3}};
+    constexpr VolumeAddress upperDonor{0, {0, 1, 4}};
+    for (bool lowerPromoted : {false, true}) {
+        auto inventory = stock();
+        auto host = portion(lowerPromoted ? lowerDonor : upperDonor);
+        host.portion.throughSide = 0;
+        host.portion.entryRadialIndex = host.portion.origin.root[2];
+        host.portion.donorRadialIndex = host.portion.entryRadialIndex;
+        const double unit = volumeCubicMeters(*inventory.grid, shell) / 189.;
+        const auto other = arriving(lowerPromoted ? upperDonor : lowerDonor, 0, (lowerPromoted ? 152. : 37.) * unit);
+        requireSimulationCondition(failures, assignMaterial(inventory, shell, std::array{host, other}),
+                                   "Promote either donor after complete turnover");
+        const auto strata = materialStrata(materialAt(inventory, shell));
+        requireSimulationCondition(failures, strata && strata->size() == 2 && !strata->back().ordinal,
+                                   "The promoted portion remains the last host stratum");
+        for (double tangent : {-.2, .2}) {
+            const auto ray = normalizeVector({1., tangent, 0.});
+            const auto seam = probeCube(*inventory.grid, ray, 2.e6, {.edgeMeters = .125, .pitchDegrees = 30.});
+            const auto sample = sampleMaterial(inventory, {}, seam);
+            requireSimulationCondition(failures,
+                                       owns(inventory, shell, scaleVector(ray, 3.5e6), lowerPromoted ? 0 : 1) &&
+                                           owns(inventory, shell, scaleVector(ray, 5.e6), lowerPromoted ? 1 : 0) &&
+                                           sample && sample->shares.size() == 2 && sample->contacts.size() == 1,
+                                       "Both donor intervals span the column from entry to exit after turnover");
+            if (sample) {
+                requireSimulationNear(failures, "Full turnover contact", areaOf(*sample),
+                                      1. / (64. * std::cos(std::numbers::pi / 6.)), 2.e-10, "m^2");
+            }
+        }
+    }
+
+    auto inventory = stock();
+    // The perpendicular inflow occupies the positive half of the second
+    // tangent. In the remaining half the lower band has two equal portions.
+    auto host = portion(lowerDonor);
+    host.portion.throughSide = 0;
+    host.portion.entryRadialIndex = lowerDonor.root[2];
+    host.portion.donorRadialIndex = lowerDonor.root[2];
+    const double unit = volumeCubicMeters(*inventory.grid, shell) / 378.;
+    const auto incoming = std::array{host, arriving(upperDonor, 0, 152. * unit), arriving(lowerDonor, 0, 18.5 * unit),
+                                     arriving(shell, 3, 189. * unit)};
+    requireSimulationCondition(failures, assignMaterial(inventory, shell, incoming),
+                               "A promoted donor shares its band with a newer arrival");
+    for (double tangent : {-.1, .1}) {
+        const auto remaining = normalizeVector({1., tangent, -.1});
+        const auto crossing = normalizeVector({1., tangent, .1});
+        requireSimulationCondition(
+            failures,
+            owns(inventory, shell, scaleVector(remaining, 3.5e6), tangent < 0. ? 2 : 0) &&
+                owns(inventory, shell, scaleVector(remaining, 5.e6), 1) &&
+                owns(inventory, shell, scaleVector(crossing, 5.e6), 3),
+            "Other sides cut first and the promoted host lies behind later arrivals in its band");
+    }
+}
 } // namespace derivean::simulation::test::strata

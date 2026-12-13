@@ -67,7 +67,70 @@ inline void checkSharedEmitter(int& failures, const MaterialInventory& inventory
     requireSimulationCondition(failures, participants == 2, "Two actual roots resolve a shared emitter");
 }
 
+inline auto axialSample(const std::vector<FacePulse>& pulses, Vector3Double position) {
+    double pressure = 0.;
+    double velocity = 0.;
+    for (const auto& pulse : pulses) {
+        if (containsPulsePoint(pulse, position)) {
+            pressure += pulse.pressureChangePascals;
+            velocity += pulse.normal.coordinateX * pulse.normalSpeedMetersPerSecond;
+        }
+    }
+    return std::pair{pressure, velocity};
+}
+
+inline void checkTouchingEmitter(int& failures) {
+    InsertSystem midpoint;
+    midpoint.portions.resize(3);
+    for (auto& portion : midpoint.portions) {
+        portion.state.densityKilogramsPerCubicMeter = 1.;
+        portion.state.soundSpeedMetersPerSecond = 2000.;
+    }
+    midpoint.portions.back().state.densityKilogramsPerCubicMeter = 3.;
+    midpoint.bodies.push_back({{{}, axes, .124999}, {}, {{1, 0, 0, false}}, 1.});
+    midpoint.bodies.push_back({{{.125, 0., 0.}, axes, .125}, {}, {{2, 0, 1, false}}});
+    auto final = midpoint;
+    auto& source = final.bodies.front();
+    source.cube.edgeMeters = .125;
+    source.contacts.front().sweepCubicMeters = .125 * .125 * .125 - .124998 * .124998 * .124998;
+    const auto emitAcross = [&](double gap, double remaining) {
+        midpoint.bodies.back().cube.centerMeters.coordinateX = .125 + gap;
+        final.bodies.back().cube.centerMeters.coordinateX = .125 + gap;
+        Outgoing outgoing;
+        auto& pulses = outgoing[{0, 0}];
+        requireSimulationCondition(failures, emit(outgoing, midpoint, final, {}, 1.e-6, remaining),
+                                   "Emit toward a threefold impedance");
+        return std::move(pulses);
+    };
+    for (const double gap : {0., 1.e-7}) {
+        const auto pulses = emitAcross(gap, 1.e-6);
+        const auto transmitted = axialSample(pulses, {.0655, 0., 0.});
+        const auto reflected = axialSample(pulses, {.0595, 0., 0.});
+        const auto* label = gap == 0. ? "Touching faces at x=.0655" : "100 nm gap at x=.0655";
+        requireSimulationNear(failures, label, transmitted.first, 3000., 1.e-9, "Pa");
+        requireSimulationNear(failures, label, transmitted.second, .5, 1.e-12, "m/s");
+        requireSimulationNear(failures, "Returning wave at x=.0595", reflected.first, 1000., 1.e-9, "Pa");
+        requireSimulationNear(failures, "Returning wave at x=.0595", reflected.second, -.5, 1.e-12, "m/s");
+    }
+
+    // Stop immediately after emission so the transmitted tail is exactly
+    // on the wall. A new receiver impedance would expose a second scatter.
+    const auto pulses = emitAcross(0., 0.);
+    const auto entering = std::ranges::find_if(pulses, [](const auto& pulse) {
+        return containsPulsePoint(pulse, {.0635, 0., 0.});
+    });
+    midpoint.portions.back().state.densityKilogramsPerCubicMeter = 6.;
+    std::vector<FacePulse> continued;
+    requireSimulationCondition(
+        failures, entering != pulses.end() && travel(continued, *entering, 1.e-6, midpoint, 0) && continued.size() == 1,
+        "Propagate a transmitted pulse once through the same entrance");
+    const auto after = axialSample(continued, {.0655, 0., 0.});
+    requireSimulationNear(failures, "Continued pressure", after.first, 3000., 1.e-9, "Pa");
+    requireSimulationNear(failures, "Continued normal velocity", after.second, .5, 1.e-12, "m/s");
+}
+
 inline void checkContact(int& failures) {
+    checkTouchingEmitter(failures);
     InsertSystem system;
     system.portions.resize(3);
     auto& first = system.portions[1].state;
@@ -85,15 +148,7 @@ inline void checkContact(int& failures) {
     requireSimulationCondition(failures, travel(pulses, incident(), 1.e-5, system, 0),
                                "Scatter the illuminated quarter of a face");
     const auto sample = [&](Vector3Double position) {
-        double pressure = 0.;
-        double velocity = 0.;
-        for (const auto& pulse : pulses) {
-            if (containsPulsePoint(pulse, position)) {
-                pressure += pulse.pressureChangePascals;
-                velocity += pulse.normal.coordinateX * pulse.normalSpeedMetersPerSecond;
-            }
-        }
-        return std::pair{pressure, velocity};
+        return axialSample(pulses, position);
     };
     QuantityCount energy{};
     QuantityCount momentum{};

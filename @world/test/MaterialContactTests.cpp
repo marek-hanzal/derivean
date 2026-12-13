@@ -197,6 +197,7 @@ int runMaterialContactTests() {
     int failures = 0;
     strata::checkStack(failures);
     strata::checkEntryBands(failures);
+    strata::checkTurnoverBands(failures);
     strata::checkJunction(failures);
     strata::checkInserts(failures);
     strata::checkUnresolved(failures);

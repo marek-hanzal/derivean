@@ -98,6 +98,7 @@ void validateBlock(const MaterialInventory& inventory, const MaterialBlock& bloc
                 "Invalid checkpoint range");
         for (auto index = range.first; index < range.first + count; ++index) {
             require(!assigned[index], "Overlapping checkpoint ranges");
+            require(index == range.first || block.portions[index].throughSide == 6, "Invalid replacement host");
             require(block.portions[index].entrySide == 6 ||
                         (index != range.first && range.state == MaterialState::Separate),
                     "Invalid transported stock");

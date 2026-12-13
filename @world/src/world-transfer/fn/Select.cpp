@@ -171,6 +171,8 @@ std::optional<Parcel> select(const MaterialInventory& inventory, const MaterialM
             piece.contribution = {identityAt(inventory, address), portion};
             piece.contribution.portion.balance = amount;
             piece.contribution.portion.entrySide = 6;
+            piece.contribution.portion.throughSide = 6;
+            piece.contribution.portion.donorRadialIndex = 0;
             piece.contribution.portion.entryRadialIndex = 0;
             piece.contribution.portion.transportedVolumeCubicMeters = 0.;
             if (!validContribution(inventory, piece.contribution)) {

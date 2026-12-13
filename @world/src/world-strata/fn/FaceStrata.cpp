@@ -3,6 +3,7 @@
 #include "world-body/fn/Ownership.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include "world-volume/fn/SectorVolume.hpp"
+#include "world-volume/fn/Volume.hpp"
 #include <limits>
 #include <map>
 #include <numeric>
@@ -124,11 +125,24 @@ bool appendBands(const MaterialView& view, unsigned side, VolumeBounds& remainin
             total += support;
         }
     }
-    // A common advance of this angular face leaves the same host envelope.
-    // Partition the resulting sector in r³, lowest donor first. The radial
-    // fraction is independent of solid angle, even for an unresolved front.
+    const auto& host = view.portions.front();
+    const bool through = host.throughSide == side;
+    if (through) {
+        // After turnover, the promoted portion is the oldest in its band.
+        // Its envelope must also contain the space occupied by fixed inserts.
+        const auto& inventory = *view.inventory;
+        double envelope = portionSupportCubicMeters(inventory, {view.owner, 0});
+        if (const auto layout = inventory.layouts.find(view.owner); layout != inventory.layouts.end()) {
+            envelope += volumeCubicMeters(*inventory.grid, view.owner) - layout->second.supportCubicMeters.front();
+        }
+        volumes[host.entryRadialIndex] += envelope;
+        total += envelope;
+    }
+    // A through-flow occupies all space left by the other faces. Otherwise
+    // each donor band ends at the same front. In both cases the radial
+    // partition in r³ is independent of the sector's solid angle.
     const auto initial = remaining;
-    const auto layer = peel(remaining, initial, side, total);
+    const auto layer = through ? initial : peel(remaining, initial, side, total);
     const double fullVolume = sectorVolume(initial);
     double lower = layer.lower[2];
     double cumulative = 0.;
@@ -143,6 +157,9 @@ bool appendBands(const MaterialView& view, unsigned side, VolumeBounds& remainin
         if (!appendStack(view, side, band, strata, donor, volume)) {
             return false;
         }
+        if (through && donor == host.entryRadialIndex) {
+            remaining = band;
+        }
     }
     return true;
 }
@@ -153,6 +170,9 @@ bool appendFaceStrata(const MaterialView& view, unsigned side, VolumeBounds& rem
                       std::vector<MaterialStratum>& strata) {
     if (side < 4) {
         std::optional<std::uint32_t> donor;
+        if (view.portions.front().throughSide == side) {
+            donor = view.portions.front().entryRadialIndex;
+        }
         for (const auto& portion : view.portions) {
             if (portion.entrySide == side) {
                 if (donor && *donor != portion.entryRadialIndex) {

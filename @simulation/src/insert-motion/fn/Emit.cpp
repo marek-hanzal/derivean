@@ -116,7 +116,7 @@ bool launch(std::vector<world::FacePulse>& pulses, const InsertBody& body, const
                                direction,
                                edge};
         if (!aperture(pulse, cube, side / 2, window ? &*window : nullptr) ||
-            !travel(pulses, std::move(pulse), remaining, midpoint, contact.host)) {
+            !travel(pulses, std::move(pulse), remaining, midpoint, contact.host, PulseStage::Emission)) {
             return false;
         }
     }

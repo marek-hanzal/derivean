@@ -166,12 +166,16 @@ bool encounter(Pulses& pulses, world::FacePulse pulse, const InsertSystem& syste
 }
 } // namespace
 
-bool travel(Pulses& pulses, world::FacePulse pulse, double seconds, const InsertSystem& system, std::size_t host) {
+bool travel(Pulses& pulses, world::FacePulse pulse, double seconds, const InsertSystem& system, std::size_t host,
+            PulseStage stage) {
     const double distance = pulse.soundSpeedMetersPerSecond * seconds;
     const double start = pulse.innerMeters;
     if (!(pulse.outerMeters > start)) {
         return true;
     }
+    // A fresh slab can start flush with the receiving wall. Only a
+    // continuing slab has already crossed the wall at its trailing edge.
+    const double crossedThrough = stage == PulseStage::Emission ? 0. : start;
     // A long observation cannot erase a second contact by coarsening
     // the front before checking the last fully resolved incident slice.
     if (pulse.outerMeters + distance > pulse.reachMeters && std::ranges::any_of(system.bodies, [](const auto& body) {
@@ -180,7 +184,7 @@ bool travel(Pulses& pulses, world::FacePulse pulse, double seconds, const Insert
         auto terminal = pulse;
         world::translatePulse(terminal, std::max(0., pulse.reachMeters - pulse.outerMeters));
         Pulses discarded;
-        if (!encounter(discarded, std::move(terminal), system, host, start, 64)) {
+        if (!encounter(discarded, std::move(terminal), system, host, crossedThrough, 64)) {
             return false;
         }
     }
@@ -205,7 +209,7 @@ bool travel(Pulses& pulses, world::FacePulse pulse, double seconds, const Insert
     world::translatePulse(pulse, distance);
     pulse.outerMeters = std::min(pulse.reachMeters, pulse.outerMeters);
     const auto prior = pulses.size();
-    if (!encounter(pulses, std::move(pulse), system, host, start, 64)) {
+    if (!encounter(pulses, std::move(pulse), system, host, crossedThrough, 64)) {
         pulses.resize(prior);
         return false;
     }

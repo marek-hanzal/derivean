@@ -37,6 +37,21 @@ bool validHost(const MaterialView& view) {
     return portionSupportCubicMeters(*view.inventory, {view.owner, 0}) > 0.;
 }
 
+// Only a promoted host sharing its face with a different radial donor
+// changes the ordinary cutting order. Single-band turnover is unchanged.
+std::optional<unsigned> sharedHostSide(const MaterialView& view) {
+    const auto& host = view.portions.front();
+    if (host.throughSide < 4 && std::ranges::any_of(
+                                    view.portions.subspan(1),
+                                    [&](const MaterialPortion& portion) {
+                                        return portion.entrySide == host.throughSide &&
+                                               portion.entryRadialIndex != host.entryRadialIndex;
+                                    })) {
+        return host.throughSide;
+    }
+    return {};
+}
+
 // The host envelope is a rectangle in panel coordinates times a radial
 // interval. If a point lies outside it, the entire slice from some face
 // to the point is incoming material. Bound each slice from below using
@@ -97,10 +112,14 @@ std::optional<std::vector<MaterialStratum>> materialStrata(const MaterialView& v
     }
     auto remaining = sphericalBounds(*view.inventory, view.owner);
     strata.reserve(view.portions.size());
+    const auto shared = sharedHostSide(view);
     for (unsigned side : {4u, 5u, 0u, 1u, 2u, 3u}) {
-        if (!appendFaceStrata(view, side, remaining, strata)) {
+        if (side != shared && !appendFaceStrata(view, side, remaining, strata)) {
             return {};
         }
+    }
+    if (shared && !appendFaceStrata(view, *shared, remaining, strata)) {
+        return {};
     }
     strata.push_back({0, remaining});
     return strata;
@@ -111,7 +130,7 @@ std::optional<std::size_t> stratumAtPoint(const MaterialView& view, Vector3Doubl
         return {};
     }
     const double radius = computeVectorLength(positionMeters);
-    if (insideHost(view, positionMeters, radius)) {
+    if (!sharedHostSide(view) && insideHost(view, positionMeters, radius)) {
         return 0;
     }
     const auto strata = materialStrata(view);

@@ -1,4 +1,5 @@
 #include "world-advection/fn/Deliver.hpp"
+#include "world-advection/fn/SweepBands.hpp"
 #include "world-balance/fn/PostChange.hpp"
 #include "world-flux/fn/Proportion.hpp"
 #include "world-material/fn/TransportedStock.hpp"
@@ -25,8 +26,11 @@ bool attach(MaterialInventory& inventory, std::vector<MaterialPortion>& stock, s
     // Only the adjacent stratum can coalesce. Never jump across another origin.
     for (auto index = stock.size(); index > start; --index) {
         auto& surface = stock[index - 1];
-        if (index != start + 1 &&
-            (surface.entrySide != parcel.entrySide || surface.entryRadialIndex != parcel.entryRadialIndex)) {
+        const bool host = index == start + 1;
+        if ((!host && surface.entrySide != parcel.entrySide) ||
+            ((!host || surface.throughSide == parcel.entrySide) &&
+             (surface.entryRadialIndex != parcel.entryRadialIndex ||
+              surface.donorRadialIndex != parcel.donorRadialIndex))) {
             continue;
         }
         if (surface.origin == parcel.origin && surface.originEvent == parcel.originEvent &&
@@ -44,8 +48,8 @@ bool attach(MaterialInventory& inventory, std::vector<MaterialPortion>& stock, s
 }
 
 void becomeHost(MaterialPortion& portion) {
+    portion.throughSide = portion.entrySide < 4 ? portion.entrySide : 6;
     portion.entrySide = 6;
-    portion.entryRadialIndex = 0;
     portion.transportedVolumeCubicMeters = 0.;
 }
 
@@ -95,14 +99,16 @@ bool dispatch(std::span<MaterialPortion> source, const VolumeAddress& donor, con
     }
     const auto previous = first;
     const auto start = deliveries.size();
-    const auto take = [&](MaterialPortion& portion) {
-        const auto amount = std::min(mass, portion.balance.mass);
+    const auto take = [&](MaterialPortion& portion, QuantityCount request, std::uint32_t band) {
+        const auto amount = std::min(request, portion.balance.mass);
         if (!amount) {
             return true;
         }
         auto parcel = portion;
         parcel.entrySide = static_cast<std::uint8_t>(entrySide);
-        parcel.entryRadialIndex = entrySide < 4 ? donor.root[2] : 0;
+        parcel.throughSide = 6;
+        parcel.donorRadialIndex = entrySide < 4 ? donor.root[2] : 0;
+        parcel.entryRadialIndex = entrySide < 4 ? band : 0;
         parcel.balance = split(portion.balance, amount);
         if (!postChange(portion.balance, parcel.balance, true) || !postChange(moved, parcel.balance)) {
             return false;
@@ -117,24 +123,32 @@ bool dispatch(std::span<MaterialPortion> source, const VolumeAddress& donor, con
         mass -= amount;
         return true;
     };
-    for (auto index = source.size(); index > 1 && mass; --index) {
-        auto& portion = source[index - 1];
-        if (portion.entrySide == exitSide && (exitSide >= 4 || portion.entryRadialIndex == receiver.root[2]) &&
-            !take(portion)) {
-            return false;
-        }
-    }
-    if (mass && !take(source.front())) {
+    const auto opposite = exitSide ^ 1U;
+    const auto through = source.front().throughSide;
+    if (exitSide < 4 && !sweepBands(source, exitSide, donor.root[2], receiver.root[2], mass, true, take)) {
         return false;
     }
-    // A front can sweep the whole host. Its oldest stock is nearest the
-    // exposed outlet. Keep transverse fronts until the opposite one runs out.
-    for (const bool opposite : {true, false}) {
+    if (exitSide >= 4) {
+        for (auto index = source.size(); index > 1 && mass; --index) {
+            auto& portion = source[index - 1];
+            if (portion.entrySide == exitSide && !take(portion, mass, donor.root[2])) {
+                return false;
+            }
+        }
+    }
+    if (mass && through != opposite && !take(source.front(), mass, donor.root[2])) {
+        return false;
+    }
+    if (mass && opposite < 4 && !sweepBands(source, opposite, donor.root[2], receiver.root[2], mass, false, take)) {
+        return false;
+    }
+    for (const bool axial : {true, false}) {
         if (!mass) {
             break;
         }
         for (auto& portion : source.subspan(1)) {
-            if (isAdvected(portion) && ((portion.entrySide == (exitSide ^ 1U)) == opposite) && !take(portion)) {
+            if (isAdvected(portion) && ((portion.entrySide == opposite) == axial) &&
+                !take(portion, mass, donor.root[2])) {
                 return false;
             }
             if (!mass) {
