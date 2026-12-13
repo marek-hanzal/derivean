@@ -5,6 +5,7 @@
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "planet/schema/PlanetState.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 
@@ -21,9 +22,12 @@ namespace derivean::application {
            render::world::coversPlanetGrid(map.cellArea, *map.grid) &&
            render::world::coversPlanetGrid(map.cellVolume, *map.grid) &&
            render::world::coversPlanetGrid(map.material, *map.grid) && !map.materialLegend.empty() &&
-           render::world::coversPlanetGrid(map.density, *map.grid) &&
-           render::world::coversPlanetGrid(map.specificInternalEnergy, *map.grid) &&
-           render::world::coversPlanetGrid(map.energyDeviation, *map.grid);
+           std::ranges::all_of(render::world::materialQuantities, [&](const auto& quantity) {
+               const auto& layer = map.*quantity.layer;
+               return quantity.requiresPressure && !map.hydrostatics
+                          ? render::world::isEmptyPlanetSurfaceMapLayer(layer)
+                          : render::world::coversPlanetGrid(layer, *map.grid);
+           });
 }
 
 [[nodiscard]] inline bool matchesPlanetSunlight(const simulation::planet::PlanetState& planet,

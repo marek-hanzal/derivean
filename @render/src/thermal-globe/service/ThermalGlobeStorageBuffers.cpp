@@ -84,7 +84,8 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
     }
     if (uploadedGrid_ == regionalMap->grid && regionalMap->visualRevision != 0U &&
         uploadedVisualRevision_ == regionalMap->visualRevision && uploadedMapMode_ == mapMode &&
-        (!isHydrostaticLayer(mapMode) || uploadedHydrostaticProfile_.lock() == regionalMap->hydrostaticProfile) &&
+        (!requiresHydrostaticProfile(mapMode) ||
+         uploadedHydrostaticProfile_.lock() == regionalMap->hydrostaticProfile) &&
         (!usesVolumeDepth(mapMode) || (uploadedVolumeDepthMeters_ == regionalMap->volumeDepthMeters &&
                                        uploadedInventory_.lock() == regionalMap->inventory))) {
         return true;

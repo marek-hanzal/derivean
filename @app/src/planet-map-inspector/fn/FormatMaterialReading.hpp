@@ -29,6 +29,14 @@ inline std::string materialLabel(world::MaterialState state, const std::optional
     return "Unavailable";
 }
 
+inline std::string formatTemperature(double kelvin) {
+    return std::format("{:.1f} K", kelvin);
+}
+
+inline std::string formatMeltFraction(double massFraction) {
+    return std::format("{:.2f}%", massFraction * 100.);
+}
+
 inline std::string formatDensity(double kilogramsPerCubicMeter) {
     return std::format("{:.6g} kg/m³", kilogramsPerCubicMeter);
 }

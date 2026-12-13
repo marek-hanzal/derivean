@@ -2,6 +2,7 @@
 
 #include "hydrostatic-section/fn/ReadHydrostaticSection.hpp"
 #include "material-slice/fn/ReadMaterialSlice.hpp"
+#include "planet-surface-map/constant/MaterialQuantities.hpp"
 #include "planet-surface-map/fn/BuildMaterialLayers.hpp"
 #include "planet-surface-map/fn/ColorPlanetSurfaceMapLayer.hpp"
 #include "world-volume/fn/Volume.hpp"
@@ -34,12 +35,14 @@ bool setVolumeDepth(PlanetSurfaceMap& map, double depthMeters) {
     }
     // Complete the entire slice before changing any displayed value, including on a failed disk read.
     PlanetSurfaceMap slice;
+    std::optional<double> pressurePascals;
     if (map.hydrostaticProfile) {
         slice.hydrostatics = engine::readHydrostaticSection(*map.grid, *map.hydrostaticProfile, depthMeters);
         if (!slice.hydrostatics || !map.inventory) {
             return false;
         }
         const auto& selected = slice.hydrostatics->selected;
+        pressurePascals = selected.pressurePascals;
         slice.gravity.values.push_back(selected.gravityMetersPerSecondSquared);
         slice.pressure.values.push_back(selected.pressurePascals);
         colorPlanetSurfaceMapLayer(slice.gravity, engine::camera::OrbitalDiagnosticOverlayMode::Gravity);
@@ -49,7 +52,7 @@ bool setVolumeDepth(PlanetSurfaceMap& map, double depthMeters) {
         }
     }
     if (map.inventory) {
-        const auto readings = engine::readMaterialSlice(*map.inventory, depthMeters);
+        const auto readings = engine::readMaterialSlice(*map.inventory, depthMeters, pressurePascals);
         if (readings.size() != map.grid->totalCellCount) {
             return false;
         }
@@ -68,9 +71,10 @@ bool setVolumeDepth(PlanetSurfaceMap& map, double depthMeters) {
     map.cellVolume = std::move(slice.cellVolume);
     map.material = std::move(slice.material);
     map.materialLegend = std::move(slice.materialLegend);
-    map.density = std::move(slice.density);
-    map.specificInternalEnergy = std::move(slice.specificInternalEnergy);
-    map.energyDeviation = std::move(slice.energyDeviation);
+    for (const auto& quantity : materialQuantities) {
+        map.*quantity.layer = std::move(slice.*quantity.layer);
+    }
+    map.meltingInterval = slice.meltingInterval;
     map.hydrostatics = slice.hydrostatics;
     map.gravity = std::move(slice.gravity);
     map.pressure = std::move(slice.pressure);

@@ -1,6 +1,7 @@
 #include "material-slice/fn/ReadMaterialSlice.hpp"
 
 #include "planet-material/fn/SpecificEnergyDeviation.hpp"
+#include "silicate-sample/fn/SampleSilicate.hpp"
 #include "world-body/fn/Ownership.hpp"
 #include "world-body/fn/Surface.hpp"
 #include "world-layout/fn/Layout.hpp"
@@ -17,7 +18,8 @@ namespace {
 
 using namespace world;
 
-MaterialReading describeRegion(const MaterialView& view, Vector3Double position) {
+MaterialReading describeRegion(const MaterialView& view, Vector3Double position,
+                               std::optional<double> pressurePascals) {
     const auto& inventory = *view.inventory;
     const auto region = materialWithinView(view, position);
     MaterialReading reading{region.state};
@@ -40,17 +42,21 @@ MaterialReading describeRegion(const MaterialView& view, Vector3Double position)
         }
         reading.densityKilogramsPerCubicMeter = density;
         reading.specificInternalEnergyJoulesPerKilogram = specificInternalEnergyInRegion(inventory, region);
+        if (pressurePascals) {
+            reading.silicate = simulation::planet::sampleSilicate(inventory, region, *pressurePascals);
+        }
     }
     return reading;
 }
 
 MaterialReading describeVolume(const MaterialView& view, double ownerVolumeCubicMeters, std::size_t cell,
-                               double depthMeters) {
+                               double depthMeters, std::optional<double> pressurePascals) {
     const auto& inventory = *view.inventory;
     if (inventory.layouts.contains(view.owner) || inventory.partIndex.contains(view.owner) ||
         std::ranges::any_of(view.portions, isAdvected)) {
         const auto& grid = *inventory.grid;
-        return describeRegion(view, probeCube(grid, grid.cellDirections[cell], depthMeters).centerMeters);
+        return describeRegion(view, probeCube(grid, grid.cellDirections[cell], depthMeters).centerMeters,
+                              pressurePascals);
     }
 
     MaterialReading reading{view.state};
@@ -70,13 +76,17 @@ MaterialReading describeVolume(const MaterialView& view, double ownerVolumeCubic
         }
         reading.densityKilogramsPerCubicMeter = mass / volume;
         reading.specificInternalEnergyJoulesPerKilogram = specificInternalEnergyJoulesPerKilogram(view);
+        if (pressurePascals) {
+            reading.silicate = simulation::planet::sampleSilicate(view, *pressurePascals);
+        }
     }
     return reading;
 }
 
 } // namespace
 
-std::vector<VolumeReading> readMaterialSlice(const world::MaterialInventory& inventory, double depthMeters) {
+std::vector<VolumeReading> readMaterialSlice(const world::MaterialInventory& inventory, double depthMeters,
+                                             std::optional<double> pressurePascals) {
     if (!inventory.grid) {
         return {};
     }
@@ -101,7 +111,7 @@ std::vector<VolumeReading> readMaterialSlice(const world::MaterialInventory& inv
     const auto read = [&](const Request& request) {
         world::readMaterialRange(inventory, request.owner, cursor);
         auto& material = readings[request.cell].material;
-        material = describeVolume(cursor, request.ownerVolumeCubicMeters, request.cell, depthMeters);
+        material = describeVolume(cursor, request.ownerVolumeCubicMeters, request.cell, depthMeters, pressurePascals);
         if (material.identity && material.specificInternalEnergyJoulesPerKilogram) {
             material.specificEnergyDeviationJoulesPerKilogram = simulation::planet::specificEnergyDeviation(
                 *material.identity, *material.specificInternalEnergyJoulesPerKilogram);

@@ -83,6 +83,21 @@
     margin-top: 5dp;
 }
 
+#surface-layer-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+}
+
+#surface-layer-buttons button {
+    margin-right: 0;
+}
+
+#surface-layer-buttons button.half-width {
+    width: 49%;
+    text-align: center;
+}
+
 .surface-map-scale {
     display: none;
     width: 460dp;
@@ -92,6 +107,7 @@
     pointer-events: auto;
 }
 
+#silicate-reading,
 #hydrostatic-reading {
     text-align: center;
     border-top: 1dp #243044a8;

@@ -23,6 +23,13 @@ namespace derivean::render::world {
     if (std::isfinite(map.energyDeviation.values[cell])) {
         reading.specificEnergyDeviationJoulesPerKilogram = map.energyDeviation.values[cell];
     }
+    if (map.hydrostatics && map.meltingInterval && cell < map.temperature.values.size() &&
+        cell < map.meltFraction.values.size() && std::isfinite(map.temperature.values[cell]) &&
+        std::isfinite(map.meltFraction.values[cell])) {
+        reading.silicate = simulation::planet::SilicateThermalState{
+            map.temperature.values[cell], map.meltFraction.values[cell], map.meltingInterval->solidusKelvin,
+            map.meltingInterval->liquidusKelvin};
+    }
     return reading;
 }
 

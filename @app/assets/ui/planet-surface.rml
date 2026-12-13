@@ -1,5 +1,4 @@
 <rml>
-<!-- 258 lines. The map and its legends share one RmlUi document and visibility lifecycle. -->
 <head>
     <title>DeRivean · Planet surface</title>
     <link type="text/rcss" href="hud.rcss"/>
@@ -152,19 +151,7 @@
                 </div>
                 <div id="surface-map-layers" class="diagnostic-card surface-map-panel">
                     <div class="panel-heading">Map layers</div>
-                    <button id="overlay-natural-surface" class="time-jump-button map-layer-button">Reference sphere</button>
-                    <button id="overlay-solar-irradiance" class="time-jump-button map-layer-button">Solar irradiance</button>
-                    <button id="overlay-solar-energy" class="time-jump-button map-layer-button">Solar energy · last step</button>
-                    <button id="overlay-cell-area" class="time-jump-button map-layer-button">Cell area</button>
-                    <button id="overlay-cell-volume" class="time-jump-button map-layer-button">Cell volume</button>
-                    <button id="overlay-material" class="time-jump-button map-layer-button">Material</button>
-                    <button id="overlay-density" class="time-jump-button map-layer-button">Density</button>
-                    <button id="overlay-specific-internal-energy" class="time-jump-button map-layer-button">Specific internal energy</button>
-                    <button id="overlay-energy-deviation" class="time-jump-button map-layer-button">Energy deviation</button>
-                    <div id="hydrostatic-layers" class="planet-input-options" style="display: none;">
-                        <button id="overlay-gravity" class="time-jump-button">Gravity</button>
-                        <button id="overlay-pressure" class="time-jump-button">Pressure</button>
-                    </div>
+                    <div id="surface-layer-buttons"></div>
                     <div id="volume-depth-controls" style="display: none;">
                         <div class="planet-input-options">
                             <button id="volume-outward" class="time-jump-button">Outward</button>
@@ -212,6 +199,7 @@
                 <span id="surface-map-here" class="metric-label"></span>
                 <span id="surface-map-maximum" class="metric-value"></span>
             </div>
+            <div id="silicate-reading" class="metric-value" style="display: none;"></div>
             <div id="hydrostatic-reading" class="metric-value" style="display: none;"></div>
             <div id="material-legend" style="display: none;"></div>
             <div id="volume-read-error" class="metric-warm" style="display: none;">Checkpoint read failed · Previous depth retained</div>

@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <glm/vec3.hpp>
+#include <numeric>
 #include <span>
 #include <utility>
 
@@ -26,6 +27,14 @@ namespace derivean::render::world {
         // A fixed material reference and scale keep zero centered across slices and seeds.
         return {-simulation::planet::maximumEnergyDeviationJoulesPerKilogram,
                 simulation::planet::maximumEnergyDeviationJoulesPerKilogram};
+    case Mode::Temperature: {
+        // Resolve tens of kelvin at mantle temperatures. A minimum display span prevents a uniform
+        // slice from magnifying floating point noise into an apparent temperature pattern.
+        const double center = std::midpoint(minimum, maximum);
+        return {std::max(0., std::min(minimum, center - 5.)), std::max(maximum, center + 5.)};
+    }
+    case Mode::MeltFraction:
+        return {0., 1.};
     // Shared display scales across depths keep a homogeneous slice uniform and comparable.
     // These are color limits only. Expand for outliers, including signed energies.
     case Mode::Gravity:
@@ -78,9 +87,11 @@ namespace derivean::render::world {
     switch (mode) {
     case Mode::EnergyDeviation:
         return deviationColors;
+    case Mode::Temperature:
     case Mode::Pressure:
     case Mode::SolarIrradiance:
         return solarColors;
+    case Mode::MeltFraction:
     case Mode::SpecificInternalEnergy:
     case Mode::SolarEnergy:
         return energyColors;

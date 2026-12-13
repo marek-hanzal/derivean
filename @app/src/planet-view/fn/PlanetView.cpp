@@ -102,7 +102,8 @@ const char* applyPlanetView(PlanetSurfaceSessionState& session, const PlanetView
     if (!view.mapOpen && isGlobeExitLocked(stage)) {
         return "Finish generation and choose a landing site before entering the surface.";
     }
-    if (render::world::isHydrostaticLayer(view.layer) && !render::world::hasHydrostaticLayers(session.surfaceMap)) {
+    if (render::world::requiresHydrostaticProfile(view.layer) &&
+        !render::world::hasHydrostaticLayers(session.surfaceMap)) {
         return "Hydrostatic profile unavailable.";
     }
     if (!setDepth(session, view.depthMeters)) {

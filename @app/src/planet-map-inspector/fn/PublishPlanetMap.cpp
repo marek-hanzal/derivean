@@ -39,6 +39,10 @@ std::string formatCellValue(Mode mode, double value) {
         return formatSpecificInternalEnergy(value);
     case Mode::EnergyDeviation:
         return formatEnergyDeviation(value);
+    case Mode::Temperature:
+        return formatTemperature(value);
+    case Mode::MeltFraction:
+        return formatMeltFraction(value);
     case Mode::CellVolume:
         return std::format("{:.5g} km³", value * 1.0e-9);
     case Mode::SolarEnergy:
@@ -63,6 +67,15 @@ std::string selectedCellLabel(const render::world::PlanetSurfaceMap& map,
         return {};
     }
     const double value = layer.values[cell];
+    if (render::world::isSilicateLayer(mode)) {
+        const auto reading = render::world::readMapMaterial(map, cell);
+        if (!reading.silicate) {
+            return std::format("Cell {} · {} · {}", cell, materialLabel(reading.state, reading.identity),
+                               formatPressure(map.hydrostatics->selected.pressurePascals));
+        }
+        return std::format("Cell {} · {} · {} melt", cell, formatTemperature(reading.silicate->temperatureKelvin),
+                           formatMeltFraction(reading.silicate->meltMassFraction));
+    }
     if (mode == Mode::Material || mode == Mode::EnergyDeviation || !std::isfinite(value) ||
         (mode == Mode::Density && value == 0.)) {
         const auto reading = render::world::readMapMaterial(map, cell);
@@ -102,20 +115,29 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         displayedProfile_ = map.hydrostaticProfile;
         displayedProfileDepthMeters_ = map.volumeDepthMeters;
     }
-    if (auto* buttons = document.GetElementById("hydrostatic-layers")) {
-        buttons->SetProperty("display", hasProfile ? "flex" : "none");
-    }
     setElementVisibility("surface-map-panels", navigationOpen);
     setElementVisibility("planet-event-panel", navigationOpen && hasPlanetEvents);
     setElementVisibility("surface-map-scale", navigationOpen && layer);
     const bool showsDepth = navigationOpen && render::world::usesVolumeDepth(mode) && layer;
     const bool showsProfile = showsDepth && render::world::isHydrostaticLayer(mode);
     const bool showsDeviation = showsDepth && mode == Mode::EnergyDeviation;
-    const bool showsVoxel = showsDepth && !showsProfile && !showsDeviation;
+    const bool showsSilicate = showsDepth && render::world::isSilicateLayer(mode);
+    const bool shortLegend = showsProfile || showsDeviation || showsSilicate;
+    const bool showsVoxel = showsDepth && !shortLegend;
     if (auto* header = document.GetElementById("surface-hud")) {
-        header->SetClass("has-short-legend", showsProfile || showsDeviation);
+        header->SetClass("has-short-legend", shortLegend);
     }
     setElementVisibility("hydrostatic-reading", showsProfile);
+    const auto& interval = map.meltingInterval;
+    const bool showsInterval = showsSilicate && interval && localCellIndex < map.temperature.values.size() &&
+                               std::isfinite(map.temperature.values[localCellIndex]);
+    setElementVisibility("silicate-reading", showsInterval);
+    if (showsInterval) {
+        const auto summary = std::format(
+            "Pressure {} · Melting starts {} · Ends {}", formatPressure(map.hydrostatics->selected.pressurePascals),
+            formatTemperature(interval->solidusKelvin), formatTemperature(interval->liquidusKelvin));
+        setDocumentElementText(document, "silicate-reading", summary.c_str());
+    }
     setElementVisibility("volume-read-error", showsDepth && map.depthReadFailed);
     setElementVisibility("volume-depth-controls", showsDepth);
     setElementVisibility("voxel-reading", showsVoxel);
@@ -145,6 +167,9 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         return;
     }
     for (const auto& selector : orbitalOverlaySelectors) {
+        if (selector.overlayMode == mode) {
+            setDocumentElementText(document, "surface-map-scale-title", selector.legendTitle);
+        }
         if (auto* button = document.GetElementById(selector.elementIdentifier)) {
             if (render::world::usesVolumeDepth(selector.overlayMode)) {
                 const bool available = render::world::selectPlanetSurfaceMapLayer(map, selector.overlayMode) != nullptr;
@@ -173,14 +198,6 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         setDocumentElementText(document, "hydrostatic-reading", summary.c_str());
     }
     if (showsDepth) {
-        const char* title = mode == Mode::Gravity                  ? "Gravity"
-                            : mode == Mode::Pressure               ? "Hydrostatic pressure"
-                            : mode == Mode::CellVolume             ? "Grid cell volume"
-                            : mode == Mode::Density                ? "Density (kg/m³)"
-                            : mode == Mode::SpecificInternalEnergy ? "Specific internal energy (J/kg)"
-                            : showsDeviation                       ? "Energy deviation from material reference"
-                                                                   : "Material";
-        setDocumentElementText(document, "surface-map-scale-title", title);
         const auto depth =
             std::format("{} {} m", map.volumeDepthMeters < 0. ? "Height" : "Depth", std::abs(map.volumeDepthMeters));
         setDocumentElementText(document, "surface-map-range", depth.c_str());
@@ -189,14 +206,11 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         setDocumentElementText(document, "surface-map-maximum",
                                showRamp ? formatCellValue(mode, upperBound).c_str() : "");
     } else if (mode == Mode::SolarEnergy) {
-        setDocumentElementText(document, "surface-map-scale-title", "Unobstructed solar energy");
         setDocumentElementText(document, "surface-map-range", formatStepDuration(layer->durationSeconds).c_str());
         setDocumentElementText(document, "surface-map-minimum", formatSolarEnergy(lowerBound).c_str());
         setDocumentElementText(document, "surface-map-maximum", ("Peak " + formatSolarEnergy(upperBound)).c_str());
     } else {
         const bool irradiance = mode == Mode::SolarIrradiance;
-        setDocumentElementText(document, "surface-map-scale-title",
-                               irradiance ? "Unobstructed solar irradiance" : "Surface cell area");
         setDocumentElementNumber(document, "surface-map-minimum", irradiance ? "%.0f W/m²" : "%.0f km²", lowerBound);
         setDocumentElementNumber(document, "surface-map-maximum", irradiance ? "%.0f W/m²" : "%.0f km²", upperBound);
         setDocumentElementNumber(document, "surface-map-range", irradiance ? "Peak %.2f W/m²" : "Δ %.0f km²",

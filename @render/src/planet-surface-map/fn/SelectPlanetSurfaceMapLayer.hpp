@@ -1,8 +1,9 @@
 #pragma once
 
 #include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
-#include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
+#include "planet-surface-map/constant/MaterialQuantities.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace derivean::render::world {
@@ -12,10 +13,23 @@ namespace derivean::render::world {
     return mode == Mode::Gravity || mode == Mode::Pressure;
 }
 
+[[nodiscard]] inline const MaterialQuantity* materialQuantity(
+    engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
+    const auto found = std::ranges::find(materialQuantities, mode, &MaterialQuantity::mode);
+    return found == materialQuantities.end() ? nullptr : &*found;
+}
+
 [[nodiscard]] inline bool isMaterialLayer(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
-    using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
-    return mode == Mode::Material || mode == Mode::Density || mode == Mode::SpecificInternalEnergy ||
-           mode == Mode::EnergyDeviation;
+    return mode == engine::camera::OrbitalDiagnosticOverlayMode::Material || materialQuantity(mode);
+}
+
+[[nodiscard]] inline bool isSilicateLayer(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
+    const auto* quantity = materialQuantity(mode);
+    return quantity && quantity->requiresPressure;
+}
+
+[[nodiscard]] inline bool requiresHydrostaticProfile(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
+    return isHydrostaticLayer(mode) || isSilicateLayer(mode);
 }
 
 [[nodiscard]] inline bool usesVolumeDepth(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
@@ -45,12 +59,6 @@ namespace derivean::render::world {
         return &map.cellVolume;
     case Mode::Material:
         return &map.material;
-    case Mode::Density:
-        return &map.density;
-    case Mode::SpecificInternalEnergy:
-        return &map.specificInternalEnergy;
-    case Mode::EnergyDeviation:
-        return &map.energyDeviation;
     case Mode::Gravity:
         return &map.gravity;
     case Mode::Pressure:
@@ -59,8 +67,10 @@ namespace derivean::render::world {
         return &map.solarIrradiance;
     case Mode::SolarEnergy:
         return &map.solarEnergy;
+    default:
+        const auto* quantity = materialQuantity(mode);
+        return quantity ? &(map.*quantity->layer) : nullptr;
     }
-    return nullptr;
 }
 
 [[nodiscard]] inline bool hasHydrostaticLayers(const PlanetSurfaceMap& map) noexcept {
@@ -86,8 +96,10 @@ namespace derivean::render::world {
     if (!layer || !map.grid || map.grid->totalCellCount == 0U) {
         return nullptr;
     }
-    const bool complete = isHydrostaticLayer(mode) ? hasHydrostaticLayers(map) : coversPlanetGrid(*layer, *map.grid);
-    return complete ? layer : nullptr;
+    if (requiresHydrostaticProfile(mode) && !hasHydrostaticLayers(map)) {
+        return nullptr;
+    }
+    return isHydrostaticLayer(mode) || coversPlanetGrid(*layer, *map.grid) ? layer : nullptr;
 }
 
 } // namespace derivean::render::world

@@ -2,7 +2,7 @@
 
 #include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
 #include "planet-map-inspector/fn/FormatMaterialReading.hpp"
-#include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
+#include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 
 #include <RmlUi/Core/ElementDocument.h>
 #include <cmath>
@@ -21,22 +21,32 @@ inline bool publishMaterialLegend(Rml::ElementDocument& document, engine::camera
     using State = world::MaterialState;
     bool showRamp = false;
     std::string entries;
-    for (const auto& swatch : map.materialLegend) {
-        const bool occupied = swatch.state == State::Single || swatch.state == State::Mixture;
-        const bool noReference = mode == Mode::EnergyDeviation && occupied && !swatch.hasEnergyReference;
-        if (mode != Mode::Material && occupied && !noReference) {
-            showRamp = true;
-            continue;
-        }
-        auto label = materialLabel(swatch.state, swatch.identity);
-        if (swatch.state == State::Empty && mode != Mode::Material) {
-            label += mode == Mode::Density ? " · 0 kg/m³" : " · Undefined";
-        } else if (noReference) {
-            label += " · No reference";
-        }
+    const auto addEntry = [&](glm::vec3 color, const std::string& label) {
         entries += std::format("<span class=\"material-swatch\" style=\"background-color: {};\"/>"
                                "<span class=\"metric-value\">{}</span>",
-                               mapColorCode(swatch.color), label);
+                               mapColorCode(color), label);
+    };
+    if (render::world::isSilicateLayer(mode)) {
+        showRamp = map.meltingInterval.has_value();
+        if (map.temperature.hasUndefinedValues) {
+            addEntry(render::world::undefinedSilicateColor, "No silicate reading");
+        }
+    } else {
+        for (const auto& swatch : map.materialLegend) {
+            const bool occupied = swatch.state == State::Single || swatch.state == State::Mixture;
+            const bool noReference = mode == Mode::EnergyDeviation && occupied && !swatch.hasEnergyReference;
+            if (mode != Mode::Material && occupied && !noReference) {
+                showRamp = true;
+                continue;
+            }
+            auto label = materialLabel(swatch.state, swatch.identity);
+            if (swatch.state == State::Empty && mode != Mode::Material) {
+                label += mode == Mode::Density ? " · 0 kg/m³" : " · Undefined";
+            } else if (noReference) {
+                label += " · No reference";
+            }
+            addEntry(swatch.color, label);
+        }
     }
     if (map.volumeDepthMeters == 0. && map.materialLegend.size() == 1 &&
         map.materialLegend.front().state == State::Empty) {
