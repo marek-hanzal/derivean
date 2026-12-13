@@ -1,0 +1,131 @@
+#magma-section {
+    display: none;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 460dp;
+    padding: 3dp 6dp;
+    border: 1dp #34435c;
+    border-radius: 6dp;
+    background-color: #0c121fee;
+    font-size: 12dp;
+    color: #b7c8df;
+    text-align: center;
+    pointer-events: none;
+}
+
+.magma-profile {
+    display: block;
+    font-family: "JetBrains Mono";
+    font-size: 11dp;
+    line-height: 14dp;
+    color: #e6ecf5;
+}
+
+.magma-heading {
+    display: flex;
+    justify-content: space-between;
+    font-family: Inter;
+    font-weight: bold;
+    font-size: 11dp;
+    color: #a7bbd5;
+}
+
+.magma-body {
+    display: flex;
+    align-items: flex-start;
+    gap: 4dp;
+}
+
+.magma-depths {
+    text-align: left;
+    width: 138dp;
+}
+
+.magma-reading {
+    display: flex;
+    justify-content: space-between;
+}
+
+.magma-position {
+    width: 112dp;
+    text-align: right;
+}
+
+.magma-position div {
+    display: block;
+}
+
+.magma-scale {
+    flex: 1;
+    min-width: 20dp;
+    position: relative;
+    display: block;
+    margin-top: 6dp;
+    height: 28dp;
+    background-color: #172338;
+    border-top: 1dp #9fb6d3;
+    border-bottom: 1dp #61779a;
+}
+
+.magma-midpoint {
+    position: absolute;
+    top: 50%;
+    width: 100%;
+    height: 1dp;
+    background-color: #2f4464;
+}
+
+.magma-rise {
+    position: absolute;
+    left: 50%;
+    bottom: 0;
+    width: 6dp;
+    margin-left: -3dp;
+}
+
+.magma-front {
+    position: absolute;
+    width: 18dp;
+    height: 4dp;
+    left: -6dp;
+    top: -2dp;
+    border-radius: 2dp;
+}
+
+.magma-arrival .magma-rise {
+    background-color: #ff802e;
+}
+
+.magma-arrival .magma-front {
+    background-color: #ffce52;
+}
+
+.magma-arrival .magma-result {
+    color: #ffcf78;
+}
+
+.magma-retained .magma-rise {
+    background-color: #af79f6;
+}
+
+.magma-retained .magma-front {
+    background-color: #e2c3ff;
+}
+
+.magma-retained .magma-result {
+    color: #d7b4ff;
+}
+
+/* A centered 460dp section (560dp with landing) clears a 330dp inspector,
+   the 14dp screen inset and an 8dp gap on either side at these widths. */
+@media (max-width: 1164dp) {
+    #surface-hud.has-magma-section .surface-hud-panels {
+        margin-bottom: 166dp;
+    }
+}
+
+@media (max-width: 1264dp) {
+    #surface-hud.has-magma-section.has-landing-banner .surface-hud-panels {
+        margin-bottom: 296dp;
+    }
+}
