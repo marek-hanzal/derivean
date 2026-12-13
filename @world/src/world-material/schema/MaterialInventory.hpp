@@ -12,6 +12,7 @@
 #include "world-body/schema/PartPatchAddress.hpp"
 #include "world-flux/schema/FaceContinuation.hpp"
 #include "world-transfer/schema/MaterialTransferEvent.hpp"
+#include "world-underthrust/schema/Underthrust.hpp"
 #include "world-volume/schema/VolumePartition.hpp"
 #include <map>
 #include <memory>
@@ -45,6 +46,8 @@ struct MaterialInventory {
     // When present, move the next spherical face inward of the reference surface
     // independently. Positive displacements on either face point outward.
     std::vector<double> basalDisplacementsMeters{};
+    // Strictly ordered by host cell and side, at most one incoming body per side.
+    std::vector<Underthrust> underthrusts{};
     // Signed sub-quantum mass residual per directed overlap, in kilograms.
     std::map<std::pair<VolumeAddress, VolumeAddress>, double> massResiduals{};
 };

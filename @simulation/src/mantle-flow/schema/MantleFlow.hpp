@@ -3,8 +3,10 @@
 #include "mantle-flow/schema/MantleMotion.hpp"
 #include "mantle-flow/schema/MantleResponse.hpp"
 #include "thermal-history/schema/ThermalBudget.hpp"
+#include "thrust-transport/schema/ThrustTransfer.hpp"
 #include "time/schema/SimulationClock.hpp"
 #include "world-balance/schema/MaterialBalance.hpp"
+#include "world-underthrust/schema/Underthrust.hpp"
 
 #include <memory>
 #include <vector>
@@ -47,6 +49,8 @@ struct MantleFlow {
     std::shared_ptr<const FaultState> openingFaults;
     std::shared_ptr<const FaultState> faults;
     std::shared_ptr<const PlateSurvey> plateSurvey;
+    std::vector<world::Underthrust> openingUnderthrusts;
+    std::vector<ThrustTransfer> thrustTransfers;
 };
 
 } // namespace derivean::simulation::planet

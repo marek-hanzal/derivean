@@ -8,6 +8,7 @@
 #include "plate-transport/schema/PlateWorkspace.hpp"
 #include "relief-potential/schema/ReliefWorkspace.hpp"
 #include "world-balance/schema/MaterialBalance.hpp"
+#include "world-underthrust/schema/Underthrust.hpp"
 
 #include <array>
 #include <vector>
@@ -16,6 +17,7 @@ namespace derivean::simulation::planet {
 
 // Reused only within a single private advance. Never part of a checkpoint.
 struct MantleWorkspace {
+    std::vector<world::Underthrust> underthrusts;
     std::vector<MantleResponse> responses;
     std::vector<MantleResponse> forcing;
     std::vector<double> conductances;
