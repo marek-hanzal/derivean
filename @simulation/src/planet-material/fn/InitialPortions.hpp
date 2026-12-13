@@ -24,6 +24,17 @@ constexpr auto metalMassKilograms = planetMassKilograms * 325 / 1'000;
 constexpr std::array componentMassKilograms{metalMassKilograms, planetMassKilograms - metalMassKilograms};
 constexpr auto exterior = componentMassKilograms.size();
 
+// Dziewonski & Anderson (1981), PREM Table I, density in g/cm³ at the two
+// outer silicate midpoints. Cancel the common denominator 10,000 × 128.
+// Only the contrast is borrowed. All three deeper layers share one weight
+// and all four share one silicate mass budget on this hot, dry planet.
+constexpr std::uint32_t surfaceLayer = 3;
+static_assert(referenceRadiiMeters[surfaceLayer - 1] == planetReferenceRadiusMeters * 15 / 16 &&
+              referenceRadiiMeters[surfaceLayer] == planetReferenceRadiusMeters * 63 / 64 &&
+              referenceRadiiMeters[surfaceLayer + 1] == planetReferenceRadiusMeters);
+constexpr unsigned surfaceDensityWeight = 26'910 * 128 + 6'924 * 127;
+constexpr unsigned basalDensityWeight = 71'089 * 128 - 38'045 * 123;
+
 // Use the common fractional precision for apportionment. Then both local mass
 // and energy counts are exact integer products, even at a rounding boundary.
 static_assert(world::massFractionBits >= world::internalEnergyFractionBits);
@@ -101,9 +112,18 @@ bool visitInitialPortions(const world::WorldGrid& grid, std::optional<std::uint6
         if (material == exterior) {
             return true;
         }
-        const double weight = volumeAt(address) * 0x1p32;
-        if (!(weight > 0. && weight < 0x1p128 && std::trunc(weight) == weight) ||
-            __builtin_add_overflow(totals[material], static_cast<world::UnsignedCount>(weight), &totals[material])) {
+        const double volume = volumeAt(address) * 0x1p32;
+        if (!(volume > 0. && volume < 0x1p128 && std::trunc(volume) == volume)) {
+            return false;
+        }
+        auto weight = static_cast<world::UnsignedCount>(volume);
+        if (material == silicate) {
+            const bool surface = address.root[2] == grid.transitionIntervals + surfaceLayer;
+            if (__builtin_mul_overflow(weight, surface ? surfaceDensityWeight : basalDensityWeight, &weight)) {
+                return false;
+            }
+        }
+        if (__builtin_add_overflow(totals[material], weight, &totals[material])) {
             return false;
         }
         cumulative.push_back(totals[material]);
@@ -113,7 +133,7 @@ bool visitInitialPortions(const world::WorldGrid& grid, std::optional<std::uint6
         return false;
     }
 
-    // Reuse the volume prefixes for exact mass prefixes. Differences of
+    // Reuse the weight prefixes for exact mass prefixes. Differences of
     // rounded shares telescope, independently for each starting material.
     std::array<world::QuantityCount, componentMassKilograms.size()> previous{};
     std::array<world::QuantityCount, componentMassKilograms.size()> weightedOffsets{};
@@ -125,7 +145,7 @@ bool visitInitialPortions(const world::WorldGrid& grid, std::optional<std::uint6
     if (totals[metal] == 0 || totals[silicate] == 0) {
         return false;
     }
-    const std::array volumeShares{world::flux::prepareProportion(totals[metal]),
+    const std::array weightShares{world::flux::prepareProportion(totals[metal]),
                                   world::flux::prepareProportion(totals[silicate])};
     auto weight = cumulative.begin();
     const auto apportion = [&](const world::VolumeAddress& address, std::size_t material) {
@@ -133,7 +153,7 @@ bool visitInitialPortions(const world::WorldGrid& grid, std::optional<std::uint6
             return true;
         }
         const auto assigned = world::flux::proportion(componentMassKilograms[material] * massUnitsPerKilogram, *weight,
-                                                      volumeShares[material]);
+                                                      weightShares[material]);
         const auto amount = assigned - previous[material];
         if (amount <= 0) {
             return false;
