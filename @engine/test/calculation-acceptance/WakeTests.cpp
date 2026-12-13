@@ -70,6 +70,75 @@ void checkRoute(OrderedBatches& queue, const Interval& source, const Interval& r
                 "deep wake round trip must retain a 1/400 gap");
     }
 }
+
+// The third independent node finishes in the same batch as the first echo.
+// Its 1/2 is late, but does not depend on the reaction moving from 7/8 to 5/8.
+Onset relayCause(const SecondContribution& cause) {
+    return {cause.value};
+}
+
+Release deliverCause(const Onset& cause) {
+    return {cause.value};
+}
+
+Reaction afterOneEighth(const Arrivals& signals) {
+    const auto& earliest = signals.value.at(0).position;
+    require(earliest.coordinate == LocalCoordinate{1, 2} || earliest.coordinate == LocalCoordinate{3, 4},
+            "unexpected onset in late wake control");
+    const auto eighths = earliest.coordinate == LocalCoordinate{1, 2} ? 4U : 6U;
+    return {{{3, {earliest.interval, {eighths + 1, 8}}}}};
+}
+
+Alert returnMidpoint(const Arrivals& signals) {
+    for (const auto& change : signals.value) {
+        if (change.position.coordinate == LocalCoordinate{1, 2}) {
+            return {{{upperArea, change.position}}};
+        }
+    }
+    return {};
+}
+
+using LateCause =
+    Graph<Source<First>, Source<Second>, Source<Arrivals>, Node<"send", "source", first>, Publish<FirstContribution>,
+          Wake<FirstContribution, "recipient">, Node<"respond", "recipient", afterOneEighth>, Publish<Reaction>,
+          Wake<Reaction, "echo">, Node<"reflect", "echo", returnMidpoint>, Publish<Alert>, Wake<Alert, "recipient">,
+          Node<"start", "separate", second>, Node<"relay", "separate", relayCause>,
+          Node<"deliver", "separate", deliverCause>, Publish<Release>, Wake<Release, "echo">>;
+
+struct EchoBindings : WakeBindings {
+    using WakeBindings::apply;
+
+    std::expected<void, std::string> apply(const Alert& alert, EventState&, const execution::Occurrence& entry) const {
+        if (!alert.value.empty()) {
+            delivered = entry.arrivals;
+        }
+        return {};
+    }
+};
+
+void checkLateCause(OrderedBatches& queue) {
+    EventStore store{startEvent(firstDay())};
+    const auto base = store.read();
+    const auto prepared = simulation::time::prepareDayTimeSample(base->time, 1).value();
+    const auto root = interval::rootInterval(base->matter->fields->revision);
+    EventTrace trace;
+    std::vector<IntervalPosition> accepted;
+    EchoBindings bindings{{{prepared.physical, trace, root},
+                           First{{{upperArea, {root, {3, 4}}}}},
+                           Second{{{3, {root, {1, 2}}}}},
+                           accepted}};
+    auto attempt = execution::beginSample<LateCause>(store, base, prepared, bindings,
+                                                     {{1, "source", lowerArea, root},
+                                                      {1, "recipient", upperArea, root, true},
+                                                      {1, "echo", 3, root, true},
+                                                      {1, "separate", 4, root}},
+                                                     {3, 0});
+    requireCommitted(execution::executeSample(attempt, queue));
+    require(attempt.counts.repetitions == 2 && accepted.size() == 2 &&
+                accepted.front().coordinate == LocalCoordinate{1, 2} &&
+                accepted.back().coordinate == LocalCoordinate{5, 8},
+            "third pass must retain the independent 1/2 and the corrected 5/8 reaction at the echo");
+}
 } // namespace
 
 void checkWakeRoutes() {
@@ -96,6 +165,7 @@ void checkWakeRoutes() {
             checkRoute(queue, source, firstQuarter, {source, {1, 200}}, IntervalPosition{source, {1, 400}},
                        {{1, 100}, {1, 50}});
             require(queue.largestBatch >= 2, "wake contributions must run in a common batch");
+            checkLateCause(queue);
         }
     }
 }
