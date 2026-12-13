@@ -75,14 +75,24 @@ std::expected<void, std::string> applySimultaneous(std::span<TransferStock> stoc
     for (const auto& flow : approved) {
         if (flow.source != externalArea) {
             const auto index = indices.at(flow.source);
-            detail::addChange(changes[index], stocks[index].amount, flow.amount, -1);
+            auto& change = changes[index];
+            change.hasWithdrawals = true;
+            detail::addChange(change, stocks[index].amount, flow.amount, -1);
+        }
+        // Select a candidate frame without crediting its inventory to any source.
+        if (flow.recipient != externalArea && !flow.amount.components.empty()) {
+            detail::considerArrival(changes[indices.at(flow.recipient)], flow.amount);
         }
     }
     // Incoming parcels cannot finance a simultaneous withdrawal. Check every source against
     // the same pre-boundary stock, then include all credits without rounding a transient state.
-    for (const auto& [index, change] : changes) {
+    for (auto& [index, change] : changes) {
         const auto& stock = stocks[index];
-        const auto remainder = detail::changedAmount(stock.amount, change);
+        if (!change.hasWithdrawals) {
+            detail::beginMixing(change, stock.amount);
+            continue;
+        }
+        const auto remainder = detail::finishChange(stock.amount, change);
         if (!remainder) {
             return std::unexpected("source " + std::to_string(stock.area) + ": " + remainder.error());
         }
@@ -97,14 +107,7 @@ std::expected<void, std::string> applySimultaneous(std::span<TransferStock> stoc
                                        std::to_string(stock.area));
             }
         }
-    }
-    // Choose the frame before accumulating credits. The order of request identities must
-    // not select the kinetic reference for the receiving mixture.
-    for (const auto& flow : approved) {
-        if (flow.recipient != externalArea && !flow.amount.components.empty()) {
-            const auto index = indices.at(flow.recipient);
-            detail::considerArrival(changes[index], stocks[index].amount, flow.amount);
-        }
+        detail::beginMixing(change, *remainder);
     }
     for (const auto& flow : approved) {
         if (flow.recipient != externalArea) {
@@ -112,9 +115,9 @@ std::expected<void, std::string> applySimultaneous(std::span<TransferStock> stoc
             detail::addChange(changes[index], stocks[index].amount, flow.amount, 1);
         }
     }
-    for (const auto& [index, change] : changes) {
+    for (auto& [index, change] : changes) {
         auto& stock = stocks[index];
-        auto updated = detail::changedAmount(stock.amount, change);
+        auto updated = detail::finishChange(stock.amount, change);
         if (!updated) {
             return std::unexpected("stock " + std::to_string(stock.area) + ": " + updated.error());
         }

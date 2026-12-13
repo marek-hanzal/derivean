@@ -123,12 +123,12 @@ double relativeMomentum(double momentum, double mass, double frameMomentum, doub
     return std::fma(-mass, velocity, momentum) - correction;
 }
 
-world::Vector3Double relativeMomentum(const StockChange& change, const TransferAmount& amount, double mass) {
-    const auto frame = change.frameMomentum;
+world::Vector3Double relativeMomentum(const TransferAmount& amount, double mass, world::Vector3Double frame,
+                                      double frameMass) {
     const auto momentum = amount.momentumKilogramMetersPerSecond;
-    return {relativeMomentum(momentum.coordinateX, mass, frame.coordinateX, change.frameKilograms),
-            relativeMomentum(momentum.coordinateY, mass, frame.coordinateY, change.frameKilograms),
-            relativeMomentum(momentum.coordinateZ, mass, frame.coordinateZ, change.frameKilograms)};
+    return {relativeMomentum(momentum.coordinateX, mass, frame.coordinateX, frameMass),
+            relativeMomentum(momentum.coordinateY, mass, frame.coordinateY, frameMass),
+            relativeMomentum(momentum.coordinateZ, mass, frame.coordinateZ, frameMass)};
 }
 } // namespace
 
@@ -137,32 +137,32 @@ void addAmount(TransferSums& sums, const TransferAmount& amount, double directio
     world::accumulate(sums.kineticEnergy, direction * kineticEnergyJoules(amount));
 }
 
-void considerArrival(StockChange& change, const TransferAmount& initial, const TransferAmount& parcel) {
-    // Mass withdrawals already have kinetic terms in the initial frame. For a receiving stock
-    // use its own frame unless a heavier parcel arrives, to avoid subtracting two bulk energies.
-    const auto initialMass = world::componentMassKilograms(initial.components);
+void considerArrival(StockChange& change, const TransferAmount& parcel) {
     const auto mass = world::componentMassKilograms(parcel.components);
-    if (mass <= initialMass || std::ranges::any_of(change.amounts.components, [](const auto& component) {
-            return component.second.sum < 0;
-        })) {
-        return;
-    }
     const auto momentum = parcel.momentumKilogramMetersPerSecond;
     const auto frame = change.frameMomentum;
-    if (std::tie(mass, momentum.coordinateX, momentum.coordinateY, momentum.coordinateZ) <=
+    if (std::tie(mass, momentum.coordinateX, momentum.coordinateY, momentum.coordinateZ) >
         std::tie(change.frameKilograms, frame.coordinateX, frame.coordinateY, frame.coordinateZ)) {
-        return;
+        change.frameKilograms = mass;
+        change.frameMomentum = momentum;
     }
-    change.frameKilograms = mass;
-    change.frameMomentum = momentum;
-    if (initialMass > 0) {
-        // Only the initial stock contributes so far. Re-express it in the chosen parcel frame.
-        const auto local = relativeMomentum(change, initial, initialMass);
-        change.relativeMomentumX = {local.coordinateX};
-        change.relativeMomentumY = {local.coordinateY};
-        change.relativeMomentumZ = {local.coordinateZ};
-        change.amounts.kineticEnergy = {kineticEnergy(initialMass, local)};
+}
+
+void beginMixing(StockChange& change, const TransferAmount& remainder) {
+    // All withdrawals have already contributed their kinetic change. Express the remaining
+    // stock and all arrivals in the rest frame of the heaviest participant.
+    const auto mass = world::componentMassKilograms(remainder.components);
+    world::Vector3Double local{};
+    if (mass >= change.frameKilograms) {
+        change.frameKilograms = mass;
+        change.frameMomentum = remainder.momentumKilogramMetersPerSecond;
+    } else if (mass > 0) {
+        local = relativeMomentum(remainder, mass, change.frameMomentum, change.frameKilograms);
+        world::accumulate(change.amounts.kineticEnergy, kineticEnergy(mass, local));
     }
+    change.relativeMomentumX = {local.coordinateX};
+    change.relativeMomentumY = {local.coordinateY};
+    change.relativeMomentumZ = {local.coordinateZ};
 }
 
 void addChange(StockChange& change, const TransferAmount& initial, const TransferAmount& amount, double direction) {
@@ -172,21 +172,20 @@ void addChange(StockChange& change, const TransferAmount& initial, const Transfe
         change.withdrawsStandaloneEnergy |= direction < 0 && amount.internalEnergyJoules > 0;
         return;
     }
-    if (change.frameKilograms == 0) {
-        const auto initialMass = world::componentMassKilograms(initial.components);
-        change.frameKilograms = initialMass > 0 ? initialMass : mass;
-        change.frameMomentum =
-            initialMass > 0 ? initial.momentumKilogramMetersPerSecond : amount.momentumKilogramMetersPerSecond;
+    const auto frameMass = direction < 0 ? world::componentMassKilograms(initial.components) : change.frameKilograms;
+    if (frameMass == 0) {
+        return; // A mass withdrawal from an empty stock fails the component check.
     }
-    const auto local = relativeMomentum(change, amount, mass);
+    const auto frame = direction < 0 ? initial.momentumKilogramMetersPerSecond : change.frameMomentum;
+    const auto local = relativeMomentum(amount, mass, frame, frameMass);
     world::accumulate(change.relativeMomentumX, direction * local.coordinateX);
     world::accumulate(change.relativeMomentumY, direction * local.coordinateY);
     world::accumulate(change.relativeMomentumZ, direction * local.coordinateZ);
     world::accumulate(change.amounts.kineticEnergy, direction * kineticEnergy(mass, local));
 }
 
-std::expected<TransferAmount, std::string> changedAmount(const TransferAmount& initial, const StockChange& update) {
-    const auto& change = update.amounts;
+std::expected<TransferAmount, std::string> finishChange(const TransferAmount& initial, StockChange& update) {
+    auto& change = update.amounts;
     auto updated = initial;
     for (const auto& [key, difference] : change.components) {
         auto component = std::ranges::lower_bound(updated.components, key, {}, &world::ComponentMass::component);
@@ -209,18 +208,18 @@ std::expected<TransferAmount, std::string> changedAmount(const TransferAmount& i
         return std::unexpected("unrepresentable stock momentum change");
     }
     updated.momentumKilogramMetersPerSecond = momentum;
-    // The common translation cancels by mass and momentum conservation. All kinetic terms
-    // use the same local frame: U' = U + K + sum(signed parcel energies) - K'.
-    auto energy = change.internalEnergy;
-    world::accumulate(energy, change.kineticEnergy.sum);
-    world::accumulate(energy, change.kineticEnergy.remainder);
+    // Close each kinetic balance in its own frame. Keep the compensated energy change
+    // across withdrawal and mixing so the budget check never rounds the final inventory twice.
     const double remaining = world::componentMassKilograms(updated.components);
     if (remaining > 0) {
         const world::Vector3Double local{world::combined(update.relativeMomentumX),
                                          world::combined(update.relativeMomentumY),
                                          world::combined(update.relativeMomentumZ)};
-        world::accumulate(energy, -kineticEnergy(remaining, local));
+        world::accumulate(change.kineticEnergy, -kineticEnergy(remaining, local));
     }
+    auto energy = change.internalEnergy;
+    world::accumulate(energy, change.kineticEnergy.sum);
+    world::accumulate(energy, change.kineticEnergy.remainder);
     updated.internalEnergyJoules = updatedValue(initial.internalEnergyJoules, energy);
     // A computed kinetic correction can round below half a spacing of U. Retain the mass
     // and momentum transfer, but never silently lose a nonzero explicit energy change.
