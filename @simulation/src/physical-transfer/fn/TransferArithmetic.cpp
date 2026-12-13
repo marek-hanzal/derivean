@@ -33,16 +33,11 @@ std::string checkState(const TransferAmount& amount) {
     }
     return {};
 }
-} // namespace
 
-// Ketcheson, LeVeque & del Razo, Energy conservation (docs/credits.md). Integrate the uniform
-// kinetic density over each parcel independently. Opposite momenta can cancel while both carry energy.
-double kineticEnergyJoules(const TransferAmount& amount) {
-    const auto momentum = amount.momentumKilogramMetersPerSecond;
+double kineticEnergy(double mass, world::Vector3Double momentum) {
     if (momentum == world::Vector3Double{}) {
         return 0;
     }
-    const double mass = world::componentMassKilograms(amount.components);
     if (!(mass > 0)) {
         return std::numeric_limits<double>::quiet_NaN();
     }
@@ -50,6 +45,13 @@ double kineticEnergyJoules(const TransferAmount& amount) {
         return (component * 0.5) * (component / mass);
     };
     return kinetic(momentum.coordinateX) + kinetic(momentum.coordinateY) + kinetic(momentum.coordinateZ);
+}
+} // namespace
+
+// Ketcheson, LeVeque & del Razo, Energy conservation (docs/credits.md). Integrate the uniform
+// kinetic density over each parcel independently. Opposite momenta can cancel while both carry energy.
+double kineticEnergyJoules(const TransferAmount& amount) {
+    return kineticEnergy(world::componentMassKilograms(amount.components), amount.momentumKilogramMetersPerSecond);
 }
 
 std::string prepareAmount(TransferAmount& amount, bool isRequest) {
@@ -95,19 +97,59 @@ std::expected<TransferAmount, std::string> scaledAmount(const TransferAmount& am
     return result;
 }
 
-void addAmount(TransferSums& sums, const TransferAmount& amount, double direction) {
+namespace {
+void addInventory(TransferSums& sums, const TransferAmount& amount, double direction) {
     for (const auto& component : amount.components) {
         world::accumulate(sums.components[component.component], direction * component.kilograms);
     }
     world::accumulate(sums.internalEnergy, direction * amount.internalEnergyJoules);
-    world::accumulate(sums.kineticEnergy, direction * kineticEnergyJoules(amount));
     const auto momentum = amount.momentumKilogramMetersPerSecond;
     world::accumulate(sums.momentumX, direction * momentum.coordinateX);
     world::accumulate(sums.momentumY, direction * momentum.coordinateY);
     world::accumulate(sums.momentumZ, direction * momentum.coordinateZ);
 }
 
-std::expected<TransferAmount, std::string> changedAmount(const TransferAmount& initial, const TransferSums& change) {
+world::Vector3Double frameVelocity(const TransferAmount& initial, const TransferAmount& firstParcel) {
+    const auto& reference = world::componentMassKilograms(initial.components) > 0 ? initial : firstParcel;
+    const auto mass = world::componentMassKilograms(reference.components);
+    const auto momentum = reference.momentumKilogramMetersPerSecond;
+    return {momentum.coordinateX / mass, momentum.coordinateY / mass, momentum.coordinateZ / mass};
+}
+} // namespace
+
+void addAmount(TransferSums& sums, const TransferAmount& amount, double direction) {
+    addInventory(sums, amount, direction);
+    world::accumulate(sums.kineticEnergy, direction * kineticEnergyJoules(amount));
+}
+
+void addChange(StockChange& change, const TransferAmount& initial, const TransferAmount& amount, double direction) {
+    addInventory(change.amounts, amount, direction);
+    const double mass = world::componentMassKilograms(amount.components);
+    if (mass == 0) {
+        change.withdrawsStandaloneEnergy |= direction < 0 && amount.internalEnergyJoules > 0;
+        return;
+    }
+    if (!change.frameVelocity) {
+        change.frameVelocity = frameVelocity(initial, amount);
+    }
+    // Express each parcel relative to the stock's initial velocity (first arrival for an empty stock).
+    // Dividing a rounded momentum and multiplying back may not reproduce the original component.
+    const auto relative = [mass](double momentum, double velocity) {
+        return momentum == mass * velocity || momentum / mass == velocity ? 0.0 : std::fma(-mass, velocity, momentum);
+    };
+    const auto velocity = *change.frameVelocity;
+    const auto momentum = amount.momentumKilogramMetersPerSecond;
+    const world::Vector3Double local{relative(momentum.coordinateX, velocity.coordinateX),
+                                     relative(momentum.coordinateY, velocity.coordinateY),
+                                     relative(momentum.coordinateZ, velocity.coordinateZ)};
+    world::accumulate(change.relativeMomentumX, direction * local.coordinateX);
+    world::accumulate(change.relativeMomentumY, direction * local.coordinateY);
+    world::accumulate(change.relativeMomentumZ, direction * local.coordinateZ);
+    world::accumulate(change.amounts.kineticEnergy, direction * kineticEnergy(mass, local));
+}
+
+std::expected<TransferAmount, std::string> changedAmount(const TransferAmount& initial, const StockChange& update) {
+    const auto& change = update.amounts;
     auto updated = initial;
     for (const auto& [key, difference] : change.components) {
         auto component = std::ranges::lower_bound(updated.components, key, {}, &world::ComponentMass::component);
@@ -130,12 +172,18 @@ std::expected<TransferAmount, std::string> changedAmount(const TransferAmount& i
         return std::unexpected("unrepresentable stock momentum change");
     }
     updated.momentumKilogramMetersPerSecond = momentum;
-    // U' = U + sum(signed parcel energies) + K - K'. Do not round U + K into one large scalar first.
+    // In the stock frame K starts at zero. The common translation cancels by mass and momentum
+    // conservation. U' = U + sum(signed parcel energies in this frame) - K' in this frame.
     auto energy = change.internalEnergy;
     world::accumulate(energy, change.kineticEnergy.sum);
     world::accumulate(energy, change.kineticEnergy.remainder);
-    world::accumulate(energy, kineticEnergyJoules(initial));
-    world::accumulate(energy, -kineticEnergyJoules(updated));
+    const double remaining = world::componentMassKilograms(updated.components);
+    if (remaining > 0) {
+        const world::Vector3Double local{world::combined(update.relativeMomentumX),
+                                         world::combined(update.relativeMomentumY),
+                                         world::combined(update.relativeMomentumZ)};
+        world::accumulate(energy, -kineticEnergy(remaining, local));
+    }
     updated.internalEnergyJoules = updatedValue(initial.internalEnergyJoules, energy);
     if (lostChange(initial.internalEnergyJoules, updated.internalEnergyJoules, energy)) {
         return std::unexpected("unrepresentable stock energy change");
