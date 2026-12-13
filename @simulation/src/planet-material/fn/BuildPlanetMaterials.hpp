@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hydrostatics/fn/Hydrostatics.hpp"
+#include "mantle-transport/fn/BuildMantleNetwork.hpp"
 #include "planet/schema/PlanetMaterials.hpp"
 
 #include "thermal-contact/fn/ThermalContacts.hpp"
@@ -16,13 +17,14 @@ namespace derivean::simulation::planet {
         return {};
     }
     auto contacts = thermalContacts(*inventory.grid);
-    if (!contacts) {
+    auto network = buildMantleNetwork(*inventory.grid, *profile);
+    if (!contacts || !network) {
         return {};
     }
     return std::make_shared<const PlanetMaterials>(
         std::make_shared<const world::MaterialInventory>(std::move(inventory)),
         std::make_shared<const HydrostaticProfile>(std::move(*profile)),
-        std::make_shared<const std::vector<ThermalContact>>(std::move(*contacts)));
+        std::make_shared<const std::vector<ThermalContact>>(std::move(*contacts)), nullptr, std::move(network));
 }
 
 } // namespace derivean::simulation::planet

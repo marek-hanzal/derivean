@@ -10,7 +10,8 @@ namespace derivean::world {
 
 [[nodiscard]] std::optional<MaterialBalance> makeBalance(double massKilograms, double internalEnergyJoules,
                                                          Vector3Double momentumKilogramMetersPerSecond = {}) noexcept;
-// Signed heat transfer. A sub-quantum contribution can round to zero.
+// Signed transfers. A sub-quantum contribution can round to zero.
+[[nodiscard]] bool quantizeMass(double kilograms, QuantityCount& counts) noexcept;
 [[nodiscard]] bool quantizeHeat(double joules, QuantityCount& counts) noexcept;
 // Project a signed whole-unit aggregate without a native 128-bit floating conversion.
 [[nodiscard]] double wholeUnits(QuantityCount units) noexcept;

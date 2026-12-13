@@ -10,13 +10,15 @@
 namespace derivean::simulation::planet {
 
 struct HydrostaticProfile;
+struct MantleNetwork;
 
 struct PlanetMaterials {
     std::shared_ptr<const world::MaterialInventory> inventory;
-    // Energy-only changes and a change of storage preserve mass and the grid.
+    // Closed circulation and lateral free-surface transport preserve each shell mass.
     std::shared_ptr<const HydrostaticProfile> hydrostaticProfile{};
     std::shared_ptr<const std::vector<ThermalContact>> contacts{};
     std::shared_ptr<const MantleFlow> mantleFlow{};
+    std::shared_ptr<const MantleNetwork> network{};
 };
 
 } // namespace derivean::simulation::planet

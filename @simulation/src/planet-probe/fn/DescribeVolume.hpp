@@ -8,6 +8,7 @@
 #include "silicate-sample/fn/SampleSilicate.hpp"
 #include "world-body/fn/Surface.hpp"
 #include "world-face/fn/FaceParts.hpp"
+#include "world-grid/fn/WorldGrid.hpp"
 #include "world-volume/fn/Partition.hpp"
 #include "world-volume/fn/Volume.hpp"
 #include "world-voxel/fn/ProbeVoxel.hpp"
@@ -47,7 +48,12 @@ namespace derivean::simulation::planet {
     const auto root = world::baseVolume(sample->address);
     // Use the requested radius for both probes. The norm of the projected centre can cross a radial cut.
     const double radiusMeters = grid.planetRadiusMeters - depthMeters;
-    const auto view = world::materialAt(inventory, world::displacedOwner(inventory, root, radiusMeters));
+    const auto owner = world::displacedOwner(inventory, root, radiusMeters);
+    const auto view = world::materialAt(inventory, owner);
+    const auto column = world::locateSurfaceCell(grid, direction);
+    if (column >= grid.totalCellCount) {
+        return nullptr;
+    }
     const auto center = world::materialWithinView(view, cube.centerMeters);
     const auto specificEnergy = world::specificInternalEnergyInRegion(inventory, center);
     auto profile = describeMaterial(view, sample->address, center, specificEnergy);
@@ -73,6 +79,7 @@ namespace derivean::simulation::planet {
     nlohmann::json volume{{"address", describeAddress(sample->address)},
                           {"volumeCubicMeters", sample->volumeCubicMeters},
                           {"depthMeters", depthMeters},
+                          {"surfaceHeightMeters", world::surfaceDisplacementMeters(inventory, column)},
                           {"innerRadiusOnRayMeters", sample->innerRadiusOnRayMeters},
                           {"outerRadiusOnRayMeters", sample->outerRadiusOnRayMeters},
                           {"planetRadiusMeters", grid.planetRadiusMeters},
@@ -100,10 +107,10 @@ namespace derivean::simulation::planet {
         };
     }
     // A privately refined cell has no independently solved face rates.
-    if (materials.mantleFlow && sample->address == root && root.block != world::centerBlock &&
-        root.root[2] >= grid.transitionIntervals &&
-        root.root[2] - grid.transitionIntervals < grid.sphericalRadiiMeters.size() - 2) {
-        volume["mantleFlow"] = describeMantleFlow(*materials.mantleFlow, grid, root);
+    if (materials.mantleFlow && materials.network && sample->address == root && owner.block != world::centerBlock &&
+        owner.root[2] >= grid.transitionIntervals &&
+        owner.root[2] - grid.transitionIntervals < grid.sphericalRadiiMeters.size() - 2) {
+        volume["mantleFlow"] = describeMantleFlow(*materials.mantleFlow, *materials.network, grid, owner);
     }
     return volume;
 }

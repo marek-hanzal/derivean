@@ -25,6 +25,13 @@ struct MantleFlow {
     // just the input needed to reconstruct this interval on cold load.
     std::vector<world::QuantityCount> closedIntervalInputCounts;
     ThermalBudget closedIntervalInputBudget{};
+    std::vector<world::QuantityCount> closedIntervalSurfaceMassCounts;
+    std::shared_ptr<const std::vector<double>> loopRatesCubicMetersPerSecond;
+    // One signed balance per shared face in MantleNetwork order. The free
+    // surface contribution is already included in the net top lateral flux.
+    std::vector<world::MaterialBalance> transfers;
+    std::vector<world::QuantityCount> surfaceTransfers;
+    std::vector<double> openingHeightsMeters;
     std::shared_ptr<const std::vector<double>> conductanceWattsPerKelvin;
 };
 

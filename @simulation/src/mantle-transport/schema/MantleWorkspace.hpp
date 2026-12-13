@@ -1,0 +1,23 @@
+#pragma once
+
+#include "mantle-flow/schema/MantleResponse.hpp"
+#include "world-balance/schema/MaterialBalance.hpp"
+
+#include <vector>
+
+namespace derivean::simulation::planet {
+
+// Reused only within a single private advance. Never part of a checkpoint.
+struct MantleWorkspace {
+    std::vector<MantleResponse> responses;
+    std::vector<MantleResponse> forcing;
+    std::vector<double> conductances;
+    std::vector<double> rates;
+    std::vector<double> surfaceKilograms;
+    std::vector<double> demands;
+    std::vector<world::QuantityCount> faceMassCounts;
+    std::vector<world::MaterialBalance> opening;
+    std::vector<world::MaterialBalance> result;
+};
+
+} // namespace derivean::simulation::planet

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mantle-exchange/fn/MantleExchange.hpp"
+#include "mantle-transport/fn/TransportMantle.hpp"
 #include "planet/schema/PlanetState.hpp"
 #include "radiogenic/fn/RadiogenicEnergy.hpp"
 #include "thermal-exchange/fn/RadiateHeat.hpp"
@@ -60,7 +61,8 @@ namespace derivean::simulation::planet {
         }
         if (index >= firstSurface) {
             const auto cell = index - firstSurface;
-            const double areaSeconds = grid.cellAreasSquareMeters[cell] * seconds;
+            const double radiusRatio = 1. + columns.heightMeters[cell] / grid.planetRadiusMeters;
+            const double areaSeconds = grid.cellAreasSquareMeters[cell] * radiusRatio * radiusRatio * seconds;
             // Black surface in vacuum. Absorptivity and emissivity are both one.
             world::QuantityCount absorbed{};
             world::QuantityCount emitted{};
@@ -76,31 +78,29 @@ namespace derivean::simulation::planet {
     return true;
 }
 
-[[nodiscard]] inline bool mixMantle(SilicateColumnState& columns, const PlanetState& confirmed, double seconds,
-                                    time::SimulationClock start, MantleFlow* flow,
-                                    std::vector<MantleResponse>& responses, std::vector<double>& conductances) {
+[[nodiscard]] inline bool advanceInterval(SilicateColumnState& columns, const PlanetState& confirmed,
+                                          ThermalBudget& budget, std::span<const double> incident,
+                                          time::SimulationClock start, double seconds, MantleFlow* flow,
+                                          MantleWorkspace& workspace) {
     const auto& grid = *confirmed.grid;
-    const auto& profile = *confirmed.materials->hydrostaticProfile;
-    const auto& previous = confirmed.materials->mantleFlow;
-    if (previous && time::areSimulationClocksEqual(start, previous->start)) {
-        if (flow) {
-            flow->responses = previous->responses;
-            flow->motions = previous->motions;
-            flow->conductanceWattsPerKelvin = previous->conductanceWattsPerKelvin;
-        }
-        return transferMixingHeat(columns, *previous->conductanceWattsPerKelvin, seconds, flow);
-    }
-    if (!mantleResponses(columns, grid, profile, responses) ||
-        !mixingConductances(columns, grid, profile, responses, conductances) ||
-        !transferMixingHeat(columns, conductances, seconds, flow)) {
+    const auto& materials = *confirmed.materials;
+    const auto& profile = *materials.hydrostaticProfile;
+    const auto& previous = materials.mantleFlow;
+    if (!materials.network || !materials.contacts || !diffuse(columns, *materials.contacts, seconds)) {
         return false;
     }
-    // Only the last interval's resolved rates are observed. They do
-    // not yet transport portions or contribute to the heat equation.
-    if (flow) {
+    const auto& network = *materials.network;
+    const bool reuse = previous && time::areSimulationClocksEqual(start, previous->start);
+    if (!reuse) {
+        auto& responses = workspace.responses;
+        if (!mantleResponses(columns, grid, profile, responses) ||
+            !mixingConductances(columns, grid, profile, responses, workspace.conductances)) {
+            return false;
+        }
         // Boussinesq. The density anomaly already entered the acceleration.
-        // Use the reference mass per volume for pressure and inertia.
-        auto forcing = responses;
+        // Keep the pressure and inertia references of the circulation solve.
+        auto& forcing = workspace.forcing;
+        forcing = responses;
         for (std::size_t layer = 0; layer < mantleLayers; ++layer) {
             const auto& radii = grid.sphericalRadiiMeters;
             const auto sample = sampleHydrostaticProfile(profile, std::midpoint(radii[layer], radii[layer + 1]));
@@ -112,13 +112,36 @@ namespace derivean::simulation::planet {
                 forcing[index].densityKilogramsPerCubicMeter = sample->referenceDensityKilogramsPerCubicMeter;
             }
         }
-        auto motion = mantleCirculation(grid, forcing);
+        workspace.rates.resize((mantleLayers - 1) * network.edges.size());
+        if (!mantleLoopRates(*network.circulation, forcing, workspace.rates)) {
+            return false;
+        }
+    }
+    // Draw from the mixed state once. Thermal transfers never spend heat
+    // already carried out on a material face. Only the final step is retained.
+    if (!transferMixingHeat(columns, reuse ? *previous->conductanceWattsPerKelvin : workspace.conductances, seconds,
+                            flow) ||
+        !transportMantle(columns, materials, reuse ? *previous->responses : workspace.responses,
+                         reuse ? *previous->loopRatesCubicMetersPerSecond : workspace.rates, seconds, workspace,
+                         flow) ||
+        !exchangeHeat(columns, budget, grid, incident, start, seconds)) {
+        return false;
+    }
+    if (flow && reuse) {
+        flow->responses = previous->responses;
+        flow->motions = previous->motions;
+        flow->conductanceWattsPerKelvin = previous->conductanceWattsPerKelvin;
+        flow->loopRatesCubicMetersPerSecond = previous->loopRatesCubicMetersPerSecond;
+    } else if (flow) {
+        auto motion = mantleCirculation(grid, workspace.forcing);
         if (!motion) {
             return false;
         }
-        flow->responses = std::make_shared<const std::vector<MantleResponse>>(std::move(responses));
+        flow->responses = std::make_shared<const std::vector<MantleResponse>>(std::move(workspace.responses));
         flow->motions = std::make_shared<const std::vector<MantleMotion>>(std::move(*motion));
-        flow->conductanceWattsPerKelvin = std::make_shared<const std::vector<double>>(std::move(conductances));
+        flow->conductanceWattsPerKelvin =
+            std::make_shared<const std::vector<double>>(std::move(workspace.conductances));
+        flow->loopRatesCubicMetersPerSecond = std::make_shared<const std::vector<double>>(std::move(workspace.rates));
     }
     return true;
 }

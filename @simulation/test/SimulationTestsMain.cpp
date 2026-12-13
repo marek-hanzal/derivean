@@ -32,6 +32,9 @@ int runMantleRheologyTests();
 int runMantleMixingTests();
 int runMantleCirculationTests();
 int runMantleExchangeTests();
+int runUniformTransportTests();
+int runMantleTransportTests();
+int runFreeSurfaceTests();
 int runMantleHistoryTests();
 int runThermalArchiveTests();
 int runMeanSunlightTests();
@@ -73,6 +76,9 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "mantleMixing", .core = runMantleMixingTests},
     {.name = "mantleCirculation", .core = runMantleCirculationTests},
     {.name = "mantleExchange", .core = runMantleExchangeTests},
+    {.name = "uniformTransport", .core = runUniformTransportTests},
+    {.name = "mantleTransport", .core = runMantleTransportTests},
+    {.name = "freeSurface", .core = runFreeSurfaceTests},
     {.name = "mantleHistory", .integration = runMantleHistoryTests},
     {.name = "thermalArchive", .integration = runThermalArchiveTests},
     {.name = "meanSunlight", .core = runMeanSunlightTests},

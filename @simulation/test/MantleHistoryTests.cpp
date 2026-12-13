@@ -24,6 +24,12 @@ bool equalFlow(const planet::PlanetState& first, const planet::PlanetState& seco
            *left->responses == *right->responses && *left->motions == *right->motions &&
            left->closedIntervalInputCounts == right->closedIntervalInputCounts &&
            left->closedIntervalInputBudget == right->closedIntervalInputBudget &&
+           left->closedIntervalSurfaceMassCounts == right->closedIntervalSurfaceMassCounts &&
+           left->transfers == right->transfers && left->surfaceTransfers == right->surfaceTransfers &&
+           left->openingHeightsMeters == right->openingHeightsMeters &&
+           *left->loopRatesCubicMetersPerSecond == *right->loopRatesCubicMetersPerSecond &&
+           first.materials->inventory->surfaceDisplacementsMeters ==
+               second.materials->inventory->surfaceDisplacementsMeters &&
            *left->conductanceWattsPerKelvin == *right->conductanceWattsPerKelvin;
 }
 
@@ -43,6 +49,17 @@ void checkUniformMantle(int& failures, planet::PlanetState initial) {
                                                            return motion == planet::MantleMotion{};
                                                        }),
                                "At 4 MJ/kg in every stock, all velocities and all six face rates must vanish");
+
+    requireSimulationCondition(failures,
+                               std::ranges::all_of(flow.transfers,
+                                                   [](const auto& transfer) {
+                                                       return transfer == world::MaterialBalance{};
+                                                   }) &&
+                                   std::ranges::all_of(still.materials->inventory->surfaceDisplacementsMeters,
+                                                       [](double height) {
+                                                           return height == 0.;
+                                                       }),
+                               "No motion or elevation without physical forcing");
 
     // Exchange one millionth of a joule per kilogram between two neighbours.
     const auto& grid = *initial.grid;

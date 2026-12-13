@@ -17,6 +17,7 @@ struct SilicateColumnState {
     std::vector<double> meltMassFraction;
     std::vector<SilicateMeltingInterval> meltingIntervals;
     double conductivityWattsPerMeterKelvin{};
+    std::vector<double> heightMeters{};
 };
 
 } // namespace derivean::simulation::planet

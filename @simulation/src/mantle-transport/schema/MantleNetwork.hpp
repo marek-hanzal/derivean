@@ -1,0 +1,27 @@
+#pragma once
+
+#include "mantle-flow/schema/MantleEdge.hpp"
+#include "world-balance/schema/MaterialBalance.hpp"
+#include "world-flux/schema/StockEdge.hpp"
+
+#include <array>
+#include <memory>
+#include <vector>
+
+namespace derivean::simulation::planet {
+
+struct MantleCirculationGeometry;
+
+// Fixed reference geometry. Every lateral pair appears once per layer,
+// followed by radial faces in order from the core towards the surface.
+struct MantleNetwork {
+    std::vector<MantleEdge> edges;
+    std::vector<std::array<std::uint32_t, 4>> edgeBySide;
+    std::vector<world::StockEdge> faces;
+    std::vector<world::QuantityCount> referenceSurfaceMassCounts;
+    std::shared_ptr<const MantleCirculationGeometry> circulation;
+    double densityKilogramsPerCubicMeter{};
+    double gravityMetersPerSecondSquared{};
+};
+
+} // namespace derivean::simulation::planet

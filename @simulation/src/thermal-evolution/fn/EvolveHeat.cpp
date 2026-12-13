@@ -4,6 +4,7 @@
 #include "planet/fn/EvaluatePlanet.hpp"
 #include "thermal-evolution/fn/HeatInterval.hpp"
 #include "thermal-evolution/fn/SilicateColumns.hpp"
+#include "world-volume/fn/SectorVolume.hpp"
 
 #include <span>
 
@@ -25,8 +26,18 @@ bool stableConduction(const SilicateColumnState& columns, std::span<const Therma
     // A convex temperature update even at the largest step and smallest
     // heat capacity. Latent heat can only reduce the temperature response.
     const double longest = thermalIntervalSeconds(chronology::planetGenerationEnd);
+    // Even an initially maximally raised column can fall to the minimum
+    // admitted height within a long advance. Bound its entire excursion.
+    constexpr auto bottom = referenceRadiiMeters[mantleLayers - 1];
+    constexpr auto halfThickness = (planetReferenceRadiusMeters - bottom) / 2.;
+    constexpr auto minimumRatio =
+        world::sectorVolumeCubicMeters(1., bottom, planetReferenceRadiusMeters - halfThickness) /
+        world::sectorVolumeCubicMeters(1., bottom, planetReferenceRadiusMeters + halfThickness);
     for (std::size_t index = 0; index < conductance.size(); ++index) {
-        if (conductance[index] * longest > columns.massKilograms[index] * silicateHeatCapacityJoulesPerKilogramKelvin) {
+        const auto minimumMass = index >= columns.massKilograms.size() - columns.heightMeters.size()
+                                     ? minimumRatio * columns.massKilograms[index]
+                                     : columns.massKilograms[index];
+        if (conductance[index] * longest > minimumMass * silicateHeatCapacityJoulesPerKilogramKelvin) {
             return false;
         }
     }
@@ -46,8 +57,8 @@ bool evolveHeat(const PlanetState& confirmed, PlanetState& candidate,
     if (columns.meltingIntervals.size() != mantleLayers) {
         return false;
     }
-    std::vector<MantleResponse> responses;
-    std::vector<double> conductances;
+    MantleWorkspace workspace;
+    const auto surfaceStart = columns.massCounts.size() - grid.totalCellCount;
     std::shared_ptr<MantleFlow> flow;
     auto& spin = candidate.spinProjection;
     spin = confirmed.spinProjection;
@@ -73,25 +84,32 @@ bool evolveHeat(const PlanetState& confirmed, PlanetState& candidate,
             flow->durationSeconds = seconds;
             if (!partial) {
                 flow->closedIntervalInputCounts = columns.energyCounts;
+                flow->closedIntervalSurfaceMassCounts.assign(columns.massCounts.begin() + surfaceStart,
+                                                             columns.massCounts.end());
                 flow->closedIntervalInputBudget = history.budget;
             }
         }
         if (partial) {
             history.anchorBudget = history.budget;
             history.appliedEnergyCounts = columns.energyCounts;
+            history.appliedSurfaceMassCounts.assign(columns.massCounts.begin() + surfaceStart,
+                                                    columns.massCounts.end());
         }
         // Freeze the annual mean at a physical midpoint, including during
         // a partial request. Player stops never select the orbital elements.
         const auto midpoint = time::advanceSimulationClock(history.anchor, interval / 2.);
         const auto sunlight = insolation::meanSunlightWattsPerSquareMeter(grid, orbit, midpoint, &spin);
-        if (!sunlight || !diffuse(columns, *contacts, seconds) ||
-            !mixMantle(columns, confirmed, seconds, history.anchor, flow.get(), responses, conductances) ||
-            !exchangeHeat(columns, history.budget, grid, *sunlight, history.anchor, seconds)) {
+        if (!sunlight || !advanceInterval(columns, confirmed, history.budget, *sunlight, history.anchor, seconds,
+                                          flow.get(), workspace)) {
             return false;
         }
         if (partial) {
             for (std::size_t index = 0; index < columns.energyCounts.size(); ++index) {
                 history.appliedEnergyCounts[index] = columns.energyCounts[index] - history.appliedEnergyCounts[index];
+            }
+            for (std::size_t cell = 0; cell < grid.totalCellCount; ++cell) {
+                history.appliedSurfaceMassCounts[cell] =
+                    columns.massCounts[surfaceStart + cell] - history.appliedSurfaceMassCounts[cell];
             }
             break;
         }

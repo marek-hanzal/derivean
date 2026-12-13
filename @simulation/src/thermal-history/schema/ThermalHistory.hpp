@@ -15,6 +15,7 @@ struct ThermalHistory {
     time::SimulationClock anchor{};
     ThermalBudget anchorBudget{};
     std::vector<world::QuantityCount> appliedEnergyCounts{};
+    std::vector<world::QuantityCount> appliedSurfaceMassCounts{};
 };
 
 } // namespace derivean::simulation::planet
