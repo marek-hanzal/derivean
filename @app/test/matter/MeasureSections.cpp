@@ -53,6 +53,7 @@ SectionReport measureSections(double depth) {
                 totals.occupiedCubicMeters, totals.queryCubicMeters, totalMassKilograms(totals),
                 totals.internalEnergyJoules, totals.momentumKilogramMetersPerSecond.coordinateZ,
                 middle.material ? "occupied" : "empty");
+    const auto frontReading = sectionAfterRebuild(band, frontSection(2, 0));
     double totalFront = 0;
     double totalTop = 0;
     for (double left : {0.0, 1.0}) {
@@ -67,8 +68,10 @@ SectionReport measureSections(double depth) {
         double front = 0;
         for (int row = 0; row < 8; ++row) {
             for (int column = 0; column < 8; ++column) {
+                const double horizontal = left / 2 + column / 16.0;
+                const double vertical = row / 8.0;
                 const auto tile =
-                    readSection(band, {{left + column / 8.0, 0, row / 8.0}, {0.125, 0, 0}, {0, 0, 0.125}, false})
+                    clipSection(frontReading, {horizontal, vertical}, {horizontal + 1.0 / 16, vertical + 1.0 / 8})
                         .value();
                 front += componentArea(tile, 1);
             }

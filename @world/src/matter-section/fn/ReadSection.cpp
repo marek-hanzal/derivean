@@ -1,8 +1,8 @@
 #include "matter-section/fn/ReadSection.hpp"
 #include "material-geometry/fn/Orientation.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter-section/fn/ResolveContacts.hpp"
 #include "matter-section/fn/SectionClipping.hpp"
-#include "matter-section/schema/SectionContact.hpp"
 #include <algorithm>
 #include <limits>
 
@@ -77,21 +77,6 @@ SpaceBox sectionBounds(const MaterialVolume& rectangle, SpaceBox coverage) {
     return {subtractVectors(bounds.lowerMeters, margin), addVectors(bounds.upperMeters, margin)};
 }
 
-bool sharedTriangle(const MatterSnapshot& snapshot, std::uint32_t point, const BoundaryPlane& boundary) {
-    // The opposite owner must contain all three original vertices. A nearby
-    // independent surface can bound a real gap, even at the last binary digit.
-    const auto& corners = boundary.cornersMeters;
-    for (auto other : candidates(snapshot, {corners.front(), corners.front()})) {
-        const auto& positions = snapshot.fields->extents[other].cornersMeters;
-        if (other != point && std::ranges::all_of(corners, [&](Vector3Double corner) {
-                return std::ranges::find(positions, corner) != positions.end();
-            })) {
-            return true;
-        }
-    }
-    return false;
-}
-
 using Constraints = std::array<SectionInequality, 4>;
 
 Vector3Double sectionDirection(Vector3Double normal, bool positive) {
@@ -106,12 +91,14 @@ Vector3Double sectionDirection(Vector3Double normal, bool positive) {
     return movement;
 }
 
-SectionContact projectContact(const Constraints& constraints, std::uint32_t point, std::size_t face) {
+SectionContact projectContact(const Constraints& constraints, std::uint32_t point, std::size_t face,
+                              const BoundaryPlane& boundary) {
     // At each section coordinate the displacement to the shared plane is
     // -faceValue / changePerMeter. Substitute it into the other three face
     // inequalities to obtain this triangle's footprint in section coordinates.
     const auto& surface = constraints[face];
-    SectionContact contact{point, {}};
+    const bool coincident = surface.offset == 0 && surface.horizontal == 0 && surface.vertical == 0;
+    SectionContact contact{point, boundary.cornersMeters, surface.changePerMeter > 0, coincident, {}};
     for (std::size_t index = 0; index < contact.edges.size(); ++index) {
         const auto& other = constraints[(face + index + 1) % constraints.size()];
         const auto coefficient = [&](double value, double correction) {
@@ -124,19 +111,6 @@ SectionContact projectContact(const Constraints& constraints, std::uint32_t poin
     return contact;
 }
 
-void applyContact(SectionReading& reading, const SectionContact& contact, double area) {
-    auto polygon = sectionFootprint(contact.edges);
-    if (sectionPolygonArea(polygon) == 0) {
-        return;
-    }
-    std::vector<SectionPatch> retained;
-    retained.reserve(reading.patches.size() + 1);
-    for (auto& patch : reading.patches) {
-        subtractSectionContact(retained, patch, area, contact.edges);
-    }
-    appendSectionPatch(retained, area, contact.point, std::move(polygon));
-    reading.patches.swap(retained);
-}
 } // namespace
 
 std::expected<SectionReading, std::string> readSection(const MatterView& view, SectionPlane plane) {
@@ -165,16 +139,22 @@ std::expected<SectionReading, std::string> readSection(const MatterView& view, S
         appendSectionPatch(reading.patches, area, point, sectionFootprint(constraints));
         for (std::size_t face = 0; face < planes.size(); ++face) {
             const auto& surface = constraints[face];
-            if (surface.withinContactBand && surface.changePerMeter > 0 &&
-                (surface.offset != 0 || surface.horizontal != 0 || surface.vertical != 0) &&
-                sharedTriangle(*view, point, planes[face])) {
-                contacts.push_back(projectContact(constraints, point, face));
+            if (surface.withinContactBand && surface.changePerMeter != 0) {
+                auto projected = projectContact(constraints, point, face, planes[face]);
+                const auto footprint = sectionFootprint(projected.edges);
+                if (sectionPolygonArea(footprint) > 0) {
+                    for (auto vertex : footprint) {
+                        projected.lower.horizontal = std::min(projected.lower.horizontal, vertex.horizontal);
+                        projected.lower.vertical = std::min(projected.lower.vertical, vertex.vertical);
+                        projected.upper.horizontal = std::max(projected.upper.horizontal, vertex.horizontal);
+                        projected.upper.vertical = std::max(projected.upper.vertical, vertex.vertical);
+                    }
+                    contacts.push_back(projected);
+                }
             }
         }
     }
-    for (const auto& contact : contacts) {
-        applyContact(reading, contact, area);
-    }
+    resolveContacts(reading, area, contacts);
     return reading;
 }
 } // namespace derivean::world

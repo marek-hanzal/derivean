@@ -82,7 +82,7 @@ inline void appendSectionPatch(std::vector<SectionPatch>& patches, double area, 
     }
 }
 
-// Split a convex patch along the projected triangle's three edges. Each
+// Split a convex patch along the edges of a projected contact region. Each
 // exterior piece belongs to the first inequality that excludes it. Only the
 // interior is replaced, so every retained piece still has its original owner.
 inline void subtractSectionContact(std::vector<SectionPatch>& retained, SectionPatch& patch, double area,

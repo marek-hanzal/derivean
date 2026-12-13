@@ -1,21 +1,14 @@
 #include "material-geometry/fn/Orientation.hpp"
+#include "material-geometry/fn/ScaledInteger.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include <algorithm>
-#include <boost/multiprecision/cpp_int.hpp>
 #include <initializer_list>
 #include <limits>
 
 namespace derivean::world {
 namespace {
 
-using Integer = boost::multiprecision::cpp_int;
 using ExactVector = std::array<Integer, 3>;
-
-Integer powerOfTwo(int exponent) {
-    Integer scale = 0;
-    boost::multiprecision::bit_set(scale, static_cast<unsigned>(exponent));
-    return scale;
-}
 
 int exponentOf(double coordinate) {
     int exponent = 0;
@@ -167,8 +160,7 @@ SectionInequality scaledInequality(const ExactVector& coefficients, const Intege
     }
     const int shift = std::max(0, static_cast<int>(boost::multiprecision::msb(largest)) - 512);
     const auto scaled = [&](const Integer& coefficient) {
-        const Integer magnitude = abs(coefficient) >> shift;
-        return direction * coefficient.sign() * magnitude.convert_to<double>();
+        return direction * scaledInteger(coefficient, shift);
     };
     return {scaled(coefficients[0]), scaled(coefficients[1]), scaled(coefficients[2]), scaled(changePerMeter)};
 }

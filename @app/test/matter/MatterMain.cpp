@@ -17,6 +17,7 @@ int main(int count, char** arguments) {
             std::fprintf(stderr, "Expected two PNG destinations and video support. %s\n", SDL_GetError());
             return 1;
         }
+        checkSectionProjection();
         const bool passed =
             saveSections(measureSections(0.5), arguments[1]) && saveSections(measureSections(0), arguments[2]);
         SDL_Quit();

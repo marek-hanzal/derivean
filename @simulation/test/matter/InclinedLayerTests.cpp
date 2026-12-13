@@ -20,13 +20,14 @@ double expectedTile(double left, double bottom, double side) {
 
 void checkWall(int& failures, const world::MatterView& view, double left) {
     constexpr double side = 0.125;
+    const auto wall = readSection(view, frontSection(2, 0)).value();
     double areaFirst = 0;
     double areaSecond = 0;
     for (int column = 0; column < 8; ++column) {
         for (int row = 0; row < 8; ++row) {
             const double start = left + column * side;
             const double bottom = row * side;
-            const auto tile = readSection(view, {{start, 0, bottom}, {side, 0, 0}, {0, 0, side}, false}).value();
+            const auto tile = clipSection(wall, {start / 2, bottom}, {(start + side) / 2, bottom + side}).value();
             const auto first = componentArea(tile, 0);
             const auto second = componentArea(tile, 1);
             areaFirst += first;

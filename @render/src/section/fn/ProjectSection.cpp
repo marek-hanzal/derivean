@@ -11,17 +11,18 @@ std::expected<std::vector<SDL_Vertex>, std::string> projectSection(const world::
     std::vector<SDL_Vertex> vertices;
     for (const auto& patch : section.patches) {
         const double mass = world::pointProperties(*section.fields, patch.point).massKilograms;
-        SDL_FColor tint{0, 0, 0, 1};
+        double red = 0, green = 0, blue = 0;
         for (const auto& component : world::pointComponents(*section.fields, patch.point)) {
             if (component.component >= colors.size()) {
                 return std::unexpected("missing diagnostic color for component " + std::to_string(component.component));
             }
             const auto color = colors[component.component];
-            const auto weight = static_cast<float>(component.kilograms / mass);
-            tint.r += color.r * weight;
-            tint.g += color.g * weight;
-            tint.b += color.b * weight;
+            const double weight = component.kilograms / mass;
+            red += color.r * weight;
+            green += color.g * weight;
+            blue += color.b * weight;
         }
+        const SDL_FColor tint{static_cast<float>(red), static_cast<float>(green), static_cast<float>(blue), 1};
         // Each convex patch is in section coordinates. No sampling or grid rescaling of the matter.
         for (std::size_t corner = 2; corner < patch.polygon.size(); ++corner) {
             for (const auto vertex : {patch.polygon.front(), patch.polygon[corner - 1], patch.polygon[corner]}) {

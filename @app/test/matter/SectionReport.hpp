@@ -17,4 +17,5 @@ struct SectionReport {
 [[nodiscard]] bool saveSections(const SectionReport& report, const char* destination);
 [[nodiscard]] std::string sectionLabels(const SectionReport& report);
 void measureIndex();
+void checkSectionProjection();
 } // namespace derivean::application::test
