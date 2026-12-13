@@ -64,7 +64,7 @@ bool verifySlowPlanetTick() {
     const auto selectedVolumes = session.surfaceMap.cellVolume.values;
     setPlanetLayer(session, engine::camera::OrbitalDiagnosticOverlayMode::Density);
     const auto selectedRevision = session.surfaceMap.visualRevision;
-    const auto* selectedDensity = session.surfaceMap.density.colors.data();
+    const auto selectedDensity = session.surfaceMap.density.colors;
     const auto late = start + 10 * SDL_NS_PER_SECOND;
     auto pose = initial;
     pose.yawRadians += 0.25;
@@ -100,10 +100,9 @@ bool verifySlowPlanetTick() {
     const auto stoppedAt = session.motion.confirmed;
     constexpr double jumpSeconds = 0.5;
     if (requestPlanetAdvance(session, jumpSeconds) || !drainPlanet(session) ||
-        !session.planetState.incidentSolarEnergy || session.planetState.materials != initialMaterials ||
-        session.surfaceMap.inventory != initialMaterials->inventory ||
-        session.surfaceMap.visualRevision != selectedRevision ||
-        session.surfaceMap.density.colors.data() != selectedDensity ||
+        !session.planetState.incidentSolarEnergy || !matchesPlanetGeometry(session.planetState, session.surfaceMap) ||
+        session.surfaceMap.hydrostaticProfile != initialMaterials->hydrostaticProfile ||
+        session.surfaceMap.visualRevision <= selectedRevision || session.surfaceMap.density.colors != selectedDensity ||
         session.surfaceMap.volumeDepthMeters != selectedDepth ||
         session.surfaceMap.cellVolume.values != selectedVolumes ||
         session.surfaceMap.solarEnergy.durationSeconds != jumpSeconds ||

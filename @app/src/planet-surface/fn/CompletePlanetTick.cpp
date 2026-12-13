@@ -33,17 +33,28 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
     if (!result.candidate || !areSimulationClocksEqual(result.inputClock, timeline.confirmedClock) ||
         !areSimulationClocksEqual(confirmed.clock, timeline.confirmedClock) ||
         !areSimulationClocksEqual(result.target, target) || result.inputMaterials != confirmed.materials ||
-        map.worldRunIdentifier != session.worldRunIdentifier || map.snapshotRevision != session.snapshotRevision) {
+        map.worldRunIdentifier != session.worldRunIdentifier || map.snapshotRevision != session.snapshotRevision ||
+        !matchesPlanetGeometry(confirmed, map) ||
+        !matchesPlanetSunlight(confirmed, map.solarIrradiance, map.solarEnergy)) {
         return false;
     }
     auto& next = *result.candidate;
-    // The reference geometry is fixed for this run. Keep the current slice, including any depth change
-    // made while the worker was preparing the sunlight for this endpoint.
+    auto& projection = result.surfaceMap;
     if (!areSimulationClocksEqual(next.clock, target) || next.grid != confirmed.grid ||
-        next.configuration.seed != confirmed.configuration.seed || next.materials != result.inputMaterials ||
-        !matchesPlanetGeometry(next, map) || !matchesPlanetSunlight(next, result.solarIrradiance, result.solarEnergy) ||
-        (next.incidentSolarEnergy &&
-         result.solarEnergy.durationSeconds != computeSimulationClockDifferenceSeconds(target, result.inputClock))) {
+        next.configuration.seed != confirmed.configuration.seed ||
+        projection.worldRunIdentifier != session.worldRunIdentifier ||
+        projection.snapshotRevision != session.snapshotRevision + 1 ||
+        projection.hydrostaticProfile != map.hydrostaticProfile || !matchesPlanetGeometry(next, projection) ||
+        !matchesPlanetSunlight(next, projection.solarIrradiance, projection.solarEnergy) ||
+        (next.incidentSolarEnergy && projection.solarEnergy.durationSeconds !=
+                                         computeSimulationClockDifferenceSeconds(target, result.inputClock))) {
+        return false;
+    }
+    // A depth selection made during computation applies to the new inventory. Rebuild only the private slice,
+    // before entering the non-throwing commit, so even a failed checkpoint read leaves the current map intact.
+    if (projection.volumeDepthMeters != map.volumeDepthMeters &&
+        (!render::world::setVolumeDepth(projection, map.volumeDepthMeters) ||
+         !matchesPlanetGeometry(next, projection))) {
         return false;
     }
 
@@ -64,13 +75,10 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
         session.playerTargetClock = reservedPlayerClock(session);
         session.navigation = navigation;
         session.planetState = std::move(next);
-        session.surfaceMap.solarIrradiance = std::move(result.solarIrradiance);
-        session.surfaceMap.solarEnergy = std::move(result.solarEnergy);
-        using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
-        if (navigation.mapMode == Mode::SolarIrradiance || navigation.mapMode == Mode::SolarEnergy) {
-            session.surfaceMap.visualRevision = session.nextSurfaceMapRevision++;
-        }
-        session.surfaceMap.snapshotRevision = ++session.snapshotRevision;
+        projection.visualRevision = session.nextSurfaceMapRevision++;
+        projection.depthReadFailed = map.depthReadFailed;
+        session.snapshotRevision = projection.snapshotRevision;
+        session.surfaceMap = std::move(projection);
         session.benchmark.lastStepWallMilliseconds = result.computeWallMilliseconds;
         if (generating) {
             session.benchmark.cumulativeGenerationWallMilliseconds += result.computeWallMilliseconds;
