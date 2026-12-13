@@ -1,3 +1,4 @@
+#include "MaterialSliceChecks.hpp"
 #include "SurfaceVoxelChecks.hpp"
 #include "gravity/constant/StandardGravity.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
@@ -129,6 +130,10 @@ bool rejectedInputIsRetryable() {
 } // namespace
 
 int main() try {
+    if (!engine::test::verifyMaterialSlice()) {
+        std::fputs("Material slice failed\n", stderr);
+        return 1;
+    }
     if (!verifyFootVoxelReanchor(radiusMeters, gravity)) {
         std::fputs("Foot voxel changed after chart reanchor\n", stderr);
         return 1;

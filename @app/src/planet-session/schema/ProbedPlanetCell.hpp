@@ -1,5 +1,7 @@
 #pragma once
 
+#include "material-slice/schema/MaterialReading.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <glm/vec3.hpp>
@@ -13,6 +15,7 @@ struct ProbedPlanetCell {
     std::size_t gridTotalCellCount = 0U;
     double volumeDepthMeters = 0.0;
     double gridCellVolumeCubicMeters = 0.0;
+    engine::MaterialReading material{};
     double gridCellAreaSquareKilometers = 0.0;
     double incidentSolarIrradianceWattsPerSquareMeter = 0.0;
     std::optional<double> incidentSolarEnergyJoulesPerSquareMeter{};

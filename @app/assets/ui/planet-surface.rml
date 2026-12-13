@@ -1,5 +1,5 @@
 <rml>
-<!-- 277 lines. The map and its legends share one RmlUi document and visibility lifecycle. -->
+<!-- 239 lines. The map and its legends share one RmlUi document and visibility lifecycle. -->
 <head>
     <title>DeRivean · Planet surface</title>
     <link type="text/rcss" href="hud.rcss"/>
@@ -79,6 +79,9 @@
                             <div class="metric-row"><span class="metric-label">Cell area</span><span id="probe-cell-area" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Sample depth</span><span id="probe-cell-depth" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Grid cell volume</span><span id="probe-cell-volume" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Material</span><span id="probe-material" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Density</span><span id="probe-density" class="metric-value"></span></div>
+                            <div class="metric-row"><span class="metric-label">Specific internal energy</span><span id="probe-specific-internal-energy" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Latitude / longitude</span><span id="probe-cell-coordinates" class="metric-value"></span></div>
                             <div class="metric-row"><span class="metric-label">Local mean solar time</span><span id="probe-cell-solar-time" class="metric-value"></span></div>
                         </div>
@@ -141,6 +144,9 @@
                     <button id="overlay-solar-energy" class="time-jump-button map-layer-button">Solar energy · last step</button>
                     <button id="overlay-cell-area" class="time-jump-button map-layer-button">Cell area</button>
                     <button id="overlay-cell-volume" class="time-jump-button map-layer-button">Cell volume</button>
+                    <button id="overlay-material" class="time-jump-button map-layer-button">Material</button>
+                    <button id="overlay-density" class="time-jump-button map-layer-button">Density</button>
+                    <button id="overlay-specific-internal-energy" class="time-jump-button map-layer-button">Specific internal energy</button>
                     <div id="volume-depth-controls" style="display: none;">
                         <div class="planet-input-options">
                             <button id="volume-outward" class="time-jump-button">Outward</button>
@@ -188,6 +194,8 @@
                 <span id="surface-map-here" class="metric-label"></span>
                 <span id="surface-map-maximum" class="metric-value"></span>
             </div>
+            <div id="material-legend" style="display: none;"></div>
+            <div id="volume-read-error" class="metric-warm" style="display: none;">Checkpoint read failed · Previous depth retained</div>
             <div id="voxel-reading" style="display: none;">
                 <div id="voxel-summary" class="metric-value"></div>
                 <div id="voxel-parts" class="metric-label"></div>

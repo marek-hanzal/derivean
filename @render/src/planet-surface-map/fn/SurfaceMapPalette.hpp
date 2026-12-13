@@ -20,6 +20,13 @@ namespace derivean::render::world {
     case Mode::SolarEnergy:
         // Zero stays at the base of the ramp even when the observed minimum is positive.
         return {0.0, maximum};
+    // Shared display scales across depths keep a homogeneous slice uniform and comparable.
+    // These are color limits only. Expand for outliers, including signed energies.
+    case Mode::Density:
+        return {0., std::max(12000., maximum)};
+    case Mode::SpecificInternalEnergy:
+        return {std::min(0., minimum), std::max(5000000., maximum)};
+    case Mode::Material:
     case Mode::NaturalSurface:
     case Mode::CellArea:
     case Mode::CellVolume:
@@ -56,10 +63,13 @@ namespace derivean::render::world {
     switch (mode) {
     case Mode::SolarIrradiance:
         return solarColors;
+    case Mode::SpecificInternalEnergy:
     case Mode::SolarEnergy:
         return energyColors;
     case Mode::CellVolume:
         return volumeColors;
+    case Mode::Density:
+    case Mode::Material:
     case Mode::NaturalSurface:
     case Mode::CellArea:
         return areaColors;

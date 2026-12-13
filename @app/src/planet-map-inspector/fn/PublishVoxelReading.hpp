@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet-map-inspector/fn/FormatMaterialReading.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
 #include "world-balance/fn/Quantities.hpp"
@@ -41,8 +42,9 @@ inline std::string describeFill(const world::MaterialInventory& inventory, const
             text += " + ";
         }
         text += std::format(
-            "{} · {} #{} · {:.6g} MJ/kg", Rml::StringUtilities::EncodeRml(world::identityAt(inventory, owner).name),
-            location, portion.identifier, world::internalEnergyJoules(balance) / world::massKilograms(balance) * 1.e-6);
+            "{} · {} #{} · {}", Rml::StringUtilities::EncodeRml(world::identityAt(inventory, owner).name), location,
+            portion.identifier,
+            formatSpecificInternalEnergy(world::internalEnergyJoules(balance) / world::massKilograms(balance)));
     }
     return text;
 }

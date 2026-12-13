@@ -34,12 +34,14 @@ class ThermalGlobeStorageBuffers {
     ResizableStorageBuffer cellVisuals_{};
 
     std::shared_ptr<const ::derivean::world::WorldGrid> uploadedGrid_;
+    std::weak_ptr<const ::derivean::world::MaterialInventory> uploadedInventory_;
     double uploadedVolumeDepthMeters_ = 0.0;
     std::uint64_t uploadedVisualRevision_ = 0U;
     engine::camera::OrbitalDiagnosticOverlayMode uploadedMapMode_ =
         engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
 
     std::shared_ptr<const ::derivean::world::WorldGrid> pendingGrid_;
+    std::weak_ptr<const ::derivean::world::MaterialInventory> pendingInventory_;
     double pendingVolumeDepthMeters_ = 0.0;
     std::uint64_t pendingVisualRevision_ = 0U;
     engine::camera::OrbitalDiagnosticOverlayMode pendingMapMode_ =

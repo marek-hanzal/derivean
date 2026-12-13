@@ -120,3 +120,17 @@
 .surface-map-labels {
     justify-content: space-between;
 }
+
+#material-legend {
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6dp;
+    margin-top: 5dp;
+}
+
+.material-swatch {
+    width: 16dp;
+    height: 10dp;
+    border: 1dp #768499;
+    border-radius: 2dp;
+}
