@@ -1,10 +1,12 @@
 #include "physical-transfer/fn/ResolveTransfers.hpp"
 #include "interval/fn/Intervals.hpp"
+#include "matter/fn/MaterialTotals.hpp"
 #include "physical-transfer/fn/ComputeBalance.hpp"
 #include "physical-transfer/fn/TransferArithmetic.hpp"
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <tuple>
 
 namespace derivean::simulation::transfer {
 namespace {
@@ -95,6 +97,27 @@ std::expected<void, std::string> applySimultaneous(std::span<TransferStock> stoc
                 return std::unexpected("internal energy overdrawn or invalid limit at source " +
                                        std::to_string(stock.area));
             }
+        }
+    }
+    // An empty stock has no rest frame. Choose the most massive arriving parcel before summing
+    // kinetic terms. A light frame can turn a small mixing energy into a difference of two bulk
+    // energies. Break equal-mass ties with physical momentum, independently of request identity.
+    for (const auto& flow : approved) {
+        if (flow.recipient == externalArea || flow.amount.components.empty()) {
+            continue;
+        }
+        const auto index = indices.at(flow.recipient);
+        if (world::componentMassKilograms(stocks[index].amount.components) > 0) {
+            continue;
+        }
+        auto& change = changes[index];
+        const auto mass = world::componentMassKilograms(flow.amount.components);
+        const auto momentum = flow.amount.momentumKilogramMetersPerSecond;
+        const auto frame = change.frameMomentum;
+        if (std::tie(mass, momentum.coordinateX, momentum.coordinateY, momentum.coordinateZ) >
+            std::tie(change.frameKilograms, frame.coordinateX, frame.coordinateY, frame.coordinateZ)) {
+            change.frameKilograms = mass;
+            change.frameMomentum = momentum;
         }
     }
     for (const auto& flow : approved) {

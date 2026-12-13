@@ -109,11 +109,17 @@ void addInventory(TransferSums& sums, const TransferAmount& amount, double direc
     world::accumulate(sums.momentumZ, direction * momentum.coordinateZ);
 }
 
-world::Vector3Double frameVelocity(const TransferAmount& initial, const TransferAmount& firstParcel) {
-    const auto& reference = world::componentMassKilograms(initial.components) > 0 ? initial : firstParcel;
-    const auto mass = world::componentMassKilograms(reference.components);
-    const auto momentum = reference.momentumKilogramMetersPerSecond;
-    return {momentum.coordinateX / mass, momentum.coordinateY / mass, momentum.coordinateZ / mass};
+// Keep the remainder of the frame velocity division. A co-moving parcel rounds to the
+// nearest representable momentum for its own mass, e.g. 7 * (4 / 12) must round as 7 / 3.
+// Test that single rounding cell instead of suppressing neighbouring momenta with an epsilon band.
+double relativeMomentum(double momentum, double mass, double frameMomentum, double frameMass) {
+    const double velocity = frameMomentum / frameMass;
+    const double residual = std::fma(-frameMass, velocity, frameMomentum) / frameMass;
+    const double correction = mass * residual;
+    if (momentum == std::fma(mass, velocity, correction)) {
+        return 0;
+    }
+    return std::fma(-mass, velocity, momentum) - correction;
 }
 } // namespace
 
@@ -129,19 +135,18 @@ void addChange(StockChange& change, const TransferAmount& initial, const Transfe
         change.withdrawsStandaloneEnergy |= direction < 0 && amount.internalEnergyJoules > 0;
         return;
     }
-    if (!change.frameVelocity) {
-        change.frameVelocity = frameVelocity(initial, amount);
+    if (change.frameKilograms == 0) {
+        const auto initialMass = world::componentMassKilograms(initial.components);
+        change.frameKilograms = initialMass > 0 ? initialMass : mass;
+        change.frameMomentum =
+            initialMass > 0 ? initial.momentumKilogramMetersPerSecond : amount.momentumKilogramMetersPerSecond;
     }
-    // Express each parcel relative to the stock's initial velocity (first arrival for an empty stock).
-    // Dividing a rounded momentum and multiplying back may not reproduce the original component.
-    const auto relative = [mass](double momentum, double velocity) {
-        return momentum == mass * velocity || momentum / mass == velocity ? 0.0 : std::fma(-mass, velocity, momentum);
-    };
-    const auto velocity = *change.frameVelocity;
+    const auto frame = change.frameMomentum;
     const auto momentum = amount.momentumKilogramMetersPerSecond;
-    const world::Vector3Double local{relative(momentum.coordinateX, velocity.coordinateX),
-                                     relative(momentum.coordinateY, velocity.coordinateY),
-                                     relative(momentum.coordinateZ, velocity.coordinateZ)};
+    const world::Vector3Double local{
+        relativeMomentum(momentum.coordinateX, mass, frame.coordinateX, change.frameKilograms),
+        relativeMomentum(momentum.coordinateY, mass, frame.coordinateY, change.frameKilograms),
+        relativeMomentum(momentum.coordinateZ, mass, frame.coordinateZ, change.frameKilograms)};
     world::accumulate(change.relativeMomentumX, direction * local.coordinateX);
     world::accumulate(change.relativeMomentumY, direction * local.coordinateY);
     world::accumulate(change.relativeMomentumZ, direction * local.coordinateZ);
@@ -185,7 +190,10 @@ std::expected<TransferAmount, std::string> changedAmount(const TransferAmount& i
         world::accumulate(energy, -kineticEnergy(remaining, local));
     }
     updated.internalEnergyJoules = updatedValue(initial.internalEnergyJoules, energy);
-    if (lostChange(initial.internalEnergyJoules, updated.internalEnergyJoules, energy)) {
+    // A computed kinetic correction can round below half a spacing of U. Retain the mass
+    // and momentum transfer, but never silently lose a nonzero explicit energy change.
+    if (world::combined(change.internalEnergy) != 0 &&
+        lostChange(initial.internalEnergyJoules, updated.internalEnergyJoules, energy)) {
         return std::unexpected("unrepresentable stock energy change");
     }
     if (auto reason = checkState(updated); !reason.empty()) {

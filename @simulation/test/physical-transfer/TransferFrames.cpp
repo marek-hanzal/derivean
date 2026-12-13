@@ -90,6 +90,96 @@ void checkRelativeMotion(int& failures, const interval::IntervalPosition& positi
                                    "Leaving 1 J after the final kilogram is rejected in every frame");
     }
 }
+
+void checkSlowMixing(int& failures, const interval::IntervalPosition& position) {
+    // At 1 J, mixing 1 kg at rest and 1 kg moving at 1e-9 m/s adds only 2.5e-19 J.
+    // The energy change rounds away but the added momentum and mass remain observable.
+    for (const double initial : {0.0, 1.0}) {
+        const std::array stocks{TransferStock{1, {{{1, 1}}, initial}}, TransferStock{2, {{{1, 1}}, 0, {1e-9, 0, 0}}}};
+        const std::array requests{TransferRequest{1, position, 2, 1, stocks[1].amount}};
+        const auto result = resolveTransfers(stocks, requests);
+        requireSimulationCondition(failures, result.has_value(),
+                                   result ? "Slow mixing accepted" : result.error().c_str());
+        if (result) {
+            const auto& amount = result->stocks[0].amount;
+            requireSimulationCondition(failures,
+                                       amount.momentumKilogramMetersPerSecond.coordinateX == 1e-9 &&
+                                           amount.components == std::vector<world::ComponentMass>{{1, 2}},
+                                       "Slow mixing adds 1 kg and 1e-9 kg m/s");
+            const double expected = initial + 2.5e-19;
+            requireSimulationNear(failures, "Slow mixing with relative speed 1e-9 m/s", amount.internalEnergyJoules,
+                                  expected, 2 * std::numeric_limits<double>::epsilon() * 2.5e-19, "J");
+        }
+    }
+    // A one-spacing relative velocity at 1 m/s releases a representable amount at zero internal energy.
+    const double spacing = std::numeric_limits<double>::epsilon();
+    const std::array stocks{TransferStock{1, {{{1, 1}}, 0, {1, 0, 0}}},
+                            TransferStock{2, {{{1, 1}}, 0, {1 + spacing, 0, 0}}}};
+    const auto result =
+        resolveTransfers(stocks, std::array{TransferRequest{1, position, 2, 1, stocks[1].amount}}).value();
+    requireSimulationNear(failures, "Neighbouring velocities at 1 m/s", result.stocks[0].amount.internalEnergyJoules,
+                          spacing * spacing / 4, std::numeric_limits<double>::denorm_min(), "J");
+}
+
+void checkRoundedVelocity(int& failures, const interval::IntervalPosition& position) {
+    const MinimumInternalEnergy minimum = [](std::uint64_t, auto) {
+        return 0.;
+    };
+    for (const double initial : {0.0, 1.0}) {
+        const std::array stocks{TransferStock{1, {{{1, 12}}, initial, {4, 0, 0}}}, TransferStock{2, {}}};
+        const std::array requests{TransferRequest{1, position, 1, 2, {{{1, 7}}, 0, {7.0 / 3, 0, 0}}}};
+        const auto result = resolveTransfers(stocks, requests, {}, minimum);
+        requireSimulationCondition(failures,
+                                   result && result->stocks[0].amount.internalEnergyJoules == initial &&
+                                       result->stocks[1].amount.internalEnergyJoules == 0 &&
+                                       result->stocks[1].amount.momentumKilogramMetersPerSecond.coordinateX == 7.0 / 3,
+                                   result ? "7 kg at the source speed of 1/3 m/s has no relative energy"
+                                          : result.error().c_str());
+    }
+}
+
+void checkUnequalMasses(int& failures, const interval::IntervalPosition& position) {
+    constexpr double heavy = 0x1p54;
+    const auto later = interval::bindPosition(position.interval, {4, 5}).value();
+    const std::array stocks{TransferStock{1, {{{1, heavy}}, 0, {heavy, 0, 0}}}, TransferStock{2, {{{2, 1}}, 0}},
+                            TransferStock{3, {}}};
+    for (const bool heavyFirst : {true, false}) {
+        std::vector requests{TransferRequest{heavyFirst ? 1U : 2U, position, 1, 3, stocks[0].amount},
+                             TransferRequest{heavyFirst ? 2U : 1U, position, 2, 3, stocks[1].amount}};
+        const auto mixed = resolveTransfers(stocks, requests).value();
+        // 0.5 * 2^54/(2^54 + 1) J rounds to 0.5 J. The separate keys preserve both masses.
+        const auto& amount = mixed.stocks[2].amount;
+        requireSimulationCondition(failures,
+                                   amount.components == std::vector<world::ComponentMass>{{1, heavy}, {2, 1}} &&
+                                       amount.momentumKilogramMetersPerSecond.coordinateX == heavy,
+                                   "2^54 kg and 1 kg arrive together with their individual components intact");
+        requireSimulationNear(failures, heavyFirst ? "Heavy identity first" : "Light identity first",
+                              amount.internalEnergyJoules, 0.5, std::numeric_limits<double>::denorm_min(), "J");
+        requests.push_back({3, later, 3, externalArea, {{}, 0.25}});
+        const auto spent = resolveTransfers(stocks, requests);
+        requireSimulationCondition(failures,
+                                   spent && spent->stocks[2].amount.internalEnergyJoules == 0.25 &&
+                                       spent->balance.outgoing.totalEnergyJoules == 0.25,
+                                   "Withdrawing 0.25 J at 4/5 succeeds under either assignment of transfer identities");
+    }
+}
+
+void checkWithdrawalPolicy(int& failures, const interval::IntervalPosition& position) {
+    const std::array stocks{TransferStock{1, {{{1, 2}}, 10}}, TransferStock{2, {{{1, 1}}, 5}}};
+    for (const auto source : {std::uint64_t{1}, externalArea}) {
+        std::vector<std::uint64_t> checked;
+        const MinimumInternalEnergy minimum = [&](std::uint64_t area, auto) {
+            checked.push_back(area);
+            return 0.;
+        };
+        const std::array requests{TransferRequest{1, position, source, 2, {{{1, 1}}, -10}}};
+        const auto result = resolveTransfers(stocks, requests, {}, minimum);
+        const auto expected = source == externalArea ? std::vector<std::uint64_t>{} : std::vector<std::uint64_t>{1};
+        requireSimulationCondition(failures,
+                                   result && result->stocks[1].amount.internalEnergyJoules == -5 && checked == expected,
+                                   "Only internal sources use the withdrawal floor, a signed inflow may leave -5 J");
+    }
+}
 } // namespace
 
 int checkTransferFrames() {
@@ -98,6 +188,10 @@ int checkTransferFrames() {
     checkMixtureReference(failures, position);
     checkRelativeMotion(failures, position);
     checkEnergyBound(failures, position);
+    checkSlowMixing(failures, position);
+    checkRoundedVelocity(failures, position);
+    checkWithdrawalPolicy(failures, position);
+    checkUnequalMasses(failures, position);
     return failures;
 }
 } // namespace derivean::simulation::test
