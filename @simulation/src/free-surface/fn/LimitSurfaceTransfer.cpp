@@ -1,6 +1,7 @@
 #include "free-surface/fn/FreeSurface.hpp"
 
 #include "free-surface/fn/SurfaceInputs.hpp"
+#include "silicate-strength/constant/StrengthReference.hpp"
 #include "world-volume/fn/SectorVolume.hpp"
 
 #include <algorithm>
@@ -42,14 +43,33 @@ bool limitRequests(SurfaceExchange& column, double heightMeters, double radius, 
     return true;
 }
 
+// Only the wall response to an upper potential changes. Retain the rounding
+// residuals of the ratio and the subtraction (|limited| <= |requested|) so
+// cancellation near the one-mode limit preserves a small independent flux.
+double correctedBasalMass(double basal, double requested, double limited, double mobility, double basalMobility) {
+    const double ratio = basalMobility / mobility;
+    const double ratioResidual = std::fma(-ratio, mobility, basalMobility) / mobility;
+    const double change = limited - requested;
+    const double changeResidual = limited - (change + requested);
+    return std::fma(change, ratio, basal) + std::fma(change, ratioResidual, changeResidual * ratio);
+}
+
 } // namespace
 
 bool limitSurfaceTransfer(const world::WorldGrid& grid, std::span<const MantleEdge> edges,
                           std::span<const double> heightMeters, double densityKilogramsPerCubicMeter,
-                          std::span<SurfaceExchange> columns, std::span<double> signedMassKilograms,
-                          std::span<double> basalMassKilograms) {
-    if (basalMassKilograms.size() != edges.size() ||
-        !validSurfaceInputs(grid, edges, heightMeters, densityKilogramsPerCubicMeter, columns, signedMassKilograms)) {
+                          std::span<const PlateSection> sections, std::span<const double> mobility,
+                          std::span<const double> basalMobility, std::span<SurfaceExchange> columns,
+                          std::span<double> signedMassKilograms, std::span<double> basalMassKilograms) {
+    const auto overlapsOutput = [&](std::span<const double> input) {
+        return sharedSurfaceStorage(input, signedMassKilograms) || sharedSurfaceStorage(input, basalMassKilograms);
+    };
+    if (basalMassKilograms.size() != edges.size() || mobility.size() != edges.size() ||
+        basalMobility.size() != edges.size() || (!sections.empty() && sections.size() != grid.totalCellCount) ||
+        !validSurfaceInputs(grid, edges, heightMeters, densityKilogramsPerCubicMeter, columns, signedMassKilograms) ||
+        sharedSurfaceStorage(heightMeters, basalMassKilograms) ||
+        sharedSurfaceStorage(signedMassKilograms, basalMassKilograms) || overlapsOutput(mobility) ||
+        overlapsOutput(basalMobility)) {
         return false;
     }
     const auto count = grid.totalCellCount;
@@ -58,6 +78,12 @@ bool limitSurfaceTransfer(const world::WorldGrid& grid, std::span<const MantleEd
     // while keeping the opening head and its support readings across retries.
     for (std::size_t cell = 0; cell < count; ++cell) {
         auto& column = columns[cell];
+        if (!sections.empty()) {
+            const double shear = sections[cell].strength.shearModulusPascals;
+            if (!(shear >= 0. && shear <= intactShearModulusPascals)) {
+                return false;
+            }
+        }
         if (!std::isfinite(column.excessHeadMeters) || !validSurfaceColumn(grid, cell, heightMeters[cell])) {
             return false;
         }
@@ -72,7 +98,8 @@ bool limitSurfaceTransfer(const world::WorldGrid& grid, std::span<const MantleEd
         const auto& edge = edges[index];
         const double request = signedMassKilograms[index];
         if (!validSurfaceEdge(grid, edges, index) || !std::isfinite(request) ||
-            !std::isfinite(basalMassKilograms[index])) {
+            !std::isfinite(basalMassKilograms[index]) || !positiveFinite(mobility[index]) ||
+            !std::isfinite(basalMobility[index])) {
             return false;
         }
         auto& first = columns[edge.first];
@@ -87,17 +114,29 @@ bool limitSurfaceTransfer(const world::WorldGrid& grid, std::span<const MantleEd
         }
     }
     for (std::size_t index = 0; index < edges.size(); ++index) {
-        const auto& first = columns[edges[index].first];
-        const auto& second = columns[edges[index].second];
+        const auto& edge = edges[index];
+        const auto& first = columns[edge.first];
+        const auto& second = columns[edge.second];
         auto& request = signedMassKilograms[index];
-        // A wall has a single response to the two loads. Clipping only
-        // the upper stock could leave a spurious basal mode in melt.
-        if (request != 0.) {
-            const double fraction = request > 0. ? std::min(first.outgoingFraction, second.incomingFraction)
-                                                 : std::min(second.outgoingFraction, first.incomingFraction);
-            request *= fraction;
-            basalMassKilograms[index] *= fraction;
+        const double fraction = request > 0. ? std::min(first.outgoingFraction, second.incomingFraction)
+                                             : std::min(second.outgoingFraction, first.incomingFraction);
+        const double limited = request * fraction;
+        if (limited == request) {
+            continue;
         }
+        // Exactly disconnected walls have no independent basal mode. Scale
+        // that common mode directly so a blocked wall transfers exactly zero.
+        const bool commonOnly = !sections.empty() && (sections[edge.first].strength.shearModulusPascals == 0. ||
+                                                      sections[edge.second].strength.shearModulusPascals == 0.);
+        auto& basal = basalMassKilograms[index];
+        const double corrected =
+            commonOnly ? basal * fraction
+                       : correctedBasalMass(basal, request, limited, mobility[index], basalMobility[index]);
+        if (!std::isfinite(corrected)) {
+            return false;
+        }
+        request = limited;
+        basal = corrected;
     }
     return true;
 }

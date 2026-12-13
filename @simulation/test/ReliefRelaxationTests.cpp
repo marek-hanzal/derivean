@@ -1,4 +1,4 @@
-// 518 lines. One reversible four-wall experiment follows both stocks from normal tractions to exact balances.
+// 519 lines. One reversible four-wall experiment follows both stocks from normal tractions to exact balances.
 #include "SimulationTestSupport.hpp"
 #include "isostatic-transfer/fn/IsostaticTransfer.hpp"
 #include "mantle-transport/fn/SettleCirculation.hpp"
@@ -108,6 +108,7 @@ MantleFlow settle(const world::WorldGrid& grid, const MantleNetwork& network, co
                   MantleWorkspace& workspace, double duration = seconds) {
     MantleFlow flow;
     if (!limitSurfaceTransfer(grid, network.edges, columns.heightMeters, network.densityKilogramsPerCubicMeter,
+                              workspace.plate.sections, workspace.plate.mobility, workspace.plate.basalMobility,
                               workspace.plate.exchange, workspace.surfaceKilograms, workspace.basalKilograms) ||
         !settleCirculation(network, columns.massKilograms, workspace.rates, duration, workspace, &flow)) {
         throw std::runtime_error("Rejected simultaneous relief transfers");

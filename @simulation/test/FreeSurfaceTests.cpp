@@ -1,4 +1,4 @@
-// 749 lines. One equal-density fixture follows both interface loads through relaxation, seams and joint bounds.
+// 879 lines. One equal-density fixture follows both interface loads through relaxation, seams and joint bounds.
 #include "SimulationTestSupport.hpp"
 #include "buoyancy-spectrum/fn/BuoyancySpectrum.hpp"
 #include "free-surface/fn/FreeSurface.hpp"
@@ -7,6 +7,7 @@
 #include "mantle-transport/schema/MantleNetwork.hpp"
 #include "mantle-transport/schema/MantleWorkspace.hpp"
 #include "planet/constant/PlanetConstants.hpp"
+#include "silicate-strength/constant/StrengthReference.hpp"
 #include "thermal-evolution/schema/SilicateColumnState.hpp"
 #include "world-face/fn/FaceParts.hpp"
 #include "world-grid/fn/Panel.hpp"
@@ -70,9 +71,10 @@ bool request(SurfaceCase& state, double seconds) {
 }
 
 bool limit(SurfaceCase& state) {
+    auto& plate = state.workspace.plate;
     return planet::limitSurfaceTransfer(state.grid, state.network.edges, state.columns.heightMeters, density,
-                                        state.workspace.plate.exchange, state.workspace.surfaceKilograms,
-                                        state.workspace.basalKilograms);
+                                        plate.sections, plate.mobility, plate.basalMobility, plate.exchange,
+                                        state.workspace.surfaceKilograms, state.workspace.basalKilograms);
 }
 
 bool stationary(const SurfaceCase& state) {
@@ -373,7 +375,7 @@ void checkUplift(int& failures) {
         requireSimulationNear(failures, "Signed uplift from both loads", state.changes[center] / massScale,
                               sign * expected, 1.e-4, "m");
         // Cancel the surface load with height. Only the opening pressure budget can now supply
-        // the opposing upper motion. Doubling each demand should exhaust it in either direction.
+        // the opposing upper motion. Double that demand with an upper potential in either direction.
         state.columns.heightMeters[center] = sign * support.surfaceMeters;
         requireSimulationCondition(failures, request(state, 0.01 * relaxation), "Compensated pulse accepted");
         requireSimulationNear(failures, "Flat upper head", state.workspace.plate.exchange.at(center).excessHeadMeters,
@@ -382,16 +384,25 @@ void checkUplift(int& failures) {
         const auto lowerOpening = state.workspace.basalKilograms;
         requireSimulationCondition(failures, sign * opening.at(edgeIndex(state, center, center + 1)) > 0.,
                                    "Upper stock opposes the basal pulse in either direction");
-        for (auto& mass : state.workspace.surfaceKilograms) {
-            mass *= 2.;
+        // At equal densities the surface mode decays exponentially and the neutral
+        // mode integrates its initial rate. Apply the opposite tractions from checkMobility.
+        const double thicknessShare = 1. - share;
+        const double determinant = 0.5 * (1. - (1. + 2. * scaledDepth) * std::exp(-2. * scaledDepth));
+        const double response = -std::expm1(-0.01) * thicknessShare;
+        const double ratio = (share * response - 0.01 * determinant) / (thicknessShare * response + 0.01 * determinant);
+        for (std::size_t edge = 0; edge < opening.size(); ++edge) {
+            state.workspace.surfaceKilograms[edge] *= 2.;
+            state.workspace.basalKilograms[edge] += opening[edge] * ratio;
         }
-        for (auto& mass : state.workspace.basalKilograms) {
-            mass *= 2.;
+        requireSimulationCondition(failures, limit(state) && state.workspace.surfaceKilograms == opening,
+                                   "The opening pressure budget bounds the doubled upper request");
+        // Allow independent rounding of the exponential and determinant, plus adding and undoing the potential.
+        for (auto neighbor : world::surfaceNeighbors(*grid, center)) {
+            const auto edge = edgeIndex(state, std::min(center, neighbor), std::max(center, neighbor));
+            requireSimulationNear(failures, "Removing the excess potential restores basal flow",
+                                  state.workspace.basalKilograms.at(edge), lowerOpening.at(edge),
+                                  16. * std::numeric_limits<double>::epsilon() * std::abs(lowerOpening.at(edge)), "kg");
         }
-        requireSimulationCondition(failures,
-                                   limit(state) && state.workspace.surfaceKilograms == opening &&
-                                       state.workspace.basalKilograms == lowerOpening,
-                                   "Doubled requests exhaust the opening pressure budget on both cuts");
         collectChanges(state);
         requireSimulationNear(failures, "Basal support inferred from signed mass received",
                               state.changes[center] / massScale, sign * share * support.basalMeters, 1.e-4, "m");
@@ -627,6 +638,92 @@ void checkCorrection(int& failures) {
     requireSimulationCondition(failures, limit(state) && requests[east] == 0., "No height budget at equal heads");
 }
 
+void checkBasalContinuity(int& failures) {
+    const auto grid = world::buildWorldGrid(3, planet::referenceRadiiMeters, planet::planetReferenceRadiusMeters);
+    auto state = surfaceCase(*grid);
+    auto& workspace = state.workspace;
+    auto& plate = workspace.plate;
+    if (!request(state, 1.) || !(plate.mobility.front() > 0. && plate.basalMobility.front() < 0.)) {
+        requireSimulationCondition(failures, false, "Prepare a connected wall with opposite membrane responses");
+        return;
+    }
+    const auto& wall = state.network.edges.front();
+    auto& surface = workspace.surfaceKilograms.front();
+    auto& basal = workspace.basalKilograms.front();
+    // At a trough the upper stock may receive 10 kg and cannot drain. Mirror
+    // both endpoints to exercise the two signs of the directed wall.
+    for (double direction : {1., -1.}) {
+        auto& trough = plate.exchange[direction > 0. ? wall.first : wall.second];
+        auto& source = plate.exchange[direction > 0. ? wall.second : wall.first];
+        trough = {.pressureInflowKilograms = 10.};
+        source = {.pressureOutflowKilograms = 10.};
+        for (double outward : {-16., -1.e-9, -0., 0., 1.e-9, 16.}) {
+            surface = direction * outward;
+            basal = -direction * 20.;
+            const double allowed = direction * std::clamp(outward, -10., 0.);
+            const double original = surface;
+            const double reaction = (allowed - surface) / plate.mobility.front();
+            const double expected = basal + reaction * plate.basalMobility.front();
+            const auto inputs = std::format("Connected wall, upper {} kg, basal {} kg", surface, basal);
+            requireSimulationCondition(failures, limit(state) && surface == allowed, inputs.c_str());
+            if (original == allowed) {
+                requireSimulationCondition(failures,
+                                           std::signbit(surface) == std::signbit(original) && basal == expected,
+                                           "Unrestricted flow preserves both requests including signed zero");
+            }
+            // Allow rounding the mobility ratio and the final sum in either order.
+            requireSimulationNear(failures, inputs.c_str(), basal, expected,
+                                  4. * std::numeric_limits<double>::epsilon() * 20., "kg");
+        }
+    }
+}
+
+void checkCommonModeLimit(int& failures) {
+    const auto grid = world::buildWorldGrid(3, planet::referenceRadiiMeters, planet::planetReferenceRadiusMeters);
+    auto state = surfaceCase(*grid);
+    if (!request(state, 1.)) {
+        requireSimulationCondition(failures, false, "Prepare a level wall for the one-mode limit");
+        return;
+    }
+    auto& workspace = state.workspace;
+    auto& plate = workspace.plate;
+    const auto& wall = state.network.edges.front();
+    plate.sections.resize(grid->totalCellCount);
+    for (auto& section : plate.sections) {
+        section.strength.shearModulusPascals = planet::intactShearModulusPascals;
+    }
+    // A prescribed positive coupling of 10/3 isolates roundoff in the limiter.
+    // In binary64 the rounded 10/3 is (10 + 2^-51)/3. A connected wall
+    // must keep that residual even when the allowed upper flux is smaller.
+    plate.mobility.front() = 3.;
+    plate.basalMobility.front() = 10.;
+    for (auto endpoint : {wall.first, wall.second}) {
+        auto& shear = plate.sections[endpoint].strength.shearModulusPascals;
+        for (double connection : {0., 0x1p-52}) {
+            shear = connection * planet::intactShearModulusPascals;
+            for (double capacity : {0., 0x1p-58, 0.5, 1.}) {
+                plate.exchange[wall.first].pressureOutflowKilograms = capacity;
+                plate.exchange[wall.second].pressureInflowKilograms = capacity;
+                workspace.surfaceKilograms.front() = 1.;
+                workspace.basalKilograms.front() = 10. / 3.;
+                const auto inputs =
+                    std::format("Wall end {}, connection {}, capacity {} kg", endpoint, connection, capacity);
+                requireSimulationCondition(failures, limit(state) && workspace.surfaceKilograms.front() == capacity,
+                                           inputs.c_str());
+                const double actual = workspace.basalKilograms.front();
+                if (connection == 0. || capacity == 1.) {
+                    requireSimulationCondition(failures, actual == capacity * (10. / 3.), inputs.c_str());
+                } else {
+                    const double expected = (0x1p-51 + 10. * capacity) / 3.;
+                    requireSimulationNear(failures, inputs.c_str(), actual, expected,
+                                          2. * std::numeric_limits<double>::epsilon() * expected, "kg");
+                }
+            }
+        }
+        shear = planet::intactShearModulusPascals;
+    }
+}
+
 void checkInvalidInputs(int& failures) {
     const auto grid = world::buildWorldGrid(3, planet::referenceRadiiMeters, planet::planetReferenceRadiusMeters);
     auto state = surfaceCase(*grid);
@@ -650,12 +747,43 @@ void checkInvalidInputs(int& failures) {
                                valid(heights, masses) && !valid(masses.subspan(1, heights.size()), masses) &&
                                    !valid(heights, masses.subspan(1)),
                                "Reject overlapping height and mass storage or a missing edge output");
-    workspace.plate.mobility.pop_back();
-    workspace.plate.basalMobility.pop_back();
+    auto& plate = workspace.plate;
+    const double infinity = std::numeric_limits<double>::infinity();
+    plate.sections.resize(grid->totalCellCount);
+    for (double shear : {-1., planet::intactShearModulusPascals * 2., infinity, invalid}) {
+        plate.sections.back().strength.shearModulusPascals = shear;
+        requireSimulationCondition(failures, !limit(state), "Reject invalid contact even without a request");
+    }
+    plate.sections.back() = {};
+    for (double mobility : {-1., 0., infinity, invalid}) {
+        plate.mobility.back() = mobility;
+        requireSimulationCondition(failures, !limit(state), "Reject invalid upper mobility even on a molten wall");
+    }
+    plate.mobility.back() = 1.;
+    for (double mobility : {infinity, -infinity, invalid}) {
+        plate.basalMobility.back() = mobility;
+        requireSimulationCondition(failures, !limit(state), "Reject nonfinite basal mobility on a molten wall");
+    }
+    plate.basalMobility.back() = 0.;
+    requireSimulationCondition(failures, limit(state), "Zero cross response is a valid finite coupling");
+    plate.sections.pop_back();
+    requireSimulationCondition(failures, !limit(state), "Reject a missing section");
+    plate.sections.clear();
+    plate.mobility.pop_back();
+    requireSimulationCondition(failures, !limit(state), "Reject a missing upper mobility");
+    plate.mobility.push_back(1.);
+    plate.basalMobility.pop_back();
+    requireSimulationCondition(failures, !limit(state), "Reject a missing basal mobility");
+    plate.mobility.pop_back();
     requireSimulationCondition(failures,
                                request(state, 1.) && workspace.plate.mobility.size() == state.network.edges.size() &&
                                    workspace.plate.basalMobility.size() == state.network.edges.size(),
                                "Rebuild owned mobility for every wall");
+    workspace.surfaceKilograms.back() = 2.;
+    plate.mobility.back() = 1.;
+    plate.basalMobility.back() = std::numeric_limits<double>::max();
+    requireSimulationCondition(failures, !limit(state), "Reject overflow of a limited basal request");
+    plate.basalMobility.back() = 0.;
     workspace.surfaceKilograms.back() = invalid;
     requireSimulationCondition(failures, !limit(state), "Reject nonfinite correction before accumulating demands");
     workspace.surfaceKilograms.back() = 0.;
@@ -741,6 +869,8 @@ int runFreeSurfaceTests() {
     checkPanels(failures, 32);
     checkMobility(failures);
     checkCorrection(failures);
+    checkBasalContinuity(failures);
+    checkCommonModeLimit(failures);
     checkInvalidInputs(failures);
     checkLimits(failures);
     return failures;
