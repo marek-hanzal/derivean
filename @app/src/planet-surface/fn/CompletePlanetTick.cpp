@@ -110,6 +110,11 @@ void completePlanetTick(PlanetSurfaceSessionState& session) try {
     if (!results) {
         return;
     }
+    // A changed depth needs one synchronous slice for the admitted tick. Leave all further
+    // pulses due so the worker can prepare them directly at the selected depth.
+    if (results->size() > 1 && results->front().surfaceMap.volumeDepthMeters != session.surfaceMap.volumeDepthMeters) {
+        results->resize(1);
+    }
     if (results->empty() || !engine::hasUnfinishedTick(session.timeline) ||
         !publishPlanetTick(session, results->front())) {
         rejectPlanetTick(session);

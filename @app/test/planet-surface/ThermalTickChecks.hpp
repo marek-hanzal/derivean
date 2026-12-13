@@ -80,4 +80,44 @@ inline bool verifyThermalTick() {
     return true;
 }
 
+inline bool verifyLiveThermalBatch(PlanetSurfaceSessionState& session, std::uint64_t now) {
+    using namespace simulation::time;
+    const auto initial = session.planetState;
+    const auto& map = session.surfaceMap;
+    advanceLivePlanetClock(session, now);
+    if (!session.computing || session.timeline.acceptedTicks != 1 || !drainPlanet(session) ||
+        session.timeline.completedTicks != 4 || map.inventory == initial.materials->inventory ||
+        !matchesPlanetGeometry(session.planetState, map) || map.snapshotRevision != session.snapshotRevision) {
+        std::fprintf(stderr, "[planet-ticks] Published %llu of 16 due thermal ticks, expected four fresh maps\n",
+                     static_cast<unsigned long long>(session.timeline.completedTicks));
+        return false;
+    }
+
+    // Only the admitted tick can require a synchronous rebuild at the new depth. The worker
+    // must pick up the rest from the next committed snapshot, without losing their time.
+    advanceLivePlanetClock(session, now);
+    if (!moveVolumeSlice(session, ui::PlanetGridControlAction::Depth::Inward) || !drainPlanet(session) ||
+        session.timeline.completedTicks != 5 || map.volumeDepthMeters <= 0.) {
+        return false;
+    }
+    const double depth = map.volumeDepthMeters;
+    advanceLivePlanetClock(session, now);
+    if (!drainDuePulses(session, now) || session.timeline.completedTicks != 16 ||
+        !areSimulationClocksEqual(session.playerTargetClock, {0.125}) || map.volumeDepthMeters != depth ||
+        !matchesPlanetGeometry(session.planetState, map) || map.snapshotRevision != session.snapshotRevision) {
+        return false;
+    }
+    const auto direct = simulation::planet::advancePlanet(initial, advanceSimulationClock(initial.clock, 0.125));
+    constexpr std::size_t cell = 2681;
+    const auto sample = world::sampleVolume(*map.grid, {}, map.grid->cellDirections.at(cell), depth);
+    if (!direct || !sample || !areSimulationClocksEqual(session.planetState.clock, direct->clock)) {
+        return false;
+    }
+    const auto expected = world::materialAt(*direct->materials->inventory, sample->address);
+    const auto actual = world::materialAt(*map.inventory, sample->address);
+    return expected.portions.size() == 1 && actual.portions.size() == 1 &&
+           expected.portions.front().balance.internalEnergy == actual.portions.front().balance.internalEnergy &&
+           world::specificInternalEnergyJoulesPerKilogram(expected) == map.specificInternalEnergy.values.at(cell);
+}
+
 } // namespace derivean::application::test
