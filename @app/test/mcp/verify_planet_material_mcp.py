@@ -3,6 +3,8 @@
 import math
 import sys
 
+from verify_terrain_point import point_is_empty
+
 RADIUS_METERS = 6_371_000
 CORE_RADIUS_METERS = 3_480_000
 CORE_DEPTH_METERS = RADIUS_METERS - CORE_RADIUS_METERS
@@ -135,7 +137,6 @@ def sector_volume(area, lower, upper, radius=RADIUS_METERS):
     return area * (upper - lower) * (radius**2 + radius * (lower + upper)
                                     + (lower**2 + lower * upper + upper**2) / 3) / RADIUS_METERS**2
 
-
 def owner_density(material, address):
     if material == "silicate" and address["root"][2] <= BASAL_PLANE:
         return BASAL_DENSITY
@@ -155,9 +156,8 @@ def verify_material_profile(volume, area, *, initial):
         assert height == basal == 0 and "change" not in relief
     assert volume["planetRadiusMeters"] == RADIUS_METERS
     assert volume["outerBoundaryRadiusMeters"] == OUTER_RADIUS_METERS
-    # Fixed cuts snap the requested ray to the grid. A moving interface uses the requested radius directly.
     radius = reference_radius(depth)
-    empty = (RADIUS_METERS - depth if height else radius) >= RADIUS_METERS + height
+    empty = point_is_empty(volume, (RADIUS_METERS - depth if height else radius) >= RADIUS_METERS + height)
     profile = volume["materialProfile"]
     address = volume["address"]
     base = dict(address, horizontalLevel=0, depthLevel=0, offset=[0, 0, 0])

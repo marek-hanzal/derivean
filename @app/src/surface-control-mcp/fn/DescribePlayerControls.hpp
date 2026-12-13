@@ -1,5 +1,6 @@
 #pragma once
 
+#include "geography/fn/GeographicCoordinates.hpp"
 #include "planet-surface/schema/PlanetSurfaceSessionState.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
@@ -22,6 +23,10 @@ inline void describePlayerControls(nlohmann::json& player, const PlanetSurfaceSe
     player["flightMetersPerSecond"] = flightMetersPerSecond;
     player["heightMeters"] = surfacePlayerHeightMeters;
     player["radiusMeters"] = surfacePlayerRadiusMeters;
+    const auto coordinates = simulation::sphere::computeGeographicCoordinatesDegrees(
+        {groundDirection.x, groundDirection.y, groundDirection.z});
+    player["groundCoordinates"] = {{"latitudeDegrees", coordinates.latitudeDegrees},
+                                   {"longitudeDegrees", coordinates.longitudeDegrees}};
     const auto column = sampleSurfaceVoxelColumn(*session.terrain, groundDirection);
     player["voxelColumn"] = {{"topLayer", column.topLayer}};
     if (hasSurfaceGap(column)) {

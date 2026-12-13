@@ -69,12 +69,13 @@ def verify_boundaries(client, state, column):
     edges = (COMPENSATION_RADIUS - RADIUS_METERS, BASE_RADIUS - RADIUS_METERS + shift, height,
              OUTER_RADIUS_METERS - RADIUS_METERS)
     owners = (basal["volume"], surface["volume"], None)
-    for boundary, radius in enumerate((BASE_RADIUS + shift, RADIUS_METERS + height), start=1):
+    local = surface["volume"].get("terrain", relief)["surfaceHeightMeters"]
+    for boundary, distance in enumerate((RADIUS_METERS - (BASE_RADIUS + shift), -local), start=1):
         displaced = False
         # One micrometre clears radial projection roundoff at stationary cuts. The outer
         # material owns the exact boundary, even when the reference address is inside it.
         for offset in (-1e-6, 0, 1e-6):
-            depth = RADIUS_METERS - (radius + offset)
+            depth = distance - offset
             volume = probe(client, state, index, depth)["volume"]
             site = index, state["elapsedClock"], depth
             assert volume["relief"] == relief, site

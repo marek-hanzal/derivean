@@ -2,6 +2,8 @@
 
 import math
 
+from verify_terrain_point import verify_support
+
 from verify_planet_material_mcp import (BASAL_DENSITY, BASAL_RADIUS_METERS, COOLING_DEPTH_METERS, CORE_DEPTH_METERS,
                                         DENSITY, PARTIAL_MELT_DEPTH_METERS, RADIUS_METERS, SILICATE_CUTS_METERS,
                                         reference_hydrostatics, require_match, sector_volume, signed_count)
@@ -89,9 +91,7 @@ def verify_player_ground(client, state):
     ground = read_column(client, state, player["groundCellIndex"], COOLING_DEPTH_METERS)
     height = player["surfaceDisplacementMeters"]
     assert height == ground[HEIGHT_FIELD]
-    # The collision column uses the nearest 12.5 cm layer, with ties away from zero.
-    expected = math.copysign(math.floor(abs(height) * 8 + 0.5) / 8, height)
-    assert player["groundElevationMeters"] == expected, (height, player["groundElevationMeters"], expected, "m")
+    verify_support(client, player, height)
 
 
 def ranked_height(client, state, order):
@@ -143,12 +143,14 @@ def verify_surface_extremes(client, state):
         assert probe["gridCellIndex"] == index and probe[HEIGHT_FIELD] == height
         assert probe["relief"] == inside["relief"]
         # The exact boundary belongs to empty space. The reference cut may now have a different owner.
-        for depth in (-height - 0.125, -height, -height + 0.125, 0, 750):
+        cut = -inside.get("terrain", inside)[HEIGHT_FIELD]
+        for depth in (cut - 0.125, cut, cut + 0.125, 0, 750):
             volume = read_column(client, state, index, depth)["volume"]
             assert volume[HEIGHT_FIELD] == height
             if depth == 0:
                 assert probe["materialProfile"] == volume["materialProfile"] and probe["voxel"] == volume["voxel"]
-            if depth == -height:
+            if depth == cut:
+                assert volume["materialProfile"]["state"] == "empty"
                 voxel = volume["voxel"]
                 assert {share["state"] for share in voxel["shares"]} == {"empty", "single"}
                 assert len(voxel["contacts"]) == 1 and voxel["contacts"][0]["areaSquareMeters"] > 0
