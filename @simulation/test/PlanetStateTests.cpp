@@ -7,6 +7,7 @@
 #include "planet/fn/EvaluatePlanet.hpp"
 #include "planet/fn/PlanetState.hpp"
 #include "solar-orbit/fn/SolarIrradiance.hpp"
+#include "thermal-history/fn/ThermalInterval.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world-grid/constant/Resolution.hpp"
 #include "world-material/fn/Inventory.hpp"
@@ -70,10 +71,15 @@ void checkTick(int& failures, const planet::PlanetState& initial) {
     const auto next = planet::advancePlanet(initial, {1.0}, &progress);
     requireSimulationCondition(
         failures,
-        next && next->grid == initial.grid && next->materials == initial.materials &&
+        next && next->grid == initial.grid && next->materials != initial.materials &&
+            next->materials->inventory != initial.materials->inventory &&
+            next->materials->hydrostaticProfile == initial.materials->hydrostaticProfile &&
+            next->thermal.budget.emitted > next->thermal.budget.absorbed &&
+            next->thermal.budget.radiogenic > planet::ThermalAmount{} &&
+            initial.thermal.budget == planet::ThermalBudget{} &&
             next->incidentSolarIrradianceWattsPerSquareMeter != initial.incidentSolarIrradianceWattsPerSquareMeter &&
             time::areSimulationClocksEqual(next->clock, {1.0}) && progress.fraction.load() == 1.0,
-        "A tick updates sky and sunlight while preserving the original grid and inventory");
+        "A tick updates heat and sunlight on the shared grid without changing the prior snapshot");
     auto invalid = initial;
     invalid.materials = std::make_shared<const planet::PlanetMaterials>();
     requireSimulationCondition(failures, !planet::advancePlanet(invalid, {1.0}),
@@ -181,17 +187,25 @@ int runPlanetStateTests() {
         requireSimulationNear(failures, "Sum of cell areas on reference sphere", total, expected, expected * 1.0e-11,
                               "square metres");
     }
-    // Set up the last quarter second of generation directly. The full
-    // lifetime is exercised in the game, outside the CPU test suite.
-    auto before = *alternate;
-    before.clock = time::advanceSimulationClock(chronology::planetGenerationEnd, -0.25);
-    if (!planet::evaluatePlanet(before)) {
+    // Place a hot fixture on the final interval boundary. Exercise one
+    // complete step across the last partial second without a full history.
+    auto fixture = *alternate;
+    const auto horizon = chronology::planetGenerationEnd;
+    const double interval = planet::thermalIntervalSeconds(horizon);
+    fixture.clock = {std::floor(horizon.epochSeconds / interval) * interval};
+    fixture.thermal.anchor = fixture.clock;
+    const auto prepared = planet::evaluatePlanet(fixture)
+                              ? planet::advancePlanet(fixture, time::advanceSimulationClock(horizon, -0.25))
+                              : std::nullopt;
+    if (!prepared) {
         requireSimulationCondition(failures, false, "Cannot prepare the last quarter second of generation");
         return failures;
     }
+    const auto& before = *prepared;
     const auto end = planet::advancePlanet(before, chronology::planetGenerationEnd);
     requireSimulationCondition(failures,
-                               end && end->grid == before.grid && end->materials == before.materials &&
+                               end && end->grid == before.grid && end->materials != before.materials &&
+                                   end->thermal.appliedEnergyCounts.empty() &&
                                    time::areSimulationClocksEqual(initial->clock, {}) &&
                                    time::areSimulationClocksEqual(end->clock, chronology::planetGenerationEnd),
                                "Read-only origin, one shared grid, exact generation boundary");
@@ -200,13 +214,16 @@ int runPlanetStateTests() {
         const auto target = time::advanceSimulationClock(end->clock, 0.125);
         const auto combined = first ? planet::advancePlanet(*first, target) : std::nullopt;
         const auto direct = planet::advancePlanet(before, target);
-        requireSimulationCondition(failures,
-                                   combined && direct && direct->materials == before.materials &&
-                                       combined->materials == direct->materials &&
-                                       time::areSimulationClocksEqual(combined->clock, direct->clock) &&
-                                       combined->incidentSolarIrradianceWattsPerSquareMeter ==
-                                           direct->incidentSolarIrradianceWattsPerSquareMeter,
-                                   "Subsecond observations preserve the same irradiance at a geological epoch");
+        requireSimulationCondition(
+            failures,
+            combined && direct && direct->materials != before.materials &&
+                combined->thermal.budget == direct->thermal.budget &&
+                combined->thermal.appliedEnergyCounts == direct->thermal.appliedEnergyCounts &&
+                !direct->thermal.appliedEnergyCounts.empty() &&
+                time::areSimulationClocksEqual(combined->clock, direct->clock) &&
+                combined->incidentSolarIrradianceWattsPerSquareMeter ==
+                    direct->incidentSolarIrradianceWattsPerSquareMeter,
+            "Subsecond observations preserve exact thermal counts and irradiance at a geological epoch");
         checkIncidentPower(failures, *end);
         checkIncidentEnergy(failures, *end);
         const time::SimulationClock live{end->clock.epochSeconds, 0.25};
