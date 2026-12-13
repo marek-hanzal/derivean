@@ -42,17 +42,24 @@ namespace derivean::simulation::planet {
             {"emplaced", describeMagmaAmount(emplaced)}};
 }
 
-[[nodiscard]] inline nlohmann::json describeMagmaLocation(std::uint32_t cellIndex, std::uint32_t markerIndex,
-                                                          world::Vector3Double direction) {
+[[nodiscard]] inline nlohmann::json describeSurfaceLocation(std::uint32_t cellIndex, world::Vector3Double direction) {
     if (!(std::abs(world::computeVectorLengthSquared(direction) - 1.) <= world::projectionRoundoff)) {
         return nullptr;
     }
     const auto coordinates = sphere::computeGeographicCoordinatesDegrees(direction);
     return {{"cellIndex", cellIndex},
-            {"markerIndex", markerIndex},
             {"directionUnit", describeCoordinates(direction)},
             {"latitudeDegrees", coordinates.latitudeDegrees},
             {"longitudeDegrees", coordinates.longitudeDegrees}};
+}
+
+[[nodiscard]] inline nlohmann::json describeMagmaLocation(std::uint32_t cellIndex, std::uint32_t markerIndex,
+                                                          world::Vector3Double direction) {
+    auto entry = describeSurfaceLocation(cellIndex, direction);
+    if (!entry.is_null()) {
+        entry["markerIndex"] = markerIndex;
+    }
+    return entry;
 }
 
 [[nodiscard]] inline nlohmann::json describeMagmaPath(const MagmaPath& path) {
@@ -95,8 +102,7 @@ namespace derivean::simulation::planet {
     return entry;
 }
 
-[[nodiscard]] inline bool appendMagmaInterval(nlohmann::json& reading, const MantleFlow& flow, std::uint32_t count,
-                                              std::uint32_t column) {
+[[nodiscard]] inline bool appendTransportInterval(nlohmann::json& reading, const MantleFlow& flow) {
     if (!time::isFiniteSimulationClock(flow.start) || !(flow.durationSeconds > 0.) ||
         !std::isfinite(flow.durationSeconds)) {
         return false;
@@ -105,6 +111,14 @@ namespace derivean::simulation::planet {
     reading["durationSeconds"] = flow.durationSeconds;
     // Only closed intervals retain their inputs on the flow. A partial interval replays from openingMagma.
     reading["intervalClosed"] = !flow.closedIntervalInputCounts.empty();
+    return true;
+}
+
+[[nodiscard]] inline bool appendMagmaInterval(nlohmann::json& reading, const MantleFlow& flow, std::uint32_t count,
+                                              std::uint32_t column) {
+    if (!appendTransportInterval(reading, flow)) {
+        return false;
+    }
     auto paths = nlohmann::json::array();
     std::optional<std::uint32_t> previousMarker;
     for (const auto& path : flow.magmaPaths) {
