@@ -1,3 +1,4 @@
+// 294 lines. One circulation fixture checks pressure, the normal drive and the resulting closed face rates.
 #include "SimulationTestSupport.hpp"
 #include "mantle-circulation/fn/CirculationBalance.hpp"
 #include "mantle-circulation/fn/MantleCirculation.hpp"
@@ -131,6 +132,9 @@ void checkStationary(int& failures) {
     requireSimulationCondition(failures, !planet::mantleCirculation(*grid, responses), "Reject pressure overflow");
     responses[0].buoyancyMetersPerSecondSquared = 0.;
     auto broken = *grid;
+    broken.cellPolygonCornerDirections.pop_back();
+    requireSimulationCondition(failures, !planet::mantleCirculation(broken, responses), "Reject missing face geometry");
+    broken = *grid;
     broken.sphericalRadiiMeters[2] = radii[1];
     requireSimulationCondition(failures, !planet::mantleCirculation(broken, responses), "Reject zero thickness");
     responses.pop_back();
@@ -138,16 +142,70 @@ void checkStationary(int& failures) {
                                "Reject missing surface response");
 }
 
+// In the viscous limit the lateral flux is proportional to the negative
+// normal derivative of the integrated head. On a unit sphere the negative
+// Laplacian of y² - 1/3 is six times itself. Independent small-angle check
+// with two equally thick shells, a square patch and one loop per side.
+void checkZonalFlow(int& failures, unsigned width) {
+    constexpr double radius = 5.e6, thickness = 1.e6, density = 4000., acceleration = 0.01, viscosity = 1.e21;
+    constexpr std::array boundaries{radius - thickness, radius, radius + thickness, radius + 2. * thickness};
+    const auto grid = world::buildWorldGrid(width, boundaries, radius + thickness);
+    const auto columns = grid->totalCellCount;
+    const auto field = [&](unsigned cell) {
+        const double sine = grid->cellDirections[cell].coordinateY;
+        return sine * sine - 1. / 3.;
+    };
+    std::vector<MantleResponse> responses(2 * columns, {density, 0., viscosity});
+    for (unsigned cell = 0; cell < columns; ++cell) {
+        responses[cell].buoyancyMetersPerSecondSquared = responses[cell + columns].buoyancyMetersPerSecondSquared =
+            acceleration * field(cell);
+    }
+    const auto motions = planet::mantleCirculation(*grid, responses).value();
+    const double solidAngle = 4. * std::numbers::pi / columns;
+    const double area = solidAngle * radius * radius;
+    // After factoring out 18 times viscosity, the two radial limbs have
+    // area A/4 and the two side widths are less than the shell thickness.
+    const auto side = [&](double midpoint) {
+        return 1. / (thickness * solidAngle * midpoint * midpoint);
+    };
+    const double resistance =
+        18. * viscosity *
+        (32. * thickness / (area * area) + side(radius - thickness / 2.) + side(radius + thickness / 2.));
+    // The discrete divergence contributes 6 times the solid angle.
+    // Divide by the true area and average with the sealed lower face.
+    const double speed = 6. * density * acceleration * thickness / (2. * radius * radius * resistance);
+    double squaredError = 0., maximumError = 0.;
+    for (unsigned cell = 0; cell < columns; ++cell) {
+        const double radial =
+            world::computeDotProduct(grid->cellDirections[cell], motions[cell].velocityMetersPerSecond);
+        const double error = radial / speed - field(cell);
+        squaredError += error * error;
+        maximumError = std::max(maximumError, std::abs(error));
+    }
+    // A one-sided quadratic reconstruction at a panel corner loses one
+    // order after taking the divergence. Its area fraction is O(angle²).
+    const auto description = std::format("Width {}, quadratic latitude forcing, amplitude {} m/s", width, speed);
+    requireSimulationNear(failures, description.c_str(), std::sqrt(squaredError / columns), 0., solidAngle,
+                          "relative root mean square");
+    requireSimulationNear(failures, description.c_str(), maximumError, 0., std::sqrt(solidAngle), "relative peak");
+}
+
 void checkColumns(int& failures, unsigned width) {
     const auto grid = world::buildWorldGrid(width, radii, 6.e6);
     const auto columns = grid->totalCellCount;
     std::vector<MantleResponse> responses(columns * 4, {4000., 0., 1.e21});
+    // A tilted linear field gives a known normal slope even where the
+    // centre-to-centre difference has the opposite sign.
+    const auto axis = world::normalizeVector({1., 2., 3.});
+    const auto peak = world::locateSurfaceCell(*grid, axis);
+    const auto trough = world::locateSurfaceCell(*grid, world::scaleVector(axis, -1.));
     // Height-weighted forcing differences across the three internal
     // spheres alternate +, -, +. The two tubes on an interior side reinforce.
     for (unsigned cell = 0; cell < columns; ++cell) {
-        responses[cell].buoyancyMetersPerSecondSquared = 0.01 * cell / columns;
-        responses[columns + cell].buoyancyMetersPerSecondSquared = -0.005 * cell / columns;
-        responses[3 * columns + cell] = {3900., 0.02 * cell / columns, 0.1};
+        const double projection = world::computeDotProduct(grid->cellDirections[cell], axis);
+        responses[cell].buoyancyMetersPerSecondSquared = 0.01 * projection;
+        responses[columns + cell].buoyancyMetersPerSecondSquared = -0.005 * projection;
+        responses[3 * columns + cell] = {3900., 0.02 * projection, 0.1};
         responses[2 * columns + cell].dynamicViscosityPascalSeconds = 0.2;
     }
     const auto motions = planet::mantleCirculation(*grid, responses).value();
@@ -160,8 +218,8 @@ void checkColumns(int& failures, unsigned width) {
         const auto address = world::columnAddress(*grid, grid->transitionIntervals + layer, cell);
         const auto faces = world::faceParts(*grid, {}, address);
         const auto& rates = motions[index].outwardVolumeRateCubicMetersPerSecond;
-        if (layer < 3 && (cell == 0 || cell + 1 == columns)) {
-            const bool shouldRise = (cell == 0) == (layer == 1);
+        if (layer < 3 && (cell == peak || cell == trough)) {
+            const bool shouldRise = (cell == trough) == (layer == 1);
             correctSigns &= shouldRise ? rates[5] > 0. : rates[5] < 0.;
         }
         double sum = 0., maximumRate = 0.;
@@ -179,7 +237,9 @@ void checkColumns(int& failures, unsigned width) {
             reciprocal &= rate == -motions.at(other).outwardVolumeRateCubicMetersPerSecond[face.neighborSide];
             if (face.side < 4) {
                 seams += address.block != target.block;
-                const bool shouldExit = layer % 2 == 0 ? cell < neighbor : cell > neighbor;
+                const double slope =
+                    world::computeDotProduct(face.outwardAreaVectorSquareMeters, axis) / face.areaSquareMeters;
+                const bool shouldExit = layer % 2 == 0 ? slope > 0. : slope < 0.;
                 correctSigns &= shouldExit ? rate > 0. : rate < 0.;
             }
         }
@@ -223,7 +283,9 @@ int runMantleCirculationTests() {
     checkPressure(failures);
     checkStationary(failures);
     checkPerturbation(failures);
-    for (unsigned width : {1u, 3u, 7u}) {
+    checkZonalFlow(failures, 16);
+    checkZonalFlow(failures, 32);
+    for (unsigned width : {1u, 2u, 3u, 7u}) {
         checkColumns(failures, width);
     }
     return failures;
