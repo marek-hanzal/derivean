@@ -2,6 +2,8 @@
 
 #include "world-body/fn/Surface.hpp"
 #include "world-contact/fn/Window.hpp"
+#include "world-material/fn/Inventory.hpp"
+#include "world-material/fn/TransportedStock.hpp"
 #include "world-terrain-sample/fn/TerrainPieces.hpp"
 #include "world-terrain/schema/Terrain.hpp"
 #include "world-volume/fn/Volume.hpp"
@@ -34,6 +36,20 @@ std::array<double, 2> radialExtent(const MetricCube& cube) {
 bool measureColumn(const MaterialInventory& inventory, const MetricCube& cube, std::uint32_t cell,
                    const VolumeAddress& rock, const VolumeAddress& exterior, double expected,
                    std::vector<TerrainFragment>& fragments) {
+    // A cut can leave either stock with zero volume. Validate both before
+    // clipping so a void cannot conceal an insert, a moving part or a stratum.
+    const auto indexed = [&](const VolumeAddress& owner) {
+        return inventory.layouts.contains(owner) || inventory.partIndex.contains(owner);
+    };
+    if (indexed(rock) || indexed(exterior)) {
+        return false;
+    }
+    const auto exteriorStock = materialAt(inventory, exterior);
+    const auto rockStock = materialAt(inventory, rock);
+    if (exteriorStock.owner != exterior || rockStock.owner != rock || !exteriorStock.portions.empty() ||
+        std::ranges::any_of(rockStock.portions, isAdvected)) {
+        return false;
+    }
     std::vector<TerrainPiece> pieces;
     if (!appendTerrainPieces(*inventory.terrain, *inventory.grid, cube, cell, pieces)) {
         return false;
@@ -51,7 +67,8 @@ bool measureColumn(const MaterialInventory& inventory, const MetricCube& cube, s
             return false;
         }
         if (amount > 0.) {
-            fragments.push_back({std::move(piece), amount});
+            const auto& stock = piece.owner == rock ? rockStock : exteriorStock;
+            fragments.push_back({std::move(piece), amount, stock});
             total += amount;
         }
     }
@@ -83,21 +100,15 @@ bool measureTerrain(const MaterialInventory& inventory, const MetricCube& cube, 
         return false;
     }
     const auto exteriorLayer = grid.transitionIntervals + static_cast<std::uint32_t>(surface - radii.begin());
-    const auto surfaceStock = [exteriorLayer](const VoxelPart& part) {
-        const auto& root = part.address;
-        return root.block != centerBlock && (root.root[2] == exteriorLayer - 1 || root.root[2] == exteriorLayer);
-    };
-    if (std::ranges::none_of(reference.parts, surfaceStock)) {
-        return true;
-    }
-
-    // Each angular column is partitioned once, even when the reference sphere
-    // splits the probe into two roots. Private solver cuts are absent here.
+    // A displaced base can put part or all of an originally deeper interval
+    // in the upper stock. Group by angle before testing the actual radial walls.
     std::map<std::uint32_t, double> columns;
+    bool touchesOtherStock = false;
     for (const auto& part : reference.parts) {
         const auto& root = part.address;
-        if (!surfaceStock(part)) {
-            return false;
+        if (root.block == centerBlock || root.root[2] < grid.transitionIntervals) {
+            touchesOtherStock = true;
+            continue;
         }
         columns[surfaceIndex(grid.panelWidth, root.block, root.root[0], root.root[1])] += part.volumeCubicMeters;
     }
@@ -108,13 +119,32 @@ bool measureTerrain(const MaterialInventory& inventory, const MetricCube& cube, 
         }
         const auto rock = columnAddress(grid, exteriorLayer - 1, cell);
         const auto exterior = columnAddress(grid, exteriorLayer, cell);
-        // The terrain partition spans the whole angular fragment. It cannot
-        // replace a deeper stock or extend through the next exterior wall.
-        if (minimum < *std::prev(surface) + radialDisplacementMeters(inventory, rock, false) ||
-            maximum > *std::next(surface) + radialDisplacementMeters(inventory, exterior, true) ||
-            !measureColumn(inventory, cube, cell, rock, exterior, expected, fragments)) {
+        const double lower = *std::prev(surface) + radialDisplacementMeters(inventory, rock, false);
+        const double upper = *std::next(surface) + radialDisplacementMeters(inventory, exterior, true);
+        if (minimum < lower || maximum > upper) {
+            touchesOtherStock = true;
+        }
+        if (maximum <= lower || minimum >= upper) {
+            continue;
+        }
+        if (!measureColumn(inventory, cube, cell, rock, exterior, expected, fragments)) {
             return false;
         }
+    }
+
+    if (touchesOtherStock) {
+        // A distant rift can widen the global height range past another
+        // column's base. Keep its curved contacts when the terrain and mean
+        // surface put the entire probe on the same side in each touched column.
+        for (const auto& fragment : fragments) {
+            const auto& owner = fragment.geometry.owner;
+            const double mean = grid.planetRadiusMeters + surfaceDisplacementMeters(inventory, owner);
+            if (owner.root[2] == exteriorLayer ? minimum < mean : maximum > mean) {
+                return false;
+            }
+        }
+        fragments.clear();
+        return true;
     }
 
     double total = 0.;

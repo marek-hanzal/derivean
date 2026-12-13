@@ -1,4 +1,5 @@
 #include "SimulationTestSupport.hpp"
+#include "TerrainSampleOwnershipChecks.hpp"
 #include "planet/constant/PlanetConstants.hpp"
 #include "world-balance/fn/Quantities.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
@@ -241,6 +242,7 @@ int runTerrainSampleTests() {
         failures, inventory, probe(4., -9.),
         {"Floor meets ceiling", 51. / 64., {false, true, false}, .5 * (1. + inclinedArea), {-.5, 0., 5. / 16.}});
     checkRotationAndSubdivision(failures, inventory);
+    checkTerrainSampleOwnership(failures, inventory, rockRoot(*inventory.grid), cavity, probe(2.5, 2.));
     inventory.terrain = buildTerrain(*inventory.grid, inventory.surfaceDisplacementsMeters, {});
     checkSection(failures, inventory, cavity, {"Closing the rift restores the original rock", 1., {}});
     return failures;
