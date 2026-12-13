@@ -60,7 +60,8 @@ void processPlanetSurfaceEvents(PlanetSurfaceSessionState& session, input::Deskt
             continue;
         }
         if (handleSurfaceNavigation(event, session.window, session.viewport, *session.inspector, session.navigation,
-                                    session.controls, session.explorer, radiusMeters, !session.advancing)) {
+                                    session.controls, session.explorer, radiusMeters, !session.advancing,
+                                    session.surfaceMap.inventory.get())) {
             if (session.navigation.opened) {
                 keepGlobeCameraOutsideMoon(session.navigation.camera, session.planetState.astronomy.moon, radiusMeters);
             }

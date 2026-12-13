@@ -20,6 +20,7 @@ enum class OrbitalDiagnosticOverlayMode : std::uint32_t {
     MeltFraction = 12U,
     MantleFlow = 13U,
     MixingHeat = 14U,
+    SurfaceHeight = 15U,
 };
 
 } // namespace derivean::engine::camera
