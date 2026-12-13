@@ -1,6 +1,7 @@
 #include "SimulationTestSupport.hpp"
 #include "planet-probe/fn/DescribeVolume.hpp"
 #include "planet/fn/PlanetState.hpp"
+#include "silicate-thermal/fn/SilicateThermalState.hpp"
 #include "world-balance/fn/Encoding.hpp"
 #include "world-balance/fn/Quantities.hpp"
 #include "world-layout/fn/Layout.hpp"
@@ -44,7 +45,8 @@ void checkStoredProfile(int& failures, const world::MaterialInventory& inventory
     const auto density = mass / sample.volumeCubicMeters;
     requireSimulationCondition(
         failures,
-        profile.at("portions").size() == 1 && portion.at("material") == material && portion.at("version") == 1 &&
+        profile.contains("silicate") == (std::string_view(material) == "silicate") &&
+            profile.at("portions").size() == 1 && portion.at("material") == material && portion.at("version") == 1 &&
             portion.at("exactBalance") == world::encodeBalance(balance) &&
             portion.at("componentMassesKilograms") == nlohmann::json{{material, portion.at("massKilograms")}},
         description);
@@ -59,7 +61,8 @@ void checkStoredProfile(int& failures, const world::MaterialInventory& inventory
                                "Point energy must remain within 131072 J/kg of the material reference");
 }
 
-void checkLocalDeviation(int& failures, const std::shared_ptr<const world::WorldGrid>& grid) {
+void checkLocalSilicate(int& failures, const planet::PlanetMaterials& source) {
+    const auto& grid = source.inventory->grid;
     // A version without a reference surrounds two small, separate silicate parcels.
     auto inventory = std::make_shared<world::MaterialInventory>(
         world::makeInventory(grid, {{{"silicate", 2}, "bulk"}, {{"silicate", 1}, "bulk"}}, {{{{"silicate", 1.}}}},
@@ -71,30 +74,42 @@ void checkLocalDeviation(int& failures, const std::shared_ptr<const world::World
     const auto portion = [&](unsigned version, double energy) {
         return world::MaterialContribution{{"silicate", version}, {world::makeBalance(1., energy).value(), 0, 0, root}};
     };
-    const std::array portions{portion(2, 4.e6), portion(1, 4.e6 + 32768.), portion(1, 4.e6 - 32768.)};
+    const std::array portions{portion(2, 2.5e6), portion(1, 4.5e6), portion(1, 0.5e6)};
     const world::MaterialLayout layout{
         cube.centerMeters, cube.axes, {{0}}, {{{}, .5, {{1}}}, {{0., 0., -1.}, .5, {{2}}}}};
     if (!world::assignMaterial(*inventory, root, portions) || !world::assignLayout(*inventory, root, layout)) {
         requireSimulationCondition(failures, false, "Place two separate parcels inside one probe volume");
         return;
     }
+    // Impose the planet's pressure field on this small layout to isolate point selection.
     const auto read = [&](double depth) {
-        return planet::describeVolume({inventory}, direction, depth, 3, 2).at("materialProfile");
+        return planet::describeVolume({inventory, source.hydrostaticProfile}, direction, depth, 3, 2);
     };
-    const auto background = read(752.);
+    const auto background = read(752.).at("materialProfile");
     requireSimulationCondition(failures,
-                               background.at("specificInternalEnergyJoulesPerKilogram") == 4.e6 &&
-                                   !background.contains(deviationField),
-                               "An unknown identity version keeps its point energy without a reference");
+                               background.at("specificInternalEnergyJoulesPerKilogram") == 2.5e6 &&
+                                   !background.contains(deviationField) && !background.contains("silicate"),
+                               "An unknown identity version keeps its point energy without a silicate law");
     for (const double depth : {750., 751.}) {
-        const auto profile = read(depth);
-        const double expected = depth == 750. ? 32768. : -32768.;
-        requireSimulationCondition(failures, profile.at("ownerSpecificInternalEnergyJoulesPerKilogram") == 4.e6,
-                                   "Both probes share the same owner mean of 4 MJ/kg");
+        const auto volume = read(depth);
+        const auto& profile = volume.at("materialProfile");
+        const double energy = depth == 750. ? 4.5e6 : 0.5e6;
+        requireSimulationCondition(failures, profile.at("ownerSpecificInternalEnergyJoulesPerKilogram") == 2.5e6,
+                                   "Both probes share the same owner mean of 2.5 MJ/kg");
         // Each one-kilogram parcel has an integral, exactly representable energy.
-        requireSimulationCondition(failures, profile.at(deviationField) == expected,
-                                   depth == 750. ? "Silicate at 750 m reads +32768 J/kg"
-                                                 : "Silicate at 751 m reads -32768 J/kg");
+        requireSimulationCondition(failures, profile.at(deviationField) == energy - 4.e6,
+                                   depth == 750. ? "Silicate at 750 m reads +0.5 MJ/kg"
+                                                 : "Silicate at 751 m reads -3.5 MJ/kg");
+        const auto expected = planet::silicateThermalState(energy, volume.at("hydrostatics").at("pressurePascals"));
+        requireSimulationCondition(failures,
+                                   expected && profile.contains("silicate") &&
+                                       profile.at("silicate") ==
+                                           nlohmann::json{{"temperatureKelvin", expected->temperatureKelvin},
+                                                          {"meltMassFraction", expected->meltMassFraction},
+                                                          {"solidusKelvin", expected->solidusKelvin},
+                                                          {"liquidusKelvin", expected->liquidusKelvin}},
+                                   depth == 750. ? "Thermal state at 750 m follows the hot 4.5 MJ/kg parcel"
+                                                 : "Thermal state at 751 m follows the cold 0.5 MJ/kg parcel");
     }
 }
 
@@ -132,7 +147,7 @@ int runPlanetProbeTests() {
     const auto& source = *initial.materials;
     const auto& grid = *initial.grid;
     checkRadialCuts(failures, grid);
-    checkLocalDeviation(failures, initial.grid);
+    checkLocalSilicate(failures, source);
     const auto direction = grid.cellDirections.at(2681);
     constexpr double depthMeters = 750.;
     const auto sample = world::sampleVolume(grid, source.inventory->partition, direction, depthMeters).value();
@@ -177,6 +192,7 @@ int runPlanetProbeTests() {
                                            stock.at("specificInternalEnergyJoulesPerKilogram"),
                                    description);
     };
+    checkCut(2681, 2891000.000000028, "silicate", "The core boundary still belongs to silicate at 28 nm");
     checkCut(2681, 2891000.0000000284, "metal",
              "Cell 2681, depth 2891000.0000000284 m must read metal everywhere at the point");
     checkCut(0, 0.000000032, "silicate", "Cell 0, depth 0.000000032 m must read silicate everywhere at the point");
@@ -185,8 +201,12 @@ int runPlanetProbeTests() {
     requireSimulationCondition(
         failures, original == profile && planet::describeVolume(source, direction, depthMeters, 3, 2, probe) == volume,
         "Interleaved cuts and refinements preserve the same point energy and exact stock");
+    const auto withoutPressure = planet::describeVolume({source.inventory}, direction, depthMeters);
+    requireSimulationCondition(failures, !withoutPressure.at("materialProfile").contains("silicate"),
+                               "Silicate at 750 m has no thermal reading without the pressure reference");
     auto control = std::make_shared<world::MaterialInventory>(world::makeInventory(initial.grid, {}, {}, {}).value());
-    const auto unassigned = planet::describeVolume({control}, direction, depthMeters, 3, 2, probe);
+    const auto unassigned =
+        planet::describeVolume({control, source.hydrostaticProfile}, direction, depthMeters, 3, 2, probe);
     const auto& unknownVoxel = unassigned.at("voxel");
     const auto& share = unknownVoxel.at("shares").at(0);
     requireSimulationCondition(
@@ -195,13 +215,15 @@ int runPlanetProbeTests() {
             !unassigned.at("materialProfile").contains("specificInternalEnergyJoulesPerKilogram") &&
             !unassigned.at("materialProfile").contains("ownerSpecificInternalEnergyJoulesPerKilogram") &&
             !unassigned.at("materialProfile").contains(deviationField) &&
+            !unassigned.at("materialProfile").contains("silicate") &&
             unknownVoxel.at("centerMaterial").at("state") == "unavailable" && unknownVoxel.at("ownerStocks").empty() &&
             share.at("state") == "unavailable" && !share.contains("projectedMassKilograms") &&
             !share.contains("projectedInternalEnergyJoules"),
         "An unassigned root has geometry and no inferred stock or energy");
     requireSimulationCondition(failures, world::assignMaterial(*control, sample.address, {}),
                                "The control explicitly assigns empty space");
-    const auto empty = planet::describeVolume({control}, direction, depthMeters, 3, 2, probe);
+    const auto empty =
+        planet::describeVolume({control, source.hydrostaticProfile}, direction, depthMeters, 3, 2, probe);
     const auto& emptyVoxel = empty.at("voxel");
     const auto& emptyShare = emptyVoxel.at("shares").at(0);
     requireSimulationCondition(
@@ -212,6 +234,7 @@ int runPlanetProbeTests() {
             !empty.at("materialProfile").contains("specificInternalEnergyJoulesPerKilogram") &&
             !empty.at("materialProfile").contains("ownerSpecificInternalEnergyJoulesPerKilogram") &&
             !empty.at("materialProfile").contains(deviationField) &&
+            !empty.at("materialProfile").contains("silicate") &&
             world::materialAt(*source.inventory, sample.address).state == world::MaterialState::Single,
         "Only an explicit empty assignment confirms zero mass in the same geometry");
     requireSimulationCondition(
