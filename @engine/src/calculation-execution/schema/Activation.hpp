@@ -10,5 +10,6 @@ struct Activation {
     std::string subgraph;
     std::uint64_t area;
     simulation::interval::Interval interval;
+    bool sleeping = false;
 };
 } // namespace derivean::engine::execution
