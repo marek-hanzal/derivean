@@ -18,7 +18,7 @@
 namespace derivean::simulation::planet {
 namespace {
 using world::archive::require;
-constexpr std::uint32_t physicsVersion = 17;
+constexpr std::uint32_t physicsVersion = 18;
 
 // Keep both directions on the same field order. The interval's signed changes
 // and all fractional tails use the world's exact quantity representation.
@@ -43,6 +43,8 @@ void validate(const PlanetState& state, std::uint64_t revision, std::uint64_t ti
     require(revision > ticks && revision < std::numeric_limits<std::uint64_t>::max() &&
                 time::isFiniteSimulationClock(state.clock) && time::compareSimulationClocks(state.clock, {}) >= 0,
             "Inconsistent checkpoint time");
+    require(!time::areSimulationClocksEqual(state.clock, {}) || state.materials->inventory->underthrusts.empty(),
+            "Unexpected initial underthrusts");
     if (const auto& solar = state.incidentSolarEnergy) {
         require(solar->durationSeconds > 0.0 && std::isfinite(solar->durationSeconds) &&
                     solar->joulesPerSquareMeter.size() == state.grid->totalCellCount &&
@@ -76,12 +78,13 @@ std::shared_ptr<const world::MaterialInventory> saveCheckpoint(const std::filesy
         std::shared_ptr<const FaultSurvey> survey;
         const auto verified =
             recoverFlow(state, flow->start, flow->closedIntervalInputCounts, flow->closedIntervalSurfaceMassCounts,
-                        flow->closedIntervalInputBudget, flow->openingFaults.get(), survey);
+                        flow->closedIntervalInputBudget, flow->openingFaults.get(), flow->openingUnderthrusts, survey);
         require(
             verified->durationSeconds == flow->durationSeconds && flow->faults &&
                 sameFaultState(*verified->faults, *flow->faults) &&
                 sameSamples(verified->plateSurvey, flow->plateSurvey) &&
                 verified->outwardHeatCounts == flow->outwardHeatCounts && verified->transfers == flow->transfers &&
+                verified->thrustTransfers == flow->thrustTransfers &&
                 verified->sheetTransfers == flow->sheetTransfers &&
                 verified->surfaceTransfers == flow->surfaceTransfers &&
                 verified->basalTransfers == flow->basalTransfers &&
@@ -98,6 +101,7 @@ std::shared_ptr<const world::MaterialInventory> saveCheckpoint(const std::filesy
                 flow->closedIntervalSurfaceMassCounts);
         budgetFields(encoder, flow->closedIntervalInputBudget);
         faultFields(encoder, *flow->openingFaults);
+        world::archive::underthrustFields(encoder, *state.grid, flow->openingUnderthrusts);
     }
     thermalFields(encoder, state.thermal);
     return world::saveInventory(path, *state.materials->inventory, encoder.bytes, capacity);
@@ -124,12 +128,14 @@ PlanetCheckpoint loadCheckpoint(const std::filesystem::path& path, std::size_t r
     std::vector<world::QuantityCount> surfaceMass;
     ThermalBudget inputBudget{};
     FaultState openingFaults;
+    std::vector<world::Underthrust> openingUnderthrusts;
     if (!time::areSimulationClocksEqual(state.clock, {})) {
         decoder(start.epochSeconds, start.localSeconds, input, surfaceMass);
         budgetFields(decoder, inputBudget);
         require(state.grid && state.grid->totalCellCount == world::planetSurfaceCellCount, "Unexpected fault grid");
         openingFaults.markers.resize(world::planetSurfaceCellCount);
         faultFields(decoder, openingFaults);
+        world::archive::underthrustFields(decoder, *state.grid, openingUnderthrusts);
     }
     thermalFields(decoder, state.thermal);
     decoder.finish();
@@ -138,8 +144,8 @@ PlanetCheckpoint loadCheckpoint(const std::filesystem::path& path, std::size_t r
     require(state.materials != nullptr, "Invalid checkpoint materials or thermal history");
     validate(state, checkpoint.revision, checkpoint.completedTicks);
     std::shared_ptr<const FaultSurvey> survey;
-    if (auto flow =
-            recoverFlow(state, start, std::move(input), std::move(surfaceMass), inputBudget, &openingFaults, survey)) {
+    if (auto flow = recoverFlow(state, start, std::move(input), std::move(surfaceMass), inputBudget, &openingFaults,
+                                openingUnderthrusts, survey)) {
         auto materials = std::make_shared<PlanetMaterials>(*state.materials);
         materials->mantleFlow = std::move(flow);
         materials->faultSurvey = std::move(survey);

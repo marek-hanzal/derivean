@@ -6,6 +6,9 @@
 #include "thermal-evolution/fn/HeatInterval.hpp"
 #include "thermal-evolution/fn/SilicateColumns.hpp"
 #include "world-archive/fn/Encoding.hpp"
+#include "world-material/fn/Inventory.hpp"
+#include "world-underthrust/fn/UnderthrustSection.hpp"
+#include "world-volume/fn/Volume.hpp"
 
 #include <algorithm>
 #include <span>
@@ -53,17 +56,50 @@ namespace derivean::simulation::planet {
     return !closed || restoreSurfaceColumns(materials, columns);
 }
 
+// A transfer can shrink or enlarge the host before the saved endpoint.
+// Validate each opening subset against the recovered stock and both opening
+// interfaces. Only the affected outer planes detach from the saved inventory.
+[[nodiscard]] inline bool validOpeningUnderthrusts(const world::MaterialInventory& current,
+                                                   const SilicateColumnState& columns,
+                                                   const std::vector<world::Underthrust>& records) {
+    if (records.empty()) {
+        return true;
+    }
+    if (!current.grid || columns.massCounts.size() < current.grid->totalCellCount) {
+        return false;
+    }
+    const auto& grid = *current.grid;
+    const auto outerMass = std::span(columns.massCounts).last(grid.totalCellCount);
+    const auto plane = grid.transitionIntervals + static_cast<std::uint32_t>(mantleLayers - 1);
+    const auto planeSize = grid.panelWidth * grid.panelWidth;
+    auto opening = current;
+    opening.surfaceDisplacementsMeters = columns.heightMeters;
+    opening.basalDisplacementsMeters = columns.basalDisplacementsMeters;
+    opening.underthrusts = records;
+    for (const auto& record : records) {
+        const auto host = record.hostCellIndex;
+        if (host >= grid.totalCellCount) {
+            return false;
+        }
+        auto& block = world::writableBlock(opening, world::columnAddress(grid, plane, host));
+        block.portions.at(block.ranges.at(host % planeSize).first).balance.mass = outerMass[host];
+    }
+    return world::validUnderthrusts(opening);
+}
+
 // Re-evaluate one interval from its physical inputs. Never deserialize
 // velocities, transfer rates or other redundant, potentially stale fields.
 [[nodiscard]] inline std::shared_ptr<const MantleFlow> recoverFlow(
     const PlanetState& state, time::SimulationClock start, std::vector<world::QuantityCount> input,
     std::vector<world::QuantityCount> surfaceMass, ThermalBudget inputBudget, const FaultState* openingFaults,
-    std::shared_ptr<const FaultSurvey>& survey) {
+    const std::vector<world::Underthrust>& openingUnderthrusts, std::shared_ptr<const FaultSurvey>& survey) {
     using world::archive::require;
     require(validCumulativeHeat(inputBudget.absorbed) && validCumulativeHeat(inputBudget.emitted) &&
                 validCumulativeHeat(inputBudget.radiogenic) &&
                 (!time::areSimulationClocksEqual(start, {}) || inputBudget == ThermalBudget{}),
             "Invalid initial mantle accounts");
+    require(!time::areSimulationClocksEqual(start, {}) || openingUnderthrusts.empty(),
+            "Unexpected initial opening underthrusts");
     const auto& history = state.thermal;
     if (time::areSimulationClocksEqual(state.clock, {})) {
         require(input.empty() && surfaceMass.empty() && history.appliedSurfaceMassCounts.empty() &&
@@ -114,6 +150,9 @@ namespace derivean::simulation::planet {
     MantleWorkspace workspace;
     require(openingFaults && validFaultState(*openingFaults, *state.grid, start), "Invalid opening fault history");
     workspace.faults.state = *openingFaults;
+    require(validOpeningUnderthrusts(*state.materials->inventory, columns, openingUnderthrusts),
+            "Invalid opening underthrusts");
+    workspace.underthrusts = openingUnderthrusts;
     auto budget = closed ? inputBudget : history.anchorBudget;
     // Ignore any cached solution when checking an in-memory candidate for save.
     auto snapshot = state;
@@ -126,6 +165,9 @@ namespace derivean::simulation::planet {
                 columns.basalDisplacementsMeters == materials->inventory->basalDisplacementsMeters &&
                 columns.heightMeters == materials->inventory->surfaceDisplacementsMeters && budget == history.budget,
             "Inconsistent mantle energy, mass, height or interval");
+    require(flow->openingUnderthrusts == openingUnderthrusts &&
+                workspace.underthrusts == materials->inventory->underthrusts,
+            "Inconsistent mantle underthrusts");
     survey = surveyFaults(*state.grid, columns, *flow->faults);
     require(survey != nullptr, "Invalid reconstructed faults");
     return flow;

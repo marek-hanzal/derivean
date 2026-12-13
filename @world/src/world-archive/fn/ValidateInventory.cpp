@@ -7,6 +7,7 @@
 #include "world-layout/fn/PulseSupport.hpp"
 #include "world-strata/fn/Strata.hpp"
 #include "world-transfer/fn/InsertSupport.hpp"
+#include "world-underthrust/fn/UnderthrustSection.hpp"
 #include "world-volume/fn/Partition.hpp"
 #include <algorithm>
 #include <cmath>
@@ -171,6 +172,7 @@ void validateMetadata(const MaterialInventory& inventory, RecordedOwners& owners
     require(std::ranges::adjacent_find(owners.live) == owners.live.end(), "Duplicate checkpoint stock");
     const auto& grid = *inventory.grid;
     require(validPartition(grid, inventory.partition), "Invalid checkpoint subdivision");
+    require(validUnderthrusts(inventory), "Invalid checkpoint underthrusts");
     for (const auto& [route, residual] : inventory.massResiduals) {
         require(surfaceSide(grid, route.first) && surfaceSide(grid, route.second) && route.first != route.second &&
                     std::abs(residual) <= std::ldexp(.5, -massFractionBits),
