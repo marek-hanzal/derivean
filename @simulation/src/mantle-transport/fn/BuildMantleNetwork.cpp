@@ -1,5 +1,6 @@
 #include "mantle-transport/fn/BuildMantleNetwork.hpp"
 
+#include "buoyancy-spectrum/fn/BuoyancySpectrum.hpp"
 #include "hydrostatics/fn/Hydrostatics.hpp"
 #include "mantle-circulation/fn/MantleCirculation.hpp"
 #include "mantle-exchange/fn/MixColumn.hpp"
@@ -87,7 +88,8 @@ std::shared_ptr<const MantleNetwork> buildMantleNetwork(const world::WorldGrid& 
         }
     }
     network->circulation = prepareMantleCirculation(grid, network->edges);
-    if (!network->circulation || network->edges.size() != 2 * width) {
+    network->spectrum = prepareBuoyancySpectrum(grid, network->edges);
+    if (!network->spectrum || !network->circulation || network->edges.size() != 2 * width) {
         return {};
     }
     network->faces.reserve((3 * mantleLayers - 1) * width);

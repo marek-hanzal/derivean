@@ -1,5 +1,6 @@
-// 746 lines. One equal-density fixture follows both interface loads through relaxation, seams and joint bounds.
+// 748 lines. One equal-density fixture follows both interface loads through relaxation, seams and joint bounds.
 #include "SimulationTestSupport.hpp"
+#include "buoyancy-spectrum/fn/BuoyancySpectrum.hpp"
 #include "free-surface/fn/FreeSurface.hpp"
 #include "free-surface/fn/SurfaceInputs.hpp"
 #include "isostatic-transfer/fn/IsostaticTransfer.hpp"
@@ -58,6 +59,7 @@ SurfaceCase surfaceCase(const world::WorldGrid& grid) {
             }
         }
     }
+    state.network.spectrum = planet::prepareBuoyancySpectrum(grid, state.network.edges);
     return state;
 }
 
@@ -430,9 +432,9 @@ void checkLayerSupport(int& failures) {
     const double uniform = deepLoad + lidLoad;
     requireSimulationCondition(failures, request(state, 1.e10) && stationary(state),
                                "Uniform buoyancy leaves every wall stationary");
-    // Impose a different horizontal scale only in the second layer.
+    // Impose a different horizontal scale only just beneath the lid.
     // For the impulse use the primitive at both endpoints, away from k = 0.
-    state.workspace.responses[count + center].buoyancyMetersPerSecondSquared = 0.003;
+    state.workspace.responses[2 * count + center].buoyancyMetersPerSecondSquared = 0.003;
     const double waveNumber = centralImpulseWaveNumber(*grid);
     const double thickness = radii[4] - radii[3];
     const double span = waveNumber * thickness;
@@ -442,8 +444,8 @@ void checkLayerSupport(int& failures) {
     };
     const auto integral = [&](double origin, double derivative) {
         return 0.003 *
-               (remaining((origin - radii[2]) * waveNumber, derivative) -
-                remaining((origin - radii[1]) * waveNumber, derivative)) /
+               (remaining((origin - radii[3]) * waveNumber, derivative) -
+                remaining((origin - radii[2]) * waveNumber, derivative)) /
                gravity;
     };
     const double basal = integral(radii[3], slope);
@@ -458,7 +460,7 @@ void checkLayerSupport(int& failures) {
         const auto& exchange = state.workspace.plate.exchange.at(cell);
         const double support = uniform + (cell == center ? surface + basal : 0.);
         const double upper = uniformSurface + (cell == center ? surface : 0.);
-        const auto label = std::format("Cell {}, impulse in layer 1", cell);
+        const auto label = std::format("Cell {}, impulse in layer 2", cell);
         requireSimulationNear(failures, label.c_str(), exchange.dynamicSupportMeters, support, tolerance, "m");
         requireSimulationNear(failures, "Surface work including deep shear", exchange.upperSupportMeters, upper,
                               tolerance, "m");

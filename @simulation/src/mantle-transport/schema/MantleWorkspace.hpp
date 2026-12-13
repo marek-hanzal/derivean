@@ -1,5 +1,6 @@
 #pragma once
 
+#include "buoyancy-spectrum/schema/ShearWorkspace.hpp"
 #include "counterflow-heat/schema/HeatAllowance.hpp"
 #include "fault-history/schema/FaultWorkspace.hpp"
 #include "mantle-flow/schema/MantleResponse.hpp"
@@ -28,6 +29,7 @@ struct MantleWorkspace {
     std::vector<world::MaterialBalance> result;
     std::vector<HeatAllowance> heatAllowances;
     std::vector<double> counterflowJoules;
+    ShearWorkspace shear;
     FaultWorkspace faults;
     PlateWorkspace plate;
 };

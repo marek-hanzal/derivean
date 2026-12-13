@@ -1,4 +1,4 @@
-// 520 lines. One reversible four-wall experiment follows both stocks from normal tractions to exact balances.
+// 518 lines. One reversible four-wall experiment follows both stocks from normal tractions to exact balances.
 #include "SimulationTestSupport.hpp"
 #include "isostatic-transfer/fn/IsostaticTransfer.hpp"
 #include "mantle-transport/fn/SettleCirculation.hpp"
@@ -95,9 +95,7 @@ MantleWorkspace request(const world::WorldGrid& grid, const MantleNetwork& netwo
     responses.resize(top, {network.basalDensityKilogramsPerCubicMeter, 0., experiment.basalViscosity});
     responses.resize(4 * count,
                      {network.densityKilogramsPerCubicMeter, surroundingUpperAcceleration, experiment.upperViscosity});
-    for (unsigned layer = 0; layer < 3; ++layer) {
-        responses[layer * count + center].buoyancyMetersPerSecondSquared = deepAcceleration;
-    }
+    responses[basal + center].buoyancyMetersPerSecondSquared = deepAcceleration;
     responses[top + center].buoyancyMetersPerSecondSquared = upperAcceleration;
     workspace.rates.resize(3 * network.edges.size());
     if (!requestReliefTransfer(grid, network, columns, responses, experiment.duration, workspace)) {
@@ -309,15 +307,15 @@ void checkSupport(int& failures, const world::WorldGrid& grid, const MantleNetwo
     const double ratio = grid.cellAreasSquareMeters[center + 1] / grid.cellAreasSquareMeters[center];
     const double waveNumber = std::sqrt(2. * (1. + ratio)) / (radius * std::sin(std::numbers::pi / (2. * width)));
     const double contact = waveNumber * (radius - base);
-    const double core = waveNumber * (radius - metalBoundaryRadiusMeters);
+    const double bottom = waveNumber * (radius - referenceRadiiMeters[2]);
 
     // Equal viscosities. For x=kz and t=kD, reflect H(x)=(1+x)exp(-x) from
     // Eksinchol et al., Appendix A (2). The odd image gives zero speed and shear
     // at the surface and continuous velocity and shear at the contact (Bertin B5).
     // The unit basal mode is B(x)=[H(|x-t|)-H(x+t)]/[1-H(2t)].
     // The unit surface mode is H(x)-H(t)B(x). Integrate each against rho*a
-    // by reciprocity (Squires et al., A4), combining the three deep sources.
-    // Integrate H over a span directly, avoiding the difference of two long integrals at the core.
+    // by reciprocity (Squires et al., A4), loading only the directly coupled pair.
+    // Integrate H over a span directly, avoiding the difference of two long integrals at depth.
     const auto integral = [](double start, double span) {
         return std::exp(-start) * (-(2. + start) * std::expm1(-span) - span * std::exp(-span));
     };
@@ -328,11 +326,11 @@ void checkSupport(int& failures, const world::WorldGrid& grid, const MantleNetwo
     const double normalization = waveNumber * deficit(2. * contact);
     const double basalFromUpperMeters = -2. * std::expm1(-contact) * deficit(contact) / normalization;
     const double basalFromDeepMeters =
-        (integral(0., 2. * contact) - integral(core - contact, 2. * contact)) / normalization;
+        (integral(0., 2. * contact) - integral(bottom - contact, 2. * contact)) / normalization;
     const double contactSpeed = (1. + contact) * std::exp(-contact);
     const double surfaceFromUpperMeters = integral(0., contact) / waveNumber - contactSpeed * basalFromUpperMeters;
     const double surfaceFromDeepMeters =
-        integral(contact, core - contact) / waveNumber - contactSpeed * basalFromDeepMeters;
+        integral(contact, bottom - contact) / waveNumber - contactSpeed * basalFromDeepMeters;
     const double density = network.densityKilogramsPerCubicMeter;
     const double lowerDensity = network.basalDensityKilogramsPerCubicMeter;
     const double weight = density * network.gravityMetersPerSecondSquared;

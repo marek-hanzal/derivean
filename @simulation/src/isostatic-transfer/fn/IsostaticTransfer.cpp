@@ -1,6 +1,7 @@
 #include "isostatic-transfer/fn/IsostaticTransfer.hpp"
 
 #include "buoyancy-load/fn/LoadProjection.hpp"
+#include "buoyancy-spectrum/fn/BuoyancySpectrum.hpp"
 #include "free-surface/fn/SurfaceInputs.hpp"
 #include "layered-relaxation/fn/LayeredResponse.hpp"
 #include "mantle-circulation/fn/FaceNormalStencil.hpp"
@@ -16,9 +17,16 @@ namespace {
 
 bool openingLoads(const world::WorldGrid& grid, const IsostaticProfile& reference, const SilicateColumnState& columns,
                   std::span<const MantleResponse> responses, std::span<SurfaceExchange> exchange,
-                  std::span<const PlateSection> sections) {
+                  std::span<const PlateSection> sections, const BuoyancySpectrum& spectrum, ShearWorkspace& shear) {
     const auto waveNumbers = buoyancyWaveNumbersPerMeter(grid, responses);
     if (!waveNumbers) {
+        return false;
+    }
+    // A fully open melt uses only the half-space response. No shear work is needed there.
+    const bool joined = sections.empty() || std::ranges::any_of(sections, [](const PlateSection& section) {
+                            return section.strength.shearModulusPascals != 0.;
+                        });
+    if (joined && !projectDeepShear(grid, spectrum, responses, shear)) {
         return false;
     }
     const auto& radii = grid.sphericalRadiiMeters;
@@ -65,9 +73,23 @@ bool openingLoads(const world::WorldGrid& grid, const IsostaticProfile& referenc
             const auto& projection = projections[layer];
             const double acceleration = response.buoyancyMetersPerSecondSquared;
             fluidSupport += fluid[layer] * acceleration;
-            const double scaled = acceleration / (projection.freeDenominator + ratio * projection.mixedDenominator);
-            surfaceForce += scaled * (projection.surface + ratio * projection.mixedSurface);
-            basalForce += scaled * (projection.base + ratio * projection.mixedBase) + acceleration * projection.normal;
+            const double denominator = projection.freeDenominator + ratio * projection.mixedDenominator;
+            const double scaled = acceleration / denominator;
+            const double surface = scaled * (projection.surface + ratio * projection.mixedSurface);
+            const double base =
+                scaled * (projection.base + ratio * projection.mixedBase) + acceleration * projection.normal;
+            if (joined && layer < spectrum.constantMeters.size()) {
+                // Short waves die out with source depth. Resolve that shear spectrum in
+                // the weak substrate limit, retaining the local viscosity correction
+                // at the layer scale. The reaction on the other cut preserves total work.
+                const double deep = reference.basalDensityKilogramsPerCubicMeter * shear.projected[cell][layer] *
+                                    (projection.freeDenominator / denominator);
+                surfaceForce += deep;
+                basalForce += (surface + base) - deep;
+            } else {
+                surfaceForce += surface;
+                basalForce += base;
+            }
         }
         // A permeable melt has no independently loaded material cut.
         // Project its single degree of freedom directly from the surface,
@@ -144,7 +166,8 @@ bool requestReliefTransfer(const world::WorldGrid& grid, const MantleNetwork& ne
         return false;
     }
     const auto reference = referenceIsostasy(grid, network);
-    if (!openingLoads(grid, reference, columns, responses, plate.exchange, plate.sections)) {
+    if (!network.spectrum || !openingLoads(grid, reference, columns, responses, plate.exchange, plate.sections,
+                                           *network.spectrum, workspace.shear)) {
         return false;
     }
     const double substrateDensity = reference.basalDensityKilogramsPerCubicMeter;

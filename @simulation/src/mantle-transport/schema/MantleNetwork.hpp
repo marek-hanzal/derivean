@@ -10,6 +10,7 @@
 
 namespace derivean::simulation::planet {
 
+struct BuoyancySpectrum;
 struct MantleCirculationGeometry;
 struct SurfaceStrainGeometry;
 
@@ -22,6 +23,7 @@ struct MantleNetwork {
     std::vector<world::QuantityCount> referenceBasalMassCounts;
     std::vector<world::QuantityCount> referenceSurfaceMassCounts;
     std::shared_ptr<const MantleCirculationGeometry> circulation;
+    std::shared_ptr<const BuoyancySpectrum> spectrum;
     double basalDensityKilogramsPerCubicMeter{};
     double basalGravityMetersPerSecondSquared{};
     // Closed loops use the upper density as their common volume reference.
