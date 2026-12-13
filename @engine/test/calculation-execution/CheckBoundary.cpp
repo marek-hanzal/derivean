@@ -1,31 +1,44 @@
 #include "calculation-acceptance/StockControl.hpp"
 #include "calculation-samples/ShortEvent.hpp"
 #include <cstdio>
+#include <ranges>
 
 namespace derivean::engine::test {
 namespace {
 using namespace samples;
 using namespace simulation::graph;
 
-enum class Proposal { repeated, changed, simultaneous, late };
+enum class Proposal { repeated, changed, simultaneous, late, duplicate, refined };
 
-template <Proposal proposal> auto oneChange(const Context& context, const Sample& sample) {
+template <Proposal proposal> auto oneChange(const Context& context, const Sample& sample, const Previous& previous) {
     Decision<"cutAtSharedBoundary"> decision{};
     auto& frame = context.value.interval;
     Forward requests;
     Onset positions;
+    const auto start = interval::positionIdentity({frame, {0, 1}}).value().coordinate;
+    const interval::LocalCoordinate middle{1, 2};
     if (context.value.physicalInterval.durationSeconds == sample.value.physicalInterval.durationSeconds) {
-        decision.value = {CalculationAction::split, interval::bindPosition(frame, {1, 2}).value()};
-    } else {
-        const auto start = interval::positionIdentity({frame, {0, 1}}).value().coordinate;
-        const auto position =
-            interval::bindPosition(frame, start == interval::LocalCoordinate{0, 1} ? interval::LocalCoordinate{1, 1}
-                                                                                   : interval::LocalCoordinate{0, 1})
-                .value();
+        decision.value = {CalculationAction::split, interval::bindPosition(frame, middle).value()};
+    } else if (start <= middle) {
         const bool atOrigin = start == interval::LocalCoordinate{0, 1};
+        if (proposal == Proposal::refined && !atOrigin) {
+            // Discard the first replay on splitting the right half, then repeat its left child.
+            const auto end = interval::positionIdentity({frame, {1, 1}}).value().coordinate;
+            if (end == interval::LocalCoordinate{1, 1}) {
+                decision.value = {CalculationAction::split, interval::bindPosition(frame, middle).value()};
+            } else if (previous.value == 0) {
+                decision.value.action = CalculationAction::repeat;
+            }
+        }
+        const auto position =
+            interval::bindPosition(frame, atOrigin ? interval::LocalCoordinate{1, 1} : interval::LocalCoordinate{0, 1})
+                .value();
         const double impulse = !atOrigin && proposal == Proposal::changed ? 2 : 1;
         if (!atOrigin || proposal != Proposal::late) {
             requests.value.push_back({31, position, lowerArea, upperArea, {{}, impulse}});
+        }
+        if (!atOrigin && proposal == Proposal::duplicate) {
+            requests.value.push_back(requests.value.front());
         }
         positions.value.push_back({upperArea, position});
         if constexpr (proposal == Proposal::simultaneous) {
@@ -36,7 +49,7 @@ template <Proposal proposal> auto oneChange(const Context& context, const Sample
             }
         }
     }
-    return std::tuple{requests, positions, decision};
+    return std::tuple{requests, positions, decision, Feedback{1}};
 }
 
 inline Settlement settleBoundary(const Stocks& stocks, const Forward& requests) {
@@ -49,7 +62,8 @@ Observed approved(const Settlement& result) {
 
 template <Proposal proposal>
 using BoundaryGraph =
-    Graph<Source<Context>, Source<Sample>, Source<Stocks>, Node<"request", "connected", oneChange<proposal>>,
+    Graph<Source<Context>, Source<Sample>, Source<Stocks>, Source<NoFeedback>,
+          Iteration<Previous, NoFeedback, Feedback>, Node<"request", "connected", oneChange<proposal>>,
           Balance<"balance", "connected", settleBoundary, Stocks>, Node<"afterBalance", "connected", approved>,
           Publish<Onset>, Wake<Onset, "contact">, Node<"arrival", "contact", independent>>;
 
@@ -63,8 +77,10 @@ template <Proposal proposal> bool checkEffects() {
     auto attempt = execution::beginSample<BoundaryGraph<proposal>>(
         store, base, prepared, EventBindings{prepared.physical, trace, root}, {{1, "connected", lowerArea, root}});
     const auto result = execution::executeSample(attempt, queue);
-    if constexpr (proposal == Proposal::late || proposal == Proposal::changed) {
-        const auto reason = proposal == Proposal::late ? "late transfer" : "conflicting transfer";
+    if constexpr (proposal == Proposal::late || proposal == Proposal::changed || proposal == Proposal::duplicate) {
+        const auto reason = proposal == Proposal::late      ? "late transfer"
+                            : proposal == Proposal::changed ? "conflicting transfer"
+                                                            : "duplicate transfer at shared position 31";
         if (!result && result.error().reason.contains(reason) && store.read() == base) {
             return true;
         }
@@ -77,14 +93,20 @@ template <Proposal proposal> bool checkEffects() {
     const auto readings = eventEnergies(store.read()->matter);
     const auto expected = std::array{1000 - amount, 100 + amount};
     const auto& accepted = trace.acceptedForecasts;
-    if (!result || trace.sentJoules != amount || readings != expected || accepted.size() != 2 ||
-        accepted[0].second != amount || accepted[1].second != 0 || trace.wakes.size() != wakes) {
+    constexpr bool refined = proposal == Proposal::refined;
+    constexpr std::size_t intervals = refined ? 3 : 2;
+    if (!result || trace.sentJoules != amount || readings != expected || accepted.size() != intervals ||
+        attempt.counts.repetitions != (refined ? 1 : 0) || attempt.counts.subdivisions != intervals - 1 ||
+        accepted.front().second != amount || trace.wakes.size() != wakes ||
+        !std::ranges::all_of(accepted | std::views::drop(1), [](const auto& entry) {
+            return entry.second == 0;
+        })) {
         std::fprintf(stderr,
-                     "Boundary 1/2 expected %.1f/%.1f J, %.1f J sent, %zu wakes, readings [%.1f, 0] J, "
-                     "got %.17g/%.17g J, %.17g J sent, %zu wakes, %zu readings [%.17g, %.17g] J (%s)\n",
-                     expected[0], expected[1], amount, wakes, amount, readings[0], readings[1], trace.sentJoules,
-                     trace.wakes.size(), accepted.size(), accepted.empty() ? 0 : accepted[0].second,
-                     accepted.size() < 2 ? 0 : accepted[1].second,
+                     "Boundary 1/2 expected %.1f/%.1f J, %.1f J sent in first of %zu intervals, %zu wakes, %d repeats, "
+                     "got %.17g/%.17g J, %.17g J sent, %zu intervals, %zu wakes, %llu repeats (%s)\n",
+                     expected[0], expected[1], amount, intervals, wakes, refined, readings[0], readings[1],
+                     trace.sentJoules, accepted.size(), trace.wakes.size(),
+                     static_cast<unsigned long long>(attempt.counts.repetitions),
                      result ? "committed" : result.error().reason.c_str());
         return false;
     }
@@ -112,7 +134,7 @@ struct BoundaryContacts {
     }
 };
 
-enum class Replay { single, late, reordered, changed, duplicate };
+enum class Replay { single, late, reordered, changed, duplicateComponent, duplicateIdentity };
 
 template <Replay replay> auto compete(const Stocks& stocks, const Context& context) {
     auto first = contacts::propose<contacts::Case::simultaneous, 0>(stocks, context);
@@ -145,8 +167,10 @@ template <Replay replay> auto compete(const Stocks& stocks, const Context& conte
                 std::ranges::reverse(second.value.front().amount.components);
                 if constexpr (replay == Replay::changed) {
                     components = {{3, 301}, {7, 99}};
-                } else if constexpr (replay == Replay::duplicate) {
+                } else if constexpr (replay == Replay::duplicateComponent) {
                     components = {{3, 300}, {7, 50}, {7, 50}};
+                } else if constexpr (replay == Replay::duplicateIdentity) {
+                    second.value.push_back(first.value.front());
                 }
             }
         }
@@ -179,10 +203,12 @@ template <Replay replay> bool checkCompetition() {
     auto attempt = execution::beginSample<Competition>(store, base, prepared, BoundaryContacts{{extents, settlement}},
                                                        {{1, "contacts", 1, interval::rootInterval(1)}});
     const auto result = execution::executeSample(attempt, queue);
-    if constexpr (replay == Replay::late || replay == Replay::changed || replay == Replay::duplicate) {
-        const auto reason = replay == Replay::late      ? "late transfer"
-                            : replay == Replay::changed ? "conflicting transfer"
-                                                        : "duplicate component";
+    if constexpr (replay == Replay::late || replay == Replay::changed || replay == Replay::duplicateComponent ||
+                  replay == Replay::duplicateIdentity) {
+        const auto reason = replay == Replay::late                 ? "late transfer"
+                            : replay == Replay::changed            ? "conflicting transfer"
+                            : replay == Replay::duplicateComponent ? "duplicate component"
+                                                                   : "duplicate transfer at shared position 1";
         if (!result && result.error().reason.contains(reason) && store.read() == base) {
             return true;
         }
@@ -210,6 +236,7 @@ bool checkBoundary() {
            checkEffects<Proposal::simultaneous>() && checkEffects<Proposal::late>() &&
            checkCompetition<Replay::single>() && checkCompetition<Replay::late>() &&
            checkCompetition<Replay::reordered>() && checkCompetition<Replay::changed>() &&
-           checkCompetition<Replay::duplicate>();
+           checkCompetition<Replay::duplicateComponent>() && checkEffects<Proposal::duplicate>() &&
+           checkCompetition<Replay::duplicateIdentity>() && checkEffects<Proposal::refined>();
 }
 } // namespace derivean::engine::test
