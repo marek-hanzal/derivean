@@ -75,13 +75,12 @@ bool buildMantleLayers(PlanetSurfaceMap& slice, const ::derivean::world::WorldGr
             slice.mixingHeat.values.push_back(undefined);
             continue;
         }
-        // The displaced owner may differ from the reference interval, even within a single cut.
-        const auto layer = point.ownerRadialIndex - grid.transitionIntervals;
-        if (layer >= grid.sphericalRadiiMeters.size() - 2) {
+        const auto layer = engine::mantleLayerIndex(grid, point.ownerRadialIndex);
+        if (!layer) {
             return false;
         }
-        slice.mantleLayerIndices[cell] = layer;
-        const auto index = layer * count + cell;
+        slice.mantleLayerIndices[cell] = *layer;
+        const auto index = *layer * count + cell;
         const auto& velocity = (*flow.motions)[index].velocityMetersPerSecond;
         const auto radial = ::derivean::world::computeDotProduct(velocity, grid.cellDirections[cell]);
         const auto heat = engine::mixingHeatGainJoules(flow, count, index);

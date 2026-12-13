@@ -3,9 +3,10 @@
 #include "mantle-flow/schema/MantleFlow.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world-balance/fn/Quantities.hpp"
-#include "world-volume/fn/Volume.hpp"
+#include "world-grid/schema/WorldGrid.hpp"
 
 #include <cmath>
+#include <cstdint>
 #include <optional>
 
 namespace derivean::engine {
@@ -23,20 +24,17 @@ namespace derivean::engine {
     return flow.motions->size() == count && flow.responses->size() == count && flow.outwardHeatCounts.size() == count;
 }
 
-// All mantle interfaces are spherical. Use the same boundary ownership and roundoff as the volume probe.
-[[nodiscard]] inline std::optional<std::size_t> mantleLayerOffset(const world::WorldGrid& grid, double depthMeters) {
-    if (grid.sphericalRadiiMeters.size() < 3 || grid.cellDirections.empty()) {
+// A radial cut can cross several moving stocks. Only a column's owner identifies its flow layer.
+[[nodiscard]] inline std::optional<std::uint32_t> mantleLayerIndex(const world::WorldGrid& grid,
+                                                                   std::uint32_t ownerRadialIndex) noexcept {
+    if (grid.sphericalRadiiMeters.size() < 3 || ownerRadialIndex < grid.transitionIntervals) {
         return {};
     }
-    const auto sample = world::sampleVolume(grid, {}, grid.cellDirections.front(), depthMeters);
-    if (!sample || sample->address.block == world::centerBlock || sample->address.root[2] < grid.transitionIntervals) {
-        return {};
-    }
-    const std::size_t layer = sample->address.root[2] - grid.transitionIntervals;
+    const auto layer = ownerRadialIndex - grid.transitionIntervals;
     if (layer >= grid.sphericalRadiiMeters.size() - 2) {
         return {};
     }
-    return layer * grid.totalCellCount;
+    return layer;
 }
 
 // Subtract counts before conversion so a small net gain between two large transfers survives.
