@@ -1,6 +1,6 @@
 #pragma once
+#include "calculation-execution/fn/OwnBoundary.hpp"
 #include "calculation-execution/fn/PlannedCalls.hpp"
-#include "calculation-execution/fn/RouteChanges.hpp"
 #include "calculation-execution/schema/ExecutionLimits.hpp"
 
 namespace derivean::engine::execution::detail {
@@ -52,15 +52,17 @@ template <class Graph> Evaluation inspect(ExecutionGroup<Graph>& group, std::siz
     }
     Evaluation outcome;
     dispatch<Graph>(node, [&]<std::size_t index>() {
-        visitOutputs<Graph, index>(group.results, [&](std::uint32_t field, const auto& output) {
-            if constexpr (requires { bindings.observe(output, occurrence); }) {
-                bindings.observe(output, occurrence);
+        visitOutputs<Graph, index>(group.results, [&](std::uint32_t field, auto& output) {
+            if constexpr (requires { bindings.observe(std::as_const(output), occurrence); }) {
+                bindings.observe(std::as_const(output), occurrence);
             }
             if (!outcome) {
                 return;
             }
             using Value = decltype(output.value);
-            if constexpr (std::same_as<Value, graph::CalculationDecision>) {
+            if constexpr (std::same_as<Value, std::vector<simulation::transfer::TransferRequest>>) {
+                outcome = ownRequests(group, occurrence, field, output.value);
+            } else if constexpr (std::same_as<Value, graph::CalculationDecision>) {
                 outcome = decide(group, occurrence, output.value);
             } else if constexpr (std::same_as<Value, graph::ChangeLocation>) {
                 outcome = emitChange(group, occurrence, field, output.value);

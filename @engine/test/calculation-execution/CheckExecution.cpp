@@ -5,6 +5,7 @@
 
 namespace derivean::engine::test {
 bool checkWakeIteration();
+bool checkBoundary();
 
 namespace {
 using namespace control;
@@ -181,6 +182,7 @@ bool checkExecution() try {
     checkSequence(workers);
     checkLateResult(workers);
     require(checkWakeIteration(), "late activation");
+    require(checkBoundary(), "shared transfer boundary");
     std::puts("Execution | rollback, bounded work, repeat, concurrent replacement and retry PASS");
     return true;
 } catch (const std::exception& failure) {

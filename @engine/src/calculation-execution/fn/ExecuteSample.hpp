@@ -46,6 +46,7 @@ template <class Attempt>
         attempt.lease.reset();
         attempt.working.reset();
         attempt.groups.clear();
+        attempt.areaOwners.clear();
         attempt.work.clear();
     }
     return result;

@@ -1,0 +1,163 @@
+#include "calculation-acceptance/StockControl.hpp"
+#include "calculation-samples/ShortEvent.hpp"
+#include <cstdio>
+
+namespace derivean::engine::test {
+namespace {
+using namespace samples;
+using namespace simulation::graph;
+
+inline auto oneChange(const Context& context, const Sample& sample, const Pulse& pulse) {
+    Decision<"cutAtSharedBoundary"> decision{};
+    auto& frame = context.value.interval;
+    Forward requests;
+    Onset positions;
+    if (context.value.physicalInterval.durationSeconds == sample.value.physicalInterval.durationSeconds) {
+        decision.value = {CalculationAction::split, interval::bindPosition(frame, {1, 2}).value()};
+    } else {
+        const auto start = interval::positionIdentity({frame, {0, 1}}).value().coordinate;
+        const auto position =
+            interval::bindPosition(frame, start == interval::LocalCoordinate{0, 1} ? interval::LocalCoordinate{1, 1}
+                                                                                   : interval::LocalCoordinate{0, 1})
+                .value();
+        const bool atOrigin = start == interval::LocalCoordinate{0, 1};
+        const double impulse = !atOrigin && pulse.value == 2 ? 2 : 1;
+        if (!atOrigin || pulse.value != 4) {
+            requests.value.push_back({31, position, lowerArea, upperArea, {{}, impulse}});
+        }
+        positions.value.push_back({upperArea, position});
+        if (pulse.value == 3) {
+            requests.value.push_back({32, position, lowerArea, upperArea, {{}, 1}});
+            if (atOrigin) {
+                requests.value.push_back({31, {frame, {0, 1}}, lowerArea, upperArea, {{}, 1}});
+                positions.value.push_back({upperArea, {frame, {0, 1}}});
+            }
+        }
+    }
+    return std::tuple{requests, positions, decision};
+}
+
+inline Settlement settleBoundary(const Stocks& stocks, const Forward& requests) {
+    return resolve(stocks, requests.value);
+}
+
+Observed approved(const Settlement& result) {
+    return {approvedJoules(result, lowerArea)};
+}
+
+using BoundaryGraph =
+    Graph<Source<Context>, Source<Sample>, Source<Stocks>, Source<Pulse>, Node<"request", "connected", oneChange>,
+          Balance<"balance", "connected", settleBoundary, Stocks>, Node<"afterBalance", "connected", approved>,
+          Publish<Onset>, Wake<Onset, "contact">, Node<"arrival", "contact", independent>>;
+
+bool checkEffects(double amount) {
+    EventStore store(startEvent(firstDay(), amount));
+    const auto base = store.read();
+    const auto prepared = simulation::time::prepareDayTimeSample(base->time, 1).value();
+    const auto root = interval::rootInterval(1);
+    EventTrace trace;
+    WorkQueue queue(2);
+    auto attempt = execution::beginSample<BoundaryGraph>(
+        store, base, prepared, EventBindings{prepared.physical, trace, root}, {{1, "connected", lowerArea, root}});
+    const auto result = execution::executeSample(attempt, queue);
+    if (amount == 4) {
+        return !result && result.error().reason.contains("late transfer") && store.read() == base;
+    }
+    if (amount == 2) {
+        return !result && result.error().reason.contains("conflicting transfer") && store.read() == base;
+    }
+    const auto readings = eventEnergies(store.read()->matter);
+    const auto expected = std::array{1000 - amount, 100 + amount};
+    const auto& accepted = trace.acceptedForecasts;
+    if (!result || trace.sentJoules != amount || readings != expected || accepted.size() != 2 ||
+        accepted[0].second != amount || accepted[1].second != 0 || trace.wakes.size() != (amount == 3 ? 2 : 1)) {
+        std::fprintf(stderr, "Shared boundary expected %.1f/%.1f J, got %.17g/%.17g J: %s\n", expected[0], expected[1],
+                     readings[0], readings[1], result ? "wrong transfer or wake count" : result.error().reason.c_str());
+        return false;
+    }
+    return true;
+}
+
+struct BoundaryContacts : contacts::ContactBindings {
+    std::expected<void, std::string> validate(const contacts::State& before, const contacts::State& after) const {
+        if (after.continuation != before.continuation + approved.approved.size() ||
+            approved.balance.before != approved.balance.after) {
+            return std::unexpected("non-conservative boundary transfer");
+        }
+        return {};
+    }
+};
+
+template <bool late> auto compete(const Stocks& stocks, const Context& context) {
+    auto first = contacts::propose<contacts::Case::simultaneous, 0>(stocks, context);
+    auto second = contacts::propose<contacts::Case::simultaneous, 2>(stocks, context);
+    Decision<"cutAtContact"> decision;
+    const auto& frame = context.value.interval;
+    const auto begin = interval::positionIdentity({frame, {0, 1}}).value().coordinate;
+    const auto end = interval::positionIdentity({frame, {1, 1}}).value().coordinate;
+    const interval::LocalCoordinate middle{1, 2};
+    if (begin < middle && end > middle) {
+        decision.value = {CalculationAction::split, interval::bindPosition(frame, middle).value()};
+    } else {
+        const auto boundary = interval::bindPosition(frame, end == middle ? interval::LocalCoordinate{1, 1}
+                                                                          : interval::LocalCoordinate{0, 1})
+                                  .value();
+        first.value.front().position = second.value.front().position = boundary;
+        if constexpr (late) {
+            if (end == middle) {
+                second.value.clear();
+            } else {
+                first.value.clear();
+            }
+        }
+    }
+    return std::tuple{first, second, decision};
+}
+
+template <bool late> bool checkCompetition() {
+    using Competition = Graph<Source<Context>, Source<Stocks>, Node<"propose", "contacts", compete<late>>,
+                              Balance<"distribute", "contacts", contacts::distribute<false>, Stocks>>;
+    std::array<world::MaterialVolume, 3> extents{};
+    const auto center = simulation::test::separatedLayers().front().extent;
+    for (std::size_t area = 0; area < extents.size(); ++area) {
+        extents[area] = center;
+        for (auto& corner : extents[area].cornersMeters) {
+            corner.coordinateX += static_cast<double>(area) - 1;
+        }
+    }
+    const simulation::test::ControlPoints input{{center, {{0, 600}}, 6000, {1200, 0, 0}}};
+    world::MatterView matter;
+    simulation::commitMatter(matter, input, simulation::test::controlLayout).value();
+    execution::SampleStore<simulation::time::SampleTime, std::size_t> store{{matter, firstDay(), 0}};
+    const auto base = store.read();
+    const auto prepared = simulation::time::prepareDayTimeSample(base->time, 1).value();
+    transfer::TransferSettlement settlement;
+    WorkQueue queue(1);
+    auto attempt = execution::beginSample<Competition>(store, base, prepared, BoundaryContacts{{extents, settlement}},
+                                                       {{1, "contacts", 1, interval::rootInterval(1)}});
+    const auto result = execution::executeSample(attempt, queue);
+    if constexpr (late) {
+        if (!result && result.error().reason.contains("late transfer") && store.read() == base) {
+            return true;
+        }
+    } else if (result && store.read()->continuation == 2 && settlement.approved.empty()) {
+        const auto& fields = *store.read()->matter->fields;
+        if (fields.components.size() == 2 && fields.components[0].kilograms == 350 &&
+            fields.components[1].kilograms == 250) {
+            return true;
+        }
+    }
+    const auto& amounts = store.read()->matter->fields->components;
+    std::fprintf(stderr, "Shared 600 kg at 1/2, late=%d, expected %s, got %.17g and %.17g kg (%s)\n", late,
+                 late ? "rejection" : "350 and 250 kg", amounts.front().kilograms, amounts.back().kilograms,
+                 result ? "committed" : result.error().reason.c_str());
+    return false;
+}
+} // namespace
+
+bool checkBoundary() {
+    // At 1/2, offer the same 1 J twice, then change its amount, then add a second identity and an effect at 0.
+    return checkEffects(1) && checkEffects(2) && checkEffects(3) && checkEffects(4) && checkCompetition<false>() &&
+           checkCompetition<true>();
+}
+} // namespace derivean::engine::test

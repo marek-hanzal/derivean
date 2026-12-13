@@ -22,16 +22,25 @@ template <class Graph> void continueActive(const ExecutionGroup<Graph>& group, s
     }
 }
 
-template <class Graph>
-Evaluation project(const ExecutionGroup<Graph>& group, const auto& bindings, auto& candidate, Occurrence& current) {
+template <class Graph> Evaluation project(const ExecutionGroup<Graph>& group, auto& attempt, auto& candidate) {
+    auto& current = attempt.current;
+    const auto& bindings = attempt.bindings;
     Evaluation outcome;
     for (std::size_t node = 0; node < group.size; ++node) {
         if (!group.complete[node]) {
             continue;
         }
         current = group.occurrences[node];
+        if (!claimArea(attempt.areaOwners, current.area, current.group)) {
+            return reject(current, "a wake crossed independent groups");
+        }
         dispatch<Graph>(node, [&]<std::size_t index>() {
             visitOutputs<Graph, index>(group.results, [&](std::uint32_t, const auto& output) {
+                if constexpr (std::same_as<decltype(output.value), simulation::transfer::TransferSettlement>) {
+                    if (outcome) {
+                        outcome = claimTransfers(attempt.areaOwners, current, output.value);
+                    }
+                }
                 if (outcome) {
                     if (auto applied = bindings.apply(output, candidate, current); !applied) {
                         outcome = reject(current, applied.error());
@@ -49,7 +58,7 @@ Evaluation project(const ExecutionGroup<Graph>& group, const auto& bindings, aut
 template <typename Attempt> Evaluation acceptIntervals(Attempt& attempt) {
     auto candidate = *attempt.working;
     for (auto& group : attempt.groups) {
-        if (auto applied = project(group, std::as_const(attempt.bindings), candidate, attempt.current); !applied) {
+        if (auto applied = project(group, attempt, candidate); !applied) {
             return applied;
         }
     }
@@ -68,6 +77,8 @@ template <typename Attempt> Evaluation acceptIntervals(Attempt& attempt) {
         group.pending.pop_back();
         continueActive(group, next);
         group.roots = std::move(next);
+        group.closed = std::move(group.closing);
+        group.previousChanges = std::move(group.outgoing);
         resetInterval(group);
         if (auto result = startPass(group, attempt.bindings, attempt.counts); !result) {
             return result;
