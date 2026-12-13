@@ -121,6 +121,7 @@ bool resetPlanetToOrigin(PlanetSurfaceSessionState& session, simulation::planet:
     session.terrain = std::move(terrain);
     session.stream = {};
     session.surfaceMap = std::move(*map);
+    session.navigation.mapMode = render::world::availableDepthLayer(session.surfaceMap, session.navigation.mapMode);
     ++session.nextSurfaceMapRevision;
     // The local chart is in metres. Preserve its angular offset from
     // the anchor if the reference radius changes.

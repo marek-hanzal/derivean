@@ -152,6 +152,7 @@
                 <div id="surface-map-layers" class="diagnostic-card surface-map-panel">
                     <div class="panel-heading">Map layers</div>
                     <div id="surface-layer-buttons"></div>
+                    <div id="mantle-depth-hint" class="surface-clock-status" style="display: none;"></div>
                     <div id="volume-depth-controls" style="display: none;">
                         <div class="planet-input-options">
                             <button id="volume-outward" class="time-jump-button">Outward</button>
@@ -199,6 +200,7 @@
                 <span id="surface-map-here" class="metric-label"></span>
                 <span id="surface-map-maximum" class="metric-value"></span>
             </div>
+            <div id="mantle-reading" class="metric-value" style="display: none;"></div>
             <div id="silicate-reading" class="metric-value" style="display: none;"></div>
             <div id="hydrostatic-reading" class="metric-value" style="display: none;"></div>
             <div id="material-legend" style="display: none;"></div>

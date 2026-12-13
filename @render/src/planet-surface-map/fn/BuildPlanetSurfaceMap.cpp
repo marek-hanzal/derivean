@@ -3,6 +3,7 @@
 #include "hydrostatic-section/fn/ReadHydrostaticSection.hpp"
 #include "material-slice/fn/ReadMaterialSlice.hpp"
 #include "planet-surface-map/constant/MaterialQuantities.hpp"
+#include "planet-surface-map/fn/BuildMantleLayers.hpp"
 #include "planet-surface-map/fn/BuildMaterialLayers.hpp"
 #include "planet-surface-map/fn/ColorPlanetSurfaceMapLayer.hpp"
 #include "world-volume/fn/Volume.hpp"
@@ -64,6 +65,9 @@ bool setVolumeDepth(PlanetSurfaceMap& map, double depthMeters) {
     } else {
         slice.cellVolume.values = ::derivean::world::sampleVolumeSlice(*map.grid, depthMeters);
     }
+    if (map.mantleFlow && !buildMantleLayers(slice, *map.grid, *map.mantleFlow, depthMeters)) {
+        return false;
+    }
     colorPlanetSurfaceMapLayer(slice.cellVolume, engine::camera::OrbitalDiagnosticOverlayMode::CellVolume);
     if (slice.cellVolume.values.size() != map.grid->totalCellCount) {
         return false;
@@ -74,6 +78,8 @@ bool setVolumeDepth(PlanetSurfaceMap& map, double depthMeters) {
     for (const auto& quantity : materialQuantities) {
         map.*quantity.layer = std::move(slice.*quantity.layer);
     }
+    map.radialVelocity = std::move(slice.radialVelocity);
+    map.mixingHeat = std::move(slice.mixingHeat);
     map.meltingInterval = slice.meltingInterval;
     map.hydrostatics = slice.hydrostatics;
     map.gravity = std::move(slice.gravity);
@@ -90,7 +96,8 @@ PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const ::derivean::world::
                                        std::uint64_t snapshotRevision, std::span<const double> wattsPerSquareMeter,
                                        std::shared_ptr<const ::derivean::world::MaterialInventory> inventory,
                                        std::shared_ptr<const simulation::planet::HydrostaticProfile> hydrostaticProfile,
-                                       double depthMeters) {
+                                       double depthMeters,
+                                       std::shared_ptr<const simulation::planet::MantleFlow> mantleFlow) {
     PlanetSurfaceMap surfaceMap{
         .grid = std::move(grid),
         .worldRunIdentifier = worldRunIdentifier,
@@ -98,6 +105,7 @@ PlanetSurfaceMap buildPlanetSurfaceMap(std::shared_ptr<const ::derivean::world::
         .visualRevision = 0,
         .cellArea = {},
         .cellVolume = {},
+        .mantleFlow = std::move(mantleFlow),
         .inventory = std::move(inventory),
         .hydrostaticProfile = std::move(hydrostaticProfile),
         .solarIrradiance = buildSolarIrradianceLayer(wattsPerSquareMeter),

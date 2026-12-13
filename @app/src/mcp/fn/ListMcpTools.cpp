@@ -84,6 +84,10 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "energy-deviation shows the signed difference from the material's reference specific energy (J/kg). "
             "temperature (K, slice scale) and melt-fraction (mass percent on screen) sample dry silicate portions "
             "at local pressure. Gray indicates no applicable reading. "
+            "mantle-flow and mixing-heat require a completed thermal interval and a depth inside silicate "
+            "(e.g. 750 m). Both use signed logarithmic slice scales. mantle-flow maps calculated radial velocity "
+            "at interval start (m/s, positive up). No rock has been moved by this flow. mixing-heat maps the actual "
+            "net heat received by the volume from unresolved mixing over that interval (J, positive gain). "
             "gravity shows radial acceleration magnitude (m/s²) and pressure shows hydrostatic pressure (Pa). "
             "Unspecified settings persist. HUD can be shown only in a window. No tick. Use game_screenshot to inspect.",
             planetViewProperties()));
@@ -116,6 +120,10 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "Density is zero in empty space and unknown when unavailable. Neither has specific energy or deviation. "
             "For a valid local dry silicate sample, volume.materialProfile.silicate reports temperatureKelvin, "
             "meltMassFraction (0 to 1), solidusKelvin and liquidusKelvin at the sample pressure. "
+            "For unrefined silicate volumes after a thermal interval, volume.mantleFlow gives start, "
+            "durationSeconds, calculated velocity (radialMetersPerSecond, speedMetersPerSecond), outward volume "
+            "rates by face, buoyancy and viscous resistance at interval start, and actual mixingHeatGainJoules. "
+            "Calculated flow has not moved rock. "
             "When a radial reference exists, volume.hydrostatics gives "
             "enclosedMassKilograms, gravityMetersPerSecondSquared (magnitude), pressurePascals and "
             "referenceDensityKilogramsPerCubicMeter. Gravity persists in vacuum at and above the surface. "

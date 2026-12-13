@@ -36,6 +36,7 @@ class ThermalGlobeStorageBuffers {
     std::shared_ptr<const ::derivean::world::WorldGrid> uploadedGrid_;
     std::weak_ptr<const ::derivean::world::MaterialInventory> uploadedInventory_;
     std::weak_ptr<const simulation::planet::HydrostaticProfile> uploadedHydrostaticProfile_;
+    std::weak_ptr<const simulation::planet::MantleFlow> uploadedMantleFlow_;
     double uploadedVolumeDepthMeters_ = 0.0;
     std::uint64_t uploadedVisualRevision_ = 0U;
     engine::camera::OrbitalDiagnosticOverlayMode uploadedMapMode_ =
@@ -44,6 +45,7 @@ class ThermalGlobeStorageBuffers {
     std::shared_ptr<const ::derivean::world::WorldGrid> pendingGrid_;
     std::weak_ptr<const ::derivean::world::MaterialInventory> pendingInventory_;
     std::weak_ptr<const simulation::planet::HydrostaticProfile> pendingHydrostaticProfile_;
+    std::weak_ptr<const simulation::planet::MantleFlow> pendingMantleFlow_;
     double pendingVolumeDepthMeters_ = 0.0;
     std::uint64_t pendingVisualRevision_ = 0U;
     engine::camera::OrbitalDiagnosticOverlayMode pendingMapMode_ =

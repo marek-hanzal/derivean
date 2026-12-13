@@ -1,6 +1,7 @@
 #pragma once
 
 #include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
+#include "mantle-slice/fn/MantleSlice.hpp"
 #include "planet-surface-map/constant/MaterialQuantities.hpp"
 
 #include <algorithm>
@@ -28,13 +29,18 @@ namespace derivean::render::world {
     return quantity && quantity->requiresPressure;
 }
 
+[[nodiscard]] inline bool isMantleLayer(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
+    using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
+    return mode == Mode::MantleFlow || mode == Mode::MixingHeat;
+}
+
 [[nodiscard]] inline bool requiresHydrostaticProfile(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
-    return isHydrostaticLayer(mode) || isSilicateLayer(mode);
+    return isHydrostaticLayer(mode) || isSilicateLayer(mode) || isMantleLayer(mode);
 }
 
 [[nodiscard]] inline bool usesVolumeDepth(engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
     return mode == engine::camera::OrbitalDiagnosticOverlayMode::CellVolume || isMaterialLayer(mode) ||
-           isHydrostaticLayer(mode);
+           isHydrostaticLayer(mode) || isMantleLayer(mode);
 }
 
 [[nodiscard]] inline bool isEmptyPlanetSurfaceMapLayer(const PlanetSurfaceMapLayer& layer) noexcept {
@@ -59,6 +65,10 @@ namespace derivean::render::world {
         return &map.cellVolume;
     case Mode::Material:
         return &map.material;
+    case Mode::MantleFlow:
+        return &map.radialVelocity;
+    case Mode::MixingHeat:
+        return &map.mixingHeat;
     case Mode::Gravity:
         return &map.gravity;
     case Mode::Pressure:
@@ -86,6 +96,13 @@ namespace derivean::render::world {
            matches(map.pressure, selected.pressurePascals);
 }
 
+[[nodiscard]] inline bool hasMantleLayers(const PlanetSurfaceMap& map) noexcept {
+    return map.grid && map.mantleFlow && engine::coversMantleGrid(*map.mantleFlow, *map.grid) &&
+           hasHydrostaticLayers(map) && map.meltingInterval && !map.temperature.hasUndefinedValues &&
+           map.mixingHeat.durationSeconds == map.mantleFlow->durationSeconds &&
+           coversPlanetGrid(map.radialVelocity, *map.grid) && coversPlanetGrid(map.mixingHeat, *map.grid);
+}
+
 [[nodiscard]] inline const PlanetSurfaceMapLayer* selectPlanetSurfaceMapLayer(
     const PlanetSurfaceMap& map, engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
     if (mode == engine::camera::OrbitalDiagnosticOverlayMode::SolarEnergy &&
@@ -96,10 +113,19 @@ namespace derivean::render::world {
     if (!layer || !map.grid || map.grid->totalCellCount == 0U) {
         return nullptr;
     }
+    if (isMantleLayer(mode)) {
+        return hasMantleLayers(map) ? layer : nullptr;
+    }
     if (requiresHydrostaticProfile(mode) && !hasHydrostaticLayers(map)) {
         return nullptr;
     }
     return isHydrostaticLayer(mode) || coversPlanetGrid(*layer, *map.grid) ? layer : nullptr;
+}
+
+// Crossing a mantle boundary from the depth controls keeps the controls and shows what occupies the new slice.
+[[nodiscard]] inline engine::camera::OrbitalDiagnosticOverlayMode availableDepthLayer(
+    const PlanetSurfaceMap& map, engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
+    return isMantleLayer(mode) && !hasMantleLayers(map) ? engine::camera::OrbitalDiagnosticOverlayMode::Material : mode;
 }
 
 } // namespace derivean::render::world

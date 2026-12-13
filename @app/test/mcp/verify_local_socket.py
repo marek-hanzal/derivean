@@ -11,7 +11,7 @@ import time
 
 from mcp_client import connected, discover, game_process
 from mcp_bridge import connect, select_instance
-from verify_planet_material_mcp import PARTIAL_MELT_DEPTH_METERS, PROFILE_LAYERS
+from verify_planet_material_mcp import MANTLE_LAYERS, PROFILE_LAYERS, map_frames, verify_mantle_availability
 from window_count import window_count
 
 TOOLS = Path(__file__).resolve().parents[2] / "tools"
@@ -123,13 +123,15 @@ def verify_frames(binary, headless):
             tools = discover(client)
             assert "game_screenshot" in tools
             layers = tools["game_set_view"]["properties"]["layer"]["enum"]
-            assert set(layers) == {*PROFILE_LAYERS, "cell-area", "cell-volume", "natural-surface",
+            assert set(layers) == {*PROFILE_LAYERS, *MANTLE_LAYERS, "cell-area", "cell-volume", "natural-surface",
                                    "solar-irradiance", "solar-energy"}
             first = client.call("game_screenshot")
             assert first["view"]["hudVisible"] is (not headless)
             assert window_count(process) == int(not headless)
             initial = client.call("game_set_running", {"running": False})
+            verify_mantle_availability(client, initial, initial=True)
             state = client.step(0.5)
+            verify_mantle_availability(client, state, initial=False)
             assert state["snapshotRevision"] == initial["snapshotRevision"] + 1 and state["completedTicks"] == 1
             assert state["elapsedSeconds"] == 0.5 and state["running"] is False
             for invalid in ({"projection": "invalid"}, {"layer": "invalid", "grid": False},
@@ -138,16 +140,14 @@ def verify_frames(binary, headless):
                 client.call("game_set_view", invalid, expect_error=True)
             assert client.call("game_get_state")["view"] == state["view"]
             for layer in layers:
-                assert client.call("game_set_view", {"layer": layer})["layer"] == layer
+                assert client.call("game_set_view", {"layer": layer, "depthMeters": 750})["layer"] == layer
             if headless:
                 client.call("game_set_view", {"hudVisible": True}, expect_error=True)
             variations = [{"projection": "globe", "layer": "cell-area", "grid": False, "hudVisible": False},
                           {"grid": True}, {"layer": "cell-volume", "depthMeters": state["planetRadiusMeters"]},
                           {"projection": "flat", "layer": "cell-area"}, {"layer": "solar-irradiance"},
                           {"layer": "solar-energy"}, {"layer": "cell-volume", "depthMeters": 0},
-                          {"depthMeters": state["planetRadiusMeters"]}, {"layer": "natural-surface"}]
-            variations.extend({"layer": layer, "depthMeters": depth} for layer in PROFILE_LAYERS
-                              for depth in (0.125, state["planetRadiusMeters"], PARTIAL_MELT_DEPTH_METERS, -0.125))
+                          {"depthMeters": state["planetRadiusMeters"]}, {"layer": "natural-surface"}, *map_frames()]
             if headless:
                 client.call("game_set_view", {"inspectorPage": "planet"}, expect_error=True)
             else:

@@ -2,6 +2,7 @@
 
 #include "hydrostatic-section/schema/HydrostaticSection.hpp"
 #include "hydrostatics/schema/HydrostaticProfile.hpp"
+#include "mantle-flow/schema/MantleFlow.hpp"
 #include "planet-surface-map/schema/MaterialSwatch.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMapLayer.hpp"
 #include "planet-surface-map/schema/SilicateMeltingInterval.hpp"
@@ -27,6 +28,9 @@ struct PlanetSurfaceMap {
     PlanetSurfaceMapLayer energyDeviation{};        // J/kg relative to the initial material reference.
     PlanetSurfaceMapLayer temperature{};            // K
     PlanetSurfaceMapLayer meltFraction{};           // Melt mass / silicate mass.
+    std::shared_ptr<const simulation::planet::MantleFlow> mantleFlow{};
+    PlanetSurfaceMapLayer radialVelocity{}; // m/s at interval start, positive outwards.
+    PlanetSurfaceMapLayer mixingHeat{};     // Net joules received over the interval.
     std::optional<SilicateMeltingInterval> meltingInterval{};
     std::shared_ptr<const ::derivean::world::MaterialInventory> inventory;
     std::shared_ptr<const simulation::planet::HydrostaticProfile> hydrostaticProfile{};

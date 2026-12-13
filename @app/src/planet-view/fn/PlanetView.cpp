@@ -36,6 +36,7 @@ bool setDepth(PlanetSurfaceSessionState& session, double depthMeters) try {
     if (!render::world::setVolumeDepth(map, depthMeters)) {
         return false;
     }
+    session.navigation.mapMode = render::world::availableDepthLayer(map, session.navigation.mapMode);
     map.visualRevision = session.nextSurfaceMapRevision++;
     return true;
 } catch (const world::BlockReadError& failure) {
@@ -87,6 +88,7 @@ bool moveVolumeSlice(PlanetSurfaceSessionState& session, ui::PlanetGridControlAc
 }
 
 void setPlanetLayer(PlanetSurfaceSessionState& session, engine::camera::OrbitalDiagnosticOverlayMode mode) {
+    mode = render::world::availableDepthLayer(session.surfaceMap, mode);
     if (mode != session.navigation.mapMode) {
         session.navigation.mapMode = mode;
         session.surfaceMap.visualRevision = session.nextSurfaceMapRevision++;
@@ -105,6 +107,16 @@ const char* applyPlanetView(PlanetSurfaceSessionState& session, const PlanetView
     if (render::world::requiresHydrostaticProfile(view.layer) &&
         !render::world::hasHydrostaticLayers(session.surfaceMap)) {
         return "Hydrostatic profile unavailable.";
+    }
+    if (render::world::isMantleLayer(view.layer)) {
+        const auto& map = session.surfaceMap;
+        if (!map.mantleFlow || !engine::coversMantleGrid(*map.mantleFlow, *map.grid)) {
+            return "Mantle layers require a thermal interval. Advance the planet first.";
+        }
+        if (!engine::mantleLayerOffset(*map.grid, view.depthMeters) ||
+            (view.depthMeters == map.volumeDepthMeters && !render::world::hasMantleLayers(map))) {
+            return "Mantle layers require a silicate depth. Try depthMeters 750.";
+        }
     }
     if (!setDepth(session, view.depthMeters)) {
         return session.surfaceMap.depthReadFailed ? "Checkpoint read failed. Previous depth retained."

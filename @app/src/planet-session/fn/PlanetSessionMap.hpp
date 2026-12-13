@@ -11,11 +11,30 @@
 
 namespace derivean::application {
 
+[[nodiscard]] inline bool matchesPlanetMantle(const simulation::planet::PlanetState& planet,
+                                              const render::world::PlanetSurfaceMap& map) {
+    const auto& flow = map.mantleFlow;
+    if (!planet.grid || !planet.materials || planet.materials->mantleFlow != flow) {
+        return false;
+    }
+    if (flow) {
+        if (!engine::coversMantleGrid(*flow, *planet.grid) || simulation::time::computeSimulationClockDifferenceSeconds(
+                                                                  planet.clock, flow->start) != flow->durationSeconds) {
+            return false;
+        }
+        if (engine::mantleLayerOffset(*planet.grid, map.volumeDepthMeters)) {
+            return render::world::hasMantleLayers(map);
+        }
+    }
+    return render::world::isEmptyPlanetSurfaceMapLayer(map.radialVelocity) &&
+           render::world::isEmptyPlanetSurfaceMapLayer(map.mixingHeat);
+}
+
 [[nodiscard]] inline bool matchesPlanetGeometry(const simulation::planet::PlanetState& planet,
-                                                const render::world::PlanetSurfaceMap& map) noexcept {
+                                                const render::world::PlanetSurfaceMap& map) {
     return planet.grid && planet.grid == map.grid && planet.materials && map.inventory &&
            planet.materials->inventory == map.inventory && map.inventory->grid == map.grid &&
-           planet.materials->hydrostaticProfile == map.hydrostaticProfile &&
+           planet.materials->hydrostaticProfile == map.hydrostaticProfile && matchesPlanetMantle(planet, map) &&
            (map.hydrostaticProfile ? render::world::hasHydrostaticLayers(map)
                                    : !map.hydrostatics && render::world::isEmptyPlanetSurfaceMapLayer(map.gravity) &&
                                          render::world::isEmptyPlanetSurfaceMapLayer(map.pressure)) &&
@@ -55,7 +74,7 @@ namespace derivean::application {
     auto map = render::world::buildPlanetSurfaceMap(planet.grid, visualRevision, worldRunIdentifier, snapshotRevision,
                                                     planet.incidentSolarIrradianceWattsPerSquareMeter,
                                                     planet.materials->inventory, planet.materials->hydrostaticProfile,
-                                                    depthMeters);
+                                                    depthMeters, planet.materials->mantleFlow);
     if (const auto& energy = planet.incidentSolarEnergy) {
         map.solarEnergy = render::world::buildSolarEnergyLayer(energy->joulesPerSquareMeter, energy->durationSeconds);
     }

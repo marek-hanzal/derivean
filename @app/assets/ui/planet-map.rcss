@@ -107,6 +107,7 @@
     pointer-events: auto;
 }
 
+#mantle-reading,
 #silicate-reading,
 #hydrostatic-reading {
     text-align: center;

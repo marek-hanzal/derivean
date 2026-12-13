@@ -60,6 +60,7 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
 
     // Use the camera as it is now, including input received during the computation.
     auto navigation = session.navigation;
+    navigation.mapMode = render::world::availableDepthLayer(projection, navigation.mapMode);
     if (navigation.opened) {
         if (!navigation.camera.orbitalFlatMapEnabled) {
             navigation.camera.orbitalAzimuthRadians =
