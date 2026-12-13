@@ -33,6 +33,7 @@ void DiagnosticHud::publishSupportReadings(const render::world::PlanetSurfaceMap
         displayedShellCell_ = cell;
         displayedShellFromLayer_ = fromLayer;
     } catch (const world::BlockReadError&) {
+        displayedShellInventory_.reset();
         setDocumentElementText(*document_, "probe-shell-thickness", "Read failed");
     }
 }
