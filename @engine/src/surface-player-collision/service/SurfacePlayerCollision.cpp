@@ -4,9 +4,11 @@
 #include "surface-collision-tile/fn/BuildSurfaceCollisionTile.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
 #include "surface-player-collision/service/JoltSurfaceWorldLayers.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
+#include "surface-relief/schema/SurfaceRelief.hpp"
 
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
@@ -18,6 +20,7 @@
 #include <glm/geometric.hpp>
 
 #include <algorithm>
+#include <cstdint>
 #include <map>
 #include <stdexcept>
 #include <utility>
@@ -38,6 +41,17 @@ constexpr int tileWidthCells = static_cast<int>(cellsPerSurfaceChunkSide);
     return {coordinates.x, coordinates.y, coordinates.z};
 }
 
+[[nodiscard]] bool hitCeiling(const JPH::CharacterVirtual& character) noexcept {
+    // CharacterVirtual 5.7.0 also retains predictive contacts. Only an actual downward-facing
+    // contact cancels ascent, including when the head reaches a roof before the centre column does.
+    for (const auto& contact : character.GetActiveContacts()) {
+        if (contact.mHadCollision && !contact.mWasDiscarded && contact.mSurfaceNormal.GetY() < 0.0f) {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 struct SurfacePlayerCollision::Resources {
@@ -47,6 +61,7 @@ struct SurfacePlayerCollision::Resources {
     JPH::Ref<JPH::CharacterVirtual> character;
     std::map<TileCoordinates, JPH::BodyID> tiles;
     const SurfaceRelief* currentRelief = nullptr;
+    std::uint64_t currentRevision = 0;
     glm::dvec3 chartUp{};
     glm::dvec3 chartEast{};
     double chartRadiusMeters = 0.0;
@@ -64,6 +79,10 @@ struct SurfacePlayerCollision::Resources {
         settings.mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -surfacePlayerSkinMeters);
         settings.mCharacterPadding = surfacePlayerSkinMeters;
         settings.mCollisionTolerance = surfacePlayerContactToleranceMeters;
+        // Jolt's default 100 microsecond early exit discards up to 20 cm at maximum cruise.
+        settings.mMinTimeRemaining =
+            static_cast<float>(surfacePlayerContactToleranceMeters /
+                               (maximumFlightMetersPerSecond + maximumVerticalFlightMetersPerSecond));
         // Keep predictive contacts inside half a horizontal voxel at the smallest scale.
         settings.mPredictiveContactDistance = 2.0f * surfacePlayerSkinMeters;
         settings.mEnhancedInternalEdgeRemoval = true;
@@ -99,10 +118,12 @@ struct SurfacePlayerCollision::Resources {
     void refreshTerrain(const SurfaceExplorer& explorer, const SurfaceRelief* relief, double radiusMeters,
                         glm::dvec2 center) {
         bool terrainChanged = false;
-        if (invalidated || relief != currentRelief || explorer.up != chartUp || explorer.east != chartEast ||
-            radiusMeters != chartRadiusMeters) {
+        const auto revision = relief ? relief->revision : 0;
+        if (invalidated || relief != currentRelief || revision != currentRevision || explorer.up != chartUp ||
+            explorer.east != chartEast || radiusMeters != chartRadiusMeters) {
             clearTerrain();
             currentRelief = relief;
+            currentRevision = revision;
             chartUp = explorer.up;
             chartEast = explorer.east;
             chartRadiusMeters = radiusMeters;
@@ -166,28 +187,30 @@ SurfacePlayerCollisionResult SurfacePlayerCollision::move(const SurfaceExplorer&
     resources.refreshTerrain(explorer, relief, radiusMeters, start);
     auto& character = *resources.character;
     const float stepSeconds = static_cast<float>(seconds);
-    character.SetPosition(joltPosition(feetMeters));
-    character.RefreshContacts({}, {}, {}, {}, resources.allocator);
     const auto gravity = JPH::Vec3{0.0f, -static_cast<float>(gravityMetersPerSecondSquared), 0.0f};
     const auto horizontal = JPH::Vec3{static_cast<float>(horizontalMetersPerSecond.x), 0.0f,
                                       static_cast<float>(horizontalMetersPerSecond.z)};
+    character.SetPosition(joltPosition(feetMeters));
+    character.SetLinearVelocity(horizontal);
+    character.RefreshContacts({}, {}, {}, {}, resources.allocator);
     if (explorer.flying) {
         // Run both axes through Jolt. Only the completed forward motion contributes pitch lift.
         const auto updateVertical = [&](float speed) {
             character.SetLinearVelocity(JPH::Vec3{0.0f, speed, 0.0f});
             character.Update(stepSeconds, JPH::Vec3::sZero(), {}, {}, {}, {}, resources.allocator);
         };
-        character.SetLinearVelocity(horizontal);
         character.Update(stepSeconds, JPH::Vec3::sZero(), {}, {}, {}, {}, resources.allocator);
         const double contactLift = character.GetPosition().GetY() - feetMeters.y;
         if (std::abs(contactLift) > surfacePlayerContactToleranceMeters) {
             // A corner can lift the character during separation. Verify with a Jolt sweep that
             // the new horizontal position is reachable at the original flight height.
             updateVertical(static_cast<float>(-contactLift / seconds));
-            if (std::abs(character.GetPosition().GetY() - feetMeters.y) > surfacePlayerContactToleranceMeters) {
-                character.SetPosition(joltPosition(feetMeters));
-            }
         }
+        // Never accumulate residual separation across alternating floors and ceilings.
+        const auto reached = character.GetPosition();
+        character.SetPosition(std::abs(reached.GetY() - feetMeters.y) > surfacePlayerContactToleranceMeters
+                                  ? joltPosition(feetMeters)
+                                  : JPH::RVec3{reached.GetX(), feetMeters.y, reached.GetZ()});
         const double distanceSquared = glm::dot(travel, travel);
         const double fraction =
             distanceSquared == 0.0
@@ -213,13 +236,15 @@ SurfacePlayerCollisionResult SurfacePlayerCollision::move(const SurfaceExplorer&
             grounded && !jumping ? 0.0f : static_cast<float>(0.5 * (previousSpeed + verticalSpeed));
         character.SetLinearVelocity(horizontal + JPH::Vec3{0.0f, averageVerticalSpeed, 0.0f});
         character.ExtendedUpdate(stepSeconds, gravity, settings, {}, {}, {}, {}, resources.allocator);
-        verticalMetersPerSecond =
-            character.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround && verticalSpeed <= 0.0
-                ? 0.0
-                : verticalSpeed;
+        const bool stopped = verticalSpeed > 0.0
+                                 ? hitCeiling(character)
+                                 : character.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
+        verticalMetersPerSecond = stopped ? 0.0 : verticalSpeed;
     }
     const auto position = character.GetPosition();
-    return {{position.GetX(), position.GetY(), position.GetZ()}, explorer.flying ? 0.0 : verticalMetersPerSecond};
+    return {{position.GetX(), position.GetY(), position.GetZ()},
+            explorer.flying ? 0.0 : verticalMetersPerSecond,
+            character.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround};
 }
 
 } // namespace derivean::engine::surfaceExplorer

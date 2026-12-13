@@ -114,7 +114,8 @@ SimulationProgress wakeSurfaceMotion(SurfaceMotionTimeline& timeline, SurfaceExp
             if (boundary == MotionBoundary::TickEndpoint && seconds == movementIntervalSeconds && !candidate.flying &&
                 !held.jump && !drivesSurfaceMotion(held, false) && gravityMetersPerSecondSquared > 0.0 &&
                 explorer.radialVelocityMetersPerSecond == 0.0 && candidate.radialVelocityMetersPerSecond == 0.0 &&
-                candidate.chartMeters == explorer.chartMeters && candidate.altitudeMeters == explorer.altitudeMeters) {
+                candidate.chartMeters == explorer.chartMeters && candidate.altitudeMeters == explorer.altitudeMeters &&
+                candidate.insideSurfaceGap == explorer.insideSurfaceGap) {
                 end = request.target;
                 if (consumed < timeline.inputs.size() &&
                     compareSimulationClocks(timeline.inputs[consumed].clock, end) < 0) {
