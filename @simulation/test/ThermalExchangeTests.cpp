@@ -65,6 +65,17 @@ void checkRadiation(int& failures) {
 }
 
 void checkHistory(int& failures) {
+    for (double sign : {-1., 1.}) {
+        world::QuantityCount counts{};
+        requireSimulationCondition(failures,
+                                   world::quantizeHeat(sign * 0x1p-33, counts) && counts == 0 &&
+                                       world::quantizeHeat(sign * 3 * 0x1p-33, counts) &&
+                                       counts == (sign < 0 ? -2 : 2) &&
+                                       world::quantizeHeat(sign * 5 * 0x1p-33, counts) &&
+                                       counts == (sign < 0 ? -2 : 2) && !world::quantizeHeat(sign * 0x1p96, counts) &&
+                                       !world::quantizeHeat(sign * std::numeric_limits<double>::infinity(), counts),
+                                   "Pair flux rounds to even at half-count ties and rejects overflow");
+    }
     ThermalAmount positive{1, 0};
     const auto maximum = std::numeric_limits<world::QuantityCount>::max();
     requireSimulationCondition(

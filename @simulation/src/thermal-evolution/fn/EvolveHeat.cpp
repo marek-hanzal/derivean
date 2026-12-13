@@ -91,6 +91,7 @@ bool evolveHeat(const PlanetState& confirmed, PlanetState& candidate,
     if (!contacts || !readSilicateColumns(confirmed, columns) || !stableConduction(columns, *contacts)) {
         return false;
     }
+    insolation::SpinProjection spin;
     const auto target = candidate.clock;
     auto& history = candidate.thermal;
     history.anchor = confirmed.thermal.anchor;
@@ -114,7 +115,7 @@ bool evolveHeat(const PlanetState& confirmed, PlanetState& candidate,
         // Freeze the annual mean at a physical midpoint, including during
         // a partial request. Player stops never select the orbital elements.
         const auto midpoint = time::advanceSimulationClock(history.anchor, interval / 2.);
-        const auto sunlight = insolation::meanSunlightWattsPerSquareMeter(grid, orbit, midpoint);
+        const auto sunlight = insolation::meanSunlightWattsPerSquareMeter(grid, orbit, midpoint, &spin);
         if (!sunlight || !diffuse(columns, *contacts, seconds) ||
             !exchangeHeat(columns, history.budget, grid, *sunlight, history.anchor, seconds)) {
             return false;

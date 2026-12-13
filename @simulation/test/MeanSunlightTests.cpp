@@ -117,6 +117,13 @@ void checkPower(int& failures, const world::WorldGrid& grid) {
     const auto early = meanSunlightWattsPerSquareMeter(grid, orbit, {}).value();
     const auto late = meanSunlightWattsPerSquareMeter(grid, orbit, modern).value();
     const auto middle = meanSunlightWattsPerSquareMeter(grid, orbit, {modern.epochSeconds / 2.0}).value();
+    insolation::SpinProjection spin;
+    requireSimulationCondition(failures,
+                               meanSunlightWattsPerSquareMeter(grid, orbit, {}, &spin) == early &&
+                                   meanSunlightWattsPerSquareMeter(grid, orbit, {modern.epochSeconds / 2.0}, &spin) ==
+                                       middle &&
+                                   meanSunlightWattsPerSquareMeter(grid, orbit, modern, &spin) == late,
+                               "Reuse only the angular integral until the tilt changes");
     // Gough's denominator falls from 1.4 to 1.2 while the early elements are held fixed.
     requireSimulationNear(failures, "Half-age stellar brightening at unchanged tilt and eccentricity",
                           middle[north] / early[north], 1.4 / 1.2, 1.0e-12, "ratio");

@@ -118,7 +118,7 @@ void fillProjections(std::vector<double>& projections, std::uint32_t width, doub
 
 std::optional<std::vector<double>> meanSunlightWattsPerSquareMeter(const world::WorldGrid& grid,
                                                                    const astronomy::PlanetaryOrbitConfiguration& orbit,
-                                                                   time::SimulationClock clock) {
+                                                                   time::SimulationClock clock, SpinProjection* reuse) {
     if (!time::isFiniteSimulationClock(clock) || time::compareSimulationClocks(clock, {}) < 0 ||
         !std::isfinite(grid.planetRadiusMeters) || grid.planetRadiusMeters <= 0.0 || grid.panelWidth == 0 ||
         grid.panelWidth > world::planetPanelWidth || grid.totalCellCount != world::surfaceCellCount(grid.panelWidth) ||
@@ -137,8 +137,17 @@ std::optional<std::vector<double>> meanSunlightWattsPerSquareMeter(const world::
         planet.referenceSolarIrradianceWattsPerSquareMeter < 0.0) {
         return std::nullopt;
     }
-    std::vector<double> flux(grid.totalCellCount);
-    fillProjections(flux, grid.panelWidth, obliquity);
+    std::vector<double> flux;
+    if (reuse && reuse->obliquityRadians == obliquity && reuse->fractions.size() == grid.totalCellCount) {
+        flux = reuse->fractions;
+    } else {
+        flux.resize(grid.totalCellCount);
+        fillProjections(flux, grid.panelWidth, obliquity);
+        if (reuse) {
+            reuse->obliquityRadians = obliquity;
+            reuse->fractions = flux;
+        }
+    }
     double projectedArea = 0.0;
     for (std::size_t cell = 0; cell < flux.size(); ++cell) {
         const double area = grid.cellAreasSquareMeters[cell];
