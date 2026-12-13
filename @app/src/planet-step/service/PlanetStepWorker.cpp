@@ -1,41 +1,11 @@
 #include "planet-step/service/PlanetStepWorker.hpp"
 
-#include "planet-chronology/fn/PlanPlanetAdvance.hpp"
-#include "planet-session/fn/PlanetSessionMap.hpp"
-#include "planet/fn/PlanetState.hpp"
-#include "surface-relief/fn/PrepareSurfaceRelief.hpp"
+#include "planet-step/fn/PreparePlanetSteps.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 
-#include <chrono>
-#include <cstdio>
-#include <exception>
 #include <utility>
 
 namespace derivean::application {
-
-namespace {
-void preparePlanetStep(PlanetStepResult& result, const simulation::planet::PlanetState& confirmed,
-                       const PlanetStepRequest& request, simulation::planet::StepProgress* progress) {
-    const auto start = std::chrono::steady_clock::now();
-    result.inputClock = confirmed.clock;
-    result.inputMaterials = confirmed.materials;
-    result.inputTerrain = request.terrain;
-    auto candidate = simulation::planet::advancePlanet(confirmed, result.target, progress);
-    if (candidate && !(progress && progress->cancelled.load(std::memory_order_relaxed))) {
-        // The writer assigns the visual revision only after reconciling intervening view changes.
-        if (auto map = buildPlanetSessionMap(*candidate, 0, request.worldRunIdentifier, request.snapshotRevision + 1,
-                                             request.volumeDepthMeters)) {
-            result.terrain = engine::surfaceExplorer::prepareSurfaceRelief(*map->inventory, result.inputTerrain);
-            if (result.terrain) {
-                result.surfaceMap = std::move(*map);
-                result.candidate = std::move(candidate);
-            }
-        }
-    }
-    result.computeWallMilliseconds =
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-}
-} // namespace
 
 PlanetStepWorker::PlanetStepWorker()
     : worker_([this](std::stop_token stop) {
@@ -104,7 +74,6 @@ std::optional<std::vector<PlanetStepResult>> PlanetStepWorker::takeReady() {
 
 void PlanetStepWorker::run(std::stop_token stop) {
     using namespace engine::threading;
-    using namespace simulation::chronology;
     applyCurrentThreadQualityOfService(ThreadQualityOfService::PerformanceCore);
     while (!stop.stop_requested()) {
         std::unique_lock lock(mutex_);
@@ -120,41 +89,7 @@ void PlanetStepWorker::run(std::stop_token stop) {
         const auto progress = progress_;
         lock.unlock();
 
-        // No planetary work, allocation or destruction under the handoff lock.
-        // Reserving all slots keeps the previous endpoint stable while appending.
-        std::vector<PlanetStepResult> results;
-        try {
-            results.reserve(request.tickCount);
-            auto target = request.target;
-            for (std::size_t index = 0; index < request.tickCount; ++index) {
-                if (index != 0) {
-                    const std::scoped_lock check(mutex_);
-                    if (stop.stop_requested() || progress != progress_ || finishAdmittedOnly_) {
-                        break;
-                    }
-                }
-                const auto& confirmed = index == 0 ? request.confirmed : *results.back().candidate;
-                auto& result = results.emplace_back();
-                result.target = target;
-                // Only the admitted tick can report progress. Later pulses are speculative.
-                preparePlanetStep(result, confirmed, request, index == 0 ? progress.get() : nullptr);
-                if (!result.candidate || index + 1 == request.tickCount ||
-                    (!isPlanetGenerationComplete(confirmed.clock) && isPlanetGenerationComplete(target))) {
-                    break;
-                }
-                const auto next = planPlanetAdvance(target, request.intervalSeconds);
-                if (!next) {
-                    break;
-                }
-                request.terrain = result.terrain;
-                ++request.snapshotRevision;
-                target = *next;
-            }
-        } catch (const std::exception& failure) {
-            // Allocation failure before the first slot leaves an empty batch.
-            // A failed later slot rejects only that tick after its valid prefix.
-            std::fprintf(stderr, "[planet] Step failed: %s\n", failure.what());
-        }
+        auto results = preparePlanetSteps(request, *progress);
 
         // Reset or replacement invalidates the entire unpublished batch.
         const std::scoped_lock publish(mutex_);

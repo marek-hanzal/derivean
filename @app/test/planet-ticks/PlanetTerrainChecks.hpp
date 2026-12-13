@@ -1,6 +1,7 @@
 #pragma once
 
 #include "planet-surface/PlanetTickPacingChecks.hpp"
+#include "planet-ticks/PlanetPulseChecks.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
@@ -103,7 +104,7 @@ inline bool verifyPlanetTerrain(const simulation::planet::PlanetState& planet) {
     PlanetSurfaceSessionState session;
     preparePacingSession(session, worker, playerWorker, planet);
     session.terrain = prepareSurfaceRelief(*session.surfaceMap.inventory);
-    if (!verifyTerrainDuringMotion(planet.grid) || !verifyPublishedTerrain(session) ||
+    if (!verifyPlanetPulses(planet) || !verifyTerrainDuringMotion(planet.grid) || !verifyPublishedTerrain(session) ||
         requestPlanetAdvance(session, 1. / 128.)) {
         return false;
     }
