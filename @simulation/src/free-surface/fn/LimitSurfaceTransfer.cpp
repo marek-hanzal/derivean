@@ -17,17 +17,18 @@ void recordRequest(SurfaceExchange& column, double neighborHeadMeters, double ou
     column.incomingKilograms += std::max(0., -outwardKilograms);
 }
 
-// Limit each direction separately. Even if all opposing requests disappear
-// during settlement, no column goes past the midpoint towards the most
-// extreme neighbouring head. Use the actual sector, including for a fall.
+// Limit each direction separately. A membrane correction can use the
+// gross demand already allowed by the two pressure modes, or half of the
+// largest neighbouring head difference in actual sector volume.
 bool limitRequests(SurfaceExchange& column, double heightMeters, double radius, double area, double density) {
     const double current = radius + heightMeters;
     const double angle = area / (radius * radius);
     const auto capacity = [&](double change) {
         return density * world::integratedVolumeCubicMeters(angle, current, current + change, change);
     };
-    const double incoming = capacity(column.maximumRiseMeters);
-    const double outgoing = -capacity(-std::min(column.maximumFallMeters, current));
+    const double incoming = std::max(capacity(column.maximumRiseMeters), column.pressureInflowKilograms);
+    const double outgoing =
+        std::max(-capacity(-std::min(column.maximumFallMeters, current)), column.pressureOutflowKilograms);
     if (!std::isfinite(incoming) || !std::isfinite(outgoing) || !std::isfinite(column.incomingKilograms) ||
         !std::isfinite(column.outgoingKilograms)) {
         return false;
@@ -60,7 +61,10 @@ bool limitSurfaceTransfer(const world::WorldGrid& grid, std::span<const MantleEd
         }
         column = {.excessHeadMeters = column.excessHeadMeters,
                   .dynamicSupportMeters = column.dynamicSupportMeters,
-                  .upperSupportMeters = column.upperSupportMeters};
+                  .upperSupportMeters = column.upperSupportMeters,
+                  .basalLoadPascals = column.basalLoadPascals,
+                  .pressureInflowKilograms = column.pressureInflowKilograms,
+                  .pressureOutflowKilograms = column.pressureOutflowKilograms};
     }
     for (std::size_t index = 0; index < edges.size(); ++index) {
         const auto& edge = edges[index];

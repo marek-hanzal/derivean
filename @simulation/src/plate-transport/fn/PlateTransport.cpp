@@ -126,6 +126,7 @@ bool balanceRequests(const world::WorldGrid& grid, const MantleNetwork& network,
         const double potential = plate.correctionKilogramsPerSecond[edge] * plate.drag[edge];
         loops[edge] += potential * density / upperResistance[edge];
         surface[edge] += potential * plate.mobility[edge] * seconds;
+        workspace.basalKilograms[edge] += potential * plate.basalMobility[edge] * seconds;
     }
     return true;
 }
@@ -147,8 +148,8 @@ bool couplePlateTransport(const world::WorldGrid& grid, const MantleNetwork& net
     }
     auto& plate = workspace.plate;
     bool connected{};
-    if (!requestReliefTransfer(grid, network, columns, responses, seconds, workspace) ||
-        !openingSections(grid, network, columns, workspace.faults.openingSpecificEnergy, plate, connected)) {
+    if (!openingSections(grid, network, columns, workspace.faults.openingSpecificEnergy, plate, connected) ||
+        !requestReliefTransfer(grid, network, columns, responses, seconds, workspace)) {
         return false;
     }
     plate.coupledRates.assign(rates.begin(), rates.end());

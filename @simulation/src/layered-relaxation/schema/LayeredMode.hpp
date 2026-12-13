@@ -15,6 +15,7 @@ struct LayeredMode {
     double rigidUpper{};
     double freeBasal{};
     double mixedBasal{};
+    double mixedBasalExcess{};
 };
 
 } // namespace derivean::simulation::planet

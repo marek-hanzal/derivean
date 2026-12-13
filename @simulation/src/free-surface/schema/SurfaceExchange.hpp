@@ -14,6 +14,10 @@ struct SurfaceExchange {
     // Opening normal support for the whole column and for the upper stock at a fixed base.
     double dynamicSupportMeters{};
     double upperSupportMeters{};
+    double basalLoadPascals{};
+    // The second load can drive either way even with a level upper head.
+    double pressureInflowKilograms{};
+    double pressureOutflowKilograms{};
 };
 
 } // namespace derivean::simulation::planet

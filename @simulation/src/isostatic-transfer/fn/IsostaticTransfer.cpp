@@ -1,0 +1,190 @@
+#include "isostatic-transfer/fn/IsostaticTransfer.hpp"
+
+#include "buoyancy-load/fn/BuoyancyLoad.hpp"
+#include "free-surface/fn/SurfaceInputs.hpp"
+#include "layered-relaxation/fn/LayeredResponse.hpp"
+#include "mantle-circulation/fn/FaceNormalStencil.hpp"
+#include "silicate-strength/constant/StrengthReference.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <numbers>
+
+namespace derivean::simulation::planet {
+namespace {
+
+bool openingLoads(const world::WorldGrid& grid, const IsostaticProfile& reference, const SilicateColumnState& columns,
+                  std::span<const MantleResponse> responses, std::span<SurfaceExchange> exchange) {
+    const auto waveNumbers = buoyancyWaveNumbersPerMeter(grid, responses);
+    if (!waveNumbers) {
+        return false;
+    }
+    const auto& radii = grid.sphericalRadiiMeters;
+    const auto count = grid.totalCellCount;
+    const auto gravity = reference.surfaceGravityMetersPerSecondSquared;
+    const double surfaceWeight = reference.surfaceDensityKilogramsPerCubicMeter * gravity;
+    const double basalWeight =
+        (reference.basalDensityKilogramsPerCubicMeter - reference.surfaceDensityKilogramsPerCubicMeter) *
+        reference.basalGravityMetersPerSecondSquared;
+    // Unit vertical speeds of the two cuts interpolate through the lid.
+    // Below it use the normal pressure on the base, without a second
+    // tangential forcing (Eksinchol et al., Appendix A, equation 2).
+    static_assert(mantleLayers == surfaceLoadLayers);
+    constexpr auto upper = mantleLayers - 1;
+    const double halfThickness = 0.5 * (reference.surfaceRadiusMeters - reference.basalRadiusMeters);
+    std::array<double, upper> massPerArea{};
+    for (unsigned layer = 0; layer < upper; ++layer) {
+        const double depth = reference.basalRadiusMeters - radii[layer + 1];
+        const double thickness = radii[layer + 1] - radii[layer];
+        massPerArea[layer] =
+            reference.basalDensityKilogramsPerCubicMeter * buoyancyDepthMeters(depth, thickness, (*waveNumbers)[layer]);
+    }
+    for (std::size_t cell = 0; cell < count; ++cell) {
+        const double openingHeight = columns.heightMeters[cell];
+        const double openingBase = columns.basalDisplacementsMeters[cell];
+        if (!validSurfaceColumn(grid, cell, openingHeight) || !(openingBase > -reference.basalRadiusMeters) ||
+            !(openingBase - openingHeight < 2. * halfThickness)) {
+            return false;
+        }
+        double pressure = 0.;
+        for (unsigned layer = 0; layer < mantleLayers; ++layer) {
+            const auto& response = responses[layer * count + cell];
+            if (!positiveFinite(response.dynamicViscosityPascalSeconds) ||
+                !positiveFinite(response.densityKilogramsPerCubicMeter) ||
+                !std::isfinite(response.expansivityPerKelvin)) {
+                return false;
+            }
+            if (layer < upper) {
+                pressure += massPerArea[layer] * response.buoyancyMetersPerSecondSquared;
+            }
+        }
+        const double upperSupport =
+            halfThickness * responses[upper * count + cell].buoyancyMetersPerSecondSquared / gravity;
+        const double totalSupport = 2. * upperSupport + pressure / surfaceWeight;
+        const double basalLoad = basalWeight * openingBase - (pressure + surfaceWeight * upperSupport);
+        if (!std::isfinite(totalSupport) || !std::isfinite(basalLoad)) {
+            return false;
+        }
+        exchange[cell] = {.excessHeadMeters = openingHeight - upperSupport,
+                          .dynamicSupportMeters = totalSupport,
+                          .upperSupportMeters = upperSupport,
+                          .basalLoadPascals = basalLoad};
+    }
+    return true;
+}
+
+// The same face-normal reconstruction as for closed circulation. Taking
+// centre differences directly would drive spurious flow along panel seams.
+bool normalDifference(const world::WorldGrid& grid, const MantleEdge& edge, std::span<const SurfaceExchange> columns,
+                      double& surfaceDropMeters, double& basalDropPascals, double& widthToDistance) {
+    const auto& corners = grid.cellPolygonCornerDirections[edge.first];
+    const auto start = surfaceStartCorner[edge.firstSide];
+    const auto chord = world::subtractVectors(corners[(start + 1) % 4], corners[start]);
+    const auto normal = world::normalizeVector(world::computeCrossProduct(chord, corners[start]));
+    const auto first = faceNormalStencil(grid, edge.first, edge.firstSide);
+    const auto second = faceNormalStencil(grid, edge.second, edge.secondSide);
+    const auto projection = [&](std::uint32_t cell) {
+        return world::computeDotProduct(normal, grid.cellDirections[cell]);
+    };
+    const auto head = [&](std::uint32_t cell) {
+        return columns[cell].excessHeadMeters;
+    };
+    const double distance = sampleFaceNormal(second, projection) - sampleFaceNormal(first, projection);
+    const double width = 2. * std::asin(0.5 * world::computeVectorLength(chord));
+    if (!positiveFinite(distance) || !positiveFinite(width)) {
+        return false;
+    }
+    surfaceDropMeters = sampleFaceNormal(first, head) - sampleFaceNormal(second, head);
+    const auto load = [&](std::uint32_t cell) {
+        return columns[cell].basalLoadPascals;
+    };
+    basalDropPascals = sampleFaceNormal(first, load) - sampleFaceNormal(second, load);
+    widthToDistance = width / distance;
+    return true;
+}
+
+} // namespace
+
+bool requestReliefTransfer(const world::WorldGrid& grid, const MantleNetwork& network,
+                           const SilicateColumnState& columns, std::span<const MantleResponse> responses,
+                           double seconds, MantleWorkspace& workspace) {
+    const auto count = grid.totalCellCount;
+    const auto edges = network.edges.size();
+    const double density = network.densityKilogramsPerCubicMeter;
+    auto& plate = workspace.plate;
+    plate.exchange.resize(count);
+    plate.mobility.resize(edges);
+    plate.basalMobility.resize(edges);
+    workspace.surfaceKilograms.resize(edges);
+    workspace.basalKilograms.resize(edges);
+    if (columns.basalDisplacementsMeters.size() != count ||
+        (!plate.sections.empty() && plate.sections.size() != count) ||
+        !validSurfaceInputs(grid, network.edges, columns.heightMeters, density, plate.exchange,
+                            workspace.surfaceKilograms) ||
+        !(seconds >= 0.) || !std::isfinite(seconds) || !positiveFinite(network.gravityMetersPerSecondSquared) ||
+        !positiveFinite(network.basalGravityMetersPerSecondSquared) ||
+        !positiveFinite(network.basalDensityKilogramsPerCubicMeter)) {
+        return false;
+    }
+    const auto reference = referenceIsostasy(grid, network);
+    if (!openingLoads(grid, reference, columns, responses, plate.exchange)) {
+        return false;
+    }
+    const double substrateDensity = reference.basalDensityKilogramsPerCubicMeter;
+    const double gravity = reference.surfaceGravityMetersPerSecondSquared;
+    const double surfaceWeight = density * gravity;
+    const double basalWeight = (substrateDensity - density) * reference.basalGravityMetersPerSecondSquared;
+    const double waveNumber = grid.panelWidth / grid.planetRadiusMeters;
+    const double spacing = std::numbers::pi / (2. * waveNumber);
+    const auto mode = layeredMode(waveNumber * (reference.surfaceRadiusMeters - reference.basalRadiusMeters));
+    const double gravityTime = 1. / std::sqrt(gravity * waveNumber);
+    for (std::size_t index = 0; index < edges; ++index) {
+        if (!validSurfaceEdge(grid, network.edges, index)) {
+            return false;
+        }
+        const auto& edge = network.edges[index];
+        const auto sum = [&](unsigned layer) {
+            const auto offset = layer * count;
+            return responses[offset + edge.first].dynamicViscosityPascalSeconds +
+                   responses[offset + edge.second].dynamicViscosityPascalSeconds;
+        };
+        const double connected = plate.sections.empty()
+                                     ? 1.
+                                     : std::min(plate.sections[edge.first].strength.shearModulusPascals,
+                                                plate.sections[edge.second].strength.shearModulusPascals) /
+                                           intactShearModulusPascals;
+        const auto response = layeredResponse(mode, sum(mantleLayers - 1), sum(mantleLayers - 2), waveNumber,
+                                              gravityTime, surfaceWeight, basalWeight, seconds, connected);
+        double head{}, basalLoad{}, metric{};
+        if (!response || !normalDifference(grid, edge, plate.exchange, head, basalLoad, metric)) {
+            return false;
+        }
+        // The upper stock changes with h - b and the lower with b.
+        // A membrane potential on the upper stock adds opposite pressures
+        // on the two cuts. Apply its derivative to both requests.
+        const double surfaceLoad = surfaceWeight * head;
+        const double area = spacing * spacing * metric;
+        const double upper = response->upperMetersPerPascalSecond;
+        const double lower = response->basalMetersPerPascalSecond;
+        const double common = response->commonMetersPerPascalSecond;
+        const double surface = density * area * (upper * surfaceLoad - lower * basalLoad) * seconds;
+        const double basal =
+            substrateDensity * area * (common * (surfaceLoad + basalLoad) + lower * basalLoad) * seconds;
+        const double mobility = density * density * area * (upper + lower);
+        const double crossMobility = -density * substrateDensity * area * lower;
+        if (!std::isfinite(surface) || !std::isfinite(basal) || !positiveFinite(mobility) ||
+            !std::isfinite(crossMobility)) {
+            return false;
+        }
+        workspace.surfaceKilograms[index] = surface;
+        workspace.basalKilograms[index] = basal;
+        plate.mobility[index] = mobility;
+        plate.basalMobility[index] = crossMobility;
+        plate.exchange[surface > 0. ? edge.first : edge.second].pressureOutflowKilograms += std::abs(surface);
+        plate.exchange[surface > 0. ? edge.second : edge.first].pressureInflowKilograms += std::abs(surface);
+    }
+    return true;
+}
+
+} // namespace derivean::simulation::planet
