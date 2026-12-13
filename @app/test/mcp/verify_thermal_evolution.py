@@ -165,7 +165,7 @@ def verify_inventory_evolution(before, after):
         touches_surface = True
 
     def stable(volume):
-        changing = ("mantleFlow", "surfaceHeightMeters", "silicateStrength", "shellThicknessMeters")
+        changing = ("mantleFlow", "surfaceHeightMeters", "silicateStrength", "shellThicknessMeters", "faults")
         result = {key: value for key, value in volume.items() if key not in changing}
         profile = result["materialProfile"].copy()
         voxel = result["voxel"].copy()
