@@ -5,10 +5,20 @@
 #include "thermal-history/schema/ThermalHistory.hpp"
 #include "world-balance/fn/Quantities.hpp"
 
+#include <array>
 #include <numeric>
 #include <span>
 
 namespace derivean::simulation::planet {
+
+// The checkpoint replay checks the opening against its own source accounts.
+// Here a partial interval can only increase the cumulative outward transfer.
+[[nodiscard]] inline bool matchesMagmaTransfer(const std::array<world::QuantityCount, 2>& current,
+                                               const std::array<world::QuantityCount, 2>& opening,
+                                               world::QuantityCount extracted) {
+    return extracted >= 0 && current[0] == -extracted && current[1] == extracted && opening[1] >= 0 &&
+           opening[1] <= extracted && opening[0] == -opening[1];
+}
 
 // The stored displacements are an index into the masses. A balanced
 // endpoint alone cannot validate a displaced interface or its anchor.
