@@ -158,7 +158,7 @@ bool couplePlateTransport(const world::WorldGrid& grid, const MantleNetwork& net
         return false;
     }
     return limitSurfaceTransfer(grid, network.edges, columns.heightMeters, density, plate.exchange,
-                                workspace.surfaceKilograms);
+                                workspace.surfaceKilograms, workspace.basalKilograms);
 }
 
 } // namespace derivean::simulation::planet

@@ -228,7 +228,7 @@ Reconstruct pressure drops $\Delta L$ along the wall normal. Write $U=M_{hh}-M_{
 
 $$m_3=T\rho_3 A(U\Delta L_h - V\Delta L_b),\qquad m_2=T\rho_2 A(C(\Delta L_h+\Delta L_b)+V\Delta L_b).$$
 
-After [membrane correction](#plate-motion) limit gross inflow and outflow separately in the upper stock. Allow the larger of the initial gross pressure request in that direction and half the largest corresponding neighbouring difference in $L_h/K_h$ converted by actual sector volume. Scale a shared transfer by the smaller admissible fraction at the two ends. Both resulting requests compete with circulation.
+After [membrane correction](#plate-motion) limit gross inflow and outflow separately in the upper stock. Allow the larger of the initial gross pressure request in that direction and half the largest corresponding neighbouring difference in $L_h/K_h$ converted by actual sector volume. If the upper request is limited, scale both pressure requests on that wall by the same fraction. This preserves a single mode in melt up to donor admission. Independent supply limits can still perturb their ratio. Both requests compete with circulation.
 
 This numerical limit slows relaxation on long steps. For a 700 m cosine, wavelength 2800 km, viscosity $10^{21}$ Pa s, density 3300 kg/m³ and gravity 10 m/s², the homogeneous solution gives 257.516 m after one decay time. At width 31, 16 and 64 equal steps give 257.205 and 257.204 m. One step leaves 612.508 m. These are homogeneous checks, distinct from Crameri's layered benchmark. Physical intervals much longer than the response time give bounded average displacement only. The model cannot time individual fast overturns. Angular resolution and seam errors remain visible in height differences.
 

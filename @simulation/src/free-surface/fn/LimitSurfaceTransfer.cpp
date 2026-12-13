@@ -46,8 +46,10 @@ bool limitRequests(SurfaceExchange& column, double heightMeters, double radius, 
 
 bool limitSurfaceTransfer(const world::WorldGrid& grid, std::span<const MantleEdge> edges,
                           std::span<const double> heightMeters, double densityKilogramsPerCubicMeter,
-                          std::span<SurfaceExchange> columns, std::span<double> signedMassKilograms) {
-    if (!validSurfaceInputs(grid, edges, heightMeters, densityKilogramsPerCubicMeter, columns, signedMassKilograms)) {
+                          std::span<SurfaceExchange> columns, std::span<double> signedMassKilograms,
+                          std::span<double> basalMassKilograms) {
+    if (basalMassKilograms.size() != edges.size() ||
+        !validSurfaceInputs(grid, edges, heightMeters, densityKilogramsPerCubicMeter, columns, signedMassKilograms)) {
         return false;
     }
     const auto count = grid.totalCellCount;
@@ -69,7 +71,8 @@ bool limitSurfaceTransfer(const world::WorldGrid& grid, std::span<const MantleEd
     for (std::size_t index = 0; index < edges.size(); ++index) {
         const auto& edge = edges[index];
         const double request = signedMassKilograms[index];
-        if (!validSurfaceEdge(grid, edges, index) || !std::isfinite(request)) {
+        if (!validSurfaceEdge(grid, edges, index) || !std::isfinite(request) ||
+            !std::isfinite(basalMassKilograms[index])) {
             return false;
         }
         auto& first = columns[edge.first];
@@ -87,8 +90,14 @@ bool limitSurfaceTransfer(const world::WorldGrid& grid, std::span<const MantleEd
         const auto& first = columns[edges[index].first];
         const auto& second = columns[edges[index].second];
         auto& request = signedMassKilograms[index];
-        request *= request > 0. ? std::min(first.outgoingFraction, second.incomingFraction)
-                                : std::min(second.outgoingFraction, first.incomingFraction);
+        // A wall has a single response to the two loads. Clipping only
+        // the upper stock could leave a spurious basal mode in melt.
+        if (request != 0.) {
+            const double fraction = request > 0. ? std::min(first.outgoingFraction, second.incomingFraction)
+                                                 : std::min(second.outgoingFraction, first.incomingFraction);
+            request *= fraction;
+            basalMassKilograms[index] *= fraction;
+        }
     }
     return true;
 }

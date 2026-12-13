@@ -68,7 +68,8 @@ bool request(SurfaceCase& state, double seconds) {
 
 bool limit(SurfaceCase& state) {
     return planet::limitSurfaceTransfer(state.grid, state.network.edges, state.columns.heightMeters, density,
-                                        state.workspace.plate.exchange, state.workspace.surfaceKilograms);
+                                        state.workspace.plate.exchange, state.workspace.surfaceKilograms,
+                                        state.workspace.basalKilograms);
 }
 
 bool stationary(const SurfaceCase& state) {

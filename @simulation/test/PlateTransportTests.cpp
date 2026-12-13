@@ -1,4 +1,4 @@
-// 483 lines. The same four-wall load drives the analytic balance, contact rotation and admission retries.
+// 489 lines. The same four-wall load drives the analytic balance, contact rotation and admission retries.
 #include "SimulationTestSupport.hpp"
 #include "fault-history/fn/AdvectFault.hpp"
 #include "fault-history/fn/FaultHistory.hpp"
@@ -385,7 +385,7 @@ void checkTransport(int& failures, const PlanetState& state, double height, doub
     const double circulation = workspace.plate.coupledRates[loop] * density;
     const double freeRequest = surfaceRate + surfaceMobility * potential;
     const double basalRequest = basalRate + basalMobility * potential;
-    // The local bound applies to the upper stock after the coupled reaction.
+    // Both stocks must follow one common displacement on a permeable wall.
     // The gross exchange records the actual demand before this bound.
     const bool limited = reversed == ReversedFlow::FreeSurface;
     const double correction = workspace.plate.correctionKilogramsPerSecond[wall];
@@ -406,7 +406,7 @@ void checkTransport(int& failures, const PlanetState& state, double height, doub
                           tolerance, "kg/s");
     requireSimulationNear(failures, "Free surface before admission", surface, limited ? 0. : freeRequest, tolerance,
                           "kg/s");
-    requireSimulationNear(failures, "Basal reaction before admission", basal, basalRequest,
+    requireSimulationNear(failures, "Basal reaction before admission", basal, limited ? 0. : basalRequest,
                           1.001e-8 * std::abs(potential) * basalMobility, "kg/s");
     requireSimulationNear(failures, "Circulation before admission", circulation, loopRate + loopMobility * potential,
                           tolerance, "kg/s");
@@ -427,9 +427,15 @@ void checkTransport(int& failures, const PlanetState& state, double height, doub
                                    workspace.plate.coupledRates == inputs.plate.coupledRates,
                                "Replaying the full duration recovers all three opening requests exactly");
     const auto [acceptedSurface, acceptedBasal, returnLeg] = checkAdmission(failures, network, opening, closing, flow);
-    requireSimulationCondition(failures, basalRequest > 0. ? acceptedBasal > 0 : acceptedBasal < 0,
-                               "Admission preserves the direction of the basal reaction");
+    requireSimulationCondition(
+        failures, limited ? acceptedBasal == 0 : (basalRequest > 0. ? acceptedBasal > 0 : acceptedBasal < 0),
+        "Admission preserves the direction of the basal reaction");
     if (limited) {
+        requireSimulationCondition(failures,
+                                   opening.heightMeters[center] == closing.heightMeters[center] &&
+                                       opening.basalDisplacementsMeters[center] ==
+                                           closing.basalDisplacementsMeters[center],
+                                   "A blocked common mode cannot drain the trough through the lower stock");
         requireSimulationCondition(
             failures,
             freeRequest > 0. && surfaceRate < 0. && surface == 0. && acceptedSurface == 0 && returnLeg > 0 &&

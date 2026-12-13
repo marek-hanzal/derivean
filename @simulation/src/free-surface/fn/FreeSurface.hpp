@@ -13,7 +13,8 @@ namespace derivean::simulation::planet {
 // any signed correction, then settle the bounded masses together with circulation.
 [[nodiscard]] bool limitSurfaceTransfer(const world::WorldGrid& grid, std::span<const MantleEdge> edges,
                                         std::span<const double> heightMeters, double densityKilogramsPerCubicMeter,
-                                        std::span<SurfaceExchange> columns, std::span<double> signedMassKilograms);
+                                        std::span<SurfaceExchange> columns, std::span<double> signedMassKilograms,
+                                        std::span<double> basalMassKilograms);
 
 // Net change since assembly in a sector of fixed solid angle. Positive is outward.
 [[nodiscard]] std::optional<double> surfaceHeightMeters(double referenceRadiusMeters, double cellAreaSquareMeters,

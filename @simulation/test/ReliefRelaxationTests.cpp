@@ -109,7 +109,7 @@ MantleFlow settle(const world::WorldGrid& grid, const MantleNetwork& network, co
                   MantleWorkspace& workspace, double duration = seconds) {
     MantleFlow flow;
     if (!limitSurfaceTransfer(grid, network.edges, columns.heightMeters, network.densityKilogramsPerCubicMeter,
-                              workspace.plate.exchange, workspace.surfaceKilograms) ||
+                              workspace.plate.exchange, workspace.surfaceKilograms, workspace.basalKilograms) ||
         !settleCirculation(network, columns.massKilograms, workspace.rates, duration, workspace, &flow)) {
         throw std::runtime_error("Rejected simultaneous relief transfers");
     }
