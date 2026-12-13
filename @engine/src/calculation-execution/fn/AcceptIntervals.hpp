@@ -81,8 +81,9 @@ template <class Attempt> Evaluation publish(Attempt& attempt) {
     if (auto result = simulation::commitMatter(matter, attempt.working->points, matter->layout); !result) {
         return reject(attempt.current, result.error());
     }
-    if (!attempt.store.publish(attempt.lease, {std::move(matter), std::move(attempt.targetTime),
-                                               std::move(attempt.working->continuation)})) {
+    attempt.published = attempt.store.publish(
+        attempt.lease, {std::move(matter), std::move(attempt.targetTime), std::move(attempt.working->continuation)});
+    if (!attempt.published) {
         return reject(attempt.current, "superseded sample or session");
     }
     return {};

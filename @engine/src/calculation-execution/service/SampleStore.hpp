@@ -42,15 +42,15 @@ template <typename Time, typename Continuation> class SampleStore {
         return lease && active.lock() == lease;
     }
 
-    [[nodiscard]] bool publish(const Lease& lease, Sample sample) {
+    [[nodiscard]] View publish(const Lease& lease, Sample sample) {
         auto replacement = std::make_shared<const Sample>(std::move(sample));
         const std::lock_guard lock(mutex);
         if (!lease || active.lock() != lease) {
-            return false;
+            return {};
         }
         active.reset();
         current.swap(replacement);
-        return true;
+        return current;
     }
 
   private:

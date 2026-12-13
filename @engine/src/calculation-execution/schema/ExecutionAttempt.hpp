@@ -17,6 +17,7 @@ template <class Graph, class Time, class Continuation, class Bindings> struct Ex
     std::vector<Activation> roots;
     ExecutionLimits limits;
     ExecutionCounts counts{};
+    typename SampleStore<Time, Continuation>::View published{};
     std::optional<ExecutionFailure> invalid{};
     std::optional<WorkingState<Continuation>> working{};
     std::vector<detail::ExecutionGroup<Graph>> groups{};
