@@ -4,6 +4,7 @@
 #include "terrain-publication/fn/PublishTerrain.hpp"
 #include "world-grid/fn/Panel.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
+#include "world-terrain/fn/EquivalentHeight.hpp"
 #include "world-terrain/fn/TerrainColumn.hpp"
 #include "world-terrain/schema/Terrain.hpp"
 
@@ -77,15 +78,18 @@ bool collectMagmaContacts(const world::WorldGrid& grid, std::span<const double> 
         const auto direction = rift.frame.axes[2];
         const auto cell = world::locateSurfaceCell(grid, direction);
         const auto column = world::terrainColumn(terrain, direction);
+        const double source = basalHeightMeters + basalDisplacementsMeters[cell];
         contacts.push_back(
             {.markerIndex = rift.markerIndex,
              .cellIndex = cell,
              .direction = direction,
-             .sourceHeightMeters = basalHeightMeters + basalDisplacementsMeters[cell],
+             .sourceHeightMeters = source,
              .outletHeightMeters = world::hasTerrainGap(column) ? column.floorHeightMeters : column.surfaceHeightMeters,
              .mouthWidthMeters = exposedWidthMeters(rift, column, grid.planetRadiusMeters),
              .halfLengthMeters = rift.halfLengthMeters,
-             .tipLengthMeters = rift.tipLengthMeters});
+             .tipLengthMeters = rift.tipLengthMeters,
+             .hostThicknessMeters = world::equivalentHeightMeters(grid.planetRadiusMeters, heightsMeters[cell]) -
+                                    world::equivalentHeightMeters(grid.planetRadiusMeters, source)});
     }
     return true;
 }

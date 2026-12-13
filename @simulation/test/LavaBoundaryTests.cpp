@@ -1,12 +1,14 @@
 #include "SimulationTestSupport.hpp"
 #include "fault-history/schema/FaultState.hpp"
 #include "magma-contact/fn/MagmaContacts.hpp"
+#include "magma-transport/fn/SettleMagma.hpp"
 #include "planet-checkpoint/fn/RecoverFlow.hpp"
 #include "planet-probe/fn/DescribeLava.hpp"
 #include "planet/constant/PlanetConstants.hpp"
 #include "world-balance/fn/Quantities.hpp"
 #include "world-grid/fn/WorldGrid.hpp"
 #include "world-lava/fn/LavaChannel.hpp"
+#include "world-terrain/fn/EquivalentHeight.hpp"
 #include "world-terrain/schema/Terrain.hpp"
 
 #include <stdexcept>
@@ -92,13 +94,52 @@ void checkSeal(int& failures) {
                                    contacts.front().mouthWidthMeters == 0.,
                                "A solid roof seals a vent even when absolute gap endpoints round to the same height");
 
+    // A neighbouring delivery thickens an 8 m layer by 5 cm. Increasing
+    // the overlap of a depth-limited fault exposes the previous roof seats.
+    marker.depthMeters = 10.;
+    const double radius = grid->planetRadiusMeters;
+    const auto setThickness = [&](double thickness) {
+        const double base = radius - grid->sphericalRadiiMeters[grid->sphericalRadiiMeters.size() - 3] +
+                            world::radialHeightMeters(radius, -thickness);
+        columns.heightMeters.assign(grid->totalCellCount, 0.);
+        columns.basalDisplacementsMeters.assign(grid->totalCellCount, base);
+    };
+    setThickness(8.);
+    const auto mass = deposit.floorMass + deposit.roofMass;
+    deposit.delivered = {mass, mass};
+    magma.byCell.resize(grid->totalCellCount);
+    magma.byCell.at(contacts.at(0).cellIndex) = {deposit.delivered, deposit.delivered};
+    deposit.gapVolumeCubicMeters = area * .032;
+    if (!collect() || contacts.front().mouthWidthMeters != 0.) {
+        throw std::runtime_error("Missing sealed profile at limited depth");
+    }
+    planet::MantleNetwork network{};
+    network.densityKilogramsPerCubicMeter = density;
+    network.gravityMetersPerSecondSquared = 10.;
+    planet::MantleWorkspace workspace{};
+    workspace.magma = magma;
+    workspace.faults.strength.resize(grid->totalCellCount);
+    for (auto& strength : workspace.faults.strength) {
+        strength.tensileStrengthPascals = 1.e6;
+    }
+    const auto& settled = workspace.magma.lava.front();
+    const auto refit = [&] {
+        return planet::settleMagma(*grid, columns, faults, network, workspace, contacts);
+    };
+    setThickness(8.001);
+    requireSimulationCondition(failures, refit() && settled == deposit,
+                               "A supported roof survives a small thickness increase");
+    setThickness(8.05);
+    requireSimulationCondition(failures,
+                               refit() && !settled.roofMass && settled.gapVolumeCubicMeters == 0. &&
+                                   settled.floorMass == deposit.floorMass + deposit.roofMass &&
+                                   world::validMagma(*grid, workspace.magma) &&
+                                   planet::exposedOpeningMagma(*grid, columns, workspace.magma, faults, density),
+                               "The deeper cut loses support and conserves the returned plug before publication");
     marker.response.openingMeters = 0.;
     deposit.stationMass.front() = deposit.floorMass + deposit.roofMass;
     deposit.floorMass = deposit.roofMass = 0;
     deposit.gapVolumeCubicMeters = 0.;
-    deposit.delivered = {deposit.stationMass.front(), deposit.stationMass.front()};
-    magma.byCell.resize(grid->totalCellCount);
-    magma.byCell.at(contacts.at(0).cellIndex) = {deposit.delivered, deposit.delivered};
     const auto admissible = [&] {
         return planet::exposedOpeningMagma(*grid, columns, magma, faults, density);
     };

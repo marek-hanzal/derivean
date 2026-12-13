@@ -1,4 +1,4 @@
-// 407 lines. All CPU suites share this registry, command-line filter, scheduling and result reporting.
+// 409 lines. All CPU suites share this registry, command-line filter, scheduling and result reporting.
 #include "SimulationTestSupport.hpp"
 
 #include <algorithm>

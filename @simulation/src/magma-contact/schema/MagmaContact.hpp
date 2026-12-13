@@ -17,6 +17,7 @@ struct MagmaContact {
     double mouthWidthMeters{};
     double halfLengthMeters{};
     double tipLengthMeters{};
+    double hostThicknessMeters{}; // Volume per unit reference area before the transfer.
 };
 
 } // namespace derivean::simulation::planet

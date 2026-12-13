@@ -7,17 +7,16 @@
 #include "magma-donor/fn/RetainedMagma.hpp"
 #include "magma-outlet/fn/SurfaceHost.hpp"
 #include "magma-source/fn/SeparateMagma.hpp"
+#include "magma-transport/fn/SettleMagma.hpp"
 #include "magma-transport/fn/TraceMagma.hpp"
 #include "mantle-transport/schema/MantleNetwork.hpp"
 #include "mantle-transport/schema/MantleWorkspace.hpp"
 #include "planet/schema/PlanetMaterials.hpp"
 #include "silicate-thermal/fn/SilicateThermalState.hpp"
-#include "terrain-publication/fn/PublishTerrain.hpp"
 #include "thermal-evolution/schema/SilicateColumnState.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world-balance/fn/PostChange.hpp"
 #include "world-balance/fn/Quantities.hpp"
-#include "world-terrain/fn/TerrainColumn.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -59,24 +58,6 @@ bool postPath(const MagmaPath& path, const MagmaDonor& donor, SilicateColumnStat
     return true;
 }
 
-bool placeOutlets(const world::WorldGrid& grid, const SilicateColumnState& columns, const FaultState& faults,
-                  world::MagmaInventory& magma, double densityKilogramsPerCubicMeter) {
-    if (magma.outlets.empty()) {
-        return true;
-    }
-    const auto terrain = reconstructTerrain(grid, columns.heightMeters, columns.basalDisplacementsMeters, faults,
-                                            {magma.lava, densityKilogramsPerCubicMeter});
-    if (!terrain || !*terrain) {
-        return false;
-    }
-    // A transfer changes both radial faces. Keep the delivery ray fixed
-    // and seat each available portion on the final exposed interface.
-    for (auto& outlet : magma.outlets) {
-        outlet.heightMeters = world::terrainColumn(**terrain, outlet.direction).surfaceHeightMeters;
-    }
-    return true;
-}
-
 } // namespace
 
 bool transportMagma(const PlanetMaterials& materials, SilicateColumnState& columns, time::SimulationClock start,
@@ -105,7 +86,7 @@ bool transportMagma(const PlanetMaterials& materials, SilicateColumnState& colum
         flow->lavaPulses.clear();
     }
     if (contacts.empty()) {
-        return placeOutlets(grid, columns, faults, workspace.magma, network.densityKilogramsPerCubicMeter);
+        return settleMagma(grid, columns, faults, network, workspace, {});
     }
 
     // Only the accepted, energy-corrected faces can establish a residual donor.
@@ -192,7 +173,8 @@ bool transportMagma(const PlanetMaterials& materials, SilicateColumnState& colum
         flow->magmaPaths = std::move(paths);
     }
     return (!changed || restoreSurfaceColumns(materials, columns)) &&
-           placeOutlets(grid, columns, faults, workspace.magma, network.densityKilogramsPerCubicMeter);
+           settleMagma(grid, columns, faults, network, workspace,
+                       changed ? std::span{contacts} : std::span<MagmaContact>{});
 }
 
 } // namespace derivean::simulation::planet
