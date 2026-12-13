@@ -65,12 +65,29 @@ float3 plateArrow(float2 center, float2 pixelSize) {
     return float3(normalize(heading), motion.w);
 }
 
+// Relief replaces the boundary plane with signed basal displacement colors. Keep dots
+// inside their own column, fading only where foreshortening leaves too few pixels.
+float3 drawBasalDisplacement(float3 color, GlobeRegion region, float2 cellPixels, float scale, float coverage) {
+    const float4 base = loadGlobeCellVisual(2u * uniforms.regionalGridCounts.x + globeColumnIndex(region));
+    if (base.w == 0.0) return color;
+    const float radius = min(7.0 * scale, 0.21 * min(cellPixels.x, cellPixels.y));
+    const float distance = length((frac(region.coordinates) - 0.5) * cellPixels);
+    const float opacity = coverage * saturate(radius - 0.5);
+    const float outline = opacity * saturate(radius + 0.5 + 0.8 * scale - distance);
+    const float inside = opacity * saturate(radius + 0.5 - distance);
+    return lerp(lerp(color, float3(0.06, 0.06, 0.09), outline), base.xyz, inside);
+}
+
 float3 drawPlateMotion(float3 color, GlobeRegion region, float3 direction, float3 rightStep, float3 downStep,
                        float2 clipCoordinates, float2 pixelSize, float coverage) {
     const float2 cellPixels = gridCellSizePixels(region, direction, rightStep, downStep);
-    color = drawPlateBoundary(color, region, cellPixels, coverage);
     // Keep the sample spacing readable on a small display and scale with drawable resolution.
     const float scale = clamp(2.0 / (pixelSize.y * 900.0), 1.0, 2.5);
+    if (uniforms.regionalGridCounts.w == 3u) {
+        color = drawBasalDisplacement(color, region, cellPixels, scale, coverage);
+    } else {
+        color = drawPlateBoundary(color, region, cellPixels, coverage);
+    }
     const float2 stepSize = 52.0 * scale * pixelSize;
     const float2 center = (floor(clipCoordinates / stepSize) + 0.5) * stepSize;
     const float2 offset = (clipCoordinates - center) / (pixelSize * scale);

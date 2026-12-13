@@ -79,6 +79,28 @@ bool colorRegions(const simulation::planet::PlateSurvey& survey, std::span<glm::
 
 } // namespace
 
+bool packPlateMotion(const simulation::planet::PlateSurvey& survey, std::span<glm::vec4> arrows) {
+    const auto count = survey.columns.size();
+    if (count != arrows.size() || survey.layers.size() < count) {
+        return false;
+    }
+    const auto surface = plateSurface(survey);
+    const double peak = maximumPlateSpeed(survey);
+    for (std::size_t cell = 0; cell < count; ++cell) {
+        arrows[cell] = glm::vec4(0.f);
+        const auto velocity = surface[cell].tangentVelocityMetersPerSecond;
+        const double speed = computeVectorLength(velocity);
+        if (!std::isfinite(speed)) {
+            return false;
+        }
+        if (speed > 0.) {
+            arrows[cell] = glm::vec4(velocity.coordinateX / speed, velocity.coordinateY / speed,
+                                     velocity.coordinateZ / speed, std::sqrt(speed / peak));
+        }
+    }
+    return true;
+}
+
 std::vector<glm::vec4> packPlateMap(const PlanetSurfaceMap& map) {
     if (!hasPlateSurvey(map) || map.grid->panelWidth > ::derivean::world::planetPanelWidth) {
         return {};
@@ -111,19 +133,11 @@ std::vector<glm::vec4> packPlateMap(const PlanetSurfaceMap& map) {
     if (!colorRegions(survey, records)) {
         return {};
     }
-    const auto surface = plateSurface(survey);
-    const double peak = maximumPlateSpeed(survey);
     for (std::size_t cell = 0; cell < count; ++cell) {
         records[cell].w = static_cast<float>(map.surfaceHeight.values[cell]);
-        const auto velocity = surface[cell].tangentVelocityMetersPerSecond;
-        const double speed = computeVectorLength(velocity);
-        if (!std::isfinite(speed)) {
-            return {};
-        }
-        if (speed > 0.) {
-            records[count + cell] = glm::vec4(velocity.coordinateX / speed, velocity.coordinateY / speed,
-                                              velocity.coordinateZ / speed, std::sqrt(speed / peak));
-        }
+    }
+    if (!packPlateMotion(survey, std::span(records).subspan(count, count))) {
+        return {};
     }
     for (std::size_t index = 0; index < plateBoundaryColors.size(); ++index) {
         records[3 * count + index] = glm::vec4(plateBoundaryColors[index], 1.f);

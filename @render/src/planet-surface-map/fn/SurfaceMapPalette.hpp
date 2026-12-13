@@ -23,6 +23,7 @@ namespace derivean::render::world {
     case Mode::SolarEnergy:
         // Zero stays at the base of the ramp even when the observed minimum is positive.
         return {0.0, maximum};
+    case Mode::Relief:
     case Mode::SurfaceHeight:
     case Mode::MantleFlow:
     case Mode::MixingHeat: {
@@ -100,6 +101,10 @@ namespace derivean::render::world {
         glm::vec3{11, 16, 43},   glm::vec3{66, 68, 160},   glm::vec3{185, 71, 151},
         glm::vec3{251, 143, 88}, glm::vec3{255, 248, 183},
     };
+    static constexpr std::array reliefColors{
+        glm::vec3{53, 34, 86},   glm::vec3{134, 111, 179}, glm::vec3{211, 205, 196},
+        glm::vec3{251, 187, 94}, glm::vec3{216, 93, 15},
+    };
     static constexpr std::array deviationColors{
         glm::vec3{20, 33, 99},   glm::vec3{23, 75, 156},   glm::vec3{23, 124, 191},
         glm::vec3{76, 182, 232}, glm::vec3{245, 245, 245}, glm::vec3{255, 163, 83},
@@ -107,6 +112,8 @@ namespace derivean::render::world {
     };
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
     switch (mode) {
+    case Mode::Relief:
+        return reliefColors;
     case Mode::SurfaceHeight:
     case Mode::MantleFlow:
     case Mode::MixingHeat:

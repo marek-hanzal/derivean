@@ -1,5 +1,5 @@
 <rml>
-<!-- 272 lines keep the single embedded HUD document and its shared panels in one RmlUi context. -->
+<!-- 282 lines keep the single embedded HUD document and its shared panels in one RmlUi context. -->
 <head>
     <title>DeRivean · Planet surface</title>
     <link type="text/rcss" href="hud.rcss"/>
@@ -71,6 +71,12 @@
                 </div>
                 <div id="surface-inspector-scroll" class="surface-inspector-scroll">
                     <div id="surface-inspector-location" class="surface-inspector-page">
+                        <div id="probe-relief" class="surface-inspector-section" style="display: none;">
+                            <div id="relief-heading" class="panel-heading"></div>
+                            <div id="relief-profile"></div>
+                            <div id="relief-change"></div>
+                            <div id="relief-neighbors"></div>
+                        </div>
                         <div id="probe-plates" class="surface-inspector-section" style="display: none;">
                             <div class="panel-heading">Accepted motion · m/s · bearings from north</div>
                             <div id="plate-motion" class="metric-value"></div>
@@ -215,6 +221,10 @@
                 <span id="surface-map-minimum" class="metric-value"></span>
                 <span id="surface-map-here" class="metric-label"></span>
                 <span id="surface-map-maximum" class="metric-value"></span>
+            </div>
+            <div id="relief-legend" style="display: none;">
+                <div id="relief-here" class="metric-value"></div>
+                <div id="relief-scale" class="metric-label"></div>
             </div>
             <div id="plate-legend" style="display: none;">
                 <div id="plate-scale" class="metric-label"></div>

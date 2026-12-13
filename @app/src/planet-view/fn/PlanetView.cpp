@@ -150,6 +150,9 @@ const char* applyPlanetView(PlanetSurfaceSessionState& session, const PlanetView
         !render::world::hasHydrostaticLayers(session.surfaceMap)) {
         return "Hydrostatic profile unavailable.";
     }
+    if (view.layer == Mode::Relief && !render::world::hasRelief(session.surfaceMap)) {
+        return "Surface or basal relief unavailable.";
+    }
     if (view.layer == Mode::Plates && !render::world::hasPlateSurvey(session.surfaceMap)) {
         return "Plates require a surveyed thermal interval. Advance the planet first.";
     }

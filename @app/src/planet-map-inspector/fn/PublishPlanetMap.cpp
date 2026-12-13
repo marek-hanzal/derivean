@@ -20,13 +20,20 @@ namespace derivean::application::ui {
 
 void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::OrbitalDiagnosticOverlayMode mode,
                                      const render::world::PlanetSurfaceMap& map, std::size_t localCellIndex,
-                                     bool hasPlanetEvents) {
+                                     bool hasPlanetEvents,
+                                     const std::shared_ptr<const simulation::planet::PlanetMaterials>& materials) {
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
     if (!document_) {
         return;
     }
     auto& document = *document_;
-    const auto* layer = render::world::selectPlanetSurfaceMapLayer(map, mode);
+    const bool showsRelief = navigationOpen && mode == Mode::Relief && render::world::hasRelief(map);
+    const auto* layer = showsRelief ? &map.surfaceHeight : render::world::selectPlanetSurfaceMapLayer(map, mode);
+    if (showsRelief) {
+        publishReliefReadings(map, localCellIndex, materials);
+    } else {
+        displayedReliefMaterials_.reset();
+    }
     const auto setElementVisibility = [&](const char* identifier, bool visible) {
         if (auto* element = document.GetElementById(identifier)) {
             element->SetProperty("display", visible ? "block" : "none");
@@ -44,6 +51,8 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     setElementVisibility("planet-event-panel", navigationOpen && hasPlanetEvents);
     const bool showsFaults = navigationOpen && mode == Mode::Faults && render::world::hasFaultSurvey(map);
     const bool showsPlates = navigationOpen && mode == Mode::Plates && render::world::hasPlateSurvey(map);
+    setElementVisibility("relief-legend", showsRelief);
+    setElementVisibility("probe-relief", showsRelief);
     setElementVisibility("plate-legend", showsPlates);
     setElementVisibility("probe-plates", showsPlates);
     setElementVisibility("fault-legend", showsFaults);
@@ -51,7 +60,7 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     setElementVisibility("surface-map-scale", navigationOpen && (layer || showsFaults || showsPlates));
     const bool showsDepth =
         showsFaults || showsPlates || (navigationOpen && render::world::usesVolumeDepth(mode) && layer);
-    const bool showsHeight = navigationOpen && mode == Mode::SurfaceHeight && layer;
+    const bool showsHeight = showsRelief || (navigationOpen && mode == Mode::SurfaceHeight && layer);
     const bool showsShell = navigationOpen && mode == Mode::ShellThickness && layer;
     const bool showsProfile = showsDepth && render::world::isHydrostaticLayer(mode);
     const bool showsDeviation = showsDepth && mode == Mode::EnergyDeviation;
@@ -62,14 +71,15 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
     const bool showsVoxel = showsDepth && !shortLegend;
     if (auto* header = document.GetElementById("surface-hud")) {
         header->SetClass("has-short-legend", shortLegend);
-        header->SetClass("has-tall-legend", showsMantle || showsPlates);
+        header->SetClass("has-tall-legend", showsMantle || showsPlates || showsRelief);
     }
     setElementVisibility("support-read-error", navigationOpen && map.supportReadFailed);
     setElementVisibility("mantle-reading", showsMantle);
     if (showsMantle) {
         setDocumentElementText(document, "mantle-reading", formatMantleReading(map, mode, localCellIndex).c_str());
     }
-    const bool hint = navigationOpen && !showsPlates && map.mantleFlow && !render::world::hasMantleLayers(map);
+    const bool hint =
+        navigationOpen && !showsPlates && !showsRelief && map.mantleFlow && !render::world::hasMantleLayers(map);
     setElementVisibility("mantle-depth-hint", hint);
     if (hint) {
         const auto* instruction = !showsDepth ? "Select Material and a silicate depth to see mantle flow and mixing."
@@ -136,7 +146,9 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
             setDocumentElementText(document, "surface-map-scale-title", selector.legendTitle);
         }
         if (auto* button = document.GetElementById(selector.elementIdentifier)) {
-            if (selector.overlayMode == Mode::Plates) {
+            if (selector.overlayMode == Mode::Relief) {
+                button->SetProperty("display", render::world::hasRelief(map) ? "block" : "none");
+            } else if (selector.overlayMode == Mode::Plates) {
                 button->SetProperty("display", render::world::hasPlateSurvey(map) ? "block" : "none");
             } else if (selector.overlayMode == Mode::Faults) {
                 button->SetProperty("display", render::world::hasFaultSurvey(map) ? "block" : "none");
@@ -180,7 +192,8 @@ void DiagnosticHud::publishPlanetMap(bool navigationOpen, engine::camera::Orbita
         setDocumentElementText(document, "hydrostatic-reading", summary.c_str());
     }
     if (showsDepth || showsHeight || showsShell) {
-        const auto depth = showsShell    ? "Full column"
+        const auto depth = showsRelief   ? "Purple low · Amber high"
+                           : showsShell  ? "Full column"
                            : showsHeight ? "Blue below · Red above"
                                          : std::format("{} {} m", map.volumeDepthMeters < 0. ? "Height" : "Depth",
                                                        std::abs(map.volumeDepthMeters));

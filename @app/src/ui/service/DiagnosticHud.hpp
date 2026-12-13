@@ -44,6 +44,7 @@ namespace derivean::simulation::planet {
 struct HydrostaticProfile;
 struct FaultSurvey;
 struct MantleFlow;
+struct PlanetMaterials;
 } // namespace derivean::simulation::planet
 
 namespace derivean::simulation::astronomy {
@@ -116,7 +117,8 @@ class DiagnosticHud {
     void publishPlanetSize(double planetRadiusMeters);
     void publishPlanetMap(bool navigationOpen, engine::camera::OrbitalDiagnosticOverlayMode mode,
                           const render::world::PlanetSurfaceMap& map, std::size_t localCellIndex,
-                          bool hasPlanetEvents = false);
+                          bool hasPlanetEvents = false,
+                          const std::shared_ptr<const simulation::planet::PlanetMaterials>& materials = {});
     void renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture);
     void finishFrameSubmission(bool wasSubmitted) noexcept;
 
@@ -150,6 +152,8 @@ class DiagnosticHud {
             engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
     };
 
+    void publishReliefReadings(const render::world::PlanetSurfaceMap& map, std::size_t cell,
+                               const std::shared_ptr<const simulation::planet::PlanetMaterials>& materials);
     void publishPlateReadings(const render::world::PlanetSurfaceMap& map, std::size_t cell);
     void publishFaultReadings(const render::world::PlanetSurfaceMap& map, std::size_t cell);
     void publishSupportReadings(const render::world::PlanetSurfaceMap& map, std::size_t cell);
@@ -170,6 +174,8 @@ class DiagnosticHud {
     std::weak_ptr<const simulation::planet::HydrostaticProfile> displayedShellProfile_;
     std::size_t displayedShellCell_{};
     bool displayedShellFromLayer_ = false;
+    std::weak_ptr<const simulation::planet::PlanetMaterials> displayedReliefMaterials_;
+    std::size_t displayedReliefCell_{};
     std::weak_ptr<const simulation::planet::MantleFlow> displayedPlateFlow_;
     std::size_t displayedPlateCell_{};
     double displayedPlateDepthMeters_{};

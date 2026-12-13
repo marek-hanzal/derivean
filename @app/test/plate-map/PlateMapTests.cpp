@@ -1,14 +1,10 @@
 #include "GpuContractTests.hpp"
-#include "OffscreenGpuReadbackTarget.hpp"
 #include "PlateFixture.hpp"
 #include "globe/fn/ProjectOrbitalMapPoint.hpp"
 #include "planet-session/fn/PlanetSessionMap.hpp"
 #include "plate-map/fn/PackPlateMap.hpp"
 #include "plate-map/fn/PlateAppearance.hpp"
-#include "space-sky/service/SpaceSkyTextures.hpp"
-#include "thermal-globe/PreviewSpaceSkyFixture.hpp"
-#include "thermal-globe/fn/DrawThermalGlobe.hpp"
-#include "thermal-globe/service/ThermalGlobeStorageBuffers.hpp"
+#include "thermal-globe/MotionMapReadback.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -19,54 +15,9 @@ namespace derivean::application::test {
 bool verifyPlateInspector(const render::device::GraphicsDevice& graphicsDevice,
                           const simulation::planet::PlanetState& planet);
 
-namespace {
-using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
-constexpr unsigned width = 800;
-constexpr unsigned height = 600;
-constexpr float aspect = static_cast<float>(width) / height;
-
-bool nearColor(const OffscreenGpuReadbackTarget& target, const std::uint8_t* pixels, unsigned column, unsigned row,
-               glm::vec3 expected) {
-    const auto color = target.readRgb(pixels, column, row);
-    // Allow one step of UNORM rounding and partial coverage of a stroke.
-    return std::abs(color[0] - 255.f * expected.r) < 12.f && std::abs(color[1] - 255.f * expected.g) < 12.f &&
-           std::abs(color[2] - 255.f * expected.b) < 12.f;
-}
-
-bool checkArrow(const OffscreenGpuReadbackTarget& target, const std::uint8_t* pixels, int expectedLength, bool north) {
-    // At 800x600 the first glyph is 26 px to the right and above the center.
-    // Count the white shaft and the wings on either side, away from grid lines.
-    int length = 0;
-    int tail = 0;
-    int tip = 0;
-    for (int along = -15; along < 15; ++along) {
-        bool shaft = false;
-        for (int across = -5; across < 5; ++across) {
-            const auto color =
-                target.readRgb(pixels, 426 + (north ? across : along), north ? 273 - along : 274 + across);
-            if (*std::ranges::min_element(color) > 155) {
-                if (across == 0 || across == -1) {
-                    shaft = true;
-                } else if (along < 0) {
-                    ++tail;
-                } else {
-                    ++tip;
-                }
-            }
-        }
-        length += shaft;
-    }
-    // A subpixel stroke can straddle two columns at each end.
-    if (std::abs(length - expectedLength) > 2 || (expectedLength && tip <= tail + 3)) {
-        std::fprintf(stderr, "%s arrow shaft %d px expected %d ± 2, wing counts tail %d tip %d\n",
-                     north ? "North" : "East", length, expectedLength, tail, tip);
-        return false;
-    }
-    return true;
-}
-} // namespace
-
 bool verifyPlateMap(const render::device::GraphicsDevice& graphicsDevice) {
+    using namespace motionMap;
+    using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
     using namespace render::world;
     using namespace simulation::planet;
     const auto planet = plateFixture();
@@ -78,40 +29,15 @@ bool verifyPlateMap(const render::device::GraphicsDevice& graphicsDevice) {
         std::fprintf(stderr, "Missing region zero, separate regions or unassigned gray.\n");
         return false;
     }
-    const auto layout = buildPreviewSpaceSkyLayout();
-    auto* pipeline = acquireThermalGlobePipeline(graphicsDevice);
-    SpaceSkyTextures sky;
-    ThermalGlobeStorageBuffers buffers;
-    OffscreenGpuReadbackTarget target;
-    if (!pipeline || !sky.initialize(graphicsDevice) || !buffers.initialize(graphicsDevice) ||
-        !target.initialize(graphicsDevice, width, height)) {
+    MotionMapReadback readback;
+    if (!readback.initialize(graphicsDevice)) {
         return false;
     }
-    double milliseconds{};
+    const auto& target = readback.target;
     engine::camera::CameraState camera;
     camera.orbitalDistanceUnits = 20.f;
     const auto draw = [&](bool showGrid, const auto& check) {
-        auto* commands = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-        if (!commands) {
-            return false;
-        }
-        if (!drawThermalGlobe(commands, target.colorTexture(), pipeline, sky, buffers, camera, aspect,
-                              map.grid->planetRadiusMeters, layout, {}, &map, Mode::Plates, showGrid) ||
-            !target.recordDownload(commands)) {
-            SDL_CancelGPUCommandBuffer(commands);
-            buffers.finishSubmission(false);
-            return false;
-        }
-        bool submitted = false;
-        const bool finished = target.submitAndWait(commands, &milliseconds, &submitted);
-        buffers.finishSubmission(submitted);
-        const auto* pixels = finished ? target.mapPixels() : nullptr;
-        if (!pixels) {
-            return false;
-        }
-        const bool verified = check(pixels);
-        target.unmapPixels();
-        return verified;
+        return readback.draw(camera, map, Mode::Plates, showGrid, check);
     };
     // Trace an opening, closing and sliding edge across three different panel joins.
     constexpr std::array cells{samplePlateCell, std::size_t{5}, std::size_t{59}};
@@ -224,7 +150,7 @@ bool verifyPlateMap(const render::device::GraphicsDevice& graphicsDevice) {
     }
     std::printf(
         "[plate-map] 12 edge samples, two projections, east arrows 26/17/0 px, north 26 px, last readback %.3f ms\n",
-        milliseconds);
+        readback.milliseconds);
     return verifyPlateInspector(graphicsDevice, planet);
 }
 

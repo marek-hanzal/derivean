@@ -3,6 +3,7 @@
 #include "fault-map/fn/PackFaultMap.hpp"
 #include "planet-surface-map/fn/SelectPlanetSurfaceMapLayer.hpp"
 #include "plate-map/fn/PackPlateMap.hpp"
+#include "relief-map/fn/PackReliefMap.hpp"
 #include "thermal-globe/fn/ResizableStorageBufferOperations.hpp"
 #include "world-grid/constant/Resolution.hpp"
 
@@ -89,7 +90,11 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
     const auto* layer = selectPlanetSurfaceMapLayer(*regionalMap, mapMode);
     const bool faults = mapMode == Mode::Faults;
     const bool plates = mapMode == Mode::Plates;
-    const bool survey = faults || plates;
+    const bool relief = mapMode == Mode::Relief;
+    const bool survey = faults || plates || relief;
+    if (relief && !hasRelief(*regionalMap)) {
+        return SDL_SetError("The relief layer requires both interfaces on the displayed grid");
+    }
     if (plates && !hasPlateSurvey(*regionalMap)) {
         return SDL_SetError("The plate layer requires a survey for the displayed grid");
     }
@@ -109,8 +114,11 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
     // to the probe depth or the clock alone do not invalidate those records.
     const bool sameUpload = uploadedGrid_ == regionalMap->grid && uploadedMapMode_ == mapMode &&
                             uploadedInventory_.lock() == regionalMap->inventory;
-    if (sameUpload && ((faults && uploadedFaultSurvey_.lock() == regionalMap->faultSurvey) ||
-                       (plates && uploadedMantleFlow_.lock() == regionalMap->mantleFlow))) {
+    // A year-zero map has no flow. An expired previous interval must not match that empty owner.
+    const bool sameFlow = !uploadedMantleFlow_.owner_before(regionalMap->mantleFlow) &&
+                          !regionalMap->mantleFlow.owner_before(uploadedMantleFlow_);
+    if (sameUpload &&
+        ((faults && uploadedFaultSurvey_.lock() == regionalMap->faultSurvey) || ((plates || relief) && sameFlow))) {
         return true;
     }
     if (!survey && sameUpload && regionalMap->visualRevision != 0U &&
@@ -130,7 +138,9 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
     std::vector<glm::vec4> surveyRecords;
     std::span<const glm::vec4> visuals;
     if (survey) {
-        surveyRecords = plates ? packPlateMap(*regionalMap) : packFaultMap(*regionalMap);
+        surveyRecords = relief   ? packReliefMap(*regionalMap)
+                        : plates ? packPlateMap(*regionalMap)
+                                 : packFaultMap(*regionalMap);
         if (surveyRecords.empty()) {
             return SDL_SetError("Invalid or oversized surface survey");
         }
