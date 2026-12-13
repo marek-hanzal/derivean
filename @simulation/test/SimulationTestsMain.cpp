@@ -29,6 +29,7 @@ int runPlanetChronologyTests();
 int runInitialInventoryTests();
 int runInitialEnergyFieldTests();
 int runSilicateThermalTests();
+int runSilicateSampleTests();
 int runHydrostaticTests();
 int runHydrostaticArchiveTests();
 int runPlanetStateTests();
@@ -60,6 +61,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "initialEnergyField", .core = runInitialEnergyFieldTests},
     {.name = "initialInventory", .core = runInitialInventoryTests},
     {.name = "silicateThermal", .core = runSilicateThermalTests},
+    {.name = "silicateSample", .core = runSilicateSampleTests},
     {.name = "hydrostatics", .core = runHydrostaticTests, .integration = runHydrostaticArchiveTests},
     {.name = "planetState", .integration = runPlanetStateTests},
     {.name = "planetCheckpoint", .integration = runPlanetCheckpointTests},
