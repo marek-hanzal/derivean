@@ -3,15 +3,15 @@
 #include "astronomy/fn/DoubleDoubleAstronomyMath.hpp"
 #include "chronology/constant/JulianTime.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "planet-chronology/fn/PlanPlanetAdvance.hpp"
+#include "planet-chronology/constant/PlanetGenerationTime.hpp"
 
 #include <cmath>
 #include <numbers>
 
 namespace derivean::simulation::astronomy {
 
-SolarCoronaState evaluateSolarCorona(const time::SimulationClock& confirmedClock, double wrappedEarthSpinPhaseRadians,
-                                     SolarCoronaDensityModel modernDensityModel) noexcept {
+SolarCoronaState evaluateSolarCorona(const time::SimulationClock& confirmedClock,
+                                     double wrappedEarthSpinPhaseRadians) noexcept {
     using namespace math;
     constexpr double radiansPerDegree = std::numbers::pi / 180.0;
     // IAU Sun north pole and rigid Carrington rotation (Archinal et al. 2018).
@@ -53,8 +53,6 @@ SolarCoronaState evaluateSolarCorona(const time::SimulationClock& confirmedClock
         .positiveLongitudeDirectionUnit = toPlanetFixed(computeCrossProduct(celestialNorth, primeMeridian)),
         .northDirectionUnit = toPlanetFixed(celestialNorth),
         .wrappedPrimeMeridianAngleRadians = primeMeridianAngle,
-        .densityModel = chronology::isPlanetGenerationComplete(confirmedClock) ? modernDensityModel
-                                                                               : SolarCoronaDensityModel::Unavailable,
     };
 }
 

@@ -1,7 +1,6 @@
 #include "runner/fn/RunGpuContractSuites.hpp"
 
 #include "GpuContractTests.hpp"
-#include "LongitudeSignContractTests.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -24,32 +23,7 @@ template <auto verify> bool runDeviceContract(const GpuContractContext& context)
 
 constexpr GpuContractSuite suites[]{
     {"hud-upload-retry", "hudUploadRecovery", runDeviceContract<verifyHudUploadRecovery>},
-    {"flat-map-longitude", "flatMapLongitude",
-     [](const GpuContractContext&) {
-         return verifyLongitudeSignFastContracts138();
-     }},
-    {"surface-hud-layout", "surfaceHudLayout", runDeviceContract<verifySurfaceHudLayout>},
-    {"generation-lifecycle", "generationLifecycle", runDeviceContract<verifyGenerationLifecycleHud>},
-    {"planet-surface", "planetSurface", runDeviceContract<verifyPlanetSurface>},
-    {"thermal-globe-sky", "thermalGlobeSky", runDeviceContract<verifyThermalGlobeSky>},
-    {"fault-map", "faultMap", runDeviceContract<verifyFaultMap>},
-    {"relief-map", "reliefMap", runDeviceContract<verifyReliefMap>},
-    {"plate-map", "plateMap", runDeviceContract<verifyPlateMap>},
-    {"magma-inspector", "magmaInspector", runDeviceContract<verifyMagmaInspector>},
-    {"magma-map", "magmaMap", runDeviceContract<verifyMagmaMap>},
-    {"lava-inspector", "lavaInspector", runDeviceContract<verifyLavaInspector>},
-    {"lava-map", "lavaMap", runDeviceContract<verifyLavaMap>},
-    {"globe-storage", "globeStorage", runDeviceContract<verifyGlobeStorage>},
-    {"eclipse-optics", "eclipseOptics", runDeviceContract<verifyEclipseOptics>},
-    {"regional-relief", "regionalRelief",
-     [](const GpuContractContext&) {
-         return verifyRegionalSurfaceRelief();
-     }},
-    {"planet-ticks", "planetTicks",
-     [](const GpuContractContext&) {
-         return verifyPlanetTicks();
-     }},
-    {"planet-event-map", "planetEventMap", runDeviceContract<verifyPlanetEventMap>},
+    {"desktop", "desktop", runDeviceContract<verifyDesktop>},
 };
 
 } // namespace

@@ -1,15 +1,13 @@
 #pragma once
 
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
-#include "planet/constant/PlanetConstants.hpp"
-#include "solar-corona/schema/SolarCoronaDensityModel.hpp"
 #include "solar-orbit/schema/SolarOrbitElements.hpp"
 
 #include <optional>
 
 namespace derivean::simulation::astronomy {
 
-// Authoritative planetary orbit, stellar luminosity evolution, axial obliquity, and continuous
+// Reference Earth orbit, stellar luminosity evolution, axial obliquity, and continuous
 // Earth-Moon tidal spin-down parameters (Darwin 1879; Goldreich & Soter 1966; Laskar et al. 2004;
 // Gough 1981; Williams 1994; Kopp & Lean 2011; Farhat et al. 2022).
 struct PlanetaryOrbitConfiguration {
@@ -32,14 +30,14 @@ struct PlanetaryOrbitConfiguration {
     double initialSpinPhaseRadians = 0.0;
 
     // Continuous Earth-Moon tidal braking parameters (Darwin 1879; Goldreich & Soter 1966; Farhat et al. 2022).
-    double earthMassKilograms = static_cast<double>(planet::planetMassKilograms);
+    // Rounded JPL Earth mass and mean radius for the reference orbit only (docs/credits.md).
+    double earthMassKilograms = 5.9722e24;
     double moonMassKilograms = 7.342e22;
     double earthMomentOfInertiaKilogramMetersSquared = 8.034e37;
-    double initialEarthMoonDistanceMeters = 4.0 * planet::planetReferenceRadiusMeters;
+    double initialEarthMoonDistanceMeters = 4.0 * 6'371'000.0;
     double presentEarthMoonDistanceMeters = 3.844e8;
     double tidalCalibrationHorizonSeconds = chronology::planetGenerationEnd.epochSeconds;
     double presentSiderealAngularVelocityRadiansPerSecond = 7.2921159e-5;
-    SolarCoronaDensityModel modernSolarCoronaDensityModel = SolarCoronaDensityModel::SaitoQuietSun;
 };
 
 } // namespace derivean::simulation::astronomy

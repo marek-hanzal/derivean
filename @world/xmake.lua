@@ -1,6 +1,3 @@
 target("derivean-world")
-    set_kind("static")
-    set_languages("cxx23")
-    set_warnings("all", "extra")
-    add_files("src/**.cpp")
+    set_kind("headeronly")
     add_includedirs("src", {public = true})

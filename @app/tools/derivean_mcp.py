@@ -15,8 +15,7 @@ def definition(name, description, properties, required):
 TOOLS = [
     definition("game_instances", "List local DeRivean instances. No game is launched.", {}, []),
     definition("game_call", "Call a tool on one listed instance. Omit name to discover live tool schemas. "
-               "Start visual inspection with game_screenshot and open its local PNG path before reading measurements. "
-               "Use game_set_view for layers and projections.",
+               "Start visual inspection with game_screenshot and open its local PNG path before reading state.",
                {"instance": {"type": "string"}, "name": {"type": "string"}, "arguments": {"type": "object"}},
                ["instance"]),
 ]

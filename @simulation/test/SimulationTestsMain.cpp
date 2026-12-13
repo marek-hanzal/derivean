@@ -1,4 +1,3 @@
-// 411 lines. All CPU suites share this registry, command-line filter, scheduling and result reporting.
 #include "SimulationTestSupport.hpp"
 
 #include <algorithm>
@@ -11,142 +10,24 @@
 #include <vector>
 
 namespace derivean::simulation::test {
-int runLavaBoundaryTests();
-int runLavaChannelTests();
-int runLavaOverlapTests();
-int runLavaSampleTests();
-int runLavaCutsTests();
-int runLavaPulseTests();
-int runLavaArchiveTests();
-int runLavaCoolingTests();
-int runLavaReliefTests();
-int runLavaVelocityTests();
-int runLavaProbeTests();
-int runLavaDrainageTests();
-int runLavaRoutingTests();
-int runLavaBurialTests();
-int runLavaPartitionTests();
-int runLavaSectorTests();
-int runMagmaReferenceTests();
-int runMagmaProbeTests();
-int runFissureVelocityTests();
-int runMagmaValidationTests();
-int runMagmaArchiveTests();
-int runMagmaSourceTests();
-int runMagmaContactTests();
-int runMagmaReplayTests();
-int runMagmaCheckpointTests();
-int runMagmaDonorTests();
-int runMagmaCoolingTests();
-int runMagmaOutletTests();
-int runMagmaTraceTests();
-int runMagmaFractionTests();
-int runWorldGeometryTests();
-int runVoxelIntersectionTests();
-int runWorldMaterialTests();
-int runMaterialLayoutTests();
-int runMaterialContactTests();
-int runMovingPartTests();
-int runMovingGeometryTests();
-int runMaterialBalanceTests();
-int runPreparedProportionTests();
-int runFaceTransferTests();
-int runMaterialTransferTests();
-int runCarriedCutTests();
-int runCheckpointTests();
-int runGeographicCoordinatesTests();
-int runMaterialPropertiesTests();
-int runPlanetChronologyTests();
-int runInitialInventoryTests();
-int runInitialEnergyFieldTests();
-int runMantleRheologyTests();
-int runMantleMixingTests();
-int runMantleCirculationTests();
-int runMantleExchangeTests();
-int runUniformTransportTests();
-int runMantleTransportTests();
-int runUnderthrustTerrainTests();
-int runTerrainBaseTests();
-int runTerrainRiftTests();
-int runTerrainPointTests();
-int runTerrainRiftBalanceTests();
-int runTerrainSampleTests();
-int runTerrainPublicationTests();
-int runTerrainReplayTests();
-int runThrustTransportTests();
-int runThrustDriveTests();
-int runPlateBendingTests();
-int runThrustProfileTests();
-int runUnderthrustArchiveTests();
-int runThrustBalanceTests();
-int runThrustLoadTests();
-int runUnderthrustSectionTests();
-int runInterfaceSectorTests();
-int runUnderthrustHistoryTests();
-int runPlateTractionTests();
-int runCompressiveYieldTests();
-int runSlipTransportTests();
-int runSlipResponseTests();
-int runSphericalTractionTests();
-int runReliefPotentialTests();
-int runDeepShearTests();
-int runShearSeriesTests();
-int runBuoyancyOperatorTests();
-int runLidExchangeTests();
-int runLayeredResponseTests();
-int runCounterflowHeatTests();
-int runBuoyancyLoadTests();
-int runLayeredRelaxationTests();
-int runPlateLayerMotionTests();
-int runSheetContinuityTests();
-int runReliefRelaxationTests();
-int runBasalBoundaryTests();
-int runBasalSupportTests();
-int runIsostasyTests();
-int runReliefProfileTests();
-int runReliefArchiveTests();
-int runBasalSettlementTests();
-int runSilicateStrengthTests();
-int runFractureSectionTests();
-int runFaultProbeTests();
-int runFaultIndexTests();
-int runFaultHistoryTests();
-int runFaultResponseTests();
-int runPlateContactTests();
-int runLayerMotionTests();
-int runPlateRheologyTests();
-int runPlateBalanceTests();
-int runPlateProbeTests();
-int runPlateRegionsTests();
-int runPlateTransportTests();
-int runSurfaceStrainTests();
-int runShellSupportTests();
-int runFreeSurfaceTests();
-int runMantleHistoryTests();
-int runThermalArchiveTests();
-int runMeanSunlightTests();
-int runThermalContactTests();
-int runThermalExchangeTests();
-int runSilicateThermalTests();
-int runSilicateSampleTests();
-int runHydrostaticTests();
-int runHydrostaticArchiveTests();
-int runPlanetStateTests();
-int runPlanetCheckpointTests();
-int runPlanetProbeTests();
 int runAstronomyCalendarAndBoundaryTests();
 int runAstronomyOrbitalAndTidalSpinTests();
-int runTidalRotationIntegralTests();
-int runTidalDeepEpochPrecisionTests();
-int runTidalClampedFloorContinuityTests();
-int runSimulationClockTickAndToleranceTests();
-int runSimulationClockRolloverContinuityTests();
-int runSignedClockOffsetContinuityTests();
+int runEclipseAstronomyTests();
+int runGeographicCoordinatesTests();
+int runInsolationTests();
 int runLunarAstronomyTests();
+int runMaterialPropertiesTests();
+int runPlanetChronologyTests();
+int runSignedClockOffsetContinuityTests();
+int runSilicateThermalTests();
+int runSimulationClockRolloverContinuityTests();
+int runSimulationClockTickAndToleranceTests();
 int runSolarCoronaTests();
 int runSolarOrbitTests();
-int runInsolationTests();
 int runSynchronousTidalSpinTests();
+int runTidalClampedFloorContinuityTests();
+int runTidalDeepEpochPrecisionTests();
+int runTidalRotationIntegralTests();
 
 using TestFunction = int (*)();
 
@@ -157,139 +38,24 @@ struct SimulationTestSuite {
 };
 
 constexpr SimulationTestSuite simulationTestSuites[]{
-    {.name = "lavaBoundary", .core = runLavaBoundaryTests},
-    {.name = "lavaChannel", .core = runLavaChannelTests},
-    {.name = "lavaOverlap", .core = runLavaOverlapTests},
-    {.name = "lavaSample", .core = runLavaSampleTests},
-    {.name = "lavaCuts", .core = runLavaCutsTests},
-    {.name = "lavaPulse", .core = runLavaPulseTests},
-    {.name = "lavaArchive", .core = runLavaArchiveTests},
-    {.name = "lavaCooling", .core = runLavaCoolingTests},
-    {.name = "lavaRelief", .core = runLavaReliefTests},
-    {.name = "lavaVelocity", .core = runLavaVelocityTests},
-    {.name = "lavaProbe", .core = runLavaProbeTests},
-    {.name = "lavaDrainage", .core = runLavaDrainageTests},
-    {.name = "lavaRouting", .core = runLavaRoutingTests},
-    {.name = "lavaBurial", .core = runLavaBurialTests},
-    {.name = "lavaPartition", .core = runLavaPartitionTests},
-    {.name = "lavaSector", .core = runLavaSectorTests},
-    {.name = "magmaReference", .core = runMagmaReferenceTests},
-    {.name = "magmaProbe", .core = runMagmaProbeTests},
-    {.name = "fissureVelocity", .core = runFissureVelocityTests},
-    {.name = "magmaValidation", .core = runMagmaValidationTests},
-    {.name = "magmaArchive", .integration = runMagmaArchiveTests},
-    {.name = "magmaSource", .core = runMagmaSourceTests},
-    {.name = "magmaContact", .core = runMagmaContactTests},
-    {.name = "magmaReplay", .core = runMagmaReplayTests},
-    {.name = "magmaCheckpoint", .integration = runMagmaCheckpointTests},
-    {.name = "magmaDonor", .core = runMagmaDonorTests},
-    {.name = "magmaCooling", .core = runMagmaCoolingTests},
-    {.name = "magmaOutlet", .core = runMagmaOutletTests},
-    {.name = "magmaTrace", .core = runMagmaTraceTests},
-    {.name = "magmaFraction", .core = runMagmaFractionTests},
-    {.name = "initialEnergyField", .core = runInitialEnergyFieldTests},
-    {.name = "initialInventory", .core = runInitialInventoryTests},
-    {.name = "mantleRheology", .core = runMantleRheologyTests},
-    {.name = "mantleMixing", .core = runMantleMixingTests},
-    {.name = "mantleCirculation", .core = runMantleCirculationTests},
-    {.name = "mantleExchange", .core = runMantleExchangeTests},
-    {.name = "uniformTransport", .core = runUniformTransportTests},
-    {.name = "mantleTransport", .core = runMantleTransportTests},
-    {.name = "underthrustTerrain", .core = runUnderthrustTerrainTests},
-    {.name = "terrainBase", .core = runTerrainBaseTests},
-    {.name = "terrainRift", .core = runTerrainRiftTests},
-    {.name = "terrainPoint", .core = runTerrainPointTests},
-    {.name = "terrainRiftBalance", .core = runTerrainRiftBalanceTests},
-    {.name = "terrainSample", .core = runTerrainSampleTests},
-    {.name = "terrainPublication", .core = runTerrainPublicationTests, .integration = runTerrainReplayTests},
-    {.name = "thrustTransport", .integration = runThrustTransportTests},
-    {.name = "thrustDrive", .core = runThrustDriveTests},
-    {.name = "plateBending", .core = runPlateBendingTests},
-    {.name = "thrustProfile", .core = runThrustProfileTests},
-    {.name = "underthrustArchive", .integration = runUnderthrustArchiveTests},
-    {.name = "thrustBalance", .core = runThrustBalanceTests},
-    {.name = "thrustLoad", .core = runThrustLoadTests},
-    {.name = "underthrustSection", .core = runUnderthrustSectionTests},
-    {.name = "interfaceSector", .core = runInterfaceSectorTests},
-    {.name = "underthrustHistory", .integration = runUnderthrustHistoryTests},
-    {.name = "plateTraction", .core = runPlateTractionTests},
-    {.name = "compressiveYield", .core = runCompressiveYieldTests},
-    {.name = "slipTransport", .core = runSlipTransportTests},
-    {.name = "slipResponse", .core = runSlipResponseTests},
-    {.name = "sphericalTraction", .core = runSphericalTractionTests},
-    {.name = "reliefPotential", .core = runReliefPotentialTests},
-    {.name = "deepShear", .core = runDeepShearTests},
-    {.name = "shearSeries", .core = runShearSeriesTests},
-    {.name = "buoyancyOperator", .core = runBuoyancyOperatorTests},
-    {.name = "lidExchange", .core = runLidExchangeTests},
-    {.name = "layeredResponse", .core = runLayeredResponseTests},
-    {.name = "counterflowHeat", .core = runCounterflowHeatTests},
-    {.name = "buoyancyLoad", .core = runBuoyancyLoadTests},
-    {.name = "layeredRelaxation", .core = runLayeredRelaxationTests},
-    {.name = "plateLayerMotion", .core = runPlateLayerMotionTests},
-    {.name = "sheetContinuity", .core = runSheetContinuityTests},
-    {.name = "reliefRelaxation", .core = runReliefRelaxationTests},
-    {.name = "basalBoundary", .core = runBasalBoundaryTests},
-    {.name = "basalSupport", .core = runBasalSupportTests},
-    {.name = "isostasy", .core = runIsostasyTests},
-    {.name = "reliefProfile", .core = runReliefProfileTests, .integration = runReliefArchiveTests},
-    {.name = "basalSettlement", .core = runBasalSettlementTests},
-    {.name = "silicateStrength", .core = runSilicateStrengthTests},
-    {.name = "fractureSection", .core = runFractureSectionTests},
-    {.name = "faultProbe", .core = runFaultProbeTests},
-    {.name = "faultIndex", .core = runFaultIndexTests},
-    {.name = "faultHistory", .core = runFaultHistoryTests},
-    {.name = "faultResponse", .core = runFaultResponseTests},
-    {.name = "plateContact", .core = runPlateContactTests},
-    {.name = "layerMotion", .core = runLayerMotionTests},
-    {.name = "plateRheology", .core = runPlateRheologyTests},
-    {.name = "plateBalance", .core = runPlateBalanceTests},
-    {.name = "plateProbe", .core = runPlateProbeTests},
-    {.name = "plateRegions", .core = runPlateRegionsTests},
-    {.name = "plateTransport", .integration = runPlateTransportTests},
-    {.name = "surfaceStrain", .core = runSurfaceStrainTests},
-    {.name = "shellSupport", .core = runShellSupportTests},
-    {.name = "freeSurface", .core = runFreeSurfaceTests},
-    {.name = "mantleHistory", .integration = runMantleHistoryTests},
-    {.name = "thermalArchive", .integration = runThermalArchiveTests},
-    {.name = "meanSunlight", .core = runMeanSunlightTests},
-    {.name = "thermalContact", .core = runThermalContactTests},
-    {.name = "thermalExchange", .core = runThermalExchangeTests},
-    {.name = "silicateThermal", .core = runSilicateThermalTests},
-    {.name = "silicateSample", .core = runSilicateSampleTests},
-    {.name = "hydrostatics", .core = runHydrostaticTests, .integration = runHydrostaticArchiveTests},
-    {.name = "planetState", .integration = runPlanetStateTests},
-    {.name = "planetCheckpoint", .integration = runPlanetCheckpointTests},
-    {.name = "planetProbe", .integration = runPlanetProbeTests},
-    {.name = "worldMaterial", .core = runWorldMaterialTests},
-    {.name = "materialLayout", .core = runMaterialLayoutTests},
-    {.name = "materialContact", .core = runMaterialContactTests},
-    {.name = "movingPart", .core = runMovingPartTests},
-    {.name = "movingGeometry", .core = runMovingGeometryTests},
-    {.name = "preparedProportion", .core = runPreparedProportionTests},
-    {.name = "faceTransfer", .core = runFaceTransferTests},
-    {.name = "materialTransfer", .core = runMaterialTransferTests},
-    {.name = "checkpoint", .integration = runCheckpointTests},
-    {.name = "carriedCut", .core = runCarriedCutTests},
-    {.name = "materialBalance", .core = runMaterialBalanceTests},
-    {.name = "voxelIntersection", .core = runVoxelIntersectionTests},
-    {.name = "worldGeometry", .core = runWorldGeometryTests},
+    {.name = "astronomyCalendarBoundary", .integration = runAstronomyCalendarAndBoundaryTests},
+    {.name = "astronomyOrbitalTidalSpin", .core = runAstronomyOrbitalAndTidalSpinTests},
+    {.name = "eclipseAstronomy", .integration = runEclipseAstronomyTests},
     {.name = "geographicCoordinates", .core = runGeographicCoordinatesTests},
+    {.name = "insolation", .core = runInsolationTests},
+    {.name = "lunarAstronomy", .integration = runLunarAstronomyTests},
     {.name = "materialProperties", .core = runMaterialPropertiesTests},
     {.name = "planetChronology", .core = runPlanetChronologyTests},
-    {.name = "astronomyCalendarBoundary", .core = runAstronomyCalendarAndBoundaryTests},
-    {.name = "astronomyOrbitalTidalSpin", .core = runAstronomyOrbitalAndTidalSpinTests},
-    {.name = "tidalRotationIntegral", .core = runTidalRotationIntegralTests},
-    {.name = "tidalDeepEpochPrecision", .core = runTidalDeepEpochPrecisionTests},
-    {.name = "tidalClampedFloor", .core = runTidalClampedFloorContinuityTests},
-    {.name = "simulationClockTicks", .core = runSimulationClockTickAndToleranceTests},
-    {.name = "simulationClockRollover", .core = runSimulationClockRolloverContinuityTests},
     {.name = "signedClockOffsetContinuity", .core = runSignedClockOffsetContinuityTests},
-    {.name = "lunarAstronomy", .core = runLunarAstronomyTests},
-    {.name = "solarOrbit", .core = runSolarOrbitTests},
-    {.name = "insolation", .core = runInsolationTests},
+    {.name = "silicateThermal", .core = runSilicateThermalTests},
+    {.name = "simulationClockRollover", .core = runSimulationClockRolloverContinuityTests},
+    {.name = "simulationClockTicks", .core = runSimulationClockTickAndToleranceTests},
     {.name = "solarCorona", .core = runSolarCoronaTests},
+    {.name = "solarOrbit", .integration = runSolarOrbitTests},
     {.name = "synchronousTidalSpin", .core = runSynchronousTidalSpinTests},
+    {.name = "tidalClampedFloor", .core = runTidalClampedFloorContinuityTests},
+    {.name = "tidalDeepEpochPrecision", .core = runTidalDeepEpochPrecisionTests},
+    {.name = "tidalRotationIntegral", .core = runTidalRotationIntegralTests},
 };
 
 } // namespace derivean::simulation::test

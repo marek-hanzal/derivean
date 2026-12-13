@@ -1,0 +1,51 @@
+#include "camera/fn/CameraOperations.hpp"
+#include "jolt/service/JoltLibrary.hpp"
+#include "threading/fn/ApplyThreadQualityOfService.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <glm/geometric.hpp>
+#include <thread>
+
+namespace {
+bool checkCamera() {
+    using namespace derivean::engine::camera;
+    const CameraState camera;
+    const auto ray = computeCameraRayFromNormalizedScreen(camera, 1.5f, 0.5f, 0.5f);
+    const auto view = computeCameraViewMatrix(camera);
+    const auto projection = computeReversedZProjectionMatrix(camera.verticalFieldOfViewRadians, 1.5f, 1.0f, 100.0f);
+    const auto depth = [&](float distance) {
+        const auto clip = projection * glm::vec4(0, 0, -distance, 1);
+        return clip.z / clip.w;
+    };
+    constexpr float tolerance = 0.00001f;
+    return glm::length(ray.origin + camera.orbitalDistanceUnits * ray.directionUnit) < tolerance &&
+           glm::length(glm::vec3(view * glm::vec4(ray.origin, 1))) < tolerance && std::abs(depth(1) - 1) < tolerance &&
+           std::abs(depth(100)) < tolerance;
+}
+
+bool checkJolt() {
+    {
+        derivean::engine::jolt::JoltLibrary library;
+        if (!JPH::Factory::sInstance || JPH::Factory::sInstance->GetAllClasses().empty()) {
+            return false;
+        }
+    }
+    return JPH::Factory::sInstance == nullptr;
+}
+} // namespace
+
+int main() {
+    using namespace derivean::engine::threading;
+    std::jthread worker([] {
+        applyCurrentThreadQualityOfService(ThreadQualityOfService::EfficiencyCore);
+        applyCurrentThreadQualityOfService(ThreadQualityOfService::PerformanceCore);
+    });
+    worker.join();
+    const bool camera = checkCamera();
+    const bool initialized = checkJolt();
+    const bool registration = initialized && checkJolt();
+    std::printf("Worker joined, camera %s, Jolt registration and shutdown %s\n", camera ? "PASS" : "FAIL",
+                registration ? "PASS" : "FAIL");
+    return camera && registration ? 0 : 1;
+}

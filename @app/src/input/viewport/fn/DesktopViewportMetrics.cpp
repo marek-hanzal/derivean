@@ -29,8 +29,4 @@ float computeWindowPixelDensity(const DesktopViewport& viewport) noexcept {
     return static_cast<float>(viewport.pixelWidth) / static_cast<float>(viewport.windowWidth);
 }
 
-float computeDrawableAspectRatio(std::uint32_t pixelWidth, std::uint32_t pixelHeight) noexcept {
-    return static_cast<float>(pixelWidth) / static_cast<float>(std::max(pixelHeight, 1U));
-}
-
 } // namespace derivean::application::input

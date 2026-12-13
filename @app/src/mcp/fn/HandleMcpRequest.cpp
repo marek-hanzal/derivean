@@ -71,7 +71,7 @@ nlohmann::json handleMcpRequest(std::string_view line, const McpTools& tools, bo
     } else if (!initialized) {
         return errorReply(*identifier, -32000, "Initialize this MCP session first.");
     } else if (*method == "tools/list") {
-        result = listMcpTools(tools);
+        result = listMcpTools();
     } else if (*method == "tools/call") {
         const auto name = parameters.find("name");
         if (name == parameters.end() || !name->is_string()) {
@@ -83,8 +83,7 @@ nlohmann::json handleMcpRequest(std::string_view line, const McpTools& tools, bo
         }
         result = invokeMcpTool(parameters, tools);
         if (result.is_null()) {
-            return errorReply(*identifier, -32602,
-                              "Unknown tool in this scene. Discover available tools with tools/list.");
+            return errorReply(*identifier, -32602, "Unknown tool. Discover available tools with tools/list.");
         }
     } else {
         return errorReply(*identifier, -32601, "Method not found.");

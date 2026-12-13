@@ -1,7 +1,6 @@
 #include "SimulationTestSupport.hpp"
 
 #include "planet-chronology/fn/ClassifyGeologicalEon.hpp"
-#include "planet-chronology/fn/PlanPlanetAdvance.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
 #include <cmath>
@@ -47,12 +46,9 @@ int runPlanetChronologyTests() {
         std::abs(computePlanetGenerationProgressFraction(clockAtYears(2'284'000'000.0)) - 0.5) < 1.0e-12 &&
         computePlanetGenerationProgressFraction(oneSecondBefore(planetGenerationEnd)) < 1.0 &&
         computePlanetGenerationProgressFraction(planetGenerationEnd) == 1.0 &&
-        computePlanetGenerationProgressFraction(clockAtYears(5'000'000'000.0)) == 1.0 &&
-        !planPlanetAdvance({}, 0.0).has_value() &&
-        !planPlanetAdvance({}, std::numeric_limits<double>::quiet_NaN()).has_value();
-    requireSimulationCondition(
-        failureCount, progressValid,
-        "Generation progress stays strictly below one before 4.568 billion years and rejects invalid increments");
+        computePlanetGenerationProgressFraction(clockAtYears(5'000'000'000.0)) == 1.0;
+    requireSimulationCondition(failureCount, progressValid,
+                               "Generation progress stays strictly below one before 4.568 billion years");
 
     return failureCount;
 }

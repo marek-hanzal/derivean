@@ -25,7 +25,9 @@ if is_plat("windows") then
     end
 end
 
-includes("../@simulation", "../@engine", "../@render")
+includes("../@engine", "../@render")
+
+add_requires("nlohmann_json v3.12.0")
 
 add_requires("rmlui 6.3", {configs = {shared = false, freetype = true, lua = false, svg = false}})
 
@@ -121,16 +123,7 @@ target("derivean-gpu-tests")
     set_warnings("all", "extra")
     add_rules("embed-application-resources")
     add_files("test/**.cpp", "src/ui/**.cpp", "src/input/**.cpp",
-        "src/planet-surface-astronomy/**.cpp", "src/planet-surface-clock/**.cpp", "src/planet-step/**.cpp", "src/planet-surface-inspector/**.cpp",
-        "src/planet-generation-inspector/**.cpp", "src/planet-landing-controls/**.cpp", "src/planet-grid-controls/**.cpp",
-        "src/surface-eclipse-look/**.cpp", "src/eclipse-hud/**.cpp",
-        "src/planet-surface-navigation/**.cpp", "src/planet-surface-input/**.cpp", "src/planet-surface-teleport/**.cpp",
-        "src/planet-view/**.cpp", "src/planet-event-map/**.cpp", "src/planet-event-cluster/**.cpp",
-        "src/planet-map-inspector/**.cpp", "src/planet-seed-controls/**.cpp",
-        "src/planet-surface/fn/AdvancePlanetSurfaceTimeline.cpp",
-        "src/planet-surface/fn/CompletePlanetTick.cpp",
-        "src/planet-surface/fn/ProcessPlanetSurfaceEvents.cpp",
-        "src/planet-surface/fn/PublishPlanetSurfaceFrame.cpp")
+        "src/frame-capture/service/PresentedFrame.cpp")
     add_includedirs("src", "test")
     add_deps("derivean-engine", "derivean-render")
     add_packages("libsdl3", "rmlui")

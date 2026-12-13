@@ -7,7 +7,6 @@
 #include "chronology/constant/JulianTime.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet-calendar/fn/ReadPlanetCalendarDate.hpp"
-#include "planet-chronology/fn/PlanPlanetAdvance.hpp"
 #include "solar-calendar/fn/ComputeMeanSolarCalendar.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world-vector/fn/GeographicTangents.hpp"
@@ -48,12 +47,10 @@ int runAstronomyCalendarAndBoundaryTests() {
             "Initial calendar keeps Greenwich noon, east-positive longitude and midnight at a trillion days");
     }
 
-    // 2. Generation boundary clamping, Gregorian year 0000 start on 21 Dec, and continuous lunar/solar sky.
+    // 2. Gregorian year 0000 start on 21 Dec, and continuous lunar/solar sky.
     {
         const auto boundary = chronology::planetGenerationEnd;
         const auto before = time::advanceSimulationClock(boundary, -0.125);
-        const auto overshoot = chronology::planPlanetAdvance(before, 10.0e9 * chronology::secondsPerJulianYear);
-        const auto exactlyRemaining = chronology::planPlanetAdvance(before, 0.125);
         const auto firstDate = chronology::readPlanetCalendarDate(boundary);
         const auto justBeforeMidnight = chronology::readPlanetCalendarDate(
             time::advanceSimulationClock(boundary, chronology::secondsPerJulianDay - 0.001));
@@ -69,9 +66,7 @@ int runAstronomyCalendarAndBoundaryTests() {
             chronology::readPlanetCalendarDate(time::advanceSimulationClock(midnightCenturiesLater, -1.0e-6));
         requireSimulationCondition(
             failureCount,
-            overshoot && time::areSimulationClocksEqual(*overshoot, boundary) && exactlyRemaining &&
-                time::areSimulationClocksEqual(*exactlyRemaining, boundary) &&
-                !chronology::readPlanetCalendarDate(before) && firstDate && firstDate->year == 0 &&
+            !chronology::readPlanetCalendarDate(before) && firstDate && firstDate->year == 0 &&
                 firstDate->month == 12 && firstDate->dayOfMonth == 21 && firstDate->secondOfDay == 0 &&
                 justBeforeMidnight && justBeforeMidnight->dayOfMonth == 21 &&
                 justBeforeMidnight->secondOfDay == 86399 && leapDay && leapDay->year == 4 && leapDay->month == 2 &&
@@ -79,25 +74,10 @@ int runAstronomyCalendarAndBoundaryTests() {
                 secondYear->dayOfMonth == 1 && fullCycle && fullCycle->year == 400 && fullCycle->month == 12 &&
                 fullCycle->dayOfMonth == 21 && justBeforeThatMidnight && justBeforeThatMidnight->year == 1200 &&
                 justBeforeThatMidnight->month == 12 && justBeforeThatMidnight->dayOfMonth == 20 &&
-                justBeforeThatMidnight->secondOfDay == 86399 &&
-                chronology::planPlanetAdvance(boundary, chronology::maximumLiveAdvanceSeconds) &&
-                !chronology::planPlanetAdvance(boundary, chronology::maximumLiveAdvanceSeconds + 1.0),
-            "Planet generation clamps to the exact split-clock boundary and enables a Gregorian calendar in year 0000");
+                justBeforeThatMidnight->secondOfDay == 86399,
+            "The Gregorian calendar begins at the precise reference clock boundary");
 
         const auto gameOrbit = astronomy::makeInitialOrbitConfiguration();
-        const auto lateGeneration = time::makeSimulationClock(4.4e9 * chronology::secondsPerJulianYear);
-        const auto generationGoal =
-            chronology::planPlanetAdvance(lateGeneration, 10.0e9 * chronology::secondsPerJulianYear);
-        const auto liveGoal = chronology::planPlanetAdvance(boundary, 64.125);
-        const auto oneYearGoal = chronology::planPlanetAdvance(boundary, chronology::secondsPerJulianYear);
-        requireSimulationCondition(
-            failureCount,
-            generationGoal && liveGoal && oneYearGoal && time::areSimulationClocksEqual(*generationGoal, boundary) &&
-                time::computeSimulationClockDifferenceSeconds(*liveGoal, boundary) == 64.125 &&
-                time::computeSimulationClockDifferenceSeconds(*oneYearGoal, boundary) ==
-                    chronology::secondsPerJulianYear,
-            "Generation stops at the boundary and live advances request only their exact endpoint");
-
         const auto boundarySky = astronomy::evaluatePlanetSkyAstronomy(gameOrbit, boundary);
         const auto priorSky = astronomy::evaluatePlanetSkyAstronomy(gameOrbit, before);
         const auto nextSky =

@@ -74,16 +74,6 @@ bool GraphicsDevice::initialize(SDL_Window* window) {
         return false;
     }
 
-    int pixelWidth = 1280;
-    int pixelHeight = 720;
-    if (window_ != nullptr) {
-        SDL_GetWindowSizeInPixels(window_, &pixelWidth, &pixelHeight);
-    }
-    if (prepareDepthTarget(static_cast<std::uint32_t>(pixelWidth > 0 ? pixelWidth : 1280),
-                           static_cast<std::uint32_t>(pixelHeight > 0 ? pixelHeight : 720)) == nullptr) {
-        shutdown();
-        return false;
-    }
     return true;
 }
 

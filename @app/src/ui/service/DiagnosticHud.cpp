@@ -1,13 +1,10 @@
 #include "ui/service/DiagnosticHud.hpp"
 
-#include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
-#include "ui/fn/ApplyHudTelemetry.hpp"
-#include "ui/overlay/constant/OrbitalOverlaySelectors.hpp"
-
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/Event.h>
+#include <cmath>
 #include <cstdio>
-#include <format>
 #include <string>
 
 namespace derivean::application::ui {
@@ -23,8 +20,9 @@ DiagnosticHud::~DiagnosticHud() {
 }
 
 bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDevice, std::uint32_t viewportWidthPixels,
-                               std::uint32_t viewportHeightPixels, float displayDensityScale,
-                               const char* documentPath) {
+                               std::uint32_t viewportHeightPixels, float displayDensityScale, bool inspectorVisible,
+                               bool localControl) {
+    constexpr auto documentPath = "ui/desktop.rml";
     viewportWidthPixels_ = viewportWidthPixels;
     viewportHeightPixels_ = viewportHeightPixels;
     displayDensityScale_ = (displayDensityScale > 0.0f) ? displayDensityScale : 1.0f;
@@ -51,8 +49,10 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
     interfaceLibraryInitialized_ = true;
     isInterfaceLibraryActive = true;
 
-    Rml::LoadFontFace("fonts/Inter.ttf", true);
-    Rml::LoadFontFace("fonts/JetBrainsMono-Medium.ttf", false);
+    if (!Rml::LoadFontFace("fonts/Inter.ttf", true) || !Rml::LoadFontFace("fonts/JetBrainsMono-Medium.ttf", false)) {
+        shutdown();
+        return false;
+    }
 
     context_ =
         Rml::CreateContext("derivean-diagnostics-overlay", Rml::Vector2i(static_cast<int>(viewportWidthPixels_),
@@ -69,48 +69,28 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
         shutdown();
         return false;
     }
-    using TimeAction = orbit::DesktopTimeControl::Action;
-    attachTimeControlButton("live-time", {TimeAction::Live});
-    attachTimeControlButton("pause-time", {TimeAction::Pause});
-    attachTimeControlButton("reset-time", {TimeAction::Reset});
-    attachTimeControlButton("jump-solar-day", {TimeAction::SolarDay});
-    for (const auto& preset : orbit::desktopTimeJumpPresets) {
-        attachTimeControlButton(preset.elementIdentifier, {TimeAction::Jump, preset.durationSeconds});
-    }
-    if (auto* panel = document_->GetElementById("surface-layer-buttons")) {
-        std::string buttons;
-        for (const auto& selector : orbitalOverlaySelectors) {
-            buttons +=
-                std::format(R"(<button id="{}" class="time-jump-button map-layer-button{}">{}</button>)",
-                            selector.elementIdentifier, selector.halfWidth ? " half-width" : "", selector.buttonLabel);
+    for (const auto* identifier : {"inspect", "quit", "details", "connection", "renderer", "actions"}) {
+        if (!document_->GetElementById(identifier)) {
+            shutdown();
+            return false;
         }
-        panel->SetInnerRML(buttons);
     }
-    for (const auto& selector : orbitalOverlaySelectors) {
-        attachOverlayModeButton(selector.elementIdentifier, selector.overlayMode);
+    const auto* driver = SDL_GetGPUDeviceDriver(graphicsDevice.deviceHandle());
+    document_->GetElementById("renderer")->SetInnerRML(driver ? driver : "Unknown");
+    document_->GetElementById("connection")->SetInnerRML(localControl ? "Listening" : "Off");
+    if (graphicsDevice.windowHandle()) {
+        for (const auto* identifier : {"inspect", "quit"}) {
+            document_->GetElementById(identifier)->AddEventListener(Rml::EventId::Click, this);
+        }
+    } else {
+        document_->GetElementById("actions")->SetProperty("display", "none");
     }
+    showInspector(inspectorVisible);
     document_->Show();
     return true;
 }
 
 void DiagnosticHud::shutdown() noexcept {
-    displayedProfile_.reset();
-    displayedShellInventory_.reset();
-    displayedShellProfile_.reset();
-    displayedInventory_.reset();
-    displayedFaultSurvey_.reset();
-    displayedLavaFlow_.reset();
-    displayedLavaInventory_.reset();
-    displayedLavaCell_.reset();
-    displayedMagmaFlow_.reset();
-    displayedMagmaCell_.reset();
-    displayedPlateFlow_.reset();
-    displayedReliefMaterials_.reset();
-    planetGridControls_.reset();
-    planetLandingControls_.reset();
-    planetSeedControls_.reset();
-    planetEventControls_.reset();
-    planetSurfaceInspector_.reset();
     if (document_ != nullptr) {
         document_->Close();
         document_ = nullptr;
@@ -124,42 +104,93 @@ void DiagnosticHud::shutdown() noexcept {
         interfaceLibraryInitialized_ = false;
         isInterfaceLibraryActive = false;
     }
-    timeControlListeners_.clear();
-    pendingTimeControl_.reset();
-    overlayModeListeners_.clear();
     renderBackend_.shutdown();
 }
 
 void DiagnosticHud::resizeViewport(std::uint32_t viewportWidthPixels, std::uint32_t viewportHeightPixels,
                                    float displayDensityScale) {
+    if (viewportWidthPixels_ == viewportWidthPixels && viewportHeightPixels_ == viewportHeightPixels &&
+        displayDensityScale_ == displayDensityScale) {
+        return;
+    }
     viewportWidthPixels_ = viewportWidthPixels;
     viewportHeightPixels_ = viewportHeightPixels;
-    displayDensityScale_ = (displayDensityScale > 0.0f) ? displayDensityScale : 1.0f;
+    displayDensityScale_ = displayDensityScale;
     if (context_ != nullptr) {
         context_->SetDimensions(
             Rml::Vector2i(static_cast<int>(viewportWidthPixels_), static_cast<int>(viewportHeightPixels_)));
         context_->SetDensityIndependentPixelRatio(displayDensityScale_);
     }
-    if (planetSurfaceInspector_) {
-        planetSurfaceInspector_->updateLayout(static_cast<float>(viewportWidthPixels_) / displayDensityScale_);
+}
+
+void DiagnosticHud::showInspector(bool visible) {
+    inspectorVisible_ = visible;
+    document_->GetElementById("details")->SetProperty("display", visible ? "block" : "none");
+    document_->GetElementById("inspect")->SetInnerRML(visible ? "Hide inspector   [I]" : "Open inspector   [I]");
+}
+
+void DiagnosticHud::ProcessEvent(Rml::Event& event) {
+    if (event.GetCurrentElement()->GetId() == "inspect") {
+        showInspector(!inspectorVisible_);
+    } else {
+        running_ = false;
     }
 }
 
-void DiagnosticHud::updateTelemetry(const HudClockTelemetry& telemetry) {
-    if (document_ == nullptr) {
-        return;
-    }
-    applyClockTelemetryToDocument(*document_, telemetry);
+void DiagnosticHud::movePointer(float horizontal, float vertical) {
+    context_->ProcessMouseMove(static_cast<int>(std::lround(horizontal * displayDensityScale_)),
+                               static_cast<int>(std::lround(vertical * displayDensityScale_)), 0);
 }
 
-void DiagnosticHud::renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture) {
-    if (!visible_ || !context_) {
-        return;
+void DiagnosticHud::handleEvent(const SDL_Event& event) {
+    switch (event.type) {
+    case SDL_EVENT_QUIT:
+    case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+        running_ = false;
+        break;
+    case SDL_EVENT_KEY_DOWN:
+        if (!event.key.repeat) {
+            if (event.key.key == SDLK_I) {
+                showInspector(!inspectorVisible_);
+            } else if (event.key.key == SDLK_ESCAPE) {
+                running_ = false;
+            }
+        }
+        break;
+    case SDL_EVENT_MOUSE_MOTION:
+        movePointer(event.motion.x, event.motion.y);
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        if (event.button.button == SDL_BUTTON_LEFT) {
+            movePointer(event.button.x, event.button.y);
+            if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+                context_->ProcessMouseButtonDown(0, 0);
+            } else {
+                context_->ProcessMouseButtonUp(0, 0);
+            }
+        }
+        break;
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+        context_->ProcessMouseMove(-1, -1, 0);
+        context_->ProcessMouseButtonUp(0, 0);
+        context_->ProcessMouseLeave();
+        break;
+    default:
+        break;
     }
-    context_->Update();
+}
+
+bool DiagnosticHud::renderOverlay(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* target) {
+    if (!context_->Update()) {
+        return false;
+    }
     renderBackend_.beginFrameRecording(viewportWidthPixels_, viewportHeightPixels_);
-    context_->Render();
-    renderBackend_.uploadAndDrawFrame(commandBuffer, colorTargetTexture);
+    if (!context_->Render()) {
+        return false;
+    }
+    renderBackend_.uploadAndDrawFrame(commands, target);
+    return true;
 }
 
 void DiagnosticHud::finishFrameSubmission(bool wasSubmitted) noexcept {

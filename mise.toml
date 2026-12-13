@@ -7,7 +7,7 @@ description = "Build and launch DeRivean desktop application"
 run = "mise -C @app run run"
 
 [tasks.inspect]
-description = "Build and launch DeRivean desktop application in planet generation inspector mode"
+description = "Build and launch DeRivean desktop application in inspector mode"
 run = "mise -C @app run inspect"
 
 [tasks.mcp]
@@ -27,7 +27,7 @@ description = "Check small CPU integrations"
 run = "mise -C @simulation run test-integration"
 
 [tasks.test-engine]
-description = "Run headless tick and Jolt movement checks"
+description = "Run headless camera, scheduling and Jolt checks"
 run = "mise -C @app run test-engine"
 
 [tasks.test]
@@ -35,7 +35,7 @@ description = "Run core laws and small CPU integrations"
 run = "mise -C @simulation run test"
 
 [tasks.test-gpu]
-description = "Run optional native renderer, inspector and surface checks"
+description = "Run native interface, input and GPU checks"
 run = "mise -C @app run test"
 
 [tasks.clangd]
@@ -50,7 +50,7 @@ run = [
 description = "Format all C++ sources and tests according to .clang-format"
 dir = "{{ config_root }}"
 run = """
-find @world/src @world/test @simulation/cli @simulation/src @simulation/test @engine/src @engine/test @render/src @app/src @app/test -type f \\( -name '*.cpp' -o -name '*.hpp' \\) -print0 | xargs -0 clang-format --style=file:.clang-format -i
+find @world/src @simulation/src @simulation/test @engine/src @engine/test @render/src @app/src @app/test -type f \\( -name '*.cpp' -o -name '*.hpp' \\) -print0 | xargs -0 clang-format --style=file:.clang-format -i
 """
 
 [tasks.format.tools."github:llvm/llvm-project"]
@@ -70,7 +70,7 @@ strip_components = 1
 description = "Verify all C++ sources and tests match .clang-format without modifying files"
 dir = "{{ config_root }}"
 run = """
-find @world/src @world/test @simulation/cli @simulation/src @simulation/test @engine/src @engine/test @render/src @app/src @app/test -type f \\( -name '*.cpp' -o -name '*.hpp' \\) -print0 | xargs -0 clang-format --style=file:.clang-format --dry-run --Werror
+find @world/src @simulation/src @simulation/test @engine/src @engine/test @render/src @app/src @app/test -type f \\( -name '*.cpp' -o -name '*.hpp' \\) -print0 | xargs -0 clang-format --style=file:.clang-format --dry-run --Werror
 """
 
 [tasks.format-check.tools."github:llvm/llvm-project"]
@@ -173,7 +173,8 @@ run = [
   "mise -C @app run verify-single-binary",
 ]
 
-[tasks.planet]
-quiet = true
-description = "Inspect the CPU planet without starting the game"
-run = "mise -C @simulation run planet --"
+[tasks.test-mcp]
+description = "Verify worldless startup, MCP, screenshots and shutdown against the shipping game"
+depends = ["build"]
+dir = "{{ config_root }}"
+run = "{% if os() == 'windows' %}python{% else %}python3{% endif %} @app/test/mcp/test_socket.py"

@@ -1,6 +1,6 @@
 #include "frame-capture/service/FrameArchive.hpp"
 
-#include "planet-view-mcp/fn/PlanetViewMcp.hpp"
+#include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -73,16 +73,13 @@ nlohmann::json FrameArchive::save(const PresentedFrame& frame, const std::filesy
     }
     const auto& identity = *frame.identity();
     auto path = directory / ("frame-" + std::to_string(++sequence) + ".png");
-    const nlohmann::json metadata{
-        {"worldRunIdentifier", identity.worldRunIdentifier},
-        {"snapshotRevision", identity.snapshotRevision},
-        {"elapsedClock",
-         {{"epochSeconds", identity.elapsedClock.epochSeconds}, {"localSeconds", identity.elapsedClock.localSeconds}}},
-        {"width", surface->w},
-        {"height", surface->h},
-        {"view", describePlanetView(identity.view)},
-        {"path", encodePath(path)}};
+    const nlohmann::json metadata{{"width", surface->w},
+                                  {"height", surface->h},
+                                  {"inspectorVisible", identity.inspectorVisible},
+                                  {"path", encodePath(path)}};
     writing = std::async(std::launch::async, [this, path = std::move(path), surface = std::move(surface)]() mutable {
+        engine::threading::applyCurrentThreadQualityOfService(
+            engine::threading::ThreadQualityOfService::EfficiencyCore);
         // Only this writer touches the archive until joined by finish() or destruction.
         constexpr std::size_t retainedFrames = 8;
         auto temporary = path;

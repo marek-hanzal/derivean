@@ -15,18 +15,19 @@ depends = ["build"]
 run = "../.out/app/derivean --mcp"
 
 [tasks.inspect]
-description = "Build and launch native DeRivean desktop application in planet generation inspector mode"
+description = "Build and launch native DeRivean desktop application in inspector mode"
 depends = ["build"]
-run = "../.out/app/derivean --generation-inspector --mcp"
+run = "../.out/app/derivean --inspect --mcp"
 
 [tasks.test]
-description = "Build and run unified production GPU, surface, globe, eclipse, and HUD verification suite"
+description = "Build and run GPU interface and desktop input checks"
 run = "([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) && xmake build derivean-gpu-tests && ../.out/app/derivean-gpu-tests"
 
 [tasks.verify-single-binary]
 description = "Release check: verify zero non-system dynamic library dependencies on macOS"
 depends = ["build"]
 run = """
+python3 test/verify_resources.py ../.out/app/derivean || exit 1
 ls -lh ../.out/app/derivean
 otool -L ../.out/app/derivean
 if otool -L ../.out/app/derivean | tail -n +2 | grep -v -E '^[[:space:]]+(/System/Library/|/usr/lib/)'; then
@@ -37,5 +38,5 @@ echo "OK: 100% single-binary static link (system frameworks only)."
 """
 
 [tasks.test-engine]
-description = "Verify engine ticks and collisions without creating a graphics device"
+description = "Verify camera math, thread scheduling and Jolt initialization without creating a graphics device"
 run = "([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) && xmake build derivean-engine-tests && ../.out/engine/derivean-engine-tests"

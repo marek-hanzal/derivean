@@ -8,7 +8,6 @@
   },
   "path": [
     "@world/src",
-    "@simulation/cli",
     "@simulation/src",
     "@engine/src",
     "@render/src",

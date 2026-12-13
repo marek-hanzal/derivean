@@ -1,4 +1,4 @@
--- Authoritative playable world, voxel surface layers (1/8 m + 1/16 vertical), globe projection, and camera (`derivean-engine`).
+-- Camera, worker scheduling and Jolt lifecycle.
 
 -- When cross-compiling Windows x64 on macOS via LLVM + xwin, xmake-repo's joltphysics invokes
 -- CMake (which looks for Visual Studio) and emits MSVC-only /arch:AVX2 + /MD flags. Build the same
@@ -69,7 +69,7 @@ target("Jolt")
 else
     local jolt = {double_precision = true, object_stream = false}
     if is_plat("windows") then
-        -- The engine compiles Jolt's headers with the simulation's /arch:AVX2, and Jolt passes DVec3 by
+        -- The engine compiles Jolt's headers with /arch:AVX2, and Jolt passes DVec3 by
         -- value only with AVX, so the library is built for the same instruction set.
         for _, set in ipairs({"sse4_1", "sse4_2", "avx", "avx2", "f16c", "fmadd", "lzcnt", "tzcnt"}) do jolt["inst_" .. set] = true end
     end
@@ -84,7 +84,6 @@ target("derivean-engine")
     set_languages("cxx23")
     add_files("src/**.cpp")
     add_includedirs("src", {public = true})
-    add_deps("derivean-simulation")
     add_packages("glm", "joltphysics", {public = true})
 
 target("derivean-engine-tests")

@@ -43,11 +43,6 @@ bool verifyFrameAndClock() {
     const auto configuration = makeInitialOrbitConfiguration();
     const auto sky = evaluatePlanetSkyAstronomy(configuration, boundary);
     const auto matching = evaluateSolarCorona(boundary, sky.planet.wrappedSpinPhaseRadians);
-    auto volumeConfiguration = configuration;
-    volumeConfiguration.modernSolarCoronaDensityModel = SolarCoronaDensityModel::PredictiveScienceEclipse2020;
-    const auto volume = evaluatePlanetSkyAstronomy(volumeConfiguration, boundary).solarCorona;
-    const auto earlyVolume =
-        evaluatePlanetSkyAstronomy(volumeConfiguration, {boundary.epochSeconds, -0.125}).solarCorona;
     return isClose(anchor.primeMeridianDirectionUnit, expectedPrime) &&
            isClose(anchor.positiveLongitudeDirectionUnit, expectedLongitude) &&
            isClose(anchor.northDirectionUnit, expectedNorth) &&
@@ -62,11 +57,6 @@ bool verifyFrameAndClock() {
            reSplit.wrappedPrimeMeridianAngleRadians == shortAdvance.wrappedPrimeMeridianAngleRadians &&
            shortAdvance.wrappedPrimeMeridianAngleRadians > anchor.wrappedPrimeMeridianAngleRadians &&
            previous.wrappedPrimeMeridianAngleRadians < anchor.wrappedPrimeMeridianAngleRadians &&
-           previous.densityModel == SolarCoronaDensityModel::Unavailable &&
-           sky.solarCorona.densityModel == SolarCoronaDensityModel::SaitoQuietSun &&
-           volume.densityModel == SolarCoronaDensityModel::PredictiveScienceEclipse2020 &&
-           earlyVolume.densityModel == SolarCoronaDensityModel::Unavailable &&
-           isClose(volume.primeMeridianDirectionUnit, matching.primeMeridianDirectionUnit) &&
            isClose(sky.solarCorona.primeMeridianDirectionUnit, matching.primeMeridianDirectionUnit) &&
            isClose(sky.solarCorona.northDirectionUnit, matching.northDirectionUnit);
 }

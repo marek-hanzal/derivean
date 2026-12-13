@@ -8,7 +8,7 @@
 
 namespace derivean::application {
 
-// The image and its physical identity are published together after submission.
+// The image and its interface state are published together after submission.
 // Only the render thread can replace or download the texture.
 class PresentedFrame {
   public:

@@ -1,0 +1,21 @@
+<rml>
+<head>
+    <title>DeRivean</title>
+    <link type="text/rcss" href="desktop.rcss"/>
+</head>
+<body>
+    <div id="status">
+        <div id="brand"><div id="mark"></div>DeRivean</div>
+        <div id="headline">No planet available</div>
+        <div id="reason">This build has no planetary simulation.</div>
+        <div id="details">
+            <div class="row"><span id="renderer"></span>Graphics driver</div>
+            <div class="row"><span id="connection"></span>Local MCP</div>
+        </div>
+        <div id="actions">
+            <button id="inspect">Open inspector   [I]</button>
+            <button id="quit">Quit   [Esc]</button>
+        </div>
+    </div>
+</body>
+</rml>

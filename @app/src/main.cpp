@@ -1,95 +1,57 @@
+#include "desktop/fn/RunDesktop.hpp"
 #include "mcp/service/McpSession.hpp"
-#include "planet-session/fn/PlanetInputs.hpp"
-#include "planet-session/schema/PlanetLaunchMode.hpp"
-#include "planet-surface/fn/RunPlanetSurface.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <cstdio>
+#include <memory>
 #include <string_view>
 
 static int runApplication(int argumentCount, char** argumentValues) {
-    bool enableMcp = false;
+    using namespace derivean::application;
+    bool localControl = false;
     bool headless = false;
-    derivean::simulation::planet::CheckpointOptions checkpoint;
-    bool capacityProvided = false;
-    bool seedProvided = false;
-    derivean::simulation::planet::PlanetConfiguration configuration{};
-    auto launchMode = derivean::application::PlanetLaunchMode::Player;
+    bool inspect = false;
     for (int argumentIndex = 1; argumentIndex < argumentCount; ++argumentIndex) {
         const std::string_view option = argumentValues[argumentIndex];
-        if ((option == "--load-checkpoint" || option == "--save-checkpoint") && argumentIndex + 1 < argumentCount) {
-            auto& destination = option == "--load-checkpoint" ? checkpoint.load : checkpoint.save;
-            const std::string_view value = argumentValues[++argumentIndex];
-            if (!destination.empty() || value.empty() || value.starts_with("--")) {
-                std::fprintf(stderr, "Expected a single checkpoint path.\n");
-                return 1;
-            }
-            destination = std::filesystem::path(value);
-        } else if (option == "--resident-blocks" && !capacityProvided && argumentIndex + 1 < argumentCount) {
-            const auto blocks = derivean::application::parsePlanetInput(argumentValues[++argumentIndex]);
-            if (!blocks || !*blocks) {
-                std::fprintf(stderr, "Expected a positive checkpoint cache size.\n");
-                return 1;
-            }
-            capacityProvided = true;
-            checkpoint.residentBlocks = *blocks;
-        } else if (option == "--mcp" && !enableMcp) {
-            enableMcp = true;
+        if (option == "--mcp" && !localControl) {
+            localControl = true;
         } else if (option == "--headless" && !headless) {
             headless = true;
-        } else if (option == "--seed" && !seedProvided && argumentIndex + 1 < argumentCount) {
-            const auto value = derivean::application::parsePlanetInput(argumentValues[++argumentIndex]);
-            if (!value) {
-                std::fprintf(stderr, "Expected an unsigned decimal integer.\n");
-                return 1;
-            }
-            configuration.seed = *value;
-            seedProvided = true;
-        } else if (option == "--generation-inspector" &&
-                   launchMode == derivean::application::PlanetLaunchMode::Player) {
-            launchMode = derivean::application::PlanetLaunchMode::GenerationInspector;
+        } else if (option == "--inspect" && !inspect) {
+            inspect = true;
+        } else if (option == "--load-checkpoint" || option == "--save-checkpoint") {
+            std::fprintf(stderr, "[application] Incompatible checkpoint. No planet available. No file was opened.\n");
+            return 1;
         } else {
-            std::fprintf(stderr, "Usage: derivean [--seed N] [--generation-inspector] [--load-checkpoint "
-                                 "PATH] [--resident-blocks N] [--mcp [--headless] [--save-checkpoint PATH]]\n");
+            std::fprintf(stderr, "Usage: derivean [--inspect] [--mcp [--headless]]\n");
             return 1;
         }
     }
-    if ((!checkpoint.load.empty() && seedProvided) ||
-        (capacityProvided && checkpoint.load.empty() && checkpoint.save.empty()) ||
-        (!checkpoint.save.empty() && !enableMcp)) {
-        std::fprintf(stderr, "Checkpoints supply the seed. Saving requires --mcp.\n");
-        return 1;
-    }
-    if (headless && !enableMcp) {
+    if (headless && !localControl) {
         std::fprintf(stderr, "[application] --headless requires --mcp. Use --mcp --headless.\n");
         return 1;
     }
-    derivean::application::McpSession mcp;
-    if (enableMcp && !mcp.open()) {
-        std::fprintf(stderr, "[mcp] Could not open a private local socket.\n");
-        return 1;
-    }
+
+    McpSession connection;
     if (headless) {
 #ifdef __APPLE__
         SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");
 #endif
-        return derivean::application::runPlanetSurface(nullptr, launchMode, &mcp, configuration, checkpoint);
+        return runDesktop(nullptr, inspect, &connection);
     }
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "[application] SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
-    SDL_Window* mainWindow =
-        SDL_CreateWindow("DeRivean", 1440, 900, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
-    if (mainWindow == nullptr) {
-        std::fprintf(stderr, "[application] SDL_CreateWindow failed: %s\n", SDL_GetError());
+    const std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
+        SDL_CreateWindow("DeRivean", 1440, 900, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY),
+        SDL_DestroyWindow);
+    if (!window || !SDL_SetWindowMinimumSize(window.get(), 480, 380)) {
+        std::fprintf(stderr, "[application] Window creation failed: %s\n", SDL_GetError());
         return 1;
     }
-    const int exitCode = derivean::application::runPlanetSurface(mainWindow, launchMode, enableMcp ? &mcp : nullptr,
-                                                                 configuration, checkpoint);
-    SDL_DestroyWindow(mainWindow);
-    return exitCode;
+    return runDesktop(window.get(), inspect, localControl ? &connection : nullptr);
 }
 
 int main(int argumentCount, char** argumentValues) {

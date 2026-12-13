@@ -3,9 +3,6 @@
 
 add_requires("libsdl3 release-3.4.22", {configs = {shared = false}})
 add_requires("glm 1.0.3")
-includes("packages/WebpDecoder.lua")
-add_requires("derivean-webp-decoder 1.6.0", {system = false})
-
 target("derivean-render")
     set_kind("static")
     set_warnings("all", "extra")
@@ -14,7 +11,6 @@ target("derivean-render")
     add_includedirs("src", {public = true})
     add_deps("derivean-engine")
     add_packages("libsdl3", "glm", {public = true})
-    add_packages("derivean-webp-decoder")
 
     on_load(function (target)
         local embeddedOutputPath = path.join(os.scriptdir(), "../.out/embedded/RenderResources.cpp")
@@ -99,21 +95,6 @@ target("derivean-render")
                 end
                 table.insert(entries, { key = "shader/" .. stemPath, file = path.unix(path.absolute(outputPath)) })
             end
-        end
-
-        local assetDirectory = path.join(renderDirectory, "assets")
-        local imageFiles = os.files(path.join(assetDirectory, "**.webp"))
-        table.sort(imageFiles)
-        for _, imagePath in ipairs(imageFiles) do
-            local relativePath = path.unix(path.relative(imagePath, assetDirectory))
-            table.insert(entries, {key = "image/" .. relativePath, file = path.unix(path.absolute(imagePath))})
-        end
-
-        local volumeFiles = os.files(path.join(assetDirectory, "**.r16f"))
-        table.sort(volumeFiles)
-        for _, volumePath in ipairs(volumeFiles) do
-            local relativePath = path.unix(path.relative(volumePath, assetDirectory))
-            table.insert(entries, {key = "volume/" .. relativePath, file = path.unix(path.absolute(volumePath))})
         end
 
         os.mkdir(path.directory(embeddedOutputPath))

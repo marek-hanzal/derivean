@@ -1,6 +1,6 @@
 #include "planet-calendar/fn/ReadPlanetCalendarDate.hpp"
 
-#include "planet-chronology/fn/PlanPlanetAdvance.hpp"
+#include "planet-chronology/fn/ReachedReferenceEpoch.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -9,7 +9,7 @@
 namespace derivean::simulation::chronology {
 
 std::optional<PlanetCalendarDate> readPlanetCalendarDate(const time::SimulationClock& confirmed) noexcept {
-    if (!isPlanetGenerationComplete(confirmed)) {
+    if (!reachedReferenceEpoch(confirmed)) {
         return std::nullopt;
     }
     using namespace std::chrono;
