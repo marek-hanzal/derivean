@@ -14,7 +14,7 @@ namespace derivean::application {
 [[nodiscard]] inline engine::surfaceExplorer::SurfaceExplorer requestedSurfacePose(
     const PlanetSurfaceSessionState& session) {
     auto pose = session.explorer;
-    if (!session.motion.inputs.empty()) {
+    if (!session.motion.inputs.empty() && !(session.steppingPlayer && session.playerTickPending)) {
         const auto& latest = session.motion.inputs.back();
         pose.yawRadians = latest.yawRadians;
         pose.pitchRadians = latest.pitchRadians;

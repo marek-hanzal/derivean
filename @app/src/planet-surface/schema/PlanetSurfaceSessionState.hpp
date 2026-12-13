@@ -64,6 +64,8 @@ struct PlanetSurfaceSessionState {
     std::uint64_t playerPlacementRevision = 0;
     simulation::time::SimulationClock playerTargetClock{};
     bool playerTickPending = false;
+    // A single paused control step owns the input queue from reservation through the worker's release.
+    bool steppingPlayer = false;
     bool playerMotionFailed = false;
     std::optional<orbit::DesktopTimeControl> queuedJump;
     std::uint64_t liveOriginNanoseconds = 0;

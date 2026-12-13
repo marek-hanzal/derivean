@@ -27,6 +27,9 @@ using namespace simulation::chronology;
 using TimeAction = orbit::DesktopTimeControl::Action;
 
 void startLiveSource(PlanetSurfaceSessionState& session) {
+    if (session.steppingPlayer) {
+        return;
+    }
     if (!session.runningClock) {
         session.liveOriginNanoseconds = SDL_GetTicksNS();
         session.runningClock = true;
@@ -71,6 +74,9 @@ bool beginPlanetTick(PlanetSurfaceSessionState& session, const SimulationClock& 
 } // namespace
 
 const char* requestPlanetAdvance(PlanetSurfaceSessionState& session, double durationSeconds) {
+    if (session.steppingPlayer) {
+        return "Wait for the current player step to finish.";
+    }
     if (isPlanetGenerationComplete(session.timeline.confirmedClock) && durationSeconds > maximumLiveAdvanceSeconds) {
         return "Live fast-forward is limited to one Julian year per request.";
     }

@@ -1,10 +1,11 @@
-// 258 lines keep the single native tools/list response and its conditional tool schemas together.
+// 270 lines keep the single native tools/list response and its conditional tool schemas together.
 #include "mcp/fn/ListMcpTools.hpp"
 
 #include "planet-cell-mcp/constant/PlanetCellMcpLimits.hpp"
 #include "planet-cell-mcp/constant/PlanetCellQueryFieldDescriptors.hpp"
 #include "planet-event-mcp/constant/PlanetEventMcpLimits.hpp"
 #include "planet-view-mcp/fn/PlanetViewMcp.hpp"
+#include "surface-control-mcp/fn/ControlPlayerMcp.hpp"
 #include "surface-visit-mcp/fn/VisitSurfaceMcp.hpp"
 #include "world-grid/constant/Resolution.hpp"
 
@@ -88,6 +89,17 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             surfaceVisitProperties(),
             {"worldRunIdentifier", "snapshotRevision", "latitudeDegrees", "longitudeDegrees", "yawDegrees",
              "pitchDegrees"}));
+    }
+    if (tools.controlPlayer) {
+        definitions.push_back(buildToolDefinition(
+            "game_control_player",
+            "On the paused live surface use the identifiers from game_get_state. Optional camera angles and flight "
+            "mode persist. Axes default to zero and release automatically. Send just the identifiers to clear input. "
+            "Positive seconds admit one planet tick with normal player collisions. See player.walkMetersPerSecond "
+            "and player.flightMetersPerSecond. Forward and lateral share a unit limit. Obstacles can shorten travel. "
+            "Poll game_get_state while player.controlPending. Check ready, player.stopped and no player.failed. "
+            "The game stays paused. Resume with game_set_running after completion.",
+            playerControlProperties(), {"worldRunIdentifier", "snapshotRevision"}));
     }
     if (tools.setView) {
         definitions.push_back(buildToolDefinition(

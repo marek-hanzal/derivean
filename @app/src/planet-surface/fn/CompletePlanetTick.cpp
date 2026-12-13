@@ -80,6 +80,10 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
     const bool enteringLivePlay = generating && isPlanetGenerationComplete(target);
     const bool committed = engine::commitSimulationTick(session.timeline, target, [&]() noexcept {
         session.playerTargetClock = reservedPlayerClock(session);
+        if (session.steppingPlayer) {
+            // A paused keyboard jump must not carry into the first interval of the exclusive command.
+            session.motion.held = {};
+        }
         session.navigation = navigation;
         session.planetState = std::move(next);
         // Landing and movement can finish after admission. Only the current pose
@@ -111,6 +115,10 @@ bool publishPlanetTick(PlanetSurfaceSessionState& session, PlanetStepResult& res
 void rejectPlanetTick(PlanetSurfaceSessionState& session) {
     std::fprintf(stderr, "[surface] Rejected tick at %.17g + %.17g s.\n", session.timeline.targetClock.epochSeconds,
                  session.timeline.targetClock.localSeconds);
+    if (session.steppingPlayer) {
+        session.motion.inputs.clear();
+        session.steppingPlayer = false;
+    }
     engine::rejectSimulationTick(session.timeline);
     session.planetWorker->discardPending();
     finishRequest(session);

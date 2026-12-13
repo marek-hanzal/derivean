@@ -217,6 +217,10 @@ nlohmann::json invokeMcpTool(const nlohmann::json& parameters, const McpTools& t
         if (const auto* error = tools.visitSurface(arguments)) {
             return buildToolError(error);
         }
+    } else if (name == "game_control_player" && tools.controlPlayer) {
+        if (const auto* error = tools.controlPlayer(arguments)) {
+            return buildToolError(error);
+        }
     } else if (name == "game_set_running") {
         if (arguments.size() != 1 || !arguments.contains("running") || !arguments["running"].is_boolean()) {
             return buildToolError("Supply one boolean argument named running.");
