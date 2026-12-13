@@ -58,7 +58,7 @@ bool verifySurfaceHeightInspector(ui::DiagnosticHud& inspector, Rml::Context& co
     }
     inspector.resizeViewport(1600, 1200, 2.f);
     context.Update();
-    const auto expected = std::string("-1.2345678901234567e-12 m");
+    const auto expected = std::string("-1.234568e-12 m");
     auto tinyPlanet = surfaceHeightFixture(initial, 1.2345678901234567e-12);
     std::swap(session.planetState, tinyPlanet);
     auto tiny = buildPlanetSessionMap(session.planetState, 3, 1, 3);

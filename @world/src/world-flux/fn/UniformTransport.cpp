@@ -78,8 +78,16 @@ bool transportUniformStocks(std::span<const StockEdge> edges, std::span<const Qu
         if (!withdraw(opening[donor], outgoing[donor], transfer) || !postChange(incoming[receiver], transfer)) {
             return false;
         }
-        if (transferred && !postChange(records[index], transfer, reverse)) {
-            return false;
+        if (transferred) {
+            // Each face is written once. withdraw checked every reversed channel.
+            if (reverse) {
+                transfer.mass = -transfer.mass;
+                transfer.internalEnergy = -transfer.internalEnergy;
+                for (auto& component : transfer.momentum) {
+                    component = -component;
+                }
+            }
+            records[index] = transfer;
         }
     }
 
