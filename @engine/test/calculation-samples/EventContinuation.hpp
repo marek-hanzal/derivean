@@ -9,6 +9,9 @@ struct EventContinuation {
     double receivedJoules = 0;
     double pendingJoules = 0;
 
+    double independentIntegralJoules = 0;
+    double alertJoules = 0;
+
     bool operator==(const EventContinuation&) const = default;
 };
 } // namespace derivean::engine::test

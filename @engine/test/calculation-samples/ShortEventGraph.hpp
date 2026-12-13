@@ -1,5 +1,6 @@
 #pragma once
 #include "CalculationPorts.hpp"
+#include <limits>
 
 namespace derivean::engine::test::samples {
 // #467 control only. The physical clock is measured from the event's exact origin.
@@ -9,6 +10,11 @@ using Pending = Energy<"pending", Origin::committed>;
 using NoFeedback = Energy<"initialReturn", Origin::committed>;
 using Previous = Energy<"previousReturn", Origin::previous>;
 using Feedback = Energy<"returnEstimate">;
+using Sample = Field<"eventSample", Quantity::context, Scope::interval, Origin::committed>;
+using Horizon = Field<"forecastHorizon", Quantity::intervalPosition, Scope::interval>;
+using ObservationTime = Field<"observationTime", Quantity::intervalPosition, Scope::interval>;
+using Alert = Changes<"provisionalAlert">;
+using AlertEnergy = Energy<"alertEnergy">;
 using Forecast = Energy<"energyAfterReturn">;
 using Observed = Energy<"downstreamEnergy">;
 using Forward = Request<"forward", Stocks>;
@@ -26,8 +32,11 @@ inline constexpr std::uint64_t lowerArea = 1;
 inline constexpr std::uint64_t upperArea = 2;
 
 // All control cuts are small exact fractions in the local interval, even at the planetary epoch.
-inline interval::IntervalPosition cutAt(const Context& context, const clock::ExactSeconds& offsetSeconds) {
-    const auto fraction = offsetSeconds / context.value.physicalInterval.durationSeconds;
+inline interval::IntervalPosition cutAt(const auto& context, const clock::ExactSeconds& offsetSeconds) {
+    const clock::ExactSeconds fraction = offsetSeconds / context.value.physicalInterval.durationSeconds;
+    if (fraction < 0 || fraction > 1 || denominator(fraction) > std::numeric_limits<std::uint64_t>::max()) {
+        throw std::runtime_error("event cut outside the small rational control");
+    }
     return interval::bindPosition(context.value.interval, {numerator(fraction).convert_to<std::uint64_t>(),
                                                            denominator(fraction).convert_to<std::uint64_t>()})
         .value();
@@ -40,12 +49,9 @@ inline auto release(const Context& context, const Pulse& pulse, const Received& 
     Forward requests;
     if (range.beginSeconds < 3) {
         const auto untilStart = 3 - range.beginSeconds;
-        if (range.durationSeconds >= untilStart) {
-            const auto start = cutAt(context, untilStart);
-            changes.value.push_back({upperArea, start});
-            if (range.durationSeconds > untilStart) {
-                decision.value = {CalculationAction::split, start};
-            }
+        decision.value.action = CalculationAction::sleep;
+        if (range.durationSeconds > untilStart) {
+            decision.value.position = cutAt(context, untilStart);
         }
     } else if (pulse.value > received.value) {
         const clock::ExactSeconds remaining = clock::ExactSeconds{pulse.value - received.value} / forwardWatts;
@@ -59,6 +65,10 @@ inline auto release(const Context& context, const Pulse& pulse, const Received& 
                                       upperArea,
                                       {{}, joules}});
         }
+    }
+    // Wake the receiver on the first contributing interval. Later cuts inherit that activation.
+    if (!requests.value.empty() && received.value == 0) {
+        changes.value.push_back({upperArea, interval::bindPosition(context.value.interval, {0, 1}).value()});
     }
     return std::tuple{requests, changes, decision};
 }
@@ -121,22 +131,38 @@ inline auto receive(const Context& context, const Received& received, const Pend
     return std::tuple{total, remaining, changes, decision};
 }
 
-// The dependent branch projects the accepted transfer to the end of the remaining pulse and return.
-// In a new iteration the common balance replaces the previous trial, including its effect on A.
-inline Forecast forecast(const Settlement& settlement, const Previous& previous, const Pulse& pulse,
-                         const Received& received) {
+// Project the trial settlement to the end of B's pending return, capped by the current sample.
+// Both trials project to the same physical time. Only the previous iteration's flow estimate changes.
+inline auto forecast(const Context& context, const Sample& sample, const Settlement& settlement,
+                     const Previous& previous, const Pending& pending, const Pulse& pulse, const Received& received) {
+    const auto& range = context.value.physicalInterval;
+    const auto& root = sample.value.physicalInterval;
+    const auto end = range.beginSeconds + range.durationSeconds;
+    const auto responseEnd = range.beginSeconds + clock::ExactSeconds{pending.value} / returnWatts;
+    const auto horizon = std::min(root.beginSeconds + root.durationSeconds, std::max(end, responseEnd));
+    const auto seconds = (horizon - end).convert_to<double>();
     const auto lower = amountAt(settlement.value.stocks, lowerArea).internalEnergyJoules;
     const auto stillToSend = pulse.value - received.value - approvedJoules(settlement, lowerArea);
     const auto stillToReturn = previous.value - approvedJoules(settlement, upperArea);
-    return {lower - stillToSend + stillToReturn};
+    const auto projected =
+        lower - std::min(stillToSend, seconds * forwardWatts) + std::min(stillToReturn, seconds * returnWatts);
+    return std::tuple{Forecast{projected}, Horizon{cutAt(sample, horizon - root.beginSeconds)}};
 }
 
-inline auto checkFeedback(const Forecast& prediction, const Pending& pending, const Previous& previous) {
+inline auto checkFeedback(const Context& context, const Forecast& prediction, const Horizon& horizon,
+                          const Pending& pending, const Previous& previous) {
     Decision<"convergence"> decision;
+    Alert alert;
     if (previous.value != pending.value) {
         decision.value = {CalculationAction::repeat};
+        alert.value.push_back({4, interval::bindPosition(context.value.interval, {1, 1}).value()});
     }
-    return std::tuple{Observed{prediction.value}, Feedback{pending.value}, decision};
+    return std::tuple{Observed{prediction.value}, ObservationTime{horizon.value}, Feedback{pending.value}, decision,
+                      alert};
+}
+
+inline AlertEnergy relay(const Observed& observed) {
+    return {observed.value};
 }
 
 inline Energy<"independentResult"> independent(const Context& context) {
@@ -144,10 +170,11 @@ inline Energy<"independentResult"> independent(const Context& context) {
 }
 
 using ShortEventGraph =
-    Graph<Source<Context>, Source<Stocks>, Source<Received>, Source<Pending>, Source<Pulse>, Source<NoFeedback>,
-          Node<"pulse", "lower", release>, Node<"return", "lower", returnEnergy>,
+    Graph<Source<Context>, Source<Sample>, Source<Stocks>, Source<Received>, Source<Pending>, Source<Pulse>,
+          Source<NoFeedback>, Node<"pulse", "lower", release>, Node<"return", "lower", returnEnergy>,
           Balance<"balance", "lower", settleEvent, Stocks>, Publish<Settlement>, Node<"receive", "upper", receive>,
           Publish<Onset>, Wake<Onset, "upper">, Publish<Reaction>, Wake<Reaction, "lower">,
-          Node<"forecast", "lower", forecast>, Node<"downstream", "lower", checkFeedback>,
+          Node<"forecast", "lower", forecast>, Node<"downstream", "lower", checkFeedback>, Publish<Alert>,
+          Wake<Alert, "provisional">, Publish<Observed>, Node<"relay", "provisional", relay>,
           Iteration<Previous, NoFeedback, Feedback>, Node<"independent", "isolated", independent>>;
 } // namespace derivean::engine::test::samples
