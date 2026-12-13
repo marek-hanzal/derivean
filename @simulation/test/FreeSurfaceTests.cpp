@@ -1,4 +1,4 @@
-// 739 lines. One equal-density fixture follows both interface loads through relaxation, seams and joint bounds.
+// 746 lines. One equal-density fixture follows both interface loads through relaxation, seams and joint bounds.
 #include "SimulationTestSupport.hpp"
 #include "free-surface/fn/FreeSurface.hpp"
 #include "free-surface/fn/SurfaceInputs.hpp"
@@ -376,13 +376,19 @@ void checkUplift(int& failures) {
         requireSimulationNear(failures, "Flat upper head", state.workspace.plate.exchange.at(center).excessHeadMeters,
                               0., 1.e-9, "m");
         const auto opening = state.workspace.surfaceKilograms;
+        const auto lowerOpening = state.workspace.basalKilograms;
         requireSimulationCondition(failures, sign * opening.at(edgeIndex(state, center, center + 1)) > 0.,
                                    "Upper stock opposes the basal pulse in either direction");
         for (auto& mass : state.workspace.surfaceKilograms) {
             mass *= 2.;
         }
-        requireSimulationCondition(failures, limit(state) && state.workspace.surfaceKilograms == opening,
-                                   "Doubled requests exhaust the opening pressure budget");
+        for (auto& mass : state.workspace.basalKilograms) {
+            mass *= 2.;
+        }
+        requireSimulationCondition(failures,
+                                   limit(state) && state.workspace.surfaceKilograms == opening &&
+                                       state.workspace.basalKilograms == lowerOpening,
+                                   "Doubled requests exhaust the opening pressure budget on both cuts");
         collectChanges(state);
         requireSimulationNear(failures, "Basal support inferred from signed mass received",
                               state.changes[center] / massScale, sign * share * support.basalMeters, 1.e-4, "m");
