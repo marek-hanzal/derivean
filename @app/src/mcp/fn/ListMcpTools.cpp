@@ -1,3 +1,4 @@
+// 258 lines keep the single native tools/list response and its conditional tool schemas together.
 #include "mcp/fn/ListMcpTools.hpp"
 
 #include "planet-cell-mcp/constant/PlanetCellMcpLimits.hpp"
@@ -45,7 +46,7 @@ nlohmann::json listMcpTools(const McpTools& tools) {
                 "ends after a step. probedCell.surfaceHeightMeters is signed outward from the reference sphere. "
                 "probedCell.shellThicknessMeters describes the full column. probedCell.silicateStrength reports "
                 "local strength at the map depth. supportDurationSeconds is the held load duration. "
-                "probedCell.faults and probedCell.plates match the sections and motion in game_get_planet_cell. ") +
+                "probedCell.relief, faults and plates match the same fields under game_get_planet_cell.volume. ") +
                 tools.readingsDescription),
         buildToolDefinition(
             "game_step",
@@ -95,6 +96,8 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "The solar-energy layer has no data when game_get_state reports null solarEnergyIntervalSeconds. "
             "surface-height shows signed rock surface height (m) from the reference sphere, independent of depth. "
             "Blue is below, red above. Zero at initialization. "
+            "relief shows dry surface height (fill) and basal displacement (dots) on separate signed scales, "
+            "purple below to amber above. Arrows show accepted horizontal surface motion when available. "
             "cell-volume samples the world grid at depthMeters along each surface cell center ray (km³). "
             "cell-area shows each surface cell in km². At depthMeters, material identifies the stock, "
             "density shows mass per owner volume (kg/m³) and specific-internal-energy shows energy per mass (J/kg). "
@@ -140,6 +143,9 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "volume at the selected depth. Coordinates sample the exact ray. An index samples the cell center "
             "as on the map. volume.voxel reports cube geometry, leaf intersections and exterior in cubic meters. "
             "volume.surfaceHeightMeters is the signed rock surface height above the reference sphere at that cell. "
+            "volume.relief gives surface and base offsets from R and 63R/64 (+ up), upper thickness, densities and "
+            "pressure anomaly at the compensation radius. Its optional change reports net mass gains (positive in) "
+            "and the two contributions to height change over the measured interval. "
             "volume.materialProfile reports owner portions, densityKilogramsPerCubicMeter and point "
             "specificInternalEnergyJoulesPerKilogram. For known materials, specificEnergyDeviationJoulesPerKilogram "
             "is the signed difference from that material's initial mean (J/kg). "
@@ -154,6 +160,8 @@ nlohmann::json listMcpTools(const McpTools& tools) {
             "rates by face, buoyancy and viscous resistance at interval start, and actual mixingHeatGainJoules. "
             "resolvedTransportApplied indicates resolved transport. outwardMassKilograms gives the six actual "
             "transfers in the same face order, positive out of the volume. "
+            "outwardSurfaceMassCounts (layer 3) and outwardBasalMassCounts (layer 2) report the lateral "
+            "adjustments included in those transfers, in exact counts with massFractionBits. "
             "volume.plates reports the current region, accepted surface and layer motion, four interfaces and "
             "material markers ending in this column. The layer is null outside silicate. "
             "volume.faults.traces includes closed sections. atDepth tests the cut against their vertical extent. "

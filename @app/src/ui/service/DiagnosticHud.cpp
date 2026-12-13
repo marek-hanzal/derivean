@@ -100,6 +100,7 @@ void DiagnosticHud::shutdown() noexcept {
     displayedInventory_.reset();
     displayedFaultSurvey_.reset();
     displayedPlateFlow_.reset();
+    displayedReliefMaterials_.reset();
     planetGridControls_.reset();
     planetLandingControls_.reset();
     planetSeedControls_.reset();

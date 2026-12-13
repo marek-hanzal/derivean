@@ -95,6 +95,7 @@
 
 #surface-layer-buttons button.half-width {
     width: 49%;
+    padding: 3dp 1dp;
     text-align: center;
 }
 
@@ -107,6 +108,7 @@
     pointer-events: auto;
 }
 
+#relief-legend,
 #plate-legend,
 #fault-legend,
 #mantle-reading,
@@ -126,6 +128,7 @@
     overflow-y: auto;
 }
 
+#relief-legend div,
 #voxel-reading div {
     display: block;
     margin-top: 2dp;
@@ -205,6 +208,8 @@
     margin-bottom: 0;
 }
 
+#relief-change,
+#relief-neighbors,
 #plate-contacts .metric-value,
 #plate-markers {
     border-top: 1dp #243044a8;

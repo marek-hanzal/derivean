@@ -67,6 +67,7 @@ namespace derivean::render::world {
     const PlanetSurfaceMap& map, engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
     switch (mode) {
+    case Mode::Relief: // The surface and the base use independent signed scales.
     case Mode::Plates:
     case Mode::Faults: // Finite traces have no scalar value per cell.
     case Mode::NaturalSurface:
@@ -110,6 +111,18 @@ namespace derivean::render::world {
     const auto& survey = *map.mantleFlow->plateSurvey;
     return survey.columns.size() == map.grid->totalCellCount && survey.interfaces.size() == 2 * survey.columns.size() &&
            survey.layers.size() == map.mantleFlow->motions->size();
+}
+
+[[nodiscard]] inline bool hasRelief(const PlanetSurfaceMap& map) noexcept {
+    if (!map.grid || !map.inventory || map.inventory->grid != map.grid || !map.hydrostaticProfile ||
+        !coversPlanetGrid(map.surfaceHeight, *map.grid)) {
+        return false;
+    }
+    // Empty offsets denote the undisplaced interface at the reference radius.
+    const auto& base = map.inventory->basalDisplacementsMeters;
+    return base.size() == map.inventory->surfaceDisplacementsMeters.size() &&
+           (base.size() == map.grid->totalCellCount || (base.empty() && !map.mantleFlow)) &&
+           (!map.mantleFlow || !map.mantleFlow->plateSurvey || hasPlateSurvey(map));
 }
 
 [[nodiscard]] inline bool hasFaultSurvey(const PlanetSurfaceMap& map) noexcept {
@@ -178,7 +191,8 @@ namespace derivean::render::world {
 [[nodiscard]] inline engine::camera::OrbitalDiagnosticOverlayMode availableDepthLayer(
     const PlanetSurfaceMap& map, engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
     using Mode = engine::camera::OrbitalDiagnosticOverlayMode;
-    if ((mode == Mode::Faults && !hasFaultSurvey(map)) || (mode == Mode::Plates && !hasPlateSurvey(map))) {
+    if ((mode == Mode::Faults && !hasFaultSurvey(map)) || (mode == Mode::Plates && !hasPlateSurvey(map)) ||
+        (mode == Mode::Relief && !hasRelief(map))) {
         return engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
     }
     return isMantleLayer(mode) && !hasMantleLayers(map) ? engine::camera::OrbitalDiagnosticOverlayMode::Material : mode;

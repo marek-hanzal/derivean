@@ -33,6 +33,7 @@ constexpr GpuContractSuite suites[]{
     {"planet-surface", "planetSurface", runDeviceContract<verifyPlanetSurface>},
     {"thermal-globe-sky", "thermalGlobeSky", runDeviceContract<verifyThermalGlobeSky>},
     {"fault-map", "faultMap", runDeviceContract<verifyFaultMap>},
+    {"relief-map", "reliefMap", runDeviceContract<verifyReliefMap>},
     {"plate-map", "plateMap", runDeviceContract<verifyPlateMap>},
     {"globe-storage", "globeStorage", runDeviceContract<verifyGlobeStorage>},
     {"eclipse-optics", "eclipseOptics", runDeviceContract<verifyEclipseOptics>},

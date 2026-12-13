@@ -14,8 +14,9 @@ static_assert(simulation::planet::supportDurationSeconds == 100000. * simulation
 inline constexpr auto orbitalOverlaySelectors = [] {
     using enum engine::camera::OrbitalDiagnosticOverlayMode;
     return std::to_array<OrbitalOverlaySelector>({
-        {"overlay-natural-surface", NaturalSurface, "Surface", "", true},
+        {"overlay-natural-surface", NaturalSurface, "Surface", ""},
         {"overlay-surface-height", SurfaceHeight, "Surface height", "Height from reference sphere", true},
+        {"overlay-relief", Relief, "Relief", "Dry relief · surface height", true},
         {"overlay-solar-irradiance", SolarIrradiance, "Solar irradiance", "Unobstructed solar irradiance"},
         {"overlay-solar-energy", SolarEnergy, "Solar energy · last step", "Unobstructed solar energy"},
         {"overlay-cell-area", CellArea, "Cell area", "Surface cell area", true},

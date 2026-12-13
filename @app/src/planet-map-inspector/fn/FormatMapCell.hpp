@@ -41,6 +41,7 @@ inline std::string formatCellValue(engine::camera::OrbitalDiagnosticOverlayMode 
         return formatSignedMantleValue(value, "m/s");
     case Mode::MixingHeat:
         return formatSignedMantleValue(value, "J");
+    case Mode::Relief:
     case Mode::SurfaceHeight:
         return value == 0. ? "0 m" : std::format("{:+.4g} m", value);
     case Mode::CellVolume:
@@ -71,7 +72,7 @@ inline std::string selectedCellLabel(const render::world::PlanetSurfaceMap& map,
         return {};
     }
     const double value = layer.values[cell];
-    if (mode == Mode::SurfaceHeight) {
+    if (mode == Mode::SurfaceHeight || mode == Mode::Relief) {
         return std::format("Cell {} · {}", cell, formatSurfaceHeight(value));
     }
     if (render::world::isMantleLayer(mode)) {

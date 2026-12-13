@@ -133,8 +133,10 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
             uniforms.projectedGlobeAxis = projectGlobeAxis(viewProjection, globeRadius);
         }
         const auto* layer = selectPlanetSurfaceMapLayer(*regionalMap, mapMode);
-        const bool plates = mapMode == Mode::Plates;
-        const auto survey = plates ? 2U : mapMode == Mode::Faults ? 1U : 0U;
+        const auto survey = mapMode == Mode::Relief   ? 3U
+                            : mapMode == Mode::Plates ? 2U
+                            : mapMode == Mode::Faults ? 1U
+                                                      : 0U;
         uniforms.regionalMapOptionsAndMetersPerOrbitalUnit = {
             1.0f,
             layer != nullptr || survey != 0U ? 1.0f : 0.0f,
@@ -143,9 +145,9 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
         };
         uniforms.mapCenterRadiansAndHeightBoundsMeters.z = static_cast<float>(regionalMap->surfaceHeight.minimum);
         uniforms.mapCenterRadiansAndHeightBoundsMeters.w = static_cast<float>(regionalMap->surfaceHeight.maximum);
-        const auto colorCount = plates  ? grid.totalCellCount
-                                : layer ? static_cast<std::uint32_t>(layer->colors.size())
-                                        : 0U;
+        const auto colorCount = survey >= 2U ? grid.totalCellCount
+                                : layer      ? static_cast<std::uint32_t>(layer->colors.size())
+                                             : 0U;
         uniforms.regionalGridCounts = {grid.totalCellCount, grid.panelWidth, colorCount, survey};
     }
 
