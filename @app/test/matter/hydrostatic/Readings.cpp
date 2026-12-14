@@ -39,16 +39,21 @@ double findBoundaryMeters(const world::MatterView& matter, std::pair<int, int> s
     }
 }
 
-Observation observe(const world::MatterView& matter, const simulation::thermal::ThermodynamicView& readings,
-                    const simulation::gravity::GravityView& field, double distanceMeters, bool inside) {
+Observation observe(const engine::hydrostatic::Initialization& body,
+                    const simulation::thermal::ThermodynamicView& readings, double distanceMeters,
+                    std::optional<std::size_t> layer) {
+    const auto& matter = body.sample->matter;
+    const auto& field = body.balance.mechanics.field;
     const world::Vector3Double position{distanceMeters, 0, 0};
     const auto reading = checked(world::readPosition(matter, position));
     const auto probe = checked(render::readGravityProbe(field, position));
     const auto& acceleration = probe.sample.accelerationMetersPerSecondSquared;
     const auto location = std::format("S06 X {:.12g} m", distanceMeters);
-    require(field->fields == reading.fields && reading.material.has_value() == inside,
+    require(field->fields == reading.fields && reading.material.has_value() == layer.has_value(),
             location + " inconsistent sample or occupancy");
     require(distanceMeters == 0 || acceleration.coordinateX < 0, location + " expected inward gravity");
+    // A one-axis arrow is meaningful only if both transverse components round to zero in the table.
+    compare(std::hypot(acceleration.coordinateY, acceleration.coordinateZ), 0, location + " transverse m/s²", 0.5e-4);
     std::puts(std::format("{} | gravity ({:.12g}, {:.12g}, {:.12g}) m/s², length {:.12g} m/s²", location,
                           acceleration.coordinateX, acceleration.coordinateY, acceleration.coordinateZ,
                           probe.magnitudeMetersPerSecondSquared)
@@ -57,6 +62,7 @@ Observation observe(const world::MatterView& matter, const simulation::thermal::
         return {probe, std::nullopt};
     }
     const auto& point = *reading.material;
+    require(body.layerByPoint.at(point.point) == *layer, location + " expected one probe in each occupied shell");
     const auto* state = simulation::thermal::stateAt(readings, reading.fields, point.point);
     require(state && state->components.size() == 1 &&
                 state->components.front().component == simulation::thermodynamics::ironComponent,
@@ -106,6 +112,8 @@ Panel inspectBody(engine::hydrostatic::Initialization&& body, double metersPerPi
         world::accumulate(volume, world::materialVolumeCubicMeters(extent));
     }
     const double radius = std::cbrt(3 * world::combined(volume) / (4 * std::numbers::pi));
+    // The per-shell relative volume budget also bounds relative error in its cube root.
+    compare(radius, body.radial.radiusMeters, "S06 equal-volume radius m", 0x1p-40 * radius);
     const double mass = world::componentMassKilograms(fields->components);
     compare(body.radial.diagnostics.surfacePressurePascals, 0, "free boundary pressure Pa");
     std::puts(std::format("S06 {} tetrahedra, {:.12g} kg, {} iterations | radial {:.12g} m, volume {:.12g} m",
@@ -118,15 +126,16 @@ Panel inspectBody(engine::hydrostatic::Initialization&& body, double metersPerPi
     for (std::size_t index = 0; index < directions.size(); ++index) {
         surface[index] = findBoundaryMeters(matter, directions[index], outside);
     }
-    const auto iron = [&](double fraction) {
-        return observe(matter, readings, field, fraction * surface.front(), true);
+    const auto iron = [&](double fraction, std::size_t layer) {
+        return observe(body, readings, fraction * surface.front(), layer);
     };
-    return {std::move(projection),
-            matter,
-            mass,
-            body.radial.radiusMeters,
-            radius,
-            surface,
-            {iron(0), iron(0.375), iron(0.625), iron(0.875), observe(matter, readings, field, outside, false)}};
+    return {
+        std::move(projection),
+        matter,
+        mass,
+        body.radial.radiusMeters,
+        radius,
+        surface,
+        {iron(0, 0), iron(0.375, 1), iron(0.625, 2), iron(0.875, 3), observe(body, readings, outside, std::nullopt)}};
 }
 } // namespace derivean::application::test::hydrostatic

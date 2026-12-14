@@ -17,7 +17,7 @@ constexpr std::size_t pointCount = faceCount * (3 * shellCount - 2);
 world::MatterView project(std::span<const hydrostatic::GeometryLayer> layers, double marginMeters) {
     auto geometry = hydrostatic::buildHydrostaticGeometry(layers, 0, marginMeters);
     if (!geometry) {
-        throw std::runtime_error(geometry.error());
+        throw std::runtime_error(geometry.error().reason);
     }
     auto view = world::makeMatterView(geometry->points, 1, geometry->layout);
     if (!view) {
@@ -39,6 +39,7 @@ bool occupied(const world::MatterSnapshot& snapshot, world::Vector3Double positi
 void checkControlVolumes(int& failures, Control control) {
     const auto solution = controlSolution(controlInput(control, shellCount));
     std::vector<hydrostatic::GeometryLayer> layers;
+    layers.reserve(solution.shells.size());
     for (const auto& shell : solution.shells) {
         layers.push_back({shell.components, shell.volumeCubicMeters, shell.internalEnergyJoules});
     }

@@ -6,12 +6,27 @@ namespace {
 std::string describe(const RadialError& error) {
     const auto& residuals = error.diagnostics;
     auto reason =
-        std::format("{} at q=[{:.17g}, {:.17g}], {:.17g} Pa, {:.17g} K after {} iterations, surface {:.17g} Pa, "
-                    "relative mass {:.17g}, component {:.17g}, pressure {:.17g}, balance {:.17g}",
-                    error.reason, error.innerMassFraction, error.outerMassFraction, error.pressurePascals,
-                    error.temperatureKelvin, residuals.iterations, residuals.surfacePressurePascals,
-                    residuals.relativeMassError, residuals.maximumRelativeComponentMassError,
-                    residuals.maximumRelativePressureError, residuals.maximumRelativeBalanceError);
+        std::format("{} at q=[{:.17g}, {:.17g}]", error.reason, error.innerMassFraction, error.outerMassFraction);
+    if (error.pressurePascals > 0) {
+        reason += std::format(", {:.17g} Pa", error.pressurePascals);
+    }
+    if (error.temperatureKelvin > 0) {
+        reason += std::format(", {:.17g} K", error.temperatureKelvin);
+    }
+    if (residuals.iterations > 0) {
+        reason += std::format(", iteration {}", residuals.iterations);
+    }
+    if (residuals.iterations || residuals.relativeMassError || residuals.maximumRelativeComponentMassError) {
+        reason += std::format(", relative mass error {:.17g}, component error {:.17g}", residuals.relativeMassError,
+                              residuals.maximumRelativeComponentMassError);
+    }
+    // A material failure can precede the very first pressure integration.
+    if (error.failure == RadialFailure::iterationLimit || residuals.iterations > 1) {
+        reason +=
+            std::format(", last completed surface {:.17g} Pa, relative pressure error {:.17g}, balance error {:.17g}",
+                        residuals.surfacePressurePascals, residuals.maximumRelativePressureError,
+                        residuals.maximumRelativeBalanceError);
+    }
     if (error.materialError) {
         if (error.reason != error.materialError->reason) {
             reason += " " + error.materialError->reason;
