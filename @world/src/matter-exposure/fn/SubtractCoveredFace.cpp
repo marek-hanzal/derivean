@@ -2,6 +2,7 @@
 #include "material-geometry/fn/BoxBounds.hpp"
 #include "material-geometry/fn/RoundRational.hpp"
 #include "material-geometry/fn/ScaledInteger.hpp"
+#include "material-geometry/fn/VolumeGeometry.hpp"
 #include <algorithm>
 
 namespace derivean::world {
@@ -66,15 +67,24 @@ std::array<HalfPlane, 3> triangleEdges(const Polygon& triangle) {
     return edges;
 }
 
-Polygon projectedTriangle(const BoundaryPlane& face, Vector3Double origin, std::size_t heightAxis) {
+ProjectedPoint projectPoint(Vector3Double point, Vector3Double origin, std::size_t heightAxis) {
     const auto across = coordinateAxes[(heightAxis + 1) % coordinateAxes.size()];
     const auto up = coordinateAxes[(heightAxis + 2) % coordinateAxes.size()];
+    return {rationalCoordinate(point.*across) - rationalCoordinate(origin.*across),
+            rationalCoordinate(point.*up) - rationalCoordinate(origin.*up)};
+}
+
+Polygon projectedTriangle(const BoundaryPlane& face, Vector3Double origin, std::size_t heightAxis) {
     Polygon triangle;
     for (auto corner : face.cornersMeters) {
-        triangle.push_back({rationalCoordinate(corner.*across) - rationalCoordinate(origin.*across),
-                            rationalCoordinate(corner.*up) - rationalCoordinate(origin.*up)});
+        triangle.push_back(projectPoint(corner, origin, heightAxis));
     }
     return triangle;
+}
+
+SectionInequality roundedHalfPlane(const HalfPlane& plane) {
+    return {roundRationalToBinary64(plane.offset), roundRationalToBinary64(plane.across),
+            roundRationalToBinary64(plane.up), 0};
 }
 
 HalfPlane faceHeight(const Polygon& triangle, const BoundaryPlane& face, Vector3Double origin, std::size_t heightAxis) {
@@ -109,6 +119,9 @@ Polygon cropToBox(Polygon polygon, const HalfPlane& height, SpaceBox box, Vector
                                          {relative(upper, heightAxis) - height.offset, -height.across, -height.up}};
     for (const auto& boundary : sides) {
         polygon = clip(polygon, boundary);
+        if (polygon.empty()) {
+            break;
+        }
     }
     return polygon;
 }
@@ -140,43 +153,44 @@ void subtractTriangle(std::vector<Polygon>& polygons, const Polygon& cover) {
 } // namespace
 
 struct ExactExposedMatterSurface {
-    Vector3Double originMeters;
     HalfPlane height;
+    std::array<HalfPlane, 3> edges;
     std::vector<Polygon> polygons;
 };
 
 ExposedMatterSurface subtractCoveredFace(std::uint32_t point, const BoundaryPlane& boundary, SpaceBox bounds,
                                          std::size_t heightAxis, double inwardHeight, SpaceBox region,
                                          std::span<const BoundaryPlane* const> oppositeFaces) {
-    auto triangle = projectedTriangle(boundary, region.lowerMeters, heightAxis);
-    const auto height = faceHeight(triangle, boundary, region.lowerMeters, heightAxis);
-    const SectionInequality heightMeters{roundRationalToBinary64(height.offset), roundRationalToBinary64(height.across),
-                                         roundRationalToBinary64(height.up), 0};
-    ExposedMatterSurface surface{point,        bounds,
-                                 heightAxis,   inwardHeight,
-                                 heightMeters, std::hypot(1.0, heightMeters.horizontal, heightMeters.vertical),
-                                 {},           {}};
-    auto cropped = cropToBox(std::move(triangle), height, region, region.lowerMeters, heightAxis);
+    const auto origin = boundary.cornersMeters.front();
+    auto triangle = projectedTriangle(boundary, origin, heightAxis);
+    const auto height = faceHeight(triangle, boundary, origin, heightAxis);
+    auto edges = triangleEdges(triangle);
+    const auto heightMeters = roundedHalfPlane(height);
+    ExposedMatterSurface surface{point,
+                                 bounds,
+                                 heightAxis,
+                                 inwardHeight,
+                                 origin,
+                                 heightMeters,
+                                 {roundedHalfPlane(edges[0]), roundedHalfPlane(edges[1]), roundedHalfPlane(edges[2])},
+                                 std::hypot(1.0, heightMeters.horizontal, heightMeters.vertical),
+                                 {},
+                                 {}};
+    auto cropped = cropToBox(std::move(triangle), height, region, origin, heightAxis);
     if (!hasArea(cropped)) {
         return surface;
     }
     std::vector<Polygon> polygons;
     polygons.push_back(std::move(cropped));
     for (const auto* opposite : oppositeFaces) {
-        subtractTriangle(polygons, projectedTriangle(*opposite, region.lowerMeters, heightAxis));
+        subtractTriangle(polygons, projectedTriangle(*opposite, origin, heightAxis));
         if (polygons.empty()) {
             return surface;
         }
+        const auto& corners = opposite->cornersMeters;
+        surface.coverBounds.push_back(volumeBounds({{corners[0], corners[1], corners[2], corners[0]}}));
     }
-    surface.polygons.reserve(polygons.size());
-    for (const auto& polygon : polygons) {
-        auto& exposed = surface.polygons.emplace_back();
-        exposed.reserve(polygon.size());
-        for (const auto& corner : polygon) {
-            exposed.push_back({roundRationalToBinary64(corner[0]), roundRationalToBinary64(corner[1])});
-        }
-    }
-    surface.exact = std::make_shared<ExactExposedMatterSurface>(region.lowerMeters, height, std::move(polygons));
+    surface.exact = std::make_shared<ExactExposedMatterSurface>(height, std::move(edges), std::move(polygons));
     return surface;
 }
 
@@ -192,38 +206,25 @@ bool hasSharedFaceArea(const BoundaryPlane& first, const BoundaryPlane& second, 
     return hasArea(contact);
 }
 
-double preciseHeightAbove(const ExposedMatterSurface& surface, double heightMeters) {
-    const auto& exact = *surface.exact;
+double preciseHeightAbove(const ExposedMatterSurface& surface, Vector3Double pointMeters) {
     const auto coordinate = coordinateAxes[surface.heightAxis];
+    const auto origin = surface.faceOriginMeters;
+    const auto projected = projectPoint(pointMeters, origin, surface.heightAxis);
     // Subtract the query height while the coefficients still have their exact scale.
-    return roundRationalToBinary64(exact.height.offset + rationalCoordinate(exact.originMeters.*coordinate) -
-                                   rationalCoordinate(heightMeters));
+    return roundRationalToBinary64(valueAt(surface.exact->height, projected) + rationalCoordinate(origin.*coordinate) -
+                                   rationalCoordinate(pointMeters.*coordinate));
+}
+
+double preciseEdgeValue(const ExposedMatterSurface& surface, std::size_t edge, Vector3Double pointMeters) {
+    return roundRationalToBinary64(
+        valueAt(surface.exact->edges[edge], projectPoint(pointMeters, surface.faceOriginMeters, surface.heightAxis)));
 }
 
 double preciseExposedArea(const ExposedMatterSurface& surface, SpaceBox box) {
     const auto& exact = *surface.exact;
-    if (exact.height.across != 0 || exact.height.up != 0) {
-        const auto across = coordinateAxes[(surface.heightAxis + 1) % coordinateAxes.size()];
-        const auto up = coordinateAxes[(surface.heightAxis + 2) % coordinateAxes.size()];
-        const auto height = coordinateAxes[surface.heightAxis];
-        const auto atCorner = [&](bool maximum) {
-            const auto acrossBound = (exact.height.across > 0) == maximum ? box.upperMeters : box.lowerMeters;
-            const auto upBound = (exact.height.up > 0) == maximum ? box.upperMeters : box.lowerMeters;
-            return valueAt(exact.height,
-                           {rationalCoordinate(acrossBound.*across) - rationalCoordinate(exact.originMeters.*across),
-                            rationalCoordinate(upBound.*up) - rationalCoordinate(exact.originMeters.*up)});
-        };
-        // At an oblique extremum the box and plane can share only a point or an edge.
-        if (atCorner(true) <=
-                rationalCoordinate(box.lowerMeters.*height) - rationalCoordinate(exact.originMeters.*height) ||
-            atCorner(false) >=
-                rationalCoordinate(box.upperMeters.*height) - rationalCoordinate(exact.originMeters.*height)) {
-            return 0;
-        }
-    }
     Rational area = 0;
     for (const auto& polygon : exact.polygons) {
-        const auto clipped = cropToBox(polygon, exact.height, box, exact.originMeters, surface.heightAxis);
+        const auto clipped = cropToBox(polygon, exact.height, box, surface.faceOriginMeters, surface.heightAxis);
         Rational twiceProjectedArea = 0;
         for (std::size_t corner = 2; corner < clipped.size(); ++corner) {
             twiceProjectedArea += twiceArea(clipped.front(), clipped[corner - 1], clipped[corner]);

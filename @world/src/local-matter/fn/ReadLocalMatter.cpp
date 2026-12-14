@@ -70,10 +70,9 @@ std::expected<std::vector<ExposedMatterContribution>, std::string> readLocalExpo
         return std::unexpected("exposure query requires a finite positive box within the prepared matter region");
     }
     std::vector<ExposedMatterContribution> contributions;
-    const auto localBox = relativeBox(box, matter->bounds.lowerMeters);
     CompensatedSum area;
     for (const auto& surface : matter->boundary.exposed) {
-        const double exposed = clippedExposure(surface, box, localBox);
+        const double exposed = clippedExposure(surface, box);
         if (exposed <= 0) {
             continue;
         }
