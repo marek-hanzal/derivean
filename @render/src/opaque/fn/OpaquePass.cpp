@@ -7,7 +7,8 @@ namespace derivean::render {
 SDL_GPUGraphicsPipeline* createOpaquePipeline(const device::GraphicsDevice& graphics,
                                               const device::ShaderLoadSpecification& vertexShader,
                                               const device::ShaderLoadSpecification& fragmentShader,
-                                              SDL_GPUVertexInputState vertexInput, DepthOrder depthOrder) {
+                                              SDL_GPUVertexInputState vertexInput, DepthOrder depthOrder,
+                                              OpaqueOutput output) {
     auto* handle = graphics.deviceHandle();
     const auto release = [handle](SDL_GPUShader* shader) {
         SDL_ReleaseGPUShader(handle, shader);
@@ -32,8 +33,10 @@ SDL_GPUGraphicsPipeline* createOpaquePipeline(const device::GraphicsDevice& grap
     description.depth_stencil_state.enable_depth_write = true;
     description.depth_stencil_state.compare_op =
         depthOrder == DepthOrder::nearAtOne ? SDL_GPU_COMPAREOP_GREATER_OR_EQUAL : SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
-    description.target_info.color_target_descriptions = &color;
-    description.target_info.num_color_targets = 1;
+    if (output == OpaqueOutput::colorAndDepth) {
+        description.target_info.color_target_descriptions = &color;
+        description.target_info.num_color_targets = 1;
+    }
     description.target_info.has_depth_stencil_target = true;
     description.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
     return SDL_CreateGPUGraphicsPipeline(handle, &description);
@@ -50,7 +53,7 @@ SDL_GPURenderPass* beginOpaquePass(SDL_GPUCommandBuffer* commands, SDL_GPUTextur
     depth.clear_depth = depthOrder == DepthOrder::nearAtOne ? 0 : 1;
     depth.load_op = SDL_GPU_LOADOP_CLEAR;
     depth.store_op = depthOrder == DepthOrder::nearAtOne ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
-    return SDL_BeginGPURenderPass(commands, &color, 1, &depth);
+    return SDL_BeginGPURenderPass(commands, image ? &color : nullptr, image ? 1 : 0, &depth);
 }
 
 void setOpaqueViewport(SDL_GPURenderPass* pass, SDL_Rect rectangle) {

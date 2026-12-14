@@ -7,15 +7,19 @@
 
 namespace derivean::render {
 namespace {
-// Bound one visible publication including the optional second D32 attachment and native atlas.
+// Bound one visible publication including both optional D32 attachments and native atlas.
 constexpr std::size_t budgetBytes = 256 * 1024 * 1024;
 constexpr std::size_t maximumBuffers = 16384;
 
-std::shared_ptr<SDL_GPUTexture> allocateNativeDepth(SDL_GPUDevice* device, unsigned width, unsigned height) {
+std::shared_ptr<SDL_GPUTexture> allocateNativeDepth(SDL_GPUDevice* device, unsigned width, unsigned height,
+                                                    bool sampled) {
     SDL_GPUTextureCreateInfo description{};
     description.type = SDL_GPU_TEXTURETYPE_2D;
     description.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
     description.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+    if (sampled) {
+        description.usage |= SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    }
     description.width = width;
     description.height = height;
     description.layer_count_or_depth = 1;
@@ -27,6 +31,19 @@ std::shared_ptr<SDL_GPUTexture> allocateNativeDepth(SDL_GPUDevice* device, unsig
                 }
             }};
 }
+
+std::shared_ptr<SDL_GPUSampler> depthComparison(SDL_GPUDevice* device, SDL_GPUCompareOp operation) {
+    SDL_GPUSamplerCreateInfo sampler{};
+    sampler.enable_compare = true;
+    sampler.compare_op = operation;
+    sampler.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    return {SDL_CreateGPUSampler(device, &sampler), [device](SDL_GPUSampler* handle) {
+                if (handle) {
+                    SDL_ReleaseGPUSampler(device, handle);
+                }
+            }};
+}
 } // namespace
 
 void FlightResources::clear() noexcept {
@@ -34,7 +51,9 @@ void FlightResources::clear() noexcept {
     nativeBuffers.clear();
     previousView.reset();
     depth.reset();
+    boundary.reset();
     comparison.reset();
+    strictComparison.reset();
     lastTransfer = {};
 }
 
@@ -77,10 +96,11 @@ bool FlightResources::update(SDL_GPUDevice* device, const FlightTerrain& terrain
     }
     const bool native = !nextNative.empty();
     if (native) {
-        if (!height || !width || width > (budgetBytes - transfer.residentBytes) / sizeof(float) / height) {
+        constexpr std::size_t depthBytesPerPixel = 2 * sizeof(float);
+        if (!height || !width || width > (budgetBytes - transfer.residentBytes) / depthBytesPerPixel / height) {
             return SDL_SetError("Native flight depth exceeds the terrain budget");
         }
-        transfer.residentBytes += width * height * sizeof(float);
+        transfer.residentBytes += width * height * depthBytesPerPixel;
     }
     if (terrain.regions.size() > maximumBuffers || transfer.residentBytes > budgetBytes) {
         return SDL_SetError("Flight terrain exceeds the device budget");
@@ -131,30 +151,26 @@ bool FlightResources::update(SDL_GPUDevice* device, const FlightTerrain& terrain
         }
         next.emplace(region, std::move(buffer));
     }
-    if (native && !comparison) {
-        SDL_GPUSamplerCreateInfo sampler{};
-        sampler.enable_compare = true;
-        sampler.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
-        sampler.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-        sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-        auto* created = SDL_CreateGPUSampler(device, &sampler);
-        if (!created) {
+    if (native && (!comparison || !strictComparison)) {
+        comparison = depthComparison(device, SDL_GPU_COMPAREOP_GREATER_OR_EQUAL);
+        strictComparison = depthComparison(device, SDL_GPU_COMPAREOP_GREATER);
+        if (!comparison || !strictComparison) {
             return false;
         }
-        comparison = {created, [device](SDL_GPUSampler* handle) {
-                          SDL_ReleaseGPUSampler(device, handle);
-                      }};
     }
-    if (native && (!depth || depthWidth != width || depthHeight != height)) {
-        auto replacement = allocateNativeDepth(device, width, height);
-        if (!replacement) {
+    if (native && (!depth || !boundary || depthWidth != width || depthHeight != height)) {
+        auto replacement = allocateNativeDepth(device, width, height, false);
+        auto nextBoundaryDepth = allocateNativeDepth(device, width, height, true);
+        if (!replacement || !nextBoundaryDepth) {
             return false;
         }
         depth = std::move(replacement);
+        boundary = std::move(nextBoundaryDepth);
         depthWidth = width;
         depthHeight = height;
     } else if (!native) {
         depth.reset();
+        boundary.reset();
     }
     transfer.releasedRegions = buffers.size() - transfer.reusedRegions;
     if (!sameView) {

@@ -1,5 +1,6 @@
 #include "GpuContractTests.hpp"
 #include "flight-terrain/FlightControls.hpp"
+#include "flight-terrain/FlightLimit.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
 #include "terrain-stream/service/TerrainStream.hpp"
 #include "voxel-stream/fn/Source.hpp"
@@ -115,6 +116,15 @@ void route(GraphicsDevice& graphics, const TerrainStream::Snapshot& snapshot, co
     const auto& released = graphics.voxelTerrainResources().flight().transfer();
     require(!released.reusedPages && !graphics.voxelTerrainResources().flight().nativeDepth(),
             "orbit retained native device storage");
+    if (viewport.heightPixels == 2168) {
+        const auto eye = world::addVectors(center, world::scaleVector(patch.outward, 1.5));
+        for (const auto area : {engine::camera::FlightViewport{0, 0, 2880, 1800}, viewport,
+                                engine::camera::FlightViewport{0, 0, 3456, 2234}}) {
+            compareSurfaceLimit(
+                graphics, snapshot,
+                checked(engine::camera::projectFlight({eye, right, patch.outward, 0}, coverage.source.revision, area)));
+        }
+    }
 }
 } // namespace
 } // namespace flightTerrain
