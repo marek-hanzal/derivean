@@ -38,6 +38,10 @@ The law can separately supply a spatially uniform local internal-to-kinetic exch
 
 Sum the signed amounts and moments before rounding, validate the ordinary rounded material inventory and reject if any local balance exceeds the [spatial accuracy budget](spatial-accuracy.md#accepted-control-budgets). Near a component's zero density, the moment-preserving affine update can be inadmissible, including when a previously absent component would enter through a face. These cases require finer support or a law that supplies a representable update. The settlement makes no partial edits. Every retry starts from the same immutable view and reproduces the same changes. The executive checks the attempt and revision before publishing them.
 
+## Cost of explicit time boundaries
+
+On macOS arm64, the direct mixed-resolution and variable-density kinetic controls in `c6878984` took 11.90 ms per group with only the final balance (`f616c2f6`). Checking every declared boundary took 20.18 ms before reusing the tetrahedron volume moments and the previous boundary's kinetic enclosure, and 17.84 ms after. Each result is the median of five batches of 128 groups after one warm-up, compiled with Clang `-O3` and linked against the release simulation and world libraries. The group includes fixture construction and the independent reads. It covers the small CPU controls for this change.
+
 ## Contact centroid at planetary coordinates
 
 Use the right triangle with in-plane corners `(origin, 0)`, `(origin + 1, 0)`, and `(origin, 1)` in metres. Its area is 0.5 m² and a tangential transfer of 1 kg·m/s along the second coordinate produces a moment of 1/3 kg·m²/s from the first-coordinate arm. Before using the exact centroid, the error is the difference `float(origin + 1/3) − origin − 1/3`, with the first sum and final comparison evaluated as rationals. The observed rounding errors are:
