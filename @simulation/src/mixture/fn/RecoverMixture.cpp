@@ -12,11 +12,7 @@ double volumeResidual(const PressureTrial& trial, Inventory inventory) {
 }
 
 bool balanced(const PressureTrial& trial, Inventory inventory, double pressurePascals) {
-    return !trial.outsideTemperatureRange &&
-           std::abs(volumeResidual(trial, inventory)) <=
-               32 * std::numeric_limits<double>::epsilon() * inventory.volumeCubicMeters &&
-           std::abs(trial.balance.internalEnergyJoules - inventory.internalEnergyJoules) <=
-               2 * energyTolerance(trial.balance, inventory, pressurePascals);
+    return !trial.outsideTemperatureRange && withinResidualBudgets(trial, inventory, pressurePascals);
 }
 
 Result<ThermodynamicState> recoverState(const Composition& composition, Inventory inventory, double pressurePascals,
@@ -42,6 +38,93 @@ bool hasEnthalpySolution(const Result<PressureTrial>& trial) {
 
 bool fatalError(const Result<PressureTrial>& trial) {
     return !trial && trial.error().failure != unsupportedState;
+}
+
+Result<ThermodynamicState> refinePressure(const Composition& composition, Inventory inventory, double lower,
+                                          double upper, Result<PressureTrial> left, Result<PressureTrial> right,
+                                          bool preferCovered, std::optional<std::pair<double, double>>& alternative) {
+    const double minimumPressure = lower;
+    const double maximumPressure = upper;
+    for (unsigned iteration = 0; iteration < 256; ++iteration) {
+        const bool coveredLeft = hasEnthalpySolution(left);
+        const bool coveredRight = hasEnthalpySolution(right);
+        if (!coveredLeft && !coveredRight && (!left || !right)) {
+            break;
+        }
+        const double pressure = coveredLeft && coveredRight
+                                    ? bracketTrial(lower, upper, volumeResidual(*left, inventory),
+                                                   volumeResidual(*right, inventory), iteration)
+                                    : std::midpoint(lower, upper);
+        if (!(pressure > lower && pressure < upper)) {
+            break;
+        }
+        auto trial = solveIsobar(composition, inventory, pressure);
+        if (fatalError(trial) || (!trial && coveredLeft == coveredRight)) {
+            return std::unexpected(trial.error());
+        }
+        if (trial && balanced(*trial, inventory, pressure)) {
+            return recoverState(composition, inventory, pressure, *trial);
+        }
+        // A temperature limit gives a volume but can break the enthalpy solution into
+        // disjoint intervals. Preserve the covered side first. Retain the other interval
+        // if the volume points into it, instead of assuming it contains no solution.
+        bool advanceLower = trial ? volumeResidual(*trial, inventory) > 0 : !coveredLeft;
+        if (!hasEnthalpySolution(trial) && coveredLeft != coveredRight) {
+            if (preferCovered && advanceLower == coveredLeft && !alternative) {
+                alternative = advanceLower ? std::pair{pressure, upper} : std::pair{lower, pressure};
+            }
+            if (preferCovered || (trial && std::abs(volumeResidual(*trial, inventory)) <= volumeTolerance(inventory))) {
+                advanceLower = !coveredLeft;
+            }
+        }
+        if (advanceLower) {
+            lower = pressure;
+            left = std::move(trial);
+        } else {
+            upper = pressure;
+            right = std::move(trial);
+        }
+    }
+    if (!left || !right) {
+        return std::unexpected(!left ? left.error() : right.error());
+    }
+    if (left->outsideTemperatureRange || right->outsideTemperatureRange) {
+        const auto& limited = left->outsideTemperatureRange ? *left : *right;
+        const double center = left->outsideTemperatureRange ? lower : upper;
+        // A moving temperature bound may just touch the enthalpy solution. Rounding can
+        // change its sign before the volume residual changes. Search only the local
+        // residual band for a fully covered isobar. Never publish a limited trial.
+        if (withinResidualBudgets(limited, inventory, center)) {
+            for (double end : {maximumPressure, minimumPressure}) {
+                const double step = std::nextafter(center, end) - center;
+                for (int bit = 0; step != 0 && bit < std::numeric_limits<double>::digits; ++bit) {
+                    const double pressure = center + std::ldexp(step, bit);
+                    if (pressure < minimumPressure || pressure > maximumPressure) {
+                        break;
+                    }
+                    const auto trial = solveIsobar(composition, inventory, pressure);
+                    if (fatalError(trial)) {
+                        return std::unexpected(trial.error());
+                    }
+                    if (!trial || !withinResidualBudgets(*trial, inventory, pressure)) {
+                        break;
+                    }
+                    if (!trial->outsideTemperatureRange) {
+                        return recoverState(composition, inventory, pressure, *trial);
+                    }
+                }
+            }
+        }
+        return std::unexpected(ThermodynamicError{
+            unsupportedState,
+            std::format("No joint balance at {} m³ and {} J, reached temperature limit {} K between {} and {} Pa",
+                        inventory.volumeCubicMeters, inventory.internalEnergyJoules, limited.temperatureKelvin, lower,
+                        upper)});
+    }
+    return std::unexpected(ThermodynamicError{
+        numericalFailure, std::format("Unresolved volume residuals {} and {} m³ at {} and {} Pa for {} J",
+                                      volumeResidual(*left, inventory), volumeResidual(*right, inventory), lower, upper,
+                                      inventory.internalEnergyJoules)});
 }
 
 Result<ThermodynamicState> solvePressure(const Composition& composition, Inventory inventory) {
@@ -110,55 +193,15 @@ Result<ThermodynamicState> solvePressure(const Composition& composition, Invento
         }
     }
 
-    for (unsigned iteration = 0; iteration < 256; ++iteration) {
-        const bool coveredLeft = hasEnthalpySolution(left);
-        const bool coveredRight = hasEnthalpySolution(right);
-        if (!coveredLeft && !coveredRight && (!left || !right)) {
-            break;
-        }
-        const double pressure = coveredLeft && coveredRight
-                                    ? bracketTrial(lower, upper, volumeResidual(*left, inventory),
-                                                   volumeResidual(*right, inventory), iteration)
-                                    : std::midpoint(lower, upper);
-        if (!(pressure > lower && pressure < upper)) {
-            break;
-        }
-        auto trial = solveIsobar(composition, inventory, pressure);
-        if (fatalError(trial) || (!trial && coveredLeft == coveredRight)) {
-            return std::unexpected(trial.error());
-        }
-        if (trial && balanced(*trial, inventory, pressure)) {
-            return recoverState(composition, inventory, pressure, *trial);
-        }
-        // A temperature limit inside the pressure interval still supplies a one-sided volume.
-        // This is distinct from a missing law evaluation, which fails above.
-        // An uncovered trial may narrow a search towards a covered side. Never interpolate across a gap.
-        const bool advanceLower = !hasEnthalpySolution(trial) && coveredLeft != coveredRight
-                                      ? !coveredLeft
-                                      : volumeResidual(*trial, inventory) > 0;
-        if (advanceLower) {
-            lower = pressure;
-            left = std::move(trial);
-        } else {
-            upper = pressure;
-            right = std::move(trial);
-        }
+    std::optional<std::pair<double, double>> alternative;
+    auto result =
+        refinePressure(composition, inventory, lower, upper, std::move(left), std::move(right), true, alternative);
+    if (!result && result.error().failure == unsupportedState && alternative) {
+        const auto [start, finish] = *alternative;
+        return refinePressure(composition, inventory, start, finish, solveIsobar(composition, inventory, start),
+                              solveIsobar(composition, inventory, finish), false, alternative);
     }
-    if (!left || !right) {
-        return std::unexpected(!left ? left.error() : right.error());
-    }
-    if (left->outsideTemperatureRange || right->outsideTemperatureRange) {
-        const auto& limited = left->outsideTemperatureRange ? *left : *right;
-        return std::unexpected(ThermodynamicError{
-            unsupportedState,
-            std::format("No joint balance at {} m³ and {} J, reached temperature limit {} K between {} and {} Pa",
-                        inventory.volumeCubicMeters, inventory.internalEnergyJoules, limited.temperatureKelvin, lower,
-                        upper)});
-    }
-    return std::unexpected(ThermodynamicError{
-        numericalFailure, std::format("Unresolved volume residuals {} and {} m³ at {} and {} Pa for {} J",
-                                      volumeResidual(*left, inventory), volumeResidual(*right, inventory), lower, upper,
-                                      inventory.internalEnergyJoules)});
+    return result;
 }
 } // namespace
 } // namespace mixture

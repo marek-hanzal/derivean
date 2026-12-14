@@ -1,4 +1,6 @@
 #include "mixture/Checks.hpp"
+#include "thermodynamics/fn/ComponentLaws.hpp"
+#include <limits>
 
 namespace derivean::simulation::test {
 namespace mixture {
@@ -38,6 +40,62 @@ void checkManual(int& failures, const State& result, double share, double cubicC
     }
 }
 
+// Fixed occupied inventories keep the inverse inputs independent of initialization (docs/mixture.md).
+void checkOccupiedLimits(int& failures) {
+    const auto iron = ironLaw();
+    const auto silicate = forsteriteLaw();
+    const ComponentLaw laws[]{iron, silicate};
+    const auto verify = [&](double ironKilograms, double pressurePascals, double temperatureKelvin,
+                            double volumeCubicMeters, double internalEnergyJoules) {
+        const world::ComponentMass masses[]{{iron.component, ironKilograms}, {silicate.component, 1 - ironKilograms}};
+        const auto inputs =
+            std::format("{} kg Fe in 1 kg, {} m³ and {} J", ironKilograms, volumeCubicMeters, internalEnergyJoules);
+        const auto result = recoverFromVolumeAndEnergy(masses, laws, volumeCubicMeters, internalEnergyJoules);
+        if (!accepted(failures, result, inputs.c_str())) {
+            return;
+        }
+        requireSimulationNear(failures, inputs.c_str(), result->pressurePascals, pressurePascals, 0.05, "Pa");
+        requireSimulationNear(failures, inputs.c_str(), result->temperatureKelvin, temperatureKelvin, 1e-6, "K");
+        requireSimulationCondition(failures,
+                                   result->volumeCubicMeters == volumeCubicMeters &&
+                                       result->internalEnergyJoules == internalEnergyJoules,
+                                   inputs.c_str());
+        requireSimulationCondition(
+            failures, result->components.size() == (ironKilograms > 0 && ironKilograms < 1 ? 2U : 1U), inputs.c_str());
+        double volume = 0;
+        for (const auto& component : result->components) {
+            const double mass = component.component == iron.component ? ironKilograms : 1 - ironKilograms;
+            requireSimulationNear(failures, inputs.c_str(),
+                                  component.solidMassKilograms + component.liquidMassKilograms, mass,
+                                  2 * std::numeric_limits<double>::epsilon() * mass, "kg");
+            volume += component.solidVolumeCubicMeters + component.liquidVolumeCubicMeters;
+        }
+        requireSimulationNear(failures, inputs.c_str(), volume, volumeCubicMeters,
+                              34 * std::numeric_limits<double>::epsilon() * volumeCubicMeters, "m³");
+    };
+    verify(0.3, 2e9, 1001, 0.00025747926934844949, -973403.54477851419);
+    verify(0, 1e5, 2163, 0.00033949733320089051, -3.9442379471368385);
+    verify(1, 1e9, 2550, 0.00015247895784403412, 2078154.1113402934);
+    verify(0.3, 100, 1573.8812157191605, 0.00027054716851778257, -265595.66364918463);
+    verify(0.3, 10000, 1573.8826379317447, 0.00027054715991148113, -265594.22072702652);
+    verify(1 - 1e-12, 1e9, 1001, 0.00012993279561505098, 583300.55023841676);
+    verify(0, 23e9, 1905.2029584817828, 0.00025053020851484515, 82457.394488205682);
+    verify(1, 70e9, 6000, 0.00011360398962605789, 4526904.7089040065);
+    verify(0.3, 2000, 2400, 0.00031640707363660348, 1585639.0884488795);
+
+    const world::ComponentMass metal[]{{iron.component, 1}};
+    const world::ComponentMass blend[]{{iron.component, 0.3}, {silicate.component, 0.7}};
+    using enum ThermodynamicFailure;
+    rejected(failures, recoverFromVolumeAndEnergy(metal, laws, 0.00011360398962605789, 4526905.7089040065),
+             unsupportedState, "One extra joule at the 70 GPa, 6000 K volume");
+    rejected(failures, evaluateAtPressureAndTemperature(metal, laws, 1e9, std::nextafter(2550., 2600.)),
+             unsupportedState, "One representable temperature above the 1 GPa Fe ceiling");
+    rejected(failures, evaluateAtPressureAndTemperature(blend, laws, 2e9, std::nextafter(1000., 0.)), unsupportedState,
+             "One representable temperature below the 2 GPa mixture floor");
+    rejected(failures, evaluateAtPressureAndTemperature(blend, laws, 1000, 2400), unsupportedState,
+             "Insufficient occupied pressure for 30/70 at 2400 K");
+}
+
 void checkIsobar(int& failures) {
     constexpr double shares[]{0, 0.5, 1, 0.5, 0};
     constexpr double volumes[]{300, 325, 350, 325, 300};
@@ -72,6 +130,7 @@ void checkIsobar(int& failures) {
 int runMixtureTests() {
     int failures = 0;
     mixture::checkIsobar(failures);
+    mixture::checkOccupiedLimits(failures);
     mixture::checkCompressible(failures);
     mixture::checkDiscontinuities(failures);
     mixture::checkRejections(failures);
