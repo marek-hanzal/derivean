@@ -1,0 +1,108 @@
+#include "input/flight/fn/FlightControls.hpp"
+#include "input/keyboard/fn/DesktopKeys.hpp"
+#include "planet/service/PlanetControl.hpp"
+#include "ui/service/DiagnosticHud.hpp"
+
+namespace derivean::application::ui {
+void DiagnosticHud::resetFlightInput() noexcept {
+    flightMouse_.release();
+    flightInput_ = {};
+}
+
+bool DiagnosticHud::acceptsFlightInput() const {
+    return flightFocused_ && planet_ && planet_->flightActive() && !setupVisible_ && !helpVisible_ &&
+           !input::editing(*context_);
+}
+
+void DiagnosticHud::applyFlightMotion(const engine::camera::FlightMotion& motion) {
+    const auto result = planet_->moveFlight(motion);
+    if (!result) {
+        resetFlightInput();
+        feedback_ = result.error();
+        updateFeedback();
+    }
+}
+
+bool DiagnosticHud::advanceFlight(std::uint64_t nowNanoseconds) {
+    if (!acceptsFlightInput()) {
+        resetFlightInput();
+        return false;
+    }
+    const auto motion = input::flightMovement(flightInput_, nowNanoseconds);
+    if (motion.elapsedSeconds == 0) {
+        return false;
+    }
+    applyFlightMotion(motion);
+    return true;
+}
+
+bool DiagnosticHud::handleFlightEvent(const SDL_Event& event) {
+    if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WINDOW_MINIMIZED ||
+        event.type == SDL_EVENT_WINDOW_HIDDEN) {
+        flightFocused_ = false;
+        resetFlightInput();
+        return false;
+    }
+    if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED) {
+        flightFocused_ = true;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F && !event.key.repeat &&
+        !(event.key.mod & (SDL_KMOD_GUI | SDL_KMOD_CTRL | SDL_KMOD_ALT)) && flightFocused_ && planet_ &&
+        globeAvailable_ && !planet_->localTerrainActive() && !setupVisible_ && !helpVisible_ &&
+        !input::editing(*context_)) {
+        const auto result = planet_->enterFlight();
+        feedback_ = result ? "" : result.error();
+        dragOrigin_.reset();
+        document_->Focus();
+        updateFeedback();
+        return true;
+    }
+    if (!acceptsFlightInput()) {
+        return false;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) {
+        (void)advanceFlight(event.key.timestamp);
+        return input::flightKey(flightInput_, event.key);
+    }
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_RIGHT) {
+        flightMouse_.release();
+        return true;
+    }
+    if (event.type == SDL_EVENT_MOUSE_MOTION && flightMouse_.captured()) {
+        (void)advanceFlight(event.motion.timestamp);
+        applyFlightMotion(input::flightLook(event.motion, SDL_GetModState() & SDL_KMOD_SHIFT));
+        return true;
+    }
+    const bool wheel = event.type == SDL_EVENT_MOUSE_WHEEL;
+    const bool button = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP;
+    if (flightMouse_.captured() && button) {
+        return true;
+    }
+    if (!wheel && !button) {
+        return false;
+    }
+    if (!flightMouse_.captured()) {
+        movePointer(wheel ? event.wheel.mouse_x : event.button.x, wheel ? event.wheel.mouse_y : event.button.y);
+        const auto* hover = context_->GetHoverElement();
+        if (!hover || hover->GetId() != "stage") {
+            return false;
+        }
+    }
+    if (wheel) {
+        (void)advanceFlight(event.wheel.timestamp);
+        applyFlightMotion(input::flightSpeed(event.wheel));
+        return true;
+    }
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+        document_->Focus();
+        if (event.button.button == SDL_BUTTON_RIGHT && !flightMouse_.capture(event.button.windowID)) {
+            feedback_ = SDL_GetError();
+            updateFeedback();
+        } else if (event.button.button == SDL_BUTTON_LEFT) {
+            selectPlace(event.button.x, event.button.y);
+        }
+        return true;
+    }
+    return false;
+}
+} // namespace derivean::application::ui
