@@ -1,5 +1,7 @@
 #include "Gravity.hpp"
 #include "Study.hpp"
+#include "matter-field/fn/MaterialField.hpp"
+#include "seeded-replay/SameMaterial.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/Mixture.hpp"
@@ -99,6 +101,7 @@ void inspect(const Initialization& result, const initialPlanet::Initialization* 
                 mechanics.field->fields == result.sample->matter->fields && mechanics.volumes.size() == count &&
                 mechanics.potentialEnergyJoules < 0 && mechanics.field->massesKilograms.size() == count,
             "S08 missing committed material, shell or gravity column");
+    require(!world::hasMaterialFieldGradients(matter), "S08 introduced a spatial gradient during initialization");
     const bool homogeneous = result.settings.amplitude == 0;
     double maximumDeviation = 0;
     for (std::size_t remaining = count; remaining > 0; --remaining) {
@@ -115,6 +118,10 @@ void inspect(const Initialization& result, const initialPlanet::Initialization* 
                             matter.extents[point].cornersMeters &&
                         planet.layerByPoint.at(point) == result.layerByPoint[point],
                     std::format("S08 moved point {}", point));
+            if (homogeneous) {
+                require(seededReplay::sameMaterial(result.material[point], planet.material.at(point)),
+                        std::format("Zero mixing changed S07 thermodynamics at point {}", point));
+            }
             compare(result.material[point].densityKilogramsPerCubicMeter,
                     planet.material.at(point).densityKilogramsPerCubicMeter, std::format("point {} kg/m^3", point));
         }
