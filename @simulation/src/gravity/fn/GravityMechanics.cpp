@@ -4,7 +4,8 @@
 #include <stdexcept>
 
 namespace derivean::simulation::gravity {
-std::expected<GravityMechanics, GravityMechanicsError> gravityMechanicsWithDiagnostics(const GravityView& field) try {
+std::expected<GravityMechanics, GravityMechanicsError> gravityMechanicsWithDiagnostics(
+    const GravityView& field, std::stop_token cancellation) try {
     if (!field) {
         return std::unexpected(GravityMechanicsError{"missing gravity field"});
     }
@@ -12,7 +13,7 @@ std::expected<GravityMechanics, GravityMechanicsError> gravityMechanicsWithDiagn
     if (extents.empty()) {
         return GravityMechanics{field, {}, 0};
     }
-    auto result = integrateGravityWithDiagnostics(field);
+    auto result = integrateGravityWithDiagnostics(field, cancellation);
     if (!result) {
         return result;
     }
