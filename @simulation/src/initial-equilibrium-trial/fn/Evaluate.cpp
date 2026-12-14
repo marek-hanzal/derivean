@@ -24,7 +24,8 @@ std::string location(const motion::MotionError& error) {
 
 // The same S10 nodal forces and consistent inertia certify every corner, including the free surface.
 std::expected<void, std::string> weighTrial(const motion::MotionMesh& mesh, Trial& trial,
-                                            const world::MatterView& matter, std::stop_token cancellation) {
+                                            const world::MatterView& matter, std::stop_token cancellation,
+                                            const motion::GravityBatch& runBatch) {
     auto recovered = hydrostatic::recoverMaterialStates(*matter->fields);
     if (!recovered) {
         const auto& error = recovered.error();
@@ -32,7 +33,7 @@ std::expected<void, std::string> weighTrial(const motion::MotionMesh& mesh, Tria
                                    ? std::format("Initial point {}. {}", *error.point, error.materialError.reason)
                                    : error.materialError.reason);
     }
-    auto gravity = motion::evaluateMotionGravity(matter->fields, cancellation);
+    auto gravity = motion::evaluateMotionGravity(matter->fields, cancellation, runBatch);
     if (!gravity) {
         return std::unexpected(location(gravity.error()));
     }
@@ -75,7 +76,7 @@ std::expected<void, std::string> weighTrial(const motion::MotionMesh& mesh, Tria
 std::expected<Trial, std::string> evaluate(const motion::MotionMesh& mesh, const Trial& previous,
                                            std::span<const double> displacementMeters, double fraction,
                                            double specificEntropyJoulesPerKilogramKelvin, double emptyMarginMeters,
-                                           std::stop_token cancellation) {
+                                           std::stop_token cancellation, const motion::GravityBatch& runBatch) {
     Trial trial;
     trial.points = previous.points;
     std::vector<world::MaterialVolume> volumes;
@@ -127,7 +128,7 @@ std::expected<Trial, std::string> evaluate(const motion::MotionMesh& mesh, const
     if (!matter) {
         return std::unexpected(std::move(matter.error()));
     }
-    if (auto verified = weighTrial(mesh, trial, *matter, cancellation); !verified) {
+    if (auto verified = weighTrial(mesh, trial, *matter, cancellation, runBatch); !verified) {
         return std::unexpected(std::move(verified.error()));
     }
     return trial;

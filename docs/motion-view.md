@@ -9,7 +9,8 @@ be followed while its original volume remains identifiable.
 [Source](../@engine/src/planet-view/schema/Source.hpp) borrows the S01 matter,
 bound S04 column, S05 mechanics, reference, run identity and optional S10
 report from one retained [snapshot](../@engine/src/planet-run/schema/Snapshot.hpp).
-[Validation](../@engine/src/planet-view/fn/PointValues.cpp) checks the source
+A substituted report fails the snapshot binding check even at equal column
+length. [Validation](../@engine/src/planet-view/fn/PointValues.cpp) checks the source
 bindings and column lengths. Neither a read nor a projection advances the
 model. A rejected candidate cannot update a selection. The initial and
 restored reports need only the instantaneous acceleration column. Without
@@ -62,8 +63,14 @@ and the engine reject this case while accepting momentum gradients.
 An accepted [selection](../@app/src/planet/service/PlanetFrames.cpp) records
 the run, revision, fixed site, original owner slot, ordered component masses
 in kg, volume centroid in m, volume in m³ and temperature in K. Only this
-small record is retained. The fixed site is queried afresh on each frame,
-including when it becomes empty or encounters a different owner. The
+small record is retained. A desktop click uses the last visible frame for
+both the position and the original owner. If a newer sample has committed
+in the meantime, the fixed site is already queried on that sample. A prepared
+but unsubmitted frame cannot replace the image used for the click. Selecting
+vacuum records that the site started empty. Changing a layer or zoom cannot
+start tracking a later occupant. A new pick can. The fixed site is queried
+afresh on each frame, including when it becomes empty or encounters a
+different owner. The
 [material read](../@engine/src/planet-view/fn/ObserveMaterial.cpp) independently
 follows the original slot, even across a jump that skips presented frames.
 The inspector reports current values and, on a later revision, the signed
@@ -130,10 +137,26 @@ volume changes by −0.5 m³ and temperature by +100 K. All these differences
 are exactly representable. The [section control](../@app/test/matter/SectionProjectionTests.cpp)
 passes a momentum gradient through triangulation and rejects nonuniform
 thermal inputs. These controls test observation, separate from validating
-the physical law. The [desktop clock check](../@app/test/ui/PlanetSetupTests.cpp)
-uses the isolated final-boundary control to exercise S03 and Day Time
-labels without evolving a geologic history.
+the physical law.
 
+The [desktop boundary check](../@app/test/ui/PlanetBoundaryTests.cpp) starts
+seed 42 with 200 volumes and the same mixing and step size. Keep revision 1
+visible in the default 1440 × 724 point viewport. Advance 10 s and prepare
+revision 2 without publishing it. A click at (0.4, 0.2) on the original
+globe selects volume 163. At the same XYZ revision 2 measures vacuum.
+The volume remains identifiable. A separate position 0.25 m toward the
+viewer from the original center hit becomes occupied without acquiring
+a material history. These fixtures were observed with the initialization
+at `0e187f25`.
+
+The same control loads a separate terminal v2 archive made from the moving
+inventory at 10 s. This controlled initial condition tests the clock and
+does not represent a simulated geological history. Both 100 000 s Day Time
+requests exceed the 4096 substep budget at point 50. The failed request
+leaves the committed sample intact. The UI can request one second after
+presenting the failure. A caller identifying the current run and revision
+can also request a new duration. The check uses 1/3 s after the second
+failure and requires an exact cumulative 4/3 s.
 
 ## Independent spatial controls
 

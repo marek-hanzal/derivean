@@ -80,7 +80,7 @@ spherical::Profile convergedSphere() {
 
 void describeGeometry(const simulation::hydrostatic::RadialSolution& radial, std::span<const OccupiedShell> shells,
                       const spherical::Profile& sphere) {
-    std::println("radial S06/S07 sweeps={} radius-m={:.17g} central-Pa={:.17g} internal-J={:.17g} "
+    std::println("radial S07 iterations={} radius-m={:.17g} central-Pa={:.17g} internal-J={:.17g} "
                  "potential-J={:.17g} radius-error-m={:.12g} central-error-Pa={:.12g}",
                  radial.diagnostics.iterations, radial.radiusMeters, radial.centralPressurePascals,
                  radial.internalEnergyJoules, radial.gravitationalEnergyJoules,
@@ -127,15 +127,15 @@ std::vector<Vector3Double> measureField(const GravityMechanics& mechanics, std::
         const auto referenceField = radialField(position, radius, enclosedMass(sphere, radius));
         const auto shape = subtractVectors(actual.accelerationMetersPerSecondSquared, shellField);
         const auto profile = subtractVectors(shellField, referenceField);
-        std::println(
-            "field position-m=({:.12g},{:.12g},{:.12g}) g-m/s^2=({:.12g},{:.12g},{:.12g}) "
-            "shell-g={:.12g} continuum-g={:.12g} shape-error={:.12g} profile-error={:.12g} total-error={:.12g}",
-            position.coordinateX, position.coordinateY, position.coordinateZ,
-            actual.accelerationMetersPerSecondSquared.coordinateX,
-            actual.accelerationMetersPerSecondSquared.coordinateY,
-            actual.accelerationMetersPerSecondSquared.coordinateZ, computeVectorLength(shellField),
-            computeVectorLength(referenceField), computeVectorLength(shape), computeVectorLength(profile),
-            computeVectorLength(addVectors(shape, profile)));
+        std::println("field position-m=({:.12g},{:.12g},{:.12g}) g-m/s^2=({:.12g},{:.12g},{:.12g}) "
+                     "shell-g={:.12g} continuum-g={:.12g} facets-and-density-error={:.12g} profile-error={:.12g} "
+                     "total-error={:.12g}",
+                     position.coordinateX, position.coordinateY, position.coordinateZ,
+                     actual.accelerationMetersPerSecondSquared.coordinateX,
+                     actual.accelerationMetersPerSecondSquared.coordinateY,
+                     actual.accelerationMetersPerSecondSquared.coordinateZ, computeVectorLength(shellField),
+                     computeVectorLength(referenceField), computeVectorLength(shape), computeVectorLength(profile),
+                     computeVectorLength(addVectors(shape, profile)));
         readings.push_back(actual.accelerationMetersPerSecondSquared);
     }
     return readings;

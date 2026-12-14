@@ -7,8 +7,8 @@ using engine::planetStorage::OperationKind;
 PlanetControl::PlanetControl() : storage_(run_, engine::planetStorage::planetCodec()) {
 }
 
-void PlanetControl::prepareStorage() {
-    directories_ = preparePlanetSlotDirectories();
+void PlanetControl::prepareStorage(std::expected<PlanetSlotDirectories, std::string> directories) {
+    directories_ = std::move(directories);
 }
 
 PlanetControl::Result PlanetControl::savePlanet(std::optional<std::string_view> slot) {
