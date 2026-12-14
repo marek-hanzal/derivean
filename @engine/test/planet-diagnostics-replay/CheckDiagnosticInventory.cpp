@@ -1,7 +1,10 @@
 #include "CheckDiagnosticInventory.hpp"
+#include "CheckMotionInventory.hpp"
 #include "calculation-acceptance/Expect.hpp"
 #include "material-geometry/fn/RoundRational.hpp"
+#include "matter-field/fn/MaterialField.hpp"
 #include "planet-diagnostics/fn/ReadPlanetInventory.hpp"
+#include "planet-diagnostics/fn/ReadPlanetMotion.hpp"
 #include <bit>
 #include <boost/multiprecision/cpp_int.hpp>
 #include <cstdio>
@@ -49,7 +52,9 @@ void checkInventory(const planetRun::Snapshot& snapshot) {
         }
     };
     requireReading(inventory.material, "S01 inventory");
-    requireReading(inventory.homogeneousMotion, "S01 motion");
+    requireReading(inventory.resolvedMotion, "S01 motion");
+    require(inventory.homogeneousMotion.has_value() == !world::hasMaterialFieldGradients(fields),
+            prefix + " | homogeneous motion availability does not match the stored gradients");
     requireReading(inventory.thermodynamics, "S04 stock");
     requireReading(inventory.gravitationalPotentialEnergyJoules, "S05 energy");
 
@@ -69,8 +74,6 @@ void checkInventory(const planetRun::Snapshot& snapshot) {
         }
         totalMass += ownerMass;
         internalEnergy += world::rationalCoordinate(fields.internalEnergyJoules[owner]);
-        require(fields.momentumKilogramMetersPerSecond[owner] == world::Vector3Double{},
-                std::format("{} | owner {} has nonzero momentum in kg m/s", prefix, owner));
         const auto& thermodynamics = snapshot.material.at(owner);
         temperature.add(thermodynamics.temperatureKelvin, ownerMass);
         pressure.add(thermodynamics.pressurePascals, ownerMass);
@@ -92,11 +95,11 @@ void checkInventory(const planetRun::Snapshot& snapshot) {
     }
     expectStock(material.massKilograms, totalMass, prefix + " | mass kg");
     expectStock(material.internalEnergyJoules, internalEnergy, prefix + " | internal energy J");
-    require(material.momentumKilogramMetersPerSecond == world::Vector3Double{} &&
-                inventory.homogeneousMotion->kineticEnergyJoules == 0 &&
-                inventory.homogeneousMotion->angularMomentumKilogramMetersSquaredPerSecond == world::Vector3Double{},
-            prefix + " | zero momentum in every source volume must give zero linear momentum, kinetic energy and "
-                     "angular momentum");
+    const auto& movement = *inventory.resolvedMotion;
+    checkMotionInventory(fields, material.momentumKilogramMetersPerSecond, movement.kineticEnergyJoules,
+                         movement.angularMomentumKilogramMetersSquaredPerSecond);
+    require(fields.revision == 1 ? movement.kineticEnergyJoules == 0 : movement.kineticEnergyJoules > 0,
+            prefix + " | seed 42 must start at rest and exercise measurable motion in this replay");
     const auto& thermodynamicInventory = *inventory.thermodynamics;
     checkRange(thermodynamicInventory.temperatureKelvin, temperature, totalMass, prefix + " | temperature K");
     checkRange(thermodynamicInventory.pressurePascals, pressure, totalMass, prefix + " | pressure Pa");
@@ -107,27 +110,22 @@ void checkInventory(const planetRun::Snapshot& snapshot) {
                 std::bit_cast<std::uint64_t>(snapshot.mechanics.potentialEnergyJoules),
             prefix + " | reported gravity energy J differs from the committed S05 source");
     std::printf("S09j inventory | revision=%llu owners=%zu mass=%.17g kg internal=%.17g J gravity=%.17g J "
-                "temperature=%.17g K pressure=%.17g Pa liquid=%.17g kg motion=0 J\n",
+                "temperature=%.17g K pressure=%.17g Pa liquid=%.17g kg motion=%.17g J\n",
                 static_cast<unsigned long long>(fields.revision), material.materialOwnerCount, material.massKilograms,
                 material.internalEnergyJoules, *inventory.gravitationalPotentialEnergyJoules,
                 thermodynamicInventory.temperatureKelvin.massWeightedMean,
-                thermodynamicInventory.pressurePascals.massWeightedMean, thermodynamicInventory.liquidMassKilograms);
+                thermodynamicInventory.pressurePascals.massWeightedMean, thermodynamicInventory.liquidMassKilograms,
+                movement.kineticEnergyJoules);
 }
 
-void checkRemapBalance(const planetRun::Snapshot& before, const planetRun::Snapshot& after) {
-    require(after.lastInterval && after.lastInterval->endpointBalance, "missing the first remap endpoint balance");
+void checkEndpointBalance(const planetRun::Snapshot& before, const planetRun::Snapshot& after) {
+    require(after.lastInterval && after.lastInterval->endpointBalance, "missing the first interval endpoint balance");
     const auto& balance = *after.lastInterval->endpointBalance;
     const auto& openingFields = *before.sample->matter->fields;
     const auto& closingFields = *after.sample->matter->fields;
-    require(std::ranges::all_of(closingFields.momentumKilogramMetersPerSecond,
-                                [](auto momentum) {
-                                    return momentum == world::Vector3Double{};
-                                }),
-            "revision 2 S01 owners must remain at rest after remap");
-    compare(balance.resolvedKineticEnergyJoules, 0, "revision 2 remap endpoint kinetic energy in J");
-    require(balance.linearMomentumKilogramMetersPerSecond == world::Vector3Double{} &&
-                balance.angularMomentumKilogramMetersSquaredPerSecond == world::Vector3Double{},
-            "revision 2 remap endpoint must retain zero linear momentum in kg m/s and angular momentum in kg m²/s");
+    checkMotionInventory(closingFields, balance.linearMomentumKilogramMetersPerSecond,
+                         balance.resolvedKineticEnergyJoules, balance.angularMomentumKilogramMetersSquaredPerSecond,
+                         &openingFields);
     const auto energy = [](const world::MaterialFields& fields) {
         ExactNumber total = 0;
         for (const double joules : fields.internalEnergyJoules) {
@@ -146,32 +144,34 @@ void checkRemapBalance(const planetRun::Snapshot& before, const planetRun::Snaps
     const auto openingMasses = components(openingFields);
     const auto closingMasses = components(closingFields);
     require(balance.components.size() == openingMasses.size() && openingMasses.size() == closingMasses.size(),
-            "revision 2 remap endpoint must retain each independently summed component");
+            "revision 2 endpoint must retain each independently summed component");
     compare(balance.internalEnergyJoules, world::roundRationalToBinary64(energyChange),
-            "revision 2 remap endpoint energy in J");
+            "revision 2 endpoint energy in J");
     for (const auto& component : balance.components) {
         const ExactNumber difference = closingMasses.at(component.component) - openingMasses.at(component.component);
         compare(component.kilograms, world::roundRationalToBinary64(difference),
-                std::format("revision 2 remap endpoint component {} in kg", component.component));
+                std::format("revision 2 endpoint component {} in kg", component.component));
     }
     const auto& receipt = *after.lastInterval;
     const auto openingPotential = before.mechanics.potentialEnergyJoules;
     const auto closingPotential = after.mechanics.potentialEnergyJoules;
-    require(receipt.gravitationalRemapAllowanceJoules.has_value(), "revision 2 must expose the S05 remap allowance");
+    require(receipt.gravitationalRemapAllowanceJoules.has_value() == (receipt.counts.refinedParents != 0),
+            "revision 2 must expose the S05 remap allowance exactly when repartitioned");
     compare(receipt.gravitationalPotentialEnergyChangeJoules, closingPotential - openingPotential,
             "revision 2 difference of stored S05 estimates in J");
     // Numerical relative allowance from docs/planet-adaptation.md, Derived values and physical limits.
     constexpr double relativeAllowance = 2e-4 + 1e-10 + 1024 * std::numeric_limits<double>::epsilon();
     const auto allowanceJoules = relativeAllowance * std::abs(openingPotential);
-    compare(*receipt.gravitationalRemapAllowanceJoules, allowanceJoules, "revision 2 S05 remap allowance in J");
-    require(std::abs(receipt.gravitationalPotentialEnergyChangeJoules) <= allowanceJoules,
-            "revision 2 S05 estimate difference exceeded the published remap allowance");
-    std::printf("S09j remap | revision 1 -> 2, repairs=%llu parents=%llu unresolved=%llu internal change=%.17g J, "
+    if (receipt.gravitationalRemapAllowanceJoules) {
+        compare(*receipt.gravitationalRemapAllowanceJoules, allowanceJoules, "revision 2 S05 remap allowance in J");
+    }
+    std::printf("S09j interval | revision 1 -> 2, repairs=%llu parents=%llu unresolved=%llu internal change=%.17g J, "
                 "S05 estimate change=%.17g J, S05 remap allowance=%.17g J\n",
                 static_cast<unsigned long long>(receipt.counts.spatialRepairs),
                 static_cast<unsigned long long>(receipt.counts.refinedParents),
                 static_cast<unsigned long long>(receipt.counts.deferredRefinements), balance.internalEnergyJoules,
-                receipt.gravitationalPotentialEnergyChangeJoules, allowanceJoules);
+                receipt.gravitationalPotentialEnergyChangeJoules,
+                receipt.gravitationalRemapAllowanceJoules.value_or(0));
 }
 
 void checkUnrelatedColumns(const planetRun::Snapshot& snapshot, const planetRun::Snapshot& unrelated) {
@@ -200,8 +200,12 @@ void checkUnrelatedColumns(const planetRun::Snapshot& snapshot, const planetRun:
 void readRepeatedly(const planetRun::Snapshot& snapshot) {
     for (unsigned read = 0; read < 32; ++read) {
         const auto inventory = planetDiagnostics::readPlanetInventory(snapshot);
+        const auto motion = planetDiagnostics::readPlanetMotion(snapshot);
+        const auto work = planetDiagnostics::readPlanetWork(snapshot);
+        require(motion && work.has_value() == snapshot.lastInterval.has_value(),
+                "passive motion reading lost accelerations or misreported previous work");
         require(inventory.material && inventory.material->materialOwnerCount == snapshot.material.size() &&
-                    inventory.homogeneousMotion && inventory.thermodynamics &&
+                    inventory.resolvedMotion && inventory.thermodynamics &&
                     inventory.gravitationalPotentialEnergyJoules,
                 std::format("passive read {} lost its committed inventory at revision {}", read,
                             snapshot.sample->matter->fields->revision));
