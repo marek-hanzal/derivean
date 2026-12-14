@@ -160,6 +160,39 @@ the extreme totals coincide. Test that the exact query stays ambiguous
 and both crossings still recover regular states. These are arithmetic
 stress cases, independent of any claim about achievable planetary pressure.
 
+### Acoustic probes at the intersection
+
+A displaced pressure sample can fall exactly at p*. At fixed entropy there is
+no unique density inside the three-phase section. The [acoustic calculation](motion-state.md#acoustic-restriction)
+uses the general entropy query at p*. If ambiguous, end the incoming interval
+at the nearest representable pressure on its original side. When a second
+interval follows, start it at the nearest representable pressure on the
+other side. Use the actual pressure differences. The intervening density
+jump at fixed pressure has zero stiffness. These two regular states define
+slopes only, leaving the central V and U unchanged. An ambiguity elsewhere
+still fails. No nearest phase is assigned to the physical inventory.
+
+At `2c586429` use the 1 kg, 30% Fe, 2400 K reference above. With
+p = p*/(1 + k × 10⁻⁶) for k = −2, −1, 1, 2, the displaced sample at
+p + k h landed exactly on p*. All four [probe checks](../@simulation/test/motion-material/AcousticProbes.hpp)
+and all four [inventory recoveries](../@simulation/test/motion-material/MotionMaterialTests.cpp)
+failed. For k = −1, use V = 0.00016618645290300427 m³ and U = 6377475.1897596624 J.
+The recovered pressure is 140180133233.7366 Pa. Dropping this probe direction
+would select 9727.051 m/s, missing the faster outgoing slope of 10505.801 m/s.
+
+Compare the central regular response and, for |k| = 1, the regular response
+at the second probe with the [independent work displacements](motion-state.md#independent-checks).
+Use strains ±2⁻²³ and ±2⁻²⁴ to keep each pressure change below 90 kPa,
+within the 140 kPa separation from p*. Halving changed the speed by less
+than 0.00020 m/s. All four signals agreed with the faster available control
+to 0.0031 m/s, within the same 0.05 m/s first-order allowance.
+
+For a coverage check vary the Mg₂SiO₄ mass share over 0.01, 0.5, 0.7,
+0.9 and 1. For each mixture divide its entropy jump at p* into 100 equal
+parts and test each interior value. At each of the four central pressures
+also test the adjacent binary64 pressures on both sides. All 5940 probes
+returned finite positive signals on macOS arm64.
+
 ### CPU measurements on macOS arm64
 
 At `bd2d0a74` interpolate between the same two exterior volumes with fractions

@@ -2,10 +2,11 @@
 
 For the approved [S07 input](initial-planet.md), the independent spherical integration gives **160.08073 GPa at the center, 5240.049 K there and a radius of 6330.314 km**. The [default parameters](../@simulation/src/initial-planet/schema/Parameters.hpp) specify 0.85 M, 30/70 Fe and Mg₂SiO₄ by mass and a 2400 K potential temperature. Here M is the original Earth mass scale of 5.97217 × 10²⁴ kg. The center has 9.91927 GPa of margin to the [silicate ceiling](forsterite.md#range-and-purpose). The inner 4.93% of the mass reaches the continuation above 136 GPa, where physical uncertainties remain.
 
-With four shells the [current S07 solve](../@simulation/src/initial-equilibrium/fn/Solve.cpp) gives
-**157.861746 GPa at the center and an equivalent radius of 6307.098 km**. Before vertex equilibration at `980a9e2e`, the first occupied
-tetrahedron recovered **151.169679 GPa and 5028.946 K**. Its shell's half-mass point is
-150.835516 GPa at 5021.093 K. The motion solver uses the recovered material of every tetrahedron.
+With four shells the [spherical part of S07](../@simulation/src/initial-equilibrium/fn/Solve.cpp) gives
+**157.861746 GPa at the center and a radius of 6307.098 km**. After [vertex equilibration](../@simulation/src/initial-equilibrium/fn/Relax.cpp)
+the 200-volume planet has an equivalent radius of **6309.825 km**. Its first tetrahedron recovers
+**147.812647 GPa at 4950.310 K**. The first shell's half-mass point in the spherical calculation
+is 150.835516 GPa at 5021.093 K. The motion solver uses the recovered material of every tetrahedron.
 
 Use [the motion study](motion-reference.md) for the actual S07 distribution and S08 exchange.
 Run `mise run test-integration --only initialReference` and
@@ -110,8 +111,11 @@ Using xmake release objects on one thread, the mean of 100 recoveries of point 3
 
 ### S07 spherical distribution
 
-[RadialCheck.cpp](../@engine/test/motion-reference/RadialCheck.cpp) solves each resolution independently with
-the stated default mass, fractions, temperature, zero empty margin and 20 surface triangles. The table
+The radial refinement series used [RadialCheck.cpp](../@engine/test/motion-reference/RadialCheck.cpp)
+at `ccdcbc8b` with `.out/engine/derivean-motion-reference-tests 200`. It solved each resolution
+independently with the stated default mass, fractions, temperature, zero empty margin and 20 surface
+triangles before 3D relaxation was added. The current study checks the nominal four-shell profile
+directly from the actual S07 initialization against the same pressure integral. The table
 uses signed differences relative to the N = 1024 pressure integral, taking the magnitude for each
 binding energy before computing the percentage difference. Ω here is the radial binding estimate.
 Use [the S05 energy of the actual polyhedron](planet-reference.md) for a moving inventory.
@@ -126,15 +130,18 @@ Use [the S05 energy of the actual polyhedron](planet-reference.md) for a moving 
 At four shells the 21 S07 iterations produce a different pressure and energy for each part of the radial
 column. The 42 S06 sweeps belong to a separate control. Run `.out/engine/derivean-motion-reference-tests 200`
 for S07 and `.out/engine/derivean-planet-reference-tests 200 10` for the half-mass values.
-Before vertex equilibration, the first face in each layer gave the following recovered pressures at `980a9e2e`. Check against
-`pressurePascalsByPoint` as in [the S07 verification](../@simulation/src/initial-planet/fn/VerifyEquilibrium.cpp).
+The first face in each layer gives the following recovered pressures. The two sets of 3D values
+refer to the same material owners just after column distribution at `980a9e2e` and after relaxation
+at `455d2b41`. This changes their actual occupied volumes and energies. Other faces in a relaxed
+layer can have different pressures. Check against `pressurePascalsByPoint` as in
+[the S07 verification](../@simulation/src/initial-planet/fn/VerifyEquilibrium.cpp).
 
-| Layer | Half-mass pressure GPa | Owners on the 200 mesh | Recovered pressures GPa |
-| ---: | ---: | --- | --- |
-| 0 | 150.835516 | 0 | 151.169679 |
-| 1 | 127.838355 | 20, 21, 22 | 140.100429, 132.469606, 123.817448 |
-| 2 | 85.570991 | 80, 81, 82 | 102.527954, 90.095968, 76.858123 |
-| 3 | 27.620894 | 140, 141, 142 | 46.984228, 31.197600, 15.520451 |
+| Layer | Half-mass pressure GPa | Owners on the 200 mesh | Before relaxation GPa | After relaxation GPa |
+| ---: | ---: | --- | --- | --- |
+| 0 | 150.835516 | 0 | 151.169679 | 147.812647 |
+| 1 | 127.838355 | 20, 21, 22 | 140.100429, 132.469606, 123.817448 | 142.120882, 132.444454, 122.440677 |
+| 2 | 85.570991 | 80, 81, 82 | 102.527954, 90.095968, 76.858123 | 99.749353, 89.608172, 75.658971 |
+| 3 | 27.620894 | 140, 141, 142 | 46.984228, 31.197600, 15.520451 | 43.896004, 30.826055, 15.323414 |
 
 ### S06 midpoint control and historical uniform-shell start
 
