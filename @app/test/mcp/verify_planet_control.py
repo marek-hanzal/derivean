@@ -7,7 +7,7 @@ from pathlib import Path
 import time
 
 from mcp_client import connected, discover, game_process
-from verify_local_terrain import verify_local_schemas, verify_local_terrain
+from verify_local_terrain import verify_local_frame, verify_local_schemas, verify_local_terrain
 from verify_section import verify_orientation, verify_section
 
 
@@ -244,4 +244,5 @@ def verify_captures(binary):
         assert restarted["runIdentity"] != run
         paused(client, restarted["runIdentity"], 5)
         verify_orientation(client)
+        verify_local_frame(client)
     print("Captured sample survives new queries, selection, time and Day Time requests until another submission")

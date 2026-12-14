@@ -43,9 +43,9 @@ bool prepareScene(DesktopScene& scene, ui::DiagnosticHud& desktop) {
 bool drawPlanet(render::device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* commands, SDL_GPUTexture* screen,
                 std::uint32_t width, std::uint32_t height, const DesktopScene& scene) {
     if (const auto& local = scene.prepared->localTerrain) {
-        return !local->appearance || render::drawVoxelTerrain(graphics, commands, screen, width, height,
-                                                              scene.prepared->viewport, local->appearance,
-                                                              *local->projection, local->lighting);
+        return !local->appearance ||
+               render::drawVoxelTerrain(graphics, commands, screen, width, height, scene.prepared->viewport,
+                                        local->appearance, *local->projection, local->lighting);
     }
     return !scene.surface || render::drawGlobe(graphics, commands, screen, width, height, *scene.surface);
 }
@@ -98,6 +98,9 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
     if (scene && !prepareScene(*scene, desktop)) {
         return DesktopFrameResult::Failed;
     }
+    if (scene && (!scene->prepared->localTerrain || !scene->prepared->localTerrain->appearance)) {
+        graphicsDevice.voxelTerrainResources().clear();
+    }
 
     // Only attach the swapchain after both the planet and the interface have recorded successfully.
     PresentedFrame temporary;
@@ -134,8 +137,8 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
     if (outcome == DesktopFrameResult::Complete) {
         FrameIdentity identity{desktop.inspectorVisible()};
         if (scene) {
-            scene->planet.publish(scene->prepared, visible);
-            if (visible) {
+            identity.frameNumber = scene->planet.publish(scene->prepared, visible);
+            if (visible && identity.frameNumber) {
                 identity.planet = scene->prepared;
                 if (scene->prepared->localTerrain) {
                     identity.viewport = scene->prepared->viewport;
