@@ -3,6 +3,7 @@
 #include "Layout.hpp"
 #include "Panel.hpp"
 #include "calculation-acceptance/Expect.hpp"
+#include "matter-query/fn/ReadMatter.hpp"
 #include "section/fn/ThermalColor.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <cstdio>
@@ -70,6 +71,28 @@ double projectedLimit(const world::MaterialFields& fields, Vector3Double along, 
     return maximum;
 }
 
+void checkCut(SDL_Surface* pixels, const Panel& panel, int row, double metersPerPixel) {
+    // Stay below the markers and arrow. Look up the actual center of each sampled pixel in S01.
+    constexpr int below = 16;
+    for (const auto& observation : panel.observations) {
+        const int offset =
+            static_cast<int>(std::lround(observation.gravity.positionMeters.coordinateX / metersPerPixel));
+        const auto location =
+            gravity::checked(world::readPosition(panel.matter, {offset * metersPerPixel, -below * metersPerPixel, 0}));
+        require(location.material.has_value() == observation.iron.has_value(), "S06 missing section witness");
+        const auto actual = colorAt(pixels, sectionCenter + offset, row + below);
+        if (!location.material) {
+            require(actual == std::array{12, 16, 21}, "S06 unexpected material visible in vacuum");
+            continue;
+        }
+        const auto expected = gravity::checked(render::thermalColor(
+            panel.projection.blackbodyRadiances.at(location.material->point), gravity::gravityLighting, {0, 0, 1}));
+        compare(actual[0], std::lround(255 * expected.r), "S06 section red", 1);
+        compare(actual[1], std::lround(255 * expected.g), "S06 section green", 1);
+        compare(actual[2], std::lround(255 * expected.b), "S06 section blue", 1);
+    }
+}
+
 void checkEmission(SDL_Surface* pixels, const Panel& panel, SDL_Rect viewport) {
     // All four shells are isothermal. An unlit visible face must carry just the recovered emission.
     const auto color = gravity::checked(
@@ -108,6 +131,7 @@ void checkPixels(SDL_Surface* pixels, const Panel& panel, std::size_t index, dou
         silhouette(pixels, surfaceCenter, row, {sign, 0}, limit(right, up), metersPerPixel, "3D");
         silhouette(pixels, surfaceCenter, row, {0, sign}, limit(up, right), metersPerPixel, "3D");
     }
+    checkCut(pixels, panel, row, metersPerPixel);
     checkEmission(pixels, panel, surfaceViewport(index));
 
     const auto& exterior = panel.observations.back().gravity;
