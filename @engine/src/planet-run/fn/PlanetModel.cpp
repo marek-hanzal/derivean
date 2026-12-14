@@ -38,7 +38,8 @@ PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::ui
     InitializationQueue workers{queue, cancellation};
     auto initial =
         seededPlanet::initializePlanet(store, {}, workers, configuration.stepCount, {}, shellCount, refinements, 0,
-                                       maximumRelativeForceResidual, {configuration.seed}, cancellation);
+                                       maximumRelativeForceResidual, {configuration.seed, configuration.mixingAmplitude},
+                                       cancellation);
     if (!initial) {
         return std::unexpected(std::move(initial.error().reason));
     }

@@ -2,6 +2,7 @@
 #include "planet-run/service/MaterialColumn.hpp"
 #include "seeded-planet/schema/Initialization.hpp"
 #include "surface-height/schema/SurfaceReference.hpp"
+#include <optional>
 
 namespace derivean::engine::planetRun {
 // Every column follows the S01 point order of this exact sample.
@@ -13,14 +14,16 @@ struct Snapshot {
     std::vector<std::size_t> layerByPoint;
     world::SurfaceReference reference;
     std::uint32_t version;
+    std::size_t initialPointCount;
 
     Snapshot(std::uint64_t identity, seededPlanet::Store::View committed, MaterialColumn::States states,
              simulation::gravity::GravityMechanics gravity, std::vector<std::size_t> layers,
-             world::SurfaceReference surface, std::uint32_t mixingVersion = simulation::initialMixing::algorithmVersion)
+             world::SurfaceReference surface, std::uint32_t mixingVersion = simulation::initialMixing::algorithmVersion,
+             std::optional<std::size_t> startingPoints = std::nullopt)
         : runIdentity(identity), sample(std::move(committed)),
           material(sample && sample->matter ? sample->matter->fields : nullptr, std::move(states)),
           mechanics(std::move(gravity)), layerByPoint(std::move(layers)), reference(std::move(surface)),
-          version(mixingVersion) {
+          version(mixingVersion), initialPointCount(startingPoints.value_or(material.size())) {
     }
 };
 } // namespace derivean::engine::planetRun
