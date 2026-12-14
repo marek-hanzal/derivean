@@ -1,5 +1,11 @@
 #include "refinement-evidence/fn/AssessActivity.hpp"
+#include "refinement-evidence/schema/ActivityAssessment.hpp"
+#include "refinement-evidence/schema/ActivityEvidence.hpp"
+#include "refinement-evidence/schema/ActivitySource.hpp"
 #include <cmath>
+#include <expected>
+#include <span>
+#include <string>
 
 namespace derivean::simulation::refinement {
 namespace {

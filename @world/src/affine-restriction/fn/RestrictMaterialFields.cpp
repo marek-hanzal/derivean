@@ -31,13 +31,19 @@ std::expected<RestrictedField, std::string> restrictField(const ExactMaterialFie
                                                           double integral, Vector3Double gradient, bool nonnegative,
                                                           const ExactMaterialFieldNumber& tolerance) {
     RestrictedField result{};
-    ExactMaterialFieldNumber mean = 0;
-    ExactMaterialFieldNumber absoluteMean = 0;
-    for (std::size_t corner = 0; corner < corners.size(); ++corner) {
-        const auto value = exactMaterialFieldDensity(integral, gradient, parent, corners[corner]);
-        mean += value / 4;
-        absoluteMean += abs(value) / 4;
-        result.sourceValues[corner] = value;
+    ExactMaterialFieldNumber mean;
+    ExactMaterialFieldNumber absoluteMean;
+    if (gradient == Vector3Double{}) {
+        mean = rationalCoordinate(integral) / parent.volumeCubicMeters;
+        absoluteMean = abs(mean);
+        result.sourceValues.fill(mean);
+    } else {
+        for (std::size_t corner = 0; corner < corners.size(); ++corner) {
+            const auto value = exactMaterialFieldDensity(integral, gradient, parent, corners[corner]);
+            mean += value / 4;
+            absoluteMean += abs(value) / 4;
+            result.sourceValues[corner] = value;
+        }
     }
     const auto& volume = child.volumeCubicMeters;
     const ExactMaterialFieldNumber exactIntegral = mean * volume;
