@@ -10,7 +10,7 @@ struct Projection {
     Camera camera;
     std::optional<world::SectionReading> section;
     Scale scale;
-    // Section only. Iron and liquid in mass percent, gravity is the norm of the volume mean.
+    // Section only. Iron and liquid in mass percent, vector layers show magnitudes of volume means.
     std::vector<double> valuesByPoint;
     // Normalized from top left. Absent for hidden or off-screen selections.
     std::optional<world::SectionCoordinate> marker;

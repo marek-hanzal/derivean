@@ -122,7 +122,14 @@ PlanetControl::Result PlanetControl::setView(engine::planetView::View view) {
     if (!frame) {
         return std::unexpected(frame.error());
     }
-    view_ = view;
+    // Only an accepted edit can start following a volume. Passive frames retain the original bookmark.
+    if (view.selection && (*frame)->selection) {
+        auto& origin = view.selection->materialOrigin;
+        if (!origin || origin->siteMeters != view.selection->positionMeters) {
+            origin = (*frame)->selection->trackedMaterial;
+        }
+    }
+    view_ = std::move(view);
     prepared_ = std::move(*frame);
     return {};
 }
