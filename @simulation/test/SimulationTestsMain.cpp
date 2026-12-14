@@ -18,6 +18,11 @@ int runEclipseAstronomyTests();
 int runForsteriteTests();
 int runGeographicCoordinatesTests();
 int runGraphRejectionTests();
+int runGravityFieldTests();
+int runGravityInteractionTests();
+int runGravityKernelTests();
+int runGravityReferenceTests();
+int runGravitySpheresTests();
 int runInsolationTests();
 int runIntervalTests();
 int runIronTests();
@@ -67,6 +72,11 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "forsterite", .core = runForsteriteTests},
     {.name = "geographicCoordinates", .core = runGeographicCoordinatesTests},
     {.name = "graphRejection", .core = runGraphRejectionTests},
+    {.name = "gravityField", .core = runGravityFieldTests},
+    {.name = "gravityInteraction", .core = runGravityInteractionTests},
+    {.name = "gravityKernel", .core = runGravityKernelTests},
+    {.name = "gravityReference", .integration = runGravityReferenceTests},
+    {.name = "gravitySpheres", .integration = runGravitySpheresTests},
     {.name = "insolation", .core = runInsolationTests},
     {.name = "intervals", .core = runIntervalTests},
     {.name = "iron", .core = runIronTests},
