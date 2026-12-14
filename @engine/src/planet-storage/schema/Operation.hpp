@@ -8,6 +8,7 @@ enum class OperationKind { save, load };
 enum class OperationPhase { pending, succeeded, failed };
 
 struct Operation {
+    std::uint64_t number;
     OperationKind kind;
     OperationPhase phase;
     std::optional<planetRun::Revision> revision;
