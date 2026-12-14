@@ -44,7 +44,13 @@ void checkMinimum(int& failures, const ComponentLaw& law, double temperature) {
         return;
     }
     requireSimulationNear(failures, label.c_str(), solution->pressurePascals, pressure, .01, "Pa");
-    requireSimulationCondition(failures, solution->bulkModulusPascals > 0, label.c_str());
+    requireSimulationCondition(failures, solution->bulkModulusPascals > 0 && solution->pressurePascals == pressure,
+                               (label + " reaches the occupied endpoint").c_str());
+    const auto compressed = recoverIsentrope(components, state.volumeCubicMeters * (1. - 1.e-6),
+                                             state.specificEntropyJoulesPerKilogramKelvin, 1.e9);
+    requireSimulationCondition(
+        failures, compressed && compressed->pressurePascals > pressure && compressed->bulkModulusPascals > 0,
+        (label + " permits compression").c_str());
     const auto beyond = recoverIsentrope(components, state.volumeCubicMeters * (1. + 1.e-6),
                                          state.specificEntropyJoulesPerKilogramKelvin, 1.e9);
     requireSimulationCondition(failures, !beyond && beyond.error().failure == ThermodynamicFailure::unsupportedState,
