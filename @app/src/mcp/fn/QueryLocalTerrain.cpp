@@ -111,7 +111,10 @@ nlohmann::json queryLocalTerrain(const PlanetControl& planet, bool headless, con
     }
     auto data = submittedMatches ? describePlanetFrame(*submitted, planet.presentedFrameNumber())
                                  : describePlanet(status, planet.view());
+    // The submitted inspector measurements describe its retained selection. The query has its own site.
     data.erase("reading");
+    data.erase("neighborhoods");
+    data.erase("neighborhoodError");
     if (!active) {
         data["localTerrain"] = {{"phase", "inactive"}};
     } else if (headless || (!submittedMatches && active->phase == LocalTerrainPhase::failed)) {

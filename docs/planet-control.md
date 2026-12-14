@@ -237,6 +237,10 @@ physical sample independently of local terrain submission.
   The physical ray hit gives `reading` with the S01 position, material, height and depth.
   A click stores `localTerrain.selection` and its inspection `localTerrain.reading`
   for the selected voxel. A click into known empty space clears the selection.
+  `game_query_local` keeps those fields for the retained selection. Read the
+  inspector's submitted neighborhoods through `game_get_state.presented`.
+  Use `game_query` with `positionMeters` and `halfWidthMeters` to measure a cube
+  around the physical ray hit or any other position.
 - A selected or requested voxel has `voxel.status` of `unavailable`, `empty` or `occupied`.
   It gives `coordinates` and, within a loaded region, `regionCoordinates`.
   Occupied voxels have `exposedFaces`, `volumeContributions` and `exposedContributions`.
