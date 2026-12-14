@@ -22,13 +22,10 @@ Fraction normalSpacing(const ExactPosition& position, world::Vector3Double norma
     }
     return total;
 }
-} // namespace
 
-std::expected<std::optional<CornerVectors>, std::string> contactLoad(const world::MaterialVolume& start,
-                                                                     const world::MaterialVolume& end,
-                                                                     const ExactPosition& position,
-                                                                     const world::moving::ContactInstant& instant,
-                                                                     bool second) {
+std::expected<std::pair<CornerVectors, ExactPosition>, std::string> contactLoad(
+    const world::MaterialVolume& start, const world::MaterialVolume& end, const ExactPosition& position,
+    const world::moving::ContactInstant& instant, bool second) {
     const auto normal = scaleVector(instant.unitNormalFromFirst, second ? 1 : -1);
     std::array<ExactPosition, 4> corners;
     std::ranges::transform(start.cornersMeters, corners.begin(), world::exactPlanePosition);
@@ -66,13 +63,31 @@ std::expected<std::optional<CornerVectors>, std::string> contactLoad(const world
             original[axis] += weight * initial[corner][axis];
         }
     }
+    return std::pair{result, original};
+}
+} // namespace
+
+std::expected<std::optional<ContactConstraint>, MotionError> contactLoads(
+    std::span<const world::MaterialVolume> start, std::span<const world::MaterialVolume> end,
+    const MotionContact& contact, const world::ExactPosition& position, const world::moving::ContactInstant& instant) {
+    auto first = contactLoad(start[contact.firstPoint], end[contact.firstPoint], position, instant, false);
+    auto second = contactLoad(start[contact.secondPoint], end[contact.secondPoint], position, instant, true);
+    if (!first || !second) {
+        return std::unexpected(MotionError{!first ? first.error() : second.error(), contact.firstPoint});
+    }
+    const auto& [firstLoad, firstSite] = *first;
+    const auto& [secondLoad, secondSite] = *second;
     if (instant.sampleFraction != 0) {
-        const auto displacement = world::faceDifference(position, original);
-        const auto resolution = normalSpacing(position, normal);
-        if (world::faceDotProduct(displacement, displacement) > resolution * resolution) {
+        // Bound the lever arm between material sites. A common drift does not change it.
+        const auto separation = world::faceDifference(secondSite, firstSite);
+        const auto normal = instant.unitNormalFromFirst;
+        const Fraction resolution = (normalSpacing(firstSite, normal) + normalSpacing(secondSite, normal)) / 2;
+        const auto& residual = instant.secondOffsetMeters;
+        if (world::faceDotProduct(separation, separation) > resolution * resolution ||
+            world::faceDotProduct(residual, residual) > resolution * resolution) {
             return std::nullopt;
         }
     }
-    return result;
+    return ContactConstraint{firstLoad, secondLoad};
 }
 } // namespace derivean::simulation::motion
