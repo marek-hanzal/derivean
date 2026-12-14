@@ -8,6 +8,9 @@ struct Response {
     Vector3Double expected;
     Vector3Double observed;
     Vector3Double refined;
+    Vector3Double shiftMeters;
+    Vector3Double refinedShiftMeters;
+    double uncertaintyMetersPerSecond;
 };
 
 Vector3Double velocity(const MotionResult& result, std::size_t point) {
@@ -105,7 +108,24 @@ Response run(const Prediction& prediction) {
         measureGravityCost(prediction, coarse, moving);
         reportVector("continued-velocity-m/s", velocity(moving, point));
     }
-    return {predicted, actual, refined};
+    const auto displacement = [&](const MotionResult& state) {
+        const auto& original = initial->fields->extents[point].cornersMeters;
+        const auto& positions = state.matter->fields->extents[point].cornersMeters;
+        Vector3Double mean{};
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            mean = addVectors(mean, scaleVector(subtractVectors(positions[corner], original[corner]), 0.25));
+        }
+        return mean;
+    };
+    const auto shift = displacement(coarse);
+    const auto refinedShift = displacement(fine);
+    reportVector("centroid-shift-m", shift);
+    reportVector("centroid-refined-shift-m", refinedShift);
+    const double observedError = computeVectorLength(subtractVectors(actual, predicted));
+    const double stepChange = computeVectorLength(subtractVectors(refined, actual));
+    return {predicted,    actual,
+            refined,      shift,
+            refinedShift, observedError + stepChange + intervalSeconds * prediction.uncertaintyNewtons * inverseMass};
 }
 
 void comparePair(std::string_view label, const Response& first, const Response& second) {
@@ -121,6 +141,19 @@ void comparePair(std::string_view label, const Response& first, const Response& 
     compareDirection("paired refined change m/s", refined, predicted, tolerance);
     const double drift = computeVectorLength(subtractVectors(measured, refined));
     compare(drift, 0, "paired refinement difference m/s", tolerance);
+    const auto shift = subtractVectors(first.shiftMeters, second.shiftMeters);
+    const auto shiftFine = subtractVectors(first.refinedShiftMeters, second.refinedShiftMeters);
+    const auto shiftError = [](const Response& response) {
+        return computeVectorLength(subtractVectors(response.shiftMeters, response.refinedShiftMeters));
+    };
+    const double velocityScale = first.uncertaintyMetersPerSecond + second.uncertaintyMetersPerSecond;
+    const double positionScale = shiftError(first) + shiftError(second);
+    std::println("resolution pair={} tangent-speed-m/s={:.12g} separate-speed-errors-m/s={:.12g} "
+                 "shift-m={:.12g} separate-shift-errors-m={:.12g} paired-shift-drift-m={:.12g}",
+                 label, scale, velocityScale, computeVectorLength(shift), positionScale,
+                 computeVectorLength(subtractVectors(shift, shiftFine)));
+    require(scale > velocityScale && computeVectorLength(shift) > positionScale,
+            "seed signal below sum of individual numerical discrepancies");
 }
 } // namespace
 

@@ -76,16 +76,17 @@ Compression compareCompression(const world::MatterView& initial, const RadialSol
     require(reading && reading->material.has_value(), "central probe outside initial volume");
     const auto point = reading->material->point;
     const auto& original = *initial->fields;
-    const auto faces = densitySurfaces(original, solution);
-    require(point < faces.size() / shellCount, "central probe is not in the inner shell");
+    auto faces = densitySurfaces(original, solution);
+    const auto triangles = original.extents.size() / (3 * shellCount - 2);
+    require(point < triangles, "central probe is not in the inner shell");
     Compression result{};
     result.pressureWeights.resize(states.size());
-    const auto measure = [&](std::string_view cuts, const world::MaterialFields& fields) {
+    const auto measure = [&](std::string_view cuts, const world::MaterialFields& fields, const auto& pressures) {
         const auto traces = divergenceFunctional(fields, point);
         double pressure = 0;
         double spherePressure = 0;
         for (std::size_t axis = 0; axis < axes.size(); ++axis) {
-            pressure += pressureForceNewtons(traces[axis], states).*axes[axis] / traces[axis].kilograms;
+            pressure += pressureForceNewtons(traces[axis], pressures).*axes[axis] / traces[axis].kilograms;
             for (std::size_t index = 0; index < spherePressurePascals.size(); ++index) {
                 if (cuts == "original") {
                     const double weight =
@@ -107,8 +108,41 @@ Compression compareCompression(const world::MatterView& initial, const RadialSol
         }
         compare(gravity, coarse, "central gravity divergence resolution s^-2", 1.e-8);
     };
-    measure("original", original);
-    measure("reversed", reversedCuts(original));
+    measure("original", original, states);
+    // Compare the two bases at the same piecewise-constant spatial density and pressure.
+    // Moving unequal density jumps with the labels would also change the supplied body force.
+    auto uniform = original;
+    std::vector averaged(states.begin(), states.end());
+    std::size_t first = 0;
+    for (std::size_t layer = 0; layer < shellCount; ++layer) {
+        const auto end = first + triangles * (layer == 0 ? 1U : 3U);
+        const auto& group = solution.shells[layer];
+        world::CompensatedSum pressureVolume{};
+        for (std::size_t index = first; index < end; ++index) {
+            const double volume = materialVolumeCubicMeters(uniform.extents[index]);
+            const double fraction = volume / group.volumeCubicMeters;
+            accumulate(pressureVolume, states[index].pressurePascals * fraction);
+            require(group.components.size() == world::pointComponents(uniform, index).size(),
+                    "layer composition count");
+            for (std::size_t component = 0; component < group.components.size(); ++component) {
+                auto& item = uniform.components[uniform.componentOffsets[index] + component];
+                item = group.components[component];
+                item.kilograms *= fraction;
+            }
+        }
+        for (std::size_t index = first; index < end; ++index) {
+            averaged[index].pressurePascals = combined(pressureVolume);
+        }
+        first = end;
+    }
+    std::erase_if(faces, [](const auto& face) {
+        return face.shellAccelerationPerMeter == 0;
+    });
+    for (auto& face : faces) {
+        face.accelerationPerMeter = face.shellAccelerationPerMeter;
+    }
+    measure("uniform", uniform, averaged);
+    measure("uniform-reversed", reversedCuts(uniform), averaged);
     return result;
 }
 } // namespace derivean::engine::test::motionReference

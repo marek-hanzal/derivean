@@ -10,7 +10,7 @@ namespace derivean::engine::test {
 simulation::hydrostatic::HydrostaticGeometry productionControlGeometry() {
     namespace thermal = simulation::thermodynamics;
     constexpr simulation::initialPlanet::Parameters initial;
-    // Same enclosed mass coordinates as S07, with fixed test pressure and temperature.
+    // The control supplies its own four mass shares, pressure and temperature independently of S07.
     const std::array laws{thermal::ironLaw(), thermal::forsteriteLaw()};
     constexpr std::array shellShares{1, 7, 19, 37};
     std::array<std::array<world::ComponentMass, 2>, shellShares.size()> components;

@@ -1,8 +1,8 @@
 #include "motion-reference/SphereTrajectory.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "motion-reference/Compare.hpp"
-#include "motion-reference/ExactMotion.hpp"
 #include "motion-reference/ReferenceGas.hpp"
+#include "motion-reference/SphereConditions.hpp"
 #include "planet-motion/fn/AdvanceMotion.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
@@ -61,12 +61,12 @@ void verifyBalances(const SphereTrajectory& trajectory, world::Vector3Double vel
             computeVectorLength(subtractVectors(current.centerMeters, scaleVector(velocity, current.seconds)));
         const double exchange = exchangeJoules(*previous, current);
         const double residual = std::abs(energyResidualJoules(*previous, current));
-        const double floorJoules = 1e-11 * bindingEnergyJoules;
+        const double floorJoules = 1e-11 * bindingEnergyJoules();
         sumExchangeJoules += exchange;
-        compare("sphere momentum", momentum, 0, 1e-10 * massKilograms * velocityScaleMetersPerSecond, "kg m/s");
+        compare("sphere momentum", momentum, 0, 1e-10 * massKilograms * velocityScaleMetersPerSecond(), "kg m/s");
         compare("sphere angular momentum", moment, 0,
-                1e-10 * massKilograms * velocityScaleMetersPerSecond * initialRadiusMeters, "kg m^2/s");
-        compare("sphere center", center, 0, 1e-10 * initialRadiusMeters, "m");
+                1e-10 * massKilograms * velocityScaleMetersPerSecond() * initialRadiusMeters(), "kg m^2/s");
+        compare("sphere center", center, 0, 1e-10 * initialRadiusMeters(), "m");
         compare("sphere interval energy", residual, 0, floorJoules + 1e-3 * exchange, "J");
         compare("sphere cumulative energy", energyResidualJoules(start, current), 0,
                 floorJoules + 1e-3 * sumExchangeJoules, "J");

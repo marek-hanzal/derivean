@@ -6,6 +6,7 @@ namespace derivean::engine::test::motionReference {
 namespace {
 struct Contributions {
     Vector3Double occupied{};
+    Vector3Double uniformLayers{};
     Vector3Double sphericalShells{};
     Vector3Double continuous{};
     Vector3Double direct{};
@@ -29,7 +30,9 @@ Contributions project(const Observation& observation, const world::MaterialField
             }
             const double scale = value * fraction * mass;
             normalization += scale;
-            const auto occupied = fieldFromSurfaces(faces, position);
+            Vector3Double uniform{};
+            const auto occupied = fieldFromSurfaces(faces, position, &uniform);
+            result.uniformLayers = addVectors(result.uniformLayers, scaleVector(uniform, scale));
             result.occupied = addVectors(result.occupied, scaleVector(occupied, scale));
             result.sphericalShells =
                 addVectors(result.sphericalShells, scaleVector(radialAcceleration(shells, position), scale));
@@ -52,9 +55,11 @@ GravityCheck checkGravity(const Observation& observation, const world::MaterialF
                           const RadialSolution& solution, const Profile& reference) {
     const auto shells = equalVolumeProfile(solution);
     const auto faces = densitySurfaces(fields, solution);
-    const auto probe = fieldFromSurfaces(faces, positionMeters);
+    Vector3Double uniform{};
+    const auto probe = fieldFromSurfaces(faces, positionMeters, &uniform);
+    reportVector("site-density-m/s^2", subtractVectors(probe, uniform));
     const auto equivalent = radialAcceleration(shells, positionMeters);
-    reportVector("site-shape-m/s^2", subtractVectors(probe, equivalent));
+    reportVector("site-shape-m/s^2", subtractVectors(uniform, equivalent));
     reportVector("site-profile-m/s^2", subtractVectors(equivalent, radialAcceleration(reference, positionMeters)));
     const auto coarse = project<3>(observation, fields, faces, shells, reference);
     const auto medium = project<5>(observation, fields, faces, shells, reference);
@@ -67,7 +72,8 @@ GravityCheck checkGravity(const Observation& observation, const world::MaterialF
     std::println("gravity-drift-m/s^2 previous={:.12g} last={:.12g} direct={:.12g} shell={:.12g} continuous={:.12g}",
                  previous, uncertainty, drift(medium.direct, fine.direct),
                  drift(medium.sphericalShells, fine.sphericalShells), drift(medium.continuous, fine.continuous));
-    reportVector("projected-shape-m/s^2", subtractVectors(fine.occupied, fine.sphericalShells));
+    reportVector("projected-density-m/s^2", subtractVectors(fine.occupied, fine.uniformLayers));
+    reportVector("projected-shape-m/s^2", subtractVectors(fine.uniformLayers, fine.sphericalShells));
     reportVector("projected-profile-m/s^2", subtractVectors(fine.sphericalShells, fine.continuous));
     reportVector("direct-volume-gravity-N", scaleVector(fine.direct, observation.kilograms));
     compare(uncertainty, 0, "projected gravity quadrature m/s²", std::min(previous / 2, 1.e-4));

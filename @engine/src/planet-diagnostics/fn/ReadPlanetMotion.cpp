@@ -94,7 +94,7 @@ std::expected<simulation::time::ExactSeconds, std::string_view> readMotionDurati
     }
     const auto& report = *snapshot.motion;
     const auto& interval = *snapshot.lastInterval;
-    const auto duration = interval.after.time.elapsedSeconds - interval.before.time.elapsedSeconds;
+    auto duration = interval.after.time.elapsedSeconds - interval.before.time.elapsedSeconds;
     // The S03 publication checks exact adjacency and coverage. RecordMotion converts the whole root once.
     if (interval.before.runIdentity != snapshot.runIdentity || interval.before.time.mode != interval.after.time.mode ||
         duration <= 0 || !std::isfinite(report.elapsedSeconds) || !(report.elapsedSeconds > 0) ||

@@ -1,4 +1,5 @@
 #include "planet-motion-mesh/fn/ConnectMotion.hpp"
+#include "material-geometry/fn/BoxBounds.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include <algorithm>
 #include <limits>
@@ -32,20 +33,27 @@ void connect(std::vector<std::size_t>& parents, std::size_t first, std::size_t s
     parents[std::max(left, right)] = std::min(left, right);
 }
 
-double velocityResolution(const world::MaterialVolume& volume, const CornerVectors& velocities) {
+world::Vector3Double velocityResolution(const world::MaterialVolume& volume, const CornerVectors& velocities) {
     const auto bounds = volumeBounds(volume);
     const double diameter = computeVectorLength(subtractVectors(bounds.upperMeters, bounds.lowerMeters));
-    double maximumSpeed = 0;
-    for (const auto& velocity : velocities) {
-        maximumSpeed = std::max(maximumSpeed, computeVectorLength(velocity));
-    }
-    // Sensitivity of the stored velocity derivative to rounding in the tetrahedral inverse.
     const double condition = diameter * diameter * diameter / (6 * materialVolumeCubicMeters(volume));
-    return 32 * std::numeric_limits<double>::epsilon() * maximumSpeed * condition;
+    world::Vector3Double resolution{};
+    // Each momentum component is recovered independently. Translation affects the mean, whereas
+    // sensitivity to the tetrahedral inverse applies only to differences along the edges.
+    for (auto axis : world::coordinateAxes) {
+        double maximum = 0;
+        double variation = 0;
+        for (const auto& velocity : velocities) {
+            maximum = std::max(maximum, std::abs(velocity.*axis));
+            variation = std::max(variation, std::abs(velocity.*axis - velocities.front().*axis));
+        }
+        resolution.*axis = std::numeric_limits<double>::epsilon() * (4 * maximum + 32 * variation * condition);
+    }
+    return resolution;
 }
 
 void matchInterface(MotionMesh& mesh, std::vector<std::size_t>& parents, const world::MaterialFields& fields,
-                    Owner first, Owner second, std::span<const double> resolution) {
+                    Owner first, Owner second, std::span<const world::Vector3Double> resolution) {
     const auto [left, leftFace] = first;
     const auto [right, rightFace] = second;
     const auto& leftCorners = fields.extents[left].cornersMeters;
@@ -59,8 +67,10 @@ void matchInterface(MotionMesh& mesh, std::vector<std::size_t>& parents, const w
         const auto opposite = static_cast<std::size_t>(iterator - rightCorners.begin());
         const auto difference = subtractVectors(mesh.velocities[left][corner], mesh.velocities[right][opposite]);
         // A coincident face with distinct traces is a contact problem, including a separating pair.
-        if (computeVectorLength(difference) > resolution[left] + resolution[right]) {
-            return;
+        for (auto axis : world::coordinateAxes) {
+            if (std::abs(difference.*axis) > resolution[left].*axis + resolution[right].*axis) {
+                return;
+            }
         }
         matches[corner] = opposite;
     }
@@ -89,7 +99,7 @@ std::expected<MotionMesh, MotionError> connectMotion(const world::MaterialFields
     std::iota(mesh.components.begin(), mesh.components.end(), std::size_t{0});
     std::vector<std::size_t> parents(count * 4);
     std::iota(parents.begin(), parents.end(), std::size_t{0});
-    std::vector<double> resolution(count);
+    std::vector<world::Vector3Double> resolution(count);
     // Exact S09i full triangles. An edge, a vertex or proximity in a cell cannot join two owners.
     std::map<Face, Owner, decltype(&ordered)> exposed(&ordered);
     for (std::size_t point = 0; point < count; ++point) {

@@ -39,8 +39,9 @@ void verifySilhouettePick(const Player& player) {
     const auto width = projection.widthPixels;
     const auto height = projection.heightPixels;
 
-    // Find a pixel at the side-view outline whose center is covered and top-left corner is empty.
-    for (auto column = width / 3; column < 2 * width / 3; column += width / 12) {
+    // A regular stride can sample the same subpixel phase of a sloping outline in every column.
+    // Test adjacent columns for a covered center and an empty top-left corner on the same frame.
+    for (auto column = width / 3; column < 2 * width / 3; ++column) {
         for (auto row = height / 4; row < 3 * height / 4; ++row) {
             const auto center = voxelView::pick(voxelView::pixelRay(projection, column, row).value(), collision).matter;
             if (!center.contact) {
@@ -56,7 +57,8 @@ void verifySilhouettePick(const Player& player) {
 
             player.click(static_cast<float>(frame.viewport.x) + column, static_cast<float>(frame.viewport.y) + row);
             const auto& picked = localFrame(player.update()).selection;
-            require(picked && picked->voxel == center.contact->voxel,
+            require(picked && picked->voxel == center.contact->voxel && picked->face == center.contact->face &&
+                        picked->positionMeters == center.contact->positionMeters,
                     std::format("desktop click on silhouette pixel ({}, {}) missed its covered center", column, row));
             const auto currentRay = player.planet.pickLocalTerrain(horizontal, vertical);
             const auto presentedRay = player.planet.pick(horizontal, vertical);
@@ -154,6 +156,16 @@ void verifyLocalTerrainDesktop(const Player& player) {
         world::subtractVectors(terrain.focusMeters, entry.status.snapshot->reference.centerOfMassMeters));
     require(std::abs(world::computeDotProduct(sideTerrain.projection->towardCamera, outward)) < 1e-8,
             "four downward arrow steps from the initial orbit did not reach a side view");
+    // Looking along Z at this moving equatorial site fills the central strip with matter.
+    // Turn the side view by 30° in azimuth, keeping the focus, scale and elevation fixed.
+    resized.key(SDLK_RIGHT);
+    resized.key(SDLK_RIGHT);
+    const auto oblique = resized.update();
+    const auto& outline = localFrame(oblique);
+    require(outline.focusMeters == sideTerrain.focusMeters && outline.spanMeters == sideTerrain.spanMeters &&
+                std::abs(world::computeDotProduct(outline.projection->towardCamera, outward)) < 1e-8 &&
+                outline.projection->towardCamera != sideTerrain.projection->towardCamera,
+            "turning to the silhouette changed the focus, scale or side elevation");
     verifySilhouettePick(resized);
 
     resized.key(SDLK_RIGHT, false, SDL_KMOD_SHIFT);

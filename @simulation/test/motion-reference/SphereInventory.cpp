@@ -2,7 +2,8 @@
 #include "hydrostatic-geometry/fn/ShellSurface.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter/fn/MaterialTotals.hpp"
-#include "motion-reference/ExactMotion.hpp"
+#include "motion-reference/ReferenceGas.hpp"
+#include "motion-reference/SphereConditions.hpp"
 #include <stdexcept>
 
 namespace derivean::simulation::test::motionReference {
@@ -33,7 +34,7 @@ world::MaterialPointInput initialPoint(const SphereInventory& inventory, double 
     const double volumeCubicMeters = materialVolumeCubicMeters(extent);
     const double kilograms = densityKilogramsPerCubicMeter * volumeCubicMeters;
     const double pressurePascals =
-        inventory.pressureMultiplier * centralPressurePascals * (1 - meanSquaredRadius(extent) / faceRadiusSquared);
+        inventory.pressureMultiplier * centralPressurePascals() * (1 - meanSquaredRadius(extent) / faceRadiusSquared);
     if (!(pressurePascals > 0)) {
         throw std::runtime_error("Sphere tessellation cannot represent the prescribed positive mean pressure");
     }
