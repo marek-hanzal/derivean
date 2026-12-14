@@ -57,11 +57,13 @@ std::expected<PointReading, std::string> readTrace(const MatterView& view, Vecto
         if (!selected) {
             continue;
         }
+        result.material = pointProperties(fields, point);
         auto sample = sampleMaterialField(fields, point, position);
         if (!sample) {
-            return std::unexpected(sample.error());
+            result.quality = QueryNumericalQuality::unresolved;
+            result.reason = std::move(sample.error());
+            break;
         }
-        result.material = pointProperties(fields, point);
         result.sample = std::move(*sample);
         if (pointFieldGradients(fields, point).empty()) {
             result.quality = QueryNumericalQuality::estimated;
