@@ -10,8 +10,11 @@ namespace derivean::world {
     Integer magnitude = abs(numerator(value));
     Integer denominatorValue = denominator(value);
     constexpr int fractionBits = std::numeric_limits<double>::digits - 1;
-    int exponent = static_cast<int>(boost::multiprecision::msb(magnitude)) -
-                   static_cast<int>(boost::multiprecision::msb(denominatorValue)) - fractionBits;
+    constexpr int minimumExponent = std::numeric_limits<double>::min_exponent - std::numeric_limits<double>::digits;
+    const int normalExponent = static_cast<int>(boost::multiprecision::msb(magnitude)) -
+                               static_cast<int>(boost::multiprecision::msb(denominatorValue)) - fractionBits;
+    // IEEE 754-2019 §§3.3 and 4.3.1. Use the subnormal spacing before rounding to nearest, ties to even.
+    int exponent = std::max(normalExponent, minimumExponent);
     if (exponent < 0) {
         magnitude *= powerOfTwo(-exponent);
     } else {
@@ -19,7 +22,7 @@ namespace derivean::world {
     }
     Integer significand, remainder;
     boost::multiprecision::divide_qr(magnitude, denominatorValue, significand, remainder);
-    if (!boost::multiprecision::bit_test(significand, fractionBits)) {
+    if (exponent > minimumExponent && !boost::multiprecision::bit_test(significand, fractionBits)) {
         // The leading-bit difference can overestimate the exponent by one.
         --exponent;
         significand += significand;
@@ -34,8 +37,7 @@ namespace derivean::world {
         (twiceRemainder == denominatorValue && boost::multiprecision::bit_test(significand, 0))) {
         ++significand;
     }
-    // Even carry out of the significand is exactly representable. Apply the exponent
-    // afterwards, preserving the existing binary64 underflow and overflow rounding.
+    // Carry out of the significand is exact too. Apply the exponent after the only rounding step.
     const double rounded = std::ldexp(significand.convert_to<double>(), exponent);
     return negative ? -rounded : rounded;
 }
