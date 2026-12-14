@@ -34,9 +34,9 @@ acceleration, clears the previous interval work and keeps the revision.
    nonpositive or nonfinite duration or a cut outside the open interval
    rejects the whole request.
 4. [The integral](../@simulation/src/motion-graph/fn/RecordMotion.cpp)
-   checks exact contiguity and coverage. It accumulates the accepted pressure
-   and gravity work in J and both vector impulses in kg·m/s per persistent
-   owner, in physical time order, with the [compensated sum](credits.md#geometry-and-numerical-methods).
+   checks contiguity and coverage. For each owner it adds pressure and gravity
+   work in J, assigned impulses and the S05 load impulse in kg·m/s in time order
+   using [compensated sums](credits.md#geometry-and-numerical-methods).
    Each step passes the [mechanical balance](../@simulation/src/motion-balance/fn/CheckMotionBalance.cpp)
    before acceptance. The accumulated work and the start and end mechanics
    must pass it again over the entire interval. Only the last acceleration
@@ -91,6 +91,10 @@ integral over those descendant trajectories, this case rejects the entire
 root. A smaller requested interval can place the split at a new starting
 boundary. A state outside S04 validity can still fail at any resolution.
 Reducing the step duration cannot extend the range of a material law.
+Nor can halving resolve arbitrarily small work. At `bc537d63` the unmixed
+200-owner binding energy had binary64 spacing 3.60288 × 10¹⁶ J. Both 1 s
+and 0.5 s from rest exceeded the [gravity-work budget](motion-reference.md#first-step-and-numerical-resolution)
+even for the nearest representable energy change.
 
 The graph keeps each unsupported material trial together with the end of
 the corresponding unresolved parent interval. A shorter attempt may succeed.
@@ -107,17 +111,17 @@ could exhaust ten steps after seven accepted tenths of 2⁻¹⁰ s. The
 [gas control](../@simulation/test/motion-reference-layers/ClockRounding.cpp)
 also compares thirds to a prescribed partition in units of 2⁻⁶⁴ s.
 
-## Starting from the projected S07 inventory
+## Historical projection before 3D relaxation
 
-At `980a9e2e`, run two independent release CPU processes on macOS arm64.
-Use a two-participant queue, seed 42, four shells, amplitude 0.01,
-`N = 14415511680000000` and surface refinement 0 or 1. Time
-`PlanetModel::initialize` and six successive `PlanetModel::advance` calls
-with `prepareDeepTimeSample`. Retain the previous snapshot until its
-successor is ready. Read wall time with a steady clock and CPU time from
-the difference in user plus system time reported by `getrusage`.
-Process peak resident bytes are cumulative at the end of each call.
-S09e bytes cover the peak retained material and index payload of that sample.
+All numbers and extrapolations in this section use `980a9e2e`, before S07
+relaxed the three-dimensional mesh. For the later [3D start](motion-start.md#occupied-values-after-3d-equilibrium)
+see [radii, accelerations and costs](motion-startproof.md#spatial-relaxation-at-fixed-composition-and-entropy).
+Run two release CPU processes on macOS arm64, each with two participants,
+seed 42, four shells, amplitude 0.01, `N = 14415511680000000` and refinement
+0 or 1. Time initialization and six successive Deep Time advances retaining
+the previous snapshot. Use a steady clock and user plus system `getrusage`
+differences. Process peaks are cumulative. S09e peaks count retained material
+and index bytes for that sample.
 
 | Volumes | Physical seconds | Substeps | Wall s | CPU s | Process peak bytes | S09e bytes | Maximum mean speed (m/s) | Maximum corner displacement (m) |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -129,22 +133,16 @@ S09e bytes cover the peak retained material and index payload of that sample.
 | 800 | 50–60 | 1 | 23.219 | 7.296 | 11,681,792 | 856,096 | 16.360 | 325.287 |
 
 Both initial [volume-equivalent radii](surface-height.md) were 6,307,097.577 m.
-At rest, the largest owner-mean accelerations were 0.198891 and 0.278264 m/s².
-Mean speed uses the norm of owner momentum divided by its mass. The first
-interval starts in relative quiet. The sixth has faster material and larger
-displacement. The same corner 3 of owner 82 or 658 respectively moved
-farthest in both windows. Interior corners participate in this maximum.
-All twelve samples passed without cuts or spatial repairs. The largest
-absolute energy residual divided by actual exchange was 4.45 × 10⁻⁷ and
-3.49 × 10⁻⁷ respectively. These observations cannot establish long-term
-stability or attribute the motion to composition alone.
+The largest initial owner-mean accelerations were 0.198891 and 0.278264 m/s².
+Mean speed uses momentum magnitude divided by mass. Corner 3 of owner 82 or
+658 moved farthest in both windows, including interior corners. All twelve
+samples passed without cuts or spatial repairs. Peak absolute energy
+residuals were 4.45 × 10⁻⁷ and 3.49 × 10⁻⁷ of the exchange. This short run
+cannot establish long-term stability or isolate the effect of composition.
 
-Over the six steps, mean wall times were 2.243 and 10.680 s. The shared
-host delayed some steps considerably. Multiplying each mean by `N` and
-dividing by 31,557,600 s per Julian year gives about 1.02 and 4.88 billion
-wall-clock years. This cost illustration assumes unchanged resolution,
-step count, host load and cost per step, with no later rejection. It
-excludes graphics and storage. No geological interval was skipped.
+Mean wall times of 2.243 and 10.680 s times `N` correspond to 1.02 and
+4.88 billion Julian years. This historical cost illustration assumes fixed
+resolution, load and step cost without later rejection, graphics or storage.
 
 On 200 volumes the first 10 s split into four equal steps changed the
 maximum corner displacement from 33.3894 to 33.3686 m. The greatest
@@ -155,8 +153,7 @@ and 134,422 Pa. This measures sensitivity to the timestep only.
 At `N = 1441551168000000` both 100 s roots passed in seven steps each.
 Maximum pressure after 200 s was 152.5431 GPa. For `N = 1` and `N = 8`,
 the initial 16.3571 s limit at point 50 rejected both oversized requests.
-The archive, cancellation, pause and Day Time checks below also passed
-on this inventory.
+Archive, cancellation, pause and Day Time controls passed on that inventory.
 
 ## Historical controls with the initial planet at c6c27ce5
 
