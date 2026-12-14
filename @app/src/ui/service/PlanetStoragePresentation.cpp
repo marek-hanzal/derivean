@@ -1,4 +1,5 @@
 #include "planet/service/PlanetControl.hpp"
+#include "ui/fn/SaveBeforeQuit.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include <format>
@@ -26,38 +27,6 @@ std::string failureMessage(OperationKind kind, std::string_view error, bool prev
 }
 } // namespace
 
-bool holdsStorageForQuit(const SaveBeforeQuit& quit) {
-    return quit.rejectionAwaitingPresentation || quit.deferredOperation.has_value();
-}
-
-bool allowQuit(SaveBeforeQuit& quit, const std::optional<Operation>& operation) {
-    if (quit.rejectionAwaitingPresentation ||
-        (quit.deferredOperation && (!operation || operation->number != quit.deferredOperation))) {
-        return false;
-    }
-    if (!operation || operation->kind != OperationKind::save) {
-        return true;
-    }
-    if (operation->phase == OperationPhase::pending ||
-        (operation->phase == OperationPhase::failed && quit.presentedFailure != operation->number)) {
-        quit.deferredOperation = operation->number;
-        return false;
-    }
-    return true;
-}
-
-bool allowDeferredQuit(const SaveBeforeQuit& quit, const std::optional<Operation>& operation) {
-    return quit.deferredOperation && operation && operation->number == quit.deferredOperation &&
-           operation->phase == OperationPhase::succeeded;
-}
-
-void acknowledgeSaveFailure(SaveBeforeQuit& quit, std::uint64_t operationNumber) {
-    quit.presentedFailure = operationNumber;
-    if (quit.deferredOperation == operationNumber) {
-        quit.deferredOperation.reset();
-    }
-}
-
 void DiagnosticHud::requestQuit() {
     const auto status = planet_ ? planet_->readWithStorage() : PlanetControl::StorageStatus{};
     if (allowQuit(saveBeforeQuit_, status.operation)) {
@@ -68,9 +37,8 @@ void DiagnosticHud::requestQuit() {
         planet_->holdStorageForQuit(true);
     }
     updateStorageButtons(false);
-    if (!saveBeforeQuit_.rejectionAwaitingPresentation && status.operation &&
-        status.operation->number == saveBeforeQuit_.deferredOperation &&
-        status.operation->phase == OperationPhase::failed) {
+    if (saveBeforeQuit_.rejection == SaveBeforeQuit::Rejection::none && status.operation &&
+        needsQuitFailurePresentation(saveBeforeQuit_, status.operation)) {
         const auto& revision = status.operation->revision;
         showStorageFailure(*status.operation, revision && revision->runIdentity != status.run.runIdentity);
     }
@@ -82,10 +50,15 @@ void DiagnosticHud::pollQuitAfterSave() {
     }
 }
 
+bool DiagnosticHud::quitFailureNeedsPresentation() const {
+    const auto operation = saveBeforeQuit_.deferredOperation ? planet_->readWithStorage().operation : std::nullopt;
+    return needsQuitFailurePresentation(saveBeforeQuit_, operation);
+}
+
 bool DiagnosticHud::windowFramePresented(const PlanetFrame& frame) {
     const bool held = holdsStorageForQuit(saveBeforeQuit_);
-    if (saveBeforeQuit_.rejectionAwaitingPresentation) {
-        saveBeforeQuit_.rejectionAwaitingPresentation = false;
+    if (saveBeforeQuit_.rejection != SaveBeforeQuit::Rejection::none) {
+        saveBeforeQuit_.rejection = SaveBeforeQuit::Rejection::none;
     } else if (saveFailureInNotice_) {
         acknowledgeSaveFailure(saveBeforeQuit_, *saveFailureInNotice_);
     }
@@ -115,7 +88,7 @@ void DiagnosticHud::requestStorage(OperationKind kind) {
     saveFailureInNotice_.reset();
     if (!request) {
         if (saving) {
-            saveBeforeQuit_.rejectionAwaitingPresentation = true;
+            saveBeforeQuit_.rejection = SaveBeforeQuit::Rejection::awaitingPresentation;
             planet_->holdStorageForQuit(true);
             updateStorageButtons(false);
         }
@@ -140,7 +113,7 @@ void DiagnosticHud::updateStorage(const PlanetFrame& frame, bool runChanged) {
     }
     const auto& operation = frame.storageOperation;
     updateStorageButtons(operation && operation->phase == OperationPhase::pending);
-    if (saveBeforeQuit_.rejectionAwaitingPresentation) {
+    if (saveBeforeQuit_.rejection != SaveBeforeQuit::Rejection::none) {
         return;
     }
     if (!operation) {

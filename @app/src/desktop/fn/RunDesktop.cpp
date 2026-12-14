@@ -1,6 +1,7 @@
 #include "desktop/fn/RunDesktop.hpp"
 
 #include "desktop/fn/DrawDesktop.hpp"
+#include "desktop/fn/HandleDesktopEvents.hpp"
 #include "desktop/schema/DesktopScene.hpp"
 #include "input/service/DesktopEventQueue.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
@@ -17,6 +18,7 @@ namespace {
 
 std::atomic_bool stopRequested = false;
 static_assert(std::atomic_bool::is_always_lock_free);
+constexpr SDL_WindowFlags concealedWindow = SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN;
 
 void stopDesktop(int) {
     stopRequested.store(true, std::memory_order_relaxed);
@@ -71,6 +73,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
     }
     bool redraw = window != nullptr;
     bool retryPending = false;
+    bool raiseSaveErrorWindow = false;
     std::uint64_t sceneRunIdentity = 0;
     const auto synchronizeRun = [&](std::uint64_t runIdentity) {
         if (sceneRunIdentity != runIdentity) {
@@ -102,11 +105,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
     // A worker can publish while the window has no input. Headless rendering stays on demand.
     while (!stopRequested.load(std::memory_order_relaxed)) {
         if (window) {
-            SDL_Event event{};
-            while (events.poll(event)) {
-                desktop->handleEvent(event);
-                redraw = true;
-            }
+            redraw = handleDesktopEvents(events, *desktop) || redraw;
             desktop->pollQuitAfterSave();
             if (!desktop->running()) {
                 break;
@@ -116,16 +115,33 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         synchronizeRun(scene.planet.pumpStorage());
         if (window) {
             redraw = redraw || scene.planet.needsRedraw();
+            const auto flags = SDL_GetWindowFlags(window);
+            if (!raiseSaveErrorWindow && (flags & concealedWindow) && desktop->quitFailureNeedsPresentation()) {
+                // SDL's restore request can complete in a later event cycle (docs/credits.md).
+                raiseSaveErrorWindow = true;
+                if (((flags & SDL_WINDOW_HIDDEN) && !SDL_ShowWindow(window)) ||
+                    ((SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) && !SDL_RestoreWindow(window))) {
+                    std::fprintf(stderr, "[desktop] Could not restore the save error window: %s\n", SDL_GetError());
+                }
+            }
+            if (raiseSaveErrorWindow && !(SDL_GetWindowFlags(window) & concealedWindow)) {
+                raiseSaveErrorWindow = false;
+                if (!SDL_RaiseWindow(window)) {
+                    std::fprintf(stderr, "[desktop] Could not raise the save error window: %s\n", SDL_GetError());
+                }
+                redraw = true;
+            }
         }
-        if (window && redraw && !(SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN))) {
+        if (window && redraw && !(SDL_GetWindowFlags(window) & concealedWindow)) {
             const auto outcome = drawDesktop(*graphics, *desktop, &frame, &scene);
             if (outcome == DesktopFrameResult::Failed) {
                 std::fprintf(stderr, "[desktop] Frame failed: %s\n", SDL_GetError());
                 return 1;
             }
             const bool incomplete = outcome == DesktopFrameResult::Retry;
-            // A retry can submit GPU work while leaving the error unseen in the window.
-            redraw = incomplete || desktop->windowFramePresented(*scene.prepared);
+            // A retry or a window concealed during drawing can leave the error unseen.
+            redraw = incomplete || (SDL_GetWindowFlags(window) & concealedWindow) ||
+                     desktop->windowFramePresented(*scene.prepared);
             if (incomplete && !retryPending) {
                 std::fprintf(stderr, "[desktop] Frame incomplete. Retrying before publishing a capture.\n");
             }

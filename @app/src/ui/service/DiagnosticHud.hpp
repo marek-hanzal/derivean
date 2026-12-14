@@ -1,10 +1,11 @@
 #pragma once
 
+#include "planet-storage/schema/Operation.hpp"
 #include "ui/planet/fn/PlanetViewport.hpp"
+#include "ui/schema/SaveBeforeQuit.hpp"
 #include "ui/service/InterfaceFileBackend.hpp"
 #include "ui/service/InterfaceRenderBackend.hpp"
 #include "ui/service/InterfaceSystemBackend.hpp"
-#include "ui/service/SaveBeforeQuit.hpp"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -44,6 +45,7 @@ class DiagnosticHud final : public Rml::EventListener {
     void finishFrameSubmission(bool wasSubmitted) noexcept;
     [[nodiscard]] bool windowFramePresented(const PlanetFrame& frame);
     void pollQuitAfterSave();
+    [[nodiscard]] bool quitFailureNeedsPresentation() const;
     void handleEvent(const SDL_Event& event);
     void ProcessEvent(Rml::Event& event) override;
 
