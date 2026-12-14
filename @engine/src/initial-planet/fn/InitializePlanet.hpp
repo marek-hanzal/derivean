@@ -2,6 +2,7 @@
 #include "hydrostatic/fn/InitializePlanet.hpp"
 #include "initial-planet/fn/InitialPlanet.hpp"
 #include "initial-planet/fn/VerifyBalance.hpp"
+#include "initial-planet/fn/VerifyCoverage.hpp"
 #include "initial-planet/schema/Initialization.hpp"
 
 namespace derivean::engine::initialPlanet {
@@ -20,14 +21,14 @@ namespace derivean::engine::initialPlanet {
     }
 
     Balance balance{};
-    const auto confirm = [&balance](const auto& fields, auto inventory, const auto& radial,
-                                    double gravitationalEnergyJoules) -> std::expected<void, std::string> {
+    const auto confirm = [&balance, parameters](const auto& fields, auto inventory, const auto& radial,
+                                                double gravitationalEnergyJoules) -> std::expected<void, std::string> {
         auto checked = verifyBalance(fields, inventory, radial, gravitationalEnergyJoules);
         if (!checked) {
             return std::unexpected(std::move(checked.error()));
         }
         balance = *checked;
-        return {};
+        return simulation::initialPlanet::verifyCoverage(parameters, radial);
     };
     auto planet =
         hydrostatic::initializePlanet(store, base, queue, deepTimeStepCount, std::move(*input), surfaceRefinements,

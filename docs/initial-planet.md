@@ -139,15 +139,15 @@ must be explicit.
 
 For a diagnostic, repeat the same radial calculation with
 `{0.90 * 5.97217e24, 0.31, 0.69, 2400}`. Change only the shell count. Each run
-solves on the requested grid. A successful solve checks the occupied samples and
-interior faces of that grid. The iteration tolerance bounds the discrete balance
+solves on the requested grid. The S06 result below describes only the occupied samples
+and interior faces of that grid. The iteration tolerance bounds the discrete balance
 residuals. It gives no guarantee that a finer grid or the continuous profile
 remains inside the material domain.
 
-| Shells | Radial result | Pressure checked |
+| Shells | S06 solve alone | Pressure checked |
 | ---: | --- | --- |
-| 4 | Accepted | 165.660349 GPa at the center |
-| 8 | Accepted | 169.066883 GPa at the center |
+| 4 | Converged | 165.660349 GPa at the center |
+| 8 | Converged | 169.066883 GPa at the center |
 | 16 | Rejected | 170.297806 GPa at the center, despite 169.817203 GPa at the first midpoint |
 | 32 | Rejected | 170.325985 GPa at the first midpoint, q = 1/65536, on sweep 6 |
 
@@ -155,3 +155,96 @@ Neither rejected run returns an equilibrium. The 170 GPa silicate ceiling applie
 at every resolution. Report the chosen shell count with each outcome.
 The failed refinements rule out claiming resolution-independent coverage for
 this composition. A failed run cannot fall back to a coarser successful one.
+
+## Checking pressure coverage before publication
+
+[verifyCoverage](../@simulation/src/initial-planet/fn/VerifyCoverage.cpp)
+receives a converged S07 radial solution and the exact parameters used to
+prepare it. Keep the selected N shells and their 3D projection private until
+both the inventory and coverage checks succeed. Only the selected candidate can
+enter the store. A failed check leaves the previous revision intact.
+
+Prepare the same component kilograms, entropy, spacing and solver controls once
+for the diagnostic. Double the shell count and call the existing
+[solveRadial](../@simulation/src/hydrostatic/fn/Radial.cpp) from its usual first
+trial. Each check starts independently. Keep only the central pressure for
+comparison. There is no second 3D mesh, transfer between grids, extra heat,
+interpolation into the selected solution or new hydrostatic solver.
+
+### Conditional estimate
+
+At fixed composition the central pressure is the maximum by hydrostatic
+balance. Let L be the smallest [S04 pressure ceiling](thermodynamics.md) of
+the positive-mass components. S04 still checks all its other restrictions,
+including local temperature, coexistence and low-pressure conditions, on every
+solve. For successive central pressures in Pa at K, 2K and 4K shells, compute
+
+```text
+d₁ = |p(2K) − p(K)|
+d₂ = |p(4K) − p(2K)|
+require d₂ ≤ d₁ / 2
+require L − p(4K) > d₂ + relativeTolerance × p(4K)
+```
+
+This numerical criterion asks for at least first-order decay of the observed
+pressure changes under doubling. If the same contraction continues, the sum
+of all further absolute changes is at most d₂(1/2 + 1/4 + …) = d₂. Use the
+latest change as a conditional allowance for remaining spatial error. Reserve
+one additional S06 relative tolerance at the latest pressure to avoid accepting
+a margin at the iteration scale. This last term is a numerical precaution.
+The fixed-point residual does not bound the true pressure error without a
+conditioning estimate.
+
+Start with K = N. When either condition fails, double K and reuse the last
+two pressures. Stop after at most six doublings from N. This explicit work
+budget permits 2 through 128 shells from the smallest admissible input.
+The usual first comparison costs 6N diagnostic shells. The maximum is 126N
+in total on grids up to 64N, each with the ordinary 128-sweep cap.
+Check the S06 address limit before multiplying. Never lower N or relax a
+tolerance to fit the budget.
+
+A material rejection reports the selected and diagnostic counts, failed
+sweep, q interval, trial pressure, available temperature and underlying S04
+reason. If the numerical budget runs out, report the last central state,
+changes and remaining margin as `inconclusive`. Both outcomes block publication.
+An inconclusive calculation supplies no evidence that the physical limit
+was crossed.
+
+Changing phase boundaries, irregular convergence and accidental cancellation
+can break the assumed contraction at later refinements. This check cannot
+prove continuous coverage or determine the accuracy of the selected radius,
+melt fractions, surface state or energy. Keep the [independent pressure
+integration](../@simulation/test/initial-reference/Profile.cpp), material
+comparisons and [3D verification](initial-graph.md) separate.
+
+### Reproducing the coverage checks
+
+For each case call `prepare`, then `solveRadial` on the selected input. Pass
+only a successful result to `verifyCoverage` with the original parameters.
+
+- With M = 5.97217 × 10²⁴ kg, 30/70, 2,500 K and N = 2, S06 gives
+  169.909054 GPa at the center. The four-shell diagnostic fails at q = 1/128
+  and 170.309796 GPa. Publication stops.
+- With 0.90 M, 31/69 and 2,400 K, N = 2, 4 and 8 all reach the rejected
+  16-shell check above. From N = 2 the change from four to eight shells is
+  3.406534 GPa, larger than the remaining 0.933117 GPa.
+- With 0.90745308 M, 30/70, 2,400 K and N = 2, the last change at 128 shells
+  is 20.294 MPa against 6.752 MPa of margin. Report insufficient resolution
+  at 169.993248 GPa and 5,477.455 K. No material failure was observed.
+
+At revision `761cc494`, multiply M separately by 0.85 and 0.88. For each
+factor, check the [four variants](../@simulation/test/initial-planet/ControlInputs.hpp)
+at N = 2, 4, 8 and 16. All 32 checks passed. The selected shell inventories,
+temperatures and energies remained identical. On macOS arm64, release, one
+timed call per variant at N = 4 took 42.8–46.3 ms for the diagnostic alone.
+
+As a separate sensitivity check, use 30/70 at 2,400 and 2,500 K and 31/69
+at 2,400 K. For each, use the test integration `fromCenter` at 170 GPa and
+resolution 512. Divide its surface mass by M. Perturb this ratio by ±0.0001
+and multiply by M for two nearby inputs. This perturbation exceeds the largest
+change in ratio from integration resolution 256 to 512 (1.31 × 10⁻⁸).
+For every integer N from 2 through 8 all 21 lower cases passed and all 21
+higher cases encountered an unsupported trial. The longest single check took
+551 ms. Peak process memory for this 42-case study was 3.71 MB. The integration
+and the checks share material laws. These results test numerical discrimination
+near their pressure ceiling and supply no new experimental calibration.

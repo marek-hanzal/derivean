@@ -25,9 +25,58 @@ std::expected<ComponentEquilibrium, ThermodynamicError> relativeEntropy(double p
     }
     return state;
 }
+
+void checkCloseTransitions(int& failures) {
+    // At 12.139858802812208 GPa two solid transitions lie two binary64 temperatures apart on
+    // macOS arm64. The exact crossing order and rounding can depend on the math library.
+    constexpr double pressure = 12139858802.812208;
+    constexpr double ironFraction = 0.95;
+    const auto iron = ironLaw();
+    const auto silicate = forsteriteLaw();
+    const ComponentLaw laws[]{iron, silicate};
+    const world::ComponentMass masses[]{{iron.component, ironFraction}, {silicate.component, 1 - ironFraction}};
+    for (double temperature : {1050., 2800.}) {
+        const auto direct = evaluateAtPressureAndTemperature(masses, laws, pressure, temperature);
+        const auto details =
+            std::format("95% Fe at {} Pa, {} K away from nearly coincident transitions", pressure, temperature);
+        if (!mixture::accepted(failures, direct, details.c_str())) {
+            continue;
+        }
+        const auto recovered =
+            evaluateAtPressureAndEntropy(masses, laws, pressure, direct->specificEntropyJoulesPerKilogramKelvin);
+        if (mixture::accepted(failures, recovered, details.c_str())) {
+            requireSimulationNear(failures, details.c_str(), recovered->temperatureKelvin, temperature, 1e-9, "K");
+        }
+    }
+
+    constexpr auto occupied = EvaluationPurpose::occupiedVolume;
+    const auto metal = iron.temperatureRange(pressure, occupied);
+    const auto rock = silicate.temperatureRange(pressure, occupied);
+    if (!metal || !rock || metal->transitionTemperaturesKelvin.size() < 2 ||
+        rock->transitionTemperaturesKelvin.empty()) {
+        requireSimulationCondition(failures, false, "Both S04 solid transitions available at 12.139858802812208 GPa");
+        return;
+    }
+    const auto entropy = [&](double temperature, bool upper) {
+        const auto contribution = [&](const ComponentLaw& law) {
+            const auto state = law.evaluate(pressure, temperature, occupied).value();
+            return (upper && state.upper ? *state.upper : state.lower).specificEntropyJoulesPerKilogramKelvin;
+        };
+        return ironFraction * contribution(iron) + (1 - ironFraction) * contribution(silicate);
+    };
+    const double first = metal->transitionTemperaturesKelvin.at(1);
+    const double second = rock->transitionTemperaturesKelvin.front();
+    const double lower = entropy(std::min(first, second), true);
+    const double upper = entropy(std::max(first, second), false);
+    if (first != second && lower == upper) {
+        mixture::rejected(failures, evaluateAtPressureAndEntropy(masses, laws, pressure, lower),
+                          ThermodynamicFailure::ambiguousState, "Two temperatures represent the same target entropy");
+    }
+}
 } // namespace
 
 void checkEntropyResolution(int& failures) {
+    checkCloseTransitions(failures);
     const std::array laws{ironLaw(), forsteriteLaw()};
     const world::ComponentMass masses[]{{laws[0].component, 0.3}, {laws[1].component, 0.7}};
     auto shifted = laws;

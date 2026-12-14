@@ -9,8 +9,9 @@ The [integration tests](../@simulation/test/initial-planet/InitialPlanetTests.cp
 
 ```sh
 mise run test-core --only initialPlanet --only isentropic
-mise run test-integration --only initialPlanet
+mise run test-integration --only initialPlanet --only initialCoverage
 .out/simulation/simulation-tests --only initialPlanet --verbose
+.out/simulation/simulation-tests --only initialCoverage --verbose
 ```
 
 All calculations use zero elapsed time, no seed, one constant composition per body,
@@ -52,6 +53,36 @@ in `variants(original)`, prepare each resolution separately and call `solveRadia
 A covered coarse calculation cannot establish coverage of the refined profile.
 The [silicate continuation above 136 GPa](forsterite.md#range-and-purpose) is a model assumption
 even at points inside the 170 GPa limit. Convergence of the pressure sweeps cannot validate this continuation.
+
+## Radial convergence and permission to publish
+
+The [coverage tests](../@simulation/test/initial-planet/CoverageTests.cpp) first require a converged
+S06 solution on the selected N shells. All nine central pressures below meet the 170 GPa limit on
+that grid. The [S07 coverage check](../@simulation/src/initial-planet/fn/VerifyCoverage.hpp) then
+decides whether refinement leaves enough evidence to use the selected solution.
+A rejection stops publication. Passing this check still requires the separate [3D checks](initial-graph.md).
+Only the selected solution can supply the 3D state. The tests compare the component inventories,
+geometry, pressure, temperature, energy, totals and diagnostics before and after the call for exact equality.
+
+| Mass | Fe / silicate | Potential T (K) | N | Selected center (GPa) | S07 coverage | Median check (ms) |
+| --- | --- | ---: | ---: | ---: | --- | ---: |
+| M | 30/70 | 2500 | 2 | 169.909054 | Reject | 0.648 |
+| 0.90 M | 31/69 | 2400 | 4 | 165.660349 | Reject | 19.760 |
+| 0.90 M | 31/69 | 2400 | 8 | 169.066883 | Reject | 9.187 |
+| 0.85 M | 30/70 | 2400 | 4 | 155.523100 | Pass | 47.485 |
+| 0.85 M | 31/69 | 2400 | 4 | 157.307101 | Pass | 46.881 |
+| 0.85 M | 30/70 | 2500 | 4 | 154.107482 | Pass | 50.302 |
+| 0.88 M | 30/70 | 2400 | 4 | 160.474214 | Pass | 46.648 |
+| 0.88 M | 31/69 | 2400 | 4 | 162.320434 | Pass | 46.910 |
+| 0.88 M | 30/70 | 2500 | 4 | 158.935229 | Pass | 49.259 |
+
+At M and 2,500 K the four-shell diagnostic fails at the first midpoint, 170.309796 GPa.
+For both 0.90 M selections the 16-shell diagnostic fails at the center, 170.297806 GPa.
+The lower masses are test inputs only. The tables below retain S06 measurements even where S07 withholds publication.
+
+On `0b76e7c8` five serial runs of `/usr/bin/time -l .out/simulation/simulation-tests --only initialCoverage --verbose`
+on the machine below gave 27 checks, median wall time 0.37 s and median peak resident size 2,916,352 bytes.
+The last column times `verifyCoverage` alone. This bounded test can miss errors beyond the sampled refinements.
 
 ## Sensitivity of the lower-mass control
 
@@ -196,9 +227,9 @@ in vacuum follows from the estimate. The [thermal limits](thermal-limits.md) and
 
 ## Reproduction cost
 
-On `39d33977` the registered `initialPlanet` suite passed 50 core and 2,437 integration checks.
+On `0b76e7c8` the registered `initialPlanet` suite passed 50 core and 2,437 integration checks.
 The `isentropic` suite passed 383 core checks. The separate `initialReference` study passed 15,998 checks
-in 8.12 s including incremental build. The standard CPU run took 3.91 s for 24,255 checks including
+in 7.64 s including incremental build. The standard CPU run took 3.87 s for 24,282 checks including
 the other registered suites and excluding explicit studies. All 154 measurement and rejection rows
 of `initialPlanet` reproduced the earlier run below, excluding elapsed time.
 
