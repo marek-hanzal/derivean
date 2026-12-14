@@ -115,7 +115,7 @@ bool verifyDesktop(render::device::GraphicsDevice& graphics) {
     input::DesktopEventQueue events;
     auto* window = graphics.windowHandle();
     const bool ordered = events.initialize(window) && checkEventOrder(window, events);
-    const bool planet = verifyPlanetDesktop(graphics);
+    const bool planet = verifyPlanetDesktop(graphics, events);
     std::printf("Planet form, frame controls, section and fixed position %d\n", planet);
     const bool controls = checkControls(graphics);
     const bool depth = checkDepthResize(graphics);

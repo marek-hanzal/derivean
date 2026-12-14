@@ -25,9 +25,14 @@ void createPlanet(Player& player) {
     player.key(SDLK_RETURN);
     require(!player.planet.read().runIdentity && !ui::readForm(player.document), "overflow started a run");
     player.edit("seed", "0");
-    player.edit("stepCount", "0");
+    player.edit("stepCount", "0", SDL_KMOD_CTRL);
+    auto& warning = ui::element(player.document, "validation");
+    require(warning.IsVisible(true) && warning.IsClassSet("error") && warning.GetInnerRML().contains("at least one"),
+            "missing visible step count error");
     player.press("start");
     require(!player.planet.read().runIdentity && !ui::readForm(player.document), "zero steps started a run");
+    player.size(867, 551, 2);
+    player.refocus();
     player.edit("stepCount", "8");
     player.edit("targetStep", "2");
     require(ui::element(player.document, "preview").GetInnerRML() == "1 142 000 000 yr", "wrong age at step 2/8");
@@ -151,7 +156,16 @@ bool checkSection(const Player& player) {
 
 void checkTime(const Player& player) {
     const auto position = player.planet.view().selection->positionMeters;
-    player.key(SDLK_1);
+    player.edit("destination", "1");
+    player.press("runTo");
+    player.update();
+    auto& feedback = ui::element(player.document, "feedback");
+    require(feedback.IsVisible(true) && feedback.GetInnerRML().contains("ahead") &&
+                feedback.GetScrollHeight() <= feedback.GetClientHeight() &&
+                feedback.GetOffsetHeight() <= 100 * player.density,
+            std::format("earlier target explanation {} x {} px, {} px content", feedback.GetOffsetWidth(),
+                        feedback.GetOffsetHeight(), feedback.GetScrollHeight()));
+    player.press("one");
     player.key(SDLK_1, true);
     player.waitFor(3);
     player.press("two");
@@ -205,7 +219,7 @@ void checkTime(const Player& player) {
 
 } // namespace
 
-bool verifyPlanetDesktop(render::device::GraphicsDevice& graphics) {
+bool verifyPlanetDesktop(render::device::GraphicsDevice& graphics, const input::DesktopEventQueue& events) {
     try {
         PlanetControl planet;
         ui::DiagnosticHud desktop;
@@ -213,7 +227,7 @@ bool verifyPlanetDesktop(render::device::GraphicsDevice& graphics) {
         desktop.bindPlanet(planet);
         auto* context = Rml::GetContext("derivean-diagnostics-overlay");
         require(context && context->GetDocument(0), "missing RmlUi document");
-        Player player{desktop, planet, *context->GetDocument(0)};
+        Player player{desktop, planet, *context->GetDocument(0), events, SDL_GetWindowID(graphics.windowHandle())};
         createPlanet(player);
         player.size(1440, 900, 2);
         checkInputs(player);
@@ -222,7 +236,7 @@ bool verifyPlanetDesktop(render::device::GraphicsDevice& graphics) {
         require(ui::element(player.document, "navigation").GetParentNode() ==
                     &ui::element(player.document, "inspection"),
                 "camera controls cover the selection on the minimum desktop");
-        player.size(1440, 900, 2);
+        player.size(867, 551, 2);
         checkTime(player);
         return stable;
     } catch (const std::exception& failure) {

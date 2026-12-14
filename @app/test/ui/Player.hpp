@@ -1,4 +1,6 @@
 #pragma once
+#include "input/service/DesktopEventQueue.hpp"
+#include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/service/DiagnosticHud.hpp"
@@ -16,7 +18,26 @@ struct Player {
     ui::DiagnosticHud& desktop;
     PlanetControl& planet;
     Rml::ElementDocument& document;
+    const input::DesktopEventQueue& events;
+    SDL_WindowID window;
     float density = 1;
+
+    void dispatch(SDL_Event event) const {
+        require(SDL_PushEvent(&event), "could not queue input");
+        SDL_WaitEventTimeout(nullptr, 1);
+        while (events.poll(event)) {
+            desktop.handleEvent(event);
+        }
+    }
+
+    void refocus() const {
+        SDL_Event event{};
+        event.window.windowID = window;
+        event.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+        dispatch(event);
+        event.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
+        dispatch(event);
+    }
 
     const PlanetFrame& update() const {
         planet.resizeViewport(desktop.widthPixels(), desktop.heightPixels(), density, desktop.helpVisible());
@@ -29,7 +50,8 @@ struct Player {
     }
 
     void size(unsigned width, unsigned height, unsigned scale) {
-        density = static_cast<float>(scale);
+        density = input::computeWindowPixelDensity(
+            {static_cast<int>(width), static_cast<int>(height), width * scale, height * scale});
         desktop.resizeViewport(width * scale, height * scale, density);
         update();
     }
@@ -45,14 +67,24 @@ struct Player {
 
     void click(float horizontal, float vertical, Uint8 clicks = 1) const {
         SDL_Event event{};
+        event.type = SDL_EVENT_MOUSE_MOTION;
+        event.motion.windowID = window;
+        event.motion.x = horizontal / density;
+        event.motion.y = vertical / density;
+        dispatch(event);
+        event = {};
+        event.button.windowID = window;
         event.button.x = horizontal / density;
         event.button.y = vertical / density;
         event.button.button = SDL_BUTTON_LEFT;
         event.button.clicks = clicks;
         event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
-        desktop.handleEvent(event);
+        event.button.down = true;
+        dispatch(event);
+        require(document.GetContext()->Update(), "layout during press failed");
         event.type = SDL_EVENT_MOUSE_BUTTON_UP;
-        desktop.handleEvent(event);
+        event.button.down = false;
+        dispatch(event);
     }
 
     void press(const char* identifier, Uint8 clicks = 1) const {
@@ -65,9 +97,9 @@ struct Player {
         click(offset.x + button.GetOffsetWidth() / 2, offset.y + button.GetOffsetHeight() / 2, clicks);
     }
 
-    void edit(const char* identifier, const char* text) const {
+    void edit(const char* identifier, const char* text, SDL_Keymod modifier = SDL_KMOD_GUI) const {
         press(identifier);
-        key(SDLK_A, false, SDL_KMOD_GUI);
+        key(SDLK_A, false, modifier);
         SDL_Event event{};
         event.type = SDL_EVENT_TEXT_INPUT;
         event.text.text = text;
