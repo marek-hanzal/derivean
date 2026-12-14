@@ -1,5 +1,6 @@
 #include "initial-mixing-exchange/fn/Exchange.hpp"
 #include "initial-mixing-exchange/schema/PointSettlement.hpp"
+#include "material-geometry/fn/ScaledInteger.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -25,7 +26,7 @@ Integer units(double value) {
         return static_cast<std::int64_t>(std::ldexp(value, scale));
     }
     const auto significand = static_cast<std::int64_t>(std::ldexp(fraction, Precision::digits));
-    return Integer{significand} << (exponent - Precision::min_exponent);
+    return world::powerOfTwo(exponent - Precision::min_exponent) * significand;
 }
 
 // Round once to nearest, ties to even. For energy the low bits may be below binary64's subnormal range.

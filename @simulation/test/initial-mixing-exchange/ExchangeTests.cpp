@@ -151,6 +151,50 @@ void checkRoundingBoundaries(int& failures) {
     checkExact(failures, "2^23 kg at 1e22 kg", exchanged[1], {1.e22 + amount, 1.e22 - amount, 0});
 }
 
+void checkBalances(int& failures) {
+    for (double scale : {0x1p-500, 1.0, 0x1p68, 0x1p500}) {
+        // At the first two requests the independent rounded masses miss the source total in opposite directions.
+        for (const auto& [iron, silicate, proposed] :
+             {std::array{0.27, 0.723, 0.0027}, std::array{0.41, 1.4, 0.0738},
+              std::array{0.3, 0.7, std::nextafter(0.3, 0.0)}, std::array{0.3, 0.7, 0.3},
+              std::array{0.3, 0.7, std::nextafter(0.3, 1.0)}}) {
+            const Inventory inventories[]{{iron * scale, silicate * scale, (2 * iron + silicate) * scale, 2, 1},
+                                          {0.11 * scale, 0.65 * scale, -0.98 * scale, -3, -1}};
+            const Request requests[]{{0, 1, proposed * scale}};
+            const auto result = settle(inventories, requests);
+            const auto description = std::format("Fe {} kg, silicate {} kg, requested {} kg", iron * scale,
+                                                 silicate * scale, proposed * scale);
+            const double exchanged = std::min(proposed, iron) * scale;
+            // Direct subtraction is exact close to exhaustion. Never replace the last trace with a reserve.
+            if (exchanged >= iron * scale / 2) {
+                requireSimulationNear(failures, description.c_str(), result[0].ironKilograms, iron * scale - exchanged,
+                                      std::numeric_limits<double>::denorm_min(), "kg Fe remaining");
+            }
+            for (std::size_t point : {0U, 1U}) {
+                const auto& input = inventories[point];
+                const auto& output = result[point];
+                requireSimulationCondition(
+                    failures,
+                    output.ironKilograms >= 0 && output.silicateKilograms >= 0 &&
+                        output.ironKilograms + output.silicateKilograms ==
+                            input.ironKilograms + input.silicateKilograms,
+                    (description + " | nonnegative stocks and identical mass at point " + std::to_string(point))
+                        .c_str());
+            }
+            const auto balance = [&](auto before, auto after, const char* quantity) {
+                const double expected = inventories[0].*before + inventories[1].*before;
+                const double actual = result[0].*after + result[1].*after;
+                const double magnitude = std::abs(inventories[0].*before) + std::abs(inventories[1].*before);
+                requireSimulationNear(failures, description.c_str(), actual, expected,
+                                      8 * std::numeric_limits<double>::epsilon() * magnitude, quantity);
+            };
+            balance(&Inventory::ironKilograms, &Allocation::ironKilograms, "kg Fe");
+            balance(&Inventory::silicateKilograms, &Allocation::silicateKilograms, "kg silicate");
+            balance(&Inventory::internalEnergyJoules, &Allocation::internalEnergyJoules, "J");
+        }
+    }
+}
+
 void checkFailures(int& failures) {
     constexpr double infinity = std::numeric_limits<double>::infinity();
     constexpr double undefined = std::numeric_limits<double>::quiet_NaN();
@@ -188,6 +232,7 @@ int runMixingExchangeTests() {
     checkEmptyStocks(failures);
     checkRange(failures);
     checkRoundingBoundaries(failures);
+    checkBalances(failures);
     checkFailures(failures);
     return failures;
 }
