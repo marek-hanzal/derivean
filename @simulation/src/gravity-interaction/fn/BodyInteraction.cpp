@@ -3,12 +3,45 @@
 #include "gravity-interaction/fn/IntegrateRegion.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "gravity/fn/TetrahedronGravity.hpp"
+#include "matter/fn/MaterialTotals.hpp"
 #include <optional>
 
 namespace derivean::simulation::gravity {
 namespace {
 using world::Vector3Double;
 using InteractionResult = std::expected<GravityInteraction, std::string>;
+
+// Beck (1.186) at degree -1 gives four vertex-face and three opposite-edge terms.
+// Split each edge difference parallelogram into two equal triangles. Radial integration
+// converts all ten triangle means into equal apex potentials (docs/gravity-interaction.md).
+InteractionResult selfInteraction(const world::MaterialVolume& volume, double massKilograms) {
+    world::CompensatedSum potential;
+    const auto& corners = volume.cornersMeters;
+    for (const auto vertex : corners) {
+        const auto sample = tetrahedronGravity(volume, massKilograms, vertex);
+        if (!sample) {
+            return std::unexpected(sample.error());
+        }
+        accumulate(potential, sample->potentialJoulesPerKilogram);
+    }
+    for (std::size_t endpoint = 1; endpoint < 4; ++endpoint) {
+        const auto first = corners[1 + endpoint % 3];
+        const auto second = corners[1 + (endpoint + 1) % 3];
+        const auto diagonalStart = subtractVectors(first, corners[0]);
+        const auto diagonalEnd = subtractVectors(second, corners[endpoint]);
+        for (const auto other : {subtractVectors(first, corners[endpoint]), subtractVectors(second, corners[0])}) {
+            const world::MaterialVolume cone{{Vector3Double{}, diagonalStart, diagonalEnd, other}};
+            const auto sample = tetrahedronGravity(cone, massKilograms, {});
+            if (!sample) {
+                return std::unexpected(sample.error());
+            }
+            accumulate(potential, sample->potentialJoulesPerKilogram);
+        }
+    }
+    GravityInteraction result{};
+    result.energyJoules = (massKilograms / 10) * combined(potential);
+    return result;
+}
 
 template <std::size_t nodeCount>
 GravityInteraction productRule(const GravityBody& first, const GravityBody& second,
@@ -69,9 +102,6 @@ InteractionResult sampleSource(const GravityBody& target, const GravityBody& sou
         // A common apex permits exact radial integration. See docs/gravity-interaction.md.
         constexpr bool face = cornerCount == 3;
         total.energyJoules += (face ? 0.6 : 1.0) * mass * sample->potentialJoulesPerKilogram;
-        if (&target == &source) {
-            continue;
-        }
         const auto force = scaleVector(sample->accelerationMetersPerSecondSquared, (face ? 0.75 : 1.0) * mass);
         const auto arm = face ? addVectors(apex, scaleVector(subtractVectors(position, apex), 0.8)) : position;
         total.forceOnFirstNewtons = addVectors(total.forceOnFirstNewtons, force);
@@ -115,7 +145,7 @@ auto sharedVertex(const world::MaterialVolume& first, const world::MaterialVolum
 InteractionResult radialIntegral(const GravityBody& first, const GravityBody& second, std::size_t left,
                                  std::size_t right) {
     auto result = oppositeFace(first, second, left);
-    if (!result || &first == &second) {
+    if (!result) {
         return result;
     }
     auto reverse = oppositeFace(second, first, right);
@@ -153,6 +183,9 @@ InteractionResult volumeIntegral(const GravityBody& target, const GravityBody& s
 
 InteractionResult bodyInteraction(const GravityBody& first, const GravityBody& second,
                                   const world::MaterialVolume& firstExtent, const world::MaterialVolume& secondExtent) {
+    if (&first == &second) {
+        return selfInteraction(firstExtent, first.massKilograms);
+    }
     if (const auto apex = sharedVertex(firstExtent, secondExtent)) {
         const auto [left, right] = *apex;
         auto pair = radialIntegral(first, second, left, right);

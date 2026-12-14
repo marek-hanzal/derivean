@@ -77,8 +77,7 @@ void checkPair(int& failures, Vector3Double translation) {
     const auto result = evaluate(failures, {{skew, firstKilograms}, {other, secondKilograms}});
     const auto& first = result.volumes[0];
     const auto& second = result.volumes[1];
-    check("first self energy", first.selfEnergyJoules, reference.selfEnergyJoules, 1e-4 * -reference.selfEnergyJoules,
-          "J");
+    check("first self energy", first.selfEnergyJoules, reference.selfEnergyJoules, 3e-9, "J");
     check("mutual energy", result.potentialEnergyJoules - first.selfEnergyJoules - second.selfEnergyJoules,
           reference.mutualEnergyJoules, 1e-4 * energyScale, "J");
     compare("force", first.forceNewtons, reference.forceNewtons, 1e-4 * forceScale, "N");
