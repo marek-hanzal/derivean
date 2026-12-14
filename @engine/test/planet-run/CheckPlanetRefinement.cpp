@@ -1,8 +1,11 @@
 #include "CheckPlanetRefinement.hpp"
 #include "RunExpectations.hpp"
 #include "gravity/fn/Gravity.hpp"
+#include "interval/fn/Intervals.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
+#include "planet-run/fn/CompositionRefinement.hpp"
+#include "planet-run/schema/PlanetModel.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include <algorithm>
 #include <array>
@@ -133,11 +136,40 @@ void checkMeanGravity(const planetRun::Snapshot& coarse, const planetRun::Snapsh
         refinedError += mass * world::computeVectorLengthSquared(refinedResidual);
     }
     const double mass = source.field->massesKilograms[parent];
-    const double coarseRms = std::sqrt(coarseError / mass);
-    const double refinedRms = std::sqrt(refinedError / mass);
-    require(refinedRms < coarseRms,
-            std::format("owner {} gravity mean RMS {:.17g} -> {:.17g} m/s²", parent, coarseRms, refinedRms));
-    std::printf("S09f | owner %u, sampled gravity-mean RMS %.17g -> %.17g m/s²\n", parent, coarseRms, refinedRms);
+    const double coarseRootMeanSquare = std::sqrt(coarseError / mass);
+    const double refinedRootMeanSquare = std::sqrt(refinedError / mass);
+    require(refinedRootMeanSquare < coarseRootMeanSquare,
+            std::format("owner {} gravity mean RMS {:.17g} -> {:.17g} m/s²", parent, coarseRootMeanSquare,
+                        refinedRootMeanSquare));
+    std::printf("S09f | owner %u, sampled gravity-mean RMS %.17g -> %.17g m/s²\n", parent, coarseRootMeanSquare,
+                refinedRootMeanSquare);
+}
+
+void checkRequestBounds(const planetRun::Snapshot& coarse, const planetRun::Snapshot& refined) {
+    const auto& matter = coarse.sample->matter;
+    const auto pointCount = matter->fields->extents.size();
+    const auto interval = simulation::time::prepareDeepTimeSample(coarse.sample->time).value();
+    const auto root = simulation::interval::rootInterval(matter->fields->revision);
+    const simulation::graph::CalculationContext context{1, root, interval.physical, 0};
+
+    const auto roomyLimit = pointCount + 2 * planetRun::maximumAddedCompositionPoints;
+    const auto shortLayers = std::span(coarse.layerByPoint).first(pointCount - 1);
+    const auto badLayers = planetRun::compositionRefinement(matter, shortLayers, roomyLimit)(matter, context);
+    require(!badLayers && badLayers.error().contains("layer mapping"), "refinement accepted a short source layer map");
+    const auto requests = planetRun::compositionRefinement(matter, coarse.layerByPoint, roomyLimit);
+    require(checked(requests(matter, context)).size() == planetRun::compositionInterfaceOwners,
+            "original view did not produce both composition requests");
+    require(checked(requests(refined.sample->matter, context)).empty(),
+            "a changed view read the source layer ordering again");
+
+    WorkQueue queue{1};
+    auto changed = coarse;
+    for (const auto invalidInitialCount : {pointCount + 2, pointCount - planetRun::maximumAddedCompositionPoints - 1,
+                                           std::numeric_limits<std::size_t>::max()}) {
+        changed.initialPointCount = invalidInitialCount;
+        const auto result = planetRun::PlanetModel::advance(changed, interval, queue);
+        require(!result && result.error().contains("point count"), "invalid initial count admitted a physical step");
+    }
 }
 } // namespace
 
@@ -149,6 +181,7 @@ void checkPlanetRefinement(const planetRun::Snapshot& coarse, const planetRun::S
     const auto partitions = dividedOwners(source, output);
     require(partitions.size() == 2, "did not divide two volumes on the selected interface");
     checkSelection(coarse, partitions);
+    checkRequestBounds(coarse, refined);
     for (const auto& [parent, children] : partitions) {
         checkConservativeChildren(coarse, refined, parent, children);
         checkMeanGravity(coarse, refined, parent, children);

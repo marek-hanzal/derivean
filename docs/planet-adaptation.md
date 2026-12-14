@@ -56,8 +56,8 @@ volume and internal energy. For a homogeneous source, rescaling all extensive
 inputs by the same positive factor preserves the intensive equilibrium,
 including phase fractions, within the inversion and storage tolerances.
 Across an interface, use the masses of phases evaluated separately in the
-two occupied supports. The volume-weighted mean pressure and temperature
-and the integrated phase masses come from their own accumulations. See
+two occupied supports. Weight pressure by occupied volume and temperature by
+occupied mass. Add each constituent's phase masses across the occupied pieces. See
 [mixture recovery](mixture.md#recovering-pressure-and-temperature).
 
 S05 uses uniform tetrahedral sources. The Newtonian point field is additive

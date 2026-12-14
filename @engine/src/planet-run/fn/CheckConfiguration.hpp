@@ -1,6 +1,6 @@
 #pragma once
+#include "planet-run/constant/InitialPointCount.hpp"
 #include "planet-run/fn/AgeYears.hpp"
-#include "planet-run/fn/InitialPointCount.hpp"
 #include "planet-run/schema/Configuration.hpp"
 
 namespace derivean::engine::planetRun {
