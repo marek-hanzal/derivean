@@ -36,6 +36,7 @@ void checkSeamOccupancy() {
     constexpr VoxelBox left{{0, 0, 0}, {16, 16, 16}}, right{{16, 0, 0}, {32, 16, 16}};
     constexpr VoxelBox combined{{0, 0, 0}, {32, 16, 16}};
     constexpr VoxelIndex seam{16, 4, 4}, neighbour{15, 4, 4};
+    constexpr world::SpatialLayout layout{{{-8, -8, -8}, {20, 20, 8}}, 8, 200};
     // Retain the exact binary64 vertices of the occupied and empty seam controls near half a voxel.
     constexpr std::array controls{std::pair{MaterialVolume{{Vector3Double{0, 0, 0x1.8b88ce703afbp-1},
                                                             {5, 0, 0x1.158fc504816dp-3},
@@ -48,7 +49,9 @@ void checkSeamOccupancy() {
                                                             {1.5, 0.5, -5}}},
                                             false}};
     for (const auto& [extent, expectedOccupied] : controls) {
-        const auto matter = commit({uniformMatter(extent, 0)});
+        const auto point = uniformMatter(extent, 0);
+        world::MatterView matter;
+        planetChecks::accept(simulation::commitMatter(matter, std::span{&point, 1}, layout));
         const auto complete = checked(buildGeometry(matter, combined));
         const auto leftGeometry = checked(buildGeometry(matter, left));
         const auto rightGeometry = checked(buildGeometry(matter, right));
