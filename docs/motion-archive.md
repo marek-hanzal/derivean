@@ -50,7 +50,11 @@ keys. For d added owners the absolute tolerance for each mass fraction is
 (8 + 2d) binary64 epsilons. This allows d generations of mass restriction on
 both lineages and rounding in both compensated totals and quotients.
 
-Removing the insertion in the private incidence table allows the same check
+A transverse bisection can leave two locally valid pairings on the last
+appended tetrahedron. An inserted vertex used as an endpoint of another
+candidate edge has to predate that edge's split. Excluding such dependencies
+must leave exactly one candidate, independent of the order of inspection.
+Removing that insertion in the private incidence table allows the same check
 on earlier splits. A missing or ambiguous match fails. Only the original
 saved children enter S01, including the overlap check. This check relies on
 the shared vertex and ordered bisection contract. Arbitrary remeshing,
@@ -103,6 +107,13 @@ only the expected run identity. Controls with a missing child, moved corner,
 wrong layer or fraction, nonrepresentable motion integral or unsupported
 thermal gradient must fail even with a recomputed checksum. At k = 0 the
 same stretch, opposing impulses and affine momentum are rejected separately.
+
+For a transverse split, the same control bisects the outer edge between
+corners 2 and 3 of owners 151 and 181, then bisects the edge from corner 0
+to the new vertex across all four children. This gives 206 owners. On
+3672d735 the loader reported an ambiguous edge at owner 205. Folding the
+second insertion first recovers the complete partition. Recapture must
+preserve every byte after normalizing the run identity.
 
 On c6c27ce5 the previous graph rejected all three isolated changes at k = 5
 in a quiet seed 42, 200-owner, N = 16 archive. With a fresh checksum, the
