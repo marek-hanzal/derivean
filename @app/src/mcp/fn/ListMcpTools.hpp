@@ -4,6 +4,6 @@
 
 namespace derivean::application {
 
-[[nodiscard]] nlohmann::json listMcpTools();
+[[nodiscard]] const nlohmann::json& listMcpTools();
 
 } // namespace derivean::application
