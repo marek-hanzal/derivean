@@ -1,68 +1,127 @@
 #include "desktop/fn/DrawDesktop.hpp"
 
+#include "desktop/schema/DesktopScene.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 
 namespace derivean::application {
+namespace {
 
-DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, ui::DiagnosticHud& desktop,
-                               PresentedFrame* capture) {
-    auto* window = graphicsDevice.windowHandle();
-    auto* device = graphicsDevice.deviceHandle();
-    auto* commands = SDL_AcquireGPUCommandBuffer(device);
-    if (!commands) {
-        return DesktopFrameResult::Failed;
+bool prepareScene(DesktopScene& scene, ui::DiagnosticHud& desktop, float density) {
+    scene.planet.resizeViewport(desktop.widthPixels(), desktop.heightPixels(), density);
+    auto candidate = scene.planet.prepare();
+    if (!candidate) {
+        return SDL_SetError("Could not project planet: %s", candidate.error().c_str());
     }
-    SDL_GPUTexture* swapchain = nullptr;
-    auto width = desktop.widthPixels();
-    auto height = desktop.heightPixels();
-    if (window && !SDL_WaitAndAcquireGPUSwapchainTexture(commands, window, &swapchain, &width, &height)) {
-        SDL_CancelGPUCommandBuffer(commands);
-        return DesktopFrameResult::Failed;
+    if (*candidate == scene.prepared) {
+        return true;
     }
-    if (window && !swapchain) {
-        SDL_Delay(16);
-        return SDL_SubmitGPUCommandBuffer(commands) ? DesktopFrameResult::Retry : DesktopFrameResult::Failed;
+    const auto& frame = **candidate;
+    if (frame.projection) {
+        auto surface = render::prepareGlobe(planetSource(*frame.status.snapshot), *frame.projection,
+                                            desktop.planetViewport(), frame.view.daylight, density, scene.cache);
+        if (!surface) {
+            return SDL_SetError("Could not prepare globe: %s", surface.error().c_str());
+        }
+        scene.surface = std::move(*surface);
+    } else {
+        scene.surface.reset();
+        scene.cache = {};
     }
+    scene.prepared = std::move(*candidate);
+    desktop.updatePlanet(frame);
+    return true;
+}
 
-    const bool requestedCapture = capture != nullptr;
-    auto* screen = capture ? capture->prepare(device, graphicsDevice.swapchainFormat(), width, height) : nullptr;
-    if (!screen) {
-        capture = nullptr;
-        screen = swapchain;
-    }
+bool clearTarget(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* screen) {
     SDL_GPUColorTargetInfo target{};
     target.texture = screen;
     target.clear_color = {0.047f, 0.063f, 0.082f, 1.0f};
     target.load_op = SDL_GPU_LOADOP_CLEAR;
     target.store_op = SDL_GPU_STOREOP_STORE;
-    auto* pass = screen ? SDL_BeginGPURenderPass(commands, &target, 1, nullptr) : nullptr;
-    bool drawn = false;
-    if (pass) {
-        SDL_EndGPURenderPass(pass);
-        if (window) {
-            if (const auto viewport = input::readDesktopViewport(window)) {
-                desktop.resizeViewport(width, height, input::computeWindowPixelDensity(*viewport));
-            }
-        }
-        drawn = desktop.renderOverlay(commands, screen);
-        if (capture && swapchain) {
-            capture->present(commands, swapchain);
-        }
+    auto* pass = SDL_BeginGPURenderPass(commands, &target, 1, nullptr);
+    if (!pass) {
+        return false;
     }
-    // A command buffer with a swapchain attachment must be submitted even on draw failure.
-    const bool submitted = SDL_SubmitGPUCommandBuffer(commands);
-    desktop.finishFrameSubmission(submitted);
-    if (drawn && submitted && capture) {
-        capture->publish({desktop.inspectorVisible()});
-    }
-    if (!submitted || !pass) {
+    SDL_EndGPURenderPass(pass);
+    return true;
+}
+
+DesktopFrameResult presentWindow(SDL_Window* window, SDL_GPUCommandBuffer* commands, const PresentedFrame& frame,
+                                 std::uint32_t width, std::uint32_t height) {
+    SDL_GPUTexture* swapchain = nullptr;
+    std::uint32_t acquiredWidth = 0;
+    std::uint32_t acquiredHeight = 0;
+    if (!SDL_WaitAndAcquireGPUSwapchainTexture(commands, window, &swapchain, &acquiredWidth, &acquiredHeight)) {
         return DesktopFrameResult::Failed;
     }
-    // A submitted batch may lack new glyphs or geometry after a staging failure.
-    if (!drawn || (requestedCapture && !capture)) {
+    if (!swapchain || width != acquiredWidth || height != acquiredHeight) {
         return DesktopFrameResult::Retry;
     }
+    frame.present(commands, swapchain);
     return DesktopFrameResult::Complete;
+}
+
+} // namespace
+
+DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, ui::DiagnosticHud& desktop,
+                               PresentedFrame* capture, DesktopScene* scene) {
+    auto* window = graphicsDevice.windowHandle();
+    float density = 1;
+    if (window) {
+        const auto viewport = input::readDesktopViewport(window);
+        if (!viewport) {
+            return DesktopFrameResult::Retry;
+        }
+        density = input::computeWindowPixelDensity(*viewport);
+        desktop.resizeViewport(viewport->pixelWidth, viewport->pixelHeight, density);
+    }
+    if (scene && !prepareScene(*scene, desktop, density)) {
+        return DesktopFrameResult::Failed;
+    }
+
+    // Only attach the swapchain after both the planet and the interface have recorded successfully.
+    PresentedFrame temporary;
+    auto& frame = capture ? *capture : temporary;
+    const auto width = desktop.widthPixels();
+    const auto height = desktop.heightPixels();
+    auto* device = graphicsDevice.deviceHandle();
+    auto* screen = frame.prepare(device, graphicsDevice.swapchainFormat(), width, height);
+    if (!screen) {
+        return DesktopFrameResult::Retry;
+    }
+    auto* commands = SDL_AcquireGPUCommandBuffer(device);
+    if (!commands) {
+        return DesktopFrameResult::Failed;
+    }
+    if (!clearTarget(commands, screen)) {
+        SDL_CancelGPUCommandBuffer(commands);
+        return DesktopFrameResult::Failed;
+    }
+    const bool planetDrawn = !scene || !scene->surface ||
+                             render::drawGlobe(graphicsDevice, commands, screen, width, height, *scene->surface);
+    const bool drawn = planetDrawn && desktop.renderOverlay(commands, screen);
+    auto outcome = drawn ? DesktopFrameResult::Complete : DesktopFrameResult::Retry;
+    if (drawn && window) {
+        outcome = presentWindow(window, commands, frame, width, height);
+    }
+    // A command buffer with a swapchain attachment must be submitted even on a resize race.
+    const bool submitted = SDL_SubmitGPUCommandBuffer(commands);
+    desktop.finishFrameSubmission(submitted);
+    if (!submitted) {
+        return DesktopFrameResult::Failed;
+    }
+    if (outcome == DesktopFrameResult::Complete) {
+        FrameIdentity identity{desktop.inspectorVisible()};
+        if (scene) {
+            identity.planet = scene->prepared;
+            if (scene->surface) {
+                identity.viewport = scene->surface->viewport;
+            }
+            scene->planet.publish(scene->prepared);
+        }
+        frame.publish(std::move(identity));
+    }
+    return outcome;
 }
 
 } // namespace derivean::application

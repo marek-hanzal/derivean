@@ -6,8 +6,9 @@
 #include "ui/service/DiagnosticHud.hpp"
 
 namespace derivean::application {
+struct DesktopScene;
 
 [[nodiscard]] DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, ui::DiagnosticHud& desktop,
-                                             PresentedFrame* capture);
+                                             PresentedFrame* capture, DesktopScene* scene = nullptr);
 
-}
+} // namespace derivean::application
