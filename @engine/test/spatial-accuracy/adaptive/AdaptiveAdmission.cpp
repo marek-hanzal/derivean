@@ -3,6 +3,7 @@
 
 #include "calculation-execution/schema/ExecutionFailure.hpp"
 #include "calculation-graph/schema/CalculationContext.hpp"
+#include "interval/fn/Intervals.hpp"
 #include "material-geometry/schema/SpaceBox.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
 #include "refinement-budget/schema/RefinementCandidate.hpp"
@@ -11,6 +12,7 @@
 #include "refinement-execution/schema/RefinementLimits.hpp"
 #include "refinement-graph/schema/RefinementFluxBatch.hpp"
 #include "refinement-graph/schema/RefinementInputs.hpp"
+#include "refinement-request/schema/RefinementChange.hpp"
 #include "spatial-accuracy/SpatialReadingFixtures.hpp"
 #include "spatial-index/fn/SpatialIndex.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -26,32 +28,62 @@
 
 namespace derivean::engine::test::spatialAccuracy::adaptive {
 namespace {
+namespace interval = simulation::interval;
 using fixtures::checked;
 using fixtures::compare;
 using fixtures::require;
 
 constexpr world::SpaceBox vacuum{{0.85, 0.85, 0.75}, {0.9, 0.9, 0.875}};
 
-refinement::RefinementFluxBatch oneJouleTransfer(const world::MatterView&,
-                                                 const simulation::graph::CalculationContext& context) {
+refinement::RefinementFluxBatch contactHeatFlux(const world::MatterView&,
+                                                const simulation::graph::CalculationContext& context) {
     return {{{0, 1, context.interval, context.interval, {}, 2}}, {}};
 }
 
 void verifyAdmission(const Store::Sample& initial, WorkQueue& queue, const refinement::RefinementFluxLaw& flux,
-                     std::optional<world::SpaceBox> fixedAccuracy = std::nullopt) {
+                     std::optional<world::SpaceBox> fixedAccuracy = std::nullopt, std::uint64_t knownCuts = 0) {
+    const auto seconds = knownCuts + 1;
     const auto publicationWork = initial.matter->fields->extents.size() + initial.matter->entries.size();
     engine::refinement::RefinementLimits limits;
-    limits.budget.work = flux ? 2 * publicationWork : publicationWork;
+    limits.budget.work = publicationWork + (flux ? seconds * publicationWork : 0) + knownCuts;
+    const auto root = interval::rootInterval(initial.matter->fields->revision);
+    const auto mandatory = [&](const auto& matter, const auto& context) {
+        std::vector<refinement::RefinementCandidate> requests;
+        const auto whole = matter->layout.coverage;
+        for (std::uint64_t boundary = 1; boundary <= knownCuts; ++boundary) {
+            const auto cut = interval::bindPosition(root, {boundary, seconds}).value();
+            const auto local = interval::transferPosition(cut, context.interval);
+            if (local && local->coordinate != interval::LocalCoordinate{0, 1} &&
+                local->coordinate != interval::LocalCoordinate{1, 1}) {
+                requests.push_back({{"known cut",
+                                     context.area,
+                                     context.interval,
+                                     {whole, whole},
+                                     {"interval duration", "s", "known cuts", 0, 1},
+                                     {refinement::ActivitySource::internalEvolution, static_cast<double>(seconds), true,
+                                      "prescribed substep boundary"},
+                                     {refinement::RefinementAxis::time, cut},
+                                     true},
+                                    {1, 0},
+                                    {}});
+            }
+        }
+        return requests;
+    };
     Store baseline(initial);
-    auto publication = beginLaneStep(baseline, {{}, flux}, 1, limits);
+    auto publication = beginLaneStep(baseline, {mandatory, flux}, seconds, limits);
     require(advance(publication, queue) == execution::ExecutionStatus::committed &&
-                publication.counts.refinementWork == limits.budget.work,
+                publication.counts.refinementWork == limits.budget.work &&
+                publication.counts.subdivisions == knownCuts && publication.counts.acceptedIntervals == seconds,
             "mandatory control did not consume the exact work budget");
     const auto reference = baseline.read();
 
     const auto replay = [&](std::size_t count, bool reverse, std::uint64_t requestedWork) {
         const auto proposals = [&](const auto& matter, const auto& context) {
-            std::vector<refinement::RefinementCandidate> requests;
+            auto requests = mandatory(matter, context);
+            if (interval::intervalBounds(context.interval).value().parent) {
+                return requests;
+            }
             for (std::size_t index = 0; index < count; ++index) {
                 const auto reads = matter->layout.coverage;
                 auto accuracy = fixedAccuracy.value_or(reads);
@@ -63,7 +95,7 @@ void verifyAdmission(const Store::Sample& initial, WorkQueue& queue, const refin
                       context.area,
                       context.interval,
                       {accuracy, reads},
-                      {"owner volume", "m³", "optional support", 0, 0.1},
+                      {"owner volume", "m³", "optional support", 1, 0.1},
                       {refinement::ActivitySource::internalEvolution, 1, true, "prescribed optional activity"},
                       {refinement::RefinementAxis::space, std::nullopt},
                       false},
@@ -76,7 +108,7 @@ void verifyAdmission(const Store::Sample& initial, WorkQueue& queue, const refin
             return requests;
         };
         Store store(initial);
-        auto attempt = beginLaneStep(store, {proposals, flux}, 1, limits);
+        auto attempt = beginLaneStep(store, {proposals, flux}, seconds, limits);
         const auto result = execution::executeSample(attempt, queue);
         const std::string_view outcome =
             result ? (*result == execution::ExecutionStatus::committed ? "committed" : "paused")
@@ -84,19 +116,25 @@ void verifyAdmission(const Store::Sample& initial, WorkQueue& queue, const refin
         require(result == execution::ExecutionStatus::committed &&
                     attempt.counts.refinementWork == publication.counts.refinementWork &&
                     attempt.counts.evaluations == publication.counts.evaluations &&
-                    attempt.counts.spatialRepairs == 0 && attempt.counts.deferredRefinements == count &&
-                    attempt.bindings.deferred.size() == count,
+                    attempt.counts.spatialRepairs == 0 && attempt.counts.subdivisions == knownCuts &&
+                    attempt.counts.acceptedIntervals == seconds,
                 std::format("{} optional requests at {} work each under cap {} yielded '{}', used {} work, deferred {}",
                             count, requestedWork, limits.budget.work, outcome, attempt.counts.refinementWork,
                             attempt.bindings.deferred.size()));
         const auto committed = store.read();
         compareMatterBits(committed->matter, reference->matter);
         require(committed->time == reference->time &&
-                    committed->time.elapsedSeconds == initial.time.elapsedSeconds + 1 &&
+                    committed->time.elapsedSeconds == initial.time.elapsedSeconds + seconds &&
                     committed->continuation == reference->continuation,
                 "optional deferrals changed the physical clock or continuation");
 
         std::vector<std::string> deferred;
+        // An optional request on a parent trial may leave no deferral after the trial has been split.
+        if (knownCuts != 0) {
+            return deferred;
+        }
+        require(attempt.counts.deferredRefinements == count && attempt.bindings.deferred.size() == count,
+                "optional deferral count did not match the requests");
         for (const auto& item : attempt.bindings.deferred) {
             require(!item.request.mandatory && item.request.evidence.refinementAvailable && !item.reason.empty(),
                     "valid optional request did not receive an explicit deferral");
@@ -113,10 +151,15 @@ void verifyAdmission(const Store::Sample& initial, WorkQueue& queue, const refin
         return deferred;
     };
     if (flux) {
-        // The shared triangle is 1/2 m². Its 2 W/m² flux moves 1 J in the one-second sample.
-        compare(reference->matter->fields->internalEnergyJoules.at(0), 99, 0, "mandatory flux donor in J");
-        compare(reference->matter->fields->internalEnergyJoules.at(1), 101, 0, "mandatory flux recipient in J");
+        // A 1/2 m² contact at 2 W/m² transfers one joule per second.
+        const auto joules = static_cast<double>(seconds);
+        compare(reference->matter->fields->internalEnergyJoules.at(0), 100 - joules, 0, "mandatory flux donor in J");
+        compare(reference->matter->fields->internalEnergyJoules.at(1), 100 + joules, 0,
+                "mandatory flux recipient in J");
         (void)replay(1, false, 1);
+        if (knownCuts == 0) {
+            (void)replay(1, false, 0);
+        }
         return;
     }
     const auto tooMuchWork = limits.budget.work + 1;
@@ -137,6 +180,7 @@ void checkAdmissionBudget(const Store::Sample& initial, WorkQueue& queue) {
     const auto volume = checked(world::readAnalyticVolume(initial.matter, vacuum), "integrate the optional vacuum box");
     compare(volume.occupiedCubicMeters, 0, 0, "occupied volume in the optional vacuum box in m³");
     verifyAdmission(initial, queue, {});
-    verifyAdmission(initial, queue, oneJouleTransfer, vacuum);
+    verifyAdmission(initial, queue, contactHeatFlux, vacuum);
+    verifyAdmission(initial, queue, contactHeatFlux, vacuum, 2);
 }
 } // namespace derivean::engine::test::spatialAccuracy::adaptive
