@@ -1,5 +1,8 @@
 #include "matter/fn/MaterialFields.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter-field/fn/MaterialFieldAssembly.hpp"
+#include "matter-field/schema/MaterialFieldGradient.hpp"
+#include "matter-field/schema/MaterialFieldGradientRange.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include <algorithm>
 #include <limits>
@@ -27,7 +30,9 @@ std::size_t materialStorageBytes(const MaterialFields& fields) {
            fields.componentOffsets.capacity() * sizeof(std::size_t) +
            fields.components.capacity() * sizeof(ComponentMass) +
            fields.internalEnergyJoules.capacity() * sizeof(double) +
-           fields.momentumKilogramMetersPerSecond.capacity() * sizeof(Vector3Double);
+           fields.momentumKilogramMetersPerSecond.capacity() * sizeof(Vector3Double) +
+           fields.fieldGradientRanges.capacity() * sizeof(MaterialFieldGradientRange) +
+           fields.fieldGradients.capacity() * sizeof(MaterialFieldGradient);
 }
 
 namespace {
@@ -103,6 +108,12 @@ std::expected<std::shared_ptr<const MaterialFields>, std::string> assembleMateri
         const auto reason = validateMaterialPoint(*fields, point);
         if (!reason.empty()) {
             return std::unexpected("point " + std::to_string(point) + ": " + reason);
+        }
+        if (!source.fieldGradients.empty()) {
+            const auto gradients = appendMaterialFieldGradients(*fields, point, source.fieldGradients);
+            if (!gradients) {
+                return std::unexpected("point " + std::to_string(point) + ": " + gradients.error());
+            }
         }
     }
     return fields;
