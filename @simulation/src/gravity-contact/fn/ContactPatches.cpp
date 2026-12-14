@@ -66,7 +66,13 @@ void splitAtEdges(std::vector<ContactPatch>& result, const ContactPatch& initial
     for (std::size_t first = 0; first < 4; ++first) {
         for (std::size_t second = first + 1; second < 4; ++second) {
             const auto edge = subtractVectors(source[second], source[first]);
-            const auto normal = normalizeVector(orientedAreaVector(edge, direction));
+            const auto projected = orientedAreaVector(edge, direction);
+            // An edge parallel to the depth axis projects to a point. A rotation
+            // can leave a rounding residual whose direction defines no stable cut.
+            if (computeVectorLength(projected) <= tolerance) {
+                continue;
+            }
+            const auto normal = normalizeVector(projected);
             const auto distance = [&](Vector3Double vertex) {
                 return computeDotProduct(normal, subtractVectors(vertex, source[first]));
             };
