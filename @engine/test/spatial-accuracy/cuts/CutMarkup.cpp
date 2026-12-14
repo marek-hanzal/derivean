@@ -82,7 +82,7 @@ void beginCut(std::ostream& page, std::string_view fixture, const world::MatterV
               const world::SectionPlane& plane, std::string_view measurement, bool initial) {
     const std::string offset = decimal(plane.originMeters.coordinateY, 3);
     const std::string planeLabel = std::format(
-        "Y = {} m · X ∈ [{}, {}] m · Z ∈ [{}, {}] m · strana +Y", y, decimal(plane.originMeters.coordinateX, 3),
+        "Y = {} m · X ∈ [{}, {}] m · Z ∈ [{}, {}] m · strana +Y", offset, decimal(plane.originMeters.coordinateX, 3),
         decimal(plane.originMeters.coordinateX + plane.horizontalSpanMeters.coordinateX, 3),
         decimal(plane.originMeters.coordinateZ, 3),
         decimal(plane.originMeters.coordinateZ + plane.verticalSpanMeters.coordinateZ, 3));
