@@ -128,21 +128,35 @@ double clippedExposure(const ExposedMatterSurface& surface, SpaceBox planetBox, 
     const double heightScale = std::abs(elevation.offset) + std::abs(elevation.horizontal) * (upper.*across) +
                                std::abs(elevation.vertical) * (upper.*up) + upper.*height;
     const double heightRoundoff = 16 * std::numeric_limits<double>::epsilon() * heightScale;
-    if (sectionValue(elevation, minimum) - upper.*height > heightRoundoff ||
-        lower.*height - sectionValue(elevation, maximum) > heightRoundoff) {
+    const double minimumHeight = sectionValue(elevation, minimum);
+    const double maximumHeight = sectionValue(elevation, maximum);
+    if (minimumHeight - upper.*height > heightRoundoff || lower.*height - maximumHeight > heightRoundoff) {
         return 0;
     }
-    const std::array<SectionInequality, 6> cuts{
-        SectionInequality{-(lower.*across), 1, 0, 0},
-        {-(lower.*up), 0, 1, 0},
-        {upper.*across, -1, 0, 0},
-        {upper.*up, 0, -1, 0},
-        {elevation.offset - lower.*height, elevation.horizontal, elevation.vertical, 0},
-        {upper.*height - elevation.offset, -elevation.horizontal, -elevation.vertical, 0}};
+    std::array<SectionInequality, 6> cuts{SectionInequality{-(lower.*across), 1, 0, 0},
+                                          {-(lower.*up), 0, 1, 0},
+                                          {upper.*across, -1, 0, 0},
+                                          {upper.*up, 0, -1, 0}};
+    std::size_t cutCount = 4;
+    if (surface.planetBounds.lowerMeters.*height != surface.planetBounds.upperMeters.*height) {
+        if (elevation.horizontal == 0 && elevation.vertical == 0) {
+            return preciseExposedArea(surface, planetBox);
+        }
+        // Height cuts close to the plane need its offset relative to the exact crop boundary.
+        // Subtracting separately rounded heights can erase the full cut on a shallow face.
+        if (minimumHeight - lower.*height <= heightRoundoff) {
+            cuts[cutCount++] = {preciseHeightAbove(surface, planetBox.lowerMeters.*height), elevation.horizontal,
+                                elevation.vertical, 0};
+        }
+        if (upper.*height - maximumHeight <= heightRoundoff) {
+            cuts[cutCount++] = {-preciseHeightAbove(surface, planetBox.upperMeters.*height), -elevation.horizontal,
+                                -elevation.vertical, 0};
+        }
+    }
     double area = 0;
     for (const auto& polygon : surface.polygons) {
         auto clipped = polygon;
-        for (const auto& cut : cuts) {
+        for (const auto& cut : std::span{cuts.data(), cutCount}) {
             clipped = clipSectionPolygon(clipped, cut);
             if (clipped.empty()) {
                 break;
