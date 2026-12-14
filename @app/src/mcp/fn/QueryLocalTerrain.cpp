@@ -5,6 +5,7 @@
 #include "mcp/fn/DescribeVoxel.hpp"
 #include "mcp/fn/LocalTerrainTools.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
+#include "planet/fn/LocalTerrainRay.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
 #include "voxel-stream/schema/Frame.hpp"
@@ -90,12 +91,16 @@ void addRayQuery(json& data, const LocalTerrainFrame* local, const json& argumen
                    {"maximumDistanceMeters", ray->maximumDistanceMeters}};
     addMatterIntersection(data, *local->snapshot, *ray);
     // The full perspective ray extends far beyond the local Jolt coordinate limits.
-    if (local->flight || !local->terrain || !local->terrain->collision) {
+    if (!local->terrain || !local->terrain->collision) {
         return;
     }
-    const auto end =
-        world::addVectors(ray->originMeters, world::scaleVector(ray->direction, ray->maximumDistanceMeters));
-    const auto hit = engine::voxelView::pick(*ray, local->terrain->collision.get()).matter;
+    const auto nativeRay = nativeSelectionRay(*local, *ray);
+    if (local->flight) {
+        data["nativeRayMaximumDistanceMeters"] = nativeRay.maximumDistanceMeters;
+    }
+    const auto end = world::addVectors(nativeRay.originMeters,
+                                       world::scaleVector(nativeRay.direction, nativeRay.maximumDistanceMeters));
+    const auto hit = engine::voxelView::pick(nativeRay, local->terrain->collision.get()).matter;
     const auto support =
         local->terrain->collision->castRay(ray->originMeters, end, collision::CollisionSurface::verifiedSupport);
     data["collision"] = describeCollision(hit, "nativeVoxelFaces");

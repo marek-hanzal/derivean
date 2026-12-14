@@ -20,6 +20,7 @@ CENTER = [0.5, 0.5]
 
 
 def archive(game, archives, name, state):
+    archives.slots[name] = "flight-" + name
     save(game, archives.slots[name], state)
     payload = physical_bytes(archives.path(name).read_bytes(), state["runIdentity"])
     game.record(checkpoint=name, physicalArchiveSha256=hashlib.sha256(payload).hexdigest())
@@ -123,9 +124,13 @@ def visit(game, state, render):
     initial = ready(game, state)
     assert initial["projection"] == "perspective" and initial["speedMetersPerSecond"] == 1, initial
     central = check_screen(game, initial)
-    assert central["matter"]["status"] == "hit", central
+    assert central["matter"]["status"] == central["selection"]["status"] == "hit", central
+    assert central["nativeRayMaximumDistanceMeters"] < central["ray"]["maximumDistanceMeters"]
+    selected = game.call("game_set_local_view", screen=CENTER)["localTerrain"]["selection"]
+    assert selected["voxelCoordinates"] == central["selection"]["voxelCoordinates"], (selected, central)
     assert math.dist(central["matter"]["positionMeters"], site["positionMeters"]) < 1e-7, central
     if render:
+        assert ready(game, state) == initial
         assert capture(game, "entry", initial) != (12, 16, 21)
     for invalid in ({"lookRadians": [1]}, {"flySeconds": [0, 0, 0]}, {"speedDoublings": False},
                     {"flight": True, "enabled": False}, {"panMeters": [1, 1]}):
@@ -153,19 +158,19 @@ def verify(binary, directory, settings, render, window):
         archives = Archives(Path(home) / "flight")
         with observe(binary, directory / "control", render=False, environment=archives.environment) as control:
             state = start(control, **settings)
-            before = archive(control, archives, "zero", state)
-            after = archive(control, archives, "final", advance(control, state, 1))
+            before = archive(control, archives, "control", state)
+            after = archive(control, archives, "control-next", advance(control, state, 1))
         with observe(binary, directory / "visit", render=render, window=window, environment=archives.environment) as game:
             state = start(game, **settings)
             visit(game, state, render)
-            compare("flight", before, archive(game, archives, "five", state))
+            compare("flight", before, archive(game, archives, "visited", state))
             advancing = game.call("game_advance", steps=1, **origin(state))
             game.call("game_set_local_view", lookRadians=[0.25, 0.1])
             later = wait_for(game, advancing)
             assert later["revision"] != state["revision"]
             ready(game, later)
-            compare("continuation", after, archive(game, archives, "day", later))
-            restored, _ = load(game, archives.slots["five"], state)
+            compare("continuation", after, archive(game, archives, "visited-next", later))
+            restored, _ = load(game, archives.slots["visited"], state)
             game.reject("game_set_local_view", flySeconds=[0, 0, 1])
             game.call("game_set_view", screen=CENTER)
             game.call("game_set_local_view", flight=True)
