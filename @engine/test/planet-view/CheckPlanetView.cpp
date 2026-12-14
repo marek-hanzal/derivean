@@ -210,6 +210,9 @@ void checkPlanetView(const planetRun::Snapshot& snapshot, planetView::View& view
     }
     checkSection(snapshot, view);
     const auto source = sourceOf(snapshot);
+    const Source detached{source.matter, source.material, source.mechanics, source.reference};
+    require(!inspect(detached, {siteMeters}) && !project(detached, view, aspectRatio),
+            "equal S04 values without an inventory binding must not produce a physical reading");
     const auto opposite = world::scaleVector(siteMeters, -1);
     compareReading(checked(inspect(source, {opposite})), directReading(snapshot, {opposite}));
     const auto outside = world::scaleVector(siteMeters, 2);

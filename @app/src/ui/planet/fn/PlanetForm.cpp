@@ -62,9 +62,16 @@ std::expected<engine::planetRun::Configuration, std::string> readForm(Rml::Eleme
     if (!target || *target > *steps) {
         return std::unexpected(target ? std::format("Choose a target between 0 and {}.", *steps) : target.error());
     }
+    const auto amplitudeText = field(document, "mixingAmplitude").GetValue();
+    const auto* amplitudeEnd = amplitudeText.data() + amplitudeText.size();
+    double amplitude = 0;
+    const auto parsed = std::from_chars(amplitudeText.data(), amplitudeEnd, amplitude);
+    if (parsed.ec != std::errc{} || parsed.ptr != amplitudeEnd || !(amplitude >= 0 && amplitude <= 1)) {
+        return std::unexpected("Enter a mixing amplitude from 0 to 1.");
+    }
     for (unsigned index = 0; index < resolutions.size(); ++index) {
         if (element(document, resolutions[index]).IsClassSet("chosen")) {
-            return engine::planetRun::Configuration{*seed, index, *steps, *target};
+            return engine::planetRun::Configuration{*seed, index, *steps, *target, amplitude};
         }
     }
     return std::unexpected("Choose a supported resolution.");
@@ -109,6 +116,7 @@ void openForm(Rml::ElementDocument& document, const engine::planetRun::Configura
     field(document, "seed").SetValue(std::to_string(configuration.seed));
     field(document, "stepCount").SetValue(std::to_string(configuration.stepCount));
     field(document, "targetStep").SetValue(std::to_string(configuration.targetStep));
+    field(document, "mixingAmplitude").SetValue(std::format("{}", configuration.mixingAmplitude));
     chooseResolution(document, configuration.surfaceRefinements);
     label(document, "horizon", ageLabel(engine::planetRun::ageYears(1, 1).value()));
     show(document, "cancel", replacing);

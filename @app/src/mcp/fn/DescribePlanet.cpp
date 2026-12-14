@@ -117,6 +117,7 @@ nlohmann::json describePlanet(const engine::planetRun::Status& status, const eng
     data["runIdentity"] = std::to_string(status.runIdentity);
     data["seed"] = std::to_string(configuration.seed);
     data["surfaceRefinements"] = configuration.surfaceRefinements;
+    data["mixingAmplitude"] = configuration.mixingAmplitude;
     data["stepCount"] = std::to_string(configuration.stepCount);
     data["targetStep"] = std::to_string(status.targetStep);
     data["phase"] = phaseName(status.phase);
@@ -128,6 +129,7 @@ nlohmann::json describePlanet(const engine::planetRun::Status& status, const eng
         data["worldAvailable"] = true;
         data["initializationVersion"] = status.snapshot->version;
         data.update(describeBoundary(engine::planetRun::describeRevision(*status.snapshot)));
+        data["initialPointCount"] = status.snapshot->initialPointCount;
         data["pointCount"] = sample.matter->fields->extents.size();
         data["view"] = describeView(view);
         if (status.origin) {
