@@ -38,9 +38,19 @@ its state and check its run, revision, exact clock and view against the query.
   its unavailable status after exit. A liquid selection can report a support
   miss. Independent control bodies cover nontrivial support and the quantitative
   equality of the rendered and collision surfaces.
-- Move the local camera to view the surface from the side. Move across a native
-  region boundary and record both region keys. Leave local terrain and require
-  the original globe or section to return, including the section axes and center.
+- Move the local camera to view the surface from the side. Check each pixel's
+  ray against the submitted camera, its reported native face and its night image.
+  For the unlit site's planar S01 facet, require a hit or miss where both finite
+  ray endpoints resolve it. A native face can deviate by half a cube's projected
+  width along the facet normal. For a transverse ray, the corresponding travel
+  allowance divides that width by the absolute cosine to the normal. A ray
+  approaching tangency keeps the signed normal-distance check, and an endpoint
+  inside the allowed band can produce either native outcome.
+- Pan 3.5 m at the side angle. Raise the camera at the new focus and use the
+  guaranteed transverse intersection to verify the predicted native region key
+  and a rendered voxel there. Require that key to differ from the last orbit
+  hit. Leave local terrain and require the original globe or section to return,
+  including the section axes and center.
   Reenter at the exact original site. Compare readings and voxel identity against
   the first visit and after restoring the archived sample in a new process.
 - Compare a run with no local visits, a run visiting the equatorial site then
@@ -93,7 +103,8 @@ The driver used 24 private processes and recorded 702 PNGs from the visiting
 runs. The 54 comparisons of saved physical boundaries matched at step 5, step 6
 and 1/128 s into Day Time. The six cases preserved their own grid, fixed sites
 and visits through both orders and a fresh process. The polar focus was on the
-planet's positive Z axis in each run.
+planet's positive Z axis in each run. These figures precede the added raised
+cross-region probe.
 
 The forward Deep Time route begins at the unlit site at step 5, revision 6.
 Face counts cover the loaded regions. Geometry is the sum of preparation times
