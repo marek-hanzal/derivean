@@ -1,7 +1,9 @@
 #include "voxel-material/fn/SelectVoxelMaterial.hpp"
+#include "matter/fn/MaterialTotals.hpp"
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <map>
 #include <tuple>
 #include <vector>
@@ -9,7 +11,7 @@
 namespace derivean::render {
 namespace {
 struct ComponentExposure {
-    double areaSquareMeters;
+    world::CompensatedSum areaSquareMeters;
     double representativeAreaSquareMeters;
     VoxelMaterialSource representative;
 };
@@ -42,12 +44,13 @@ std::expected<std::optional<VoxelMaterialSource>, std::string> selectVoxelMateri
     std::map<std::uint32_t, ComponentExposure> components;
     for (auto exposure = exposures.begin(); exposure != exposures.end();) {
         const auto point = exposure->point;
-        double pointAreaSquareMeters = 0;
+        world::CompensatedSum pointArea;
         do {
-            pointAreaSquareMeters += exposure->areaSquareMeters;
+            world::accumulate(pointArea, exposure->areaSquareMeters);
             ++exposure;
         } while (exposure != exposures.end() && exposure->point == point);
 
+        const double pointAreaSquareMeters = world::combined(pointArea);
         if (pointAreaSquareMeters == 0) {
             continue;
         }
@@ -61,6 +64,8 @@ std::expected<std::optional<VoxelMaterialSource>, std::string> selectVoxelMateri
             return std::unexpected(std::format("missing occupied S04 material at exposed point {}", point));
         }
 
+        // Normalize with the S04 phase sum so pure components cover exactly the entire exposed patch.
+        world::CompensatedSum phaseVolume;
         for (const auto& phases : state.components) {
             const double componentVolumeCubicMeters = phases.solidVolumeCubicMeters + phases.liquidVolumeCubicMeters;
             if (!(phases.solidVolumeCubicMeters >= 0 && phases.liquidVolumeCubicMeters >= 0) ||
@@ -68,14 +73,22 @@ std::expected<std::optional<VoxelMaterialSource>, std::string> selectVoxelMateri
                 return std::unexpected(std::format("invalid S04 phase volumes for component {} at exposed point {}",
                                                    phases.component, point));
             }
+            world::accumulate(phaseVolume, componentVolumeCubicMeters);
+        }
+        const double phaseVolumeCubicMeters = world::combined(phaseVolume);
+        if (!std::isfinite(phaseVolumeCubicMeters)) {
+            return std::unexpected(std::format("unrepresentable S04 phase volume sum at exposed point {}", point));
+        }
+        for (const auto& phases : state.components) {
+            const double componentVolumeCubicMeters = phases.solidVolumeCubicMeters + phases.liquidVolumeCubicMeters;
             const double componentAreaSquareMeters =
-                pointAreaSquareMeters * (componentVolumeCubicMeters / state.volumeCubicMeters);
+                pointAreaSquareMeters * (componentVolumeCubicMeters / phaseVolumeCubicMeters);
             const VoxelMaterialSource source{phases.component, point, state.temperatureKelvin,
                                              phases.liquidVolumeCubicMeters / componentVolumeCubicMeters};
             auto& component =
-                components.try_emplace(phases.component, ComponentExposure{0, componentAreaSquareMeters, source})
+                components.try_emplace(phases.component, ComponentExposure{{}, componentAreaSquareMeters, source})
                     .first->second;
-            component.areaSquareMeters += componentAreaSquareMeters;
+            world::accumulate(component.areaSquareMeters, componentAreaSquareMeters);
             if (componentAreaSquareMeters > component.representativeAreaSquareMeters ||
                 (componentAreaSquareMeters == component.representativeAreaSquareMeters &&
                  earlierSource(source, component.representative))) {
@@ -88,13 +101,19 @@ std::expected<std::optional<VoxelMaterialSource>, std::string> selectVoxelMateri
     if (components.empty()) {
         return std::nullopt;
     }
-    // Maximum keeps the first result on equality. The map visits smaller component keys first.
+    // Compare each component against the same maximum before applying the stable key tie-break.
     const auto strongest = std::ranges::max_element(components, {}, [](const auto& entry) {
-        return entry.second.areaSquareMeters;
+        return world::combined(entry.second.areaSquareMeters);
     });
-    if (!(strongest->second.areaSquareMeters > 0) || !std::isfinite(strongest->second.areaSquareMeters)) {
+    const double strongestAreaSquareMeters = world::combined(strongest->second.areaSquareMeters);
+    if (!(strongestAreaSquareMeters > 0) || !std::isfinite(strongestAreaSquareMeters)) {
         return std::unexpected("unrepresentable voxel material exposure");
     }
-    return strongest->second.representative;
+    constexpr double relativeAreaRoundoff = 32 * std::numeric_limits<double>::epsilon();
+    const auto selected = std::ranges::find_if(components, [&](const auto& entry) {
+        return strongestAreaSquareMeters - world::combined(entry.second.areaSquareMeters) <=
+               relativeAreaRoundoff * strongestAreaSquareMeters;
+    });
+    return selected->second.representative;
 }
 } // namespace derivean::render
