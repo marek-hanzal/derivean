@@ -5,6 +5,7 @@
 #include "spatial-index/fn/SpatialIndex.hpp"
 #include "surface-height/schema/SurfaceReference.hpp"
 #include <concepts>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -28,6 +29,10 @@ struct Source {
 
     [[nodiscard]] const simulation::motion::MotionReport* motion() const {
         return report;
+    }
+
+    [[nodiscard]] std::optional<std::uint64_t> runIdentity() const {
+        return identity;
     }
 
     Source(world::MatterView matterView, const planetRun::MaterialColumn& column,
@@ -60,5 +65,6 @@ struct Source {
   private:
     bool unboundMaterial;
     const simulation::motion::MotionReport* report = nullptr;
+    std::optional<std::uint64_t> identity{};
 };
 } // namespace derivean::engine::planetView
