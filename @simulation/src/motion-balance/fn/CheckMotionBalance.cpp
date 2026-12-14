@@ -1,5 +1,7 @@
 #include "planet-motion/fn/CheckMotionBalance.hpp"
+#include "material-geometry/fn/RoundRational.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter/fn/EndpointSum.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "motion-balance-integral/fn/AccumulateOwnerMotion.hpp"
 #include "motion-balance-integral/fn/MeasureOwnerMotion.hpp"
@@ -21,10 +23,20 @@ bool validEndpoint(const gravity::GravityMechanics& mechanics) {
     return mechanics.volumes.size() == size && mechanics.field->massesKilograms.size() == size;
 }
 
+world::Vector3Double centerVelocity(const detail::MomentumAccounting& momentum) {
+    // checkMomentum has certified positive mass and finite inputs. The integer units cancel.
+    const world::Integer mass(momentum.mass.units);
+    const auto velocity = [&](std::size_t axis) {
+        return world::roundRatioToBinary64(world::Integer(momentum.openingMomentum[axis].units), mass);
+    };
+    return {velocity(0), velocity(1), velocity(2)};
+}
+
 bool validWork(const MotionWork& work) {
     return std::isfinite(work.pressureWorkJoules) && std::isfinite(work.gravityWorkJoules) &&
            world::finitePosition(work.pressureImpulseKilogramMetersPerSecond) &&
-           world::finitePosition(work.gravityImpulseKilogramMetersPerSecond);
+           world::finitePosition(work.gravityImpulseKilogramMetersPerSecond) &&
+           world::finitePosition(work.gravityLoadImpulseKilogramMetersPerSecond);
 }
 } // namespace
 
@@ -114,6 +126,16 @@ std::expected<MotionBalance, MotionError> checkMotionBalance(const gravity::Grav
     if (auto vectors = detail::checkMomentum(result, momentum, before.extents.front().cornersMeters.front());
         !vectors) {
         return residual(vectors.error());
+    }
+    // One fixed frame over the checked interval, including across reversals. Translation
+    // couples to the S05 volume load, not to the acceleration after shared-node reactions.
+    const auto translation = centerVelocity(momentum);
+    if (!world::finitePosition(translation)) {
+        return failure("unrepresentable center velocity in m/s");
+    }
+    for (const auto& owner : work) {
+        const auto carried = world::computeDotProduct(translation, owner.gravityLoadImpulseKilogramMetersPerSecond);
+        world::accumulate(energy.absoluteRelativeGravityWork, std::abs(owner.gravityWorkJoules - carried));
     }
     if (auto scalar = detail::checkEnergy(result, energy, motion.kineticEnergy, start.potentialEnergyJoules,
                                           end.potentialEnergyJoules);

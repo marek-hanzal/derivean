@@ -8,6 +8,7 @@ struct EnergyAccounting {
     world::EndpointSum gravityWork;
     world::EndpointSum absolutePressureWork;
     world::EndpointSum absoluteGravityWork;
+    world::EndpointSum absoluteRelativeGravityWork;
     world::EndpointSum absoluteThermalResidual;
     double kineticStorageAllowanceJoules = 0;
 };
