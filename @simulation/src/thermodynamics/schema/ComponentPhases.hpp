@@ -8,5 +8,7 @@ struct ComponentPhases {
     double liquidMassKilograms;
     double solidVolumeCubicMeters;
     double liquidVolumeCubicMeters;
+    // The resolved phase mixture, including any coexistence share, per kilogram of this component.
+    double specificInternalEnergyJoulesPerKilogram;
 };
 } // namespace derivean::simulation::thermodynamics
