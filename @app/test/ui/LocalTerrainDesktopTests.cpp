@@ -141,9 +141,9 @@ void verifyLocalTerrainDesktop(const Player& player) {
     resized.update();
     verifyHelpBlocksLocalTerrain(resized);
     resized.press("localTerrain");
-    const auto entry = resized.update();
-    const auto& terrain = localFrame(entry);
-    require(!entry.inspectorVisible && entry.status.snapshot == snapshotBefore &&
+    const auto entry = resized.submit();
+    const auto& terrain = localFrame(*entry);
+    require(!entry->inspectorVisible && entry->status.snapshot == snapshotBefore &&
                 ui::element(player.document, "localTerrainStatus").IsVisible(true) &&
                 ui::element(player.document, "localTerrain").GetInnerRML() == "Back to section [Esc]",
             "local terrain changed the sample or hid navigation with the inspector closed");
@@ -153,14 +153,16 @@ void verifyLocalTerrainDesktop(const Player& player) {
     for (unsigned count = 0; count < 4; ++count) {
         resized.key(SDLK_DOWN);
     }
-    const auto side = resized.update();
-    const auto& sideTerrain = localFrame(side);
+    const auto side = resized.submit();
+    const auto& sideTerrain = localFrame(*side);
     const auto outward = world::normalizeVector(
-        world::subtractVectors(terrain.focusMeters, entry.status.snapshot->reference.centerOfMassMeters));
+        world::subtractVectors(terrain.focusMeters, entry->status.snapshot->reference.centerOfMassMeters));
     require(std::abs(world::computeDotProduct(sideTerrain.projection->towardCamera, outward)) < 1e-8,
             "four downward arrow steps from the initial orbit did not reach a side view");
-    if (!verifySilhouettePick(resized)) {
-        // This strip can be completely filled along Z. Turn in azimuth only, keeping the same location and scale.
+    // A ridge can fill the whole viewport along a side ray. Sample a half-turn in 30-degree increments
+    // without changing the elevation, site or pixel scale. A successful pick is still mandatory.
+    bool picked = verifySilhouettePick(resized);
+    for (unsigned heading = 1; !picked && heading < 6; ++heading) {
         resized.key(SDLK_RIGHT);
         resized.key(SDLK_RIGHT);
         const auto& oblique = resized.update();
@@ -169,11 +171,12 @@ void verifyLocalTerrainDesktop(const Player& player) {
                     std::abs(world::computeDotProduct(outline.projection->towardCamera, outward)) < 1e-8 &&
                     outline.projection->towardCamera != sideTerrain.projection->towardCamera,
                 "turning to the silhouette changed the focus, scale or side elevation");
-        require(verifySilhouettePick(resized), "neither side view has a pixel with covered center and empty corner");
+        picked = verifySilhouettePick(resized);
     }
+    require(picked, "no side view has a pixel with a covered center and empty top-left corner");
 
     resized.key(SDLK_RIGHT, false, SDL_KMOD_SHIFT);
-    const auto panned = resized.update();
+    const auto& panned = resized.update();
     require(localFrame(panned).focusMeters != sideTerrain.focusMeters, "Shift + Right did not pan");
     for (unsigned count = 0; count < 12; ++count) {
         resized.key(SDLK_PLUS);
@@ -185,7 +188,7 @@ void verifyLocalTerrainDesktop(const Player& player) {
     verifyMapReturn(resized);
     verifyMapBoundary();
     resized.key(SDLK_ESCAPE);
-    const auto restored = resized.update();
+    const auto& restored = resized.update();
     require(!restored.localTerrain && restored.view.section && restored.view.selection &&
                 restored.view.selection->positionMeters == positionBefore &&
                 restored.view.section->right == sectionBefore.right && restored.view.section->up == sectionBefore.up &&
