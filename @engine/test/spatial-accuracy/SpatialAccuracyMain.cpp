@@ -9,6 +9,7 @@
 #include "RotationReading.hpp"
 #include "ShapeChecks.hpp"
 #include "ShapeDetail.hpp"
+#include "SpatialContract.hpp"
 #include "SpatialDisplay.hpp"
 #include "adaptive/AdaptiveChecks.hpp"
 #include "flux/FluxChecks.hpp"
@@ -22,21 +23,14 @@
 
 int main() try {
     using namespace derivean::engine::test::spatialAccuracy;
-    constexpr std::array checks{checkSpatialProfile,
-                                checkSpatialShape,
-                                checkSpatialPlanet,
-                                checkFieldValidation,
-                                checkSpatialClipping,
-                                checkSpatialPeakReading,
-                                checkSpatialRotationReading,
-                                checkSpatialContacts,
-                                checkSpatialShapeDetail,
-                                checkSpatialLegacy,
-                                checkHomogeneousReadingCost,
-                                checkSpatialDisplay,
-                                checkRemap,
-                                checkRefinementFlux,
-                                checkAdaptiveExecution,
+    constexpr std::array checks{checkSpatialProfile,         checkSpatialShape,
+                                checkSpatialPlanet,          checkFieldValidation,
+                                checkSpatialClipping,        checkSpatialPeakReading,
+                                checkSpatialRotationReading, checkSpatialContacts,
+                                checkSpatialShapeDetail,     checkSpatialLegacy,
+                                checkSpatialContract,        checkHomogeneousReadingCost,
+                                checkSpatialDisplay,         checkRemap,
+                                checkRefinementFlux,         checkAdaptiveExecution,
                                 checkRefinementControls};
     std::size_t passed = 0;
     for (const auto check : checks) {
