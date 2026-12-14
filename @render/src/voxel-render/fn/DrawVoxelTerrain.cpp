@@ -145,7 +145,8 @@ bool drawVoxelTerrain(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* co
     }
 
     const auto camera = makeCamera(projection, terrain->origin);
-    const auto light = makeVoxelLighting(lighting, projection.towardCamera, terrain->materialTextureHeight);
+    const auto light =
+        makeVoxelLighting(lighting, projection.towardCamera, terrain->materialTextureHeight, LightReceiver::local);
     if (!camera || !light) {
         return SDL_SetError("Native voxel drawing requires a finite projection and valid lighting");
     }
@@ -166,7 +167,8 @@ bool drawFlightVoxels(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* co
         return true;
     }
     const auto camera = voxelCamera(view, terrain->origin);
-    auto light = makeVoxelLighting(lighting, world::scaleVector(view.forward, -1), terrain->materialTextureHeight);
+    auto light = makeVoxelLighting(lighting, world::scaleVector(view.forward, -1), terrain->materialTextureHeight,
+                                   LightReceiver::local);
     if (!camera || !light) {
         return SDL_SetError("Native flight requires a finite perspective projection and valid lighting");
     }
@@ -206,7 +208,9 @@ bool compositeFlightVoxels(device::GraphicsDevice& graphics, SDL_GPUCommandBuffe
             return true;
         }
         const auto local = voxelCamera(view, geometry->origin);
-        auto light = makeVoxelLighting(lighting, world::scaleVector(view.forward, -1), geometry->materialTextureHeight);
+        const auto receiver = geometry == terrain.native ? LightReceiver::local : LightReceiver::exterior;
+        auto light = makeVoxelLighting(lighting, world::scaleVector(view.forward, -1), geometry->materialTextureHeight,
+                                       receiver);
         if (!local || !light) {
             return SDL_SetError("Invalid native flight page camera or material");
         }

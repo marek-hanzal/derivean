@@ -36,8 +36,8 @@ float3 encodeDisplayColor(float3 radiance, float halfResponse) {
 }
 
 float4 displayVoxel(float3 emitted, float3 reflected) {
-    // Signed observer channels are added before display gamut clipping. The light never modulates emission.
-    const float3 radiance = emitted + reflected;
+    // Display exposure affects reflection only. Keep signed emission until after the sum.
+    const float3 radiance = emitted + voxelLighting.exposureAndTextureSize.w * reflected;
     return float4(encodeDisplayColor(radiance, voxelLighting.exposureAndTextureSize.x), 1);
 }
 

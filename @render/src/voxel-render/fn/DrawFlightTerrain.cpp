@@ -32,7 +32,7 @@ bool drawFlightTerrain(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* c
                        unsigned widthPixels, unsigned heightPixels, const engine::camera::FlightView& view,
                        const FlightTerrain& terrain, const VoxelLighting& lighting) {
     const auto viewport = flightViewport(view, widthPixels, heightPixels);
-    const auto light = makeVoxelLighting(lighting, world::scaleVector(view.forward, -1), 1);
+    const auto light = makeVoxelLighting(lighting, world::scaleVector(view.forward, -1), 1, LightReceiver::exterior);
     auto* handle = graphics.deviceHandle();
     if (!handle || !commands || !image || !viewport || !light || view.revision != terrain.revision ||
         !flightPassCamera(view, view.eyeMeters)) {

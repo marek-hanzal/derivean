@@ -97,7 +97,7 @@ void compareMeters(double actual, double expected) {
 
 Image capture(Graphics& graphics, const Source& source, const Projection& projection) {
     render::GlobeCache cache;
-    return draw(graphics, checked(render::prepareGlobe(source, projection, viewport, false, 1, cache)));
+    return draw(graphics, checked(render::prepareGlobe(source, projection, viewport, nullptr, 1, cache)));
 }
 
 int column(const Camera& camera, std::size_t index) {

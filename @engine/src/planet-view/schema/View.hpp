@@ -12,6 +12,6 @@ struct View {
     Layer layer = Layer::iron;
     std::optional<Section> section{};
     std::optional<Selection> selection{};
-    bool daylight = false;
+    bool daylight = true;
 };
 } // namespace derivean::engine::planetView
