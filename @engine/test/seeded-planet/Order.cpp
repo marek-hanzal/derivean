@@ -50,6 +50,20 @@ world::PointReading locate(const world::MatterView& view, std::uint32_t point) {
     return reading;
 }
 
+void compareProposals(std::span<const mixing::Request> requests, std::span<const mixing::Request> expected,
+                      const std::vector<std::uint32_t>& order) {
+    require(requests.size() > 1, "need multiple real exchange requests to reverse their order");
+    require(requests.size() == expected.size(),
+            std::format("reordered proposals produced {} pairs, expected {}", requests.size(), expected.size()));
+    for (std::size_t pair = 0; pair < requests.size(); ++pair) {
+        const auto& request = requests[pair];
+        require(order.at(request.ironSource) == expected[pair].ironSource &&
+                    order.at(request.silicateSource) == expected[pair].silicateSource,
+                std::format("reordered proposals changed sources for pair {}", pair));
+        compare(request.kilograms, expected[pair].kilograms, std::format("pair {} requested kg", pair));
+    }
+}
+
 struct Transfer {
     Reference outgoingIron;
     Reference outgoingSilicate;
@@ -94,36 +108,47 @@ void checkTransfers(const hydrostatic::Initialization& source, std::span<const m
 void checkReorderedExchange(const initialPlanet::Initialization& original, const Initialization& result) {
     const auto source = reindex(original.planet.sample->matter);
     const auto final = reindex(result.sample->matter);
+    const auto initial = checked(mixing::inventories(*source->fields, original.planet.material));
+    const auto expected = checked(mixing::propose(*source->fields, initial, result.settings));
+    checkTransfers(original.planet, expected, *final->fields);
+
     const auto order = traversal(source);
-    std::vector<world::MaterialPointInput> visited(order.size());
+    std::vector<world::MaterialPointInput> visited;
+    std::vector<simulation::thermodynamics::ThermodynamicState> states;
+    visited.reserve(order.size());
+    states.reserve(order.size());
     for (const auto point : order) {
         const auto reading = locate(source, point);
         locate(final, point);
         const auto& matter = *reading.fields;
         const auto identity = reading.material->point;
         const auto components = world::pointComponents(matter, identity);
-        visited[identity] = {matter.extents.at(identity),
-                             {components.begin(), components.end()},
-                             matter.internalEnergyJoules.at(identity),
-                             matter.momentumKilogramMetersPerSecond.at(identity)};
+        visited.push_back({matter.extents.at(identity),
+                           {components.begin(), components.end()},
+                           matter.internalEnergyJoules.at(identity),
+                           matter.momentumKilogramMetersPerSecond.at(identity)});
+        states.push_back(original.planet.material.at(identity));
     }
     const auto rebuilt = checked(world::assembleMaterialFields(visited, source->fields->revision));
-    compareMatter(*rebuilt, *source->fields);
-    const auto stock = checked(mixing::inventories(*rebuilt, original.planet.material));
+    for (std::size_t slot = 0; slot < order.size(); ++slot) {
+        require(rebuilt->extents.at(slot).cornersMeters == source->fields->extents.at(order[slot]).cornersMeters,
+                std::format("slot {} did not retain S01 point {} from the index traversal", slot, order[slot]));
+    }
+    const auto stock = checked(mixing::inventories(*rebuilt, states));
     auto requests = checked(mixing::propose(*rebuilt, stock, result.settings));
-    require(requests.size() > 1, "need multiple real exchange requests to reverse their order");
+    compareProposals(requests, expected, order);
     std::ranges::reverse(requests);
     const auto settlement = checked(mixing::exchange(stock, requests));
     require(settlement.size() == visited.size(), "reordered exchange lost a point");
-    for (const auto point : order) {
-        const auto& actual = settlement[point];
+    for (std::size_t slot = 0; slot < order.size(); ++slot) {
+        const auto point = order[slot];
+        const auto& actual = settlement[slot];
         const auto components = world::pointComponents(*final->fields, point);
         require(actual.ironKilograms == components.front().kilograms &&
                     actual.silicateKilograms == components.back().kilograms &&
                     actual.internalEnergyJoules == final->fields->internalEnergyJoules.at(point),
                 std::format("reordered exchange changed S01 point {}", point));
     }
-    checkTransfers(original.planet, requests, *final->fields);
     std::printf("S08 replay | %zu reversed requests, %zu S01 centroids, index references %zu -> %zu\n", requests.size(),
                 order.size(), result.sample->matter->entries.size(), final->entries.size());
 }

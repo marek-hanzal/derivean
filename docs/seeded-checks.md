@@ -28,7 +28,7 @@ seed 42 against S07, exercises invalid S05 sources, then covers
 [continuation and rollback](seeded-replay.md). The multi-seed study and the
 larger pair counts remain manual.
 
-The measurements below use the macOS arm64 release build at `b38be854`.
+The timing and physical readings below use the macOS arm64 release build at `b38be854`.
 On an M3 Max, one run of the reference command above took 4.107 s in
 initialization and peaked at 8,781,824 bytes for the process. Before reuse
 of S05 mechanics, the same command at `2b83af35` took 6.203 s and peaked at
@@ -53,10 +53,13 @@ limit the comparison. The memory figures include those accumulators.
   epsilons for phase masses, 32 for volume and 256 for internal energy,
   allowing two more for the independent volume and energy sums.
 - [Rebuild the index](../@engine/test/seeded-planet/Order.cpp) at half the cell
-  width, walk its entries backwards, query every centroid and reassemble S01
-  by stable point identity. Rerun production proposals and reverse the requests
-  before production settlement. Each final component and energy must agree
-  exactly. The default requests fit both original stocks. Independently sum
+  width, walk its entries backwards and query every centroid. Store S01 points
+  and S04 states together in traversal order. Check each tetrahedron against
+  the corners of its original S01 point. Compare the ordered source pairs and
+  requested kilograms with production proposals on the original storage.
+  Reverse the permuted requests before settlement and map each result back
+  to its original point. Both component masses and energy must agree exactly.
+  The default requests fit both original stocks. Independently sum
   both legs using [237-bit binary arithmetic](credits.md#initial-mixing)
   and source S07 component energies. Allow four epsilons of point mass for
   rounding both stocks to the fixed S01 total. Require the same rounded
@@ -78,7 +81,10 @@ and amplitude 0.01 at 3,000,000 m. Every seed and the zero control retain
 1.8086372763 × 10³¹ J, gravitational energy −1.6790443382 × 10³² J and
 zero momentum in kg m/s. Seed 42 gave the same inventory with one worker,
 reverse delivery and 799 reversed requests. The index grew from 2,637 to
-6,221 references.
+6,221 references. The storage permutation check passed with production
+revision `18a5e48f` on 80, 200 and 800 points. On 80 points the index
+visited point 70 first. Writing each point back to its original slot
+failed the first geometry check before proposing on the rebuilt fields.
 
 For each S07 layer, centre outward, the [variance](../@engine/test/seeded-planet/Variation.cpp)
 of the Fe mass fraction x is Σm(x − μ)² / Σm with μ = Σmx / Σm. The outer
@@ -119,6 +125,8 @@ seeds 0, 42 and 43 were 5.875 × 10⁻⁸, 5.990 × 10⁻⁸ and 1.339 × 10⁻�
 
 The [queries](../@engine/test/seeded-planet/Response.cpp) locate both faces on
 the line through (1, 1/3, 1/7) and the centre before examining composition.
+Each side uses its own last occupied radius and subtracts the same depth.
+This keeps the face query inside even if the two radii round differently.
 Point 787 at (5,842,172.885, 1,947,390.962, 834,596.126) m lies one metre
 inside the near face. Point 607 is its antipode. Each is in the same
 tetrahedron as the corresponding exposed face. The buried points 307 and

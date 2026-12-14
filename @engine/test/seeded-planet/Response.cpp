@@ -76,13 +76,15 @@ void checkResponse(const Initialization& control, const Initialization& regular,
     // Fix the sightline before reading any composition. Antipodal S06 faces provide equal geometric depths.
     const auto direction = world::normalizeVector({1, 1. / 3, 1. / 7});
     const auto& view = control.sample->matter;
-    const double radius = boundary(view, direction);
-    compare(boundary(view, world::scaleVector(direction, -1)), radius, "antipodal free face m", 8 * epsilon * radius);
+    const double nearRadius = boundary(view, direction);
+    const double farRadius = boundary(view, world::scaleVector(direction, -1));
+    compare(farRadius, nearRadius, "antipodal free face m", 8 * epsilon * nearRadius);
     // At two shells the outer shell extends inward past half of this radius.
     const std::array planets{&seedZero, &regular, &seedFortyThree};
-    for (const double depth : {1., 2 * radius / 3}) {
+    for (const double depth : {1., 2 * nearRadius / 3}) {
         std::array<double, 3> front{};
         for (const double side : {1., -1.}) {
+            const double radius = side > 0 ? nearRadius : farRadius;
             const auto position = world::scaleVector(direction, side * (radius - depth));
             const auto point = sample(control, position);
             const auto layer = control.layerByPoint.at(point);
