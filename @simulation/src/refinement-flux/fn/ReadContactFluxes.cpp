@@ -17,7 +17,6 @@
 #include "sample-time/schema/PhysicalInterval.hpp"
 #include "spatial-dependency/fn/ClosedSpatialRegion.hpp"
 #include "spatial-index/fn/SpatialIndex.hpp"
-#include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -39,6 +38,10 @@ bool finiteRates(const RefinementFlux& flux) {
            std::ranges::all_of(flux.components, [](const auto& component) {
                return std::isfinite(component.kilogramsPerSquareMeterSecond);
            });
+}
+
+double orientedRate(double rate, double orientation) {
+    return rate == 0 ? 0.0 : orientation * rate;
 }
 
 auto contactReadKey(std::uint32_t point, const world::SpaceBox& region) {
@@ -125,16 +128,24 @@ std::expected<std::vector<ContactFluxTransfer>, std::string> readContactFluxes(c
         for (auto& component : components) {
             component.kilogramsPerSquareMeterSecond *= orientation;
         }
+        const auto& momentum = flux.momentumKilogramMetersPerSecondPerSquareMeterSecond;
         for (std::size_t patch = 0; patch < (*reading)->patches.size(); ++patch) {
             const auto& contact = (*reading)->patches[patch];
             if (contact.oppositePoint != second) {
                 continue;
             }
             selected.push_back(
-                {{first, second, begin, end, contact.areaSquareMeters, (*reading)->exactCentroidsMeters[patch],
-                  components, orientation * flux.internalEnergyJoulesPerSquareMeterSecond,
-                  orientation * flux.kineticEnergyJoulesPerSquareMeterSecond,
-                  world::scaleVector(flux.momentumKilogramMetersPerSecondPerSquareMeterSecond, orientation)},
+                {{first,
+                  second,
+                  begin,
+                  end,
+                  contact.areaSquareMeters,
+                  (*reading)->exactCentroidsMeters[patch],
+                  components,
+                  orientedRate(flux.internalEnergyJoulesPerSquareMeterSecond, orientation),
+                  orientedRate(flux.kineticEnergyJoulesPerSquareMeterSecond, orientation),
+                  {orientedRate(momentum.coordinateX, orientation), orientedRate(momentum.coordinateY, orientation),
+                   orientedRate(momentum.coordinateZ, orientation)}},
                  exactContactBounds((*reading)->exactPolygonsMeters[patch]),
                  (*reading)->exactPolygonsMeters[patch],
                  flux.contact.has_value()});
