@@ -1,3 +1,4 @@
+// 298 lines keep the storage controller scenarios with their shared capture and restore fixture.
 #include "CheckPlanetStorage.hpp"
 #include "calculation-samples/EventMatter.hpp"
 #include "planet-run/TransferModel.hpp"
@@ -10,6 +11,8 @@ using namespace planetChecks;
 using namespace planetStorage;
 using TransferStatus = planetRun::RunStatus<TransferSnapshot>;
 using TransferStorage = StorageController<TransferModel>;
+
+enum class EncodingOutcome { succeed, fail, exceedLimit, throwError };
 
 class Directory final {
   public:
@@ -34,6 +37,7 @@ class Directory final {
 struct Capture {
     Hold* encoding = nullptr;
     Hold* decoding = nullptr;
+    EncodingOutcome encodingOutcome = EncodingOutcome::succeed;
     TransferStatus saved;
 
     StorageCodec<TransferSnapshot> codec() {
@@ -43,15 +47,26 @@ struct Capture {
                 if (encoding) {
                     std::exchange(encoding, nullptr)->block();
                 }
+                switch (encodingOutcome) {
+                case EncodingOutcome::fail:
+                    return std::unexpected("controlled encoding failure");
+                case EncodingOutcome::exceedLimit:
+                    return std::vector<std::byte>(2);
+                case EncodingOutcome::throwError:
+                    throw std::runtime_error("controlled encoding exception");
+                case EncodingOutcome::succeed:
+                    break;
+                }
                 saved = status;
-                return std::vector{std::byte{45}};
+                return std::vector{static_cast<std::byte>(status.snapshot->sample->matter->fields->revision)};
             },
             [this](std::span<const std::byte> bytes,
                    std::uint64_t firstAvailableIdentity) -> std::expected<TransferStatus, std::string> {
                 if (decoding) {
                     std::exchange(decoding, nullptr)->block();
                 }
-                if (bytes.size() != 1 || bytes.front() != std::byte{45} || !saved.snapshot) {
+                if (!saved.snapshot || bytes.size() != 1 ||
+                    bytes.front() != static_cast<std::byte>(saved.snapshot->sample->matter->fields->revision)) {
                     return std::unexpected("Incomplete transfer fixture");
                 }
                 const auto identity =
@@ -103,6 +118,9 @@ void checkCapture(const std::filesystem::path& path, bool rejectThird) {
     TransferRun run{TransferModel{history, &third, nullptr, &corrupt}};
     TransferStorage storage{run, capture.codec()};
     require(!storage.savePlanet(path) && !storage.read().operation, "save before initialization must be refused");
+    auto lockPath = path;
+    lockPath += ".write-lock";
+    require(!std::filesystem::exists(lockPath), "save before initialization created a writer lock file");
     accept(run.start({.targetStep = 5}));
     third.wait();
     const auto second = run.read();
@@ -185,6 +203,44 @@ void checkReplacement(const std::filesystem::path& path, bool restart) {
     }
 }
 
+void checkSlotReservation(const std::filesystem::path& path, EncodingOutcome outcome) {
+    const std::vector previous{std::byte{45}};
+    accept(planetFile::writePlanetFileAtomically(path, previous));
+    Hold encoding;
+    Capture olderCapture{.encoding = &encoding, .encodingOutcome = outcome, .saved = {}};
+    Capture newerCapture{.saved = {}};
+    std::vector<TransferStore::View> olderHistory, newerHistory;
+    TransferRun olderRun{TransferModel{olderHistory}};
+    TransferRun newerRun{TransferModel{newerHistory}};
+    TransferStorage older{olderRun, olderCapture.codec()};
+    TransferStorage newer{newerRun, newerCapture.codec()};
+    accept(olderRun.start({}));
+    accept(newerRun.start({.targetStep = 1}));
+    checkTransfer(settled(olderRun), 0);
+    checkTransfer(settled(newerRun), 1);
+
+    const auto number = checked(older.savePlanet(path));
+    encoding.wait();
+    const auto competing = newer.savePlanet(path);
+    encoding.proceed.release();
+    require(!competing && !competing.error().empty() && !newer.read().operation,
+            "a second controller accepted a save while the first was encoding the same slot");
+
+    const bool saved = outcome == EncodingOutcome::succeed;
+    const auto finishedSave = finished(older, number, saved ? OperationPhase::succeeded : OperationPhase::failed);
+    require(saved || !finishedSave.operation->error.empty(), "encoding failure did not report a reason");
+    const auto expected = saved ? std::vector{std::byte{1}} : previous;
+    require(checked(planetFile::readPlanetFile(path, 1)) == expected, "first save left the wrong revision in the slot");
+
+    finished(newer, checked(newer.savePlanet(path)));
+    require(checked(planetFile::readPlanetFile(path, 1)) == std::vector{std::byte{2}},
+            "retry after first completion did not publish revision 2");
+    if (saved) {
+        finished(older, checked(older.savePlanet(path)));
+        require(checked(planetFile::readPlanetFile(path, 1)) == expected, "a later save must allow an older revision");
+    }
+}
+
 void checkFailureAndFreshIdentity(const Directory& directory) {
     Capture capture{.saved = {}};
     const auto path = directory.path / "fresh.planet";
@@ -204,20 +260,14 @@ void checkFailureAndFreshIdentity(const Directory& directory) {
         const auto failed = finished(storage, checked(storage.savePlanet(invalidDestination)), OperationPhase::failed);
         require(failed.run.snapshot == next.snapshot && !failed.operation->error.empty(),
                 "failed replacement displaced the current snapshot");
+        require(std::filesystem::remove(invalidDestination), "could not clear the failed destination");
+        finished(storage, checked(storage.savePlanet(invalidDestination)));
         // Shut down immediately after acceptance. The fresh controller must find this save on disk.
         static_cast<void>(checked(storage.savePlanet(path)));
     }
     std::vector<TransferStore::View> history;
     TransferRun run{TransferModel{history}};
-    const auto commandThread = std::this_thread::get_id();
-    auto resolve = [commandThread](const std::filesystem::path& slot,
-                                   bool saving) -> std::expected<std::filesystem::path, std::string> {
-        if (saving || std::this_thread::get_id() == commandThread) {
-            return std::unexpected("Load slot must be resolved on the storage worker");
-        }
-        return slot;
-    };
-    TransferStorage storage{run, capture.codec(), resolve};
+    TransferStorage storage{run, capture.codec()};
     const auto opened = finished(storage, checked(storage.loadPlanet(path))).run;
     checkTransfer(opened, 1);
     require(opened.origin && opened.origin->runIdentity == 1 && opened.runIdentity == 2,
@@ -230,12 +280,16 @@ void checkFailureAndFreshIdentity(const Directory& directory) {
 bool checkPlanetStorage() try {
     Directory directory;
     for (bool variant : {false, true}) {
-        checkCapture(directory.path / "capture.planet", variant);
+        checkCapture(directory.path / (variant ? "reject.planet" : "capture.planet"), variant);
         checkReplacement(directory.path / "replace.planet", variant);
     }
+    for (const auto outcome :
+         {EncodingOutcome::succeed, EncodingOutcome::fail, EncodingOutcome::exceedLimit, EncodingOutcome::throwError}) {
+        checkSlotReservation(directory.path / "shared.planet", outcome);
+    }
     checkFailureAndFreshIdentity(directory);
-    std::puts("S09a | committed capture, exclusive storage, load replacement, failure recovery, shutdown save and "
-              "fresh identity PASS");
+    std::puts("S09a | committed capture, exclusive slot reservation, load replacement, failure recovery, shutdown "
+              "save and fresh identity PASS");
     return true;
 } catch (const std::exception& failure) {
     std::fprintf(stderr, "S09a storage failed | %s\n", failure.what());

@@ -6,9 +6,8 @@
 
 namespace derivean::engine::planetStorage {
 template <class Model>
-StorageController<Model>::StorageController(planetRun::RunController<Model>& run, StorageCodec<State> codec,
-                                            PathResolver resolvePath)
-    : run(run), codec(std::move(codec)), resolvePath(std::move(resolvePath)), worker([this] {
+StorageController<Model>::StorageController(planetRun::RunController<Model>& run, StorageCodec<State> codec)
+    : run(run), codec(std::move(codec)), worker([this] {
           work();
       }) {
 }
@@ -41,26 +40,36 @@ auto StorageController<Model>::requestOperation(std::filesystem::path path, Oper
         return std::unexpected("Planet storage operation number exhausted");
     }
 
-    StorageRequest<State> accepted{std::move(path), 0, {}};
+    StorageRequest<State> accepted{};
     Operation next{operation ? operation->number + 1 : 1, kind, OperationPhase::pending, {}, {}};
     if (kind == OperationKind::save) {
+        // Check availability without touching the slot and capture the boundary only after reserving it.
+        if (!run.read().snapshot) {
+            return std::unexpected("No committed planet to save");
+        }
+        auto reservation = planetFile::reservePlanetFile(path);
+        if (!reservation) {
+            return std::unexpected(std::move(reservation.error()));
+        }
         auto base = run.read();
         if (!base.snapshot) {
             return std::unexpected("No committed planet to save");
         }
-        accepted.runIdentity = base.runIdentity;
         next.revision = planetRun::describeRevision(*base.snapshot);
         const auto step = next.revision->time.step;
         base.configuration.targetStep = step;
-        accepted.saved = planetRun::RunStatus<State>{
-            base.runIdentity, base.configuration, step, planetRun::Phase::paused, {}, std::move(base.snapshot)};
+        accepted.saved.emplace(
+            std::move(*reservation),
+            planetRun::RunStatus<State>{
+                base.runIdentity, base.configuration, step, planetRun::Phase::paused, {}, std::move(base.snapshot)});
     } else {
+        accepted.path = std::move(path);
         accepted.runIdentity = run.readIdentity();
         if (accepted.runIdentity == maximum) {
             return std::unexpected("Planet run identity exhausted");
         }
     }
-    request = std::move(accepted);
+    request.emplace(std::move(accepted));
     operation = std::move(next);
     changed.notify_one();
     return operation->number;
@@ -102,19 +111,19 @@ template <class Model> void StorageController<Model>::work() {
         request.reset();
         lock.unlock();
         try {
-            if (resolvePath) {
-                auto resolved = resolvePath(accepted.path, accepted.saved.has_value());
-                if (!resolved) {
-                    fail(std::move(resolved.error()));
-                    continue;
-                }
-                accepted.path = std::move(*resolved);
-            }
-            if (accepted.saved) {
-                save(accepted);
-            } else {
+            if (!accepted.saved) {
                 load(accepted);
+                continue;
             }
+            // The writer releases the slot before any observer can see completion.
+            auto written = save(accepted.saved->status, std::move(accepted.saved->reservation));
+            if (!written) {
+                fail(std::move(written.error()));
+                continue;
+            }
+            const std::lock_guard completionLock(mutex);
+            operation->byteCount = *written;
+            operation->phase = OperationPhase::succeeded;
         } catch (const std::exception& failure) {
             fail(failure.what());
         } catch (...) {
@@ -123,21 +132,21 @@ template <class Model> void StorageController<Model>::work() {
     }
 }
 
-template <class Model> void StorageController<Model>::save(const StorageRequest<State>& accepted) {
-    const auto encoded = codec.encode(*accepted.saved);
+template <class Model>
+std::expected<std::size_t, std::string> StorageController<Model>::save(const planetRun::RunStatus<State>& status,
+                                                                       planetFile::PlanetFileReservation reservation) {
+    auto encoded = codec.encode(status);
     if (!encoded) {
-        return fail(encoded.error());
+        return std::unexpected(std::move(encoded.error()));
     }
     if (encoded->size() > codec.maximumBytes) {
-        return fail("Planet archive exceeds the storage size limit");
+        return std::unexpected("Planet archive exceeds the storage size limit");
     }
-    auto written = planetFile::writePlanetFileAtomically(accepted.path, *encoded);
+    auto written = planetFile::writePlanetFileAtomically(std::move(reservation), *encoded);
     if (!written) {
-        return fail(std::move(written.error()));
+        return std::unexpected(std::move(written.error()));
     }
-    const std::lock_guard lock(mutex);
-    operation->byteCount = encoded->size();
-    operation->phase = OperationPhase::succeeded;
+    return encoded->size();
 }
 
 template <class Model> void StorageController<Model>::load(const StorageRequest<State>& accepted) {
