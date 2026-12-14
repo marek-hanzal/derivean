@@ -1,4 +1,5 @@
 #include "CheckPlanetArchive.hpp"
+#include "matter-field/fn/MaterialField.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "planet-archive/fn/ExactTime.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
@@ -33,9 +34,18 @@ Archive sample() {
     constexpr double traceKilograms = std::numeric_limits<double>::denorm_min();
     const world::MaterialVolume lower{{world::Vector3Double{-0.0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
     const world::MaterialVolume upper{{world::Vector3Double{0, 0, 9}, {1, 0, 9}, {0, 1, 9}, {0, 0, 10}}};
+    using enum world::MaterialFieldQuantity;
     const std::array points{world::MaterialPointInput{lower, {{2, traceKilograms}, {7, 900}}, -123.5, {1, -2, 3}},
-                            world::MaterialPointInput{upper, {{1, -0.0}, {5, 800}}, 200.25, {-4, 5, -0.0}}};
-    return {{12, 0, 1, 2},
+                            world::MaterialPointInput{upper,
+                                                      {{1, -0.0}, {5, 800}},
+                                                      200.25,
+                                                      {-4, 5, -0.0},
+                                                      {{componentMass, 5, {48, -0.0, 0}},
+                                                       {internalEnergy, 0, {0, 12, 0}},
+                                                       {momentumX, 0, {0, 0, 2}},
+                                                       {momentumY, 0, {0, -3, 0}},
+                                                       {momentumZ, 0, {-4, 0, 0}}}}};
+    return {{12, 0, 1, 2, -0.0},
             requireValue(world::assembleMaterialFields(points, 1)),
             clock::deepTimeBoundary(0, 16).value(),
             {0, 3},
@@ -50,7 +60,9 @@ void checkMaterial(const world::MaterialFields& expected, const world::MaterialF
     require(expected.revision == actual.revision && expected.componentOffsets == actual.componentOffsets &&
                 expected.components == actual.components && expected.extents.size() == actual.extents.size() &&
                 expected.internalEnergyJoules.size() == actual.internalEnergyJoules.size() &&
-                expected.momentumKilogramMetersPerSecond.size() == actual.momentumKilogramMetersPerSecond.size(),
+                expected.momentumKilogramMetersPerSecond.size() == actual.momentumKilogramMetersPerSecond.size() &&
+                expected.fieldGradientRanges.size() == actual.fieldGradientRanges.size() &&
+                expected.fieldGradients.size() == actual.fieldGradients.size(),
             "material revision, dimensions or ordered composition changed");
     for (std::size_t component = 0; component < expected.components.size(); ++component) {
         require(sameBits(expected.components[component].kilograms, actual.components[component].kilograms),
@@ -71,6 +83,24 @@ void checkMaterial(const world::MaterialFields& expected, const world::MaterialF
                                   actual.momentumKilogramMetersPerSecond[point]),
                 "energy or momentum bits changed");
     }
+    for (std::size_t range = 0; range < expected.fieldGradientRanges.size(); ++range) {
+        const auto& [expectedPoint, expectedOffset, expectedCount] = expected.fieldGradientRanges[range];
+        const auto& [actualPoint, actualOffset, actualCount] = actual.fieldGradientRanges[range];
+        require(expectedPoint == actualPoint && expectedOffset == actualOffset && expectedCount == actualCount,
+                "affine field range changed");
+    }
+    for (std::size_t gradient = 0; gradient < expected.fieldGradients.size(); ++gradient) {
+        const auto& [expectedQuantity, expectedComponent, expectedDerivative] = expected.fieldGradients[gradient];
+        const auto& [actualQuantity, actualComponent, actualDerivative] = actual.fieldGradients[gradient];
+        require(expectedQuantity == actualQuantity && expectedComponent == actualComponent &&
+                    compareVector(expectedDerivative, actualDerivative),
+                "affine field reference or coefficient bits changed");
+    }
+    const auto peak = requireValue(world::sampleMaterialField(actual, 1, {1, 0, 9}));
+    const auto center = requireValue(world::sampleMaterialField(actual, 1, {0.25, 0.25, 9.25}));
+    // The upper tetrahedron has volume 1/6 m³ and 800 kg. Its X derivative adds 48 * 3/4 kg/m³ at the peak.
+    require(center.densityKilogramsPerCubicMeter == 4800 && peak.densityKilogramsPerCubicMeter == 4836,
+            "restored 1/6 m³ affine tetrahedron: expected 4800 kg/m³ at the centroid and 4836 kg/m³ at the peak");
 }
 
 void writeUnsigned(std::vector<std::byte>& bytes, std::size_t offset, std::uint64_t integer, std::size_t length) {
@@ -97,7 +127,7 @@ void checkRejection(const std::vector<std::byte>& original) {
     corrupted.at(120) ^= std::byte{0x80};
     require(!decodeArchive(corrupted), "unchecked corruption accepted");
 
-    // Version 1 offsets for the sample's one-byte numerator and denominator.
+    // Version 2 offsets for the sample's one-byte numerator and denominator.
     struct Fault {
         std::size_t offset;
         std::uint64_t value;
@@ -106,18 +136,28 @@ void checkRejection(const std::vector<std::byte>& original) {
     };
 
     const std::array faults{
-        Fault{8, 2, 4, "matched unknown file version"},
-        Fault{20, 2, 4, "matched unknown physics version"},
-        Fault{52, 2, 1, "invalid mode tag accepted"},
-        Fault{53, 1, 8, "step 1 accepted with step 0 time"},
-        Fault{69, 0, 4, "missing numerator accepted"},
-        Fault{78, 0, 1, "zero denominator accepted"},
-        Fault{87, 0xFFFFFFFF, 4, "impossible material allocation accepted"},
-        Fault{95, 1, 4, "missing graph continuation accepted"},
-        Fault{103, 0, 4, "empty material range accepted"},
-        Fault{107, 0x7FF8000000000000, 8, "non-finite coordinate accepted"},
-        Fault{383, 2, 4, "duplicate component identifier accepted"},
-        Fault{375, 0xBFF0000000000000, 8, "negative component mass accepted"},
+        Fault{8, 1, 4, "legacy file version accepted"},
+        Fault{20, 1, 4, "legacy physics version accepted"},
+        Fault{52, 0x4000000000000000, 8, "mixing amplitude 2 accepted"},
+        Fault{60, 2, 1, "invalid mode tag accepted"},
+        Fault{61, 1, 8, "step 1 accepted with step 0 time"},
+        Fault{77, 0, 4, "missing numerator accepted"},
+        Fault{86, 0, 1, "zero denominator accepted"},
+        Fault{95, 0xFFFFFFFF, 4, "impossible material allocation accepted"},
+        Fault{103, 1, 4, "missing graph continuation accepted"},
+        Fault{107, 0xFFFFFFFF, 4, "impossible gradient allocation accepted"},
+        Fault{115, 0, 4, "empty material range accepted"},
+        Fault{119, 7, 4, "out-of-range gradient count accepted"},
+        Fault{123, 0x7FF8000000000000, 8, "non-finite coordinate accepted"},
+        Fault{147, 0, 8, "zero-volume geometry accepted"},
+        Fault{403, 2, 4, "duplicate component identifier accepted"},
+        Fault{395, 0xBFF0000000000000, 8, "negative component mass accepted"},
+        Fault{439, 5, 1, "unknown affine field quantity accepted"},
+        Fault{440, 2, 4, "gradient reference to an absent component accepted"},
+        Fault{444, 0, 8, "redundant zero gradient accepted"},
+        Fault{444, std::bit_cast<std::uint64_t>(-1000000.0), 8, "negative reconstructed component density accepted"},
+        Fault{468, 2, 1, "duplicate affine field quantity accepted"},
+        Fault{469, 5, 4, "component key on internal energy accepted"},
     };
     for (const auto& fault : faults) {
         auto malformed = original;
@@ -125,6 +165,12 @@ void checkRejection(const std::vector<std::byte>& original) {
         seal(malformed);
         require(!decodeArchive(malformed), fault.reason);
     }
+    auto legacy = original;
+    writeUnsigned(legacy, 8, 1, 4);
+    seal(legacy);
+    const auto result = decodeArchive(legacy);
+    require(!result && result.error() == "Unsupported planet archive version",
+            "v1 rejection was reported as a payload or physics error");
 }
 
 void checkTimeAndGraph(Archive archive) {
@@ -173,16 +219,17 @@ bool checkPlanetArchive() try {
     const auto bytes = requireValue(encodeArchive(original));
     const auto loaded = requireValue(decodeArchive(bytes));
     require(loaded.metadata == original.metadata && loaded.time == original.time &&
+                sameBits(loaded.metadata.mixingAmplitude, original.metadata.mixingAmplitude) &&
                 loaded.layerByPoint == original.layerByPoint,
             "metadata, step-zero clock or layer relation changed");
     checkMaterial(*original.matter, *loaded.matter);
     require(requireValue(encodeArchive(loaded)) == bytes, "planet archive is not byte-stable");
     checkRejection(bytes);
     checkTimeAndGraph(original);
-    std::puts("S09a | planet archive PASS");
+    std::puts("S09g | planet archive v2 PASS");
     return true;
 } catch (const std::exception& failure) {
-    std::fprintf(stderr, "S09a | planet archive FAILED: %s\n", failure.what());
+    std::fprintf(stderr, "S09g | planet archive v2 FAILED: %s\n", failure.what());
     return false;
 }
 

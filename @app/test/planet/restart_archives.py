@@ -2,7 +2,21 @@
 
 import os
 import secrets
+import struct
 import subprocess
+
+from voxel_archives import FORMAT_VERSION_OFFSET, GRAPH_VERSION_OFFSET, material_record_offsets, with_replacement
+
+REJECTIONS = {
+    "missing": None,
+    "truncated": "length",
+    "damaged": "checksum",
+    "legacy": "unsupported planet archive version",
+    "oldPhysics": "physics graph",
+    "reference": "component",
+    "geometry": "geometry",
+    "balance": "component",
+}
 
 
 class Archives:
@@ -29,7 +43,7 @@ class Archives:
         self.directory = self.home / "Library" / "Application Support" / "Marek Hanzal" / "DeRivean" / "mcp-planets"
         self.slots = {
             name: "s09a-" + secrets.token_hex(8)
-            for name in ("zero", "five", "final", "day", "missing", "truncated", "damaged")
+            for name in ("zero", "five", "final", "day", *REJECTIONS)
         }
         assert len(set(self.slots.values())) == len(self.slots), self.slots
         assert all(not self.path(name).exists() for name in self.slots), self.directory
@@ -41,11 +55,17 @@ class Archives:
 
     def damage(self):
         original = self.path("five").read_bytes()
-        assert len(original) > 1, len(original)
-        # Preserve envelope length in one copy and change only the CRC trailer (docs/planet-archive.md).
+        points, components = material_record_offsets(original)
+        # Leave the checksum valid for the malformed contents to exercise the reader beyond its envelope.
+        # Zero the component count, coincide the second/third corners, and set a constituent mass to -1 kg.
         for name, contents in (
             ("truncated", original[: len(original) // 2]),
             ("damaged", original[:-1] + bytes((original[-1] ^ 1,))),
+            ("legacy", with_replacement(original, FORMAT_VERSION_OFFSET, struct.pack("<I", 1))),
+            ("oldPhysics", with_replacement(original, GRAPH_VERSION_OFFSET, struct.pack("<I", 1))),
+            ("reference", with_replacement(original, points + 4, struct.pack("<I", 0))),
+            ("geometry", with_replacement(original, points + 36, bytes(48))),
+            ("balance", with_replacement(original, components + 4, struct.pack("<d", -1))),
         ):
             with self.path(name).open("xb") as stream:
                 stream.write(contents)

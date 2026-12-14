@@ -1,6 +1,7 @@
 #include "gravity/fn/Gravity.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
+#include "planet-view/fn/Neighborhoods.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "planet-view/fn/PointValues.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
@@ -42,7 +43,8 @@ std::expected<void, std::string> readSite(const Source& source, const Selection&
 }
 } // namespace
 
-std::expected<Reading, std::string> inspect(const Source& source, const Selection& selection) {
+std::expected<Reading, std::string> inspect(const Source& source, const Selection& selection,
+                                            std::span<const double> halfWidthsMeters) {
     if (auto valid = validateSource(source); !valid) {
         return std::unexpected(valid.error());
     }
@@ -77,6 +79,11 @@ std::expected<Reading, std::string> inspect(const Source& source, const Selectio
         (result.meanGravityMetersPerSecondSquared && !std::isfinite(*result.meanGravityMetersPerSecondSquared))) {
         return std::unexpected("gravity magnitude exceeds representable range");
     }
+    auto neighborhoods = readNeighborhoods(source, result.positionMeters, halfWidthsMeters);
+    if (!neighborhoods) {
+        return std::unexpected(neighborhoods.error());
+    }
+    result.neighborhoods = std::move(*neighborhoods);
     return result;
 }
 } // namespace derivean::engine::planetView

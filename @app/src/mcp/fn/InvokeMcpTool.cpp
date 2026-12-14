@@ -38,9 +38,11 @@ PlanetControl::Result advance(PlanetControl& planet, const json& arguments) {
 
 PlanetControl::Result command(PlanetControl& planet, const std::string& name, const json& arguments) {
     if (name == "game_start_planet") {
-        return planet.start(
-            {arguments.at("seed").get<std::uint64_t>(), arguments.at("surfaceRefinements").get<unsigned>(),
-             arguments.at("stepCount").get<std::uint64_t>(), arguments.at("targetStep").get<std::uint64_t>()});
+        engine::planetRun::Configuration configuration{
+            arguments.at("seed").get<std::uint64_t>(), arguments.at("surfaceRefinements").get<unsigned>(),
+            arguments.at("stepCount").get<std::uint64_t>(), arguments.at("targetStep").get<std::uint64_t>()};
+        configuration.mixingAmplitude = arguments.value("mixingAmplitude", configuration.mixingAmplitude);
+        return planet.start(configuration);
     }
     if (name == "game_save_planet" || name == "game_load_planet") {
         std::optional<std::string_view> slot;
