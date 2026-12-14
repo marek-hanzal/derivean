@@ -1,13 +1,27 @@
 #include "planet-file/fn/PlanetFile.hpp"
-#include "planet-file/service/NativePlanetFile.hpp"
+#include "planet-file/service/PlanetFileReservation.hpp"
 
 #include <algorithm>
 #include <array>
 #include <new>
+#include <utility>
 
 namespace derivean::engine::planetFile {
 namespace {
 constexpr std::size_t transferChunkBytes = 8 * 1024 * 1024;
+
+bool validDestination(const std::filesystem::path& path) {
+    const auto filename = path.filename();
+    return !filename.empty() && filename != "." && filename != "..";
+}
+} // namespace
+
+PlanetFileReservation::PlanetFileReservation(std::filesystem::path destination, NativePlanetFile writerLock) noexcept
+    : destination_(std::move(destination)), writerLock_(std::move(writerLock)) {
+}
+
+PlanetFileReservation::PlanetFileReservation(PlanetFileReservation&& other) noexcept
+    : destination_(std::exchange(other.destination_, {})), writerLock_(std::move(other.writerLock_)) {
 }
 
 std::expected<std::vector<std::byte>, std::string> readPlanetFile(const std::filesystem::path& path,
@@ -51,10 +65,20 @@ std::expected<std::vector<std::byte>, std::string> readPlanetFile(const std::fil
     return bytes;
 }
 
+std::expected<PlanetFileReservation, std::string> reservePlanetFile(const std::filesystem::path& path) {
+    if (!validDestination(path)) {
+        return std::unexpected("Planet file needs a destination filename");
+    }
+    auto lock = NativePlanetFile::lockForWriting(path);
+    if (!lock) {
+        return std::unexpected(lock.error());
+    }
+    return PlanetFileReservation(path, std::move(*lock));
+}
+
 std::expected<void, std::string> writePlanetFileAtomically(const std::filesystem::path& path,
                                                            std::span<const std::byte> bytes) {
-    const auto filename = path.filename();
-    if (filename.empty() || filename == "." || filename == "..") {
+    if (!validDestination(path)) {
         return std::unexpected("Planet file needs a destination filename");
     }
     const auto directory = path.parent_path();
@@ -65,11 +89,19 @@ std::expected<void, std::string> writePlanetFileAtomically(const std::filesystem
             return std::unexpected("Unable to create the planet file directory: " + error.message());
         }
     }
-    const auto lock = NativePlanetFile::lockForWriting(path);
-    if (!lock) {
-        return std::unexpected(lock.error());
+    auto reservation = reservePlanetFile(path);
+    if (!reservation) {
+        return std::unexpected(reservation.error());
     }
-    auto file = NativePlanetFile::createTemporary(directory);
+    return writePlanetFileAtomically(std::move(*reservation), bytes);
+}
+
+std::expected<void, std::string> writePlanetFileAtomically(PlanetFileReservation reservation,
+                                                           std::span<const std::byte> bytes) {
+    if (reservation.destination_.empty()) {
+        return std::unexpected("Planet file write requires an active reservation");
+    }
+    auto file = NativePlanetFile::createTemporary(reservation.destination_.parent_path());
     if (!file) {
         return std::unexpected(file.error());
     }
@@ -83,7 +115,7 @@ std::expected<void, std::string> writePlanetFileAtomically(const std::filesystem
         }
         bytes = bytes.subspan(*count);
     }
-    return file->publish(path);
+    return file->publish(reservation.destination_);
 }
 
 } // namespace derivean::engine::planetFile

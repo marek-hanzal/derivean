@@ -26,8 +26,8 @@ bool testExactDayClock(Configuration configuration) {
     return configuration.seed == 42 && configuration.surfaceRefinements == 0;
 }
 
-void advancePlanet(Status& status, WorkQueue& workers, std::optional<clock::ExactSeconds> duration = {},
-                   bool entering = false) {
+void advancePlanet(Status& status, WorkQueue& workers,
+                   const std::optional<clock::ExactSeconds>& duration = std::nullopt, bool entering = false) {
     planetRun::PlanetModel model;
     status.snapshot = checked(planetRun::computeBoundary(model, workers, status, {}, duration, entering));
     status.targetStep = status.snapshot->sample->time.step;

@@ -87,13 +87,28 @@ target("derivean-engine")
     add_includedirs("src", {public = true})
     add_packages("glm", "joltphysics", {public = true})
 
+if is_plat("macosx") then
+    target("derivean-planet-file-writer")
+        set_kind("binary")
+        set_default(false)
+        set_warnings("all", "extra")
+        set_languages("cxx23")
+        add_files("test/planet-file-writer/PlanetFileWriter.cpp")
+        add_deps("derivean-engine")
+        set_targetdir("../.out/engine")
+    target_end()
+end
+
 target("derivean-engine-tests")
     set_kind("binary")
     set_default(false)
     set_warnings("all", "extra")
     set_languages("cxx23")
     add_files("test/**.cpp")
-    remove_files("test/planet-restart/**.cpp")
+    remove_files("test/planet-restart/**.cpp", "test/planet-file-writer/**.cpp")
+    if is_plat("macosx") then
+        add_deps("derivean-planet-file-writer", {inherit = false})
+    end
     add_includedirs("test", "../@simulation/test")
     add_deps("derivean-engine", "derivean-simulation", "derivean-world")
     set_targetdir("../.out/engine")

@@ -75,7 +75,7 @@ void checkMaterial(const world::MaterialFields& expected, const world::MaterialF
 
 void writeUnsigned(std::vector<std::byte>& bytes, std::size_t offset, std::uint64_t integer, std::size_t length) {
     for (std::size_t index = 0; index < length; ++index) {
-        bytes.at(offset + index) = static_cast<std::byte>((integer >> (8 * index)) & 0xFF);
+        bytes.at(offset + index) = static_cast<std::byte>((integer >> (8u * index)) & 0xFFu);
     }
 }
 

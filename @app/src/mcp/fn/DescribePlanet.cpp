@@ -57,7 +57,7 @@ const char* operationPhaseName(OperationPhase phase) {
 }
 
 json describeStorage(const Operation& operation) {
-    json data{{"operationId", std::to_string(operation.number)},
+    json data{{"operationNumber", std::to_string(operation.number)},
               {"kind", operation.kind == OperationKind::save ? "save" : "load"},
               {"phase", operationPhaseName(operation.phase)}};
     if (operation.revision) {

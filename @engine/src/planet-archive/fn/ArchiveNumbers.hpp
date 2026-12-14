@@ -12,8 +12,9 @@ namespace derivean::engine::planetArchive::number {
 static_assert(sizeof(double) == sizeof(std::uint64_t) && std::numeric_limits<double>::is_iec559);
 
 template <std::unsigned_integral Integer> void append(std::vector<std::byte>& bytes, Integer value) {
+    const auto unsignedValue = static_cast<std::uint64_t>(value);
     for (std::size_t offset = 0; offset < sizeof(Integer); ++offset) {
-        bytes.push_back(static_cast<std::byte>((value >> (offset * 8)) & 0xFF));
+        bytes.push_back(static_cast<std::byte>((unsignedValue >> (offset * 8u)) & 0xFFu));
     }
 }
 

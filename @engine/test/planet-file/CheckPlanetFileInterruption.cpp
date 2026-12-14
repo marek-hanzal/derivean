@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <exception>
 #include <span>
 #include <vector>
 
@@ -10,13 +11,17 @@
 #define NOMINMAX
 #endif
 #include <Windows.h>
-#else
+#elif defined(__APPLE__)
+#include <array>
 #include <cerrno>
 #include <csignal>
-#include <sys/resource.h>
+#include <cstdint>
+#include <mach-o/dyld.h>
+#include <spawn.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+extern char** environ;
 #endif
 
 namespace derivean::engine::test {
@@ -31,26 +36,26 @@ bool require(bool condition, const char* message) {
     return condition;
 }
 
-#if !defined(_WIN32)
+#if defined(__APPLE__)
 constexpr std::size_t limitedFileBytes = 512;
 
-void stopOnFileSizeLimit(int) {
-    ::kill(::getpid(), SIGSTOP);
-}
-
-pid_t launchLimitedWriter(const std::filesystem::path& path, std::span<const std::byte> replacement, bool interrupt) {
-    const auto child = ::fork();
-    if (child != 0) {
-        return child;
+pid_t launchLimitedWriter(const std::filesystem::path& path) {
+    std::uint32_t imageLength = 0;
+    _NSGetExecutablePath(nullptr, &imageLength);
+    std::vector<char> imagePath(imageLength);
+    if (_NSGetExecutablePath(imagePath.data(), &imageLength) != 0) {
+        return -1;
     }
-    const struct rlimit limit{limitedFileBytes, limitedFileBytes};
-    struct sigaction action{};
-    action.sa_handler = interrupt ? stopOnFileSizeLimit : SIG_IGN;
-    static_cast<void>(sigemptyset(&action.sa_mask));
-    if (::sigaction(SIGXFSZ, &action, nullptr) != 0 || ::setrlimit(RLIMIT_FSIZE, &limit) != 0) {
-        ::_exit(2);
+    auto executable = (std::filesystem::path(imagePath.data()).parent_path() / "derivean-planet-file-writer").native();
+    auto destination = path.native();
+    std::array arguments{executable.data(), destination.data(), static_cast<char*>(nullptr)};
+    pid_t child = 0;
+    const auto error = ::posix_spawn(&child, executable.c_str(), nullptr, nullptr, arguments.data(), environ);
+    if (error != 0) {
+        std::fprintf(stderr, "Planet file interruption | posix_spawn: %s (%d)\n", executable.c_str(), error);
+        return -1;
     }
-    ::_exit(writePlanetFileAtomically(path, replacement) ? 1 : 0);
+    return child;
 }
 
 bool waitForChild(pid_t child, int& status, int flags) {
@@ -76,8 +81,8 @@ std::size_t countPartialFiles(const std::filesystem::path& directory, const std:
 }
 
 bool checkStoppedWriter(const std::filesystem::path& path, const std::vector<std::byte>& original,
-                        const std::vector<std::byte>& replacement) {
-    const auto child = launchLimitedWriter(path, replacement, true);
+                        const std::vector<std::byte>& replacement, bool interrupt) {
+    const auto child = launchLimitedWriter(path);
     if (!require(child > 0, "could not start the writer process")) {
         return false;
     }
@@ -86,7 +91,7 @@ bool checkStoppedWriter(const std::filesystem::path& path, const std::vector<std
                  "writer should stop after a partial write")) {
         return false;
     }
-    // Kill and reap the stopped writer even if the assertions below fail.
+    // Reap the stopped writer even if the assertions below fail.
     bool passed = false;
     try {
         passed =
@@ -102,9 +107,19 @@ bool checkStoppedWriter(const std::filesystem::path& path, const std::vector<std
     } catch (const std::exception& failure) {
         std::fprintf(stderr, "Planet file interruption | %s\n", failure.what());
     }
-    const bool terminated = ::kill(child, SIGKILL) == 0 && waitForChild(child, status, 0) && WIFSIGNALED(status) &&
-                            WTERMSIG(status) == SIGKILL;
-    return require(terminated, "paused writer should be killed without cleanup") && passed;
+    const int terminationSignal = interrupt ? SIGKILL : SIGCONT;
+    if (!require(::kill(child, terminationSignal) == 0 && waitForChild(child, status, WUNTRACED),
+                 "could not collect the limited writer")) {
+        return false;
+    }
+    if (WIFSTOPPED(status)) {
+        ::kill(child, SIGKILL);
+        waitForChild(child, status, 0);
+        return require(false, "resumed writer stopped again");
+    }
+    const bool terminated =
+        interrupt ? WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL : WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    return require(terminated, "writer should be killed or report its write error as requested") && passed;
 }
 #endif
 } // namespace
@@ -139,15 +154,11 @@ bool checkPlanetWriteInterruption(const std::filesystem::path& directory) {
     if (!require(blocked, "rename should fail while the existing file denies delete sharing")) {
         return false;
     }
-#else
-    const auto failedChild = launchLimitedWriter(path, replacement, false);
-    int status = 0;
-    if (!require(failedChild > 0 && waitForChild(failedChild, status, 0) && WIFEXITED(status) &&
-                     WEXITSTATUS(status) == 0,
-                 "a resource-limited writer should return a write error") ||
+#elif defined(__APPLE__)
+    if (!checkStoppedWriter(path, original, replacement, false) ||
         !require(countPartialFiles(directory, replacement) == 0,
                  "a returned write error should remove the partial file") ||
-        !checkStoppedWriter(path, original, replacement) ||
+        !checkStoppedWriter(path, original, replacement, true) ||
         !require(countPartialFiles(directory, replacement) == 1,
                  "an abrupt shutdown should leave only the unpublished partial file")) {
         return false;

@@ -3,7 +3,6 @@
 #include "ui/Player.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
-#include <RmlUi/Core/Core.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -221,22 +220,14 @@ void checkTime(const Player& player) {
 
 bool verifyPlanetDesktop(render::device::GraphicsDevice& graphics, const input::DesktopEventQueue& events) {
     try {
-        PlanetControl planet;
-        ui::DiagnosticHud desktop;
-        constexpr unsigned width = 1440, height = 900, scale = 2;
-        require(desktop.initialize(graphics, width * scale, height * scale, scale, false, true),
-                "desktop initialization");
-        desktop.bindPlanet(planet);
-        auto* context = Rml::GetContext("derivean-diagnostics-overlay");
-        require(context && context->GetDocument(0), "missing RmlUi document");
-        Player player{desktop, planet, *context->GetDocument(0), events, SDL_GetWindowID(graphics.windowHandle())};
-        player.size(width, height, scale);
-        checkStorageWithoutPlanet(player);
-        createPlanet(player);
-        checkInputs(player);
-        checkSection(player);
-        checkTime(player);
-        checkStorageReceipts(player);
+        withDesktopPlayer(graphics, events, checkStorageWithoutPlanet);
+        withDesktopPlayer(graphics, events, [](const Player& player) {
+            createPlanet(player);
+            checkInputs(player);
+            checkSection(player);
+            checkTime(player);
+            checkStorageReceipts(player);
+        });
         return true;
     } catch (const std::exception& failure) {
         std::fprintf(stderr, "[planet-desktop] %s\n", failure.what());
