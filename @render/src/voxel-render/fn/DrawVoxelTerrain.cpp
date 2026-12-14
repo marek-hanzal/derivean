@@ -10,6 +10,7 @@
 #include "voxel-view/schema/Projection.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <optional>
 
@@ -20,6 +21,7 @@ SDL_GPUGraphicsPipeline* createPipeline(const device::GraphicsDevice& graphics) 
     const SDL_GPUVertexAttribute attributes[]{
         {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(VoxelFaceInstance, lowerCornerMeters)},
         {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(VoxelFaceInstance, faceAndMaterial)}};
+    // The clipping plane can start inside matter. Keep the two-sided boundary used by the Jolt picking ray.
     return createOpaquePipeline(
         graphics, {"shader/voxel-render/VoxelTerrain.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1},
         {"shader/voxel-render/VoxelTerrain.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0, 1}, {&layout, 1, attributes, 2});
@@ -60,20 +62,23 @@ std::optional<VoxelPassCamera> makeCamera(const engine::voxelView::Projection& p
 
 std::optional<VoxelPassLighting> makeLighting(const VoxelLighting& light, world::Vector3Double towardCamera,
                                               std::uint32_t textureHeight) {
-    const double lightLength = world::computeVectorLength(light.towardLight);
+    const auto [lightX, lightY, lightZ] = light.towardLight;
+    const double lightScale = std::max({std::abs(lightX), std::abs(lightY), std::abs(lightZ)});
     // Leave room for the narrowest normalized specular lobe and the independent signed S04 emission.
-    if (!(lightLength > 0) || !std::isfinite(lightLength) || !(light.irradianceWattsPerSquareMeter >= 0) ||
+    if (!(lightScale > 0) || !std::isfinite(lightScale) || !(light.irradianceWattsPerSquareMeter >= 0) ||
         light.irradianceWattsPerSquareMeter > std::numeric_limits<float>::max() / 64 ||
         !(light.halfResponseWattsPerSquareMeterSteradian >= std::numeric_limits<float>::min()) ||
         light.halfResponseWattsPerSquareMeterSteradian > std::numeric_limits<float>::max() || !textureHeight) {
         return std::nullopt;
     }
-    VoxelPassLighting lighting{
-        components(world::scaleVector(light.towardLight, 1 / lightLength), light.irradianceWattsPerSquareMeter),
-        {static_cast<float>(light.halfResponseWattsPerSquareMeterSteradian), static_cast<float>(VoxelTextureWidth),
-         1.0f / static_cast<float>(textureHeight), 0},
-        components(towardCamera, 0)};
-    if (!finite(lighting.towardCamera)) {
+    // Divide before squaring so both subnormal and very large directions retain their angles.
+    const world::Vector3Double scaledLight{lightX / lightScale, lightY / lightScale, lightZ / lightScale};
+    const auto lightDirection = world::scaleVector(scaledLight, 1 / world::computeVectorLength(scaledLight));
+    VoxelPassLighting lighting{components(lightDirection, light.irradianceWattsPerSquareMeter),
+                               {static_cast<float>(light.halfResponseWattsPerSquareMeterSteradian),
+                                static_cast<float>(VoxelTextureWidth), 1.0f / static_cast<float>(textureHeight), 0},
+                               components(towardCamera, 0)};
+    if (!finite(lighting.directionAndIrradiance) || !finite(lighting.towardCamera)) {
         return std::nullopt;
     }
     return lighting;

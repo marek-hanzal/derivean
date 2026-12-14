@@ -107,8 +107,14 @@ double intersectLocalMatter(const LocalMatterVolume& prepared, const MaterialVol
     }
     const double intersection = clipConvexVolume(localBox, {cuts.data(), count});
     const double limit = std::min(queryCubicMeters, prepared.cubicMeters);
-    if (intersection > limit * (64 * std::numeric_limits<double>::epsilon()) && intersection <= limit) {
+    const double roundoffVolume = limit * (64 * std::numeric_limits<double>::epsilon());
+    if (intersection > roundoffVolume && intersection <= limit) {
         return intersection;
+    }
+    // Edge axes can prove disjointness even when no individual face does (Eberly, credits.md).
+    if (intersection <= limit * (64 * std::numeric_limits<double>::epsilon()) &&
+        separatedByBoxEdge(volume, planetBox)) {
+        return 0;
     }
     // A small positive fragment or a tangency may involve different supporting edges.
     // Use S01's checked arithmetic for this case and for results outside the analytic bound.

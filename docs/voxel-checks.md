@@ -8,11 +8,11 @@ python3 -B @app/test/planet/verify_voxel_visits.py \
   --binary .out/app/derivean --revision HEAD
 ```
 
-The driver runs the game privately through the [local socket](planet-control.md).
-Use the [S09a restart isolation](planet-restart.md) for all saves. The test owns
-its application support directory and never opens a player slot. The writer must
-exit before the restart process opens its archive. Save and load preserve the
-physical boundary. Reopen local terrain explicitly from the restored matter.
+The driver runs the game through the [local socket](planet-control.md) and saves
+to named slots in a private application support directory using the
+[S09a restart isolation](planet-restart.md). The writer exits before the restart
+process opens its archive. Save and load preserve the physical boundary. Reopen
+local terrain explicitly from the restored matter.
 Use `--seed 42 --volumes 800` for one run configuration or `--window` to collect
 visible-frame timings with the same route. Results, observations and PNGs stay
 under the directory printed at startup. The test removes its private profiles.
@@ -35,8 +35,8 @@ its state and check its run, revision, exact clock and view against the query.
   selected texture's emission and the submitted exposure, then compare the PNG
   at that screen ray within one 8-bit channel value. Compare the same voxel by
   signed coordinates, query the empty space at the front of the ray and observe
-  its unavailable status after exit. An occupied liquid selection can have no
-  support. Independent control bodies cover nontrivial support and the quantitative
+  its unavailable status after exit. A liquid selection can report a support
+  miss. Independent control bodies cover nontrivial support and the quantitative
   equality of the rendered and collision surfaces.
 - Move the local camera to view the surface from the side. Move across a native
   region boundary and record both region keys. Leave local terrain and require
@@ -82,3 +82,47 @@ before GPU readback, PNG encoding and the socket reply. The PNG copy and decode
 are separate test costs. A headless screenshot sweep measures the offscreen path.
 Use the window run for visible-frame timings and record the backend and host
 conditions with results.
+
+## macOS arm64 results
+
+All six configurations passed on a shared Apple M3 Max running macOS 27.0.1.
+The game used Metal offscreen at 1440 × 900. Source commit
+`50438513568476a8e5b7b189a7189fbb4939165e` and binary SHA-256
+`cde89a4047a640a4cf7542dcf562583f0df69cab6851b42a0677c88169bdcd63`.
+The driver used 24 private processes and recorded 702 PNGs from the visiting
+runs. The 54 comparisons of saved physical boundaries matched at step 5, step 6
+and 1/128 s into Day Time. The six cases preserved their own grid, fixed sites
+and visits through both orders and a fresh process. The polar focus was on the
+planet's positive Z axis in each run.
+
+The forward Deep Time route begins at the unlit site at step 5, revision 6.
+Face counts cover the loaded regions. Geometry is the sum of preparation times
+of newly processed regions. The orbit column describes six desktop submit
+samples, three each on the first pass and return. Peak resident memory is the
+largest game process high-water mark per configuration in decimal MB.
+
+| Seed | Volumes | Regions / faces | First / return image ms | First geometry / Jolt ms | Orbit median / max ms | Peak resident MB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 42 | 200 | 27 / 5,148 | 136.0 / 95.3 | 49.3 / 14.6 | 0.46 / 0.71 | 119.9 |
+| 42 | 800 | 27 / 4,910 | 127.4 / 94.5 | 53.4 / 13.5 | 0.67 / 0.91 | 121.8 |
+| 42 | 3200 | 27 / 5,003 | 217.4 / 96.4 | 109.6 / 27.8 | 0.43 / 0.47 | 136.4 |
+| 43 | 200 | 27 / 5,148 | 160.4 / 94.4 | 58.4 / 16.0 | 0.39 / 0.60 | 120.3 |
+| 43 | 800 | 27 / 4,910 | 157.9 / 97.1 | 57.1 / 15.0 | 0.38 / 0.47 | 121.3 |
+| 43 | 3200 | 27 / 5,003 | 162.2 / 95.4 | 72.3 / 16.2 | 0.42 / 0.49 | 138.1 |
+
+On return all 27 regions were reused. Jolt still took 12.9–16.3 ms and appearance
+preparation took 2.8–6.1 ms. The full screenshot request took 32.0–44.6 ms on the
+first entry and 33.0–39.5 ms on return. On seed 42 with 800 volumes, moving 3.5 m
+visited 12 regions containing 2,831 faces (44.234375 m²). The first move reused
+three of those regions and took 94.8 ms to the observed image. The return move
+reused all 12 and took 90.8 ms. Archive load observations ranged from 0.75 s to
+39.99 s across the grid sizes.
+
+A preliminary capture on build `7cb4c51a` recorded 2,097.0 ms of geometry work
+for the same 27 regions at seed 42 with 800 volumes. The cause of the variation
+was undetermined. In the 200-volume side capture at the lowest orbit on
+`50438513`, the bottom part of the view is dark. For a ray at viewport
+coordinate `[0.5, 0.95]`, the near and far endpoints are 0.717 m and 0.216 m
+inside the actual S01 surface plane. The finite view sees the exposed strip
+between that area and the vacuum above. Visible-window and Windows timings
+remain unmeasured by this run.
