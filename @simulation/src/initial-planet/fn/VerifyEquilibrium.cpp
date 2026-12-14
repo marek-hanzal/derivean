@@ -146,6 +146,7 @@ std::expected<hydrostatic::HydrostaticBalance, std::string> verifyEquilibrium(
     }
     auto& mechanics = gravity->mechanics;
     if (!mechanics.field || mechanics.field->fields != fields || mechanics.volumes.size() != fields->extents.size() ||
+        mechanics.field->massesKilograms.size() != fields->extents.size() ||
         gravity->cornerForcesNewtons.size() != fields->extents.size()) {
         return std::unexpected("S07 gravity does not belong to the initial fields");
     }
@@ -161,10 +162,14 @@ std::expected<hydrostatic::HydrostaticBalance, std::string> verifyEquilibrium(
     // mass solve. The unprojected gravitational integral stays with S05 for energy and field queries.
     std::vector<world::Vector3Double> pressureNewtons, gravityNewtons;
     const auto& masses = mechanics.field->massesKilograms;
+    if (forces->averages.size() != masses.size() ||
+        forces->accelerationMetersPerSecondSquared.size() != masses.size()) {
+        return std::unexpected("Incomplete S07 motion acceleration columns");
+    }
     pressureNewtons.reserve(masses.size());
     gravityNewtons.reserve(masses.size());
     for (std::size_t point = 0; point < masses.size(); ++point) {
-        const auto& acceleration = forces->averages.at(point);
+        const auto& acceleration = forces->averages[point];
         pressureNewtons.push_back(scaleVector(acceleration.pressureMetersPerSecondSquared, masses[point]));
         gravityNewtons.push_back(scaleVector(acceleration.gravityMetersPerSecondSquared, masses[point]));
     }
@@ -174,6 +179,7 @@ std::expected<hydrostatic::HydrostaticBalance, std::string> verifyEquilibrium(
         const auto& failure = diagnostics.error();
         return std::unexpected(failure.diagnostics ? "S07 " + failure.reason : locate(failure));
     }
-    return hydrostatic::HydrostaticBalance{std::move(mechanics), std::move(pressureNewtons), *diagnostics};
+    return hydrostatic::HydrostaticBalance{std::move(mechanics), std::move(pressureNewtons), std::move(gravityNewtons),
+                                           *diagnostics};
 }
 } // namespace derivean::simulation::initialPlanet
