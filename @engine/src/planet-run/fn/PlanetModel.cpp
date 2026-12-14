@@ -23,7 +23,7 @@ PlanetModel::Result describe(Snapshot state, const Snapshot* previous = nullptr,
     const auto count = matter->fields->extents.size();
     if (!state.material.belongsTo(matter->fields) || state.material.size() != count ||
         state.layerByPoint.size() != count || state.mechanics.volumes.size() != count || !state.mechanics.field ||
-        state.mechanics.field->fields != matter->fields || !state.motion ||
+        state.mechanics.field->fields != matter->fields || !state.hasBoundMotion() ||
         state.motion->acceleration.size() != count) {
         return std::unexpected("Incomplete or unrelated planet columns");
     }
@@ -130,6 +130,9 @@ PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation:
                                          WorkQueue& queue, std::stop_token cancellation) try {
     if (!base.sample || !base.sample->matter || !base.sample->matter->fields) {
         return std::unexpected("Planet step requires a committed sample");
+    }
+    if (base.motion && !base.hasBoundMotion()) {
+        return std::unexpected("Unrelated motion at the previous boundary");
     }
     const auto& fields = base.sample->matter->fields;
     if (!base.material.belongsTo(fields) || base.material.size() != fields->extents.size() || !base.initialPointCount ||
