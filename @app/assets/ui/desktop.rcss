@@ -69,6 +69,11 @@ scrollbarvertical sliderbar:hover { background-color: #8addca; }
 }
 #colors { gap: 0; margin: 6dp 0 4dp; }
 #colors div { flex: 1; height: 6dp; }
+#localTerrainStatus {
+    position: absolute; left: 22dp; bottom: 14dp; padding: 6dp 10dp;
+    max-width: 90%; background-color: #0c1118ed; border-radius: 5dp;
+    color: #e6edf2; pointer-events: none;
+}
 #feedback {
     position: absolute; top: 66dp; left: 4%; width: 92%; max-width: 600dp; max-height: 52%; overflow-y: auto;
     padding: 11dp 15dp; border-left: 2dp #ffba83; color: #ffd3b3; background-color: #281e19; word-break: break-word;
@@ -202,6 +207,7 @@ scrollbarvertical sliderbar:hover { background-color: #8addca; }
 #navigation .quiet { background-color: #111922de; }
 #navigation .quiet:hover { background-color: #2a3a47; }
 #navigation .chosen { background-color: #193734; }
+#navigation .inactive { background-color: #141d25; }
 .narrow #navigation { max-width: 89%; }
 .narrow #zoomOut, .narrow #zoomIn { width: 26dp; }
 .compact #navigation button { height: 28dp; line-height: 26dp; }

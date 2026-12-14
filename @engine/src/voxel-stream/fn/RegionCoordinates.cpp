@@ -1,4 +1,5 @@
 #include "voxel-stream/fn/RegionCoordinates.hpp"
+#include "voxel-grid/fn/VoxelBoxLayout.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
 #include "voxel-stream/constant/RegionBudget.hpp"
 #include <algorithm>
@@ -49,9 +50,10 @@ std::optional<voxelGrid::VoxelBox> regionBox(RegionCoordinate region) {
     }
     const voxelGrid::VoxelIndex lower{region.coordinateX * regionEdgeVoxels, region.coordinateY * regionEdgeVoxels,
                                       region.coordinateZ * regionEdgeVoxels};
-    return voxelGrid::VoxelBox{lower,
-                               {lower.coordinateX + regionEdgeVoxels, lower.coordinateY + regionEdgeVoxels,
-                                lower.coordinateZ + regionEdgeVoxels}};
+    const voxelGrid::VoxelBox box{lower,
+                                  {lower.coordinateX + regionEdgeVoxels, lower.coordinateY + regionEdgeVoxels,
+                                   lower.coordinateZ + regionEdgeVoxels}};
+    return voxelGrid::validGeometryBox(box) ? std::optional{box} : std::nullopt;
 }
 
 std::expected<std::vector<RegionCoordinate>, std::string> regionsCovering(world::SpaceBox bounds,

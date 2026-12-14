@@ -1,7 +1,7 @@
 #pragma once
 #include "material-geometry/schema/SpaceBox.hpp"
 #include "voxel-view/schema/Projection.hpp"
-#include "voxel-view/schema/Ray.hpp"
+#include "voxel-view/schema/Selection.hpp"
 #include "voxel-view/schema/View.hpp"
 #include <expected>
 #include <optional>
@@ -11,6 +11,10 @@ namespace derivean::engine::planetView {
 struct Selection;
 struct Source;
 } // namespace derivean::engine::planetView
+
+namespace derivean::engine::voxelCollision {
+class CollisionSnapshot;
+}
 
 namespace derivean::engine::voxelView {
 inline constexpr double minimumSpanMeters = 0.25;
@@ -40,6 +44,8 @@ inline constexpr double depthMeters = 4;
                                                         double vertical);
 [[nodiscard]] std::expected<Ray, std::string> pixelRay(const Projection& projection, std::uint32_t column,
                                                        std::uint32_t row);
+// Use the collision snapshot published with the rendered geometry. A null snapshot is unavailable.
+[[nodiscard]] Selection pick(const Ray& ray, const voxelCollision::CollisionSnapshot* collision);
 // Retain all cells meeting this box and inspect their neighbors to classify exposed faces.
 [[nodiscard]] world::SpaceBox visibleBounds(const Projection& projection);
 } // namespace derivean::engine::voxelView
