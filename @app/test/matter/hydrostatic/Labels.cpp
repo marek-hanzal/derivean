@@ -20,6 +20,7 @@ void addViews(std::string& document, const Panel& panel, std::size_t index, doub
     text(document, 54, row - 169, "panel", std::format("{:.0f} K", center.temperatureKelvin));
     text(document, 186, row - 162, "small", "Povrch ve 3D");
     text(document, 369, row - 162, "small", "Řez XY   /   Z = 0 m");
+    text(document, 566, row - 161, "number", "+X →    +Y ↑");
 
     for (std::size_t sample = 0; sample < panel.observations.size(); ++sample) {
         const auto& observation = panel.observations[sample];
@@ -42,7 +43,7 @@ void addViews(std::string& document, const Panel& panel, std::size_t index, doub
 
 void addReadings(std::string& document, const Panel& panel, std::size_t index) {
     const int top = centerRow(index) - 164;
-    constexpr std::array columns{730, 829, 925, 1031, 1128, 1220, 1320};
+    constexpr std::array columns{730, 829, 925, 1031, 1128, 1214, 1307};
     constexpr std::array quantities{"Sonda", "Poloha", "Hustota", "Tlak", "Teplota", "Tavenina", "Gravitace"};
     constexpr std::array units{"+X", "km", "kg/m³", "MPa", "K", "% hmoty", "m/s²"};
     for (std::size_t column = 0; column < columns.size(); ++column) {
@@ -63,7 +64,9 @@ void addReadings(std::string& document, const Panel& panel, std::size_t index) {
         entry(3, iron ? std::format("{:6.1f}", iron->pressurePascals / 1e6) : "     —");
         entry(4, iron ? std::format("{:.0f}", iron->temperatureKelvin) : "   —");
         entry(5, iron ? std::format("{:5.1f}", 100 * iron->liquidMassFraction) : "    —");
-        entry(6, std::format("{:.4f}", gravity.magnitudeMetersPerSecondSquared));
+        const double horizontal = gravity.sample.accelerationMetersPerSecondSquared.coordinateX;
+        const auto direction = std::round(horizontal * 1e4) == 0 ? "  " : (horizontal < 0 ? "← " : "→ ");
+        entry(6, std::format("{}{:.4f}", direction, gravity.magnitudeMetersPerSecondSquared));
     }
 
     strip(document, 730, top + 242, 666, 1, "#30404c");
@@ -88,7 +91,7 @@ std::string panelLabels(const std::array<Panel, 2>& panels, double metersPerPixe
     text(document, 1196, 16, "panel",
          decimal(std::format("{:+.2f} km", (hotter.volumeRadiusMeters - cooler.volumeRadiusMeters) / 1000)));
     text(document, 880, 60, "number",
-         decimal(std::format("Fe   {:.3g} kg    {} čtyřstěnů    čas 0 s", cooler.massKilograms,
+         decimal(std::format("Fe   {:.3g} × 10²² kg    {} čtyřstěnů    čas 0 s", cooler.massKilograms / 1e22,
                              cooler.matter->fields->extents.size())));
     for (std::size_t index = 0; index < panels.size(); ++index) {
         strip(document, 52, centerRow(index) - 184, 1344, 1, "#30404c");
@@ -103,9 +106,10 @@ std::string panelLabels(const std::array<Panel, 2>& panels, double metersPerPixe
         strip(document, left, 870, 2, 12, "#acbfcb");
     }
     text(document, 176, 865, "number", decimal(std::format("{:.1f} km", width * metersPerPixel / 1000)));
-    text(document, 372, 837, "small", "Tlak v tabulce patří objemu železa. Na volné hranici je 0 Pa.");
+    text(document, 372, 837, "small",
+         "Tlak v tabulce platí uvnitř čtyřstěnu, ve kterém leží sonda. Na volném povrchu je 0 Pa.");
     text(document, 372, 866, "small",
-         "Šipka v bodě E ukazuje gravitační zrychlení ve vakuu. Pomlčka značí, že v místě není hmota.");
+         "Šipky ukazují směr gravitačního zrychlení. V bodě E už není hmota, gravitace tam stále působí.");
     return document + "</body></rml>";
 }
 } // namespace derivean::application::test::hydrostatic

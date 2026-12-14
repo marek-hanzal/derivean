@@ -1,4 +1,5 @@
 #include "hydrostatic/fn/Radial.hpp"
+#include "hydrostatic/fn/PhaseBranches.hpp"
 #include "hydrostatic/fn/ShellMechanics.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include <algorithm>
@@ -19,7 +20,7 @@ RadialError shellError(const RadialShell& shell, RadialDiagnostics diagnostics, 
             diagnostics};
 }
 
-std::expected<void, RadialError> integrateVolume(RadialIteration& iteration, std::span<double> interiorMasses) {
+std::expected<void, RadialError> integrateVolume(RadialIteration& iteration, std::span<ShellTrial> trials) {
     auto& solution = iteration.solution;
     auto& diagnostics = solution.diagnostics;
     world::CompensatedSum mass;
@@ -35,16 +36,11 @@ std::expected<void, RadialError> integrateVolume(RadialIteration& iteration, std
         for (std::size_t offset = 0; offset < layer.shellCount; ++offset, ++index) {
             auto& shell = solution.shells[index];
             const double kilograms = world::componentMassKilograms(shell.components);
-            const double middle = std::midpoint(shell.innerMassFraction, shell.outerMassFraction);
-            thermodynamics::PhaseConstraints constraints{layer.liquidMassFractions};
-            if (layer.specificInternalEnergyJoulesPerKilogram) {
-                constraints.internalEnergyJoules = kilograms * *layer.specificInternalEnergyJoulesPerKilogram;
-                if (!std::isfinite(*constraints.internalEnergyJoules)) {
-                    return std::unexpected(shellError(shell, diagnostics, "Unrepresentable energy constraint in J"));
-                }
+            const auto request = shellRequest(shell, layer);
+            if (request.constraints.internalEnergyJoules && !std::isfinite(*request.constraints.internalEnergyJoules)) {
+                return std::unexpected(shellError(shell, diagnostics, "Unrepresentable energy constraint in J"));
             }
-            auto material = iteration.input.material(
-                {shell.components, middle, shell.pressurePascals, shell.temperatureKelvin, constraints});
+            auto material = iteration.input.material(request);
             if (!material) {
                 auto failure = shellError(shell, diagnostics, material.error().reason, RadialFailure::materialFailure);
                 failure.materialError = std::move(material.error());
@@ -73,10 +69,10 @@ std::expected<void, RadialError> integrateVolume(RadialIteration& iteration, std
             if (!(radiusMeters > shell.innerRadiusMeters) || !std::isfinite(radiusMeters)) {
                 return std::unexpected(shellError(shell, diagnostics, "Unresolvable shell radius in m"));
             }
-            interiorMasses[index] = world::combined(mass);
+            trials[index] = {world::combined(mass), 0, &layer, material->differentPhase};
             world::accumulate(mass, kilograms);
             world::accumulate(gravitationalEnergy, shellEnergyJoules(shell.innerRadiusMeters, radiusMeters,
-                                                                     interiorMasses[index], kilograms));
+                                                                     trials[index].interiorMassKilograms, kilograms));
         }
     }
     if (index != solution.shells.size()) {
@@ -93,7 +89,7 @@ std::expected<void, RadialError> integrateVolume(RadialIteration& iteration, std
     return {};
 }
 
-std::expected<bool, RadialError> integratePressure(RadialIteration& iteration, std::span<double> scratch) {
+std::expected<bool, RadialError> integratePressure(RadialIteration& iteration, std::span<ShellTrial> trials) {
     auto& solution = iteration.solution;
     auto& diagnostics = solution.diagnostics;
     world::CompensatedSum pressure;
@@ -107,7 +103,7 @@ std::expected<bool, RadialError> integratePressure(RadialIteration& iteration, s
         const double outer = shell.outerRadiusMeters;
         const double kilograms = world::componentMassKilograms(shell.components);
         const double density = kilograms / shell.volumeCubicMeters;
-        const double interiorMass = scratch[index - 1];
+        const double interiorMass = trials[index - 1].interiorMassKilograms;
         const double ratio = inner / outer;
         const double middle = outer * std::cbrt((1 + ratio * ratio * ratio) / 2);
         const double halfVolume = shell.volumeCubicMeters / 2;
@@ -139,7 +135,7 @@ std::expected<bool, RadialError> integratePressure(RadialIteration& iteration, s
         interior = interior && inside;
         maximumPressureError = std::max(maximumPressureError, pressureError);
         maximumBalanceError = std::max(maximumBalanceError, balanceError);
-        scratch[index - 1] = target;
+        trials[index - 1].targetPressurePascals = target;
     }
     solution.centralPressurePascals = world::combined(pressure);
     diagnostics.surfacePressurePascals = solution.shells.back().outerPressurePascals;
@@ -149,15 +145,15 @@ std::expected<bool, RadialError> integratePressure(RadialIteration& iteration, s
     if (interior && diagnostics.surfacePressurePascals == 0 && diagnostics.relativeMassError <= tolerance &&
         diagnostics.maximumRelativeComponentMassError <= tolerance && maximumPressureError <= tolerance &&
         maximumBalanceError <= tolerance) {
-        return true;
+        return checkPhaseBranches(iteration, trials);
     }
     if (diagnostics.iterations >= iteration.input.maximumIterations) {
         return std::unexpected(shellError(*worst, diagnostics,
                                           "Radial equilibrium did not converge within the iteration limit",
                                           RadialFailure::iterationLimit));
     }
-    for (std::size_t index = 0; index < scratch.size(); ++index) {
-        solution.shells[index].pressurePascals = scratch[index];
+    for (std::size_t index = 0; index < trials.size(); ++index) {
+        solution.shells[index].pressurePascals = trials[index].targetPressurePascals;
     }
     return false;
 }
@@ -167,11 +163,18 @@ std::expected<bool, RadialError> sweep(RadialIteration& iteration) try {
         return std::unexpected(RadialError{RadialFailure::invalidInput, "Uninitialized radial iteration"});
     }
     ++iteration.solution.diagnostics.iterations;
-    std::vector<double> scratch(iteration.solution.shells.size());
-    if (auto result = integrateVolume(iteration, scratch); !result) {
+    std::vector<ShellTrial> trials(iteration.solution.shells.size());
+    if (auto result = integrateVolume(iteration, trials); !result) {
+        const auto& failure = result.error().materialError;
+        if (iteration.phaseReference && failure &&
+            failure->failure == thermodynamics::ThermodynamicFailure::unsupportedState) {
+            // An auxiliary branch leaving coverage supplies no second admissible equilibrium.
+            retainPhaseReference(iteration);
+            return true;
+        }
         return std::unexpected(std::move(result.error()));
     }
-    return integratePressure(iteration, scratch);
+    return integratePressure(iteration, trials);
 } catch (const std::bad_alloc&) {
     return std::unexpected(RadialError{RadialFailure::numericalFailure, "Radial sweep allocation failed"});
 } catch (const std::length_error&) {
