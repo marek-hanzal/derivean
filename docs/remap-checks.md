@@ -69,3 +69,30 @@ bit for bit.
 These fixtures exercise stationary support, constant-total-density rotation
 and a private candidate failure. Published clock transitions, law transport
 and planetary-scale cost belong to the separate execution controls.
+
+## Shifted support without a representable edge midpoint
+
+The regularly shaped tetrahedron has vertices `(0.1, 0.2, 0.3)`,
+`(1.1, 1.2, 0.3)`, `(0.1, 1.2, 1.3)` and `(1.1, 0.2, 1.3)` metres.
+At `801293e2` the public remap rejects owner 0 because none of the six rounded
+midpoints lies exactly on its edge. The neighbouring tetrahedron shares the first
+three vertices and has a fourth at `(0.1, 1.2, 0.3)` m. It retains an exact
+two-child edge split.
+
+The mixed request must return four children for the regular owner and two
+for the right-angled neighbour. Their volumes are 1/3 and 1/6 m³ and their
+stock is 6 and 3 kg, respectively. Check the mass of each child against its
+determinant volume and its parent's density. Recompute the area of each
+original face from its corners and compare it with the remapped contact
+areas, including the shared area of √3/2 m² read from either side. Each
+exterior polygon must stay on an original face with its outward normal.
+With a five-owner limit the mixed attempt must fail and leave the original
+two owners and index readable. With six owners the same request must
+reproduce the accepted candidate's owner map and index.
+
+A supplementary probe samples 16 tetrahedra in `[1, 2)³ m` with uniform
+6 kg stock each. Start `std::mt19937_64` at seed 505 and use
+`1 + double(next >> 12) · 2⁻⁵²` for each XYZ coordinate in corner order.
+The old path accepts 7 of the 16 inputs. On `9d0551a3` all 16 pass the
+volume, component mass and signed internal energy checks. Seven use the
+two-child split and nine use four children.
