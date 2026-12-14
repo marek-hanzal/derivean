@@ -4,17 +4,17 @@
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/Mixture.hpp"
 #include <array>
-#include <boost/multiprecision/cpp_int.hpp>
+#include <boost/multiprecision/cpp_dec_float.hpp>
 #include <cstdio>
 
 namespace derivean::engine::test::seededStudy {
 namespace {
 namespace thermal = simulation::thermodynamics;
-using Exact = boost::multiprecision::cpp_rational;
+using Reference = boost::multiprecision::cpp_dec_float_100;
 
 initialPlanet::Balance totals(const world::MaterialFields& matter, double gravityJoules) {
-    // Exact sums of binary64 inputs, independent of production reductions (docs/initial-graph.md).
-    Exact metal{}, rock{}, energy{};
+    // Accumulate binary64 inputs independently at 100 decimal digits (docs/credits.md).
+    Reference metal{}, rock{}, energy{};
     for (const auto& component : matter.components) {
         require(component.kilograms >= 0 && std::isfinite(component.kilograms), "invalid S01 stock in kg");
         (component.component == thermal::ironComponent ? metal : rock) += component.kilograms;

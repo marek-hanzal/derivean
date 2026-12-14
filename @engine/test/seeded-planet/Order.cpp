@@ -4,13 +4,14 @@
 #include "initial-mixing-regions/fn/Propose.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
-#include <boost/multiprecision/cpp_int.hpp>
+#include <boost/multiprecision/cpp_bin_float.hpp>
 #include <cstdio>
 #include <ranges>
 
 namespace derivean::engine::test::seededStudy {
 namespace {
 namespace mixing = simulation::initialMixing;
+using Reference = boost::multiprecision::cpp_bin_float_oct;
 
 template <class Value> Value checked(std::expected<Value, std::string> result) {
     if (!result) {
@@ -50,22 +51,21 @@ world::PointReading locate(const world::MatterView& view, std::uint32_t point) {
 }
 
 struct Transfer {
-    boost::multiprecision::cpp_rational outgoingIron;
-    boost::multiprecision::cpp_rational outgoingSilicate;
-    boost::multiprecision::cpp_rational energyChange;
+    Reference outgoingIron;
+    Reference outgoingSilicate;
+    Reference energyChange;
 };
 
 // Default offers fit both stocks. Reconstruct both legs from S07 independently of the integer settlement.
 void checkTransfers(const hydrostatic::Initialization& source, std::span<const mixing::Request> requests,
                     const world::MaterialFields& settled) {
-    using Exact = boost::multiprecision::cpp_rational;
     const auto& original = *source.sample->matter->fields;
     std::vector<Transfer> transfers(source.material.size());
     for (const auto& [iron, silicate, kilograms] : requests) {
         const auto& metal = source.material.at(iron).components.front();
         const auto& rock = source.material.at(silicate).components.back();
-        const Exact outgoing = Exact{kilograms} * metal.specificInternalEnergyJoulesPerKilogram;
-        const Exact incoming = Exact{kilograms} * rock.specificInternalEnergyJoulesPerKilogram;
+        const Reference outgoing = Reference{kilograms} * metal.specificInternalEnergyJoulesPerKilogram;
+        const Reference incoming = Reference{kilograms} * rock.specificInternalEnergyJoulesPerKilogram;
         transfers[iron].outgoingIron += kilograms;
         transfers[silicate].outgoingSilicate += kilograms;
         transfers[iron].energyChange += incoming - outgoing;
@@ -79,10 +79,10 @@ void checkTransfers(const hydrostatic::Initialization& source, std::span<const m
         require(transfer.outgoingIron <= before.front().kilograms &&
                     transfer.outgoingSilicate <= before.back().kilograms,
                 location + " requested more than S07 supplied");
-        const Exact change = transfer.outgoingSilicate - transfer.outgoingIron;
-        const Exact iron = before.front().kilograms + change;
-        const Exact silicate = before.back().kilograms - change;
-        const Exact joules = original.internalEnergyJoules.at(point) + transfer.energyChange;
+        const Reference change = transfer.outgoingSilicate - transfer.outgoingIron;
+        const Reference iron = before.front().kilograms + change;
+        const Reference silicate = before.back().kilograms - change;
+        const Reference joules = original.internalEnergyJoules.at(point) + transfer.energyChange;
         const double tolerance = 4 * epsilon * (before.front().kilograms + before.back().kilograms);
         compare(after.front().kilograms, iron.convert_to<double>(), location + " paired Fe kg", tolerance);
         compare(after.back().kilograms, silicate.convert_to<double>(), location + " paired Mg2SiO4 kg", tolerance);
