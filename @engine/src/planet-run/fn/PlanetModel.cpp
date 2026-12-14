@@ -58,6 +58,9 @@ PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation:
     if (!base.sample || !base.sample->matter || !base.sample->matter->fields) {
         return std::unexpected("Planet step requires a committed sample");
     }
+    if (!base.material.belongsTo(base.sample->matter->fields)) {
+        return std::unexpected("S04 material does not belong to this planet inventory");
+    }
     // S03 publishes privately until the derived columns have been rebound and verified.
     seededPlanet::Store store{*base.sample};
     const auto root = simulation::interval::rootInterval(base.sample->matter->fields->revision);
@@ -82,6 +85,7 @@ PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation:
     }
     auto next = base;
     next.sample = std::move(attempt.published);
+    next.material.source = next.sample->matter->fields;
     next.mechanics.field = std::move(*field);
     return describe(std::move(next));
 }
