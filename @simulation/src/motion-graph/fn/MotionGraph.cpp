@@ -31,15 +31,16 @@ Result resolveFailure(const graph::CalculationContext& context, const MotionErro
     const auto limit = std::min(physicalLimit, limits.maximumSubstepSeconds);
     if (seconds > limit * static_cast<double>(limits.maximumSubsteps)) {
         return reject(
-            std::format("{} Requested {} s exceeds {} remaining substeps at the current limit {} s at point {}", reason,
-                        seconds, limits.maximumSubsteps, limit, point));
+            std::format("{}. Motion budget exceeded for {} s, {} substeps left at current limit {} s at point {}",
+                        reason, seconds, limits.maximumSubsteps, limit, point));
     }
     const auto retry = *error.retrySeconds;
     const auto boundary = motionBoundary(context, retry);
     if (!boundary) {
-        return reject(std::format("{} Requested {} of {} s. {}", reason, retry, seconds, boundary.error()));
+        return reject(std::format("{}. Requested {} of {} s. {}", reason, retry, seconds, boundary.error()));
     }
-    return {MotionOutput{std::make_shared<const MotionTrial>(source, context.physicalInterval, nullptr)},
+    return {MotionOutput{
+                std::make_shared<const MotionTrial>(source, context.physicalInterval, nullptr, error.materialLimit)},
             MotionDecision{{graph::CalculationAction::split, *boundary, reason}}};
 }
 } // namespace
