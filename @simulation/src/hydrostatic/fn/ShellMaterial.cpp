@@ -14,7 +14,7 @@ std::expected<MaterialResponse, RadialError> evaluateShellMaterial(const RadialI
         if (!entropy || (material->temperatureKelvin && *material->temperatureKelvin > 0 &&
                          std::isfinite(*material->temperatureKelvin) &&
                          material->pressurePascals.value_or(request.pressurePascals) == request.pressurePascals)) {
-            return std::move(*material);
+            return *material;
         }
         material = std::unexpected(thermodynamics::ThermodynamicError{
             thermodynamics::ThermodynamicFailure::numericalFailure,
