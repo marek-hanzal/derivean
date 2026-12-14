@@ -60,6 +60,7 @@ void RegionStream::State::markReady(Frame& next, RegionEntry& entry, std::shared
     entry.status = RegionStatus::ready;
     entry.product = std::move(product);
     ++next.metrics.readyRegionCount;
+    next.metrics.geometryBytes += entry.product->geometryBytes;
     next.metrics.surfaceFaceCount += entry.product->surfaceFaceCount;
     if (reused) {
         ++next.metrics.reusedRegionCount;
@@ -76,13 +77,23 @@ void RegionStream::State::work() {
     for (;;) {
         std::unique_lock lock(mutex);
         changed.wait(lock, [this] {
-            return closing || (frame && !frame->collision && frame->error.empty());
+            return closing || (frame && frame->error.empty() && (!frame->collision || nextAhead < ahead.size()));
         });
         if (closing) {
             return;
         }
 
         const auto requested = frame;
+        if (requested->collision) {
+            const auto coordinate = ahead[nextAhead++];
+            if (std::ranges::find(cache, coordinate, &CachedRegion::coordinate) == cache.end()) {
+                activeRegion = coordinate;
+                const auto stop = activeWork.emplace().get_token();
+                lock.unlock();
+                buildRegion(requested->source, coordinate, stop);
+            }
+            continue;
+        }
         const auto pending = std::ranges::find(requested->regions, RegionStatus::pending, &RegionEntry::status);
         const auto stop = activeWork.emplace().get_token();
         if (pending == requested->regions.end()) {
@@ -109,10 +120,15 @@ void RegionStream::State::buildRegion(const Source& source, RegionCoordinate reg
     if (geometry && *geometry && (*geometry)->matter == source.matter && (*geometry)->box == box &&
         !stop.stop_requested()) {
         const auto faceCount = countFaces(**geometry);
-        product = std::make_shared<const RegionProduct>(RegionProduct{std::move(*geometry), faceCount, elapsed});
+        const auto& grid = **geometry;
+        const auto bytes = sizeof(RegionProduct) + sizeof(grid) + grid.voxelIndices.capacity() * sizeof(std::uint32_t) +
+                           grid.voxels.capacity() * sizeof(voxelGrid::Voxel) +
+                           grid.volumeContributions.capacity() * sizeof(world::VolumeContribution) +
+                           grid.exposedContributions.capacity() * sizeof(voxelGrid::ExposedContribution);
+        product = std::make_shared<const RegionProduct>(RegionProduct{std::move(*geometry), faceCount, bytes, elapsed});
     }
 
-    std::shared_ptr<const RegionProduct> retired;
+    std::list<CachedRegion> retired;
     const std::lock_guard lock(mutex);
     activeWork.reset();
     activeRegion.reset();
@@ -120,20 +136,24 @@ void RegionStream::State::buildRegion(const Source& source, RegionCoordinate reg
         return;
     }
 
-    // Only the same source, selection and requested coordinate can retain this work across a change.
+    // A speculative job may have become visible in the meantime. Only a complete frame admits speculation.
+    const bool fits = product && product->geometryBytes <= maximumGeometryBytes - frame->metrics.geometryBytes;
+    if (fits) {
+        retain(region, product, retired);
+    }
+    if (frame->collision) {
+        return;
+    }
     auto next = std::make_shared<Frame>(*frame);
     auto& entry = *std::ranges::find(next->regions, region, &RegionEntry::coordinate);
-    if (product) {
-        markReady(*next, entry, product, false);
-        cache.push_back({region, std::move(product)});
-        if (cache.size() > maximumCachedRegions) {
-            retired = std::move(cache.front().product);
-            cache.pop_front();
-        }
+    if (fits) {
+        markReady(*next, entry, std::move(product), false);
     } else {
         entry.status = RegionStatus::failed;
-        entry.error = geometry ? "Local terrain builder returned geometry from a different source or region"
-                               : (geometry.error().empty() ? "Local terrain geometry build failed" : geometry.error());
+        entry.error = product ? "Native terrain geometry exceeds memory budget"
+                      : geometry
+                          ? "Local terrain builder returned geometry from a different source or region"
+                          : (geometry.error().empty() ? "Local terrain geometry build failed" : geometry.error());
         next->error = entry.error;
     }
     frame = std::move(next);

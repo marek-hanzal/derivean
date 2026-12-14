@@ -69,8 +69,8 @@ std::expected<std::shared_ptr<const FlightRegion>, std::string> prepareRegion(
     return result;
 }
 
-std::expected<std::shared_ptr<const VoxelTerrain>, std::string> prepareNative(const engine::voxelStream::Source& source,
-                                                                              const engine::voxelStream::Frame& frame) {
+std::expected<void, std::string> prepareNative(FlightTerrain& terrain, const engine::voxelStream::Source& source,
+                                               const engine::voxelStream::Frame& frame, const FlightTerrain* previous) {
     if (frame.source != source || !frame.collision || !frame.error.empty()) {
         return std::unexpected("Native flight detail requires the matching complete region and collision frame");
     }
@@ -83,7 +83,22 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> prepareNative(co
         }
         geometries.push_back(entry.product->geometry);
     }
-    return prepareVoxelTerrain(geometries, *source.material);
+    terrain.nativeGeometry.assign(geometries.begin(), geometries.end());
+    terrain.nativeMaterial = source.material;
+    if (previous && previous->native && previous->revision == terrain.revision &&
+        previous->nativeMaterial.lock() == source.material &&
+        std::ranges::equal(previous->nativeGeometry, geometries, [](const auto& old, const auto& current) {
+            return old.lock() == current;
+        })) {
+        terrain.native = previous->native;
+        return {};
+    }
+    auto prepared = prepareVoxelTerrain(geometries, *source.material);
+    if (!prepared) {
+        return std::unexpected(prepared.error());
+    }
+    terrain.native = previous && previous->native && *previous->native == **prepared ? previous->native : *prepared;
+    return {};
 }
 } // namespace
 
@@ -100,7 +115,10 @@ std::expected<std::shared_ptr<const FlightTerrain>, std::string> prepareFlightTe
     auto terrain = std::make_shared<FlightTerrain>();
     terrain->revision = source.revision;
     std::unordered_map<const Region*, std::shared_ptr<const FlightRegion>> reusable;
-    if (previous && previous->revision.runIdentity == source.revision.runIdentity) {
+    if (previous && previous->revision.runIdentity != source.revision.runIdentity) {
+        previous = nullptr;
+    }
+    if (previous) {
         reusable.reserve(previous->regions.size());
         for (const auto& region : previous->regions) {
             reusable.emplace(region->source.get(), region);
@@ -127,11 +145,10 @@ std::expected<std::shared_ptr<const FlightTerrain>, std::string> prepareFlightTe
         terrain->regions.push_back(std::move(*prepared));
     }
     if (nativeFrame) {
-        auto prepared = prepareNative(source, *nativeFrame);
+        auto prepared = prepareNative(*terrain, source, *nativeFrame, previous);
         if (!prepared) {
             return std::unexpected(prepared.error());
         }
-        terrain->native = std::move(*prepared);
     }
     if (const auto pages = prepareFlightPages(*terrain, coverage, surfaceTiles, nativeFrame, previous); !pages) {
         return std::unexpected(pages.error());

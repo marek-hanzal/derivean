@@ -3,11 +3,21 @@
 #include "voxel-render/schema/FlightPage.hpp"
 #include "voxel-render/schema/FlightRegion.hpp"
 
+namespace derivean::engine::planetRun {
+class MaterialColumn;
+}
+
+namespace derivean::engine::voxelGrid {
+struct Geometry;
+}
+
 namespace derivean::render {
 struct FlightTerrain {
     engine::planetRun::Revision revision;
     std::vector<std::shared_ptr<const FlightRegion>> regions;
     std::shared_ptr<const VoxelTerrain> native;
     std::vector<FlightPage> pages;
+    std::weak_ptr<const engine::planetRun::MaterialColumn> nativeMaterial;
+    std::vector<std::weak_ptr<const engine::voxelGrid::Geometry>> nativeGeometry;
 };
 } // namespace derivean::render

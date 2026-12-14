@@ -47,5 +47,8 @@ inline Image renderImage(GraphicsDevice& graphics, const FlightView& view, const
     });
 }
 
+void checkSurfaceTiles(GraphicsDevice& graphics);
+void checkPlanet(GraphicsDevice& graphics);
+void checkTransfers(GraphicsDevice& graphics);
 void checkMotion(GraphicsDevice& graphics);
 } // namespace derivean::application::test::flightTerrain
