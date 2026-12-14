@@ -64,12 +64,12 @@ nlohmann::json invokeMcpTool(const nlohmann::json& parameters, const McpTools& t
     if (!name.starts_with("game_")) {
         return nullptr;
     }
+    if (name != "game_get_state" && name != "game_screenshot" && name != "game_start_planet" &&
+        tools.planet.read().phase == Phase::empty) {
+        return error("Operation unavailable. There is no planet. Use game_start_planet first.");
+    }
     const auto arguments = parseMcpArguments(parameters);
     if (!arguments) {
-        if (name != "game_get_state" && name != "game_screenshot" && name != "game_start_planet" &&
-            tools.planet.read().phase == Phase::empty) {
-            return error("Operation unavailable. There is no planet. Use game_start_planet first.");
-        }
         return error(arguments.error());
     }
     if (name == "game_screenshot") {

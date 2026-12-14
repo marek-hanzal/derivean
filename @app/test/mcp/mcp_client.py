@@ -47,7 +47,7 @@ class Client:
     def call(self, name, arguments=None, *, expect_error=False):
         result = self.request("tools/call", {"name": name, "arguments": arguments or {}})["result"]
         if expect_error:
-            assert result["isError"] and result["content"][0]["text"], result
+            assert result["isError"] and result["content"][0]["text"] and "structuredContent" not in result, result
             return
         assert not result.get("isError"), result
         data = result["structuredContent"]
