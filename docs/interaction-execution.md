@@ -12,9 +12,9 @@ The planner orders queries by owner and the binary64 representations of center, 
 contact crop. It reads identical queries once per evaluation. Workers receive the same immutable view and write
 separate slots. Once the queue joins, the law receives the readings in that stable order and supplies one
 `RefinementFluxBatch`. A contact proposal carries the reading's view and contact crop in
-`RefinementContactSelection`. The [S09e settlement](refinement-flux.md) verifies that selection against its own
-input view, reads the physical patch inside the crop, and shares the same patch and time overlap across both
-owners. The [neighborhood](../@simulation/src/interaction-neighborhood/fn/ReadInteractionNeighborhood.hpp) search
+`RefinementContactSelection`. The adapter verifies that the law selects a crop read from the current view for
+at least one of the endpoints. The [S09e settlement](refinement-flux.md) checks view identity again, reads the
+physical patch inside the crop, and shares the same patch and time overlap across both owners. The [neighborhood](../@simulation/src/interaction-neighborhood/fn/ReadInteractionNeighborhood.hpp) search
 sphere selects candidates and adds diagnostics. It does not define the applied area. Keep one physical rate for
 each contact and exact time slice.
 

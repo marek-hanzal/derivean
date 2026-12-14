@@ -10,6 +10,12 @@
 #include <utility>
 
 namespace derivean::engine::interaction {
+namespace detail {
+[[nodiscard]] std::expected<void, std::string> validateInteractionFluxSelections(
+    const world::MatterView& source, std::span<const simulation::InteractionNeighborhood> neighborhoods,
+    const simulation::refinement::RefinementFluxBatch& batch);
+} // namespace detail
+
 // Borrow an idle neighborhood queue, distinct from the queue executing S03. Both stages receive the same
 // immutable trial view and exact occurrence. The assembled batch is the only result that leaves the call.
 template <class Queue, class Plan, class Propose>
@@ -30,7 +36,14 @@ template <class Queue, class Plan, class Propose>
         if (!neighborhoods) {
             return std::unexpected(std::move(neighborhoods.error()));
         }
-        return std::invoke(propose, source, occurrence, std::span{std::as_const(*neighborhoods)});
+        auto batch = std::invoke(propose, source, occurrence, std::span{std::as_const(*neighborhoods)});
+        if (!batch) {
+            return std::unexpected(std::move(batch.error()));
+        }
+        if (auto valid = detail::validateInteractionFluxSelections(source, *neighborhoods, *batch); !valid) {
+            return std::unexpected(std::move(valid.error()));
+        }
+        return batch;
     };
 }
 } // namespace derivean::engine::interaction
