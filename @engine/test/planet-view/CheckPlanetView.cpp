@@ -14,10 +14,6 @@ using namespace planetView;
 constexpr double aspectRatio = 1.6;
 constexpr double epsilon = std::numeric_limits<double>::epsilon();
 
-Source sourceOf(const planetRun::Snapshot& snapshot) {
-    return {snapshot.sample->matter, snapshot.material, snapshot.mechanics, snapshot.reference};
-}
-
 void compareReading(const Reading& reading, const Reading& expected) {
     require(reading.reference.fields == expected.reference.fields &&
                 reading.reference.centerOfMassMeters == expected.reference.centerOfMassMeters &&
@@ -31,6 +27,17 @@ void compareReading(const Reading& reading, const Reading& expected) {
                 reading.gravity.potentialJoulesPerKilogram == expected.gravity.potentialJoulesPerKilogram &&
                 reading.meanGravityMetersPerSecondSquared == expected.meanGravityMetersPerSecondSquared,
             "inspector changed the S05 probe or volume mean");
+    require(reading.velocityMetersPerSecond == expected.velocityMetersPerSecond &&
+                reading.resultantMetersPerSecondSquared == expected.resultantMetersPerSecondSquared &&
+                reading.acceleration.has_value() == expected.acceleration.has_value(),
+            "motion read changed the site velocity, net acceleration or availability");
+    if (expected.acceleration) {
+        require(reading.acceleration->pressureMetersPerSecondSquared ==
+                        expected.acceleration->pressureMetersPerSecondSquared &&
+                    reading.acceleration->gravityMetersPerSecondSquared ==
+                        expected.acceleration->gravityMetersPerSecondSquared,
+                "pressure or gravity vector differs from the selected S10 volume");
+    }
     if (!expected.material) {
         require(!reading.material && !reading.state && !reading.ironMassPercent && !reading.liquidMassPercent,
                 "vacuum has a material reading");
@@ -66,6 +73,16 @@ double expectedValue(const Source& source, std::uint32_t point, Layer layer) {
         return liquidPercent(source.material[point], material.massKilograms);
     case Layer::gravity:
         return world::computeVectorLength(source.mechanics.volumes.at(point).meanAccelerationMetersPerSecondSquared);
+    case Layer::pressureAcceleration:
+        return world::computeVectorLength(source.motion()->acceleration.at(point).pressureMetersPerSecondSquared);
+    case Layer::gravityAcceleration:
+        return world::computeVectorLength(source.motion()->acceleration.at(point).gravityMetersPerSecondSquared);
+    case Layer::resultantAcceleration: {
+        const auto& [pressure, gravity] = source.motion()->acceleration.at(point);
+        return world::computeVectorLength(world::addVectors(pressure, gravity));
+    }
+    case Layer::speed:
+        return world::computeVectorLength(material.velocityMetersPerSecond);
     }
     throw std::runtime_error("unknown projection layer");
 }
@@ -123,11 +140,13 @@ void checkSurfaceZoom(const Source& source, View view, const Selection& hit) {
 }
 
 void checkSection(const planetRun::Snapshot& snapshot, View view) {
-    const auto source = sourceOf(snapshot);
+    const Source source{snapshot};
     const auto& selection = view.selection.value();
     compareReading(checked(inspect(source, selection)), directReading(snapshot, selection));
+    require(source.motion(), "committed planet lacks endpoint accelerations");
     for (Layer layer :
-         {Layer::iron, Layer::temperature, Layer::pressure, Layer::density, Layer::liquid, Layer::gravity}) {
+         {Layer::iron, Layer::temperature, Layer::pressure, Layer::density, Layer::liquid, Layer::gravity,
+          Layer::pressureAcceleration, Layer::gravityAcceleration, Layer::resultantAcceleration, Layer::speed}) {
         view.layer = layer;
         const auto cut = checked(project(source, view, aspectRatio));
         require(cut.fields == source.matter->fields && cut.section && cut.section->fields == cut.fields &&
@@ -164,7 +183,7 @@ void checkTurning(const Source& source, View view) {
 }
 
 void enterSection(const planetRun::Snapshot& snapshot, View& view) {
-    const auto source = sourceOf(snapshot);
+    const Source source{snapshot};
     const auto unobserved = directReading(snapshot, {siteMeters});
     compareReading(checked(inspect(source, {siteMeters})), unobserved);
     const auto first = checked(project(source, view, aspectRatio));
@@ -209,7 +228,7 @@ void checkPlanetView(const planetRun::Snapshot& snapshot, planetView::View& view
         enterSection(snapshot, view);
     }
     checkSection(snapshot, view);
-    const auto source = sourceOf(snapshot);
+    const Source source{snapshot};
     const Source detached{source.matter, source.material, source.mechanics, source.reference};
     require(!inspect(detached, {siteMeters}) && !project(detached, view, aspectRatio),
             "equal S04 values without an inventory binding must not produce a physical reading");
