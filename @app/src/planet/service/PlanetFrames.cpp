@@ -18,6 +18,15 @@ bool sameOperation(const std::optional<engine::planetStorage::Operation>& previo
                                : !previous && !current;
 }
 
+void rememberSelection(engine::planetView::Selection& selection, const engine::planetView::Reading& reading) {
+    if ((selection.materialOrigin && selection.materialOrigin->siteMeters == reading.positionMeters) ||
+        selection.vacantOriginMeters == reading.positionMeters) {
+        return;
+    }
+    selection.materialOrigin = reading.trackedMaterial;
+    selection.vacantOriginMeters = reading.material ? std::nullopt : std::optional{reading.positionMeters};
+}
+
 void readInspectorNeighborhoods(PlanetFrame& frame, const PlanetFrame* previous) {
     if (!frame.inspectorVisible || !frame.status.snapshot || !frame.selection) {
         return;
@@ -102,12 +111,25 @@ double PlanetControl::aspectRatio() const {
 }
 
 PlanetControl::Result PlanetControl::setView(engine::planetView::View view) {
+    return applyView(std::move(view), nullptr);
+}
+
+PlanetControl::Result PlanetControl::applyView(engine::planetView::View view,
+                                               const engine::planetRun::Snapshot* pickedFrom) {
     if (localTerrainActive()) {
         return std::unexpected("Return to the globe or cut to edit that view.");
     }
     auto status = readWithStorage();
     if (!status.run.snapshot) {
         return std::unexpected("No planet available.");
+    }
+    // A worker can commit between presentation and the click. Only that case needs two readings.
+    if (pickedFrom && view.selection && pickedFrom != status.run.snapshot.get()) {
+        auto displayed = engine::planetView::inspect(planetSource(*pickedFrom), *view.selection);
+        if (!displayed) {
+            return std::unexpected(displayed.error());
+        }
+        rememberSelection(*view.selection, *displayed);
     }
     const auto source = planetSource(*status.run.snapshot);
     // A queued cut or turn may already differ from the image used for a click.
@@ -129,10 +151,7 @@ PlanetControl::Result PlanetControl::setView(engine::planetView::View view) {
     // Only an accepted edit can start following a volume. Passive frames retain the original bookmark.
     auto& selection = (*frame)->view.selection;
     if (selection && (*frame)->selection) {
-        auto& origin = selection->materialOrigin;
-        if (!origin || origin->siteMeters != selection->positionMeters) {
-            origin = (*frame)->selection->trackedMaterial;
-        }
+        rememberSelection(*selection, *(*frame)->selection);
     }
     view_ = (*frame)->view;
     prepared_ = std::move(*frame);

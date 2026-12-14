@@ -1,6 +1,8 @@
 #include "motion-contact/fn/ConstrainMotionAcceleration.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "motion-contact/fn/ClosedContacts.hpp"
+#include "motion-contact/fn/ConstrainMotionDrift.hpp"
+#include "motion-contact/fn/DriftOpening.hpp"
 #include "moving-contact/fn/SweptContact.hpp"
 #include <algorithm>
 #include <limits>
@@ -11,10 +13,12 @@ using Rates = std::vector<CornerVectors>;
 
 std::expected<bool, MotionError> correctReaction(const ContactPatch& patch, const ContactConstraint& row,
                                                  const MotionMesh& mesh, std::span<const double> masses,
-                                                 Rates& acceleration, double& reaction) {
+                                                 Rates& acceleration, double& reaction, double rate, bool finiteDrift) {
     const auto& contact = patch.contact;
-    const auto rate = normalRate(contact, row, acceleration);
-    if (reaction == 0 && rate >= 0) {
+    if (!std::isfinite(rate)) {
+        return std::unexpected(MotionError{"invalid rotating contact chord", contact.firstPoint});
+    }
+    if ((finiteDrift || reaction == 0) && rate >= 0) {
         return false;
     }
     const auto response = contactResponse(contact, row, mesh, masses);
@@ -36,6 +40,18 @@ std::expected<bool, MotionError> correctReaction(const ContactPatch& patch, cons
         const double higher = std::nextafter(reaction, std::numeric_limits<double>::infinity());
         change = std::max(change, higher - reaction);
     }
+    if (finiteDrift) {
+        const auto magnitude = [&](std::size_t owner, const CornerVectors& loads) {
+            double maximum = 0;
+            for (std::size_t corner = 0; corner < 4; ++corner) {
+                maximum = std::max(maximum, std::abs(computeDotProduct(acceleration[owner][corner], loads[corner])));
+            }
+            return maximum;
+        };
+        const double scale = std::max(magnitude(contact.firstPoint, row[0]), magnitude(contact.secondPoint, row[1]));
+        change =
+            std::max(change, (std::nextafter(scale, std::numeric_limits<double>::infinity()) - scale) / inverseMass);
+    }
     reaction += change;
     for (std::size_t owner = 0; owner < acceleration.size(); ++owner) {
         for (std::size_t corner = 0; corner < 4; ++corner) {
@@ -48,7 +64,8 @@ std::expected<bool, MotionError> correctReaction(const ContactPatch& patch, cons
 
 std::expected<void, MotionError> solveReactions(const world::MatterView& atContact, const MotionMesh& mesh,
                                                 std::span<const double> masses, std::span<const ContactPatch> patches,
-                                                Rates& acceleration, std::stop_token cancellation) {
+                                                Rates& acceleration, std::stop_token cancellation,
+                                                const MotionStage* start, double seconds) {
     const auto& volumes = atContact->fields->extents;
     std::vector<std::vector<double>> reactions;
     for (const auto& patch : patches) {
@@ -62,7 +79,7 @@ std::expected<void, MotionError> solveReactions(const world::MatterView& atConta
             if (cancellation.stop_requested()) {
                 return std::unexpected(MotionError{"resting contact cancelled", first});
             }
-            if (patch.rows.size() < 4 &&
+            if (!start && patch.rows.size() < 4 &&
                 std::ranges::all_of(reactions[index],
                                     [](double load) {
                                         return load == 0;
@@ -77,7 +94,10 @@ std::expected<void, MotionError> solveReactions(const world::MatterView& atConta
                 if (normalRate(patch.contact, row, mesh.velocities) != 0) {
                     continue;
                 }
-                const auto update = correctReaction(patch, row, mesh, masses, acceleration, reactions[index][site]);
+                const auto rate = start ? driftOpening(*start, patch.contact, row, acceleration, seconds)
+                                        : normalRate(patch.contact, row, acceleration);
+                const auto update = correctReaction(patch, row, mesh, masses, acceleration, reactions[index][site],
+                                                    rate, start != nullptr);
                 if (!update) {
                     return std::unexpected(update.error());
                 }
@@ -91,11 +111,11 @@ std::expected<void, MotionError> solveReactions(const world::MatterView& atConta
     return std::unexpected(
         MotionError{"resting contact reaction did not converge", patches.front().contact.firstPoint});
 }
-} // namespace
 
-std::expected<void, MotionError> constrainMotionAcceleration(const world::MatterView& atContact, const MotionMesh& mesh,
-                                                             std::span<const double> massesKilograms,
-                                                             MotionForces& forces, std::stop_token cancellation) try {
+std::expected<void, MotionError> applyReaction(const world::MatterView& atContact, const MotionMesh& mesh,
+                                               std::span<const double> massesKilograms, MotionForces& forces,
+                                               std::stop_token cancellation, const MotionStage* start,
+                                               double seconds) try {
     const auto count = mesh.nodes.size();
     if (!atContact || !atContact->fields || count != atContact->fields->extents.size() ||
         count != mesh.velocities.size() || count != forces.accelerationMetersPerSecondSquared.size() ||
@@ -110,7 +130,8 @@ std::expected<void, MotionError> constrainMotionAcceleration(const world::Matter
         return {};
     }
     auto acceleration = forces.accelerationMetersPerSecondSquared;
-    const auto solved = solveReactions(atContact, mesh, massesKilograms, *patches, acceleration, cancellation);
+    const auto solved =
+        solveReactions(atContact, mesh, massesKilograms, *patches, acceleration, cancellation, start, seconds);
     if (!solved) {
         return solved;
     }
@@ -133,5 +154,22 @@ std::expected<void, MotionError> constrainMotionAcceleration(const world::Matter
     return std::unexpected(MotionError{"insufficient storage for resting contact"});
 } catch (const std::length_error&) {
     return std::unexpected(MotionError{"resting contact storage capacity exceeded"});
+}
+} // namespace
+
+std::expected<void, MotionError> constrainMotionAcceleration(const world::MatterView& atContact, const MotionMesh& mesh,
+                                                             std::span<const double> massesKilograms,
+                                                             MotionForces& forces, std::stop_token cancellation) {
+    return applyReaction(atContact, mesh, massesKilograms, forces, cancellation, nullptr, 0);
+}
+
+std::expected<void, MotionError> constrainMotionDrift(const MotionStage& start, double durationSeconds,
+                                                      MotionForces& forces, std::stop_token cancellation) {
+    const auto& field = start.gravity.mechanics.field;
+    if (!field || !(durationSeconds > 0) || !std::isfinite(durationSeconds)) {
+        return std::unexpected(MotionError{"invalid resting contact interval"});
+    }
+    return applyReaction(start.matter, start.mesh, field->massesKilograms, forces, cancellation, &start,
+                         durationSeconds);
 }
 } // namespace derivean::simulation::motion

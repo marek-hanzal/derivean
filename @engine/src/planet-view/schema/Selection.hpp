@@ -13,5 +13,7 @@ struct Selection {
     std::optional<world::Vector3Double> anchorMeters{};
     // Independent of the fixed-site query. Starting or restoring a run discards this observation.
     std::optional<MaterialObservation> materialOrigin{};
+    // A selected gap stays untracked even when matter later enters it. A new pick starts a new selection.
+    std::optional<world::Vector3Double> vacantOriginMeters{};
 };
 } // namespace derivean::engine::planetView

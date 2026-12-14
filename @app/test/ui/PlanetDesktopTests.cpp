@@ -172,12 +172,13 @@ void checkTime(const Player& player) {
             "jump lost fixed site or time");
     verifyDesktopNeighborhoods(player, frame);
     const auto report = ui::element(player.document, "readings").GetInnerRML();
-    require(frame.view.selection->materialOrigin && report.contains("Following volume") &&
-                (frame.selection->trackedMaterial
-                     ? report.contains("Centroid displacement") && report.contains("Volume change") &&
-                           report.contains("Temperature change")
-                     : report.contains("no longer be identified")),
-            "the inspector lost the selected material history or silently rebound it");
+    require(frame.view.selection->materialOrigin && frame.selection->trackedMaterial &&
+                frame.selection->trackedMaterial->point == frame.view.selection->materialOrigin->point &&
+                frame.view.selection->materialOrigin->revision == 3 &&
+                frame.selection->trackedMaterial->revision == 6 && report.contains("Following volume") &&
+                report.contains("Centroid displacement") && report.contains("Volume change") &&
+                report.contains("Temperature change"),
+            "the inspector lost the selected material history or a measured change");
     player.key(SDLK_N);
     player.update();
     require(!player.planet.presented() && player.planet.inspectorVisible() && !player.desktop.inspectorVisible() &&
@@ -212,6 +213,7 @@ bool verifyPlanetDesktop(render::device::GraphicsDevice& graphics, const input::
     try {
         withDesktopPlayer(graphics, events, checkStorageWithoutPlanet);
         withDesktopPlayer(graphics, events, verifyDesktopZeroAmplitude);
+        withDesktopPlayer(graphics, events, verifyPlanetBoundaries);
         withDesktopPlayer(graphics, events, [](const Player& player) {
             createDesktopPlanet(player);
             checkInputs(player);
