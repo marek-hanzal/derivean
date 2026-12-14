@@ -54,7 +54,8 @@ void checkSurfacePage() {
             "invalid page, coordinate, face or material was truncated");
 }
 
-void checkSurfaceWords(VoxelIndex page, const terrainDetail::SurfaceTile& tile, std::vector<std::uint32_t>& packed) {
+void checkSurfaceWords(VoxelIndex page, const terrainDetail::SurfaceTile& tile,
+                       std::pmr::vector<std::uint32_t>& packed) {
     const auto lower = tile.box.lower;
     const auto column = static_cast<unsigned>(lower.coordinateX - page.coordinateX);
     const auto row = static_cast<unsigned>(lower.coordinateY - page.coordinateY);

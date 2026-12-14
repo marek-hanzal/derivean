@@ -1,4 +1,5 @@
 #include "CheckSurfacePage.hpp"
+#include "PageAllocationCounter.hpp"
 #include "TerrainControls.hpp"
 #include "terrain-surface/fn/SurfacePage.hpp"
 #include "voxel-grid/fn/VoxelBoxLayout.hpp"
@@ -28,8 +29,15 @@ std::size_t compareNative(const SurfaceTile& tile) {
                                          tile.geometry->cells.capacity() * sizeof(terrainDetail::SurfaceCell) +
                                          tile.geometry->exposures.capacity() * sizeof(voxelGrid::ExposedContribution),
             "missing surface geometry or incorrect allocation accounting");
-    std::vector<std::uint32_t> words;
-    checkSurfaceWords(terrainDetail::surfacePageOrigin(tile.box.lower), tile, words);
+    PageAllocationCounter counter;
+    std::size_t reservedBytes = 0;
+    {
+        std::pmr::vector<std::uint32_t> words(&counter);
+        words.reserve(tile.faceCount);
+        checkSurfaceWords(terrainDetail::surfacePageOrigin(tile.box.lower), tile, words);
+        reservedBytes = words.capacity() * sizeof(std::uint32_t);
+    }
+    require(counter.balanced(tile.faceCount ? 1 : 0, reservedBytes), "unexpected wall allocation or lifetime");
     const auto reference = checked(voxelGrid::buildGeometry(tile.source.matter, tile.box));
     std::vector<bool> visited(reference->voxelIndices.size());
     std::size_t faces = 0;
