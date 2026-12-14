@@ -1,14 +1,11 @@
 #include "CheckRestoredPlanet.hpp"
-#include "hydrostatic-geometry/fn/HydrostaticGeometry.hpp"
+#include "ProductionControl.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-refinement/fn/RefineMatter.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
 #include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "planet-run/RunExpectations.hpp"
-#include "thermodynamics/constant/ComponentKeys.hpp"
-#include "thermodynamics/fn/ComponentLaws.hpp"
-#include "thermodynamics/fn/Mixture.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -26,28 +23,20 @@ void rejects(const planetArchive::Archive& archive, std::string_view expected) {
 }
 
 planetArchive::Archive partitionedPlanet() {
-    namespace thermal = simulation::thermodynamics;
-    const std::array components{world::ComponentMass{thermal::ironComponent, 1e12}};
-    const std::array laws{thermal::ironLaw()};
-    const auto iron = thermal::evaluateAtPressureAndTemperature(components, laws, 1e9, 1000);
-    require(iron.has_value(), "cannot prepare the S04 iron control");
-    const simulation::hydrostatic::GeometryLayer shell{components, iron->volumeCubicMeters, iron->internalEnergyJoules};
-    const std::array shells{shell, shell, shell, shell};
-    auto geometry = simulation::hydrostatic::buildHydrostaticGeometry(shells, 0, 0);
-    require(geometry.has_value(), "cannot build a 200-support control");
-    const auto source = checked(world::makeMatterView(geometry->points, 2, geometry->layout));
-    const auto& first = geometry->points.front().extent;
-    const auto neighbor = std::ranges::find_if(geometry->points, [&](const world::MaterialPointInput& point) {
+    auto geometry = productionControlGeometry();
+    const auto source = checked(world::makeMatterView(geometry.points, 2, geometry.layout));
+    const auto& first = geometry.points.front().extent;
+    const auto neighbor = std::ranges::find_if(geometry.points, [&](const world::MaterialPointInput& point) {
         return std::ranges::count_if(first.cornersMeters,
                                      [&](world::Vector3Double corner) {
                                          return std::ranges::contains(point.extent.cornersMeters, corner);
                                      }) == 3 &&
                point.extent.cornersMeters.front() == world::Vector3Double{};
     });
-    require(neighbor != geometry->points.end(), "no adjacent support in the central layer");
-    const auto second = static_cast<std::uint32_t>(neighbor - geometry->points.begin());
+    require(neighbor != geometry.points.end(), "no adjacent support in the central layer");
+    const auto second = static_cast<std::uint32_t>(neighbor - geometry.points.begin());
     const auto refined = checked(world::refineMatter(source, std::array{std::uint32_t{0}, second}));
-    auto layers = std::move(geometry->layerByPoint);
+    auto layers = std::move(geometry.layerByPoint);
     layers.resize(refined.matter->fields->extents.size());
     for (const auto& change : refined.changes) {
         for (const auto child : change.childPoints) {
@@ -98,7 +87,11 @@ void checkRestoredPlanet() {
 
     auto wrongBalance = archive;
     auto wrongBalanceFields = std::make_shared<world::MaterialFields>(*archive.matter);
-    wrongBalanceFields->components[wrongBalanceFields->componentOffsets[200]].kilograms *= 1.01;
+    // Keep the global mass of Fe to isolate the broken sibling relation.
+    auto& childIron = wrongBalanceFields->components[wrongBalanceFields->componentOffsets[200]].kilograms;
+    const double movedKilograms = childIron / 1024;
+    childIron += movedKilograms;
+    wrongBalanceFields->components[wrongBalanceFields->componentOffsets[199]].kilograms -= movedKilograms;
     wrongBalance.matter = std::move(wrongBalanceFields);
     rejects(wrongBalance, "disagree on layer, component density or internal energy density");
 
@@ -128,20 +121,18 @@ void checkRestoredPlanet() {
     moving.matter = movingFields;
     rejects(moving, "Production planet point 0 must be at rest");
 
-    auto movingStatus = status;
-    auto movingSnapshot = std::make_shared<planetRun::Snapshot>(snapshot);
-    auto movingSample = std::make_shared<seededPlanet::Store::Sample>(*snapshot.sample);
-    auto movingMatter = std::make_shared<world::MatterSnapshot>(*snapshot.sample->matter);
-    movingMatter->fields = moving.matter;
-    movingSample->matter = std::move(movingMatter);
-    movingSnapshot->sample = std::move(movingSample);
-    movingStatus.snapshot = std::move(movingSnapshot);
-    const auto rejectedCapture = planetRestoration::encode(movingStatus);
+    const auto rejectedCapture = planetRestoration::encode(captureWithFields(status, moving.matter));
     require(!rejectedCapture && rejectedCapture.error().contains("Production planet point 0 must be at rest"),
             "production capture accepted opposing local impulses");
 
     auto missingChild = archive;
     auto missingChildFields = std::make_shared<world::MaterialFields>(*archive.matter);
+    // Keep the missing owner's stock in an untouched point so only the geometry is incomplete.
+    const auto missingAmounts = world::pointComponents(*archive.matter, archive.matter->extents.size() - 1);
+    const auto recipient = missingChildFields->componentOffsets[199];
+    for (std::size_t component = 0; component < missingAmounts.size(); ++component) {
+        missingChildFields->components[recipient + component].kilograms += missingAmounts[component].kilograms;
+    }
     missingChildFields->extents.pop_back();
     missingChildFields->internalEnergyJoules.pop_back();
     missingChildFields->momentumKilogramMetersPerSecond.pop_back();
