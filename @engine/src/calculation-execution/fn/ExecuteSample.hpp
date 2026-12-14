@@ -14,7 +14,16 @@ template <class Graph, class Time, class Continuation, class Prepared, class Bin
         store, {}, prepared.after, std::move(bindings), std::move(roots), limits};
     if (!base || !validatePreparedSample(base->time, prepared)) {
         attempt.invalid = ExecutionFailure{attempt.current, "invalid sample time transition"};
-    } else if (auto result = detail::prepare(attempt, base); !result) {
+        return attempt;
+    }
+    if constexpr (decltype(attempt)::preservesSpatialFields) {
+        auto frame = attempt.bindings.validateFrame(prepared.physical, attempt.roots);
+        if (!frame) {
+            attempt.invalid = ExecutionFailure{attempt.current, frame.error()};
+            return attempt;
+        }
+    }
+    if (auto result = detail::prepare(attempt, base); !result) {
         attempt.invalid = result.error();
     }
     return attempt;

@@ -1,0 +1,47 @@
+# Adaptive sample execution checks
+
+The [S09e checks](../@engine/test/spatial-accuracy/adaptive/AdaptiveChecks.cpp) run the S02 plan through S03 with prescribed law inputs and an ordinary S09d matter view. They use the separate spatial accuracy executable. The [refinement policy](refinement-requests.md), [material restriction](material-refinement.md) and [contact settlement](refinement-flux.md) define the production contracts.
+
+## Control geometry and independent answers
+
+The lane starts at planet-frame XYZ `(64, −32, 16) m`. Three unit cubes fill local X from 0 to 3 m. An independent cube fills 3.25 to 4.25 m. All cubes fill local Y and Z from 0 to 1 m and use six tetrahedra each. Each owner carries 1 kg of the first component, 2 kg of the second, and 100 J of internal energy. The first cube also carries a 12 J/m⁴ energy density gradient along X, with zero integral of its affine correction on each initial owner. Total occupation is 4 m³, the gap has zero occupation, and the total inventory is 24 kg, 48 kg and 2,400 J with zero momentum.
+
+The imposed 2 J/(m²·s) transfer crosses the face at local X = 1 m. Its area is 1 m² independently of the partition. Two accepted one-second substeps therefore leave 596 J in the first cube and 604 J in the second. An absolute tolerance of 10⁻¹⁰ J covers rounding of stored and integrated child energies. The control checks the exact clock increment, material revision and replay separately from that physical tolerance.
+
+The law inputs supply a closed energy density bound below 650 J/m³. The moving stimulus supplies a separate bound of 0.125 W above its 0.0625 W activity threshold. The test attributes the stimulus to internal evolution or inflow at different visits. These are prescribed signals for the control. The accuracy box has a reach of 0.375 m and the control asks for maximum owner volume of 0.125 m³. An initial tetrahedron has volume 1/6 m³ and its two children have volume 1/12 m³ each.
+
+## Rollback, replay and neighboring reads
+
+The same two-second sample runs with temporal subdivision first and with material restriction first. The replay compares the exact field and geometry bits, index, clock and continuation with one worker, three workers, reversed ready-batch order and partial work allowances. A following step reuses the retained fields and applies the same contact calculation. The subinterval entry check verifies that an invalid child root leaves the current lease intact.
+
+A private refinement precedes both an evaluation-budget failure and a prescribed transfer failure. A newer attempt also commits a different partition between completion and collection of an older batch. Each failed or superseded attempt must leave the authoritative sample intact. An omitted incoming-signal bound must produce a rejection. Two equal requests must fit the measured single-request budget and commit the same bits. Two requests that claim equivalence with different costs must be rejected.
+
+A read centered at local X = 1.5 m uses either a 0.375 m or a 0.875 m reach. Only the wider box touches the changed owners on the first metre. A stale evaluation at the contact proposes a transfer of 1 J, while reevaluation from the refined support proposes 2 J. Only the latter may enter the accepted ledger. A fresh calculation that rebuilds the refined spatial index must commit the same bits. The case also submits a proposed transfer across the open gap and verifies 600 J in the detached body after the step.
+
+## Reproduction and costs
+
+Run from the repository root.
+
+```sh
+(cd @app && xmake f -m release -y && xmake build -j 2 derivean-spatial-accuracy-tests)
+.out/engine/derivean-spatial-accuracy-tests
+```
+
+The `S09e passage` line reports owner count, retained field and index storage, copied field payload, graph evaluations, reader invalidations and peak candidate bytes tracked by the executive. The active site visits local X intervals starting at 0, 1, 2, 1 and 0 m, then repeats the same route. Each first visit to a station adds six volumes. The last two visits and the second trip should add zero. The detached cube and the 0.25 m gap bound the region that can change under this stimulus.
+
+The `S09e quiet step` line reports the median of seven serial steps from each fixed snapshot. It compares the original 24 owners with the retained partition at the same physical input, after removing the stimulus. Use the evaluation and byte counts to compare builds. Wall time varies with host load. Candidate bytes cover the simultaneous material and index payloads and tracked work storage. This measure omits allocator overhead and temporary exact-arithmetic allocations.
+
+## Release measurement on macOS arm64
+
+With executive revision `48f5fdcc`, the first trip changed the owner count from 24 to 42 and retained field plus index storage from 8,224 to 11,472 bytes. The second trip stayed at 42 owners and 11,472 bytes.
+
+| Measure | First trip | Repeat trip |
+| --- | ---: | ---: |
+| Copied field payload | 53,360 B | 39,560 B |
+| Graph evaluations | 21 | 15 |
+| Invalidated reader slots | 3 | 0 |
+| Peak accounted candidate memory | 33,408 B | 22,944 B |
+
+The quiet step took a median of 1.54 ms on the coarse snapshot and 2.92 ms with the retained partition. Both did three graph evaluations. Copied field payload rose from 4,552 to 7,912 bytes. A focused executable running the complete adaptive group finished in 0.16 s elapsed with a maximum resident set of 4,128,768 bytes measured by macOS `/usr/bin/time -lp`. The process figure includes the executable and all adaptive controls.
+
+The original executive from `10bcee3c` with settlement from `92adb629` refused publication for two equal candidates at the single-request budget of 486 work units. Revision `48f5fdcc` accepted both forms with the same work and identical committed state.

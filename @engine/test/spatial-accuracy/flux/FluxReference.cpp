@@ -2,12 +2,17 @@
 
 #include "FluxFixture.hpp"
 #include "matter-field/fn/MaterialField.hpp"
+#include "matter-field/schema/MaterialFieldGradient.hpp"
+#include "matter-field/schema/MaterialFieldSample.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
+#include "matter-query/schema/VolumeReading.hpp"
 #include "matter/fn/MaterialFields.hpp"
+#include "matter/schema/ComponentMass.hpp"
 #include "spatial-accuracy/SpatialReadingFixtures.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -27,6 +32,7 @@ struct Inventory {
     double kineticEnergyJoules;
     Vector3Double momentumKilogramMetersPerSecond;
     Vector3Double angularMomentumKilogramMetersSquaredPerSecond;
+    Vector3Double internalEnergyMomentJouleMeters;
 };
 
 void compareTransfer(double actual, double expected, double scale, std::string_view quantity) {
@@ -56,27 +62,40 @@ Inventory readInventory(const world::MatterView& view, std::uint32_t point, Vect
                         fields.internalEnergyJoules.at(point),
                         0,
                         fields.momentumKilogramMetersPerSecond.at(point),
+                        {},
                         {}};
-    const double density = (inventory.massesKilograms[0] + inventory.massesKilograms[1]) / volume;
-    const auto accumulate = [&](Vector3Double positionMeters, Vector3Double armMeters, double weight) {
-        const auto sample = checked(world::sampleMaterialField(fields, point, positionMeters), "read owner quadrature");
-        compareTransfer(sample.densityKilogramsPerCubicMeter, density, density, "quadrature density (kg/m^3)");
-        const auto momentumDensity = sample.momentumKilogramMetersPerSecondPerCubicMeter;
+    const auto accumulate = [&](double massDensity, double internalEnergyDensity, Vector3Double momentumDensity,
+                                Vector3Double armMeters, double weight) {
+        require(massDensity > 0, "fixture quadrature lost occupied velocity");
+        compareVector(world::scaleVector(momentumDensity, 1 / massDensity), transportVelocityMetersPerSecond, 2,
+                      "constant transport velocity at the quadrature node (m/s)");
         inventory.kineticEnergyJoules +=
-            weight * volume * 0.5 * world::computeVectorLengthSquared(momentumDensity) / density;
+            weight * volume * 0.5 * world::computeVectorLengthSquared(momentumDensity) / massDensity;
         inventory.angularMomentumKilogramMetersSquaredPerSecond = world::addVectors(
             inventory.angularMomentumKilogramMetersSquaredPerSecond,
             world::scaleVector(world::computeCrossProduct(armMeters, momentumDensity), weight * volume));
+        inventory.internalEnergyMomentJouleMeters =
+            world::addVectors(inventory.internalEnergyMomentJouleMeters,
+                              world::scaleVector(armMeters, internalEnergyDensity * weight * volume));
     };
     Vector3Double centerArmMeters{};
+    Vector3Double centerMomentumDensity{};
+    double centerMassDensity = 0;
+    double centerInternalEnergyDensity = 0;
     // These weights reproduce the simplex means E[lambda_i^2] = 1/10 and E[lambda_i lambda_j] = 1/20.
-    // With uniform density, both the kinetic and the angular integrands are quadratic in the barycentric weights.
+    // Evaluate the centroid densities by affine interpolation to avoid rounding an absolute sample position.
     for (const auto& corner : corners) {
+        const auto cornerSample = checked(world::sampleMaterialField(fields, point, corner), "read owner quadrature");
         const auto armMeters = world::subtractVectors(corner, originMeters);
         centerArmMeters = world::addVectors(centerArmMeters, world::scaleVector(armMeters, 0.25));
-        accumulate(corner, armMeters, 1.0 / 20);
+        const auto momentumDensity = cornerSample.momentumKilogramMetersPerSecondPerCubicMeter;
+        centerMomentumDensity = world::addVectors(centerMomentumDensity, world::scaleVector(momentumDensity, 0.25));
+        centerMassDensity += 0.25 * cornerSample.densityKilogramsPerCubicMeter;
+        centerInternalEnergyDensity += 0.25 * cornerSample.internalEnergyJoulesPerCubicMeter;
+        accumulate(cornerSample.densityKilogramsPerCubicMeter, cornerSample.internalEnergyJoulesPerCubicMeter,
+                   momentumDensity, armMeters, 1.0 / 20);
     }
-    accumulate(world::addVectors(originMeters, centerArmMeters), centerArmMeters, 4.0 / 5);
+    accumulate(centerMassDensity, centerInternalEnergyDensity, centerMomentumDensity, centerArmMeters, 4.0 / 5);
     return inventory;
 }
 
@@ -99,6 +118,10 @@ void compareChange(const Inventory& before, const Inventory& after, const Invent
                   expected.angularMomentumKilogramMetersSquaredPerSecond,
                   world::computeVectorLength(before.angularMomentumKilogramMetersSquaredPerSecond),
                   prefix + " angular momentum (kg m^2/s)");
+    compareVector(world::subtractVectors(after.internalEnergyMomentJouleMeters, before.internalEnergyMomentJouleMeters),
+                  expected.internalEnergyMomentJouleMeters,
+                  world::computeVectorLength(before.internalEnergyMomentJouleMeters),
+                  prefix + " internal energy first moment (J m)");
 }
 } // namespace
 
@@ -120,16 +143,17 @@ void checkFluxState(const world::MatterView& before, const world::MatterView& af
         beforeKineticJoules += beforePoint.kineticEnergyJoules;
         afterKineticJoules += afterPoint.kineticEnergyJoules;
         compareChange(beforePoint, afterPoint, expected, point);
-        require(world::fieldGradient(world::pointFieldGradients(*after->fields, point),
-                                     world::MaterialFieldQuantity::internalEnergy) == Vector3Double{0, 0, 1},
-                "affine internal energy derivative changed during exchange");
     };
     for (std::size_t index = 0; index < finePoints.size(); ++index) {
         const double weight = weightsSquareMeterSeconds[index];
         const Vector3Double impulse{0, 0, 3 * weight};
         const auto arm = world::subtractVectors(centersMeters[index], angularOriginMeters);
         const auto angularImpulse = world::computeCrossProduct(arm, impulse);
-        checkPoint(finePoints[index], {{weight, 0.5 * weight}, 8 * weight, 3 * weight, impulse, angularImpulse});
+        const auto energyMoment = world::scaleVector(arm, 8 * weight);
+        checkPoint(finePoints[index],
+                   {{weight, 0.5 * weight}, 8 * weight, 3 * weight, impulse, angularImpulse, energyMoment});
+        coarseChange.internalEnergyMomentJouleMeters =
+            world::subtractVectors(coarseChange.internalEnergyMomentJouleMeters, energyMoment);
         coarseChange.massesKilograms[0] -= weight;
         coarseChange.massesKilograms[1] -= 0.5 * weight;
         coarseChange.internalEnergyJoules -= 8 * weight;
@@ -159,25 +183,37 @@ void checkFluxState(const world::MatterView& before, const world::MatterView& af
                   "global angular momentum (kg m^2/s)");
 }
 
+namespace {
+bool sameScalar(double first, double second) {
+    return std::bit_cast<std::uint64_t>(first) == std::bit_cast<std::uint64_t>(second);
+}
+
+bool sameVector(const Vector3Double& first, const Vector3Double& second) {
+    return sameScalar(first.coordinateX, second.coordinateX) && sameScalar(first.coordinateY, second.coordinateY) &&
+           sameScalar(first.coordinateZ, second.coordinateZ);
+}
+} // namespace
+
 void requireSameFluxMatter(const world::MatterView& first, const world::MatterView& second) {
     const auto& left = *first->fields;
     const auto& right = *second->fields;
-    require(left.extents.size() == right.extents.size() && left.componentOffsets == right.componentOffsets &&
-                left.internalEnergyJoules == right.internalEnergyJoules &&
-                left.momentumKilogramMetersPerSecond == right.momentumKilogramMetersPerSecond,
-            "matter differs with scheduling or retry");
+    require(
+        left.extents.size() == right.extents.size() && left.componentOffsets == right.componentOffsets &&
+            std::ranges::equal(left.internalEnergyJoules, right.internalEnergyJoules, sameScalar) &&
+            std::ranges::equal(left.momentumKilogramMetersPerSecond, right.momentumKilogramMetersPerSecond, sameVector),
+        "matter differs with scheduling or retry");
     for (std::uint32_t point = 0; point < left.extents.size(); ++point) {
-        require(left.extents[point].cornersMeters == right.extents[point].cornersMeters &&
-                    componentMasses(world::pointComponents(left, point)) ==
-                        componentMasses(world::pointComponents(right, point)),
+        require(std::ranges::equal(left.extents[point].cornersMeters, right.extents[point].cornersMeters, sameVector) &&
+                    std::ranges::equal(componentMasses(world::pointComponents(left, point)),
+                                       componentMasses(world::pointComponents(right, point)), sameScalar),
                 std::format("point {} geometry or composition differs with scheduling or retry", point));
-        const auto sameGradients =
-            std::ranges::equal(world::pointFieldGradients(left, point), world::pointFieldGradients(right, point),
-                               [](const auto& firstGradient, const auto& secondGradient) {
-                                   return firstGradient.quantity == secondGradient.quantity &&
-                                          firstGradient.component == secondGradient.component &&
-                                          firstGradient.derivativePerMeter == secondGradient.derivativePerMeter;
-                               });
+        const auto sameGradients = std::ranges::equal(
+            world::pointFieldGradients(left, point), world::pointFieldGradients(right, point),
+            [](const auto& firstGradient, const auto& secondGradient) {
+                return firstGradient.quantity == secondGradient.quantity &&
+                       firstGradient.component == secondGradient.component &&
+                       sameVector(firstGradient.derivativePerMeter, secondGradient.derivativePerMeter);
+            });
         require(sameGradients, std::format("point {} derivatives differ with scheduling or retry", point));
     }
 }

@@ -1,14 +1,22 @@
 #include "refinement-flux/fn/ProjectContactFlux.hpp"
 #include "material-geometry/fn/RoundRational.hpp"
+#include "material-geometry/fn/ScaledInteger.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "material-geometry/schema/ExactPosition.hpp"
 #include "material-geometry/schema/MaterialVolume.hpp"
 #include "matter-field/fn/ExactMaterialField.hpp"
+#include "matter-field/schema/ExactMaterialFieldGeometry.hpp"
 #include "matter-section/fn/ExactPlaneGeometry.hpp"
 #include "refinement-flux/constant/RefinementFluxTolerance.hpp"
+#include "refinement-flux/schema/AffineFluxChange.hpp"
+#include "refinement-flux/schema/ContactFluxProjection.hpp"
+#include "refinement-flux/schema/RefinementFluxBasis.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <expected>
+#include <string>
 
 namespace derivean::simulation::transfer::detail {
 using world::ExactMaterialFieldNumber;

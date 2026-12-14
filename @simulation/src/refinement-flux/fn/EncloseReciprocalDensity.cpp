@@ -1,8 +1,11 @@
 #include "refinement-flux/fn/EncloseReciprocalDensity.hpp"
 #include "material-geometry/fn/ScaledInteger.hpp"
+#include "matter-field/schema/ExactMaterialFieldGeometry.hpp"
 #include "refinement-flux/fn/FluxEnclosureOperations.hpp"
+#include "refinement-flux/schema/FluxEnclosure.hpp"
 #include <algorithm>
 #include <array>
+#include <boost/multiprecision/cpp_int.hpp>
 #include <cstddef>
 
 namespace derivean::simulation::transfer::detail {

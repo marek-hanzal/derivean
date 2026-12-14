@@ -4,6 +4,7 @@
 #include "calculation-execution/schema/ExecutionCounts.hpp"
 #include "calculation-execution/schema/Occurrence.hpp"
 #include "calculation-execution/schema/WorkingState.hpp"
+#include "refinement-execution/schema/RefinementDeferral.hpp"
 #include "refinement-execution/schema/RefinementLimits.hpp"
 #include "refinement-graph/fn/RefinementGraph.hpp"
 #include "sample-time/schema/PhysicalInterval.hpp"
@@ -13,6 +14,7 @@
 #include <memory>
 #include <string>
 #include <type_traits>
+#include <vector>
 
 namespace derivean::engine::refinement {
 namespace physical = simulation::refinement;
@@ -20,6 +22,8 @@ namespace physical = simulation::refinement;
 struct RefinementBindings {
     std::shared_ptr<const physical::RefinementParameters> parameters;
     RefinementLimits limits;
+    std::vector<RefinementDeferral> deferred{};
+    std::uint64_t deferralBytes = 0;
 
     template <class Continuation>
     std::expected<physical::MatterInput, std::string> read(std::type_identity<physical::MatterInput>,
@@ -41,6 +45,8 @@ struct RefinementBindings {
     std::expected<physical::IntervalInput, std::string> readInterval(const execution::Occurrence& occurrence) const;
 
     std::expected<void, std::string> validateBase(const world::MatterView& base) const;
+    std::expected<void, std::string> validateFrame(const simulation::time::PhysicalInterval& physicalInterval,
+                                                   const std::vector<execution::Activation>& roots) const;
 
     std::expected<void, std::string> validate(const auto& before, const auto& after) const {
         if (!after.matter || !after.points.empty() ||
@@ -78,23 +84,29 @@ struct RefinementBindings {
         using Graph = physical::RefinementGraph;
         constexpr auto planField = simulation::graph::detail::findField(Graph::plan, "selectedRefinements");
         constexpr auto settlementField = simulation::graph::detail::findField(Graph::plan, "settledRefinementFluxes");
+        constexpr auto fluxField = simulation::graph::detail::findField(Graph::plan, "proposedRefinementFluxes");
         constexpr auto planner = Graph::plan.fields[planField].producer;
+        constexpr auto fluxProducer = Graph::plan.fields[fluxField].producer;
         constexpr auto settlement = Graph::plan.fields[settlementField].producer;
-        if (!group.complete[planner] || group.complete[settlement]) {
+        if (!group.complete[planner] || !group.complete[fluxProducer] || group.complete[settlement]) {
             return false;
         }
         const auto& output = execution::detail::outputAt<planField>(group.results);
         if (!output.value) {
             return execution::detail::reject(group.occurrences[planner], output.value.error());
         }
-        auto repaired = repairPlan(**output.value, state.matter, counts);
+        const auto& flux = execution::detail::outputAt<fluxField>(group.results);
+        auto repaired = repairPlan(**output.value, flux.value ? flux.value->get() : nullptr, state.matter, counts);
         if (!repaired) {
             return execution::detail::reject(group.occurrences[planner], repaired.error());
         }
         return *repaired;
     }
 
-    std::expected<bool, std::string> repairPlan(const physical::RefinementPlan& plan, world::MatterView& matter,
+    std::expected<bool, std::string> repairPlan(const physical::RefinementPlan& plan,
+                                                const physical::RefinementFluxBatch* flux, world::MatterView& matter,
                                                 execution::ExecutionCounts& counts);
+    std::expected<void, std::string> rememberDeferrals(const physical::RefinementPlan& plan,
+                                                       execution::ExecutionCounts& counts);
 };
 } // namespace derivean::engine::refinement

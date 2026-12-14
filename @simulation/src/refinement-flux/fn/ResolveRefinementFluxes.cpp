@@ -1,19 +1,32 @@
 #include "refinement-flux/fn/ResolveRefinementFluxes.hpp"
-#include "material-geometry/fn/RoundRational.hpp"
+#include "interval/schema/Interval.hpp"
+#include "material-geometry/fn/ScaledInteger.hpp"
 #include "matter-field/fn/ExactMaterialField.hpp"
+#include "matter-field/schema/ExactMaterialFieldGeometry.hpp"
+#include "matter/schema/MaterialFields.hpp"
 #include "refinement-flux/fn/ApplyPointFlux.hpp"
 #include "refinement-flux/fn/ProjectComponentFlux.hpp"
 #include "refinement-flux/fn/ProjectContactFlux.hpp"
 #include "refinement-flux/fn/ReadContactFluxes.hpp"
 #include "refinement-flux/schema/ContactFluxTransfer.hpp"
 #include "refinement-flux/schema/PointFluxChange.hpp"
+#include "refinement-flux/schema/RefinementEnergyExchange.hpp"
+#include "refinement-flux/schema/RefinementFlux.hpp"
+#include "refinement-flux/schema/RefinementFluxPoint.hpp"
+#include "sample-time/schema/PhysicalInterval.hpp"
+#include "spatial-index/fn/SpatialIndex.hpp"
 #include "world-vector/schema/Vector3Double.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <map>
 #include <set>
+#include <span>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace derivean::simulation::transfer {
 namespace {

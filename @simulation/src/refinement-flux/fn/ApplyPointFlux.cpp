@@ -5,13 +5,21 @@
 #include "matter-field/schema/MaterialFieldQuantity.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/schema/ComponentMass.hpp"
+#include "matter/schema/MaterialFields.hpp"
+#include "matter/schema/MaterialPointInput.hpp"
 #include "refinement-flux/fn/CheckKineticFlux.hpp"
 #include "refinement-flux/fn/ProjectComponentFlux.hpp"
 #include "refinement-flux/fn/ProjectContactFlux.hpp"
+#include "refinement-flux/schema/AffineFluxChange.hpp"
+#include "refinement-flux/schema/PointFluxChange.hpp"
+#include "refinement-flux/schema/RefinementFluxBasis.hpp"
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <expected>
 #include <span>
+#include <string>
 #include <utility>
 
 namespace derivean::simulation::transfer::detail {

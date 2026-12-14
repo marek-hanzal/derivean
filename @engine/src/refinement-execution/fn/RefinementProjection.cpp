@@ -85,7 +85,7 @@ std::expected<void, std::string> RefinementBindings::recordProjection(const worl
     if (before == after) {
         return {};
     }
-    const auto candidateBytes = workingBytes(before) + copiedBytes(after) + workingBytes(after);
+    const auto candidateBytes = workingBytes(before) + copiedBytes(after) + workingBytes(after) + deferralBytes;
     if (candidateBytes > limits.budget.stateBytes) {
         return std::unexpected("private flux projection exceeds the sample refinement state limit");
     }
@@ -113,7 +113,7 @@ std::expected<world::MatterView, std::string> RefinementBindings::preparePublica
     auto published = std::make_shared<const world::MatterSnapshot>(
         world::MatterSnapshot{std::move(fields), candidate->layout, candidate->entries});
     const auto retainedBaseBytes = base == candidate ? 0 : workingBytes(base);
-    const auto candidateBytes = retainedBaseBytes + workingBytes(candidate) + workingBytes(published);
+    const auto candidateBytes = retainedBaseBytes + workingBytes(candidate) + workingBytes(published) + deferralBytes;
     if (candidateBytes > limits.budget.stateBytes) {
         return std::unexpected("refinement publication exceeds the sample refinement state limit");
     }
