@@ -25,9 +25,9 @@ struct RecordedModel {
     }
 
     PlanetModel::Result advance(const Snapshot& base, const simulation::time::PreparedSample& prepared,
-                                WorkQueue& queue) {
+                                WorkQueue& queue, std::stop_token cancellation) {
         require(!history.empty() && &base == history.back().get(), "worker skipped a committed planet");
-        return record(PlanetModel::advance(base, prepared, queue));
+        return record(PlanetModel::advance(base, prepared, queue, cancellation));
     }
 
     PlanetModel::Result record(PlanetModel::Result result) {

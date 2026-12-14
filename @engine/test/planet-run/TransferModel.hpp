@@ -42,7 +42,8 @@ struct TransferModel {
     std::atomic<InitializationFault>* initializationFault = nullptr;
 
     Result initialize(Configuration configuration, std::uint64_t runIdentity, std::stop_token cancellation, WorkQueue&);
-    Result advance(const Snapshot& base, const simulation::time::PreparedSample& prepared, WorkQueue& queue);
+    Result advance(const Snapshot& base, const simulation::time::PreparedSample& prepared, WorkQueue& queue,
+                   std::stop_token cancellation = {});
 };
 
 using TransferRun = planetRun::RunController<TransferModel>;
