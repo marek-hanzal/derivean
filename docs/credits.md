@@ -43,6 +43,12 @@ The [previous implementation and its sources](https://github.com/marek-hanzal/de
 - **Shuseki, Y., et al. (2024).** [Atomic and Electronic Structure in MgO–SiO₂](https://pmc.ncbi.nlm.nih.gov/articles/PMC10839830/), *Journal of Physical Chemistry A* 128, 716–726. Experimental section, Fig. 2 and equation 1. Independent liquid density and temperature slope in 2 atm dry air.
 - **Nagahara, H., Kushiro, I., & Mysen, B. O. (1994).** [Evaporation of olivine](https://doi.org/10.1016/0016-7037%2894%2990426-X), *Geochimica et Cosmochimica Acta* 58, abstract. Knudsen measurements and inferred forsterite triple point. **Stewart, S. T., et al. (2019).** [Forsterite-ANEOS-SLVTv1.0G1](https://github.com/ststewart/aneos-forsterite-2019/blob/v1.0.0/ANEOS.OUTPUT#L55-L130), model output, two-phase boundaries, K and vapor pressure in GPa, lines 59–127. Shape of the exclusion curve above the triple point.
 
+## Gravity across a prescribed displacement
+
+- **Newton, I. (1729, translated by A. Motte).** [The Mathematical Principles of Natural Philosophy, Book I, section XII](https://en.wikisource.org/wiki/The_Mathematical_Principles_of_Natural_Philosophy_%281729%29/Book_1/Section_12), London, Benjamin Motte. Propositions LXXIV–LXXVI, especially corollaries 3–4 of LXXVI. Exterior acceleration and mutual attraction of disjoint spherical bodies give the [control forces and energy difference](gravity-graph.md#independent-comparisons).
+- **Temme, N. M. (2010, online edition accessed 2026).** [Numerical Methods, §3.5(v)](https://dlmf.nist.gov/3.5.v), *NIST Digital Library of Mathematical Functions*, equations 3.5.18–21. Gauss–Legendre nodes and weights for the independent [shape comparison](gravity-graph.md#independent-comparisons) on well-separated volumes.
+- **DeRivean project (2026).** [V5 S05](https://github.com/marek-hanzal/derivean/issues/469), GitHub Issues, two-sphere acceptance case. The controlled positions, probe and prescribed changes belong to the test target.
+
 ## Calculation graph
 
 - **Kahn, A. B. (1962).** [Topological sorting of large networks](https://doi.org/10.1145/368996.369025), Communications of the ACM 5(11), 558–562. **Lee, E. A., & Seshia, S. A. (2017).** [Introduction to Embedded Systems, second edition, Appendix B, Algorithm B.1, p. 519](https://ptolemy.berkeley.edu/books/leeseshia/releases/LeeSeshia_DigitalV2_2.pdf#page=539), MIT Press. The ready set and elimination of incoming dependencies in `orderNodes`. DeRivean orders each ready set by operation name and keeps initial iteration dependencies separate from wake routes.

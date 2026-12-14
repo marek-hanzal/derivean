@@ -19,12 +19,15 @@ struct Observations {
     std::vector<std::weak_ptr<const simulation::gravity::GravityField>> trials;
     std::vector<simulation::gravity::GravitySample> readings;
     std::vector<double> energiesJoules;
+    std::vector<world::Vector3Double> forcesNewtons;
 };
 
 struct Bindings {
     std::uint64_t revision;
     Request request;
     Observations& observations;
+    // Projection and joint validation are serial. Only the current S03 result keeps the source alive.
+    mutable std::weak_ptr<const simulation::gravity::GravityField> projected{};
 
     template <class Input>
     std::expected<Input, std::string> read(std::type_identity<Input>, const State& state,
@@ -60,6 +63,10 @@ struct Bindings {
         }
     }
 
+    void observe(const ReceivedForce& force, const execution::Occurrence&) const {
+        observations.forcesNewtons.push_back(force.value);
+    }
+
     void observe(const Observed& reading, const execution::Occurrence& occurrence) const {
         if (occurrence.area != 0 || occurrence.arrivals.size() != 1) {
             throw std::runtime_error("gravity receiver ran without a wake on the negative sphere");
@@ -73,16 +80,20 @@ struct Bindings {
             for (std::size_t point = 0; point < candidate.points.size(); ++point) {
                 candidate.points[point].extent = output.value->extents.at(point);
             }
+        } else if constexpr (std::same_as<Output, binding::WorkingField>) {
+            projected = output.value;
+        } else if constexpr (std::same_as<Output, Observed>) {
             if (request.corruptProjection) {
                 candidate.points.back().extent.cornersMeters.front().coordinateZ += 1;
             }
-        } else if constexpr (std::same_as<Output, binding::WorkingField>) {
-            return binding::validateProjection(output.value, candidate.points);
         }
         return {};
     }
 
     std::expected<void, std::string> validate(const State& before, const State& candidate) const {
+        if (auto result = binding::validateProjection(projected.lock(), candidate.points); !result) {
+            return result;
+        }
         for (std::size_t point = 0; point < before.points.size(); ++point) {
             const auto& original = before.points[point];
             const auto& moved = candidate.points.at(point);

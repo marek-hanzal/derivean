@@ -88,13 +88,20 @@ inline GravityFrame advance(Store& store, WorkQueue& queue, Observations& observ
                 current->time == targetTime &&
                 current->matter->fields->revision == before->matter->fields->revision + 1 &&
                 observations.readings.size() == passes && observations.energiesJoules.size() == passes &&
-                observations.trials.size() == passes && attempt.counts.repetitions == passes - 1 &&
-                attempt.counts.wakes == passes && attempt.counts.acceptedIntervals == 1,
+                observations.forcesNewtons.size() == passes && observations.trials.size() == passes &&
+                attempt.counts.repetitions == passes - 1 && attempt.counts.wakes == passes &&
+                attempt.counts.acceptedIntervals == 1,
             "gravity sample did not publish exactly one accepted transition");
     auto committed = frame(current->matter);
     for (std::size_t pass = 0; pass < passes; ++pass) {
         require(observations.trials[pass].expired(), "published sample retained a trial field");
+        if (pass > 0) {
+            const auto& first = observations.trials.front();
+            const auto& trial = observations.trials[pass];
+            require(first.owner_before(trial) || trial.owner_before(first), "repeat reused a private gravity field");
+        }
         compareReading(observations.readings[pass], committed.reading);
+        require(observations.forcesNewtons[pass] == observations.forcesNewtons[0], "changed force during replay");
         compare(observations.energiesJoules[pass], observations.energiesJoules[0], "repeated gravity energy J");
     }
     return committed;
