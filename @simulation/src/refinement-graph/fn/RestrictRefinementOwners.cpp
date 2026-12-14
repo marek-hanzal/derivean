@@ -1,4 +1,4 @@
-#include "refinement-graph/fn/FindRefinementOwners.hpp"
+#include "refinement-graph/fn/RestrictRefinementOwners.hpp"
 
 #include "material-geometry/fn/IntersectVolumeMomentsExact.hpp"
 #include "material-geometry/schema/SpaceBox.hpp"
@@ -10,14 +10,8 @@
 #include <vector>
 
 namespace derivean::simulation::refinement {
-std::expected<std::vector<std::uint32_t>, std::string> findRefinementOwners(const world::MatterView& matter,
-                                                                            world::SpaceBox region,
-                                                                            std::uint64_t& remainingTests) {
-    auto owners = world::closedCandidates(*matter, region);
-    if (owners.size() > remainingTests) {
-        return std::unexpected("sample refinement owner test limit exhausted");
-    }
-    remainingTests -= owners.size();
+std::expected<void, std::string> restrictRefinementOwners(const world::MatterView& matter, world::SpaceBox region,
+                                                          std::vector<std::uint32_t>& owners) {
     std::optional<std::string> failure;
     std::erase_if(owners, [&](std::uint32_t owner) {
         const auto& extent = matter->fields->extents[owner];
@@ -31,6 +25,6 @@ std::expected<std::vector<std::uint32_t>, std::string> findRefinementOwners(cons
     if (failure) {
         return std::unexpected(*failure);
     }
-    return owners;
+    return {};
 }
 } // namespace derivean::simulation::refinement
