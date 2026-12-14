@@ -5,6 +5,7 @@ import time
 
 from boundaries import (
     SHORT_STEP_COUNT,
+    SHORT_STEP_SECONDS,
     advance,
     begin,
     configuration,
@@ -101,7 +102,7 @@ def resolution(game, refined):
     game.reject("game_run_to", targetStep=str(SHORT_STEP_COUNT + 1))
     assert sample(game.call("game_get_state")) == sample(zero)
     state = start(game, refinement=0, count=2 * SHORT_STEP_COUNT, target=5)
-    assert state["elapsedSeconds"] == "250", state
+    assert state["elapsedSeconds"] == str(5 * SHORT_STEP_SECONDS // 2), state
     site(game, state)
     if refined:
         state = start(game, refinement=2)

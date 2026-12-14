@@ -21,6 +21,9 @@ creates new bindings for S04 and S05 before publishing the replacement.
 The view stores a position for later reads. Point indices are meaningful
 within the result's retained inventory.
 
+The [motion view](motion-view.md) adds four cut layers and retains a
+separate observation of the selected material alongside the fixed XYZ.
+
 ## Camera, cut and cursor
 
 The [orthographic camera](../@engine/src/planet-view/fn/Camera.cpp) looks toward
@@ -193,8 +196,9 @@ percentage. Omitting S04 leaves the cube's thermodynamic measurements
 unavailable. Individual committed cells can be on opposite sides of a
 phase transition. The thermal query integrates their
 independent S04 solutions with the original [applicability limits](mixture.md).
-The view rejects affine fields. Integrating a transition within an
-affine cell requires a separate law and verification.
+Momentum gradients are allowed. The view rejects gradients of component
+density and internal energy density. Integrating a transition within
+an affine thermal field requires a separate law and verification.
 
 The S05 vector and potential are evaluated at XYZ. The separately
 labelled S05 mean belongs to the entire tetrahedron containing the
@@ -202,13 +206,13 @@ point. No cube average of acceleration is evaluated.
 
 ## Reproducing a comparison
 
-Start seed 42, refinement 1, 16 steps and target zero. Read the site
+Start seed 42, refinement 1, 14 415 511 680 000 000 steps and target zero. Read the site
 (−2496000, 1872000, 2340000) m through [planet control](planet-control.md).
 Keep the fixed site while moving between globe, cut and Inspector. Compare
 the point and the two centered cubes with half-widths 100 000 and
 500 000 m at steps 0 and 5. Repeat at a resolved interface and at a
 vacuum position. The [engine test binary](../@engine/test/planet-view/QueryPlanet.cpp)
-accepts `--planet-query 42 1 16 0 -2496000 1872000 2340000`. Use a trailing
+accepts `--planet-query 42 1 14415511680000000 0 -2496000 1872000 2340000`. Use a trailing
 `0` for the no-mixing comparison. The reference scans the committed
 tetrahedra with a separate clipper and sums their sampled inventories
 and S04 properties directly. It shares the production initial

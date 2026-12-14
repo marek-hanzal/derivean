@@ -1,4 +1,6 @@
 #include "Predict.hpp"
+#include "Compression.hpp"
+#include "Distribution.hpp"
 #include "GravityCheck.hpp"
 #include "gravity/fn/Gravity.hpp"
 #include "initial-planet/fn/InitializePlanet.hpp"
@@ -48,6 +50,11 @@ std::vector<Prediction> predict(unsigned refinement, const Profile& reference, W
     const auto observation = observe(matter);
     const auto pressure = pressureForceNewtons(observation, planet.material);
     const auto gravity = checkGravity(observation, fields, planet.radial, reference);
+    const auto averages = checkDistribution(matter, reference, observation, planet.material);
+    const auto compression = compareCompression(matter, planet.radial, planet.material, averages);
+    reportVector(
+        "S07-pressure-plus-continuous-gravity-m/s^2",
+        addVectors(scaleVector(pressure, 1 / observation.kilograms), gravity.continuousMetersPerSecondSquared));
     reportVector("S07-pressure-N", pressure);
     reportVector("shared-projected-gravity-N", gravity.newtons);
     reportVector("S07-residual-N", addVectors(pressure, gravity.newtons));
@@ -78,8 +85,14 @@ std::vector<Prediction> predict(unsigned refinement, const Profile& reference, W
                     continue; // Both zero-amplitude physical inputs match S07 exactly.
                 }
             }
+            double divergence = compression.gravityPerSquareSecond;
+            for (std::size_t point = 0; point < compression.pressureWeights.size(); ++point) {
+                divergence += compression.pressureWeights[point] * start->material[point].pressurePascals;
+            }
+            std::println("predicted-inner-s^-2={:.12g}", divergence);
             predictions.push_back({seed, strength, start->sample->matter, observation.point, observation.kilograms,
-                                   force, gravity.newtons, gravity.uncertaintyNewtons});
+                                   force, gravity.newtons, gravity.uncertaintyNewtons,
+                                   gravity.directMetersPerSecondSquared, divergence});
         }
     }
     std::fflush(stdout);

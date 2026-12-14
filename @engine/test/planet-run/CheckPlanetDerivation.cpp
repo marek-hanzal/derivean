@@ -147,10 +147,9 @@ void checkPlanetDerivation(const planetRun::Snapshot& coarse) {
     const auto result = execution::executeSample(control, queue);
     require(result == execution::ExecutionStatus::committed && control.published && store.read() == control.published &&
                 control.published->matter->fields->revision == unrefined->matter->fields->revision + 1 &&
-                control.published->time == control.targetTime && control.bindings.endpoint &&
-                control.bindings.endpoint->result.material.size() ==
-                    control.published->matter->fields->extents.size() &&
-                control.bindings.endpoint->result.mechanics.volumes.size() == control.bindings.layerByPoint.size() &&
+                control.published->time == control.targetTime && control.bindings.stage &&
+                control.bindings.stage->material.states.size() == control.published->matter->fields->extents.size() &&
+                control.bindings.stage->gravity.mechanics.volumes.size() == control.bindings.layerByPoint.size() &&
                 control.bindings.remapAllowanceJoules.has_value(),
             result ? "surviving planet attempt did not publish the sample and both derived columns"
                    : result.error().reason);

@@ -10,7 +10,7 @@ using Corners = std::array<std::size_t, 4>;
 // The symmetric positive mass matrix is tiny in this study. Eliminate directly, in observation space.
 // No production corner assembly, acceleration, convergence criterion or mechanical solve is reused.
 std::vector<double> dualWeights(const world::MaterialFields& fields, std::span<const Corners> elements,
-                                std::size_t vertices, std::size_t target) {
+                                std::size_t vertices, std::size_t target, const std::array<double, 4>& coefficients) {
     Matrix matrix(vertices, std::vector<double>(vertices));
     for (std::size_t point = 0; point < elements.size(); ++point) {
         const double unit = massKilograms(fields, point) / 20;
@@ -21,8 +21,8 @@ std::vector<double> dualWeights(const world::MaterialFields& fields, std::span<c
         }
     }
     std::vector<double> right(vertices);
-    for (auto row : elements[target]) {
-        right[row] = massKilograms(fields, target) / 4;
+    for (std::size_t local = 0; local < 4; ++local) {
+        right[elements[target][local]] = massKilograms(fields, target) * coefficients[local];
     }
     const auto original = matrix;
     const auto expected = right;
@@ -47,7 +47,10 @@ std::vector<double> dualWeights(const world::MaterialFields& fields, std::span<c
         residualKilograms +=
             std::abs(std::inner_product(original[row].begin(), original[row].end(), right.begin(), -expected[row]));
     }
-    compare(residualKilograms, 0, "dual mass residual kg", massKilograms(fields, target) * 1.e-12);
+    compare(residualKilograms, 0, "dual mass residual kg",
+            massKilograms(fields, target) * 1.e-12 * std::abs(std::ranges::max(coefficients, {}, [](double value) {
+                return std::abs(value);
+            })));
     return right;
 }
 
@@ -82,6 +85,11 @@ Observation observe(const world::MatterView& matter) {
     const double kilograms = massKilograms(fields, point);
     std::println("site-m={} owner={} centroid-m={} mass-kg={:.17g} volume-m^3={:.17g}", coordinates(positionMeters),
                  point, coordinates(volumeCentroid(target)), kilograms, materialVolumeCubicMeters(target));
+    return observeFunctional(fields, point, {.25, .25, .25, .25});
+}
+
+Observation observeFunctional(const world::MaterialFields& fields, std::size_t point,
+                              const std::array<double, 4>& coefficients) {
     std::vector<Vector3Double> vertices;
     std::vector<Corners> elements;
     for (const auto& extent : fields.extents) {
@@ -95,8 +103,8 @@ Observation observe(const world::MatterView& matter) {
             }
         }
     }
-    const auto dual = dualWeights(fields, elements, vertices.size(), point);
-    Observation result{point, kilograms, {}, {}};
+    const auto dual = dualWeights(fields, elements, vertices.size(), point, coefficients);
+    Observation result{point, massKilograms(fields, point), {}, {}};
     for (std::size_t index = 0; index < elements.size(); ++index) {
         auto& weights = result.weights.emplace_back();
         for (std::size_t local = 0; local < 4; ++local) {

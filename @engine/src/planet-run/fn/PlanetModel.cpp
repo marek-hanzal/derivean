@@ -1,4 +1,5 @@
 #include "planet-run/schema/PlanetModel.hpp"
+#include "motion-graph/fn/MotionBoundary.hpp"
 #include "planet-interval/fn/RecordCommittedInterval.hpp"
 #include "planet-motion/fn/AdvanceMotion.hpp"
 #include "planet-run/fn/CheckConfiguration.hpp"
@@ -44,27 +45,29 @@ std::string describeFailure(const execution::ExecutionFailure& failure,
     const auto range = simulation::time::physicalInterval(root, occurrence.interval).value_or(root);
     const auto& nodes = PlanetGraph::plan.nodes;
     const auto name = occurrence.node < nodes.size() ? nodes[occurrence.node].name : "sample";
-    return std::format("{} at {} s, duration {} s, area {}. {}", name, range.beginSeconds.str(),
-                       range.durationSeconds.str(), occurrence.area, failure.reason);
+    const auto offset = range.beginSeconds - root.beginSeconds;
+    return std::format("{} at {} s, duration {} s, area {} (root {} s + {} s). {}", name,
+                       motion::motionDuration(range.beginSeconds), motion::motionDuration(range.durationSeconds),
+                       occurrence.area, root.beginSeconds.str(), offset.str(), failure.reason);
 }
 
 PlanetModel::Result publishMotion(const Snapshot& base, seededPlanet::Store::View sample, PlanetBindings& bindings,
                                   const execution::ExecutionCounts& counts) {
     // S03 copies the final private fields verbatim and advances only their revision. Bind the exact
     // published sources without recomputing the accepted forces or evolving the last interval twice.
-    const auto& result = bindings.endpoint->result;
+    const auto& result = *bindings.stage;
     auto field = simulation::gravity::assembleGravityField(sample->matter->fields);
     if (!field) {
         return std::unexpected(std::move(field.error()));
     }
-    if (auto same = seededPlanet::verifyGravitySources(*result.mechanics.field, **field); !same) {
+    if (auto same = seededPlanet::verifyGravitySources(*result.gravity.mechanics.field, **field); !same) {
         return std::unexpected(std::move(same.error()));
     }
-    auto mechanics = result.mechanics;
+    auto mechanics = result.gravity.mechanics;
     mechanics.field = std::move(*field);
     return describe({base.runIdentity,
                      std::move(sample),
-                     result.material,
+                     result.material.states,
                      std::move(mechanics),
                      std::move(bindings.layerByPoint),
                      {},
@@ -148,10 +151,14 @@ PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation:
     PlanetQueue workers{queue, cancellation};
     const auto outcome = execution::executeSample(attempt, workers);
     if (!outcome) {
-        return std::unexpected(describeFailure(outcome.error(), prepared.physical));
+        auto reason = describeFailure(outcome.error(), prepared.physical);
+        if (const auto* earlier = attempt.bindings.unresolvedMaterialTrial()) {
+            reason += ". Earlier unresolved S04 trial. " + describeFailure(*earlier, prepared.physical);
+        }
+        return std::unexpected(std::move(reason));
     }
     if (*outcome != execution::ExecutionStatus::committed || !attempt.published || attempt.published != store.read() ||
-        !attempt.bindings.endpoint) {
+        !attempt.bindings.stage) {
         return std::unexpected("Missing S03 publication for planet step");
     }
     return publishMotion(base, std::move(attempt.published), attempt.bindings, attempt.counts);

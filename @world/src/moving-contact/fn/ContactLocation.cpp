@@ -48,7 +48,11 @@ ContactPolygon sharedFeature(ContactPolygon first, ContactPolygon second) {
     const auto firstEdge = faceDifference(first.back(), first.front());
     const auto secondEdge = faceDifference(second.back(), second.front());
     const auto normal = faceCrossProduct(firstEdge, secondEdge);
+    const auto offset = faceDifference(second.front(), first.front());
     if (normal == ExactPosition{}) {
+        if (faceCrossProduct(offset, firstEdge) != ExactPosition{}) {
+            return {};
+        }
         if (first.back() < first.front()) {
             std::swap(first.front(), first.back());
         }
@@ -62,10 +66,10 @@ ContactPolygon sharedFeature(ContactPolygon first, ContactPolygon second) {
         }
         return {lower, upper};
     }
-    const auto offset = faceDifference(second.front(), first.front());
+    const auto otherNumerator = faceDotProduct(faceCrossProduct(offset, firstEdge), normal);
     const auto numerator = faceDotProduct(faceCrossProduct(offset, secondEdge), normal);
     const auto denominator = faceDotProduct(normal, normal);
-    if (numerator < 0 || numerator > denominator) {
+    if (numerator < 0 || numerator > denominator || otherNumerator < 0 || otherNumerator > denominator) {
         return {};
     }
     return {advance(first.front(), firstEdge, numerator / denominator)};
@@ -100,7 +104,7 @@ std::optional<ContactInstant> contactLocation(const CornerPaths& paths, const Ax
     }
     ContactPolygon first, second;
     for (std::size_t index = 0; index < paths.size(); ++index) {
-        if (support[axis.representative(index)]) {
+        if (support[representative(axis, index)]) {
             (index < 4 ? first : second).push_back(position(paths[index], time));
         }
     }

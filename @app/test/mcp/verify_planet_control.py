@@ -19,7 +19,7 @@ NATIVE_TOOLS = {
 }
 IDENTITY = ("runIdentity", "revision", "step", "stepCount", "timeMode", "elapsedSeconds", "ageYears")
 MAXIMUM = str(2**64 - 1)
-# Use a 10 s interval for the socket checks. This count exceeds the exact integer range of JSON clients.
+# Use a 10 s interval for the socket checks. Send this count as a string beyond the safe integer range.
 START = {"seed": "0", "surfaceRefinements": 0, "stepCount": "14415511680000000", "targetStep": "0"}
 
 

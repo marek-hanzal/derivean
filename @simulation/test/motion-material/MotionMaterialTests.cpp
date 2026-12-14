@@ -178,12 +178,14 @@ void checkRejections(int& failures, std::span<const ComponentLaw> laws) {
     const auto reference =
         evaluateAtPressureAndTemperature(masses, laws, 0, 2400., {}, EvaluationPurpose::condensedReference).value();
     auto fields = parcel(masses, reference.volumeCubicMeters, reference.internalEnergyJoules);
-    const auto rejected = [&](const char* description) {
+    const auto rejected = [&](const char* description, bool materialLimit) {
         const auto result = motion::recoverMotionMaterial(fields);
-        requireSimulationCondition(failures, !result && result.error().point == 0 && !result.error().reason.empty(),
+        requireSimulationCondition(failures,
+                                   !result && result.error().point == 0 && !result.error().reason.empty() &&
+                                       result.error().materialLimit == materialLimit,
                                    description);
     };
-    rejected("A hot vacuum reference cannot be occupied matter");
+    rejected("A hot vacuum reference exceeds the occupied material domain", true);
     const auto edge =
         evaluateAtPressureAndEntropy(masses, laws, 170e9, reference.specificEntropyJoulesPerKilogramKelvin).value();
     fields = parcel(masses, edge.volumeCubicMeters, edge.internalEnergyJoules);
@@ -195,13 +197,23 @@ void checkRejections(int& failures, std::span<const ComponentLaw> laws) {
         failures, !initial.states.empty() && initial.soundSpeedMetersPerSecond == repeated.soundSpeedMetersPerSecond,
         "Momentum gradients preserve one-sided acoustic response at the 170 GPa limit");
     fields.fieldGradients.front().quantity = world::MaterialFieldQuantity::internalEnergy;
-    rejected("One equilibrium cannot certify an affine energy field");
+    rejected("One equilibrium cannot certify an affine energy field", false);
     fields.fieldGradientRanges.clear();
+    requireSimulationCondition(failures, !motion::recoverMotionMaterial(fields),
+                               "A gradient without an owner must not be discarded");
     fields.fieldGradients.clear();
-    fields.extents.front().cornersMeters.back().coordinateZ *= .999;
-    rejected("Further compression beyond 170 GPa cannot supply a state");
+    // At fixed mass a reversible strain of 2⁻³⁵ changes volume by 4096 S04 budgets.
+    const double change = std::ldexp(edge.volumeCubicMeters, -35);
+    const double work = edge.pressurePascals * change;
+    fields = parcel(masses, edge.volumeCubicMeters + change, edge.internalEnergyJoules - work);
+    const auto released = equilibrate(failures, fields);
+    requireSimulationCondition(
+        failures, !released.states.empty() && released.states.front().pressurePascals < edge.pressurePascals,
+        "Small expansion from 170 GPa follows the supported branch");
+    fields = parcel(masses, edge.volumeCubicMeters - change, edge.internalEnergyJoules + work);
+    rejected("Further compression beyond 170 GPa must identify the material limit", true);
     fields.extents.front().cornersMeters.back().coordinateZ = 0.;
-    rejected("Zero volume cannot supply a state");
+    rejected("Zero volume is an invalid inventory", false);
     std::stop_source cancellation;
     cancellation.request_stop();
     const auto stopped = motion::recoverMotionMaterial(fields, cancellation.get_token());
