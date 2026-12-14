@@ -1,6 +1,7 @@
 #include "planet-view/fn/PlanetView.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
+#include <cmath>
 
 namespace derivean::engine::planetView {
 void adjustSectionZoom(const Source& source, const View& previous, View& next) {

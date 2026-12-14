@@ -61,9 +61,15 @@ std::expected<Selection, std::string> pick(const Source& source, const View& vie
         return firstBoundary(source, cameraRay(*camera, horizontal, vertical));
     }
     // The orthographic ray meets the cut at its image-plane position, even in a gap.
-    const auto position = imagePosition(*camera, horizontal, vertical);
+    auto position = imagePosition(*camera, horizontal, vertical);
     if (!world::finitePosition(position)) {
         return std::unexpected("section selection exceeds representable coordinates");
+    }
+    // Canceling the pan at the projected center can leave a residual with an arbitrary radial direction.
+    const auto center = source.reference.centerOfMassMeters;
+    if (world::computeVectorLength(world::subtractVectors(position, center)) <=
+        sectionToleranceMeters(center, camera->depthMeters / 4)) {
+        position = center;
     }
     return Selection{position, {}, camera->up, position};
 }

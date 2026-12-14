@@ -104,6 +104,16 @@ void checkSurfaceZoom(const Source& source, View view, const Selection& hit) {
         compare(cut.marker->horizontal, full.marker->horizontal, "zoomed marker horizontal", 128 * epsilon);
         compare(cut.marker->vertical, full.marker->vertical, "zoomed marker vertical", 128 * epsilon);
         checkMarker(source, view, cut);
+        if (zoom == 2) {
+            // At double zoom the projected center mirrors the original surface marker.
+            const double centerVertical = std::nextafter(1 - full.marker->vertical, 1.);
+            const auto center = checked(pick(source, view, aspectRatio, 0.5, centerVertical));
+            const auto top = checked(atDepth(source, center, 0));
+            require(center.positionMeters == source.reference.centerOfMassMeters &&
+                        checked(inspect(source, top)).material.value().point ==
+                            checked(inspect(source, hit)).material.value().point,
+                    "returning from the projected center changed the surface volume");
+        }
         if (zoom == 1) {
             require(cut.camera.centerMeters == source.reference.centerOfMassMeters && cut.marker == full.marker &&
                         cut.section->patches == full.section->patches,

@@ -57,7 +57,12 @@ site at the screen coordinates it would have on the full cut.
   P + 2 B towardCamera along −towardCamera. A miss returns an error. The first
   [surface crossing](surface-height.md#ray-and-contact-ownership) selects the
   exposed material. Inspection keeps the ordered entries and exits of the ray.
-- In a cut, pick P directly. It can be empty. The
+- In a cut, pick P directly. It can be empty. At the projected center,
+  canceling the pan can leave a tiny vector pointing in any direction.
+  A screen pick within 64 binary64 machine epsilons times the larger of B
+  and the distance of C from the origin selects C exactly. Inspection,
+  depth and return to the surface then use screen up as the outward
+  direction. Explicit XYZ inputs keep their original coordinates. The
   [section](../@engine/src/planet-view/fn/Project.cpp) uses the same plane
   and spans with the lower left as S01 origin. An exactly coincident face uses
   the first nonzero normal coordinate in X, Y, Z order as in S01 point ownership.
@@ -86,8 +91,8 @@ site at the screen coordinates it would have on the full cut.
   lies in the starting plane, otherwise use screen up in that plane.
   Keep the same pivot throughout the turn, including at a quarter turn
   where the current plane might also contain the outward direction.
-  These tolerances affect camera orientation only. Inspection keeps the
-  exact picked XYZ. Resetting `View.section` restores the globe camera.
+  Turning the cut keeps the selected XYZ fixed. Resetting `View.section`
+  restores the globe camera.
 - A marker must lie in the viewport, on the cut or visible past the nearest
   globe surface. Its projection allows 128 binary64 machine epsilons times the
   full camera depth for round trips through the screen basis. This tolerance

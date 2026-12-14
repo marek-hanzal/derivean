@@ -54,12 +54,18 @@ double enclosingRadiusMeters(const Source& source) {
 
 constexpr double basisTolerance = 64 * std::numeric_limits<double>::epsilon();
 
+bool validFrame(world::Vector3Double right, world::Vector3Double up, double angleRadians) {
+    return std::isfinite(angleRadians) && std::abs(world::computeVectorLengthSquared(right) - 1) <= basisTolerance &&
+           std::abs(world::computeVectorLengthSquared(up) - 1) <= basisTolerance &&
+           std::abs(world::computeDotProduct(right, up)) <= basisTolerance;
+}
+
 bool validSection(const Section& section) {
-    return validZoom(section.zoom) && std::isfinite(section.angleRadians) &&
-           std::isfinite(section.offsetMeters.horizontal) && std::isfinite(section.offsetMeters.vertical) &&
-           std::abs(world::computeVectorLengthSquared(section.right) - 1) <= basisTolerance &&
-           std::abs(world::computeVectorLengthSquared(section.up) - 1) <= basisTolerance &&
-           std::abs(world::computeDotProduct(section.right, section.up)) <= basisTolerance;
+    const auto& start = section.rotation;
+    return validZoom(section.zoom) && std::isfinite(section.offsetMeters.horizontal) &&
+           std::isfinite(section.offsetMeters.vertical) &&
+           validFrame(section.right, section.up, section.angleRadians) &&
+           (!start || validFrame(start->right, start->up, start->angleRadians));
 }
 
 world::Vector3Double pivotAxis(const SectionRotation& start) {
@@ -105,6 +111,10 @@ Section turnSection(const Section& section, world::Vector3Double direction, bool
 }
 } // namespace
 
+double sectionToleranceMeters(world::Vector3Double centerMeters, double scaleMeters) {
+    return basisTolerance * std::max(scaleMeters, world::computeVectorLength(centerMeters));
+}
+
 std::expected<Section, std::string> makeSection(const Source& source, const View& view, double angleRadians) {
     if (auto valid = validateSource(source); !valid) {
         return std::unexpected(valid.error());
@@ -121,10 +131,10 @@ std::expected<Section, std::string> makeSection(const Source& source, const View
     // A pick near C can cancel a large camera offset. Test the plane in meters before
     // normalizing the radius, which would magnify that roundoff into an arbitrary angle.
     const double radiusMeters = world::computeVectorLength(radius);
-    const double toleranceMeters =
-        view.section ? basisTolerance * std::max({radiusMeters, enclosingRadiusMeters(source),
-                                                  world::computeVectorLength(source.reference.centerOfMassMeters)})
-                     : 0;
+    const double toleranceMeters = view.section
+                                       ? sectionToleranceMeters(source.reference.centerOfMassMeters,
+                                                                std::max(radiusMeters, enclosingRadiusMeters(source)))
+                                       : 0;
     const bool atCenter = radiusMeters <= toleranceMeters;
     const auto outward = view.selection ? view.selection->centerDirection : up;
     const auto axis = world::normalizeVector(atCenter ? outward : radius);
