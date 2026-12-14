@@ -83,16 +83,25 @@ specific entropy at its original ends. At a jump use the mass-weighted sum of
 the larger absolute endpoint entropy of each component, before cancellation.
 Only an in-range target can reach this check.
 
-Changing the reference can put the target at zero. Once two supported interior
-samples on the same branch bracket it at adjacent binary64 temperatures, the
-law can supply no intermediate temperature. Re-evaluate the nearer entropy.
-Limit the residual to half the measured entropy step and independently to
-16 epsilons times T times the original branch slope Δs/ΔT, using the higher
-adjacent T. This last scale estimates cₚ in J/(kg K) by a secant, independent
-of a constant reference shift. It limits acceptance even if an unlisted jump
-gives a large local entropy step. Never apply this resolution across an
-endpoint, a rejected sample or a phase transition. Return the computed entropy.
-The numerical budget supplies no experimental uncertainty estimate.
+Changing the reference can put the target at zero. If the final bracket
+consists of two adjacent binary64 temperatures, there is no representable
+temperature between them. Only a supported sample strictly inside the original
+branch can represent an interior target. With two such samples choose the
+nearer entropy and allow at most half the measured entropy step. If one
+temperature is a branch boundary, the only eligible sample is the interior
+neighbour. Its residual can span up to one measured step. With no interior
+sample the inversion fails. Exact boundary targets retain the separate
+phase and ambiguity checks above.
+
+In both cases cap the residual independently at 16 binary64 epsilons times
+the higher bracket temperature times the original branch slope Δs/ΔT.
+Use the facing one-sided entropies for that slope. This secant estimates
+cₚ in J/(kg K) independently of a constant reference shift and bounds
+acceptance even when the local entropy step is large. Re-evaluate the
+chosen temperature and recompute its entropy. Return this computed entropy
+only within both limits. A rejected evaluation still fails immediately,
+including inside the Fe exclusion. The numerical budget supplies no
+experimental uncertainty estimate.
 
 ## Reproducible checks
 
@@ -140,6 +149,20 @@ Run `mise run test-core --only isentropic --only iron --only mixture`, then
   bound by the same amount, setting U to zero at 19.157 GPa and 2987 K.
   Recover the temperature from entropy and the pressure and temperature
   from V and U at this state and at ±0.001 K, preserving both energy signs.
+- [The liquidus controls](../@simulation/test/isentropic/Resolution.cpp)
+  use 1 kg of the same 30/70 mixture. Set each component zero at 0 Pa and
+  the chosen reference temperature. On macOS arm64, 2352 K at
+  13152097900.123831 Pa requires the last temperature below the liquidus.
+  The shifted residual magnitude is 4.206 × 10⁻¹² J/(kg K), below the step
+  of 5.627 × 10⁻¹² and the secant cap of 7.034 × 10⁻¹². At 2353 K and
+  13179826554.598827 Pa the first temperature above the liquidus gives
+  4.070 × 10⁻¹², below the step of 5.912 × 10⁻¹² and cap of 4.963 × 10⁻¹².
+  Check the branch side and forward entropy with both entropy origins.
+  For a rejection control use 2351 K and 13124430443.113264 Pa. At target
+  zero, the first interior temperature above 2745.0465201734082 K gives
+  5.082156917524117 × 10⁻¹² J/(kg K), greater than the secant cap of
+  4.961123131753894 × 10⁻¹². Return `numericalFailure` there. Rounding
+  and the location of these last temperature steps can vary by platform.
 - At 12139858802.812208 Pa and 95% Fe, two solid transitions near
   1084.964700703058 K are two binary64 temperatures apart on macOS arm64.
   Silicate entropy rises by 6.82 × 10⁻¹³ J/(kg K) between their facing limits.

@@ -43,17 +43,19 @@ inline constexpr double entropyRoundoff = 16 * std::numeric_limits<double>::epsi
 }
 
 // On a smooth branch T ds/dT = c_p. The branch secant supplies an independent scale even for
-// zero entropy. Only two adjacent, supported interior temperatures can invoke this resolution.
+// zero entropy. At a boundary only the adjacent interior temperature is eligible, so the
+// residual may span one measured entropy step instead of half a step.
 [[nodiscard]] inline double adjacentTolerance(const EntropySample& colder, const EntropySample& hotter,
                                               double minimumKelvin, double maximumKelvin, double lower, double upper) {
-    if (minimumKelvin <= colder.temperatureKelvin || maximumKelvin >= hotter.temperatureKelvin ||
-        std::nextafter(minimumKelvin, maximumKelvin) != maximumKelvin) {
+    if (std::nextafter(minimumKelvin, maximumKelvin) != maximumKelvin) {
         return 0;
     }
     const double entropyChange =
         hotter.lowerEntropyJoulesPerKilogramKelvin - colder.upperEntropyJoulesPerKilogramKelvin;
     const double heatCapacityScale =
         maximumKelvin * (entropyChange / (hotter.temperatureKelvin - colder.temperatureKelvin));
-    return std::isfinite(heatCapacityScale) ? std::min((upper - lower) / 2, entropyRoundoff * heatCapacityScale) : 0;
+    const bool atBoundary = minimumKelvin == colder.temperatureKelvin || maximumKelvin == hotter.temperatureKelvin;
+    const double limit = atBoundary ? upper - lower : (upper - lower) / 2;
+    return std::isfinite(heatCapacityScale) ? std::min(limit, entropyRoundoff * heatCapacityScale) : 0;
 }
 } // namespace derivean::simulation::thermodynamics::isentropic
