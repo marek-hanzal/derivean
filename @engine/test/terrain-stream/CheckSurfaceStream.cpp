@@ -1,5 +1,5 @@
 #include "terrain-stream/CheckSurfaceStream.hpp"
-#include "terrain-detail/TerrainControls.hpp"
+#include "terrain-stream/SurfaceTransferCoverage.hpp"
 #include "terrain-stream/constant/SurfaceBudget.hpp"
 #include "terrain-stream/fn/SurfaceReuse.hpp"
 #include "terrain-surface/fn/BuildSurfaceTile.hpp"
@@ -24,7 +24,7 @@ terrainDetail::Coverage coverage(double position, std::uint64_t revision, double
 void sameTile(const SurfaceTile& retained, const SurfaceTile& fresh) {
     const auto cell = [](const auto& value) {
         return std::tie(value.offsetX, value.offsetY, value.offsetZ, value.exposedFaces, value.firstExposure,
-                        value.exposureCount);
+                        value.exposureCount, value.volumePointPlusOne);
     };
     const auto exposure = [](const auto& value) {
         return std::tie(value.point, value.areaSquareMeters);
@@ -37,17 +37,41 @@ void sameTile(const SurfaceTile& retained, const SurfaceTile& fresh) {
         "rebound surface mask, area or material index diverged from a cold tile");
 }
 
-void checkRemoteMotion() {
-    const auto plane = [](double position, std::uint64_t revision, double height = 2.) {
-        voxelControl::ControlPoints points;
-        terrainChecks::addBox(points, {-8, -8, -8}, {40, 8, height});
-        terrainChecks::addBox(points, {position, 1, 2.5}, {position + 1, 2, 3.5});
-        return checked(terrainDetail::buildCoverage(terrainChecks::makeSource(points, revision)));
+void checkReordered(const SurfaceTile& original, const SurfaceTile& reordered) {
+    const auto& before = *original.geometry;
+    const auto& after = *reordered.geometry;
+    require(reordered.faceCount == original.faceCount && !before.exposures.empty() &&
+                before.exposures.size() == after.exposures.size() && before.cells.size() == after.cells.size(),
+            "reordering the bodies changed the control geometry");
+    const auto sameVolume = [&](std::size_t prior, std::size_t current) {
+        return prior != current && original.source.matter->fields->extents.at(prior).cornersMeters ==
+                                       reordered.source.matter->fields->extents.at(current).cornersMeters;
     };
-    const auto initial = plane(100, 1);
-    const auto moved = plane(101, 2);
-    const auto local = plane(1, 3);
-    const auto widespread = plane(100, 4, 1.);
+    for (std::size_t index = 0; index < before.exposures.size(); ++index) {
+        require(sameVolume(before.exposures[index].point, after.exposures[index].point),
+                "the rebuilt tile selected the wrong exposure after reordering");
+    }
+    std::size_t known = 0;
+    for (std::size_t index = 0; index < before.cells.size(); ++index) {
+        const auto prior = before.cells[index].volumePointPlusOne;
+        const auto current = after.cells[index].volumePointPlusOne;
+        if (prior == 0) {
+            require(current == 0, "an ambiguous cell gained a unique owner after reordering");
+        } else {
+            require(current && sameVolume(prior - 1, current - 1),
+                    "the rebuilt tile retained the old volume owner after reordering");
+            ++known;
+        }
+    }
+    require(known > 0, "the owner control had no uniquely occupied cell");
+}
+
+void checkRemoteMotion() {
+    const auto initial = surfaceTransferCoverage(100, 1);
+    const auto moved = surfaceTransferCoverage(101, 2);
+    const auto local = surfaceTransferCoverage(1, 3);
+    const auto widespread = surfaceTransferCoverage(100, 4, 1.);
+    const auto reordered = surfaceTransferCoverage(100, 5, 2, 1800, true);
     SurfaceSet previous, current;
     std::size_t shared = 0, localHits = 0;
     for (std::int64_t column = 0; column < 8; ++column) {
@@ -70,6 +94,9 @@ void checkRemoteMotion() {
         }
         require(!terrainStream::reuseSurface(previous, lower, widespread.source),
                 "moving the complete plane retained a stale wall");
+        require(!terrainStream::reuseSurface(previous, lower, reordered.source),
+                "equal geometry and temperature hid a change in source ordinals");
+        checkReordered(*tile, checked(terrainDetail::buildSurfaceTile(reordered, lower)));
     }
     std::printf("[flight-stream] remote 1 m motion | %zu faces | %zu of 8 shared tile payloads\n", current.faceCount,
                 shared);

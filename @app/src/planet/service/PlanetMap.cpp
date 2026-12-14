@@ -54,6 +54,9 @@ PlanetControl::Result PlanetControl::toggleMap() {
         // A move and Tab can share a batch. Resume the submitted camera, including heading at either pitch limit.
         if (const auto* flight = std::get_if<engine::camera::FlightState>(&*camera)) {
             flight_ = *flight;
+            // Redirect the stream while the flight is still active. The map can finish a delayed
+            // appearance, but a physical commit during the map must never revive the abandoned eye.
+            updateLocalTerrain(read().snapshot);
             map_.observer = engine::planetView::Ray{flight->eyeMeters, engine::camera::flightForward(*flight)};
         } else {
             const auto& local = std::get<MapCamera>(*camera);
