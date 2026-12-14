@@ -43,7 +43,12 @@ struct InitializationBindings {
         auto geometry =
             simulation::hydrostatic::buildHydrostaticGeometry(layers, surfaceRefinements, emptyMarginMeters);
         if (!geometry) {
-            return std::unexpected(std::move(geometry.error()));
+            auto& error = geometry.error();
+            if (error.layer) {
+                error.reason += std::format(" at shell {} {}", *error.layer,
+                                            binding::shellLocation(solution.shells.at(*error.layer)));
+            }
+            return std::unexpected(std::move(error.reason));
         }
         state.points = std::move(geometry->points);
         layout = geometry->layout;
