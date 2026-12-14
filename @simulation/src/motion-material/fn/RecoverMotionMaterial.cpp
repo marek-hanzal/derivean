@@ -2,6 +2,7 @@
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "motion-material/fn/MaterialEquilibrium.hpp"
+#include "thermodynamic-graph/fn/UniformThermodynamicInput.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include <array>
 #include <format>
@@ -19,18 +20,21 @@ std::expected<MotionMaterial, MotionError> recoverMotionMaterial(const world::Ma
     }
     // A single thermal sample cannot bound an entire affine density/energy field.
     // Affine momentum does not enter the local equation of state.
+    std::size_t nextGradient = 0;
     for (const auto& range : fields.fieldGradientRanges) {
-        if (range.point >= count || range.offset > fields.fieldGradients.size() ||
+        if (range.point >= count || range.offset != nextGradient ||
             range.count > fields.fieldGradients.size() - range.offset) {
             return std::unexpected(MotionError{"Invalid motion field gradient range", range.point});
         }
-        for (const auto& gradient : std::span(fields.fieldGradients).subspan(range.offset, range.count)) {
-            if (gradient.quantity == world::MaterialFieldQuantity::componentMass ||
-                gradient.quantity == world::MaterialFieldQuantity::internalEnergy) {
-                return std::unexpected(
-                    MotionError{"Affine composition or internal energy requires spatial S04 integration", range.point});
-            }
+        const auto gradients = std::span(fields.fieldGradients).subspan(range.offset, range.count);
+        if (thermal::hasThermodynamicFieldGradients(gradients)) {
+            return std::unexpected(
+                MotionError{"Affine composition or internal energy requires spatial S04 integration", range.point});
         }
+        nextGradient += range.count;
+    }
+    if (nextGradient != fields.fieldGradients.size()) {
+        return std::unexpected(MotionError{"Missing material field gradient range"});
     }
     const std::array laws{thermodynamics::ironLaw(), thermodynamics::forsteriteLaw()};
     MotionMaterial result;

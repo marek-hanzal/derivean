@@ -197,8 +197,18 @@ void checkRejections(int& failures, std::span<const ComponentLaw> laws) {
     fields.fieldGradients.front().quantity = world::MaterialFieldQuantity::internalEnergy;
     rejected("One equilibrium cannot certify an affine energy field");
     fields.fieldGradientRanges.clear();
+    requireSimulationCondition(failures, !motion::recoverMotionMaterial(fields),
+                               "A gradient without an owner must not be discarded");
     fields.fieldGradients.clear();
-    fields.extents.front().cornersMeters.back().coordinateZ *= .999;
+    // At fixed mass a reversible strain of 2⁻³⁵ changes volume by 4096 S04 budgets.
+    const double change = std::ldexp(edge.volumeCubicMeters, -35);
+    const double work = edge.pressurePascals * change;
+    fields = parcel(masses, edge.volumeCubicMeters + change, edge.internalEnergyJoules - work);
+    const auto released = equilibrate(failures, fields);
+    requireSimulationCondition(
+        failures, !released.states.empty() && released.states.front().pressurePascals < edge.pressurePascals,
+        "Small expansion from 170 GPa follows the supported branch");
+    fields = parcel(masses, edge.volumeCubicMeters - change, edge.internalEnergyJoules + work);
     rejected("Further compression beyond 170 GPa cannot supply a state");
     fields.extents.front().cornersMeters.back().coordinateZ = 0.;
     rejected("Zero volume cannot supply a state");
