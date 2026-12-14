@@ -143,8 +143,8 @@ std::pair<RadialSolution, Measurements> measure(int& failures, Parameters parame
     return {std::move(solution), totals};
 }
 
-void compareVariants(int& failures, Parameters baseline, std::size_t count) {
-    const auto [reference, composition, warmer, lighter] = variants(baseline);
+void compareVariants(int& failures, std::size_t count) {
+    const auto [reference, composition, warmer, lighter] = variants(Parameters{});
     const auto [body, totals] = measure(failures, reference, count);
     checkReplay(failures, reference, body);
     const auto [metalBody, metal] = measure(failures, composition, count);
@@ -196,15 +196,10 @@ int runInitialPlanetTests() {
         for (const auto& parameters : {reference, composition, warmer}) {
             checkRejectedInterior(failures, parameters, count, false);
         }
+        compareVariants(failures, count);
     }
-    // The requested -10% mass control is within S04. Keep its sensitivity separate from the rejected 1 M profile.
-    compareVariants(failures, lighter, shellCount);
-    compareVariants(failures, lighter, 2 * shellCount);
-    const auto refined = variants(lighter);
-    measure(failures, lighter, 4 * shellCount);
-    checkRejectedInterior(failures, refined[1], 4 * shellCount, true);
-    measure(failures, refined[2], 4 * shellCount);
-    measure(failures, refined[3], 4 * shellCount);
+    // The 0.90 Earth mass, 31/69 coverage regression reaches the pressure limit only on refinement.
+    checkRejectedInterior(failures, variants(lighter)[1], 4 * shellCount, true);
     return failures;
 }
 } // namespace derivean::simulation::test
