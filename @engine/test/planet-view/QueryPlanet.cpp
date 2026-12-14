@@ -4,7 +4,6 @@
 #include "planet-run/CheckPlanetRun.hpp"
 #include "planet-run/RunExpectations.hpp"
 #include "planet-run/service/PlanetRun.hpp"
-#include "thermodynamics/constant/ComponentKeys.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
@@ -73,41 +72,29 @@ std::string components(const planetView::NeighborhoodReading& reading) {
 
 std::string neighborhood(const planetView::NeighborhoodReading& reading) {
     const auto& volume = reading.volume;
-    const auto iron = world::massFraction(volume, simulation::thermodynamics::ironComponent);
     return std::format(
-        R"({{"halfWidthMeters":{},"queryCubicMeters":{},"occupiedCubicMeters":{},"massKilograms":{},)"
-        R"("internalEnergyJoules":{},"occupiedMeanDensityKilogramsPerCubicMeter":{},"ironMassPercent":{},)"
-        R"("massWeightedTemperatureKelvin":{},"occupiedVolumeWeightedPressurePascals":{},)"
-        R"("liquidMassKilograms":{},"liquidMassPercent":{},"components":{}}})",
-        number(reading.halfWidthMeters), number(volume.queryCubicMeters), number(volume.occupiedCubicMeters),
-        number(world::totalMassKilograms(volume)), number(volume.internalEnergyJoules),
-        number(world::occupiedMeanDensityKilogramsPerCubicMeter(volume)), iron ? number(100 * *iron) : "null",
+        R"({{"halfWidthMeters":{},"lowerMeters":{},"upperMeters":{},"queryCubicMeters":{},"occupiedCubicMeters":{},)"
+        R"("massKilograms":{},"internalEnergyJoules":{},"occupiedMeanDensityKilogramsPerCubicMeter":{},)"
+        R"("massWeightedTemperatureKelvin":{},"volumeWeightedPressurePascals":{},"liquidMassPercent":{},"components":{}}})",
+        number(reading.halfWidthMeters), coordinates(volume.box.lowerMeters), coordinates(volume.box.upperMeters),
+        number(volume.queryCubicMeters), number(volume.occupiedCubicMeters), number(world::totalMassKilograms(volume)),
+        number(volume.internalEnergyJoules), number(world::occupiedMeanDensityKilogramsPerCubicMeter(volume)),
         number(reading.massWeightedTemperatureKelvin), number(reading.occupiedVolumeWeightedPressurePascals),
-        number(reading.liquidMassKilograms), number(reading.liquidMassPercent), components(reading));
+        number(reading.liquidMassPercent), components(reading));
 }
 } // namespace
 
 bool queryPlanet(std::span<char*> arguments) try {
     using namespace planetChecks;
-    require(arguments.size() >= 8 && (arguments.size() - 8) % 2 == 0,
+    require(arguments.size() == 8 || arguments.size() == 9,
             "expected --planet-query <seed> <refinement> <step count> <step> <x meters> <y meters> <z meters>"
-            " [--mixing-amplitude <fraction>] [--half-width-meters <meters>]...");
+            " [mixing amplitude]");
     Configuration configuration{parse<std::uint64_t>(arguments[1]), parse<unsigned>(arguments[2]),
                                 parse<std::uint64_t>(arguments[3]), parse<std::uint64_t>(arguments[4])};
     const world::Vector3Double position{parse<double>(arguments[5]), parse<double>(arguments[6]),
                                         parse<double>(arguments[7])};
-    std::vector<double> halfWidths;
-    for (std::size_t option = 8; option < arguments.size(); option += 2) {
-        const std::string_view name = arguments[option];
-        const double value = parse<double>(arguments[option + 1]);
-        if (name == "--mixing-amplitude") {
-            configuration.mixingAmplitude = value;
-        } else if (name == "--half-width-meters") {
-            require(value > 0, "half width must be positive in meters");
-            halfWidths.push_back(value);
-        } else {
-            throw std::runtime_error(std::format("unknown planet query option '{}'", name));
-        }
+    if (arguments.size() == 9) {
+        configuration.mixingAmplitude = parse<double>(arguments[8]);
     }
     planetRun::PlanetRun run;
     accept(run.start(configuration));
@@ -120,23 +107,14 @@ bool queryPlanet(std::span<char*> arguments) try {
             "CPU query did not reach the requested configuration and revision");
     const auto reading = directReading(*status.snapshot, {position});
     require(run.read().snapshot == status.snapshot, "query advanced the clock");
-    auto output = std::format(
-        R"({{"seed":"{}","surfaceRefinements":{},"pointCount":{},"stepCount":"{}","step":"{}","revision":"{}",)"
-        R"("elapsedSeconds":"{}","ageYears":"{}",{})",
-        configuration.seed, configuration.surfaceRefinements, fields.extents.size(), time.stepCount, time.step,
-        fields.revision, time.elapsedSeconds.str(), planetRun::ageYears(time).str(), measurement(reading));
-    if (!halfWidths.empty()) {
-        output += std::format(R"(,"mixingAmplitude":{},"initialPointCount":{},"neighborhoods":[)",
-                              configuration.mixingAmplitude, status.snapshot->initialPointCount);
-        for (const double halfWidth : halfWidths) {
-            if (output.back() != '[') {
-                output += ',';
-            }
-            output += neighborhood(directNeighborhood(sample.matter, status.snapshot->material, position, halfWidth));
-        }
-        output += ']';
-    }
-    output += '}';
+    const auto first = directNeighborhood(sample.matter, status.snapshot->material, position, 100'000);
+    const auto second = directNeighborhood(sample.matter, status.snapshot->material, position, 500'000);
+    const auto output = std::format(
+        R"({{"seed":"{}","surfaceRefinements":{},"initialPointCount":{},"pointCount":{},"mixingAmplitude":{},)"
+        R"("stepCount":"{}","step":"{}","revision":"{}","elapsedSeconds":"{}","ageYears":"{}",{},"neighborhoods":[{},{}]}})",
+        configuration.seed, configuration.surfaceRefinements, status.snapshot->initialPointCount, fields.extents.size(),
+        configuration.mixingAmplitude, time.stepCount, time.step, fields.revision, time.elapsedSeconds.str(),
+        planetRun::ageYears(time).str(), measurement(reading), neighborhood(first), neighborhood(second));
     std::puts(output.c_str());
     return true;
 } catch (const std::exception& failure) {

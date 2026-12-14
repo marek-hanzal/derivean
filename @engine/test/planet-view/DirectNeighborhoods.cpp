@@ -45,6 +45,7 @@ planetView::NeighborhoodReading directNeighborhood(const world::MatterView& matt
         pressureIntegral += static_cast<long double>(intersection) * state.pressurePascals;
         for (const auto& component : world::pointComponents(*fields, point)) {
             components[component.component] += component.kilograms * fraction;
+            liquidComponents.try_emplace(component.component, 0);
         }
         for (const auto& phase : state.components) {
             const auto part = phase.liquidMassKilograms * fraction;
@@ -67,5 +68,55 @@ planetView::NeighborhoodReading directNeighborhood(const world::MatterView& matt
         result.liquidMassPercent = static_cast<double>(100 * liquid / mass);
     }
     return result;
+}
+
+void compareValue(double actual, double expected, std::string_view quantity, double relativeTolerance) {
+    compare(actual, expected, quantity, relativeTolerance * std::abs(expected));
+}
+
+void compareNeighborhood(const planetView::NeighborhoodReading& actual, const planetView::NeighborhoodReading& expected,
+                         double relativeTolerance) {
+    const auto& volume = actual.volume;
+    const auto& reference = expected.volume;
+    require(actual.halfWidthMeters == expected.halfWidthMeters && volume.fields == reference.fields &&
+                volume.box.lowerMeters == reference.box.lowerMeters &&
+                volume.box.upperMeters == reference.box.upperMeters,
+            "neighborhood identity, scale or bounds differ from the CPU reference");
+    const auto compareScalar = [&](double measured, double target, std::string_view quantity) {
+        compareValue(measured, target, quantity, relativeTolerance);
+    };
+    compareScalar(volume.queryCubicMeters, reference.queryCubicMeters, "query m³");
+    compareScalar(volume.occupiedCubicMeters, reference.occupiedCubicMeters, "occupied m³");
+    compareScalar(volume.internalEnergyJoules, reference.internalEnergyJoules, "internal J");
+    const auto compareComponents = [&](const auto& measured, const auto& target, std::string_view quantity) {
+        require(measured.size() == target.size(), std::format("{} count differs", quantity));
+        for (std::size_t component = 0; component < measured.size(); ++component) {
+            require(measured[component].component == target[component].component,
+                    std::format("{} key differs", quantity));
+            compareScalar(measured[component].kilograms, target[component].kilograms, quantity);
+        }
+    };
+    compareComponents(volume.components, reference.components, "component kg");
+    compareComponents(actual.liquidComponents, expected.liquidComponents, "liquid component kg");
+    require(volume.contributions.size() == reference.contributions.size(), "number of intersections differs");
+    for (std::size_t intersection = 0; intersection < reference.contributions.size(); ++intersection) {
+        const auto& measured = volume.contributions[intersection];
+        const auto& target = reference.contributions[intersection];
+        require(measured.point == target.point, "intersections differ in owner or point order");
+        compareScalar(measured.occupiedCubicMeters, target.occupiedCubicMeters, "intersection m³");
+        compareScalar(measured.fractionOfPoint, target.fractionOfPoint, "intersection volume fraction");
+    }
+    const auto compareOptional = [&](std::optional<double> measured, std::optional<double> target,
+                                     std::string_view quantity) {
+        require(measured.has_value() == target.has_value(), std::format("{} presence differs", quantity));
+        if (target) {
+            compareScalar(*measured, *target, quantity);
+        }
+    };
+    compareOptional(actual.massWeightedTemperatureKelvin, expected.massWeightedTemperatureKelvin, "mean temperature K");
+    compareOptional(actual.occupiedVolumeWeightedPressurePascals, expected.occupiedVolumeWeightedPressurePascals,
+                    "mean pressure Pa");
+    compareOptional(actual.liquidMassKilograms, expected.liquidMassKilograms, "total liquid kg");
+    compareOptional(actual.liquidMassPercent, expected.liquidMassPercent, "liquid mass %");
 }
 } // namespace derivean::engine::test::planetChecks

@@ -30,6 +30,9 @@ std::expected<void, std::string> readSite(const Source& source, const Selection&
     if (!point) {
         return std::unexpected(point.error());
     }
+    if (point->quality == world::QueryNumericalQuality::unresolved) {
+        return std::unexpected(point->reason);
+    }
     if (point->material) {
         auto depth = world::readRadialDepth(source.matter, source.reference, selection.positionMeters,
                                             selection.centerDirection);

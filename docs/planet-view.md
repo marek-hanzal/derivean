@@ -11,12 +11,15 @@ The caller attaches its run, revision, step and exact clock to the resulting
 reads. No call submits work to the physical graph or uses initialization settings.
 
 The [source check](../@engine/src/planet-view/fn/PointValues.cpp) requires
-the S05 field and [height reference](surface-height.md) to retain the very same
-S01 fields. It checks column lengths and the occupied S04 volumes, internal
-energies and component masses against those fields. Summing a split component
-allows two binary64 machine epsilons times its mass for subtraction and addition
-roundoff. The run owns the validated S04 and S05 solutions. The check cannot
-validate a separately supplied temperature or force from these totals alone.
+the [material column](../@engine/src/planet-run/service/MaterialColumn.hpp),
+S05 field and [height reference](surface-height.md) to identify the same
+immutable S01 fields. The material column verifies inventory and point
+order when it is built. Identical counts, values and revision numbers can
+belong to different inventories. A rebuilt spatial index can reuse the
+column when it retains the same immutable S01 fields. Restoration
+creates new bindings for S04 and S05 before publishing the replacement.
+The view stores a position for later reads. Point indices are meaningful
+within the result's retained inventory.
 
 ## Camera, cut and cursor
 
@@ -116,8 +119,9 @@ Signed height uses the shared equal-volume reference at any position.
 Measured depth in occupied matter follows the current connected interval
 outward to its first exit. At the center, an explicit XYZ selection defaults
 to +Z. A depth traversal retains the surface direction there. Vacuum has no
-depth, material, phases or volume mean. Local gravity and signed height
-remain defined. An empty S04 column leaves the inspector's state and liquid
+depth, material, phases or owning-volume gravity mean. Local gravity and
+signed height remain defined. A cube centered in vacuum can still
+intersect matter. An empty S04 column leaves the inspector's state and liquid
 share unavailable. Projection requires the complete column.
 
 The `atDepth` control measures absolute distance inward from the retained
@@ -156,16 +160,53 @@ endpoint. Daylight affects surface lighting only.
 | Liquid | 0 | 100 | mass % |
 | Mean gravity magnitude | 0 | 10 | m/s² |
 
+## Neighborhoods
+
+[Inspect](../@engine/src/planet-view/fn/Inspect.cpp) can read axis-aligned cubes
+in the fixed planetary frame at the same time as the point. Each cube has
+bounds XYZ ± half-width, in metres. The center is the original selected
+XYZ, including for a one-sided surface pick or a vacuum point. Results
+follow requested width order. Nonpositive widths, nonfinite widths and
+unrepresentable bounds fail the request. The operation retains no
+neighborhood cache and performs no physical work.
+
+[The S09d volume read](spatial-queries.md#point-and-volume) supplies the
+positive intersections in S01 point order and integrates occupied
+volume, component masses, internal energy and momentum. Geometric
+touching contributes zero volume. On the current planet, each committed
+tetrahedron is homogeneous and has its own occupied S04 state. For
+intersection volume Vᵢ in tetrahedron i with full volume Wᵢ and mass
+Mᵢ, its sampled mass is mᵢ = (Vᵢ/Wᵢ) Mᵢ. The
+[thermal volume read](../@simulation/src/spatial-thermal/fn/ReadThermalVolume.hpp)
+uses Σ(mᵢ Tᵢ)/Σmᵢ for temperature in K and Σ(Vᵢ Pᵢ)/ΣVᵢ for pressure
+in Pa. Its liquid mass for each component is the sum of that component's
+S04 liquid mass in each cell times Vᵢ/Wᵢ. The liquid share divides the
+sum of those liquid masses by the sampled total mass. For a cube
+containing vacuum and matter, occupied mean density divides the sampled
+mass by ΣVᵢ. Temperature, pressure and phase totals are absent in a
+cube without occupied volume. Individual committed cells can be on
+opposite sides of a phase transition. The thermal query integrates their
+independent S04 solutions with the original [applicability limits](mixture.md).
+The view rejects affine fields. Integrating a transition within an
+affine cell requires a separate law and verification.
+
+The S05 vector and potential are evaluated at XYZ. The separately
+labelled S05 mean belongs to the entire tetrahedron containing the
+point. No cube average of acceleration is evaluated.
+
 ## Reproducing a comparison
 
-Start seed 42, four shells, refinement 1, eight steps, target zero. Read
-S08 site A at (−2496000, 1872000, 2340000) m through
-[planet control](planet-control.md). It belongs to volume 403. Expect
-29.983510 mass % Fe, 4170.406 K and 84.048588 × 10⁹ Pa to the displayed
-precision. Local gravity is 6.203146 m/s² and the magnitude of the volume
-mean is 6.380589 m/s². Keep the site and switch between iron and gravity
-in a cut at angle zero. Advance one step and check the new revision at
-the same position. Repeat with seed 43. The iron share at step zero becomes
-30.000526 mass % and the unchanged geometry and volume masses give the same
-two gravity readings. See the [seeded checks](seeded-display.md) for the
-independent 3200-volume comparison and spatial limitations.
+Start seed 42, refinement 1, 16 steps and target zero. Read the site
+(−2496000, 1872000, 2340000) m through [planet control](planet-control.md).
+Keep the fixed site while moving between globe, cut and Inspector. Compare
+the point and the two centered cubes with half-widths 100 000 and
+500 000 m at steps 0 and 5. Repeat at a resolved interface and at a
+vacuum position. The [engine test binary](../@engine/test/planet-view/QueryPlanet.cpp)
+accepts `--planet-query 42 1 16 0 -2496000 1872000 2340000`. Use a trailing
+`0` for the no-mixing comparison. The reference scans the committed
+tetrahedra with a separate clipper and sums their sampled inventories
+and S04 properties directly. It shares the production initial
+conditions and material laws. Compare the seed, actual and initial
+counts, revision and clock along with the physical measurements. The
+[seeded display comparison](seeded-display.md) records the historical
+S08 geometry and its site values.
