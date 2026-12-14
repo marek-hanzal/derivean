@@ -72,10 +72,39 @@ std::size_t compareNative(const SurfaceTile& tile) {
             "missing exposed cells");
     return faces;
 }
+
+void checkIndirectOwner(bool touching) {
+    ControlPoints points;
+    // The full supporting voxel has no exterior of its own. Its connected cap
+    // lies in a discarded neighbour. Moving both boundaries inside the voxel
+    // instead leaves two disconnected occupied intervals and no unique source.
+    addBox(points, {-1, 0, -1}, {1, touching ? 2. : 1.953125, 2});
+    addBox(points, {-1, touching ? 2. : 1.9609375, -1}, {1, touching ? 2.03125 : 2., 2});
+    const auto coverage = checked(terrainDetail::buildCoverage(makeSource(points, 1)));
+    const auto tile = checked(terrainDetail::buildSurfaceTile(coverage, {}));
+    const auto& geometry = *tile.geometry;
+    const auto cell = std::ranges::find_if(geometry.cells, [](const auto& candidate) {
+        return candidate.offsetX == 0 && candidate.offsetY == 15 && candidate.offsetZ == 8;
+    });
+    require(cell != geometry.cells.end(), "missing supported wall");
+    const auto exposures = std::span(geometry.exposures).subspan(cell->firstExposure, cell->exposureCount);
+    if (touching) {
+        require(cell->volumePointPlusOne != 0 && !exposures.empty() &&
+                    std::ranges::none_of(exposures,
+                                         [&](const auto& part) {
+                                             return part.point + 1 == cell->volumePointPlusOne;
+                                         }),
+                "a neighbouring exposure was mistaken for occupied volume");
+    } else {
+        require(!cell->volumePointPlusOne && exposures.size() > 1, "mixed wall was assigned a unique volume owner");
+    }
+}
 } // namespace
 
 void checkSurfaceTile() {
     checkSurfacePage();
+    checkIndirectOwner(true);
+    checkIndirectOwner(false);
     constexpr std::array origins{Vector3Double{}, Vector3Double{-6371000, 0, 20}, Vector3Double{0, 6371000, -24}};
     std::size_t total = 0;
     for (unsigned index = 0; index < origins.size(); ++index) {
