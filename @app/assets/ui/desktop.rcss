@@ -158,7 +158,9 @@ scrollbarvertical sliderbar:hover { background-color: #8addca; }
 .narrow #legend { right: 4%; padding: 6dp; font-size: 10dp; }
 .narrow .layers button { font-size: 12dp; width: 48%; }
 #details { z-index: 1; }
-#guide { z-index: 2; }
+#shade { position: absolute; top: 0; bottom: 0; left: 0; right: 0; background-color: #060c1444; z-index: 2; }
+#guide { z-index: 3; }
+#header { z-index: 4; }
 .narrow #navigation { gap: 2dp; }
 .narrow #navigation button { padding: 0 5dp; font-size: 13dp; }
 

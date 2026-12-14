@@ -47,8 +47,11 @@ void DiagnosticHud::handlePointer(const SDL_Event& event) {
                 document_->Focus();
                 dragOrigin_ = lastPosition_ = point;
                 rotating_ = false;
-            } else if (event.button.clicks <= 1 || !context_->GetHoverElement() ||
-                       context_->GetHoverElement()->GetTagName() != "button") {
+            } else {
+                const auto* hover = context_->GetHoverElement();
+                if (event.button.clicks > 1 && hover && hover->IsClassSet("single")) {
+                    return;
+                }
                 context_->ProcessMouseButtonDown(0, input::modifiers(SDL_GetModState()));
             }
         } else if (dragOrigin_) {

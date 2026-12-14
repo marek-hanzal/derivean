@@ -97,6 +97,7 @@ void DiagnosticHud::updateLayout() {
     show(document, "actions", interactive_);
     show(document, "setup", setupVisible_);
     show(document, "guide", helpVisible_);
+    show(document, "shade", helpVisible_);
     show(document, "newPlanet", !setupVisible_);
     show(document, "identity", !setupVisible_ && displayedRun_);
     show(document, "stage", !setupVisible_);
@@ -119,10 +120,8 @@ void DiagnosticHud::updateLayout() {
 }
 
 void DiagnosticHud::showInspector(bool visible) {
+    restoreInspector_ = false;
     inspectorVisible_ = visible;
-    if (planet_) {
-        planet_->showInspector(visible);
-    }
     showHelp(false);
 }
 
@@ -138,11 +137,27 @@ void DiagnosticHud::showHelp(bool visible) {
     dragOrigin_.reset();
     document_->Focus();
     helpVisible_ = visible;
+    if (helpVisible_ || (setupVisible_ && displayedRun_)) {
+        restoreInspector_ = restoreInspector_ || inspectorVisible_;
+        inspectorVisible_ = false;
+    } else if (restoreInspector_) {
+        inspectorVisible_ = true;
+        restoreInspector_ = false;
+    }
+    if (planet_) {
+        planet_->showInspector(inspectorVisible_);
+    }
     updateLayout();
 }
 
 void DiagnosticHud::updateFeedback() {
-    const auto message = calculationError_.empty() ? feedback_ : calculationError_;
+    std::string message = feedback_;
+    if (!calculationError_.empty() && calculationError_ != feedback_) {
+        if (!message.empty()) {
+            message += "  ·  ";
+        }
+        message += calculationError_;
+    }
     show(*document_, "feedback", !message.empty());
     label(*document_, "feedback", message);
 }
@@ -155,7 +170,14 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         field(*document_, "depth").SetValue("");
         element(*document_, "details").SetScrollTop(0);
         feedback_.clear();
+        restoreInspector_ = false;
+        inspectorVisible_ = frame.inspectorVisible;
         showSetup(false);
+    }
+    // An explicit inspector request from local control supersedes a covering overlay.
+    if (frame.inspectorVisible && (helpVisible_ || (setupVisible_ && displayedRun_))) {
+        setupVisible_ = !displayedRun_;
+        showInspector(true);
     }
     const bool available = status.snapshot != nullptr;
     if (inspectorVisible_ != frame.inspectorVisible || globeAvailable_ != available) {

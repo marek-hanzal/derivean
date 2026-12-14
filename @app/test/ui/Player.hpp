@@ -1,0 +1,96 @@
+#pragma once
+#include "planet/service/PlanetControl.hpp"
+#include "ui/planet/fn/Elements.hpp"
+#include "ui/service/DiagnosticHud.hpp"
+#include <format>
+#include <stdexcept>
+
+namespace derivean::application::test {
+inline void require(bool condition, const std::string& reason) {
+    if (!condition) {
+        throw std::runtime_error(reason);
+    }
+}
+
+struct Player {
+    ui::DiagnosticHud& desktop;
+    PlanetControl& planet;
+    Rml::ElementDocument& document;
+    float density = 1;
+
+    const PlanetFrame& update() const {
+        auto prepared = planet.prepare();
+        require(prepared.has_value(), prepared ? "" : prepared.error());
+        desktop.updatePlanet(**prepared);
+        require(document.GetContext()->Update(), "layout failed");
+        planet.publish(*prepared);
+        return **prepared;
+    }
+
+    void size(unsigned width, unsigned height, unsigned scale) {
+        density = static_cast<float>(scale);
+        desktop.resizeViewport(width * scale, height * scale, density);
+        planet.resizeViewport(width * scale, height * scale, density);
+        update();
+    }
+
+    void key(SDL_Keycode code, bool repeat = false, SDL_Keymod modifiers = SDL_KMOD_NONE) const {
+        SDL_Event event{};
+        event.type = SDL_EVENT_KEY_DOWN;
+        event.key.key = code;
+        event.key.mod = modifiers;
+        event.key.repeat = repeat;
+        desktop.handleEvent(event);
+    }
+
+    void click(float horizontal, float vertical, Uint8 clicks = 1) const {
+        SDL_Event event{};
+        event.button.x = horizontal / density;
+        event.button.y = vertical / density;
+        event.button.button = SDL_BUTTON_LEFT;
+        event.button.clicks = clicks;
+        event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+        desktop.handleEvent(event);
+        event.type = SDL_EVENT_MOUSE_BUTTON_UP;
+        desktop.handleEvent(event);
+    }
+
+    void press(const char* identifier, Uint8 clicks = 1) const {
+        auto& button = ui::element(document, identifier);
+        const auto offset = button.GetAbsoluteOffset(Rml::BoxArea::Border);
+        require(button.IsVisible(true) && offset.x >= 0 && offset.y >= 0 &&
+                    offset.x + button.GetOffsetWidth() <= desktop.widthPixels() &&
+                    offset.y + button.GetOffsetHeight() <= desktop.heightPixels(),
+                std::format("{} is outside the viewport", identifier));
+        click(offset.x + button.GetOffsetWidth() / 2, offset.y + button.GetOffsetHeight() / 2, clicks);
+    }
+
+    void edit(const char* identifier, const char* text) const {
+        press(identifier);
+        key(SDLK_A, false, SDL_KMOD_GUI);
+        SDL_Event event{};
+        event.type = SDL_EVENT_TEXT_INPUT;
+        event.text.text = text;
+        desktop.handleEvent(event);
+        require(ui::field(document, identifier).GetValue() == text,
+                std::format("could not enter {} in {}", text, identifier));
+        update();
+    }
+
+    const PlanetFrame& waitFor(std::uint64_t step) const {
+        const auto deadline = SDL_GetTicks() + 30000;
+        while (SDL_GetTicks() < deadline) {
+            const auto status = planet.read();
+            require(status.phase != engine::planetRun::Phase::failed, status.error);
+            if (status.phase == engine::planetRun::Phase::paused && status.snapshot) {
+                const auto actual = status.snapshot->sample->time.step;
+                require(step == actual, std::format("expected step {}, got {}", step, actual));
+                return update();
+            }
+            SDL_Delay(2);
+        }
+        throw std::runtime_error(std::format("timed out waiting for step {}", step));
+    }
+};
+
+} // namespace derivean::application::test

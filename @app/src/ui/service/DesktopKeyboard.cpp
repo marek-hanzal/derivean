@@ -23,7 +23,11 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
             running_ = false;
         }
     } else if (key == SDLK_TAB) {
-        context_->ProcessKeyDown(Rml::Input::KI_TAB, input::modifiers(event.mod));
+        if (helpVisible_) {
+            element(*document_, "closeHelp").Focus(true);
+        } else {
+            context_->ProcessKeyDown(Rml::Input::KI_TAB, input::modifiers(event.mod));
+        }
     } else if (key == SDLK_F1) {
         showHelp(!helpVisible_);
     } else if (key == SDLK_PAGEUP || key == SDLK_PAGEDOWN) {
