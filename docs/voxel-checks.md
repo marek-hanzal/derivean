@@ -54,9 +54,9 @@ its state and check its run, revision, exact clock and view against the query.
   Reenter at the exact original site. Compare readings and voxel identity against
   the first visit and after restoring the archived sample in a new process.
 - Compare a run with no local visits and both visit orders. Save the forward
-  run after the equatorial visit at k = 5, then finish the uninterrupted route.
+  run after the unlit visit at k = 5, then finish the uninterrupted route.
   On the restarted route, the first pole visit occurs in the fresh process
-  after loading the save. That process then returns to the equatorial site.
+  after loading the save. That process then returns to the unlit site.
   Compare the serialized physical state immediately after reopening, after
   the route, at k = 6, on entering Day Time and after the first 1/128 s interval.
   Compare the local visits at k = 5 and in Day Time. The
