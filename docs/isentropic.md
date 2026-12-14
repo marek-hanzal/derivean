@@ -61,8 +61,12 @@ with component keys. A decreasing entropy jump fails the stability check.
 mass binding, common occupied range, ordered branch boundaries, compensated
 sums and phase reporting. Check both ends of each jump before searching a
 continuous interval. Check entropy ordering at successive boundaries. A flat
-interval at the target leaves temperature ambiguous. Monotonicity between
-declared boundaries requires a stable law. The search cannot certify an
+interval at the target leaves temperature ambiguous. At a different target,
+equal rounded totals can still describe a rising branch. Require that every
+component have nondecreasing entropy between the two facing limits and that
+at least one increase. Every bound mass is positive, so this implies a
+strictly positive exact sum of the weighted changes. Reject decreasing totals.
+Monotonicity between declared boundaries requires a stable law. The search cannot certify an
 arbitrary supplied function between samples.
 
 Use [bracketed linear interpolation](credits.md#equilibrium-of-condensed-mixtures)
@@ -124,6 +128,12 @@ Run `mise run test-core --only isentropic --only iron --only mixture`, then
   Compare against the unshifted result with the same direct isentrope
   tolerances as the Fe intersection test. The additional 10⁻¹³ kg phase
   budget covers the change of melt partition over these temperature steps.
+- At 12139858802.812208 Pa and 95% Fe, two solid transitions near
+  1084.964700703058 K are two binary64 temperatures apart on macOS arm64.
+  Silicate entropy rises by 6.82 × 10⁻¹³ J/(kg K) between their facing limits.
+  The rounded Fe entropy stays fixed. Both mixture entropies round to
+  1095.8264406402784 J/(kg K). Reject that common target as ambiguous and
+  check that 1050 and 2800 K are recovered from their own entropies.
 - [Production probes](../@simulation/test/isentropic/Coverage.cpp) check
   the low-pressure vapor limits to 1 Pa, the common pressure ceiling and the
   160 GPa jump. Subtract the entire Fe entropy before solving for the silicate

@@ -180,17 +180,21 @@ Result<ThermodynamicState> solve(const Composition& composition, double pressure
         const double lower = point->lowerEntropyJoulesPerKilogramKelvin;
         const double upper = point->upperEntropyJoulesPerKilogramKelvin;
         if (previous && previous->upperEntropyJoulesPerKilogramKelvin >= lower) {
-            const bool flat = previous->upperEntropyJoulesPerKilogramKelvin == lower && target == lower;
-            return std::unexpected(ThermodynamicError{
-                flat ? ambiguousState : numericalFailure,
-                std::format("Non-increasing entropy between {} and {} K", previous->temperatureKelvin, temperature)});
+            const bool equal = previous->upperEntropyJoulesPerKilogramKelvin == lower;
+            if (!equal || target == lower || !increasingContributions(*previous, *point)) {
+                return std::unexpected(ThermodynamicError{equal && target == lower ? ambiguousState : numericalFailure,
+                                                          std::format("Non-increasing entropy between {} and {} K",
+                                                                      previous->temperatureKelvin, temperature)});
+            }
         }
         if (target >= lower && target <= upper) {
-            const double tolerance = transitionTolerance(composition, *point);
-            if (auto resolved = resolveTransition(composition, *point, target); !resolved) {
+            // Keep the original upper limits for comparing the next boundary.
+            auto selected = *point;
+            if (auto resolved = resolveTransition(composition, selected, target); !resolved) {
                 return std::unexpected(std::move(resolved.error()));
             }
-            auto state = report(composition, pressurePascals, *point, target, tolerance);
+            auto state =
+                report(composition, pressurePascals, selected, target, transitionTolerance(composition, *point));
             if (!state) {
                 return state;
             }

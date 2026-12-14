@@ -25,6 +25,23 @@ inline constexpr double entropyRoundoff = 16 * std::numeric_limits<double>::epsi
     return world::combined(magnitude) / composition.kilograms;
 }
 
+// Even if the weighted sums round to the same value, the constituent limits can certify
+// a positive entropy change. All bound masses are positive.
+[[nodiscard]] inline bool increasingContributions(const EntropySample& colder, const EntropySample& hotter) {
+    bool increased = false;
+    for (std::size_t index = 0; index < colder.equilibria.size(); ++index) {
+        const auto& equilibrium = colder.equilibria[index];
+        const double lower =
+            (equilibrium.upper ? *equilibrium.upper : equilibrium.lower).specificEntropyJoulesPerKilogramKelvin;
+        const double upper = hotter.equilibria[index].lower.specificEntropyJoulesPerKilogramKelvin;
+        if (upper < lower) {
+            return false;
+        }
+        increased |= upper > lower;
+    }
+    return increased;
+}
+
 // On a smooth branch T ds/dT = c_p. The branch secant supplies an independent scale even for
 // zero entropy. Only two adjacent, supported interior temperatures can invoke this resolution.
 [[nodiscard]] inline double adjacentTolerance(const EntropySample& colder, const EntropySample& hotter,
