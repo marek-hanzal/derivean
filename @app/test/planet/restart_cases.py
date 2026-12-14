@@ -113,9 +113,7 @@ def verify_pair(binary, directory, seed, refinement, archives, *, negative_cases
         zero = start(writer, seed=seed, refinement=refinement, count=STEP_COUNT)
         match("before saving step 0", location_readings(writer, zero), zero_reference)
         timings["saveZero"] = save(writer, slots["zero"], zero)
-        one = advance(writer, zero, 1)
-        first_step_reference = location_readings(writer, one)
-        five = advance(writer, one, 4)
+        five = advance(writer, zero, 5)
         check_deep_time(five, 5)
         checkpoints["5"] = inspect(writer, five, "step-5")
         timings["saveFive"] = save(writer, slots["five"], five)
@@ -149,7 +147,10 @@ def verify_pair(binary, directory, seed, refinement, archives, *, negative_cases
         match("after loading step 0", location_readings(boundaries, restored), zero_reference)
         first_step = advance(boundaries, restored, 1)
         assert first_step["origin"] == boundary(zero), first_step
-        match("after advancing from restored step 0", location_readings(boundaries, first_step), first_step_reference)
+        five_from_zero = advance(boundaries, first_step, 4)
+        assert five_from_zero["origin"] == boundary(zero), five_from_zero
+        five_reference = {key: checkpoints["5"][key] for key in ("sample", "readings")}
+        match("step 5 from restored step 0", location_readings(boundaries, five_from_zero), five_reference)
         if switch_grids:
             restored, timings["loadFinal"] = switch_running(boundaries, seed, final, slots["final"])
             match("after switching grids", inspect(boundaries, restored, "replacement-step-16"), final_projection)

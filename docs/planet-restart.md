@@ -37,18 +37,22 @@ both paths. Run on an otherwise idle machine when collecting performance data.
   projection and any site marker within that square. The original PNGs remain
   available for inspection.
 - Reopen archives at year zero, at the end of Deep Time and after 37 Day Time
-  intervals of 1/128 s. Advance one main step from the restored year zero.
-  Entry into Day Time at step 16 preserves the
-  4,568,000,000-year age. Confirm 91 more intervals after restart and require
-  every interval to add exactly 1/128 s and one revision. Compare the final
-  second with the continuous run. Each load must be paused, keep the archived
-  boundary as its origin and accept new commands against the active run identity.
+  intervals of 1/128 s. From the restored year zero advance `+1`, then `+4`,
+  retaining the archived origin. Compare the resulting state and both sites
+  with step 5 of the writer. Enter Day Time from the restored step 16 and
+  compare the clock and both sites with the uninterrupted run at entry. The
+  age remains 4,568,000,000 years and the loaded origin is still step 16 of
+  Deep Time. Confirm 91 more intervals after restoring the Day Time archive
+  and require every interval to add exactly 1/128 s and one revision. Compare
+  the final second with the uninterrupted run. Each load opens paused and
+  accepts new commands against the active run identity.
 - On the first selected pair, request a missing slot and try to load truncated
   and byte-damaged copies of the test archive. Check the asynchronous failures
   in a usable world, then continue successfully. Load the final Deep Time
-  archive while another seed and resolution are still running. Verify the query,
-  state and next frame all belong to the replacement.
-  The old run's command must be rejected.
+  archive while a planet with another seed and resolution is still running.
+  The first seed tests both 800 → 200 and 200 → 800 when both grids are selected.
+  Compare both sites and the pixels of the globe and iron section against the
+  uninterrupted step 16 on the target grid. The old run's command must be rejected.
 
 The [independent engine path](../@engine/test/planet-restart/) checks complete
 fields and the future effects of an active physical transfer. The production
