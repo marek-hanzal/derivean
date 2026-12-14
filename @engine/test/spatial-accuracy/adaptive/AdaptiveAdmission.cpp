@@ -1,12 +1,17 @@
 #include "AdaptiveExecution.hpp"
 #include "AdaptiveMatter.hpp"
 
+#include "calculation-graph/schema/CalculationContext.hpp"
 #include "material-geometry/schema/SpaceBox.hpp"
+#include "matter-query/fn/ReadMatter.hpp"
 #include "refinement-budget/schema/RefinementCandidate.hpp"
 #include "refinement-evidence/schema/ActivitySource.hpp"
 #include "refinement-execution/schema/RefinementDeferral.hpp"
 #include "refinement-execution/schema/RefinementLimits.hpp"
+#include "refinement-graph/schema/RefinementFluxBatch.hpp"
+#include "refinement-graph/schema/RefinementInputs.hpp"
 #include "spatial-accuracy/SpatialReadingFixtures.hpp"
+#include "spatial-index/fn/SpatialIndex.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 #include <algorithm>
 #include <cstddef>
@@ -17,15 +22,28 @@
 #include <vector>
 
 namespace derivean::engine::test::spatialAccuracy::adaptive {
-void checkAdmissionBudget(const Store::Sample& initial, WorkQueue& queue) {
-    using fixtures::require;
+namespace {
+using fixtures::checked;
+using fixtures::compare;
+using fixtures::require;
+
+constexpr world::SpaceBox vacuum{{0.85, 0.85, 0.75}, {0.9, 0.9, 0.875}};
+
+refinement::RefinementFluxBatch oneJouleTransfer(const world::MatterView&,
+                                                 const simulation::graph::CalculationContext& context) {
+    return {{{0, 1, context.interval, context.interval, {}, 2}}, {}};
+}
+
+void verifyAdmission(const Store::Sample& initial, WorkQueue& queue, const refinement::RefinementFluxLaw& flux,
+                     std::optional<world::SpaceBox> fixedAccuracy = std::nullopt) {
+    const auto publicationWork = initial.matter->fields->extents.size() + initial.matter->entries.size();
     engine::refinement::RefinementLimits limits;
-    limits.budget.work = initial.matter->fields->extents.size() + initial.matter->entries.size();
+    limits.budget.work = flux ? 2 * publicationWork : publicationWork;
     Store baseline(initial);
-    auto publication = beginLaneStep(baseline, {}, 1, limits);
+    auto publication = beginLaneStep(baseline, {{}, flux}, 1, limits);
     require(advance(publication, queue) == execution::ExecutionStatus::committed &&
                 publication.counts.refinementWork == limits.budget.work,
-            "bare publication did not consume the exact work budget");
+            "mandatory control did not consume the exact work budget");
     const auto reference = baseline.read();
 
     const auto replay = [&](std::size_t count, bool reverse, std::uint64_t requestedWork) {
@@ -33,8 +51,10 @@ void checkAdmissionBudget(const Store::Sample& initial, WorkQueue& queue) {
             std::vector<refinement::RefinementCandidate> requests;
             for (std::size_t index = 0; index < count; ++index) {
                 const auto reads = matter->layout.coverage;
-                auto accuracy = reads;
-                accuracy.lowerMeters.coordinateZ = 0.5 + static_cast<double>(index) / 16;
+                auto accuracy = fixedAccuracy.value_or(reads);
+                if (!fixedAccuracy) {
+                    accuracy.lowerMeters.coordinateZ = 0.5 + static_cast<double>(index) / 16;
+                }
                 requests.push_back(
                     {{std::format("unfunded {}", index),
                       context.area,
@@ -53,7 +73,7 @@ void checkAdmissionBudget(const Store::Sample& initial, WorkQueue& queue) {
             return requests;
         };
         Store store(initial);
-        auto attempt = beginLaneStep(store, {proposals, {}}, 1, limits);
+        auto attempt = beginLaneStep(store, {proposals, flux}, 1, limits);
         const auto result = execution::executeSample(attempt, queue);
         require(result == execution::ExecutionStatus::committed &&
                     attempt.counts.refinementWork == publication.counts.refinementWork &&
@@ -74,6 +94,9 @@ void checkAdmissionBudget(const Store::Sample& initial, WorkQueue& queue) {
         for (const auto& item : attempt.bindings.deferred) {
             require(!item.request.mandatory && item.request.evidence.refinementAvailable && !item.reason.empty(),
                     "valid optional request did not receive an explicit deferral");
+            require(requestedWork != 0 || item.reason.contains("at least one unit of work"),
+                    std::format("zero-estimate request reached owner search instead of deferring at admission: {}",
+                                item.reason));
             deferred.push_back(item.request.law);
         }
         auto unique = deferred;
@@ -83,11 +106,29 @@ void checkAdmissionBudget(const Store::Sample& initial, WorkQueue& queue) {
         }
         return deferred;
     };
+    if (flux) {
+        // The shared triangle is 1/2 m². Its 2 W/m² flux moves 1 J in the one-second sample.
+        compare(reference->matter->fields->internalEnergyJoules.at(0), 99, 0, "mandatory flux donor in J");
+        compare(reference->matter->fields->internalEnergyJoules.at(1), 101, 0, "mandatory flux recipient in J");
+        (void)replay(1, false, 1);
+        return;
+    }
     const auto tooMuchWork = limits.budget.work + 1;
     (void)replay(1, false, tooMuchWork);
     (void)replay(1, false, 1);
+    (void)replay(1, false, 0);
     const auto forward = replay(9, false, tooMuchWork);
     const auto backward = replay(9, true, tooMuchWork);
     require(forward == backward, "optional deferral order changed with request submission order");
+}
+} // namespace
+
+void checkAdmissionBudget(const Store::Sample& initial, WorkQueue& queue) {
+    require(world::closedCandidates(*initial.matter, vacuum).size() == 1,
+            "vacuum control must have one broad candidate");
+    const auto volume = checked(world::readAnalyticVolume(initial.matter, vacuum), "integrate the optional vacuum box");
+    compare(volume.occupiedCubicMeters, 0, 0, "occupied volume in the optional vacuum box in m³");
+    verifyAdmission(initial, queue, {});
+    verifyAdmission(initial, queue, oneJouleTransfer, vacuum);
 }
 } // namespace derivean::engine::test::spatialAccuracy::adaptive
