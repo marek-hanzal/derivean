@@ -79,6 +79,7 @@ engine::planetRun::Status PlanetControl::read() const {
 
 void PlanetControl::resetView(std::uint64_t runIdentity) {
     viewRunIdentity_ = runIdentity;
+    leaveLocalTerrain();
     view_ = {};
     helpVisible_ = false;
     prepared_.reset();
@@ -102,6 +103,9 @@ bool PlanetControl::inspectorVisible() const {
 }
 
 PlanetControl::Result PlanetControl::setSection(double angleRadians) {
+    if (localTerrainActive()) {
+        return std::unexpected("Return to the globe or cut to change the section.");
+    }
     const auto status = read();
     if (!status.snapshot) {
         return std::unexpected("No planet available.");
@@ -117,6 +121,9 @@ PlanetControl::Result PlanetControl::setSection(double angleRadians) {
 }
 
 PlanetControl::Result PlanetControl::setDepth(double depthMeters) {
+    if (localTerrainActive()) {
+        return std::unexpected("Return to the globe or cut to change the inspection depth.");
+    }
     const auto status = read();
     if (!status.snapshot || !view_.selection) {
         return std::unexpected("Select a location on the planet first.");
@@ -132,7 +139,7 @@ PlanetControl::Result PlanetControl::setDepth(double depthMeters) {
 
 PlanetControl::Result PlanetControl::pickPixel(double horizontal, double vertical) {
     const auto* frame = presented();
-    if (!frame || !frame->projection) {
+    if (!frame || (!frame->projection && !frame->localTerrain)) {
         return std::unexpected("No planet on screen.");
     }
     const auto viewport = frame->viewport;
@@ -142,6 +149,9 @@ PlanetControl::Result PlanetControl::pickPixel(double horizontal, double vertica
 PlanetControl::Result PlanetControl::pick(double horizontal, double vertical) {
     // Map a click against the image the player saw. Carry only the fixed location into the next sample.
     const auto* frame = presented();
+    if (frame && frame->localTerrain) {
+        return pickLocalTerrainFrame(frame->localTerrain, horizontal, vertical);
+    }
     if (!frame || !frame->projection) {
         return std::unexpected("No planet on screen.");
     }
