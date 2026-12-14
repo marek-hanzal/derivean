@@ -1,10 +1,12 @@
 # Storing a committed planet
 
-The controller accepts one storage operation at a time. A save holds the
-run identity, configuration and immutable snapshot returned by a single
-observation of [the run](planet-run.md). The saved boundary identifies the
-matter revision, clock mode and exact time. A pending simulation step, target
-and retry are command state. The saved physical fields come from the snapshot.
+The controller accepts one storage operation at a time. Before accepting
+a save, it takes a nonblocking, exclusive filesystem reservation for the slot
+and then captures the run identity, configuration and immutable snapshot
+returned by a single observation of [the run](planet-run.md). The saved boundary
+identifies the matter revision, clock mode and exact time. A pending simulation
+step, target and retry are command state. The saved physical fields come from
+the snapshot.
 
 The storage worker encodes and writes the retained state or reads, verifies
 and reconstructs a candidate. The game and the continuation tests use the same
@@ -15,6 +17,12 @@ snapshot. The decoder also returns the file's source identity, revision and
 exact clock in `RunStatus::origin`. An accepted save reports the retained revision
 while pending and confirms success after file replacement. A successful load
 reports its archive revision.
+
+The worker holds the save reservation through encoding and atomic file
+replacement. A competing writer to the same slot receives an immediate
+error. The worker releases the reservation before reporting completion,
+including on failure. The next accepted save uses its own committed boundary
+regardless of the revision currently stored in the slot.
 
 Publication checks that the current run still has the identity present at
 load acceptance. On success the run swaps the candidate under its command
@@ -44,7 +52,6 @@ keeps its operation pending until the pump either installs or rejects it.
 The completed operation includes the byte count on success. On shutdown
 the worker finishes an accepted save and discards any unpublished load.
 
-The application supplies a resolver that translates its slot identifier
-into a filesystem path. The worker calls the resolver before opening or
-creating the file. The engine's standalone tests can pass an isolated path
-directly.
+The application prepares its storage directories and passes an absolute,
+validated slot path to the controller. Standalone tests pass paths under an
+isolated test directory.
