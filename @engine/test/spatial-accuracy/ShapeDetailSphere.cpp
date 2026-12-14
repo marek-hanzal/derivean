@@ -4,7 +4,7 @@
 
 #include "material-geometry/schema/SpaceBox.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
-#include "matter-section/fn/ReadSection.hpp"
+#include "matter-section/fn/ReadExactSection.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "matter/schema/CompensatedSum.hpp"
@@ -120,7 +120,7 @@ void checkSphereSections(const world::MatterView& view, const ShapeDetailSphereB
         const world::SectionPlane plane{{cutMeters, -queryLimitMeters, -queryLimitMeters},
                                         {0, 2 * queryLimitMeters, 0},
                                         {0, 0, 2 * queryLimitMeters}};
-        const auto section = shapeReading(world::readSection(view, plane), description);
+        const auto section = shapeReading(world::readExactSection(view, plane), description);
         requireShapeCondition(section.fields == view->fields, "sphere section source identity");
         world::CompensatedSum total;
         for (const auto& patch : section.patches) {

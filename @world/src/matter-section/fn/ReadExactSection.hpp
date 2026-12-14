@@ -6,5 +6,6 @@
 #include <string>
 
 namespace derivean::world {
+// Clip the exact stored half-spaces for any committed field representation.
 [[nodiscard]] std::expected<SectionReading, std::string> readExactSection(const MatterView& view, SectionPlane plane);
 } // namespace derivean::world

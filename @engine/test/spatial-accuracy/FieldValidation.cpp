@@ -1,4 +1,5 @@
 #include "FieldValidation.hpp"
+#include "FieldValidationUniform.hpp"
 #include "material-geometry/schema/MaterialVolume.hpp"
 #include "matter-field/fn/ExactMaterialField.hpp"
 #include "matter-field/fn/MaterialField.hpp"
@@ -96,6 +97,14 @@ void checkRamp(world::Vector3Double origin) {
     const auto exactSample = world::sampleExactMaterialField(fields, 0, exactPosition);
     require(exactSample.has_value(), exactSample ? "" : exactSample.error());
     requireExact(exactSample->densityKilogramsPerCubicMeter, 2.0 / 3.0, "exact trace at z=1/3 m (kg/m^3)");
+
+    // The cross-section area is (1 - z/3)^2 / 2. Its integral through z=1.5 m is 7/16,
+    // and integrating z times the same area yields 33/128 m^4. The mass is twice the moment.
+    const auto geometry = world::exactMaterialFieldGeometry(input.extent);
+    const world::ExactMaterialFieldVector firstMoment{0, 0, world::ExactMaterialFieldNumber{33, 128}};
+    require(world::integrateExactMaterialField(0.75, {0, 0, 2}, geometry, {7, 16}, firstMoment, exactOrigin) ==
+                world::ExactMaterialFieldNumber{33, 64},
+            "mass below z=1.5 m must be exactly 33/64 kg for the affine ramp");
 }
 
 void checkSparseStorage() {
@@ -139,34 +148,6 @@ void checkUniformPointRangeAgreement(const world::MaterialVolume& extent, world:
     requireExact(sampled, expectedDensity, "correctly rounded homogeneous density (kg/m^3)");
     require(expectedLegacy == 0 || reading->material->densityKilogramsPerCubicMeter == expectedLegacy,
             "legacy aggregate no longer reports the S01 density");
-}
-
-void checkUniformUnderflow() {
-    // All quotients tested here are below half the smallest subnormal binary64.
-    const std::array corners{world::Vector3Double{}, world::Vector3Double{3, 0, 0}, world::Vector3Double{0, 4, 0},
-                             world::Vector3Double{0, 0, 2}};
-    world::MaterialPointInput input{{corners}, {{component, 4}}, 0, {}};
-    constexpr double smallest = std::numeric_limits<double>::denorm_min();
-    const auto requireUnavailable = [&](std::string_view quantity) {
-        const auto assembled = world::assembleMaterialFields(std::span{&input, 1}, 12);
-        require(assembled.has_value(), assembled ? "" : assembled.error());
-        const auto ordinary = world::sampleMaterialField(**assembled, 0, {});
-        const auto exact = world::sampleExactMaterialField(**assembled, 0, {});
-        require(!ordinary && !exact && ordinary.error().find(quantity) != std::string::npos &&
-                    ordinary.error() == exact.error(),
-                std::format("ordinary and exact homogeneous reads must report unrepresentable {}", quantity));
-    };
-
-    input.components.push_back({component + 1, smallest});
-    requireUnavailable("component density");
-    input.components.pop_back();
-    input.internalEnergyJoules = -smallest;
-    requireUnavailable("internal energy density");
-    input.internalEnergyJoules = 0;
-    input.momentumKilogramMetersPerSecond.coordinateY = -smallest;
-    requireUnavailable("momentum density");
-    input.extent.cornersMeters[3].coordinateZ = 0.25;
-    requireUnavailable("material velocity");
 }
 
 void checkRejections() {
@@ -226,7 +207,7 @@ bool checkFieldValidation() try {
     checkRamp({});
     checkRamp({0x1p52, -0x1p52, 0x1p52});
     checkSparseStorage();
-    checkUniformUnderflow();
+    checkUniformFieldValidation();
     checkUniformPointRangeAgreement({{{{}, {0.1, 0, 0}, {0, 0.1, 0}, {0, 0, 0.7}}}}, {0.01, 0.01, 0.1},
                                     857.14285714285711, 857.14285714285722);
     // Perturbation 2^-15 nearly cancels the two products in the determinant. Permuting
@@ -238,7 +219,7 @@ bool checkFieldValidation() try {
     checkUniformPointRangeAgreement(thin, thinProbe, 6442452480.047241, 0);
     checkRejections();
     std::printf("affine field validation | 2 kg/m^3, -4 J/m^3 and 2 m/s at z=1 m and after translation by 2^52 m "
-                "per axis, four homogeneous underflows rejected, three certified density checks\n");
+                "per axis, three certified density checks\n");
     return true;
 } catch (const std::exception& failure) {
     std::fprintf(stderr, "affine field validation: %s\n", failure.what());
