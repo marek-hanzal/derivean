@@ -80,6 +80,7 @@ nlohmann::json describePlanet(const engine::planetRun::Status& status, const eng
     if (status.snapshot) {
         const auto& sample = *status.snapshot->sample;
         data["worldAvailable"] = true;
+        data["initializationVersion"] = status.snapshot->version;
         data["revision"] = std::to_string(sample.matter->fields->revision);
         data["pointCount"] = sample.matter->fields->extents.size();
         data["step"] = std::to_string(sample.time.step);

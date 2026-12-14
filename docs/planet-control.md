@@ -46,6 +46,8 @@ Compare them on the same instance before comparing readings.
 - `runIdentity`, `revision`, `step`, `stepCount`, `timeMode` (`deepTime` or `dayTime`),
   `elapsedSeconds` and `ageYears` identify the committed sample.
 - `worldAvailable` is true. `pointCount` counts actual material volumes.
+  Record `seed` together with `initializationVersion`, the numeric mixing algorithm
+  version retained by this run. It is absent until a committed snapshot exists.
   `view` describes the camera and selection. `targetStep` is the requested boundary.
   The state also totals `massKilograms` and `internalEnergyJoules` over the entire inventory.
 - A state may contain `presented` for the last submitted frame of this run.
