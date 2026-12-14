@@ -108,6 +108,14 @@ struct InitializationBindings {
                 reason += std::format(
                     ", maximum direction error {:.17g} rad, maximum acceleration residual {:.17g} m/s^2",
                     diagnostics.maximumDirectionErrorRadians, diagnostics.maximumResidualMetersPerSecondSquared);
+            } else if (error.point && error.otherPoint) {
+                // Gravity identifies the pair in order. Points in a common shell share one material location.
+                const auto& layers = result.layerByPoint;
+                if (layers.at(*error.point) == layers.at(*error.otherPoint)) {
+                    reason += locate(error.point);
+                } else {
+                    reason += std::format(", first{}, second{}", locate(error.point), locate(error.otherPoint));
+                }
             } else if (error.point) {
                 reason += std::format(" at point {}{}", *error.point, locate(error.point));
             }

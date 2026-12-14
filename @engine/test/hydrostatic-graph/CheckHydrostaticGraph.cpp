@@ -71,6 +71,7 @@ void checkRejections(Store& store, WorkQueue& workers) {
         const auto& text = result.error().reason;
         require(text.contains(reason) && text.contains(location) && text.contains(" Pa") && text.contains(" K"), text);
         std::printf("S06 rejected | %s\n", text.c_str());
+        return text;
     };
     // A pressure estimate cannot choose between solid phases or resolve a partial melt.
     using simulation::thermodynamics::forsteriteComponent;
@@ -105,6 +106,11 @@ void checkRejections(Store& store, WorkQueue& workers) {
     thin.layers.front().shellCount = 1;
     thin.layers.resize(3, thin.layers.front());
     thin.layers[0].outerMassFraction = 0.5;
+    thin.layers[1].outerMassFraction = 0.51;
+    const auto gravityError = reject(thin, forceLimit, "refinement budget", "q=[0.5, 0.51");
+    require(gravityError.contains("pair 20, 21") && gravityError.contains("1500 K") &&
+                !gravityError.contains("at point 20"),
+            gravityError);
     thin.layers[1].outerMassFraction = 0.5 + 1.e-8;
     reject(std::move(thin), forceLimit, "at shell 1 q=[0.5,");
 
