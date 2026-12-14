@@ -8,6 +8,6 @@
 #include <vector>
 
 namespace derivean::simulation::refinement {
-[[nodiscard]] std::expected<std::vector<std::size_t>, std::string>
-invalidatedReaders(std::span<const SpatialRead> reads, std::span<const SpatialChange> changes);
+[[nodiscard]] std::expected<std::vector<std::size_t>, std::string> invalidatedReaders(
+    std::span<const SpatialRead> reads, std::span<const SpatialChange> changes);
 } // namespace derivean::simulation::refinement
