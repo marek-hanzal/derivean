@@ -47,6 +47,36 @@ void endDrag(const Player& player) {
     player.dispatch(event);
 }
 
+void verifyInterruptedPan(const Player& player) {
+    const auto before = player.update();
+    const auto modifiers = SDL_GetModState();
+    SDL_SetModState(SDL_KMOD_SHIFT);
+    beginDrag(player, before.viewport);
+    SDL_SetModState(modifiers);
+    SDL_Event motion{};
+    motion.type = SDL_EVENT_MOUSE_MOTION;
+    motion.motion.windowID = player.window;
+    motion.motion.state = SDL_BUTTON_LMASK;
+    motion.motion.x = (before.viewport.x + before.viewport.w / 2.f + 48) / player.density;
+    motion.motion.y = (before.viewport.y + before.viewport.h / 2.f) / player.density;
+    player.dispatch(motion);
+    require(player.planet.localTerrain()->focusMeters != before.localTerrain->focusMeters,
+            "Shift + drag did not start a local pan");
+    dispatchKey(player);
+    const auto map = player.update();
+    require(map.mapObserver.has_value(), "a pan prevented map entry");
+    player.refocus();
+    endDrag(player);
+    const auto after = player.update();
+    require(after.view.longitudeRadians == map.view.longitudeRadians &&
+                after.view.latitudeRadians == map.view.latitudeRadians,
+            "motion after a focus change rotated the map");
+    dispatchKey(player);
+    const auto returned = player.update();
+    require(returned.localTerrain && returned.localTerrain->focusMeters == before.localTerrain->focusMeters,
+            "a pan without a submission replaced the camera on return");
+}
+
 void verifyHeldControl(const Player& player, const char* identifier, SDL_Keycode key, bool drawBeforeRelease) {
     auto& button = ui::element(player.document, identifier);
     const auto offset = button.GetAbsoluteOffset(Rml::BoxArea::Border);
@@ -135,6 +165,7 @@ void checkFocus(const Player& player) {
 void verifyMapReturn(const Player& player) {
     checkFocus(player);
     verifyQueuedNavigation(player);
+    verifyInterruptedPan(player);
     ui::field(player.document, "depth").SetValue("217");
     const auto before = player.update();
     const auto observer = engine::voxelView::cameraRay(*before.localTerrain->projection, 0.5, 0.5).value();

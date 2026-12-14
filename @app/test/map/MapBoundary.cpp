@@ -43,6 +43,26 @@ void verifyTarget(const PlanetFrame& frame, const MapSurfaceTarget& target) {
     require(restored.runIdentity != frame.status.runIdentity && restored.origin == target.boundary &&
                 !validateMapSurfaceTarget(target, restored) && !requestMapSurfaceTarget(frame, restored),
             "restoring the exact archived revision retained the original map target");
+
+    // Rebuild every physical input to a fresh globe pick from the restored publication.
+    const auto source = planetSource(*restored.snapshot);
+    PlanetFrame fresh;
+    fresh.status = restored;
+    fresh.viewport = frame.viewport;
+    fresh.aspectRatio = frame.aspectRatio;
+    fresh.mapObserver = frame.mapObserver;
+    fresh.view = frame.view;
+    fresh.view.selection.reset();
+    fresh.view.selection = engine::planetView::pick(source, fresh.view, fresh.aspectRatio, 0.5, 0.5).value();
+    fresh.projection = engine::planetView::project(source, fresh.view, fresh.aspectRatio).value();
+    fresh.selection = engine::planetView::inspect(source, *fresh.view.selection).value();
+    const auto requested = requestMapSurfaceTarget(fresh, restored);
+    require(requested && requested->positionMeters == target.positionMeters &&
+                requested->boundary.runIdentity == restored.runIdentity &&
+                requested->boundary.revision == target.boundary.revision &&
+                requested->boundary.time == target.boundary.time && validateMapSurfaceTarget(*requested, restored) &&
+                !validateMapSurfaceTarget(*requested, frame.status),
+            "a reselected archived site did not acquire the new run identity");
 }
 } // namespace
 
@@ -86,6 +106,11 @@ void verifyMapBoundary() {
                 projectMapObserver(planetSource(*next.snapshot), *displayed->projection, *displayed->mapObserver)
                         .visibility == MapVisibility::unavailable,
             "a new revision retained a target or accepted a stale projection");
+    planet.pick(0.5, 0.5).value();
+    const auto refreshed = submit(planet);
+    const auto picked = requestMapSurfaceTarget(*refreshed, next);
+    require(picked && picked->boundary != target.boundary && validateMapSurfaceTarget(*picked, next),
+            "a fresh surface pick on the new revision did not yield a current target");
     planet.toggleMap().value();
     require(planet.localTerrain()->projection->metersPerPixel == local->localTerrain->projection->metersPerPixel,
             "a pan before the first local draw would use the abandoned zoom");

@@ -77,8 +77,12 @@ the safety checks.
 
 Build the standalone desktop suite and run
 `.out/app/derivean-gpu-tests --only desktop`. The [input checks](../@app/test/map/MapDesktop.cpp)
-use queued SDL keys, mouse input, focus changes and a panned side view.
-[Projection checks](../@app/test/map/MarkerChecks.cpp) compare polar positions
-with independent center picks. [Boundary checks](../@app/test/map/MapBoundary.cpp)
+use queued SDL keys, held controls, interrupted Shift + drag and a panned
+side view. [Batched input checks](../@app/test/map/MapBatch.cpp) cover guide
+width, the resumed pan scale and clearing both depth editors on a run change.
+[Projection checks](../@app/test/map/MarkerChecks.cpp) compare polar and equatorial
+positions with independent center picks and trace a gap between two layers. [Boundary checks](../@app/test/map/MapBoundary.cpp)
 compare two seed 42 runs with 200 initial volumes and 16 steps. They compare
 the encoded physical state before evolution and after steps one and two.
+Fresh picks verify the current revision and the identity assigned when a
+saved sample is decoded into a new run.
