@@ -40,6 +40,20 @@ Vector3Double positionInBody(const SphereSample& sample, std::size_t point, std:
                            sample.reading.centerMeters);
 }
 
+void reportProbe(const SphereSample& sample, std::size_t point, bool exposed) {
+    // At an interior element follow the centroid. At the moving boundary follow the face centroid.
+    Vector3Double position{}, velocity{};
+    for (std::size_t corner = exposed ? 1 : 0; corner < 4; ++corner) {
+        position = addVectors(position, positionInBody(sample, point, corner));
+        velocity = addVectors(velocity, velocityInBody(sample, point, corner));
+    }
+    const double count = exposed ? 3 : 4;
+    std::printf("probe %zu %s t=%g s r=%.9g m radial=%.9g m/s p=%.9g Pa\n", point,
+                exposed ? "surface inside" : "interior", sample.reading.seconds, computeVectorLength(position) / count,
+                computeDotProduct(velocity, normalizeVector(position)) / count,
+                sample.state.material.at(point).pressurePascals);
+}
+
 bool crossedInitialCell(const world::SpatialLayout& layout, Vector3Double position, Vector3Double translated) {
     const auto delta = subtractVectors(position, layout.coverage.lowerMeters);
     const auto moved = subtractVectors(translated, layout.coverage.lowerMeters);
@@ -74,13 +88,23 @@ SphereProfile measureProfile(const SphereSample& initial, const SphereSample& sa
                    computeVectorLength(subtractVectors(velocity, scaleVector(start, exact.ratePerSecond))));
             const auto uniform = scaleVector(start, sample.reading.radiusMeters / initialRadiusMeters);
             update(profile.deformationMeters, computeVectorLength(subtractVectors(position, uniform)));
-            update(profile.transverseSpeedMetersPerSecond,
-                   computeVectorLength(projectOntoTangentPlane(velocity, normalizeVector(start))));
+            if (start == Vector3Double{}) {
+                // A central material point has no radial direction. Retain its full vector error above.
+                update(profile.centralSpeedMetersPerSecond, computeVectorLength(velocity));
+            } else {
+                update(profile.transverseSpeedMetersPerSecond,
+                       computeVectorLength(projectOntoTangentPlane(velocity, normalizeVector(start))));
+            }
             if (exposed && corner > 0) {
                 update(profile.absoluteSurfaceErrorMeters,
                        computeVectorLength(position) - initialRadiusMeters * exact.lengthFactor);
             }
         }
+    }
+    // Retain two explicit nonparallel traces alongside the error envelope over all sectors.
+    for (const std::size_t sector : {0, 2}) {
+        reportProbe(sample, sector * outerPointStride, false);
+        reportProbe(sample, (sector + 1) * outerPointStride - 1, true);
     }
     return profile;
 }
@@ -119,7 +143,7 @@ void compareTrajectories(const SphereTrajectory& original, const SphereTrajector
     if (translated && crossings == 0) {
         throw std::runtime_error("Translation never crossed the initial spatial partition");
     }
-    const double allowance = translated ? 1e-5 : 0.005;
+    const double allowance = translated ? 1e-9 : 0.005;
     compare("body displacement difference", distanceMeters, 0, allowance * initialRadiusMeters, "m");
     compare("body velocity difference", speedMetersPerSecond, 0, allowance * velocityScaleMetersPerSecond, "m/s");
     compare("body pressure difference", pressurePascals, 0, 5 * allowance * centralPressurePascals, "Pa");
