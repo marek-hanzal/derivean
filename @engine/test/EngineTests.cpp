@@ -3,6 +3,7 @@
 #include "calculation-execution/CheckExecution.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "gravity-graph/CheckGravityGraph.hpp"
+#include "hydrostatic-graph/CheckHydrostaticGraph.hpp"
 #include "jolt/service/JoltLibrary.hpp"
 #include "thermodynamic-graph/CheckThermodynamicGraph.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
@@ -59,7 +60,8 @@ int main() {
     const bool acceptance = derivean::engine::test::checkCalculationAcceptance();
     const bool thermodynamics = derivean::engine::test::checkThermodynamicGraph();
     const bool gravity = derivean::engine::test::checkGravityGraph();
-    const bool passed =
-        camera && registration && queue && activation && execution && acceptance && thermodynamics && gravity;
+    const bool hydrostatic = derivean::engine::test::checkHydrostaticGraph();
+    const bool passed = camera && registration && queue && activation && execution && acceptance && thermodynamics &&
+                        gravity && hydrostatic;
     return passed ? 0 : 1;
 }
