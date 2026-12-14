@@ -189,5 +189,6 @@ void checkSubstepStateBudget() {
     std::printf("S09e substeps | simultaneous lower bound %zu B, accounted peak %llu B, rejected cap %llu B\n",
                 minimumBytes, static_cast<unsigned long long>(unrestricted.counts.peakCandidateBytes),
                 static_cast<unsigned long long>(limits.budget.stateBytes));
+    checkAdmissionBudget(initial, queue);
 }
 } // namespace derivean::engine::test::spatialAccuracy::adaptive

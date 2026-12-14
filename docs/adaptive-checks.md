@@ -24,6 +24,8 @@ A spatial request is valid only from 1 to 2 s. A transfer across a 0.5 m² trian
 
 A separate run applies transfers in both substeps. The test pauses after the first private result and measures the material and index payloads with the platform's storage functions. During second-substep settlement the base, first result, next matter and point arrays coexist. Their storage gives a lower bound using the platform's own type sizes. The executive must refuse a cap one byte below that bound and retain the original publication. On `f616c2f6` on macOS arm64, a cap of 2,863 B still committed while at least 2,864 B were live. The executive reported 2,456 B. On `5f330b82` the same cap rejected the second substep and preserved the original publication. The unrestricted run reported a peak of 3,096 B.
 
+For admission, cap work at the cost of publishing the unchanged two-owner partition. The control supplies one or nine optional requests whose individual work estimates already exceed that cap. Their accuracy boxes are distinct and intersect occupied support. Every request must be recorded as deferred. The exact clock advances by one second, and the committed material and continuation must match the sample submitted with an empty request list. The work and evaluation counters must also match. Reversing the nine requests must give the same ordered deferrals. On `c1ffc12e`, one optional request used one unit before deferral and blocked publication at the five-unit cap.
+
 ## Reproduction and costs
 
 Run from the repository root.
