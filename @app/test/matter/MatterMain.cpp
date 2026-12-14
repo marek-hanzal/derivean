@@ -3,6 +3,7 @@
 #include "ThermalViews.hpp"
 #include "hydrostatic/Report.hpp"
 #include "initial-planet/Report.hpp"
+#include "seeded-planet/Report.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -33,11 +34,16 @@ int main(int count, char** arguments) {
             }
             originalMassFactor = factor;
         } else if (count != 3) {
-            throw std::invalid_argument(
-                "Expected two PNG paths or --initial[-refined] FILE.png [--mass-factor NUMBER]");
+            throw std::invalid_argument("Expected two PNG paths, --seeded[-refined] FILE.png or --initial[-refined] "
+                                        "FILE.png [--mass-factor NUMBER]");
         }
         if (!SDL_Init(SDL_INIT_VIDEO)) {
             throw std::runtime_error(SDL_GetError());
+        }
+        if (mode == "--seeded" || mode == "--seeded-refined") {
+            const bool saved = saveSeededPlanetReport(arguments[2], mode == "--seeded" ? 1 : 2);
+            SDL_Quit();
+            return saved ? 0 : 1;
         }
         if (initial) {
             const bool saved = saveInitialPlanetReport(arguments[2], mode == "--initial" ? 1 : 2, originalMassFactor);

@@ -6,6 +6,11 @@
 
 namespace derivean::render {
 namespace {
+bool validViewport(SDL_FRect viewport) {
+    return viewport.w > 0 && viewport.h > 0 && std::isfinite(viewport.x) && std::isfinite(viewport.y) &&
+           std::isfinite(viewport.x + viewport.w) && std::isfinite(viewport.y + viewport.h);
+}
+
 void appendPatch(std::vector<SDL_Vertex>& vertices, const world::SectionPatch& patch, SDL_FRect viewport,
                  SDL_FColor color) {
     // Each convex patch is in section coordinates. No sampling or grid rescaling of the matter.
@@ -27,8 +32,7 @@ std::expected<std::vector<SDL_Vertex>, std::string> projectThermalSection(const 
         projection.blackbodyRadiances.size() != section.fields->extents.size()) {
         return std::unexpected("thermal section must use the exact projected fields");
     }
-    if (!(viewport.w > 0 && viewport.h > 0) || !std::isfinite(viewport.x) || !std::isfinite(viewport.y) ||
-        !std::isfinite(viewport.x + viewport.w) || !std::isfinite(viewport.y + viewport.h)) {
+    if (!validViewport(viewport)) {
         return std::unexpected("thermal section requires a finite viewport with positive dimensions");
     }
     const auto& plane = section.plane;
@@ -75,6 +79,31 @@ std::expected<std::vector<SDL_Vertex>, std::string> projectSection(const world::
         }
         const SDL_FColor tint{static_cast<float>(red), static_cast<float>(green), static_cast<float>(blue), 1};
         appendPatch(vertices, patch, viewport, tint);
+    }
+    return vertices;
+}
+
+std::expected<std::vector<SDL_Vertex>, std::string> projectFieldSection(const world::SectionReading& section,
+                                                                        SDL_FRect viewport,
+                                                                        const world::MaterialFields& fields,
+                                                                        std::span<const SDL_FColor> colorsByPoint) {
+    if (section.fields.get() != &fields || colorsByPoint.size() != fields.extents.size()) {
+        return std::unexpected("field section needs one color per point of the same committed fields");
+    }
+    if (!validViewport(viewport)) {
+        return std::unexpected("field section requires a finite viewport with positive dimensions");
+    }
+    std::vector<SDL_Vertex> vertices;
+    for (const auto& patch : section.patches) {
+        if (patch.point >= colorsByPoint.size()) {
+            return std::unexpected("unknown material point on field section");
+        }
+        const auto color = colorsByPoint[patch.point];
+        if (!(color.r >= 0 && color.r <= 1 && color.g >= 0 && color.g <= 1 && color.b >= 0 && color.b <= 1 &&
+              color.a == 1)) {
+            return std::unexpected("expected opaque field color in [0,1] at point " + std::to_string(patch.point));
+        }
+        appendPatch(vertices, patch, viewport, color);
     }
     return vertices;
 }
