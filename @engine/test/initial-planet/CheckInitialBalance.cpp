@@ -1,4 +1,5 @@
 #include "CheckInitialBalance.hpp"
+#include "RelaxationLimit.hpp"
 #include "calculation-acceptance/Expect.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "hydrostatic-balance/fn/PressureForces.hpp"
@@ -30,6 +31,7 @@ void checkInitialForces(WorkQueue& workers) {
     }
     const auto& planet = initial->planet;
     const auto input = controls::prepareControl(initial->parameters, 2);
+    const auto target = checkRelaxation(*initial, input);
     auto profile = planet.radial;
     const auto center = std::nextafter(simulation::thermodynamics::forsteriteLaw().maximumPressurePascals,
                                        std::numeric_limits<double>::infinity());
@@ -66,6 +68,8 @@ void checkInitialForces(WorkQueue& workers) {
         simulation::gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared *
         surface.enclosedMassKilograms / surface.outerRadiusMeters / surface.outerRadiusMeters;
     double maximumPoint = 0, maximumCorner = 0, maximumAcceleration = 0;
+    double minimumPointGravity = std::numeric_limits<double>::infinity();
+    double minimumCornerGravity = minimumPointGravity;
     for (std::size_t point = 0; point < count; ++point) {
         const double mass = gravity->mechanics.field->massesKilograms.at(point);
         const auto pressure = balance.pressureForcesNewtons[point];
@@ -74,6 +78,7 @@ void checkInitialForces(WorkQueue& workers) {
         require(pressure == scaleVector(mean.pressureMetersPerSecondSquared, mass) &&
                     weight == scaleVector(mean.gravityMetersPerSecondSquared, mass),
                 std::format("S07 point {} projected force pair differs from S10 in newtons", point));
+        minimumPointGravity = std::min(minimumPointGravity, computeVectorLength(weight) / mass);
         maximumPoint =
             std::max(maximumPoint, computeVectorLength(addVectors(weight, pressure)) / computeVectorLength(weight));
         for (std::size_t corner = 0; corner < 4; ++corner) {
@@ -82,10 +87,15 @@ void checkInitialForces(WorkQueue& workers) {
             const bool center = mesh->nodes.at(point)[corner] == mesh->nodes.front().front();
             const auto scale =
                 center ? surfaceGravity : computeVectorLength(forces->gravityMetersPerSecondSquared.at(point)[corner]);
+            minimumCornerGravity = std::min(minimumCornerGravity, scale);
             maximumCorner = std::max(maximumCorner, acceleration / scale);
             maximumAcceleration = std::max(maximumAcceleration, acceleration);
         }
     }
+    require(minimumPointGravity > 0 && minimumCornerGravity > 0, "S07 undefined gravity scale");
+    compare(maximumPoint, 0, "S07 relaxed relative point force", target / minimumPointGravity);
+    compare(maximumCorner, 0, "S07 relaxed relative corner acceleration", target / minimumCornerGravity);
+    compare(maximumAcceleration, 0, "S07 reconstructed peak m/s²", target);
     compare(balance.diagnostics.maximumRelativeForceResidual, maximumPoint, "S07 relative point force");
     compare(balance.corners->maximumRelativeResidual, maximumCorner, "S07 relative corner acceleration");
     compare(balance.corners->maximumAccelerationMetersPerSecondSquared, maximumAcceleration, "S07 maximum corner m/s²");

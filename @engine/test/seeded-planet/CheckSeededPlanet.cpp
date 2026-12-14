@@ -92,7 +92,7 @@ Initialization measure(Grid grid, std::size_t threads, Settings settings,
                 batches.largestPairBatch);
     inspect(*result, original);
     if (settings.amplitude == 0) {
-        checkRest(*result);
+        checkRest(*result, original);
     }
     return std::move(*result);
 }

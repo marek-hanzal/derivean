@@ -6,6 +6,8 @@
 #include "planet-run/CheckPlanetRefinement.hpp"
 #include <algorithm>
 #include <cstdio>
+#include <limits>
+#include <utility>
 
 namespace derivean::engine::test::motionReplay {
 namespace {
@@ -42,6 +44,45 @@ PlanetHistory jumpAndContinue(Configuration options) {
     return history;
 }
 
+// Even bitwise-identical replays must reject the same invalid measurement on both routes.
+// Bind a private report to a copy of the closing columns. Never write into a published snapshot.
+void checkInvalidReports(const Snapshot& before, const Snapshot& after) {
+    auto report = std::make_shared<simulation::motion::MotionReport>(*after.motion);
+    Snapshot copy{after.runIdentity,
+                  after.sample,
+                  {after.material.begin(), after.material.end()},
+                  after.mechanics,
+                  after.layerByPoint,
+                  after.reference,
+                  after.version,
+                  after.initialPointCount,
+                  report};
+    copy.lastInterval = after.lastInterval;
+    checkInterval(before, copy);
+    const auto rejectValue = [&](double& field, double fault, std::string_view expected) {
+        const double original = std::exchange(field, fault);
+        try {
+            checkInterval(before, copy);
+        } catch (const std::runtime_error& failure) {
+            field = original;
+            require(std::string_view(failure.what()).contains(expected), failure.what());
+            return;
+        }
+        throw std::runtime_error(std::format("accepted corrupt {}", expected));
+    };
+    constexpr double invalid = std::numeric_limits<double>::quiet_NaN();
+    auto& balance = report->balance;
+    rejectValue(balance.energyAllowanceJoules, balance.energyExchangeJoules, "mechanical allowance");
+    rejectValue(balance.momentumResidualKilogramMetersPerSecond.coordinateX, invalid, "linear momentum");
+    rejectValue(balance.angularMomentumResidualKilogramSquareMetersPerSecond.coordinateY, invalid, "angular momentum");
+    rejectValue(balance.centerOfMassResidualMeters.coordinateZ, 1, "center of mass");
+    rejectValue(copy.lastInterval->endpointBalance->internalEnergyJoules, invalid, "endpoint internal change");
+    rejectValue(copy.lastInterval->endpointBalance->resolvedKineticEnergyJoules, invalid, "endpoint kinetic change");
+    rejectValue(report->work.back().gravityWorkJoules, invalid, "nonfinite work");
+    rejectValue(report->acceleration.back().pressureMetersPerSecondSquared.coordinateY, invalid,
+                "nonfinite acceleration");
+}
+
 void reference(const path& directory) {
     const auto history = jumpAndContinue(configuration);
     // No material or diagnostic reads until the unobserved route has committed the continuation.
@@ -53,6 +94,7 @@ void reference(const path& directory) {
     }
     std::puts("S10 | +5 then +1, all seven publications recorded");
     std::fflush(stdout);
+    checkInvalidReports(*history.front(), *history.at(1));
     checkPlanetRefinement(*history.front(), *history.at(1));
     checkPlanetDerivation(*history.front());
 }

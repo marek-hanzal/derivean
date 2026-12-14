@@ -107,7 +107,12 @@ class Session:
         assert response["content"][0]["text"].strip(), response
 
     def capture(self, label):
-        frame = self.call("game_screenshot")
+        began = time.monotonic()
+        try:
+            frame = self.call("game_screenshot")
+        except TimeoutError:
+            self.record(failedScreenshot=label, timeoutSeconds=time.monotonic() - began)
+            raise
         captured = self.last_reply
         source = Path(frame["path"])
         assert source.parent == self.endpoint.parent and not source.is_symlink(), source
