@@ -49,7 +49,9 @@ Farhat et al. (2022), Fig. 3, find resonant evolution. The early rotation
 and the longitude of any ancient day cannot be reconstructed this way.
 
 The reference flux follows the existing secular Gough approximation,
-with no pre-main-sequence evolution or short-term variability. Kopp and
+with no pre-main-sequence evolution or short-term variability. Feulner
+(2012), Eq. 1 and Fig. 1, shows why the first 0.2 billion years are
+particularly uncertain in this prescription. Kopp and
 Lean (2011), paragraph 28, give 1360.8 ± 0.5 W/m² at solar minimum.
 The adopted 1361 W/m² at one astronomical unit is also the IAU 2015 B3
 nominal value. Apply the inverse-square factor once, following SORCE
@@ -63,7 +65,7 @@ planet billions of years from that epoch.
 Run `mise run test-engine` or, after building, use
 `.out/engine/derivean-engine-tests --planet-controls`.
 [The independent calculation](../@engine/test/planetary-light/ReferenceLight.cpp)
-uses 113-bit arithmetic, direct integration of the free spin branch,
+uses 50 decimal digits, direct integration of the free spin branch,
 a true-anomaly half-angle anchor, fixed-point Kepler iteration and
 Cartesian rotations. It uses the two published IMCCE rows for the held
 ellipse and the solstice. Sixteen iterations reduce the initial orbital

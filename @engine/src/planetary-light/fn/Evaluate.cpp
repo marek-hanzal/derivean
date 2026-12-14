@@ -2,6 +2,7 @@
 #include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "astronomy/solar/constant/NominalSolarRadius.hpp"
+#include "material-geometry/fn/RoundRational.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "solar-orbit/fn/SolarIrradiance.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
@@ -11,14 +12,15 @@
 namespace derivean::engine::planetaryLight {
 std::expected<PlanetaryLight, std::string> evaluateAt(const simulation::time::ExactSeconds& elapsedSeconds) {
     namespace astronomy = simulation::astronomy;
-    const double epochSeconds = elapsedSeconds.convert_to<double>();
+    const double epochSeconds = world::roundRatioToBinary64(numerator(elapsedSeconds), denominator(elapsedSeconds));
     if (elapsedSeconds < 0 || !std::isfinite(epochSeconds)) {
         return std::unexpected("Astronomy needs a finite nonnegative physical instant");
     }
     // Subtract the rounded epoch in rational arithmetic. A single binary64 time at the
     // December solstice would erase up to 16 seconds of Day Time on either side.
-    const auto remainder = elapsedSeconds - simulation::time::ExactSeconds{epochSeconds};
-    const simulation::time::SimulationClock clock{epochSeconds, remainder.convert_to<double>()};
+    const auto remainder = elapsedSeconds - simulation::time::ExactSeconds{world::rationalCoordinate(epochSeconds)};
+    const simulation::time::SimulationClock clock{
+        epochSeconds, world::roundRatioToBinary64(numerator(remainder), denominator(remainder))};
     static const auto scenario = astronomy::makeInitialOrbitConfiguration();
     const auto planet = astronomy::evaluatePlanetaryAstronomy(scenario, clock);
     const auto distance = planet.sunDistanceMeters;

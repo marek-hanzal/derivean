@@ -19,7 +19,6 @@
 namespace derivean::engine::test {
 namespace {
 using namespace planetChecks;
-namespace time = simulation::time;
 using planetaryLight::Sample;
 
 void verifyReference(const Sample& sample) {

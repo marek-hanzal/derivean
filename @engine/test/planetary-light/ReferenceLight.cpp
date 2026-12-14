@@ -1,12 +1,12 @@
 #include "planetary-light/ReferenceLight.hpp"
 #include <boost/math/constants/constants.hpp>
-#include <boost/multiprecision/cpp_bin_float.hpp>
+#include <boost/multiprecision/cpp_dec_float.hpp>
+#include <cstdint>
 
 namespace derivean::engine::test {
 namespace {
-using Number = boost::multiprecision::cpp_bin_float_quad;
-const Number halfTurn = boost::math::constants::pi<Number>();
-const Number horizon = Number(4'568'000'000) * 31'557'600;
+using Number = boost::multiprecision::number<boost::multiprecision::cpp_dec_float<50>, boost::multiprecision::et_off>;
+constexpr std::int64_t horizon = 4'568'000'000LL * 31'557'600;
 
 // Integrate the circular angular momentum budget directly. The prescribed trajectory stays on
 // the free branch over the tested span. Radius^(13/2) is affine, so its 1/13 power has this primitive.
@@ -24,7 +24,8 @@ Number angle(const Number& elapsed) {
 } // namespace
 
 planetaryLight::PlanetaryLight referenceLight(const simulation::time::ExactSeconds& elapsedSeconds) {
-    const Number elapsed = elapsedSeconds.convert_to<Number>();
+    const Number elapsed = Number(numerator(elapsedSeconds).str()) / Number(denominator(elapsedSeconds).str());
+    const Number& halfTurn = boost::math::constants::pi<Number>();
     // La2004 INSOLN -40000 and INSOLP 0 kyr. Anchor the *true* solstice on the modern ellipse,
     // propagate backwards, then solve for the Cartesian orbital vector by fixed point iteration.
     const Number modernEccentricity(0.01670236225492288);
