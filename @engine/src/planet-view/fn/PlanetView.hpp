@@ -4,6 +4,7 @@
 #include "planet-view/schema/Source.hpp"
 #include "planet-view/schema/View.hpp"
 #include <expected>
+#include <span>
 #include <string>
 
 namespace derivean::engine::planetView {
@@ -29,5 +30,7 @@ void adjustSectionZoom(const Source& source, const View& previous, View& next);
 [[nodiscard]] std::expected<Selection, std::string> atDepth(const Source& source, const Selection& selection,
                                                             double depthMeters);
 
-[[nodiscard]] std::expected<Reading, std::string> inspect(const Source& source, const Selection& selection);
+// Read the same point and, in request order, axis-aligned cubes centered at that exact XYZ.
+[[nodiscard]] std::expected<Reading, std::string> inspect(const Source& source, const Selection& selection,
+                                                          std::span<const double> halfWidthsMeters = {});
 } // namespace derivean::engine::planetView

@@ -4,6 +4,7 @@
 #include "planet-archive/fn/PlanetArchive.hpp"
 #include "planet-restoration/fn/RestoreInventory.hpp"
 #include "planet-run/fn/CheckConfiguration.hpp"
+#include "planet-run/fn/InitialPointCount.hpp"
 #include "planet-run/fn/RestoredRunIdentity.hpp"
 #include "seeded-planet/fn/RecoverMaterial.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
@@ -41,7 +42,8 @@ std::expected<std::vector<std::byte>, std::string> encode(const planetRun::Statu
     if (!status.snapshot || status.runIdentity == 0 || status.runIdentity != status.snapshot->runIdentity) {
         return std::unexpected("No committed sample belongs to the selected planet run");
     }
-    const auto& [runIdentity, sample, material, mechanics, layers, reference, version] = *status.snapshot;
+    const auto& [runIdentity, sample, material, mechanics, layers, reference, version, initialPointCount] =
+        *status.snapshot;
     if (version == 0) {
         return std::unexpected("Missing planet initialization version");
     }
@@ -51,9 +53,9 @@ std::expected<std::vector<std::byte>, std::string> encode(const planetRun::Statu
     const auto& [matter, clock, continuation] = *sample;
     const auto& fields = matter->fields;
     if (world::hasMaterialFieldGradients(*fields)) {
-        return std::unexpected("Planet archive version 1 cannot preserve spatial material gradients");
+        return std::unexpected("The production planet graph cannot continue from spatial material gradients");
     }
-    const auto& [seed, surfaceRefinements, stepCount, initialTarget] = status.configuration;
+    const auto& [seed, surfaceRefinements, stepCount, initialTarget, mixingAmplitude] = status.configuration;
     if (const auto valid = planetRun::checkConfiguration(status.configuration); !valid) {
         return std::unexpected(valid.error());
     }
@@ -63,25 +65,34 @@ std::expected<std::vector<std::byte>, std::string> encode(const planetRun::Statu
     if (auto valid = checkBoundary(clock, fields->revision); !valid) {
         return std::unexpected(std::move(valid.error()));
     }
-    if (auto valid = checkShellMapping(fields->extents, layers, surfaceRefinements); !valid) {
+    if (initialPointCount != planetRun::initialPointCounts[surfaceRefinements]) {
+        return std::unexpected("Planet snapshot and run configuration disagree about the initial point count");
+    }
+    if (auto valid = checkLayerReferences(fields->extents.size(), layers); !valid) {
         return std::unexpected(std::move(valid.error()));
     }
     if (!material.belongsTo(fields) || material.size() != fields->extents.size() || !mechanics.field ||
-        mechanics.field->fields != fields || mechanics.volumes.size() != fields->extents.size()) {
-        return std::unexpected("Selected planet run has incomplete or unrelated S04 or S05 columns");
+        mechanics.field->fields != fields || mechanics.volumes.size() != fields->extents.size() ||
+        reference.fields != fields) {
+        return std::unexpected("Selected planet run has incomplete or unrelated S04, S05 or surface columns");
     }
-    return planetArchive::encodeArchive({{runIdentity, seed, version, surfaceRefinements}, fields, clock, layers, {}});
+    return planetArchive::encodeArchive(
+        {{runIdentity, seed, version, surfaceRefinements, mixingAmplitude}, fields, clock, layers, {}});
 } catch (const std::exception& failure) {
     return std::unexpected(failure.what());
 }
 
 std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> bytes,
-                                                     std::uint64_t firstAvailableIdentity) try {
+                                                     std::uint64_t firstAvailableIdentity,
+                                                     std::size_t workerCount) try {
     auto archive = planetArchive::decodeArchive(bytes);
     if (!archive) {
         return std::unexpected(std::move(archive.error()));
     }
     auto& [metadata, fields, clock, layers, continuation] = *archive;
+    if (world::hasMaterialFieldGradients(*fields)) {
+        return std::unexpected("The production planet graph cannot continue from spatial material gradients");
+    }
     if (metadata.initializationVersion == 0) {
         return std::unexpected("Missing planet initialization version");
     }
@@ -97,7 +108,7 @@ std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> 
     }
     // Both targets are intent for this new paused session. The saved clock retains the physical step count.
     const planetRun::Configuration configuration{metadata.seed, metadata.surfaceRefinements, clock.stepCount,
-                                                 clock.step};
+                                                 clock.step, metadata.mixingAmplitude};
     if (const auto valid = planetRun::checkConfiguration(configuration); !valid) {
         return std::unexpected(valid.error());
     }
@@ -105,14 +116,15 @@ std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> 
     if (auto valid = checkBoundary(clock, revision); !valid) {
         return std::unexpected(std::move(valid.error()));
     }
-    if (auto valid = checkShellMapping(fields->extents, layers, configuration.surfaceRefinements); !valid) {
+    if (auto valid = checkLayerReferences(fields->extents.size(), layers); !valid) {
         return std::unexpected(std::move(valid.error()));
     }
     auto matter = restoreInventory(*fields);
     if (!matter) {
         return std::unexpected("Invalid restored S01 inventory. " + matter.error());
     }
-    WorkQueue workers{4};
+    fields.reset();
+    WorkQueue workers{workerCount};
     auto material = seededPlanet::recoverMaterial(*(*matter)->fields, layers, workers);
     if (!material) {
         return std::unexpected(std::move(material.error()));
@@ -131,9 +143,10 @@ std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> 
     }
     auto sample = std::make_shared<const seededPlanet::Store::Sample>(
         seededPlanet::Store::Sample{std::move(*matter), clock, ProductionContinuation{}});
-    auto snapshot = std::make_shared<const planetRun::Snapshot>(*runIdentity, std::move(sample), std::move(*material),
-                                                                std::move(*mechanics), std::move(layers),
-                                                                std::move(*reference), metadata.initializationVersion);
+    auto snapshot = std::make_shared<const planetRun::Snapshot>(
+        *runIdentity, std::move(sample), std::move(*material), std::move(*mechanics), std::move(layers),
+        std::move(*reference), metadata.initializationVersion,
+        planetRun::initialPointCounts[configuration.surfaceRefinements]);
     return planetRun::Status{*runIdentity,
                              configuration,
                              configuration.targetStep,
