@@ -64,7 +64,7 @@ The [previous implementation and its sources](https://github.com/marek-hanzal/de
 
 ## Mutual gravity of spatial groups
 
-- **Dehnen, W. (2014).** [A fast multipole method for stellar dynamics](https://arxiv.org/pdf/1405.2255), *Computational Astrophysics and Cosmology* 1, 1. Section 2.2.2, equations 5–10 and appendix A, equations 41, 46–48 and 52. The [gravity tree](gravity-tree.md) uses the dual tree walk, finite support radii and harmonic translations. The tetrahedron integrals, moving centers and integrated error bounds are derived for S01 below the linked contract.
+- **Dehnen, W. (2014).** [A fast multipole method for stellar dynamics](https://arxiv.org/pdf/1405.2255), *Computational Astrophysics and Cosmology* 1, 1. Section 2.2.2, equations 5–10 and appendix A, equations 41, 46–48 and 52. The [gravity tree](gravity-tree.md) uses the dual tree walk, finite support radii and harmonic translations. The linked contract derives the finite-volume integrals, moving centers and integrated error bounds for S01.
 
 ## Calculation graph
 
