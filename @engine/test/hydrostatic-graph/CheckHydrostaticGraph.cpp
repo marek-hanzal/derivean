@@ -4,6 +4,7 @@
 #include "hydrostatic-analytical/ControlMaterial.hpp"
 #include "hydrostatic-thermal/ThermalInput.hpp"
 #include "hydrostatic/fn/InitializePlanet.hpp"
+#include "initial-planet/CheckInitialBalance.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include <array>
 #include <chrono>
@@ -194,6 +195,7 @@ void run() {
                 fields->extents.size(), sweeps, materialCalls, elapsed.count(),
                 initial->balance.diagnostics.maximumRelativeForceResidual);
     checkProjection(*initial, input);
+    checkInitialBalance(store, workers, *initial, iron(1500), forceLimit);
     checkHeatTransfer(store, workers, *initial);
     require(materialCalls == callsAtPublication, "thermal evolution re-entered the initialization law");
     checkRejections(store, workers);

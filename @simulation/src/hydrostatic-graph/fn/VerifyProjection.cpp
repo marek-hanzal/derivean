@@ -19,13 +19,17 @@ using thermodynamics::ThermodynamicState;
 
 std::expected<ThermodynamicState, std::string> expectedShell(const RadialShell& shell, const RadialLayer& layer) {
     const double kilograms = world::componentMassKilograms(shell.components);
-    if (shell.temperatureKelvin != layer.temperatureKelvin) {
+    if (!layer.specificEntropyJoulesPerKilogramKelvin && shell.temperatureKelvin != layer.temperatureKelvin) {
         return std::unexpected(std::format("Shell differs from prescribed {:.17g} K at {}", layer.temperatureKelvin,
                                            shellLocation(shell)));
     }
     auto state = evaluateMaterialState(shellRequest(shell, layer));
     if (!state) {
         return std::unexpected(state.error().reason + " at " + shellLocation(shell));
+    }
+    if (shell.temperatureKelvin != state->temperatureKelvin) {
+        return std::unexpected(
+            std::format("Shell differs from S04 {:.17g} K at {}", state->temperatureKelvin, shellLocation(shell)));
     }
     // Repeat the exact extensive -> specific -> extensive conversion at the material boundary.
     if (shell.volumeCubicMeters != kilograms * (state->volumeCubicMeters / kilograms) ||
@@ -124,6 +128,15 @@ std::expected<void, std::string> verifyProjection(const world::MaterialFields& f
                 if (auto reason = comparePoint(fields, point, recovered[point], shell, *expected, volume);
                     !reason.empty()) {
                     return std::unexpected(std::format("{} at point {} {}", reason, point, shellLocation(shell)));
+                }
+                if (const auto entropy = layer.specificEntropyJoulesPerKilogramKelvin) {
+                    // Same entropy allowance as the S04 thermal limits round trip.
+                    const double actual = recovered[point].specificEntropyJoulesPerKilogramKelvin;
+                    if (!(std::abs(actual - *entropy) <= 1.e-9)) {
+                        return std::unexpected(
+                            std::format("S04 recovered {:.17g} instead of {:.17g} J/(kg K) at point {} {}", actual,
+                                        *entropy, point, shellLocation(shell)));
+                    }
                 }
                 world::accumulate(occupied, volume);
                 ++point;

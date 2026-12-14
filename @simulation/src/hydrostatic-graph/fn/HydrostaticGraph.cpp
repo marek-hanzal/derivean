@@ -28,7 +28,7 @@ std::string describe(const RadialError& error) {
                         residuals.maximumRelativeBalanceError);
     }
     if (error.materialError) {
-        if (error.reason != error.materialError->reason) {
+        if (!error.reason.starts_with(error.materialError->reason)) {
             reason += " " + error.materialError->reason;
         }
         for (const auto component : error.materialError->components) {
