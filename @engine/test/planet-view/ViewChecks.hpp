@@ -4,5 +4,6 @@
 
 namespace derivean::engine::test::planetChecks {
 void checkViewControls();
+void checkNeighborhoods();
 void checkPlanetView(const planetRun::Snapshot& snapshot, planetView::View& view);
 } // namespace derivean::engine::test::planetChecks
