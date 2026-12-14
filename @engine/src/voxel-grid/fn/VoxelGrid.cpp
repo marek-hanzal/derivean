@@ -32,6 +32,31 @@ std::array<VoxelIndex, faces.size()> faceNeighbors(VoxelIndex index) {
              {coordinateX, coordinateY, coordinateZ + 1}}};
 }
 
+std::expected<std::uint8_t, std::string> exposedFaces(const world::LocalMatter& matter, const Geometry& geometry,
+                                                      VoxelIndex index) {
+    std::uint8_t result = 0;
+    const auto neighbors = faceNeighbors(index);
+    for (std::size_t face = 0; face < faces.size(); ++face) {
+        const auto neighbor = neighbors[face];
+        if (containsVoxel(geometry.box, neighbor)) {
+            if (findVoxel(geometry, neighbor)) {
+                continue;
+            }
+        } else {
+            // Outside the box only a face neighbour of a retained voxel can change its outline.
+            const auto contributions = world::readLocalVolume(matter, singleVoxelSpaceBox(neighbor));
+            if (!contributions) {
+                return std::unexpected(contributions.error());
+            }
+            if (occupied(*contributions)) {
+                continue;
+            }
+        }
+        result |= static_cast<std::uint8_t>(faces[face]);
+    }
+    return result;
+}
+
 std::expected<std::vector<ExposedContribution>, std::string> displayedExposure(const world::LocalMatter& matter,
                                                                                const Voxel& voxel) {
     const auto sourceBox = singleVoxelSpaceBox(voxel.index);
@@ -81,20 +106,15 @@ std::expected<GeometryView, std::string> buildGeometry(const world::MatterView& 
     geometry->matter = matter;
     geometry->box = box;
     geometry->voxelIndices.resize(voxelCount(box));
-    std::vector<std::uint8_t> haloOccupancy(voxelCount(halo));
-    for (auto coordinateZ = halo.lower.coordinateZ; coordinateZ < halo.upper.coordinateZ; ++coordinateZ) {
-        for (auto coordinateY = halo.lower.coordinateY; coordinateY < halo.upper.coordinateY; ++coordinateY) {
-            for (auto coordinateX = halo.lower.coordinateX; coordinateX < halo.upper.coordinateX; ++coordinateX) {
+    for (auto coordinateZ = box.lower.coordinateZ; coordinateZ < box.upper.coordinateZ; ++coordinateZ) {
+        for (auto coordinateY = box.lower.coordinateY; coordinateY < box.upper.coordinateY; ++coordinateY) {
+            for (auto coordinateX = box.lower.coordinateX; coordinateX < box.upper.coordinateX; ++coordinateX) {
                 const VoxelIndex index{coordinateX, coordinateY, coordinateZ};
                 const auto contributions = world::readLocalVolume(*localMatter, singleVoxelSpaceBox(index));
                 if (!contributions) {
                     return std::unexpected(contributions.error());
                 }
                 if (!occupied(*contributions)) {
-                    continue;
-                }
-                haloOccupancy[voxelOffset(halo, index)] = 1;
-                if (!containsVoxel(box, index)) {
                     continue;
                 }
                 geometry->voxelIndices[voxelOffset(box, index)] =
@@ -105,12 +125,11 @@ std::expected<GeometryView, std::string> buildGeometry(const world::MatterView& 
         }
     }
     for (auto& voxel : geometry->voxels) {
-        const auto neighbors = faceNeighbors(voxel.index);
-        for (std::size_t face = 0; face < faces.size(); ++face) {
-            if (haloOccupancy[voxelOffset(halo, neighbors[face])] == 0) {
-                voxel.exposedFaces |= static_cast<std::uint8_t>(faces[face]);
-            }
+        const auto visible = exposedFaces(*localMatter, *geometry, voxel.index);
+        if (!visible) {
+            return std::unexpected(visible.error());
         }
+        voxel.exposedFaces = *visible;
         if (voxel.exposedFaces == 0) {
             continue;
         }
