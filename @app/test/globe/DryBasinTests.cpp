@@ -88,7 +88,8 @@ void verifyBasin(Graphics& graphics) {
     const auto matter = basin(material);
     const auto field = checked(simulation::gravity::assembleGravityField(matter->fields));
     const auto mechanics = checked(simulation::gravity::gravityMechanics(field));
-    const Source source{matter, material, mechanics, {{}, radiusMeters, matter->fields}};
+    const engine::planetRun::MaterialColumn materialColumn{matter->fields, std::move(material)};
+    const Source source{matter, materialColumn, mechanics, {{}, radiusMeters, matter->fields}};
     auto shifted = source;
     shifted.reference.radiusMeters += 200;
 
