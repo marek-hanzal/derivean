@@ -61,7 +61,11 @@ std::expected<void, std::string> measureWithExactGeometry(OwnerMotion& result, c
     const world::ExactMaterialFieldNumber bulk =
         world::faceDotProduct(state->momentum, state->momentum) / (2 * state->mass);
     result.bulkKineticEnergyJoules = world::roundRationalToBinary64(bulk);
-    result.relativeKineticEnergyJoules = world::roundRationalToBinary64((energy.lower + energy.upper) / 2 - bulk);
+    const world::ExactMaterialFieldNumber relative = (energy.lower + energy.upper) / 2 - bulk;
+    result.relativeKineticEnergyJoules = world::roundRationalToBinary64(relative);
+    if (relative < 0 || (relative > 0 && result.relativeKineticEnergyJoules == 0)) {
+        return std::unexpected("unrepresentable affine kinetic energy in J");
+    }
     world::ExactPosition firstMoment{}, angularMomentum{};
     for (std::size_t corner = 0; corner < basis.cornerOffsets.size(); ++corner) {
         const auto& offset = basis.cornerOffsets[corner];
