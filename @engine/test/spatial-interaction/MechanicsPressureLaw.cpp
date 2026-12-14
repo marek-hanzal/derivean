@@ -1,7 +1,7 @@
 #include "MechanicsPressureLaw.hpp"
 
 #include "calculation-graph/schema/CalculationContext.hpp"
-#include "interaction-execution/fn/ReadInteractionNeighborhoods.hpp"
+#include "interaction-execution/fn/MakeInteractionFluxLaw.hpp"
 #include "interaction-neighborhood/schema/InteractionCandidate.hpp"
 #include "interaction-neighborhood/schema/InteractionCandidateUse.hpp"
 #include "interaction-neighborhood/schema/InteractionNeighborhood.hpp"
@@ -20,11 +20,11 @@
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include "world-vector/schema/Vector3Double.hpp"
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -67,9 +67,10 @@ std::vector<simulation::InteractionNeighborhoodQuery> pressureQueries(const Pres
     return queries;
 }
 
-std::vector<std::uint32_t> collectPressureContacts(
-    const PressureFixture& fixture, const PressureRun& run, const world::MatterView& view,
-    const std::vector<simulation::InteractionNeighborhood>& neighborhoods, refinement::RefinementFluxBatch& batch) {
+void collectPressureContacts(const PressureFixture& fixture, const PressureRun& run, const world::MatterView& view,
+                             const graph::CalculationContext& context,
+                             std::span<const simulation::InteractionNeighborhood> neighborhoods,
+                             refinement::RefinementFluxBatch& batch) {
     require(neighborhoods.size() == fixture.bodies.size(), "pressure search repeated or omitted an owner query");
     const bool touching = fixture.gapMeters == 0;
     std::vector<std::size_t> observations(fixture.bodies.size());
@@ -117,55 +118,45 @@ std::vector<std::uint32_t> collectPressureContacts(
             compare(patch.positionMeters.coordinateZ, 0, 0, "pressure contact centroid Z (m)");
             require(patch.outwardUnitNormal == Vector3Double{0, 0, query.owner == 0 ? 1.0 : -1.0},
                     "pressure contact normal did not point out of its owner");
+            // Forward each genuine observation. A bilateral read sends two orientations of the same exchange;
+            // S09e must settle them once, together with the other fine patches on the lower body.
+            const auto first = run.reverseProposal ? *patch.oppositePoint : query.owner;
+            const auto second = run.reverseProposal ? query.owner : *patch.oppositePoint;
+            const double signedPressure = (first == 0 ? 1 : -1) * run.direction * pressurePascals;
+            batch.fluxes.push_back({first,
+                                    second,
+                                    context.interval,
+                                    context.interval,
+                                    {},
+                                    0,
+                                    0,
+                                    {0, 0, signedPressure},
+                                    transfer::RefinementContactSelection{observed.matter, query.supportMeters}});
         }
     }
-    std::vector<std::uint32_t> nominated;
     for (std::uint32_t point = 1; point < fixture.bodies.size(); ++point) {
         const std::size_t expectedObservations = touching ? (run.unilateralSearch ? 1 : 2) : 0;
         require(observations[point] == expectedObservations,
                 std::format("upper pressure point {} has {} shared observations instead of {}", point,
                             observations[point], expectedObservations));
-        if (observations[point] > 0) {
-            nominated.push_back(point);
-        }
     }
-    return nominated;
 }
 
 refinement::RefinementFluxBatch pressureBatch(const PressureFixture& fixture, const PressureRun& run,
-                                              const time::PhysicalInterval& sample, WorkQueue& readingQueue,
-                                              const world::MatterView& view, const graph::CalculationContext& context) {
-    const auto queries = pressureQueries(fixture, run, view);
-    const auto neighborhoods = checked(interactionEngine::readInteractionNeighborhoods(readingQueue, view, queries),
-                                       "evaluate pressure neighborhoods in the worker queue");
+                                              const time::PhysicalInterval& sample, const world::MatterView& view,
+                                              const graph::CalculationContext& context,
+                                              std::span<const simulation::InteractionNeighborhood> neighborhoods) {
     refinement::RefinementFluxBatch batch;
-    const auto nominated = collectPressureContacts(fixture, run, view, neighborhoods, batch);
-    if (nominated.empty()) {
+    collectPressureContacts(fixture, run, view, context, neighborhoods, batch);
+    if (batch.fluxes.empty()) {
         return batch;
     }
-    const double directedPressure = run.direction * pressurePascals;
-    // The test law nominates each lower–upper pair once. S09e integrates the live selected patch, settles all fine
-    // neighbors together and validates each local kinetic conversion before publishing any interval.
-    require(neighborhoods.front().query.owner == 0, "pressure selection lost the lower contact support");
-    for (const auto upper : nominated) {
-        const auto first = run.reverseProposal ? upper : 0;
-        const auto second = run.reverseProposal ? 0 : upper;
-        const double signedPressure = run.reverseProposal ? -directedPressure : directedPressure;
-        batch.fluxes.push_back({first,
-                                second,
-                                context.interval,
-                                context.interval,
-                                {},
-                                0,
-                                0,
-                                {0, 0, signedPressure},
-                                transfer::RefinementContactSelection{view, neighborhoods.front().query.supportMeters}});
-    }
+    const time::ExactSeconds directedPressure(run.direction * pressurePascals);
     const time::ExactSeconds elapsed = context.physicalInterval.beginSeconds - sample.beginSeconds;
     const time::ExactSeconds finish = elapsed + context.physicalInterval.durationSeconds;
     if (!run.rejectAfterFirstSubstep || elapsed == 0) {
-        const double initialImpulse = world::roundRationalToBinary64(time::ExactSeconds(directedPressure) * elapsed);
-        const double finalImpulse = world::roundRationalToBinary64(time::ExactSeconds(directedPressure) * finish);
+        const double initialImpulse = world::roundRationalToBinary64(directedPressure * elapsed);
+        const double finalImpulse = world::roundRationalToBinary64(directedPressure * finish);
         for (std::uint32_t point = 0; point < fixture.bodies.size(); ++point) {
             const auto& body = fixture.bodies[point];
             const double energy =
@@ -209,9 +200,18 @@ std::expected<std::vector<refinement::RefinementCandidate>, std::string> pressur
 refinement::RefinementInputs prescribedPressureInputs(const PressureFixture& fixture, const PressureRun& run,
                                                       const interval::Interval& root,
                                                       const time::PhysicalInterval& sample, WorkQueue& readingQueue) {
-    refinement::RefinementInputs inputs{.flux = [&](const auto& view, const auto& context) {
-        return pressureBatch(fixture, run, sample, readingQueue, view, context);
-    }};
+    refinement::RefinementInputs inputs{
+        .flux = interactionEngine::makeInteractionFluxLaw(
+            readingQueue, fixture.bodies.size() + 1,
+            [&](const auto& view,
+                const auto&) -> std::expected<std::vector<simulation::InteractionNeighborhoodQuery>, std::string> {
+                return pressureQueries(fixture, run, view);
+            },
+            [&](const auto& view, const auto& context,
+                std::span<const simulation::InteractionNeighborhood> neighborhoods)
+                -> std::expected<refinement::RefinementFluxBatch, std::string> {
+                return pressureBatch(fixture, run, sample, view, context, neighborhoods);
+            })};
     if (run.substeps) {
         inputs.requests = [&](const auto&, const auto& context) {
             return pressureTimeRequests(context, root, sample);
