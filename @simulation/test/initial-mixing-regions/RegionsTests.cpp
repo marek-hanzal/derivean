@@ -18,6 +18,11 @@ void checkDraws(int& failures) {
     // Random123 v1.14.0, tests/kat_vectors, Philox4x32-10. First key word occupies the low 32 bits.
     requireSimulationCondition(failures, philox(0, {}) == Counter{0x6627e8d5, 0xe169c58d, 0xbc57ac4c, 0x9b00dbd8},
                                "Philox zero key and counter");
+    constexpr auto word = std::numeric_limits<std::uint32_t>::max();
+    requireSimulationCondition(failures,
+                               philox(std::numeric_limits<std::uint64_t>::max(), {word, word, word, word}) ==
+                                   Counter{0x408f276d, 0x41c83b0e, 0xa20bc7c6, 0x6d5451fd},
+                               "Philox all bits set in key and counter");
     requireSimulationCondition(failures,
                                philox(0x299f31d0a4093822ULL, {0x243f6a88, 0x85a308d3, 0x13198a2e, 0x03707344}) ==
                                    Counter{0xd16cfe09, 0x94fdcceb, 0x5001e420, 0x24126ea1},
