@@ -140,15 +140,15 @@ PhaseProperties properties(const Branch& branch, const MolarState& state, double
 
 std::expected<ComponentEquilibrium, ThermodynamicError> evaluate(double pressurePascals, double temperatureKelvin,
                                                                  EvaluationPurpose purpose) {
+    if (!std::isfinite(temperatureKelvin) || temperatureKelvin <= 0.) {
+        return error(ThermodynamicFailure::invalidInput, "expected positive finite temperature", pressurePascals,
+                     temperatureKelvin);
+    }
     const auto maximum = upperTemperature(pressurePascals, purpose);
     if (!maximum) {
         auto failure = maximum.error();
         failure.reason += std::format(" (requested {} K)", temperatureKelvin);
         return std::unexpected(std::move(failure));
-    }
-    if (!std::isfinite(temperatureKelvin) || temperatureKelvin <= 0.) {
-        return error(ThermodynamicFailure::invalidInput, "expected positive finite temperature", pressurePascals,
-                     temperatureKelvin);
     }
     if (temperatureKelvin < minimumTemperatureKelvin || temperatureKelvin > *maximum) {
         return error(ThermodynamicFailure::unsupportedState,

@@ -108,6 +108,10 @@ void checkLimits(int& failures, const ComponentLaw& law) {
     reject(std::numeric_limits<double>::infinity(), 2400., occupied, invalid);
     reject(1.e5, std::numeric_limits<double>::quiet_NaN(), occupied, invalid);
     reject(1.e5, 0., occupied, invalid);
+    reject(0., std::numeric_limits<double>::quiet_NaN(), occupied, invalid);
+    reject(300.e9, -10., occupied, invalid);
+    reject(300.e9, 2400., occupied, unsupported);
+    reject(300.e9, 2400., reference, invalid);
     reject(1.e5, 2400., reference, invalid);
     reject(0., 2400., occupied, unsupported);
     reject(0., 2500.01, reference, unsupported);
