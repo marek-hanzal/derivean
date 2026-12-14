@@ -10,6 +10,7 @@ bool checkRemap() try {
     remap::checkThinLayerAndGap();
     remap::checkOverhang();
     remap::checkTransaction();
+    remap::checkShiftedSupport();
     std::puts("S09e remap controls passed");
     return true;
 } catch (const std::exception& failure) {

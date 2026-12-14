@@ -96,6 +96,7 @@ void checkWall(const world::MatterView& matter) {
 }
 
 void checkFullChildFace(const world::MatterView& matter, const world::MatterPartitionChange& change) {
+    require(change.childPoints.size() == 2, "the upper overhang must use the two-child split");
     const auto first = change.childPoints[0];
     const auto second = change.childPoints[1];
     const auto& firstCorners = matter->fields->extents[first].cornersMeters;

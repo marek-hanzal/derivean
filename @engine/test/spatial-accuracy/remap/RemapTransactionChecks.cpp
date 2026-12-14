@@ -86,7 +86,7 @@ void checkProvenance(const world::MatterRefinement& result, const world::MatterV
                 result.work.indexReferencesBuilt == result.matter->entries.size(),
             "remap work counters disagree with the candidate");
     for (const auto& change : result.changes) {
-        require(change.ancestorPoint < source->fields->extents.size() &&
+        require(change.childPoints.size() == 2 && change.ancestorPoint < source->fields->extents.size() &&
                     change.childPoints[0] != change.childPoints[1] &&
                     sameBox(change.region, world::volumeBounds(source->fields->extents[change.ancestorPoint])),
                 "split provenance lost its ancestor or closed footprint");
