@@ -4,6 +4,7 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <limits>
 #include <stdexcept>
 
@@ -104,7 +105,8 @@ std::string appendLayer(HydrostaticGeometry& geometry, std::span<const ShellFace
     const double error = std::abs(combined(occupied) - layer.volumeCubicMeters) / layer.volumeCubicMeters;
     // Require at least 40 bits of relative agreement per shell. Never rescale the density to hide a lost layer.
     if (!(error <= 0x1p-40)) {
-        return "relative volume error exceeds 2^-40";
+        return std::format("relative volume error {:.17g} exceeds 2^-40 (occupied {:.17g} m³, requested {:.17g} m³)",
+                           error, combined(occupied), layer.volumeCubicMeters);
     }
     geometry.maximumRelativeLayerVolumeError = std::max(geometry.maximumRelativeLayerVolumeError, error);
     return {};
@@ -125,14 +127,15 @@ bool prepareLayout(HydrostaticGeometry& geometry, double emptyMarginMeters) {
 }
 } // namespace
 
-std::expected<HydrostaticGeometry, std::string> buildHydrostaticGeometry(std::span<const GeometryLayer> layers,
-                                                                         unsigned surfaceRefinements,
-                                                                         double emptyMarginMeters) try {
+std::expected<HydrostaticGeometry, GeometryError> buildHydrostaticGeometry(std::span<const GeometryLayer> layers,
+                                                                           unsigned surfaceRefinements,
+                                                                           double emptyMarginMeters) try {
     if (!fitsPointIndices(layers.size(), surfaceRefinements)) {
-        return std::unexpected("hydrostatic geometry requires a nonempty mesh within S01 point capacity");
+        return std::unexpected(
+            GeometryError{"hydrostatic geometry requires a nonempty mesh within S01 point capacity"});
     }
     if (!std::isfinite(emptyMarginMeters) || emptyMarginMeters < 0) {
-        return std::unexpected("invalid empty margin in meters");
+        return std::unexpected(GeometryError{"invalid empty margin in meters"});
     }
     const auto faces = unitShellSurface(surfaceRefinements);
     const auto pointCount = faces.size() * (3 * layers.size() - 2);
@@ -147,24 +150,25 @@ std::expected<HydrostaticGeometry, std::string> buildHydrostaticGeometry(std::sp
         const double volume = layers[index].volumeCubicMeters;
         accumulate(enclosed, volume);
         const double outerMeters = std::cbrt(combined(enclosed) / unitVolume);
-        const auto failure = [index](const std::string& reason) {
-            return std::unexpected("hydrostatic shell " + std::to_string(index) + ": " + reason);
-        };
         if (!(volume > 0 && outerMeters > innerMeters) || !std::isfinite(outerMeters)) {
-            return failure("invalid volume or unresolved radial separation");
+            return std::unexpected(GeometryError{
+                std::format(
+                    "invalid volume or unresolved radial separation ({:.17g} m³, inner {:.17g} m, outer {:.17g} m)",
+                    volume, innerMeters, outerMeters),
+                index});
         }
         if (auto reason = appendLayer(geometry, faces, layers, index, innerMeters, outerMeters); !reason.empty()) {
-            return failure(reason);
+            return std::unexpected(GeometryError{std::move(reason), index});
         }
         innerMeters = outerMeters;
     }
     if (!prepareLayout(geometry, emptyMarginMeters)) {
-        return std::unexpected("hydrostatic mesh and margin exceed S01 coverage limits");
+        return std::unexpected(GeometryError{"hydrostatic mesh and margin exceed S01 coverage limits"});
     }
     return geometry;
 } catch (const std::bad_alloc&) {
-    return std::unexpected("hydrostatic geometry allocation failed");
+    return std::unexpected(GeometryError{"hydrostatic geometry allocation failed"});
 } catch (const std::length_error&) {
-    return std::unexpected("hydrostatic geometry storage capacity exceeded");
+    return std::unexpected(GeometryError{"hydrostatic geometry storage capacity exceeded"});
 }
 } // namespace derivean::simulation::hydrostatic
