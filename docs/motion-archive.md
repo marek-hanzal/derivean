@@ -67,7 +67,7 @@ a single geometry proves that the entire preceding history was simulated.
 [CheckRestoredAmplitude](../@engine/test/planet-restoration/CheckRestoredAmplitude.cpp)
 starts with a single S07 solve for 200 owners at k = 0 and zero mixing.
 It compares the recovered pressure to `pressurePascalsByPoint` for every
-owner using the 0.05 Pa [S07 recovery budget](../@simulation/src/initial-planet/fn/VerifyEquilibrium.cpp).
+owner using the 0.05 Pa [S07 recovery budget](../@simulation/src/hydrostatic-graph/fn/VerifyProjection.cpp).
 On macOS arm64 with the e1a9bf02 S07 implementation the maximum difference
 was 0.0072174072265625 Pa at point 80. The expected pressure there was
 102,527,953,521.5331 Pa and the restored pressure was 102,527,953,521.54031 Pa.
@@ -105,8 +105,23 @@ sets each mean momentum and three diagonal derivatives independently of
 the motion integrator. The test compares the recaptured bytes after changing
 only the expected run identity. Controls with a missing child, moved corner,
 wrong layer or fraction, nonrepresentable motion integral or unsupported
-thermal gradient must fail even with a recomputed checksum. At k = 0 the
-same stretch, opposing impulses and affine momentum are rejected separately.
+thermal gradient must fail even with a recomputed checksum. At k = 0
+opposing impulses and affine momentum are rejected separately.
+
+In a connected k = 0 control, stretch X by the same factor and shift all
+vertices except the central one by (128, −64, 32) m. The outer boundary
+encloses the original volume times the stretch, so the equivalent radius
+scales by its cube root. The central 1/64 of the mass moves by 3/4 of the
+shift because one of its four corners stays fixed. The remaining mass moves
+by the full shift. The expected center therefore moves by 255/256 of the
+shift. For this symmetric 200-owner control the test allows 64 binary64
+epsilons times the radius for coordinate and determinant rounding, centroid
+averaging, compensated reductions and cube roots. Recapture must still
+preserve the exact coordinates. On e76a60a3 the previous check rejected
+this shape as extra radial boundaries. Moving just one copy of a shared
+vertex by 0.125 m must fail. A separate control moves the entire outer
+boundary to 5/8 of its original radius, preserving connectivity while
+overlapping the third layer. The S01 intersection check rejects it.
 
 For a transverse split, the same control bisects the outer edge between
 corners 2 and 3 of owners 151 and 181, then bisects the edge from corner 0

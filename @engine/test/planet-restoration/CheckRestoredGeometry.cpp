@@ -91,7 +91,7 @@ void checkMixedSubdivision() {
         const planetArchive::Archive archive{{1, 42, 1, 0}, refined.matter->fields, time, {0, 0, 0, 0, 0, 0}, {}};
         const auto bytes = checked(planetArchive::encodeArchive(archive));
         const auto opened = checked(planetArchive::decodeArchive(bytes));
-        const auto restored = checked(planetRestoration::restoreInventory(*opened.matter));
+        const auto restored = checked(planetRestoration::restoreInventory(*opened.matter, refined.matter->layout));
         require(restored->fields->extents.size() == refined.matter->fields->extents.size(),
                 "mixed subdivision lost an S09e child");
         for (std::size_t point = 0; point < restored->fields->extents.size(); ++point) {
@@ -162,7 +162,7 @@ void checkRestoredGeometry() {
     planetArchive::Archive archive{{1, 42, 1, 0, 0.125}, source->fields, time, {2, 1, 2}, {}};
     const auto bytes = checked(planetArchive::encodeArchive(archive));
     auto opened = checked(planetArchive::decodeArchive(bytes));
-    const auto restored = checked(planetRestoration::restoreInventory(*opened.matter));
+    const auto restored = checked(planetRestoration::restoreInventory(*opened.matter, source->layout));
     const auto gap = checked(world::readPosition(restored, {2, 0, 0}));
     const auto detached = checked(world::readPosition(restored, {4.125, 0.125, 0.125}));
     require(!gap.material && detached.material && detached.material->point == 1,
