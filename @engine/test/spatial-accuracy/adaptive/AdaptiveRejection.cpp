@@ -87,16 +87,31 @@ void checkRequestEquivalence(const Store::Sample& initial) {
     WorkQueue queue;
     Store baseline(initial);
     auto single = beginLaneStep(baseline, {requireLaneRefinement(0), {}}, 1);
-    require(advance(single, queue) == execution::ExecutionStatus::committed && single.counts.refinementWork != 0,
-            "single request did not establish the control budget");
+    require(advance(single, queue) == execution::ExecutionStatus::committed && single.counts.refinementWork > 1 &&
+                single.counts.peakCandidateBytes > 1,
+            "single request did not establish the control budgets");
 
     Store replay(initial);
+    const auto before = replay.read();
+    engine::refinement::RefinementLimits limits;
+    limits.budget.work = single.counts.refinementWork;
+    limits.budget.stateBytes = single.counts.peakCandidateBytes;
+    auto workLimit = limits;
+    --workLimit.budget.work;
+    auto shortOfWork = beginLaneStep(replay, {requireLaneRefinement(0), {}}, 1, workLimit);
+    rejected(replay, before, shortOfWork, queue, "work limit");
+    require(shortOfWork.counts.spatialRepairs > 0, "tight work limit did not roll back a private repair");
+
+    auto stateLimit = limits;
+    --stateLimit.budget.stateBytes;
+    auto shortOfState = beginLaneStep(replay, {requireLaneRefinement(0), {}}, 1, stateLimit);
+    rejected(replay, before, shortOfState, queue, "state limit");
+    require(shortOfState.counts.spatialRepairs > 0, "tight state limit did not roll back a private repair");
+
     const auto duplicateRequests = [request = requireLaneRefinement(0)](const auto& matter, const auto& context) {
         const auto once = request(matter, context);
         return once.empty() ? once : std::vector(2, once.front());
     };
-    engine::refinement::RefinementLimits limits;
-    limits.budget.work = single.counts.refinementWork;
     auto duplicate = beginLaneStep(replay, {duplicateRequests, {}}, 1, limits);
     const auto repeated = execution::executeSample(duplicate, queue);
     require(repeated == execution::ExecutionStatus::committed &&

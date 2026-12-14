@@ -4,10 +4,12 @@
 #include "calculation-execution/schema/ExecutionCounts.hpp"
 #include "calculation-execution/schema/Occurrence.hpp"
 #include "interval/fn/Intervals.hpp"
+#include "refinement-execution/fn/RetainedMatterBytes.hpp"
 #include "refinement-graph/fn/RefinementGraph.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "sample-time/schema/PhysicalInterval.hpp"
 #include "spatial-index/fn/SpatialIndex.hpp"
+#include <algorithm>
 #include <cstdint>
 #include <expected>
 #include <limits>
@@ -45,7 +47,16 @@ std::expected<void, std::string> RefinementBindings::validateBase(const world::M
     if (base->fields->extents.size() > limits.matter.maximumResultPoints) {
         return std::unexpected("base matter exceeds the sample refinement point limit");
     }
+    if (retainedMatterBytes({base.get()}) > limits.budget.stateBytes) {
+        return std::unexpected("base matter exceeds the sample refinement state limit");
+    }
     return {};
+}
+
+bool RefinementBindings::recordFootprint(std::uint64_t materialBytes, execution::ExecutionCounts& counts) const {
+    const auto bytes = materialBytes + deferralBytes;
+    counts.peakCandidateBytes = std::max(counts.peakCandidateBytes, bytes);
+    return bytes <= limits.budget.stateBytes;
 }
 
 std::uint64_t RefinementBindings::evaluationsRemaining(const execution::ExecutionCounts& counts) const {

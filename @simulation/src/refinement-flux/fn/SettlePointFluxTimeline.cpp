@@ -6,10 +6,12 @@
 #include "matter/schema/MaterialPointInput.hpp"
 #include "refinement-flux/fn/ApplyPointFlux.hpp"
 #include "refinement-flux/fn/CombinePointFluxes.hpp"
+#include "refinement-flux/schema/FluxEnclosure.hpp"
 #include "refinement-flux/schema/PointFluxChange.hpp"
 #include "refinement-flux/schema/PointFluxTimeline.hpp"
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -25,6 +27,7 @@ std::expected<world::MaterialPointInput, std::string> settlePointFluxTimeline(co
                                       fields.momentumKilogramMetersPerSecond[point],
                                       {gradients.begin(), gradients.end()}};
     PointFluxChange rates;
+    std::optional<FluxEnclosure> previousEnergy;
     if (timeline.rateBoundaries.empty()) {
         return current;
     }
@@ -35,7 +38,7 @@ std::expected<world::MaterialPointInput, std::string> settlePointFluxTimeline(co
         if (instant > previous && rates != PointFluxChange{}) {
             PointFluxChange integrated;
             combinePointFluxes(integrated, rates, world::ExactMaterialFieldNumber{instant - previous});
-            auto next = applyPointFlux(current, timeline.basis, integrated);
+            auto next = applyPointFlux(current, timeline.basis, integrated, previousEnergy);
             if (!next) {
                 return std::unexpected(std::move(next.error()) + " on physical interval [" + previous.str() + ", " +
                                        instant.str() + "] s");

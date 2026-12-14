@@ -14,9 +14,15 @@ The law inputs supply a closed energy density bound below 650 J/m³. The moving 
 
 The same two-second sample runs with temporal subdivision first and with material restriction first. The replay compares the exact field and geometry bits, index, clock and continuation with one worker, three workers, reversed ready-batch order and partial work allowances. A following step reuses the retained fields and applies the same contact calculation. The subinterval entry check verifies that an invalid child root leaves the current lease intact.
 
-A private refinement precedes both an evaluation-budget failure and a prescribed transfer failure. A newer attempt also commits a different partition between completion and collection of an older batch. Each failed or superseded attempt must leave the authoritative sample intact. An omitted incoming-signal bound must produce a rejection. Two equal requests must fit the measured single-request budget and commit the same bits. Two requests that claim equivalence with different costs must be rejected.
+A private refinement precedes both an evaluation-budget failure and a prescribed transfer failure. A newer attempt also commits a different partition between completion and collection of an older batch. Each failed or superseded attempt must leave the authoritative sample intact. An omitted incoming-signal bound must produce a rejection. Two equal requests must fit the measured single-request work and state caps and commit the same bits. Lowering either cap by one unit must roll back a private repair. Two requests that claim equivalence with different costs must be rejected.
 
-A read centered at local X = 1.5 m uses either a 0.375 m or a 0.875 m reach. Only the wider box touches the changed owners on the first metre. A stale evaluation at the contact proposes a transfer of 1 J, while reevaluation from the refined support proposes 2 J. Only the latter may enter the accepted ledger. A fresh calculation that rebuilds the refined spatial index must commit the same bits. The case also submits a proposed transfer across the open gap and verifies 600 J in the detached body after the step.
+A read centered at local X = 1.5 m uses either a 0.375 m or a 0.875 m reach. Only the wider box touches the changed owners on the first metre. The check requires execution of the coarse proposal at the contact for 1 J and reevaluation from the refined support for 2 J. The accepted ledger must transfer exactly 2 J. A fresh calculation that rebuilds the refined spatial index must commit the same bits. The flux law also declares a box centered at local X = 3 m with a 1.25 m reach. A single read of that box locates both facing surfaces and contains 2.25 m³ of occupied material. A prescribed transfer between the two facing owners has no common contact through the 0.25 m gap. Each body bordering that gap still holds 600 J after the step.
+
+## Substep controls
+
+A spatial request is valid only from 1 to 2 s. A transfer across a 0.5 m² triangular face deposits 1 J in the upper tetrahedron during the first second. The tetrahedron has volume 1/3 m³, and the deposited energy has zero Z moment. These constraints determine the affine increment `(8 − 10 Z) J/m³` before the spatial repair. The final density at Z = 0.125 m must be 306.75 J/m³ for either request rank. The executive on `f616c2f6` gave 311 J/m³ when space ranked first. On `5f330b82` both rankings gave 306.75 J/m³.
+
+A separate run applies transfers in both substeps. The test pauses after the first private result and measures the material and index payloads with the platform's storage functions. During second-substep settlement the base, first result, next matter and point arrays coexist. Their storage gives a lower bound using the platform's own type sizes. The executive must refuse a cap one byte below that bound and retain the original publication. On `f616c2f6` on macOS arm64, a cap of 2,863 B still committed while at least 2,864 B were live. The executive reported 2,456 B. On `5f330b82` the same cap rejected the second substep and preserved the original publication. The unrestricted run reported a peak of 3,096 B.
 
 ## Reproduction and costs
 
@@ -33,7 +39,7 @@ The `S09e quiet step` line reports the median of seven serial steps from each fi
 
 ## Release measurement on macOS arm64
 
-With executive revision `48f5fdcc`, the first trip changed the owner count from 24 to 42 and retained field plus index storage from 8,224 to 11,472 bytes. The second trip stayed at 42 owners and 11,472 bytes.
+On `5f330b82`, the first trip changed the owner count from 24 to 42 and retained field plus index storage from 8,224 to 11,472 bytes. The second trip stayed at 42 owners and 11,472 bytes.
 
 | Measure | First trip | Repeat trip |
 | --- | ---: | ---: |
@@ -42,6 +48,6 @@ With executive revision `48f5fdcc`, the first trip changed the owner count from 
 | Invalidated reader slots | 3 | 0 |
 | Peak accounted candidate memory | 33,408 B | 22,944 B |
 
-The quiet step took a median of 1.54 ms on the coarse snapshot and 2.92 ms with the retained partition. Both did three graph evaluations. Copied field payload rose from 4,552 to 7,912 bytes. A focused executable running the complete adaptive group finished in 0.16 s elapsed with a maximum resident set of 4,128,768 bytes measured by macOS `/usr/bin/time -lp`. The process figure includes the executable and all adaptive controls.
+The quiet step took a median of 1.58 ms on the coarse snapshot and 3.14 ms with the retained partition. Both did three graph evaluations. Copied field payload rose from 4,552 to 7,912 bytes. A focused executable running the complete adaptive group finished in 0.36 s elapsed with a maximum resident set of 4,341,760 bytes measured by macOS `/usr/bin/time -lp`. The process figure includes the executable and all adaptive controls.
 
 The original executive from `10bcee3c` with settlement from `92adb629` refused publication for two equal candidates at the single-request budget of 486 work units. Revision `48f5fdcc` accepted both forms with the same work and identical committed state.

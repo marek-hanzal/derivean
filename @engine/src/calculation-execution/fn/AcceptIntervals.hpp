@@ -4,6 +4,7 @@
 #include "matter/fn/CommitMatter.hpp"
 #include <algorithm>
 #include <format>
+#include <type_traits>
 
 namespace derivean::engine::execution::detail {
 // Activation survives the accepted boundary. Trial wakes never touch a later interval.
@@ -46,7 +47,14 @@ template <class Graph> Evaluation project(const ExecutionGroup<Graph>& group, au
                     }
                 }
                 if (outcome) {
-                    if (auto applied = bindings.apply(output, candidate, current); !applied) {
+                    const auto applied = [&] {
+                        if constexpr (std::remove_reference_t<decltype(attempt)>::preservesSpatialFields) {
+                            return attempt.bindings.apply(output, (**attempt.lease).matter, candidate, attempt.counts);
+                        } else {
+                            return bindings.apply(output, candidate, current);
+                        }
+                    }();
+                    if (!applied) {
                         outcome = reject(current, applied.error());
                     }
                 }
@@ -80,12 +88,6 @@ template <typename Attempt> Evaluation acceptIntervals(Attempt& attempt) {
             std::as_const(attempt.bindings).validate(std::as_const(*attempt.working), std::as_const(candidate));
         !valid) {
         return rejectValidation(attempt.groups, valid.error());
-    }
-    if constexpr (Attempt::preservesSpatialFields) {
-        if (auto result = attempt.bindings.recordProjection(attempt.working->matter, candidate.matter, attempt.counts);
-            !result) {
-            return rejectValidation(attempt.groups, result.error());
-        }
     }
     attempt.working = std::move(candidate);
     attempt.counts.acceptedIntervals += attempt.groups.size();

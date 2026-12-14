@@ -74,6 +74,7 @@ function densityChart(canvas, observations, reference, cells, axis) {
       context.fillText(number(coordinate), column, bottom + 15);
     }
     context.textAlign = "right";
+    context.textBaseline = "alphabetic";
     context.fillText("x · m", right, height - 3);
 
     const steps = cells.flatMap(([lower, upper, density]) => [[lower, density], [upper, density]]);

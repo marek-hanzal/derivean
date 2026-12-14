@@ -2,8 +2,8 @@
 
 #include "../PeakReadingCase.hpp"
 #include "../SpatialReadingFixtures.hpp"
+#include "RefinementGeometry.hpp"
 #include "calculation-graph/schema/CalculationContext.hpp"
-#include "material-geometry/schema/MaterialVolume.hpp"
 #include "refinement-budget/schema/RefinementCandidate.hpp"
 #include "refinement-evidence/fn/AssessActivity.hpp"
 #include "refinement-evidence/schema/ActivityAssessment.hpp"
@@ -12,6 +12,7 @@
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
 #include <array>
+#include <utility>
 #include <vector>
 
 namespace derivean::engine::test::spatialAccuracy::refinementView {
@@ -39,31 +40,42 @@ LoadExperiment measureLoad(const world::MatterView& source) {
                       "display load must be locally active with zero resultant and moment, then become quiet");
     auto store = beginDisplayTrial(source);
     const auto idle = advanceDisplayTrial(store, {});
-    const auto requests = [coarsePoints = idle.afterPoints, &loads, assessment](
-                              const world::MatterView& matter, const simulation::graph::CalculationContext& context) {
+    const auto coarse = store.read()->matter;
+    fixtures::require(checkPartitionGeometry(source, coarse, {}).splitParents == 0,
+                      "quiet display trial changed the initial partition");
+
+    const auto requests = [coarse, &loads, assessment](const world::MatterView& matter,
+                                                       const simulation::graph::CalculationContext& context) {
         std::vector<RefinementCandidate> candidates;
-        if (assessment == ActivityAssessment::active && matter->fields->extents.size() == coarsePoints) {
+        if (assessment == ActivityAssessment::active) {
             for (const auto& load : loads) {
                 constexpr double reachMeters = 1.0 / 32;
                 const double positionMeters = load.positionMeters.coordinateX;
                 const auto region = fixtures::peakBox(positionMeters - reachMeters, positionMeters + reachMeters);
-                candidates.push_back(makeDisplayCandidate(context, region, fixtures::peakBox(0, 1), "local load", "N",
-                                                          threshold, world::computeVectorLength(load.forceNewtons),
-                                                          ActivitySource::interfaceLoad));
+                if (hasUnsplitParent(coarse, matter, region)) {
+                    candidates.push_back(makeDisplayCandidate(
+                        context, region, fixtures::peakBox(0, 1), "local load", "N", threshold,
+                        world::computeVectorLength(load.forceNewtons), ActivitySource::interfaceLoad));
+                }
             }
         }
         return candidates;
     };
     const auto loaded = advanceDisplayTrial(store, requests);
-    fixtures::require(loaded.afterPoints > idle.afterPoints, "local load did not split any material");
     const auto resolved = store.read()->matter;
+    const std::array expectedRegions{fixtures::peakBox(0, 0.25), fixtures::peakBox(0.75, 1)};
+    auto changes = checkPartitionGeometry(coarse, resolved, expectedRegions);
+    const std::vector expectedFootprints{std::array{0.0, 0.25}, std::array{0.75, 1.0}};
+    fixtures::require(changes.footprints == expectedFootprints &&
+                          changes.splitParents == loaded.counts.refinedParents &&
+                          loaded.relativeSecond == idle.relativeSecond + 1,
+                      "the same loaded sample must split both outer slabs and keep both central slabs");
+
     const auto calm = advanceDisplayTrial(store, {});
     const auto still = store.read()->matter;
-    fixtures::require(calm.afterPoints == loaded.afterPoints && calm.counts.spatialRepairs == 0 &&
-                          std::ranges::equal(resolved->fields->extents, still->fields->extents, {},
-                                             &world::MaterialVolume::cornersMeters,
-                                             &world::MaterialVolume::cornersMeters),
+    fixtures::require(calm.counts.spatialRepairs == 0 && checkPartitionGeometry(resolved, still, {}).splitParents == 0,
                       "released load lost or changed the retained material partition");
-    return {loads, resultant, moment, localPeak, threshold, assessment, idle, loaded, calm};
+    return {loads,      resultant, moment, localPeak, threshold,
+            assessment, idle,      loaded, calm,      std::move(changes.footprints)};
 }
 } // namespace derivean::engine::test::spatialAccuracy::refinementView

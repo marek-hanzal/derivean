@@ -48,4 +48,6 @@ void checkRejectionAndLateWork();
 void checkRetainedDetail();
 void checkNeighborRead();
 void checkEquivalentRequests();
+void checkSubstepRepair();
+void checkSubstepStateBudget();
 } // namespace derivean::engine::test::spatialAccuracy::adaptive
