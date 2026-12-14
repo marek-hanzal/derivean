@@ -48,32 +48,32 @@ void endDrag(const Player& player) {
 }
 
 void verifyInterruptedPan(const Player& player) {
-    const auto before = player.update();
+    const auto before = player.submit();
     const auto modifiers = SDL_GetModState();
     SDL_SetModState(SDL_KMOD_SHIFT);
-    beginDrag(player, before.viewport);
+    beginDrag(player, before->viewport);
     SDL_SetModState(modifiers);
     SDL_Event motion{};
     motion.type = SDL_EVENT_MOUSE_MOTION;
     motion.motion.windowID = player.window;
     motion.motion.state = SDL_BUTTON_LMASK;
-    motion.motion.x = (before.viewport.x + before.viewport.w / 2.f + 48) / player.density;
-    motion.motion.y = (before.viewport.y + before.viewport.h / 2.f) / player.density;
+    motion.motion.x = (before->viewport.x + before->viewport.w / 2.f + 48) / player.density;
+    motion.motion.y = (before->viewport.y + before->viewport.h / 2.f) / player.density;
     player.dispatch(motion);
-    require(player.planet.localTerrain()->focusMeters != before.localTerrain->focusMeters,
+    require(player.planet.localTerrain()->focusMeters != before->localTerrain->focusMeters,
             "Shift + drag did not start a local pan");
     dispatchKey(player);
-    const auto map = player.update();
-    require(map.mapObserver.has_value(), "a pan prevented map entry");
+    const auto map = player.submit();
+    require(map->mapObserver.has_value(), "a pan prevented map entry");
     player.refocus();
     endDrag(player);
-    const auto after = player.update();
-    require(after.view.longitudeRadians == map.view.longitudeRadians &&
-                after.view.latitudeRadians == map.view.latitudeRadians,
+    const auto& after = player.update();
+    require(after.view.longitudeRadians == map->view.longitudeRadians &&
+                after.view.latitudeRadians == map->view.latitudeRadians,
             "motion after a focus change rotated the map");
     dispatchKey(player);
-    const auto returned = player.update();
-    require(returned.localTerrain && returned.localTerrain->focusMeters == before.localTerrain->focusMeters,
+    const auto& returned = player.update();
+    require(returned.localTerrain && returned.localTerrain->focusMeters == before->localTerrain->focusMeters,
             "a pan without a submission replaced the camera on return");
 }
 
@@ -158,70 +158,70 @@ void verifyMapReturn(const Player& player) {
     verifyQueuedNavigation(player);
     verifyInterruptedPan(player);
     ui::field(player.document, "depth").SetValue("217");
-    const auto before = player.update();
-    const auto observer = engine::voxelView::cameraRay(*before.localTerrain->projection, 0.5, 0.5).value();
-    beginDrag(player, before.viewport);
+    const auto before = player.submit();
+    const auto observer = engine::voxelView::cameraRay(*before->localTerrain->projection, 0.5, 0.5).value();
+    beginDrag(player, before->viewport);
     dispatchKey(player);
-    const auto map = player.update();
-    require(player.planet.mapActive() && !map.localTerrain && map.projection && !map.view.section &&
-                map.status.snapshot == before.status.snapshot,
+    const auto map = player.submit();
+    require(player.planet.mapActive() && !map->localTerrain && map->projection && !map->view.section &&
+                map->status.snapshot == before->status.snapshot,
             "Tab from a local camera did not open the same committed planet as a globe");
-    require(map.mapObserver && map.mapObserver->originMeters == observer.originMeters &&
-                map.mapObserver->direction == observer.direction && !player.planet.panLocalTerrain(1, 1) &&
+    require(map->mapObserver && map->mapObserver->originMeters == observer.originMeters &&
+                map->mapObserver->direction == observer.direction && !player.planet.panLocalTerrain(1, 1) &&
                 !player.planet.enterLocalTerrain(),
             "map exposed the wrong eye or allowed a local camera edit");
-    verifyObserverProjection(planetSource(*map.status.snapshot));
+    verifyObserverProjection(planetSource(*map->status.snapshot));
     endDrag(player);
     player.key(SDLK_TAB, true);
     const auto& stable = player.update();
-    require(stable.mapObserver && stable.view.longitudeRadians == map.view.longitudeRadians &&
-                stable.view.latitudeRadians == map.view.latitudeRadians,
+    require(stable.mapObserver && stable.view.longitudeRadians == map->view.longitudeRadians &&
+                stable.view.latitudeRadians == map->view.latitudeRadians,
             "a drag or a repeat leaked into the map");
     auto& marker = ui::element(player.document, "observer");
     const auto location = marker.GetAbsoluteOffset(Rml::BoxArea::Border);
     require(marker.IsVisible(true) && ui::element(player.document, "heading").IsVisible(true) &&
-                std::abs(location.x + marker.GetOffsetWidth() / 2 - map.viewport.w / 2.0) <= 1 &&
-                std::abs(location.y + marker.GetOffsetHeight() / 2 - map.viewport.y - map.viewport.h / 2.0) <= 1,
+                std::abs(location.x + marker.GetOffsetWidth() / 2 - map->viewport.w / 2.0) <= 1 &&
+                std::abs(location.y + marker.GetOffsetHeight() / 2 - map->viewport.y - map->viewport.h / 2.0) <= 1,
             "observer ring is not centered on the submitted viewport");
-    verifyTransitions(player, *map.mapObserver);
-    beginDrag(player, map.viewport);
+    verifyTransitions(player, *map->mapObserver);
+    beginDrag(player, map->viewport);
     endDrag(player);
-    const auto turned = player.update();
-    require(turned.view.longitudeRadians != map.view.longitudeRadians, "map drag did not rotate the globe");
+    const auto& turned = player.update();
+    require(turned.view.longitudeRadians != map->view.longitudeRadians, "map drag did not rotate the globe");
     player.click(turned.viewport.w / 2.f, turned.viewport.y + turned.viewport.h / 2.f);
-    const auto picked = player.update();
+    const auto& picked = player.update();
     require(picked.inspectorVisible && picked.selection && requestMapSurfaceTarget(picked, player.planet.read()),
             "globe click did not supply an inspected surface");
     player.key(SDLK_S);
     player.key(SDLK_L);
     player.key(SDLK_PLUS);
-    const auto cut = player.update();
-    require(cut.view.section && !marker.IsVisible(true) && !requestMapSurfaceTarget(cut, player.planet.read()),
+    const auto cut = player.submit();
+    require(cut->view.section && !marker.IsVisible(true) && !requestMapSurfaceTarget(*cut, player.planet.read()),
             "a section created a target or included the globe marker");
     player.edit("depth", "13");
     dispatchKey(player);
     require(player.planet.mapActive() && ui::field(player.document, "depth").GetValue() == "13" &&
                 player.document.GetContext()->GetFocusElement() != &ui::field(player.document, "depth") &&
-                player.planet.view().selection->positionMeters == cut.selection->positionMeters,
+                player.planet.view().selection->positionMeters == cut->selection->positionMeters,
             "Tab in a map editor applied a depth or closed the map");
-    beginDrag(player, cut.viewport);
+    beginDrag(player, cut->viewport);
     dispatchKey(player);
     endDrag(player);
-    const auto returned = player.update();
-    require(returned.localTerrain && returned.localTerrain->projection == before.localTerrain->projection &&
-                returned.localTerrain->focusMeters == before.localTerrain->focusMeters &&
-                returned.localTerrain->spanMeters == before.localTerrain->spanMeters &&
-                returned.status.snapshot == before.status.snapshot &&
-                returned.inspectorVisible == before.inspectorVisible &&
+    const auto& returned = player.update();
+    require(returned.localTerrain && returned.localTerrain->projection == before->localTerrain->projection &&
+                returned.localTerrain->focusMeters == before->localTerrain->focusMeters &&
+                returned.localTerrain->spanMeters == before->localTerrain->spanMeters &&
+                returned.status.snapshot == before->status.snapshot &&
+                returned.inspectorVisible == before->inspectorVisible &&
                 ui::field(player.document, "depth").GetValue() == "217" &&
                 !ui::element(player.document, "mapOverlay").IsVisible(true),
             "Tab changed the camera, frame, inspector or sample");
     dispatchKey(player);
-    const auto again = player.update();
-    require(again.view.section && again.view.section->zoom == cut.view.section->zoom &&
-                again.view.section->right == cut.view.section->right && again.view.layer == cut.view.layer &&
+    const auto& again = player.update();
+    require(again.view.section && again.view.section->zoom == cut->view.section->zoom &&
+                again.view.section->right == cut->view.section->right && again.view.layer == cut->view.layer &&
                 ui::field(player.document, "depth").GetValue() == "13" &&
-                again.selection->positionMeters == cut.selection->positionMeters && again.inspectorVisible,
+                again.selection->positionMeters == cut->selection->positionMeters && again.inspectorVisible,
             "second map visit lost the cut, zoom, layer, inspector or selected site");
     player.press("localTerrain");
     require(player.update().localTerrain != nullptr && ui::field(player.document, "depth").GetValue() == "217",
