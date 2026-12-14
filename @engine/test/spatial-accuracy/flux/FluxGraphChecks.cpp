@@ -13,6 +13,7 @@
 #include "refinement-budget/schema/RefinementCandidate.hpp"
 #include "refinement-evidence/schema/ActivitySource.hpp"
 #include "refinement-execution/fn/BeginRefinementSample.hpp"
+#include "refinement-flux/schema/RefinementFlux.hpp"
 #include "refinement-graph/fn/RefinementGraph.hpp"
 #include "refinement-graph/schema/RefinementFluxBatch.hpp"
 #include "refinement-graph/schema/RefinementInputs.hpp"
@@ -106,16 +107,21 @@ Store::View executeFluxSample(const world::MatterView& view, bool retry, std::si
     return after;
 }
 
-void checkUnfundedMomentumReversal() {
+world::MatterView makeStationaryContactPair(double internalEnergyJoules) {
     constexpr world::SpaceBox whole{{0, 0, -1}, {1, 1, 2}};
-    const auto atRest = [](double apexHeightMeters) -> world::MaterialPointInput {
+    const auto atRest = [internalEnergyJoules](double apexHeightMeters) -> world::MaterialPointInput {
         return {world::MaterialVolume{{world::Vector3Double{}, {1, 0, 0}, {0, 1, 0}, {0, 0, apexHeightMeters}}},
                 {{firstComponent, 1}},
-                100,
+                internalEnergyJoules,
                 {}};
     };
     const std::array bodies{atRest(2), atRest(-1)};
-    const auto view = checked(world::makeMatterView(bodies, 41, {whole, 1, 200}), "commit stationary contact bodies");
+    return checked(world::makeMatterView(bodies, 41, {whole, 1, 200}), "commit stationary contact bodies");
+}
+
+void checkUnfundedMomentumReversal() {
+    const auto view = makeStationaryContactPair(100);
+    const auto& whole = view->layout.coverage;
     const auto clock = time::enterDayTime(time::deepTimeBoundary(1, 1).value()).value();
     const auto prepared = time::prepareDayTimeSample(clock, 2).value();
     const auto root = interval::rootInterval(560);
@@ -172,6 +178,55 @@ void checkUnfundedMomentumReversal() {
     }
 }
 
+void checkPartitionedHeatRounding() {
+    const auto view = makeStationaryContactPair(1);
+    const auto clock = time::enterDayTime(time::deepTimeBoundary(1, 1).value()).value();
+    const auto prepared = time::prepareDayTimeSample(clock, 2).value();
+    const auto root = interval::rootInterval(561);
+    const auto firstHalf = interval::intervalPart(root, 0, 2).value();
+    const auto secondHalf = interval::intervalPart(root, 1, 2).value();
+    // The face area is 1/2 m^2. The rate is representable and transfers 1/4 J plus half an ULP at 1 J each second.
+    constexpr double heatJoulesPerSquareMeterSecond = 0.5 + 0x1p-52;
+    WorkQueue queue(1);
+    const auto publishHeat = [&](bool partitioned) {
+        law::RefinementInputs inputs{.flux = [=](const world::MatterView&, const graph::CalculationContext&) {
+            law::RefinementFluxBatch batch{{{coarsePoint,
+                                             finePoints.front(),
+                                             root,
+                                             partitioned ? firstHalf : root,
+                                             {},
+                                             heatJoulesPerSquareMeterSecond}},
+                                           {}};
+            if (partitioned) {
+                batch.fluxes.push_back(
+                    {coarsePoint, finePoints.front(), root, secondHalf, {}, heatJoulesPerSquareMeterSecond});
+            }
+            return batch;
+        }};
+        Store store({view, clock, 7});
+        auto attempt = refinement::beginRefinementSample(store, store.read(), prepared, root, std::move(inputs));
+        const auto result = execution::executeSample(attempt, queue);
+        if (!result) {
+            throw std::runtime_error("rounding control could not settle heat: " + result.error().reason);
+        }
+        const auto after = store.read();
+        require(*result == execution::ExecutionStatus::committed && after->time == prepared.after &&
+                    after->matter->fields->revision == view->fields->revision + 1,
+                "rounding control must publish one complete sample");
+        return after->matter;
+    };
+    const auto whole = publishHeat(false);
+    const auto partitioned = publishHeat(true);
+    compare(whole->fields->internalEnergyJoules.at(finePoints.front()), 1.5 + 0x1p-52, 0,
+            "one heat interval recipient (J)");
+    compare(partitioned->fields->internalEnergyJoules.at(finePoints.front()), 1.5 + 0x1p-52, 0,
+            "two heat intervals recipient (J)");
+    compare(whole->fields->internalEnergyJoules.at(coarsePoint), 0.5 - 0x1p-52, 0, "one heat interval donor (J)");
+    compare(partitioned->fields->internalEnergyJoules.at(coarsePoint),
+            whole->fields->internalEnergyJoules.at(coarsePoint), 0,
+            "heat donor is invariant to proposal intervals (J)");
+}
+
 } // namespace
 
 void checkFluxGraph() {
@@ -188,5 +243,6 @@ void checkFluxGraph() {
     requireSameFluxMatter(separated, passed->matter);
     checkFluxState(separated, passed->matter, gapWeightsSquareMeterSeconds);
     checkUnfundedMomentumReversal();
+    checkPartitionedHeatRounding();
 }
 } // namespace derivean::engine::test::spatialAccuracy::flux

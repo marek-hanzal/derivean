@@ -10,6 +10,7 @@
 #include "sample-time/schema/ExactSeconds.hpp"
 #include "sample-time/schema/SampleTime.hpp"
 #include "spatial-index/fn/SpatialIndex.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -50,4 +51,5 @@ void checkNeighborRead();
 void checkEquivalentRequests();
 void checkSubstepRepair();
 void checkSubstepStateBudget();
+void checkAdmissionBudget(const Store::Sample& initial, WorkQueue& queue);
 } // namespace derivean::engine::test::spatialAccuracy::adaptive

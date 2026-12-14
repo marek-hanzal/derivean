@@ -24,6 +24,8 @@ A spatial request is valid only from 1 to 2 s. A transfer across a 0.5 m² trian
 
 A separate run applies transfers in both substeps. The test pauses after the first private result and measures the material and index payloads with the platform's storage functions. During second-substep settlement the base, first result, next matter and point arrays coexist. Their storage gives a lower bound using the platform's own type sizes. The executive must refuse a cap one byte below that bound and retain the original publication. On `f616c2f6` on macOS arm64, a cap of 2,863 B still committed while at least 2,864 B were live. The executive reported 2,456 B. On `5f330b82` the same cap rejected the second substep and preserved the original publication. The unrestricted run reported a peak of 3,096 B.
 
+For admission, cap work at the cost of publishing the unchanged two-owner partition. The control supplies one or nine optional requests whose individual work estimates already exceed that cap. Their accuracy boxes are distinct and intersect occupied support. A request costing one work unit must also defer once publication has reserved the full cap. Every request must be recorded as deferred. The exact clock advances by one second, and the committed material and continuation must match the sample submitted with an empty request list. The work and evaluation counters must also match. Reversing the nine requests must give the same ordered deferrals. On `c1ffc12e`, one optional request used one unit before deferral and blocked publication at the five-unit cap. On `24313732`, all variants committed at the five-unit cap with the same work and evaluation counts as bare publication.
+
 ## Reproduction and costs
 
 Run from the repository root.
@@ -39,15 +41,15 @@ The `S09e quiet step` line reports the median of seven serial steps from each fi
 
 ## Release measurement on macOS arm64
 
-On `5f330b82`, the first trip changed the owner count from 24 to 42 and retained field plus index storage from 8,224 to 11,472 bytes. The second trip stayed at 42 owners and 11,472 bytes.
+On `24313732`, the first trip changed the owner count from 24 to 42 and retained field plus index storage from 8,224 to 11,472 bytes. The second trip stayed at 42 owners and 11,472 bytes.
 
 | Measure | First trip | Repeat trip |
 | --- | ---: | ---: |
-| Copied field payload | 53,360 B | 39,560 B |
+| Copied field payload | 52,480 B | 38,680 B |
 | Graph evaluations | 21 | 15 |
 | Invalidated reader slots | 3 | 0 |
 | Peak accounted candidate memory | 33,408 B | 22,944 B |
 
-The quiet step took a median of 1.58 ms on the coarse snapshot and 3.14 ms with the retained partition. Both did three graph evaluations. Copied field payload rose from 4,552 to 7,912 bytes. A focused executable running the complete adaptive group finished in 0.36 s elapsed with a maximum resident set of 4,341,760 bytes measured by macOS `/usr/bin/time -lp`. The process figure includes the executable and all adaptive controls.
+The quiet step took a median of 1.52 ms on the coarse snapshot and 2.96 ms with the retained partition. Both did three graph evaluations. Copied field payload rose from 4,376 to 7,736 bytes. A focused executable running the complete adaptive group finished in 0.41 s elapsed with a maximum resident set of 4,325,376 bytes measured by macOS `/usr/bin/time -lp`. The process figure includes the executable and all adaptive controls.
 
 The original executive from `10bcee3c` with settlement from `92adb629` refused publication for two equal candidates at the single-request budget of 486 work units. Revision `48f5fdcc` accepted both forms with the same work and identical committed state.
