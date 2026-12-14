@@ -3,8 +3,8 @@
 The automatic [mechanical integral](gravity.md#mechanical-results) keeps the
 [direct calculation](gravity-interaction.md) through 64 volumes, for self energy
 and whenever a spatial pair cannot meet the error bound below. A binary
-[dual tree walk](credits.md#mutual-gravity-of-spatial-groups) opens the larger
-sphere until both leaves resolve directly or the two nodes interact once.
+[dual tree walk](credits.md#mutual-gravity-of-spatial-groups) opens an unprepared
+internal node first, otherwise the larger available sphere. Ties favor the left node.
 A self visit descends into the two self visits and one cross visit. Each
 unordered pair occurs exactly once. The point query is unchanged.
 
