@@ -1,13 +1,12 @@
 #include "planet-restoration/CheckPlanetRestoration.hpp"
-#include "hydrostatic-geometry/fn/HydrostaticGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
 #include "planet-restoration/CheckRestoredAmplitude.hpp"
 #include "planet-restoration/CheckRestoredGeometry.hpp"
 #include "planet-restoration/CheckRestoredPlanet.hpp"
+#include "planet-restoration/ProductionControl.hpp"
 #include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
-#include "thermodynamics/constant/ComponentKeys.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -39,22 +38,17 @@ bool checkPlanetRestoration() try {
     checkRestoredAmplitude();
     checkRestoredPlanet();
     namespace time = simulation::time;
-    const std::array components{world::ComponentMass{simulation::thermodynamics::ironComponent, 8e18}};
-    // Positive finite S01 inventory at 8000 kg/m³, but 10^18 J/kg far exceeds the S04 energy range.
-    const simulation::hydrostatic::GeometryLayer shell{components, 1e15, 8e36};
-    const std::array shells{shell, shell, shell, shell};
-    const auto geometry = simulation::hydrostatic::buildHydrostaticGeometry(shells, 0, 0);
-    if (!geometry) {
-        std::fprintf(stderr, "S09g restore geometry fixture failed | %s\n", geometry.error().reason.c_str());
-        return false;
-    }
-    const auto fields = world::assembleMaterialFields(geometry->points, 1);
+    auto geometry = productionControlGeometry();
+    // Keep the production mass and geometry. A first-point energy of 10^18 J/kg exceeds S04.
+    auto& first = geometry.points.front();
+    first.internalEnergyJoules = (first.components[0].kilograms + first.components[1].kilograms) * 1e18;
+    const auto fields = world::assembleMaterialFields(geometry.points, 1);
     if (!fields) {
         std::fprintf(stderr, "S09g restore inventory fixture failed | %s\n", fields.error().c_str());
         return false;
     }
     const planetArchive::Archive archive{
-        {1, 42, 1, 0}, *fields, time::deepTimeBoundary(0, 16).value(), geometry->layerByPoint, {}};
+        {1, 42, 1, 0}, *fields, time::deepTimeBoundary(0, 16).value(), std::move(geometry.layerByPoint), {}};
     auto missingInitializationVersion = archive;
     missingInitializationVersion.metadata.initializationVersion = 0;
     auto wrongLayer = archive;

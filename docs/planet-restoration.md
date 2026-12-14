@@ -22,8 +22,9 @@ the two incident supports of a composition interface within its configured
 point allowance. The saved actual tetrahedra supply the authoritative geometry
 and their order defines S01 point identities. At initial time and with zero mixing
 amplitude, the actual count must match the initial count. At a later boundary,
-the count must fit the declared resolution and the graph's subdivision budget. Zero amplitude also requires the uniform Fe and
-forsterite fractions of [S07](initial-planet.md) at every point. The check allows
+the count must fit the declared resolution and the graph's subdivision budget.
+Zero amplitude also requires the uniform Fe and forsterite fractions of
+[S07](initial-planet.md) at every point. The check allows
 eight binary64 epsilons of absolute roundoff for the two mass products, sum,
 quotient and subtraction. A false zero-amplitude claim cannot carry the
 composition contrast that would trigger subdivision at the next boundary.
@@ -31,8 +32,8 @@ composition contrast that would trigger subdivision at the next boundary.
 For an expanded inventory, the adapter infers the two parent supports from
 the stored children and checks every corner against the exact S09e subdivision
 rule. S09e retains the first child in its parent's slot and appends the remaining
-groups in ascending parent index, independent of request order. The adapter checks that the completed partitions share an original face in the same
-layer. Within each partition it checks the child volume limit, inherited layer
+groups in ascending parent index, independent of request order. The adapter
+checks that the completed partitions share an original face in the same layer. Within each partition it checks the child volume limit, inherited layer
 and component keys, and uniform component and internal energy densities. For the
 density comparison it cross-multiplies the binary64 integrals by their exact
 tetrahedral volumes. If each child can differ from its source by a relative
@@ -47,6 +48,17 @@ coarse supports exist only while validating the file and deriving the index
 layout. Generic v2 graphs and spatial controls can use other geometries and
 affine fields. The production decoder reports an unsupported continuation
 when it encounters spatial gradients, including gradients of momentum alone.
+
+For every mixing amplitude, production capture and recovery sum each
+constituent with compensated arithmetic. The Fe and Mg₂SiO₄ masses must agree
+individually with the two mass products specified by [S07](initial-planet.md).
+Composition exchange preserves both amounts. The relative allowance per
+constituent is 2⁻⁴⁰ + 32 binary64 epsilons. This includes the enforced S07
+projection allowance of 2⁻⁴⁰ and the S08 exchange allowance of 16 epsilons.
+The last 16 epsilons cover one S09e partition of positive uniform inventories
+by exact volume shares, rounding each child integral once, the compensated
+reductions, and composition of the relative allowances. A shift from one
+constituent to the other fails this check even when the total mass agrees.
 
 Both production capture and recovery check that every tetrahedron has zero
 momentum before proceeding. The graph at this version introduces no physical
