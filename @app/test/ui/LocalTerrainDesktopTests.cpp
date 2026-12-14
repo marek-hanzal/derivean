@@ -26,6 +26,31 @@ void waitForLocalTerrain(const Player& player) {
     throw std::runtime_error("local terrain did not become ready");
 }
 
+void verifyHelpBlocksLocalTerrain(const Player& player) {
+    auto& button = ui::element(player.document, "localTerrain");
+    const auto offset = button.GetAbsoluteOffset(Rml::BoxArea::Border);
+    SDL_Event event{};
+    event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    event.button.button = SDL_BUTTON_LEFT;
+    event.button.down = true;
+    event.button.clicks = 1;
+    event.button.x = (offset.x + button.GetOffsetWidth() / 2) / player.density;
+    event.button.y = (offset.y + button.GetOffsetHeight() / 2) / player.density;
+    player.desktop.handleEvent(event);
+
+    // Input can open the help overlay and release a pressed button before the next layout.
+    player.key(SDLK_F1);
+    event.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    event.button.down = false;
+    player.desktop.handleEvent(event);
+    const auto& help = player.update();
+    require(player.desktop.helpVisible() && !help.localTerrain &&
+                !ui::element(player.document, "feedback").IsVisible(true),
+            "releasing the local view button after opening help changed the view or showed an error");
+    player.key(SDLK_ESCAPE);
+    player.update();
+}
+
 void verifyInspector(const Player& player) {
     waitForLocalTerrain(player);
     auto& status = ui::element(player.document, "localTerrainStatus");
@@ -66,6 +91,7 @@ void verifyLocalTerrainDesktop(const Player& player) {
     player.key(SDLK_I);
     auto resized = player;
     resized.update();
+    verifyHelpBlocksLocalTerrain(resized);
     resized.press("localTerrain");
     const auto entry = resized.update();
     const auto& terrain = localFrame(entry);
