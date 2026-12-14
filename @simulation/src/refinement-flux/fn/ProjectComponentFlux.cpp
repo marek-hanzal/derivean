@@ -8,15 +8,15 @@
 
 namespace derivean::simulation::transfer::detail {
 void addComponentFlux(ComponentFluxChange& change, const RefinementFluxBasis& basis,
-                      const world::ExactPosition& projection, const world::ExactMaterialFieldNumber& rate,
+                      const ContactFluxProjection& projection, const world::ExactMaterialFieldNumber& rate,
                       const time::ExactSeconds& begin, const time::ExactSeconds& end) {
     addAffineFlux(change.affine, rate * world::ExactMaterialFieldNumber{end - begin}, projection);
     auto& arrival = change.cornerRateChanges[begin];
     auto& departure = change.cornerRateChanges[end];
     for (std::size_t corner = 0; corner < basis.cornerOffsets.size(); ++corner) {
         const world::ExactMaterialFieldNumber densityRate =
-            rate *
-            (1 / basis.geometry.volumeCubicMeters + world::faceDotProduct(projection, basis.cornerOffsets[corner]));
+            rate * (1 / basis.geometry.volumeCubicMeters +
+                    world::faceDotProduct(projection.densityGradient, basis.cornerOffsets[corner]));
         arrival[corner] += densityRate;
         departure[corner] -= densityRate;
     }
