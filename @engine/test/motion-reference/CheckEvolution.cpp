@@ -11,6 +11,7 @@ struct Response {
     Vector3Double shiftMeters;
     Vector3Double refinedShiftMeters;
     double uncertaintyMetersPerSecond;
+    double uncertaintyMeters;
 };
 
 Vector3Double velocity(const MotionResult& result, std::size_t point) {
@@ -73,21 +74,26 @@ void compareSubsteps(const world::MatterView& start, const MotionResult& coarse,
                  maximumSpeedError, maximumSpeed, maximumPositionError, maximumDisplacement, maximumPressureError,
                  maximumPressure);
     require(maximumPressure > 0, "missing planetary pressure");
-    constexpr double relativeBudget = simulation::motion::MotionLimits{}.maximumRelativeError;
+    // The short-step checks resolve one part in a thousand. At the full 10 s root
+    // require the same 1% resolution as for each tangential seed contrast.
+    const double relativeBudget = coarse.report.elapsedSeconds == intervalSeconds
+                                      ? simulation::motion::MotionLimits{}.maximumRelativeError
+                                      : 0.01;
     compare(maximumSpeedError, 0, "maximum volume velocity error m/s", relativeBudget * maximumSpeed + 1.e-10);
     compare(maximumPositionError, 0, "maximum corner error m", relativeBudget * maximumDisplacement + 1.e-8);
     compare(maximumPressureError, 0, "maximum pressure error Pa", relativeBudget * maximumPressure);
 }
 
-Response run(const Prediction& prediction) {
+Response run(const Prediction& prediction, double seconds) {
     const auto& initial = prediction.initial;
     const auto point = prediction.point;
     const double inverseMass = 1 / prediction.kilograms;
-    std::println("first-step seed={} amplitude={} owner={}", prediction.seed, prediction.mixingAmplitude, point);
+    std::println("first-step seed={} amplitude={} owner={} seconds={}", prediction.seed, prediction.mixingAmplitude,
+                 point, seconds);
     std::fflush(stdout);
-    const auto coarse = measureInterval(initial, prediction.potentialJoules, 0, intervalSeconds);
+    const auto coarse = measureInterval(initial, prediction.potentialJoules, 0, seconds, seconds);
     const auto fine =
-        measureInterval(initial, prediction.potentialJoules, 0, 0.55 * coarse.report.shortestSubstepSeconds);
+        measureInterval(initial, prediction.potentialJoules, 0, seconds, 0.55 * coarse.report.shortestSubstepSeconds);
     compareSubsteps(initial, coarse, fine);
     describeFirstStep(prediction, coarse);
     const auto& work = coarse.report.work.at(point);
@@ -96,11 +102,11 @@ Response run(const Prediction& prediction) {
     const auto momentum = coarse.matter->fields->momentumKilogramMetersPerSecond.at(point);
     reportVector("measured-momentum-kg*m/s", momentum);
     const auto expected = addVectors(prediction.pressureNewtons, prediction.gravityNewtons);
-    const auto predicted = scaleVector(expected, intervalSeconds * inverseMass);
+    const auto predicted = scaleVector(expected, seconds * inverseMass);
     const auto actual = velocity(coarse, point);
     const auto refined = velocity(fine, point);
     const auto conditional = scaleVector(addVectors(prediction.pressureNewtons, prediction.conditionalGravityNewtons),
-                                         intervalSeconds * inverseMass);
+                                         seconds * inverseMass);
     const double conditionalError = computeVectorLength(subtractVectors(actual, conditional));
     std::println("conditional expected-m/s={} actual-m/s={} absolute-error-m/s={:.13g}", coordinates(conditional),
                  coordinates(actual), conditionalError);
@@ -109,14 +115,14 @@ Response run(const Prediction& prediction) {
     reportVector("refined-velocity-m/s", refined);
     compare(computeVectorLength(subtractVectors(momentum, impulse)), 0, "integrated impulse kg m/s",
             prediction.kilograms * 1.e-10);
-    const double budget = intervalSeconds * (1.e-4 + prediction.uncertaintyNewtons * inverseMass);
+    const double budget = seconds * (1.e-4 + prediction.uncertaintyNewtons * inverseMass);
     compareDirection("first change m/s", actual, predicted, budget, prediction.mixingAmplitude > 0);
     compareDirection("first refined change m/s", refined, predicted, budget, prediction.mixingAmplitude > 0);
-    if (prediction.seed == 42 && prediction.mixingAmplitude == amplitude) {
+    if (prediction.seed == 42 && prediction.mixingAmplitude == amplitude && seconds == intervalSeconds) {
         std::println("moving continuation seed=42 owner={}", point);
         const auto moving =
-            measureInterval(coarse.matter, coarse.mechanics.potentialEnergyJoules, intervalSeconds, intervalSeconds);
-        const auto smaller = measureInterval(coarse.matter, coarse.mechanics.potentialEnergyJoules, intervalSeconds,
+            measureInterval(coarse.matter, coarse.mechanics.potentialEnergyJoules, seconds, seconds, seconds);
+        const auto smaller = measureInterval(coarse.matter, coarse.mechanics.potentialEnergyJoules, seconds, seconds,
                                              0.55 * moving.report.shortestSubstepSeconds);
         compareSubsteps(coarse.matter, moving, smaller);
         measureGravityCost(prediction, coarse, moving);
@@ -137,12 +143,21 @@ Response run(const Prediction& prediction) {
     reportVector("centroid-refined-shift-m", refinedShift);
     const double observedError = computeVectorLength(subtractVectors(actual, predicted));
     const double stepChange = computeVectorLength(subtractVectors(refined, actual));
-    return {predicted,    actual,
-            refined,      shift,
-            refinedShift, observedError + stepChange + intervalSeconds * prediction.uncertaintyNewtons * inverseMass};
+    const double gravity = observedError + seconds * prediction.uncertaintyNewtons * inverseMass;
+    // From rest the initial displacement is half the final velocity times the interval.
+    const auto residual = subtractVectors(shift, scaleVector(conditional, 0.5 * seconds));
+    compare(computeVectorLength(residual), 0, "S05-conditioned centroid displacement m", 1.e-8);
+    const double positionError = computeVectorLength(subtractVectors(shift, refinedShift));
+    return {predicted,
+            actual,
+            refined,
+            shift,
+            refinedShift,
+            gravity + stepChange,
+            0.5 * seconds * gravity + positionError + 1.e-8};
 }
 
-void comparePair(std::string_view label, const Response& first, const Response& second) {
+void comparePair(std::string_view label, const Response& first, const Response& second, const Response& control) {
     const auto predicted = subtractVectors(first.expected, second.expected);
     const auto measured = subtractVectors(first.observed, second.observed);
     const auto refined = subtractVectors(first.refined, second.refined);
@@ -157,30 +172,43 @@ void comparePair(std::string_view label, const Response& first, const Response& 
     compare(drift, 0, "paired refinement difference m/s", tolerance);
     const auto shift = subtractVectors(first.shiftMeters, second.shiftMeters);
     const auto shiftFine = subtractVectors(first.refinedShiftMeters, second.refinedShiftMeters);
-    const auto shiftError = [](const Response& response) {
-        return computeVectorLength(subtractVectors(response.shiftMeters, response.refinedShiftMeters));
-    };
-    const double velocityScale = first.uncertaintyMetersPerSecond + second.uncertaintyMetersPerSecond;
-    const double positionScale = shiftError(first) + shiftError(second);
-    std::println("resolution pair={} tangent-speed-m/s={:.12g} separate-speed-errors-m/s={:.12g} "
-                 "shift-m={:.12g} separate-shift-errors-m={:.12g} paired-shift-drift-m={:.12g}",
+    // The full observed 10 s rest drift is also a conservative comparison scale
+    // for the active 1 s kicks. No sub-resolution 1 s rest trajectory is assumed.
+    const double restSpeed = std::max(computeVectorLength(control.observed), computeVectorLength(control.refined));
+    const double restShift =
+        std::max(computeVectorLength(control.shiftMeters), computeVectorLength(control.refinedShiftMeters));
+    const double velocityScale = first.uncertaintyMetersPerSecond + second.uncertaintyMetersPerSecond + restSpeed;
+    const double positionScale = first.uncertaintyMeters + second.uncertaintyMeters + restShift;
+    std::println("resolution pair={} tangent-speed-m/s={:.12g} speed-bound-m/s={:.12g} "
+                 "shift-m={:.12g} shift-bound-m={:.12g} paired-shift-drift-m={:.12g}",
                  label, scale, velocityScale, computeVectorLength(shift), positionScale,
                  computeVectorLength(subtractVectors(shift, shiftFine)));
-    require(scale > velocityScale && computeVectorLength(shift) > positionScale,
-            "seed signal below sum of individual numerical discrepancies");
+    require(scale > velocityScale && computeVectorLength(tangent(measured)) > velocityScale &&
+                computeVectorLength(tangent(refined)) > velocityScale && computeVectorLength(shift) > positionScale &&
+                computeVectorLength(shiftFine) > positionScale,
+            "seed signal below rest drift and individual numerical discrepancies");
 }
 } // namespace
 
 void checkEvolution(std::span<const Prediction> predictions) {
     require(predictions.size() == 5 && predictions[0].mixingAmplitude == 0, "missing paired initial conditions");
-    const auto control = run(predictions[0]);
-    for (std::size_t index : {1U, 3U}) {
-        const auto first = run(predictions[index]);
-        const auto second = run(predictions[index + 1]);
-        std::println("paired amplitude={}", predictions[index].mixingAmplitude);
-        comparePair("42-zero", first, control);
-        comparePair("43-zero", second, control);
-        comparePair("43-42", second, first);
+    const auto control = run(predictions[0], 10);
+    for (const double seconds : {intervalSeconds, 10.}) {
+        const auto first = run(predictions[1], seconds);
+        const auto second = run(predictions[2], seconds);
+        const auto weakerFirst = run(predictions[3], seconds);
+        const auto weakerSecond = run(predictions[4], seconds);
+        std::println("paired seconds={}", seconds);
+        comparePair("43-42", second, first, control);
+        comparePair("half43-half42", weakerSecond, weakerFirst, control);
+        comparePair("42-half42", first, weakerFirst, control);
+        comparePair("43-half43", second, weakerSecond, control);
+        if (seconds == 10) {
+            comparePair("42-zero", first, control, control);
+            comparePair("43-zero", second, control, control);
+            comparePair("half42-zero", weakerFirst, control, control);
+            comparePair("half43-zero", weakerSecond, control, control);
+        }
     }
 }
 } // namespace derivean::engine::test::motionReference

@@ -19,6 +19,7 @@ struct Evolution {
 [[nodiscard]] Evolution measureEvolution(const planetRun::Snapshot& end, const Projection& initial,
                                          std::span<const Vector3Double> initialField, const Inventory& inventory,
                                          std::span<const OccupiedShell> shells, const spherical::Profile& sphere,
-                                         const world::MatterView& opening, double seconds, double longestSeconds);
-void compareEvolution(std::string_view pair, const Evolution& first, const Evolution& second, bool identical);
+                                         const planetRun::Snapshot* fine);
+void compareEvolution(std::string_view pair, const Evolution& first, const Evolution& second, const Evolution& control,
+                      bool identical = false);
 } // namespace derivean::engine::test::planetReference

@@ -99,6 +99,7 @@ std::vector<Prediction> predict(unsigned refinement, const Profile& reference, W
                          state.pressurePascals, state.temperatureKelvin, state.densityKilogramsPerCubicMeter);
         }
     }
+    describeRadial(planet.radial, reference);
     const auto observation = observe(matter);
     const auto pressure = pressureForceNewtons(observation, planet.material);
     const auto occupied = occupiedProfile(fields, planet.layerByPoint, planet.radial);
@@ -125,6 +126,11 @@ std::vector<Prediction> predict(unsigned refinement, const Profile& reference, W
             checkStart(seeded, start->sample);
             checkPair(fields, *start->sample->matter->fields, strength);
             const auto force = pressureForceNewtons(observation, start->material);
+            const auto extrema = std::ranges::minmax_element(
+                start->material, {}, &simulation::thermodynamics::ThermodynamicState::pressurePascals);
+            std::println("S04 initial seed={} amplitude={} pressure-range-Pa=[{:.12g},{:.12g}] max-owner={}", seed,
+                         strength, extrema.min->pressurePascals, extrema.max->pressurePascals,
+                         extrema.max - start->material.begin());
             std::println("prediction count={} seed={} amplitude={} owner={} pressure-Pa={:.13g} temperature-K={:.13g}",
                          fields.extents.size(), seed, strength, observation.point,
                          start->material[observation.point].pressurePascals,

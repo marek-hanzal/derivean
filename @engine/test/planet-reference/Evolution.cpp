@@ -27,7 +27,7 @@ void diagnoseRejectedBoundary(const planetRun::Snapshot& snapshot, std::uint64_t
 Evolution measureEvolution(const planetRun::Snapshot& end, const Projection& initial,
                            std::span<const Vector3Double> initialField, const Inventory& inventory,
                            std::span<const OccupiedShell> shells, const spherical::Profile& sphere,
-                           const world::MatterView& opening, double seconds, double longestSeconds) {
+                           const planetRun::Snapshot* fine) {
     const auto& matter = end.sample->matter;
     const auto current = measureInventory(matter, end.material, end.mechanics);
     const double energyChange = (current.internalJoules - inventory.internalJoules) +
@@ -57,19 +57,8 @@ Evolution measureEvolution(const planetRun::Snapshot& end, const Projection& ini
                      ray, start - shells.back().outerRadiusMeters,
                      shells.back().outerRadiusMeters - sphere.back().radiusMeters, displacement, radii[ray]);
     }
-    if (longestSeconds > 0) {
-        const auto fine = simulation::motion::advanceMotion(opening, matter->fields->revision, seconds,
-                                                            simulation::motion::recoverMotionMaterial, {},
-                                                            {.maximumSubstepSeconds = 0.5 * longestSeconds});
-        if (!fine) {
-            throw std::runtime_error(
-                std::format("refinement at {} s failed. {}", fine.error().elapsedSeconds, fine.error().reason));
-        }
-        compare(fine->report.elapsedSeconds, seconds, "refined elapsed time s");
-        require(fine->report.longestSubstepSeconds < longestSeconds, "refinement did not shorten the maximum step");
-        motionReference::conservation::check(*opening->fields, inventory.potentialJoules, *fine->matter->fields,
-                                             fine->mechanics.potentialEnergyJoules, seconds, &fine->report);
-        const auto shorterRadii = measureRadii(fine->matter, shells);
+    if (fine) {
+        const auto shorterRadii = measureRadii(fine->sample->matter, shells);
         for (std::size_t ray = 0; ray < radii.size(); ++ray) {
             result.radiusError = std::max(result.radiusError, std::abs(radii[ray] - shorterRadii.at(ray)));
         }
@@ -79,17 +68,17 @@ Evolution measureEvolution(const planetRun::Snapshot& end, const Projection& ini
             const auto delta = computeVectorLength(subtractVectors(result.fieldChange[index], difference));
             result.fieldError = std::max(result.fieldError, delta);
         }
-        const auto kinetic = motionReference::conservation::totals(*fine->matter->fields).kinetic;
+        const auto kinetic = motionReference::conservation::totals(*fine->sample->matter->fields).kinetic;
         result.kineticError = std::abs(current.kineticJoules - world::combined(kinetic));
-        std::println("refined seconds={} max-step-s={} substeps={} field-error-m/s²={:.12g} ray-error-m={:.12g} "
+        std::println("refined field-error-m/s²={:.12g} ray-error-m={:.12g} "
                      "kinetic-error-J={:.12g}",
-                     seconds, fine->report.longestSubstepSeconds, fine->report.substeps, result.fieldError,
-                     result.radiusError, result.kineticError);
+                     result.fieldError, result.radiusError, result.kineticError);
     }
     return result;
 }
 
-void compareEvolution(std::string_view pair, const Evolution& first, const Evolution& second, bool identical) {
+void compareEvolution(std::string_view pair, const Evolution& first, const Evolution& second, const Evolution& control,
+                      bool identical) {
     require(first.fieldChange.size() == second.fieldChange.size() &&
                 first.radiusChangeMeters.size() == second.radiusChangeMeters.size(),
             "evolution probes differ");
@@ -114,14 +103,29 @@ void compareEvolution(std::string_view pair, const Evolution& first, const Evolu
         return;
     }
     const auto aboveError = [&](std::string_view quantity, double difference, double uncertainty) {
+        std::println("resolved {} {} signal={:.13g} background-plus-errors={:.13g}", pair, quantity, difference,
+                     uncertainty);
         if (!(difference > uncertainty)) {
-            throw std::runtime_error(std::format("{} {} was {:.13g}, expected above {:.13g} summed refinement error",
-                                                 pair, quantity, difference, uncertainty));
+            throw std::runtime_error(
+                std::format("{} {} was {:.13g}, expected above {:.13g} rest drift and refinement errors", pair,
+                            quantity, difference, uncertainty));
         }
     };
-    aboveError("field m/s²", maximumFieldChange, first.fieldError + second.fieldError);
-    aboveError("ray m", maximumShift, first.radiusError + second.radiusError);
+    double fieldBackground = 0;
+    double radiusBackground = 0;
+    for (const auto& change : control.fieldChange) {
+        fieldBackground = std::max(fieldBackground, computeVectorLength(change));
+    }
+    for (const auto shift : control.radiusChangeMeters) {
+        radiusBackground = std::max(radiusBackground, std::abs(shift));
+    }
+    const auto bound = [&](auto member, double background) {
+        const double restError = &first == &control || &second == &control ? 0 : control.*member;
+        return background + first.*member + second.*member + restError;
+    };
+    aboveError("field m/s²", maximumFieldChange, bound(&Evolution::fieldError, fieldBackground));
+    aboveError("ray m", maximumShift, bound(&Evolution::radiusError, radiusBackground));
     aboveError("kinetic J", std::abs(first.kineticJoules - second.kineticJoules),
-               first.kineticError + second.kineticError);
+               bound(&Evolution::kineticError, control.kineticJoules));
 }
 } // namespace derivean::engine::test::planetReference
