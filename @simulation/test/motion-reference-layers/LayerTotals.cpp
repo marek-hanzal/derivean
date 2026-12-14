@@ -61,6 +61,12 @@ void checkContactBalance(const world::MatterView& start, const motion::MotionRes
                 fields.components == initial.components && fields.componentOffsets == initial.componentOffsets,
             "contact changed an owner or component inventory");
     compare(result.report.elapsedSeconds, seconds, rounding * seconds, "contact duration (s)");
+    for (std::size_t first = 0; first < fields.extents.size(); ++first) {
+        for (std::size_t second = first + 1; second < fields.extents.size(); ++second) {
+            require(!world::interiorsIntersect(fields.extents[first], fields.extents[second]),
+                    std::format("interpenetrating owners {} and {} after contact", first, second));
+        }
+    }
     const auto before = inventory(initial);
     const auto after = inventory(fields);
     double mass = 0;

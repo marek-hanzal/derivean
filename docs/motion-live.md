@@ -79,9 +79,18 @@ magnitude of the contributing terms, including absolute products before
 angular cancellation. Planetary coordinate reconstruction allows eight
 spacings of the largest input coordinate for subtraction and projection.
 Palette and emission comparisons allow one 8-bit code for shader rounding.
-These allowances do not apply to replay bytes. For accepted work, compare
-against the [published energy budget](motion-monitor.md#work-and-balance)
-and allow 16 spacings of the exchange for separately rounded terms.
+Replay bytes must match exactly. The [balance reader](../@app/test/planet/motion_balance.py)
+checks ΔU, ΔK, ΔP and ΔL against the published endpoint sums, exactly without
+remap and with the [S09e](material-refinement.md) relative budget per repair otherwise.
+For [energy](motion-balance.md#energy-and-work) allow 16 spacings per exchange.
+With zero work, bound storage by 32ε of both kinetic stocks plus changed potential.
+MCP omits absolute impulse sums. For these short runs use M Δt times each peak
+endpoint acceleration as an impulse scale, adding M times peak corner speed for
+momentum. Use the farthest reported maximum plus peak travel as arm. Apply the
+[10⁻¹⁰ and 32ε budgets](motion-balance.md#state-impulses-and-transport) at these
+scales and recompute center displacement from both archives. These diagnostics
+cannot certify private drifts. For sampled owners compare pressure work with ΔU,
+combined impulses with ΔP and the signed remainder against unsampled absolute work.
 
 Use fixed XYZ sites A = (−2496000, 1872000, 2340000) m and −A. At A select
 the cut with angle zero and zoom one. Check pressure, mean speed and the
@@ -129,15 +138,10 @@ was below 1.07 × 10⁻⁶ of peak radiance. Both integrations gave the same
 
 ## Historical boundaries before the S07 correction
 
-These are single observations on macOS arm64 with seed 42, mixing 0.01.
-The control used `c6c27ce5`, simulation version 2, N = 1441551168000000
-(100 s per step). Reproduce on that revision through its own socket and
-archive reader. Start with surface refinements 0 and then 1 in the same
-headless process, record the sites above at step zero, request five steps
-and repeat after pausing. The moving build was `fb2a7577` with the explicit
-10 s setting, before the stellar display change. Wall times cover a
-request through observed pause, excluding later image inspection. The
-moving jump includes reconnecting. The two time spans and workloads differ.
+Seed 42 on macOS arm64 with mixing 0.01. For control `c6c27ce5` (simulation v2)
+use N = 1441551168000000 and the original socket reader at refinements 0 then 1
+in one headless process. Record both sites at steps 0 and 5. For `fb2a7577` use
+10 s steps. Times run to observed pause including reconnect on the moving run.
 
 | Build | Initial → final volumes | Steps 0–5 | Creation (s) | Jump (s) | Central ray radius at 0 → 5 (m) |
 | --- | --- | --- | --- | --- | --- |
@@ -145,25 +149,19 @@ moving jump includes reconnecting. The two time spans and workloads differ.
 | Control | 800 → 802 | 0–500 s | 3.341 | 2.981 | 6439689.600 → 6439689.600 |
 | Moving | 200 → 200 | 0–50 s | 2.226 | 6.321 | 6262196.632 → 6269937.257 |
 
-Kinetic energy stayed zero on both control grids. The control peaked
-at 117981184 bytes. The earlier moving writer and reader peaked at
-117506048 and 115539968 bytes. Loading step 5 took 0.440 s.
-
-On the earlier S07, A stayed in owner 100. With 200 volumes, its pressure
-changed from 84.087566 to 82.957023 GPa in 50 s. The initial resultant
-was 1.629951 m/s². The equal-volume radius went from 6295578.911 to
-6298656.959 m. The measured ray radius increased by 7740.625 m.
-The surface cooled from 3206.307 to 3163.665 K. Both globe and native
-voxel colors changed from (168, 124, 78) to (163, 120, 74). At 50 s and
-60 s, K was 4.902961 × 10²⁸ and 6.781372 × 10²⁸ J. The respective energy
-residuals were −4.98748 × 10²³ and −5.47000 × 10²³ J, within 7.44819 × 10²⁵
-and 8.80387 × 10²⁵ J. The jump, individual steps and restored continuation
-agreed byte for byte at shared boundaries.
+The static control peaked at 117981184 bytes. The earlier moving writer and reader
+peaked at 117506048 and 115539968 bytes. Loading step 5 took 0.440 s.
+At A on 200 volumes pressure changed from 84.087566 to 82.957023 GPa in 50 s.
+The initial resultant was 1.629951 m/s². Equal-volume radius increased from
+6295578.911 to 6298656.959 m. Globe and native voxel colors changed from
+(168, 124, 78) to (163, 120, 74). At 50 s and 60 s K was 4.902961 × 10²⁸ and
+6.781372 × 10²⁸ J. Replay and restored continuation matched exactly.
 
 ## Corrected S07 on 200 volumes
 
-On macOS arm64, repeat the command above on `45c33794` with seed 42 and
-mixing 0.01. Change only `--step-seconds` to 100 for the second run.
+Repeat on macOS arm64 at `45c33794` with seed 42, mixing 0.01 and step lengths
+10 and 100 s. The measured game had SHA-256
+`4f0444819562a6fba1275b0b40ea70b2cb1e06d6cdaf4510529b0fe86aedc78c`.
 Both start at rest. The archive check verifies four [cube-root mass
 intervals](hydrostatic.md) with mass shares (1, 7, 19, 37)/64, 30% Fe
 and 70% forsterite globally. On each shell, compare mass per volume
@@ -222,18 +220,18 @@ peaked at 120733696 bytes. This run omitted restart and later steps.
 
 ## Other production checks and limits
 
-- `verify.py`, `verify_adaptive.py` and `verify_spatial_interaction.py`
-  retain fixed-site and initial reference checks. At later times they use
-  the current corners and compositions, testing appended owners when a
-  split actually occurs. Each grid is a distinct initial world.
-- `verify_planet_diagnostics.py` compares the short history with passive
-  reads, an unread client and restart. `verify_restart.py` and
-  `verify_voxel_visits.py` retain their longer matrices separately.
-  All three accept `--terminal-archive` for additional Day Time checks.
-  Supply a complete native Deep Time save matching the selected seed,
-  grid, mixture, version and N. The runner verifies a private copy through
-  load and re-save before entering Day Time. Without this input the
-  reports cover Deep Time only. The runner never edits a clock.
+- `verify_adaptive.py`, `verify_restart.py` and `verify_voxel_visits.py` report
+  appended child coverage explicitly. Use `--require-child` on an adaptive test
+  to require CPU and socket comparison in each selected case. No split occurred
+  in the measured S10 runs above. The separate [native subdivision control](motion-archive.md)
+  exercises a moving split and restoration outside MCP.
+- `verify_motion.py` and `verify_planet_diagnostics.py` accept `--terminal-archive`,
+  as do the restart and voxel matrices. Use a separate native v2 boundary with
+  matching seed, grid, mixture and version and its own positive N at k = N.
+  A [prepared condition](../@engine/test/planet-restart/FinalIntervalControl.hpp)
+  uses k = 1 matter. Load and re-save unchanged, verify exact matter on entry,
+  then take two 1/128 s steps. This tests no preceding history. Without this
+  input the reports cover Deep Time only.
 - For [stellar light](planetary-light.md) run
   `python3 -B @app/test/planet/verify_stellar_light.py .out/app/derivean .out/stellar-headless --headless --review`
   in a fresh output directory. At 50 s on 800 volumes the [independent

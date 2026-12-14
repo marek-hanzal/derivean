@@ -58,29 +58,6 @@ std::expected<void, MotionError> reflect(const MotionContact& contact, const Con
     return {};
 }
 
-bool validInput(const world::MatterView& atContact, const MotionContact& contact, const MotionMesh& mesh,
-                std::span<const double> masses, std::span<const CornerVectors> velocities, std::span<MotionWork> work) {
-    const auto count = mesh.nodes.size();
-    if (!atContact || !atContact->fields || count != atContact->fields->extents.size() || masses.size() != count ||
-        velocities.size() != count || work.size() != count || contact.firstPoint >= count ||
-        contact.secondPoint >= count || contact.firstPoint == contact.secondPoint || mesh.nodeCount > count * 4) {
-        return false;
-    }
-    std::vector<bool> used(mesh.nodeCount);
-    for (std::size_t point = 0; point < count; ++point) {
-        if (!(masses[point] > 0) || !std::isfinite(masses[point]) ||
-            !std::ranges::all_of(velocities[point], world::finitePosition)) {
-            return false;
-        }
-        for (auto node : mesh.nodes[point]) {
-            if (node >= mesh.nodeCount) {
-                return false;
-            }
-            used[node] = true;
-        }
-    }
-    return std::ranges::find(used, false) == used.end();
-}
 } // namespace
 
 std::expected<void, MotionError> resolveMotionContacts(const world::MatterView& atContact,
@@ -90,8 +67,8 @@ std::expected<void, MotionError> resolveMotionContacts(const world::MatterView& 
                                                        std::span<MotionWork> work,
                                                        std::span<const world::MaterialVolume> trajectoryEnd,
                                                        std::stop_token cancellation) try {
-    if (contacts.empty() ||
-        !validInput(atContact, contacts.front(), mesh, massesKilograms, velocitiesMetersPerSecond, work) ||
+    if (contacts.empty() || work.size() != mesh.nodes.size() ||
+        !validContactMesh(atContact, mesh, massesKilograms, velocitiesMetersPerSecond) ||
         std::ranges::any_of(contacts, [&](const MotionContact& contact) {
             return contact.firstPoint >= mesh.nodes.size() || contact.secondPoint >= mesh.nodes.size() ||
                    contact.firstPoint == contact.secondPoint || contact.timeFraction != contacts.front().timeFraction;

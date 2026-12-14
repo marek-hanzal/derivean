@@ -2,6 +2,7 @@
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include <algorithm>
 #include <limits>
+#include <numeric>
 
 namespace derivean::simulation::motion {
 namespace {
@@ -21,6 +22,113 @@ double variation(const CornerVectors& values) {
         }
     }
     return maximum;
+}
+
+double volumeRate(const MotionStage& stage, std::size_t point) {
+    const auto planes = volumePlanes(stage.matter->fields->extents[point]);
+    const auto& velocity = stage.mesh.velocities[point];
+    double rate = 0;
+    for (std::size_t corner = 1; corner < 4; ++corner) {
+        rate += computeDotProduct(planes[corner].inward, subtractVectors(velocity[corner], velocity.front()));
+    }
+    return rate / 6;
+}
+
+// Estimate a return stroke before its work cancels the opposite stroke. Linear interpolation of
+// the endpoint volume rates gives a triangular area on either side of the zero.
+double reversalError(const MotionStage& start, const MotionStage& end, std::size_t point, double seconds) {
+    const double initial = volumeRate(start, point);
+    const double final = volumeRate(end, point);
+    if (!std::isfinite(initial) || !std::isfinite(final)) {
+        return std::numeric_limits<double>::infinity();
+    }
+    if (initial == 0 || final == 0 || (initial < 0) == (final < 0)) {
+        return 0;
+    }
+    const auto& nearest = std::abs(initial) < std::abs(final) ? start : end;
+    const double smaller = std::min(std::abs(initial), std::abs(final));
+    const double excursion = 0.5 * seconds * smaller * (smaller / std::abs(final - initial));
+    const double volume = materialVolumeCubicMeters(nearest.matter->fields->extents[point]);
+    const double speed = nearest.material.soundSpeedMetersPerSecond[point];
+    const double density = nearest.gravity.mechanics.field->massesKilograms[point] / volume;
+    const double pressure = nearest.material.states[point].pressurePascals;
+    // At fixed entropy the fractional volume excursion changes pressure by about rho c² |dV|/V.
+    const double sensitivity = pressure > 0 ? std::max(1.0, density * speed * speed / pressure) : 1;
+    return sensitivity * (excursion / volume);
+}
+
+double tripleProduct(world::Vector3Double first, world::Vector3Double second, world::Vector3Double third) {
+    return computeDotProduct(first, orientedAreaVector(second, third));
+}
+
+// Replace one edge column at a time. Form edge increments from the stored displacements first,
+// since two large, separately rounded volume determinants can differ by only a few spacings.
+double volumeChange(const world::MaterialVolume& initial, const world::MaterialVolume& final,
+                    const CornerVectors& displacement) {
+    const auto edge = [](const auto& vertices, std::size_t corner) {
+        return subtractVectors(vertices[corner], vertices.front());
+    };
+    const auto& before = initial.cornersMeters;
+    const auto& after = final.cornersMeters;
+    const double orientation = tripleProduct(edge(before, 1), edge(before, 2), edge(before, 3));
+    const double change = tripleProduct(edge(displacement, 1), edge(before, 2), edge(before, 3)) +
+                          tripleProduct(edge(after, 1), edge(displacement, 2), edge(before, 3)) +
+                          tripleProduct(edge(after, 1), edge(after, 2), edge(displacement, 3));
+    return std::copysign(1., orientation) * change / 6;
+}
+
+double storageResolution(world::Vector3Double endpoint, world::Vector3Double normal) {
+    double allowance = 0;
+    for (const auto axis :
+         {&world::Vector3Double::coordinateX, &world::Vector3Double::coordinateY, &world::Vector3Double::coordinateZ}) {
+        const double magnitude = std::abs(endpoint.*axis);
+        const double larger = std::nextafter(magnitude, std::numeric_limits<double>::infinity());
+        allowance += std::abs(normal.*axis) * (larger - magnitude) * 0.5;
+    }
+    return allowance;
+}
+
+double pressureError(const MotionStage& start, const MotionStage& middle, const MotionStage& end, std::size_t point,
+                     double seconds, double spatialRate, double work) {
+    const auto& volume = start.matter->fields->extents[point];
+    const auto& nextVolume = end.matter->fields->extents[point];
+    const auto planes = volumePlanes(middle.matter->fields->extents[point]);
+    CornerVectors displacement;
+    double swept = 0;
+    double resolution = 0;
+    for (std::size_t corner = 0; corner < 4; ++corner) {
+        const auto endpoint = nextVolume.cornersMeters[corner];
+        displacement[corner] = subtractVectors(endpoint, volume.cornersMeters[corner]);
+        const auto relative = subtractVectors(displacement[corner], displacement.front());
+        swept += computeDotProduct(planes[corner].inward, relative) / 6;
+        resolution += storageResolution(endpoint, planes[corner].inward) / 6;
+    }
+    const double change = volumeChange(volume, nextVolume, displacement);
+    const double pressure = middle.material.states[point].pressurePascals;
+    const double geometricWork = -pressure * change;
+    if (!std::isfinite(geometricWork) || !std::isfinite(work) || !std::isfinite(resolution) ||
+        (geometricWork > 0) != (work > 0) || (geometricWork < 0) != (work < 0)) {
+        return std::numeric_limits<double>::infinity();
+    }
+    const double error = std::abs(change - swept);
+    if (pressure == 0) {
+        return error / materialVolumeCubicMeters(volume);
+    }
+    const double reversal = reversalError(start, end, point, seconds);
+    if (change == 0) {
+        return reversal;
+    }
+    // Only the projection of the coordinate spacing can excuse a difference between the
+    // compatible work (kinetic identity) and the work of the actually stored displacements.
+    const double mismatch = std::max(0., std::abs(work + pressure * swept) - pressure * resolution);
+    const double mean =
+        std::midpoint(start.material.states[point].pressurePascals, end.material.states[point].pressurePascals);
+    // Compare the predicted pressure to the endpoint trapezoid in volume. Allocate its
+    // relative budget over one inverse acoustic frequency. See docs/motion-work.md.
+    const double acousticRate = std::sqrt(20.) * start.material.soundSpeedMetersPerSecond[point] * spatialRate;
+    const double fraction = acousticRate > 0 ? std::min(1., seconds * acousticRate) : 1.;
+    const double quadrature = std::abs(pressure - mean) / pressure;
+    return std::max({reversal, error / std::abs(change), mismatch / std::abs(geometricWork), quadrature / fraction});
 }
 } // namespace
 
@@ -67,30 +175,10 @@ LocatedValue motionError(const MotionStage& start, const MotionStage& middle, co
                 computeVectorLength(subtractVectors(last, first)) * durationSeconds * durationSeconds / 12;
             relative = std::max({relative, impulse / velocityScale, position * spatialRate});
         }
-        // Compare the compatible swept volume against the actual cubic determinant change.
-        const auto& halfVolume = middle.matter->fields->extents[point];
-        const auto& nextVolume = end.matter->fields->extents[point];
-        const auto planes = volumePlanes(halfVolume);
-        double swept = 0;
-        for (std::size_t corner = 0; corner < 4; ++corner) {
-            const auto delta = subtractVectors(nextVolume.cornersMeters[corner], volume.cornersMeters[corner]);
-            swept += computeDotProduct(planes[corner].inward, delta) / 6;
-        }
-        const double initial = materialVolumeCubicMeters(volume);
-        const double change = materialVolumeCubicMeters(nextVolume) - initial;
-        relative = std::max(relative, std::abs(change - swept) / initial);
-        // A rounded drift can lose motion even when the velocity work balances kinetic energy.
-        // Compare each receipt with the volume actually stored, before cancellation across owners.
-        const double geometricWork = -middle.material.states[point].pressurePascals * change;
-        const double compatibleWork = work[point].pressureWorkJoules;
-        if (!std::isfinite(geometricWork) || !std::isfinite(compatibleWork) ||
-            (geometricWork > 0) != (compatibleWork > 0) || (geometricWork < 0) != (compatibleWork < 0)) {
-            return {std::numeric_limits<double>::infinity(), point};
-        }
-        if (geometricWork != 0) {
-            relative = std::max(relative, std::abs((compatibleWork - geometricWork) / geometricWork));
-        }
-        if (!std::isfinite(relative)) {
+        const double workError =
+            pressureError(start, middle, end, point, durationSeconds, spatialRate, work[point].pressureWorkJoules);
+        relative = std::max(relative, workError);
+        if (!std::isfinite(relative) || !std::isfinite(workError)) {
             return {std::numeric_limits<double>::infinity(), point};
         }
         if (relative > worst.first) {

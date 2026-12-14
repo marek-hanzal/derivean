@@ -3,13 +3,13 @@
 from fractions import Fraction
 import math
 
+from archive_projection import measured_geometry
 from boundaries import query_reply
 from diagnostic_archives import close_inventory, motion_terms
-from motion_material import GRAVITY, MEAN, PRESSURE, RESULTANT, check_trace, vector
+from motion_balance import CORNER, check_balance
+from motion_material import GRAVITY, MEAN, PRESSURE, RESULTANT, check_trace, check_work, vector
 from planet_interfaces import centroid
-from voxel_surface import coordinate_tolerance
-
-CORNER = "cornerVelocityMetersPerSecond"
+from voxel_surface import coordinate_tolerance, difference
 
 
 def check_maxima(observed, points):
@@ -45,12 +45,23 @@ def check_maxima(observed, points):
     close_inventory("planet", "maximum corner speed m/s", observed[CORNER]["magnitude"], maximum_corner)
 
 
-def check_peak_queries(game, state, observed, points):
+def check_peak_queries(game, state, observed, points, interval, work):
     for field in (MEAN, PRESSURE, GRAVITY, RESULTANT):
         maximum = observed[field]
-        reading = query_reply(game, state, positionMeters=maximum["centroidMeters"])["reading"]
+        reply = query_reply(game, state, positionMeters=maximum["centroidMeters"])
+        check_work(reply, interval, work)
+        reading = reply["reading"]
         check_trace(reading, points)
         assert reading["point"] == maximum["point"] and reading[field] == maximum["vector"], (field, reading, maximum)
+
+
+def check_movement(motion, before, after):
+    check_displacement(motion["maximumCornerDisplacement"], before, after)
+    opening, closing = measured_geometry(before), measured_geometry(after)
+    expected = difference(closing["centerOfMassMeters"], opening["centerOfMassMeters"])
+    tolerance = coordinate_tolerance([opening["referenceRadiusMeters"], closing["referenceRadiusMeters"]])
+    actual = motion["centerOfMassDisplacementMeters"]
+    assert math.dist(actual, expected) <= 2 * tolerance, (actual, expected, 2 * tolerance)
 
 
 def check_displacement(displacement, before, after):
@@ -72,7 +83,7 @@ def check_displacement(displacement, before, after):
         assert displacement["distanceMeters"] + 4 * math.ulp(greatest) >= greatest, displacement
 
 
-def check_motion_interval(interval, counts):
+def check_motion_interval(interval, counts, inventory):
     motion = interval["motion"]
     assert motion["availability"] == "available" and motion["scope"] == "committedRootMotion", motion
     duration = Fraction(interval["end"]["elapsedSeconds"]) - Fraction(interval["start"]["elapsedSeconds"])
@@ -86,29 +97,10 @@ def check_motion_interval(interval, counts):
     shortest, longest = motion["shortestSubstepSeconds"], motion["longestSubstepSeconds"]
     assert 0 < shortest <= float(duration / count) <= longest <= float(duration), motion
     assert 0 <= motion["maximumRelativeError"] <= 0.001, motion
-    vector(motion, "centerOfMassDisplacementMeters")
     work = motion["work"]
     assert work["availability"] == "available" and work["scope"] == "committedOwnerIntegrals", work
     for name in ("Pressure", "Gravity"):
         assert abs(work[name.lower() + "WorkJoules"]) <= work["absolute" + name + "WorkJoules"] < math.inf, work
-        vector(work, name.lower() + "ImpulseKilogramMetersPerSecond")
     balance = motion["balance"]
     assert balance["availability"] == "available" and balance["scope"] == "committedMotionBalance", balance
-    for field in ("momentumResidualKilogramMetersPerSecond", "angularMomentumResidualKilogramSquareMetersPerSecond",
-                  "centerOfMassResidualMeters"):
-        vector(balance, field)
-    exchange = max(work["absolutePressureWorkJoules"], work["absoluteGravityWorkJoules"])
-    assert balance["energyExchangeJoules"] == exchange, balance
-    internal, kinetic, potential = (balance[field + "EnergyChangeJoules"] for field in ("internal", "kinetic", "potential"))
-    residual = math.fsum((internal, kinetic, potential))
-    close_inventory("energy", "residual J", balance["energyResidualJoules"], residual,
-                    scale=abs(internal) + abs(kinetic) + abs(potential))
-    allowance = balance["energyAllowanceJoules"]
-    assert abs(balance["energyResidualJoules"]) <= allowance < math.inf, balance
-    if exchange:
-        assert allowance == 0.001 * exchange, balance
-    # Compare independently rounded work and endpoint differences using the published global budget.
-    rounding = 16 * math.ulp(exchange)
-    assert abs(kinetic + work["pressureWorkJoules"] - work["gravityWorkJoules"]) <= allowance + rounding, motion
-    assert abs(internal - work["pressureWorkJoules"]) <= allowance + rounding, motion
-    assert abs(potential + work["gravityWorkJoules"]) <= allowance + rounding, motion
+    check_balance(interval, counts, inventory)

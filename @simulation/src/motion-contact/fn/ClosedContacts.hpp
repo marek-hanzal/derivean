@@ -4,6 +4,9 @@
 #include <stop_token>
 
 namespace derivean::simulation::motion {
+[[nodiscard]] bool validContactMesh(const world::MatterView& atContact, const MotionMesh& mesh,
+                                    std::span<const double> masses, std::span<const CornerVectors> velocities);
+
 // Closed supports also include initially resting contacts that another impulse may activate.
 [[nodiscard]] std::expected<std::vector<ContactPatch>, MotionError> closedContacts(
     const world::MatterView& matter, const MotionMesh& mesh, std::span<const MotionContact> impacts,

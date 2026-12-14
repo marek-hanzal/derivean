@@ -9,10 +9,12 @@
 #include "planet-archive/fn/PlanetArchive.hpp"
 #include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "planet-run/RunExpectations.hpp"
+#include "surface-height/fn/SurfaceHeight.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdio>
 
 namespace derivean::engine::test {
 namespace {
@@ -35,6 +37,27 @@ planetRun::Status advance(planetRun::Status status) {
     return status;
 }
 
+void checkStartingGeometry(const planetRun::Status& status,
+                           const simulation::hydrostatic::HydrostaticGeometry& geometry) {
+    const auto& snapshot = *status.snapshot;
+    const auto& view = snapshot.sample->matter;
+    const auto original = checked(world::makeMatterView(geometry.points, 1, geometry.layout));
+    const auto surface = checked(world::measureSurfaceReference(original));
+    require(status.origin == planetRun::Revision{1, 1, snapshot.sample->time} &&
+                snapshot.layerByPoint == geometry.layerByPoint && view->fields->revision == 1,
+            "restoring the initial geometry lost the producing run, revision or layers");
+    require(view->layout.coverage.lowerMeters == geometry.layout.coverage.lowerMeters &&
+                view->layout.coverage.upperMeters == geometry.layout.coverage.upperMeters &&
+                view->layout.cellWidthMeters == geometry.layout.cellWidthMeters &&
+                view->layout.maximumReferences == geometry.layout.maximumReferences,
+            "restoring the initial geometry changed the S07 spatial index layout");
+    require(snapshot.reference.fields == view->fields &&
+                snapshot.reference.centerOfMassMeters == surface.centerOfMassMeters &&
+                snapshot.reference.radiusMeters == surface.radiusMeters,
+            std::format("restored S07 center or radius changed, recovered radius {:.17g} m, expected {:.17g} m",
+                        snapshot.reference.radiusMeters, surface.radiusMeters));
+}
+
 void checkPointSources(planetRun::Status status, std::span<const double> pressurePascalsByPoint) {
     auto snapshot = std::make_shared<planetRun::Snapshot>(*status.snapshot);
     const auto& material = snapshot->material;
@@ -43,12 +66,19 @@ void checkPointSources(planetRun::Status status, std::span<const double> pressur
             "restoration replaced unequal S04 pressures by a common radial value");
     const auto& fields = snapshot->sample->matter->fields;
     require(pressurePascalsByPoint.size() == material.size(), "incomplete S07 point pressure control");
-    // Match the S07 pressure recovery budget in VerifyEquilibrium.cpp for this unmixed input.
+    // Match the S07 pressure recovery budget in VerifyProjection.cpp for this unmixed input.
     constexpr double tolerancePascals = 0.05;
+    double maximumErrorPascals = 0;
+    std::size_t largestPoint = 0;
     for (std::size_t point = 0; point < material.size(); ++point) {
         const auto actual = material.at(point).pressurePascals;
         const auto expected = pressurePascalsByPoint[point];
-        require(std::abs(actual - expected) <= tolerancePascals,
+        const auto difference = std::abs(actual - expected);
+        if (difference > maximumErrorPascals) {
+            maximumErrorPascals = difference;
+            largestPoint = point;
+        }
+        require(difference <= tolerancePascals,
                 std::format("restored S04 point {} has {:.17g} Pa, expected {:.17g} Pa within {} Pa", point, actual,
                             expected, tolerancePascals));
         require(snapshot->mechanics.field->massesKilograms.at(point) ==
@@ -56,6 +86,10 @@ void checkPointSources(planetRun::Status status, std::span<const double> pressur
                     material.at(point).internalEnergyJoules == fields->internalEnergyJoules.at(point),
                 std::format("restored S04 energy or S05 mass differs from S01 point {}", point));
     }
+    std::printf("S10 | %zu unmixed points at 0 s, maximum pressure error %.17g Pa at %zu, got %.17g Pa, "
+                "expected %.17g Pa within %.17g Pa\n",
+                material.size(), maximumErrorPascals, largestPoint, material.at(largestPoint).pressurePascals,
+                pressurePascalsByPoint[largestPoint], tolerancePascals);
     auto unbound = std::make_shared<planetRun::Snapshot>(*snapshot);
     unbound->motion = std::make_shared<const simulation::motion::MotionReport>(*snapshot->motion);
     status.snapshot = std::move(unbound);
@@ -133,6 +167,7 @@ void checkRestoredAmplitude() {
     expected.metadata.originRunIdentity = quiet.runIdentity;
     require(checked(planetRestoration::encode(quiet)) == checked(planetArchive::encodeArchive(expected)),
             "restoration replaced unequal S07 point inventories by shell values");
+    checkStartingGeometry(quiet, equilibrium.geometry);
     checkPointSources(quiet, equilibrium.pressurePascalsByPoint);
     checkResealedArchive(quiet);
 

@@ -50,23 +50,24 @@ def check_trace(reading, points):
     assert vector(reading, RESULTANT) == [left + right for left, right in zip(pressure, gravity)], reading
 
 
-def check_work(reply, expected):
+def check_work(reply, interval, observed):
     work = reply.get("lastIntervalWork")
-    if not expected:
+    if interval["availability"] == "unavailable":
         assert work == {"availability": "unavailable", "reason": "noConfirmedMotion"}, work
         return
     assert work["availability"] == "available" and work["scope"] == "committedMaterialOwner", work
     assert work["point"] == reply["reading"]["point"], work
-    for field in ("revision", "step", "elapsedSeconds", "timeMode", "runIdentity"):
-        assert work["end"][field] == reply[field], work
-    assert int(work["start"]["revision"]) + 1 == int(reply["revision"]), work
-    for field in ("pressureWorkJoules", "gravityWorkJoules"):
-        assert math.isfinite(work[field]), work
+    for key in ("start", "end"):
+        assert work[key] == interval[key], (work, interval[key])
+    assert observed.setdefault(work["point"], work) == work, work
+    for kind in ("Pressure", "Gravity"):
+        limit = interval["motion"]["work"]["absolute" + kind + "WorkJoules"]
+        assert abs(work[kind.lower() + "WorkJoules"]) <= limit < math.inf, (work, kind, limit)
     for field in ("pressureImpulseKilogramMetersPerSecond", "gravityImpulseKilogramMetersPerSecond"):
         vector(work, field)
 
 
-def track_material(game, state, points, initial, *, interval):
+def track_material(game, state, points, initial, interval, work):
     # S01 indices are revision-local. Follow only unambiguously retained component inventories.
     owners = {}
     for index, point in enumerate(points):
@@ -85,7 +86,7 @@ def track_material(game, state, points, initial, *, interval):
         reading = reply["reading"]
         assert reading["point"] == index and reading["positionMeters"] == position, reading
         check_trace(reading, points)
-        check_work(reply, interval)
+        check_work(reply, interval, work)
         tracked[name] = {
             "reading": reading,
             "displacementMeters": difference(position, centroid(original.corners)),
