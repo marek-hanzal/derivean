@@ -1,6 +1,7 @@
 #pragma once
 #include "voxel-grid/schema/VoxelIndex.hpp"
 #include <cstddef>
+#include <cstdint>
 
 namespace derivean::engine::voxelGrid {
 struct Voxel {
