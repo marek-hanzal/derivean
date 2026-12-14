@@ -9,7 +9,7 @@
 namespace derivean::engine::planetView {
 namespace {
 std::expected<void, std::string> readSite(const Source& source, const Selection& selection, Reading& result) {
-    if (selection.surfaceRay && selection.surfaceAnchorMeters == selection.positionMeters) {
+    if (selection.surfaceRay && selection.anchorMeters == selection.positionMeters) {
         const auto& ray = *selection.surfaceRay;
         auto surface = world::readSurfaceRay(source.matter, ray.originMeters, ray.direction);
         if (!surface) {
