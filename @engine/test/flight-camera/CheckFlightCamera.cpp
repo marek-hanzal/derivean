@@ -18,7 +18,10 @@ using world::Vector3Double;
 constexpr double radiusMeters = 6'371'000.125;
 constexpr Vector3Double centerMeters{-1.25, 2.5, 0.125};
 constexpr FlightState start{{radiusMeters - 1.25, 2.5, 0.125}, {0, 1, 0}, {1, 0, 0}, 0, 1'048'576};
-const planetRun::Revision revision{17, 23, {simulation::time::TimeMode::DayTime, 16, 16, {129, 128}}};
+
+planetRun::Revision sampleRevision() {
+    return {17, 23, {simulation::time::TimeMode::DayTime, 16, 16, {129, 128}}};
+}
 
 double difference(Vector3Double first, Vector3Double second) {
     return world::computeVectorLength(world::subtractVectors(first, second));
@@ -76,7 +79,7 @@ void checkControls() {
     const auto anchor = world::addVectors(initial.eyeMeters, world::scaleVector(flightForward(initial), 1.5));
     compare(difference(anchor, site.surfaceMeters), 0, "selected surface at flight entry [m]", 2e-9);
     const auto down = checked(moveFlight(initial, {}, {.lookUpRadians = -4, .speedDoublings = -100}));
-    require(flightState(checked(projectFlight(down, revision, {0, 0, 1280, 720}))) == down,
+    require(flightState(checked(projectFlight(down, sampleRevision(), {0, 0, 1280, 720}))) == down,
             "lost nadir heading on return");
     const auto closer = checked(moveFlight(down, {}, {.forward = 1, .elapsedSeconds = 1}));
     compare(difference(closer.eyeMeters, down.eyeMeters), voxelGrid::VoxelEdgeMeters / 8, "fine descent [m]", 2e-9);
@@ -100,7 +103,7 @@ void checkControls() {
     require(!moveFlight(start, centerMeters, {.elapsedSeconds = -1}) &&
                 !moveFlight(start, centerMeters, {.lookUpRadians = invalid}) &&
                 !moveFlight(start, centerMeters, {.outward = -1, .elapsedSeconds = 7}) &&
-                !moveFlight(start, start.eyeMeters, {}) && !projectFlight(start, revision, {0, 0, 0, 1}),
+                !moveFlight(start, start.eyeMeters, {}) && !projectFlight(start, sampleRevision(), {0, 0, 0, 1}),
             "invalid motion, missing radial direction or empty viewport accepted");
 }
 
@@ -112,13 +115,13 @@ void checkPixels(FlightViewport viewport) {
     const auto state = checked(moveFlight(
         start, centerMeters,
         {.turnRightRadians = 0.9, .lookUpRadians = -0.5, .forward = 1, .right = -0.4, .elapsedSeconds = 2.125}));
-    const auto view = checked(projectFlight(state, revision, viewport));
+    const auto view = checked(projectFlight(state, sampleRevision(), viewport));
     const auto shifted =
-        checked(projectFlight(state, revision, viewport, world::addVectors(view.originMeters, {-1, 2, 4})));
+        checked(projectFlight(state, sampleRevision(), viewport, world::addVectors(view.originMeters, {-1, 2, 4})));
     const auto width = viewport.widthPixels;
     const auto height = viewport.heightPixels;
     const auto center = checked(cameraRay(view, 0.5, 0.5));
-    require(view.revision == revision && flightState(view) == state && view.viewport == viewport &&
+    require(view.revision == sampleRevision() && flightState(view) == state && view.viewport == viewport &&
                 !pixelRay(view, width, 0) && !pixelRay(view, 0, height) && !cameraRay(view, 0.5, -0.01) &&
                 !clipPosition(view, view.eyeMeters),
             "lost clock, viewport or ray limits");
@@ -159,7 +162,7 @@ void checkPixels(FlightViewport viewport) {
 }
 
 void checkDepth() {
-    const auto view = checked(projectFlight(start, revision, {0, 0, 3840, 2160}));
+    const auto view = checked(projectFlight(start, sampleRevision(), {0, 0, 3840, 2160}));
     // One binary32 depth increment at a voxel edge, a near horizon, and orbital distances.
     for (const double distance : {0.125, 4'500., 6'371'000., 50'000'000.}) {
         const auto point = world::addVectors(start.eyeMeters, {0, 0, distance});

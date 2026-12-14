@@ -69,11 +69,21 @@ void pointer(const Player& player, const engine::camera::FlightView& view) {
 
 void checkFlightDesktop(const Player& player) {
     checkFlightInput();
-    const auto before = player.update();
+    const auto& before = player.update();
     require(before.view.selection && before.view.section, "Flight from a cut needs a selected site");
+    const auto snapshot = before.status.snapshot;
+    const auto section = *before.view.section;
+    const auto position = before.view.selection->positionMeters;
     player.refocus();
     player.key(SDLK_F);
     const auto initial = flightView(player);
+    require(ui::element(player.document, "localTerrainStatus").GetInnerRML().contains("1 m/s"),
+            "The selected flight speed was not shown");
+    player.click(initial.viewport.leftPixels + initial.viewport.widthPixels / 2.f,
+                 initial.viewport.topPixels + initial.viewport.heightPixels / 2.f);
+    const auto& picked = player.update();
+    require(picked.localTerrain && picked.localTerrain->selection && picked.selection,
+            "The high-density flight pixel did not reach the inspector");
     forward(player, 1'000'000'000);
     require(player.desktop.advanceFlight(1'050'000'000), "A held key did not move the paused view");
     const auto moved = flightView(player);
@@ -99,10 +109,9 @@ void checkFlightDesktop(const Player& player) {
     pointer(player, moved);
     player.key(SDLK_ESCAPE);
     const auto& restored = player.update();
-    require(!restored.localTerrain && restored.status.snapshot == before.status.snapshot && restored.view.selection &&
-                restored.view.selection->positionMeters == before.view.selection->positionMeters &&
-                restored.view.section && restored.view.section->right == before.view.section->right &&
-                restored.view.section->up == before.view.section->up,
+    require(!restored.localTerrain && restored.status.snapshot == snapshot && restored.view.selection &&
+                restored.view.selection->positionMeters == position && restored.view.section &&
+                restored.view.section->right == section.right && restored.view.section->up == section.up,
             "Leaving flight lost the original sample, section or selection");
 }
 } // namespace derivean::application::test
