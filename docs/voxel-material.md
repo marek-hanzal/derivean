@@ -11,16 +11,19 @@ revision number from a different field object is insufficient.
 
 Each S01 point is uniform. S04 resolves the volumes of its components and their phases
 while leaving their positions within the point unresolved. For an exposed point with area
-*A*, attribute *A × (Vsolid + Vliquid) / Vpoint* to each component, in m². This is a
-voxel display approximation for the surface area of an unresolved mixture. Sum those
-shares over all exposed points. The largest estimated area wins. At an equal binary64
-sum the smaller stable S04 component key wins.
+*A*, attribute *A × (Vsolid + Vliquid) / Σ(Vsolid + Vliquid)* to each component, in m².
+Normalizing by the resolved phase sum gives a pure component the full area even if the
+S04 solve leaves a numerical residual against the geometric volume. This is a display
+approximation for the surface area of an unresolved mixture. Sum those shares over all
+exposed points. The largest estimated area wins. Areas within 32 binary64 epsilons of
+the largest, relative to that area, tie by the smaller stable S04 component key. This
+roundoff allowance is below the resolution of the projected area.
 
 For the winning component, choose the exposed point that contributed the largest single
 area. At equal area, prefer lower temperature, then smaller liquid volume fraction, then
 lower point index. The first two comparisons keep distinct optical states ordered if
 otherwise equivalent points are renumbered. Sum patches from one point before weighing
-its components and visit points in index order for repeatable arithmetic. The chosen point
+its components and visit points in index order with compensated sums. The chosen point
 supplies its temperature and the chosen component's liquid fraction
 *Vliquid / (Vsolid + Vliquid)*. Separate temperatures are preserved in the underlying S04
 states. The projection makes no average temperature across physical points. If a hotter
