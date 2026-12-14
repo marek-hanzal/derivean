@@ -138,6 +138,10 @@ The [material comparisons](hydrostatic-evidence.md) use the [iron mass conversio
 - **Brent, R. P. (1971).** [An algorithm with guaranteed convergence for finding a zero of a function](https://doi.org/10.1093/comjnl/14.4.422), *The Computer Journal* 14(4), 422–425. [Sections 1–3](https://maths-people.anu.edu.au/brent/pd/rpb005.pdf#page=1) motivate combining linear interpolation and bisection. The mixture search uses its own periodic bisection rule and requires balance checks at the solution.
 - **DeRivean project (2026).** [V5 S04, hand calculation of melting](https://github.com/marek-hanzal/derivean/issues/468), GitHub Issues. The 1 kg, 100 MPa, 1800 K coexistence input and 400 kJ/kg enthalpy jump define the [test-only isobar](mixture.md#independent-checks). The compressible test laws and perturbations are separate analytic choices.
 
+## Terrain scheduling
+
+- **Apple Inc. (2016).** [Prioritize Work with Quality of Service Classes](https://developer.apple.com/library/archive/documentation/Performance/Conceptual/EnergyGuide-iOS/PrioritizeWorkWithQoS.html), *Energy Efficiency Guide for iOS Apps*, table 4-1. The [terrain workers](voxel-stream.md) use the distinction between visible work with progressive results and speculative background work on macOS.
+
 ## Sample execution and transfers
 
 - **Ketcheson, D. I., LeVeque, R. J., and del Razo, M. J. (2020).** [Riemann Problems and Jupyter Solutions](https://doi.org/10.1137/1.9781611976212), SIAM, chapter 9, [Energy conservation](https://www.clawpack.org/riemann_book/html/Euler.html#Energy-conservation). The split of total energy density into internal and bulk kinetic parts informs parcel accounting in `TransferArithmetic.cpp` and the homogeneous planet inventory reading in `ReadHomogeneousMotion.cpp`. Integrating a uniform parcel with momentum `p = m v` gives `E = U + |p|²/(2m)`. The transfer contract uses this identity independently of any gas equation of state. Allocation and the reference for a lower energy bound belong to the supplying law.
