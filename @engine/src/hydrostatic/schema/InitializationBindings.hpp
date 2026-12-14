@@ -94,18 +94,28 @@ struct InitializationBindings {
             const auto& error = material.error();
             return std::unexpected(error.materialError.reason + locate(error.point));
         }
-        if (auto match =
-                binding::verifyProjection(*matter->fields, *material, result.layerByPoint, input, result.radial);
+        if (auto verified = validateProjection(matter->fields, *material); !verified) {
+            return verified;
+        }
+        result.material = std::move(*material);
+        return {};
+    }
+
+    // The projected columns can also be the private source of a subsequent initialization operation.
+    std::expected<void, std::string> validateProjection(
+        const std::shared_ptr<const world::MaterialFields>& fields,
+        std::span<const simulation::thermodynamics::ThermodynamicState> material) const {
+        if (auto match = binding::verifyProjection(*fields, material, result.layerByPoint, input, result.radial);
             !match) {
             return match;
         }
         std::vector<double> pressuresPascals;
-        pressuresPascals.reserve(material->size());
-        for (const auto& state : *material) {
+        pressuresPascals.reserve(material.size());
+        for (const auto& state : material) {
             pressuresPascals.push_back(state.pressurePascals);
         }
-        auto balance = simulation::hydrostatic::assessHydrostaticBalance(
-            matter->fields, result.layerByPoint, pressuresPascals, maximumRelativeForceResidual);
+        auto balance = simulation::hydrostatic::assessHydrostaticBalance(fields, result.layerByPoint, pressuresPascals,
+                                                                         maximumRelativeForceResidual);
         if (!balance) {
             const auto& error = balance.error();
             auto reason = error.reason;
@@ -129,17 +139,16 @@ struct InitializationBindings {
             }
             return std::unexpected(std::move(reason));
         }
-        if (!balance->mechanics.field || balance->mechanics.field->fields != matter->fields) {
+        if (!balance->mechanics.field || balance->mechanics.field->fields != fields) {
             return std::unexpected("gravity does not belong to the initial inventory");
         }
         if (checkInventory) {
-            auto checked = checkInventory(*matter->fields, input.inventory, result.radial,
-                                          balance->mechanics.potentialEnergyJoules);
+            auto checked =
+                checkInventory(*fields, input.inventory, result.radial, balance->mechanics.potentialEnergyJoules);
             if (!checked) {
                 return checked;
             }
         }
-        result.material = std::move(*material);
         result.balance = std::move(*balance);
         return {};
     }

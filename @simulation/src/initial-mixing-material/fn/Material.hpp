@@ -13,5 +13,5 @@ namespace derivean::simulation::initialMixing {
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states);
 
 [[nodiscard]] std::expected<void, std::string> verify(const world::MaterialFields& before,
-                                                     const world::MaterialFields& after);
+                                                      const world::MaterialFields& after);
 } // namespace derivean::simulation::initialMixing
