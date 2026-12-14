@@ -6,7 +6,8 @@
 namespace derivean::engine::planetView {
 std::optional<MaterialObservation> observeMaterial(const Source& source, const Selection& selection,
                                                    const Reading& reading) {
-    if (!source.runIdentity() || !source.hasCurrentMaterial() || reading.reference.fields != source.matter->fields) {
+    if (selection.vacantOriginMeters == reading.positionMeters || !source.runIdentity() ||
+        !source.hasCurrentMaterial() || reading.reference.fields != source.matter->fields) {
         return {};
     }
     const auto& fields = *source.matter->fields;

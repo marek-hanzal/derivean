@@ -63,7 +63,7 @@ With zero gravity work only a changed potential contributes s (|W₀| + |W₁|) 
 
 ## Reproduction and limits
 
-Run `mise run test-core --only motionBalance` from the root and `.out/simulation/simulation-tests --only motionBalance --verbose` for the [integral](../@simulation/test/motion-balance/MotionIntegralTests.cpp) and [balance](../@simulation/test/motion-balance/MotionBalanceTests.cpp) controls. The isolated release build on macOS arm64 ran 83 checks. The manufactured mechanics endpoints test accounting only.
+Run `mise run test-core --only motionBalance` from the root and `.out/simulation/simulation-tests --only motionBalance --verbose` for the [integral](../@simulation/test/motion-balance/MotionIntegralTests.cpp) and [balance](../@simulation/test/motion-balance/MotionBalanceTests.cpp) controls. The isolated release build on macOS arm64 ran 88 checks. The manufactured mechanics endpoints test accounting only.
 
 - The unit simplex has centered coordinate variance 3/80 m² and covariance −1/80 m². Its 40 kg rotation at 2 rad/s gives K = 6 J and L = (1, 1, 6) kg·m²/s. The changes survive a common 2⁶⁰ kg·m/s boost. Opposite spin at the same kinetic energy fails. At density 6(1 + x) and constant momentum density (6, 0, 0) in SI units, slicing at x gives K = 1.5 (4 ln 2 − 2.5) J.
 - At thickness 2⁻³⁸ m the ill-conditioned shear control initially gave 0.06453046878178914 J instead of 0.06453333333333335 J. The exact branch meets 64ε times the reference. At 6,371,000 m, rounding a 3/80 m drift passes and an additional four coordinate spacings fail. An unresolved nonzero kinetic energy fails.
@@ -81,6 +81,8 @@ The [boosted controls](../@simulation/test/motion-balance/BoostedMotionTests.cpp
 | 10²² | 10,000 | 2⁵⁶ | 0 | 519,229,685,853.4828 |
 
 The first row stresses arithmetic beyond Newtonian speeds. The second uses a right tetrahedron of edge lengths 2²¹ m along the axes, density 6,144 kg/m³ and initial internal energy 2⁹² J. The final row tests a mass with a nontrivial significand. A separate 10²² kg owner at 10 km/s retains the same momentum after translation. Adding an unmatched 10¹¹ kg·m/s pressure or gravitational impulse previously passed against a momentum storage allowance of about 1.42 × 10¹² kg·m/s. Both fail against their own 10 kg·m/s limit. The unforced control passes.
+
+The same defect is reachable in `advanceMotion`. For two equal iron owners of 10²² kg each use the [S04 liquid iron control](motion-state.md#material-evidence-withheld-from-calibration) at 32.7 GPa and 2700 K. Its pressure and temperature are initialization inputs for this numerical check. Freeze the resulting U = 1.9305300069202796 × 10²⁸ J and edge length (6V)^(1/3) = 1921170.4515293043 m. Both tetrahedra have one corner at the origin and three edges along the coordinate axes. Reflect the second across X = 0. Start at rest or translate both at 10 km/s along Z. Advance 75 µs in one step. With translation, the kinetic identity at `1615189f` failed by −3.92318 × 10¹³ J against 1.93129 × 10¹³ J. With the integer reduction both steps passed and the translated total residual was +2.08049 × 10¹² J. This control isolates one representable interval. At 74 and 76 µs with translation the gravitational work failed its separate limit on this platform. The bulk integral cannot improve the resolution of the S05 potential.
 
 ### Time resolution near a collision
 

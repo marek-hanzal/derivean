@@ -7,6 +7,7 @@
 #include "planet-restoration/ProductionControl.hpp"
 #include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
+#include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -59,7 +60,15 @@ bool checkPlanetRestoration() try {
     wrongResolution.metadata.surfaceRefinements = 3;
     auto overlapping = archive;
     auto overlappingFields = std::make_shared<world::MaterialFields>(**fields);
-    overlappingFields->extents[20] = overlappingFields->extents[21];
+    // Fold the complete outer boundary inside the third layer. Keep every incidence intact
+    // so the S01 overlap check is exercised independently of the S07 connectivity check.
+    for (auto& volume : overlappingFields->extents) {
+        for (auto& corner : volume.cornersMeters) {
+            if (computeVectorLength(corner) > 0.95 * geometry.maximumSurfaceRadiusMeters) {
+                corner = scaleVector(corner, 0.625);
+            }
+        }
+    }
     overlapping.matter = std::move(overlappingFields);
     auto degenerate = archive;
     auto degenerateFields = std::make_shared<world::MaterialFields>(**fields);

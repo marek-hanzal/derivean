@@ -3,20 +3,24 @@
 
 namespace derivean::application {
 namespace {
-bool paused(const engine::planetRun::Status& status) {
-    return status.phase == engine::planetRun::Phase::paused && status.snapshot;
+bool idleBoundary(const engine::planetRun::Status& status) {
+    using engine::planetRun::Phase;
+    // A replacement Day Time interval starts at the same commit that survived the failure.
+    return status.snapshot && (status.phase == Phase::paused ||
+                               (status.phase == Phase::failed &&
+                                status.snapshot->sample->time.mode == simulation::time::TimeMode::DayTime));
 }
 
 // Only the desktop thread issues commands. After this one locked observation the worker cannot
-// leave a paused boundary on its own, even if an earlier jump completed during command parsing.
+// leave an idle boundary on its own, even if an earlier jump completed during command parsing.
 bool matchesBoundary(const engine::planetRun::Status& status, std::uint64_t runIdentity, std::uint64_t revision) {
-    return paused(status) && status.runIdentity == runIdentity &&
+    return idleBoundary(status) && status.runIdentity == runIdentity &&
            status.snapshot->sample->matter->fields->revision == revision;
 }
 
 bool matchesScreen(const PlanetFrame* frame, const engine::planetRun::Status& status) {
-    return frame && paused(frame->status) && paused(status) && frame->status.runIdentity == status.runIdentity &&
-           frame->status.snapshot == status.snapshot;
+    return frame && idleBoundary(status) && frame->status.phase == status.phase &&
+           frame->status.runIdentity == status.runIdentity && frame->status.snapshot == status.snapshot;
 }
 } // namespace
 
@@ -65,7 +69,7 @@ PlanetControl::Result PlanetControl::enterDayTime() {
 
 PlanetControl::Result PlanetControl::advanceDayTime(simulation::time::ExactSeconds durationSeconds) {
     if (!matchesScreen(presented(), read())) {
-        return std::unexpected("Wait for a paused planet on screen.");
+        return std::unexpected("Wait for the current idle Day Time boundary on screen.");
     }
     return run_.advanceDayTime(std::move(durationSeconds));
 }
@@ -73,7 +77,7 @@ PlanetControl::Result PlanetControl::advanceDayTime(simulation::time::ExactSecon
 PlanetControl::Result PlanetControl::advanceDayTime(simulation::time::ExactSeconds durationSeconds,
                                                     std::uint64_t runIdentity, std::uint64_t revision) {
     if (!matchesBoundary(read(), runIdentity, revision)) {
-        return std::unexpected("The requested planet boundary is no longer paused. Read the current step.");
+        return std::unexpected("The requested planet boundary is no longer available. Read the current step.");
     }
     return run_.advanceDayTime(std::move(durationSeconds));
 }
@@ -170,7 +174,7 @@ PlanetControl::Result PlanetControl::pickPixel(double horizontal, double vertica
 }
 
 PlanetControl::Result PlanetControl::pick(double horizontal, double vertical) {
-    // Map a click against the image the player saw. Carry only the fixed location into the next sample.
+    // Both the fixed position and its original material come from the image the player saw.
     const auto* frame = presented();
     if (frame && frame->localTerrain) {
         return pickLocalTerrainFrame(frame->localTerrain, horizontal, vertical);
@@ -185,6 +189,6 @@ PlanetControl::Result PlanetControl::pick(double horizontal, double vertical) {
     }
     auto next = view_;
     next.selection = *selection;
-    return setView(next);
+    return applyView(std::move(next), frame->status.snapshot.get());
 }
 } // namespace derivean::application

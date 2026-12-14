@@ -11,5 +11,6 @@ struct GravityCheck {
 };
 
 [[nodiscard]] GravityCheck checkGravity(const Observation& observation, const world::MaterialFields& fields,
-                                        const RadialSolution& solution, const Profile& reference);
+                                        const RadialSolution& occupied, const RadialSolution& radial,
+                                        const Profile& reference);
 } // namespace derivean::engine::test::motionReference

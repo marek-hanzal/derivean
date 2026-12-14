@@ -78,7 +78,7 @@ std::expected<void, std::string> finish(Solution& solution, const motion::Motion
 std::expected<Trial, std::string> search(const motion::MotionMesh& mesh, const Trial& current,
                                          std::span<const double> displacementMeters,
                                          double specificEntropyJoulesPerKilogramKelvin, double emptyMarginMeters,
-                                         std::stop_token cancellation) {
+                                         std::stop_token cancellation, const motion::GravityBatch& runBatch) {
     const double work =
         std::inner_product(displacementMeters.begin(), displacementMeters.end(), current.forceNewtons.begin(), 0.);
     if (!(work > 0 && std::isfinite(work))) {
@@ -91,7 +91,7 @@ std::expected<Trial, std::string> search(const motion::MotionMesh& mesh, const T
             return std::unexpected("Initial equilibrium cancelled");
         }
         auto trial = evaluate(mesh, current, displacementMeters, fraction, specificEntropyJoulesPerKilogramKelvin,
-                              emptyMarginMeters, cancellation);
+                              emptyMarginMeters, cancellation, runBatch);
         if (!trial) {
             reason = std::move(trial.error());
             continue;
@@ -112,8 +112,8 @@ std::expected<Trial, std::string> search(const motion::MotionMesh& mesh, const T
 } // namespace
 
 std::expected<void, std::string> relax(Solution& solution, double specificEntropyJoulesPerKilogramKelvin,
-                                       double emptyMarginMeters, double relativeTolerance,
-                                       std::stop_token cancellation) {
+                                       double emptyMarginMeters, double relativeTolerance, std::stop_token cancellation,
+                                       const motion::GravityBatch& runBatch) {
     const auto fields = world::assembleMaterialFields(solution.geometry.points, 1);
     if (!fields) {
         return std::unexpected(fields.error());
@@ -126,8 +126,8 @@ std::expected<void, std::string> relax(Solution& solution, double specificEntrop
     initial.points = solution.geometry.points;
     initial.pressurePascals = solution.pressurePascalsByPoint;
     const std::vector<double> zero(3 * mesh->nodeCount);
-    auto current =
-        evaluate(*mesh, initial, zero, 0, specificEntropyJoulesPerKilogramKelvin, emptyMarginMeters, cancellation);
+    auto current = evaluate(*mesh, initial, zero, 0, specificEntropyJoulesPerKilogramKelvin, emptyMarginMeters,
+                            cancellation, runBatch);
     if (!current) {
         return std::unexpected(std::move(current.error()));
     }
@@ -150,7 +150,7 @@ std::expected<void, std::string> relax(Solution& solution, double specificEntrop
             return std::unexpected(std::move(direction.error()));
         }
         auto next = search(*mesh, *current, *direction, specificEntropyJoulesPerKilogramKelvin, emptyMarginMeters,
-                           cancellation);
+                           cancellation, runBatch);
         if (!next) {
             return std::unexpected(std::format("Equilibrium iteration {} at {} m/s². {}", solution.relaxationIterations,
                                                current->maximumAccelerationMetersPerSecondSquared, next.error()));

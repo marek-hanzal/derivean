@@ -7,7 +7,7 @@
 #include <array>
 
 namespace derivean::engine::test {
-simulation::hydrostatic::HydrostaticGeometry productionControlGeometry() {
+simulation::hydrostatic::HydrostaticGeometry productionControlGeometry(unsigned surfaceRefinements) {
     namespace thermal = simulation::thermodynamics;
     constexpr simulation::initialPlanet::Parameters initial;
     // The control supplies its own four mass shares, pressure and temperature independently of S07.
@@ -24,7 +24,7 @@ simulation::hydrostatic::HydrostaticGeometry productionControlGeometry() {
         require(state.has_value(), "cannot prepare the S07 inventory control");
         shells[layer] = {components[layer], state->volumeCubicMeters, state->internalEnergyJoules};
     }
-    auto geometry = simulation::hydrostatic::buildHydrostaticGeometry(shells, 0, 0);
+    auto geometry = simulation::hydrostatic::buildHydrostaticGeometry(shells, surfaceRefinements, 0);
     require(geometry.has_value(), "cannot build the four-layer production geometry control");
     return std::move(*geometry);
 }

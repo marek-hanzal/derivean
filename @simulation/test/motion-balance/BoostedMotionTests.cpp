@@ -2,7 +2,10 @@
 #include "SimulationTestSupport.hpp"
 #include "matter/fn/EndpointSum.hpp"
 #include "motion-balance/fn/IntegrateMotion.hpp"
+#include "planet-motion/fn/AdvanceMotion.hpp"
 #include "planet-motion/fn/CheckMotionBalance.hpp"
+#include "planet-motion/fn/MotionLayout.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
 #include <format>
 #include <limits>
 
@@ -107,6 +110,52 @@ void checkTransverseMotion(int& failures) {
     }
 }
 
+void checkTranslatingIron(int& failures) {
+    // Freeze the S04 fixture fields at 32.7 GPa, 2700 K before changing the inertial frame.
+    // The pair shares the entire face at X = 0. See docs/motion-balance.md.
+    constexpr double massKilograms = 1.e22;
+    constexpr double internalJoules = 1.9305300069202796e28;
+    constexpr double edgeMeters = 1921170.4515293043;
+    constexpr double durationSeconds = 75.e-6;
+    auto first = simplex();
+    first.components = {{thermodynamics::ironComponent, massKilograms}};
+    first.internalEnergyJoules = internalJoules;
+    for (auto& corner : first.extent.cornersMeters) {
+        corner = world::scaleVector(corner, edgeMeters);
+    }
+    auto second = first;
+    second.extent.cornersMeters[1].coordinateX = -edgeMeters;
+    const auto layout = motion::motionLayout(std::array{first.extent, second.extent});
+    requireSimulationCondition(failures, layout.has_value(), "index the shared face of the iron pair");
+    if (!layout) {
+        return;
+    }
+    motion::MotionLimits limits;
+    limits.maximumSubsteps = 1;
+    for (double speed : {0., 10000.}) {
+        first.momentumKilogramMetersPerSecond.coordinateZ = massKilograms * speed;
+        second.momentumKilogramMetersPerSecond = first.momentumKilogramMetersPerSecond;
+        const auto start = world::makeMatterView(std::array{first, second}, 0, *layout);
+        requireSimulationCondition(failures, start.has_value(), "store two comoving liquid iron volumes");
+        if (!start) {
+            continue;
+        }
+        const auto step = motion::advanceMotion(*start, 1, durationSeconds, motion::recoverMotionMaterial, {}, limits);
+        const auto label = std::format("two iron volumes at {} m/s over 75 microseconds", speed);
+        if (!step) {
+            requireSimulationCondition(failures, false, (label + " failed with " + step.error().reason).c_str());
+            continue;
+        }
+        const auto& balance = step->report.balance;
+        requireSimulationCondition(
+            failures,
+            step->report.elapsedSeconds == durationSeconds && balance.internalEnergyChangeJoules < 0 &&
+                balance.kineticEnergyChangeJoules > 0 && balance.potentialEnergyChangeJoules > 0 &&
+                std::abs(balance.energyResidualJoules) <= balance.energyAllowanceJoules,
+            label.c_str());
+    }
+}
+
 void checkNonfiniteSum(int& failures) {
     constexpr double infinity = std::numeric_limits<double>::infinity();
     for (double invalid : {infinity, -infinity, std::numeric_limits<double>::quiet_NaN()}) {
@@ -127,6 +176,7 @@ int runBoostedMotionChecks() {
     checkBoostedWork(failures, 1.e22, 10000, 0x1p56, 0x1p76);
     checkImpulseScale(failures);
     checkTransverseMotion(failures);
+    checkTranslatingIron(failures);
     checkNonfiniteSum(failures);
     return failures;
 }

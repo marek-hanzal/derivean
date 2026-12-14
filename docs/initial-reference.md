@@ -2,9 +2,19 @@
 
 For the approved [S07 input](initial-planet.md), the independent spherical integration gives **160.08073 GPa at the center, 5240.049 K there and a radius of 6330.314 km**. The [default parameters](../@simulation/src/initial-planet/schema/Parameters.hpp) specify 0.85 M, 30/70 Fe and Mg₂SiO₄ by mass and a 2400 K potential temperature. Here M is the original Earth mass scale of 5.97217 × 10²⁴ kg. The center has 9.91927 GPa of margin to the [silicate ceiling](forsterite.md#range-and-purpose). The inner 4.93% of the mass reaches the continuation above 136 GPa, where physical uncertainties remain.
 
-At four shells the calculated central pressure is **155.52310 GPa**. The first occupied sample is at **148.54022 GPa and 4967.303 K**. Use the actual shell values for the [selected grid](initial-graph.md). The reference measures spatial error and cannot supply missing resolution or set a production state.
+With four shells the [current S07 solve](../@simulation/src/initial-equilibrium/fn/Solve.cpp) gives
+**157.861746 GPa at the center and an equivalent radius of 6307.098 km**. Before vertex equilibration at `980a9e2e`, the first occupied
+tetrahedron recovered **151.169679 GPa and 5028.946 K**. Its shell's half-mass point is
+150.835516 GPa at 5021.093 K. The motion solver uses the recovered material of every tetrahedron.
 
-Run `mise run test-integration --only initialReference` and `.out/simulation/simulation-tests --only initialReference --verbose`. This [explicit CPU study](../@simulation/test/initial-reference/InitialReferenceTests.cpp) starts from `initialPlanet::Parameters{}`. It uses no seed, time step, display, 3D geometry or world publication. The tables record the [S04 laws](thermodynamics.md) at `be625505`. Extra digits expose numerical changes and carry no claim of experimental precision.
+Use [the motion study](motion-reference.md) for the actual S07 distribution and S08 exchange.
+Run `mise run test-integration --only initialReference` and
+`.out/simulation/simulation-tests --only initialReference --verbose` for the
+[separate spherical controls](../@simulation/test/initial-reference/InitialReferenceTests.cpp).
+These start from `initialPlanet::Parameters{}` and use no seed, time step, display, 3D geometry or
+world publication. Their midpoint comparison exercises S06 `hydrostatic::solveRadial`.
+The historical sensitivity tables record the [S04 laws](thermodynamics.md) at `be625505`.
+Extra digits expose numerical changes and carry no claim of experimental precision.
 
 ## Thermodynamic reference
 
@@ -74,7 +84,9 @@ The [isobar checks](../@simulation/test/initial-reference/Compare.cpp) compare b
 
 ### Finite sample after exchange
 
-The [point regression](../@simulation/test/mixture/SolidusIntersection.cpp) uses the S07 defaults, eight shells, one refinement and the S08 exchange at seed 72057594037927978, amplitude 0.01 and length 3000000 m. Point 353 in layer 2 holds 1.6527180092269252 × 10²⁰ kg Fe and 3.8954765646839978 × 10²⁰ kg Mg₂SiO₄ in 92261043008569520 m³ with 3.5326422144683074 × 10²⁷ J. On `0faef89a`, the two-state solve gave volume residuals of +680315351536 and −20071412287872 m³ at consecutive binary64 pressures 140179993053.6026 and 140179993053.60263 Pa. No two-state choice there conserves both inputs.
+The following S04 regressions retain their original inventories from the uniform-shell start. Point identifiers and seed values describe those fixtures. The current column distribution changes the initial thermodynamic states.
+
+The historical [point regression](../@simulation/test/mixture/SolidusIntersection.cpp) retains a fixed sample from the earlier uniform S07 defaults, eight shells, one refinement and the S08 exchange at seed 72057594037927978, amplitude 0.01 and length 3000000 m. Point 353 in layer 2 holds 1.6527180092269252 × 10²⁰ kg Fe and 3.8954765646839978 × 10²⁰ kg Mg₂SiO₄ in 92261043008569520 m³ with 3.5326422144683074 × 10²⁷ J. On `0faef89a`, the two-state solve gave volume residuals of +680315351536 and −20071412287872 m³ at consecutive binary64 pressures 140179993053.6026 and 140179993053.60263 Pa. No two-state choice there conserves both inputs.
 
 Check the [three-state solution](mixture.md#two-solids-and-a-melt) independently. Use the analytic [Gibbs potentials](forsterite.md#common-potential) with decimal coefficients, bisect the derivative in residual periclase amount on [0,1] and solve melt minus bridgmanite Gibbs energy along the post-perovskite line by secants starting at 4600 and 4900 K. At 35 and 55 decimal digits the crossing rounds to 140179993053.60367 Pa and 4773.99907381382 K. At fixed p and T differentiate each minimized potential by centered differences for v and s. Halve steps of 1 Pa and 10⁻⁷ K twice. Derived u changes by less than 10⁻⁹ J/kg. The table gives the endpoints per kilogram of silicate.
 
@@ -96,7 +108,40 @@ Using xmake release objects on one thread, the mean of 100 recoveries of point 3
 
 ## Spatial error on the selected grid
 
-At four shells, compare each occupied sample with the N = 256 reference at precisely the same q. Each pair is production / reference. The last column uses the mass of silicate alone. The phase amounts of the first shell are sensitive to the 4.40 GPa difference in pressure. The outermost midpoint still lies deeper than the disappearance of solid periclase. No occupied midpoint resolves the fully molten exterior in this discretization.
+### S07 spherical distribution
+
+[RadialCheck.cpp](../@engine/test/motion-reference/RadialCheck.cpp) solves each resolution independently with
+the stated default mass, fractions, temperature, zero empty margin and 20 surface triangles. The table
+uses signed differences relative to the N = 1024 pressure integral, taking the magnitude for each
+binding energy before computing the percentage difference. Ω here is the radial binding estimate.
+Use [the S05 energy of the actual polyhedron](planet-reference.md) for a moving inventory.
+
+| S07 shells | Central pressure error MPa | Radius error m | U error % | Binding magnitude error % |
+| ---: | ---: | ---: | ---: | ---: |
+| 4 | −2218.985 | −23216.84 | −1.27265 | −0.40699 |
+| 8 | −635.669 | −6767.11 | −0.52670 | −0.13167 |
+| 16 | −151.571 | −3997.47 | −0.11097 | −0.03118 |
+| 32 | −39.616 | −1765.77 | −0.02877 | −0.00836 |
+
+At four shells the 21 S07 iterations produce a different pressure and energy for each part of the radial
+column. The 42 S06 sweeps belong to a separate control. Run `.out/engine/derivean-motion-reference-tests 200`
+for S07 and `.out/engine/derivean-planet-reference-tests 200 10` for the half-mass values.
+Before vertex equilibration, the first face in each layer gave the following recovered pressures at `980a9e2e`. Check against
+`pressurePascalsByPoint` as in [the S07 verification](../@simulation/src/initial-planet/fn/VerifyEquilibrium.cpp).
+
+| Layer | Half-mass pressure GPa | Owners on the 200 mesh | Recovered pressures GPa |
+| ---: | ---: | --- | --- |
+| 0 | 150.835516 | 0 | 151.169679 |
+| 1 | 127.838355 | 20, 21, 22 | 140.100429, 132.469606, 123.817448 |
+| 2 | 85.570991 | 80, 81, 82 | 102.527954, 90.095968, 76.858123 |
+| 3 | 27.620894 | 140, 141, 142 | 46.984228, 31.197600, 15.520451 |
+
+### S06 midpoint control and historical uniform-shell start
+
+This older distribution used the same pressure throughout each shell. It gave a central pressure of
+155.523100 GPa and an equivalent radius of 6295.579 km. Repeating the separate S06 solve with the
+same inputs reproduced the four-, eight- and sixteen-shell errors below. At four shells, compare each
+midpoint with the N = 256 reference at precisely the same q. Each pair is S06 / reference. The last column uses the mass of silicate alone. The phase amounts of the first shell are sensitive to the 4.40 GPa difference in pressure. The outermost midpoint still lies deeper than the disappearance of solid periclase. No occupied midpoint resolves the fully molten exterior in this discretization.
 
 | q | Pressure (GPa) | T (K) | Density (kg/m³) | u (MJ/kg) | Silicate liquid mass fraction |
 | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -105,7 +150,7 @@ At four shells, compare each occupied sample with the N = 256 reference at preci
 | 0.2734375 | 84.013 / 86.997 | 4170.801 / 4208.175 | 5486.825 / 5520.985 | 4.617932 / 4.714339 | 0.823702 / 0.822393 |
 | 0.7109375 | 27.246 / 28.087 | 3206.322 / 3226.861 | 4423.796 / 4451.350 | 2.487374 / 2.526083 | 0.911087 / 0.907511 |
 
-Solve the default anew for each shell count. Against N = 1024 the absolute errors of the spherical solution are as follows. Energy differences use the corresponding reference magnitude.
+Solve the S06 control anew for each shell count. Against N = 1024 the absolute errors of the spherical solution are as follows. Energy differences use the corresponding reference magnitude.
 
 | Shells | Central pressure (MPa) | Radius (m) | U (%) | Ω (%) |
 | ---: | ---: | ---: | ---: | ---: |
@@ -155,7 +200,7 @@ For all seven supported profiles compare N = 64, 128 and 256. Require at least f
 | 256 → 512 | 2219 | 0.000054 | 0.059 | 3.25 × 10⁻⁸ | 5.90 × 10⁻⁸ |
 | 512 → 1024 | 281 | 0.000007 | 0.0074 | 4.09 × 10⁻⁹ | 7.40 × 10⁻⁹ |
 
-Against N = 256 compare all production midpoints at equal q. The table gives maxima over all seven profiles. The phase columns are absolute errors in the component liquid fractions. The largest entropy discrepancy at the production points was 5.01 × 10⁻¹² J/(kg K).
+Against N = 256 compare all S06 midpoints at equal q. The table gives maxima over all seven profiles. The phase columns are absolute errors in the component liquid fractions. The largest entropy discrepancy at the production points was 5.01 × 10⁻¹² J/(kg K).
 
 | Shells | Pressure (MPa) | T (K) | Density (kg/m³) | u (J/kg) | Mass fraction | Volume fraction |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -165,7 +210,7 @@ Against N = 256 compare all production midpoints at equal q. The table gives max
 | 64 | 26.38 | 0.633 | 0.292 | 1208 | 0.000361 | 0.000344 |
 | 128 | 6.521 | 0.157 | 0.074 | 299 | 0.000090 | 0.000085 |
 
-Use second-order midpoint budgets C/n² in production shell count n. The ceilings round up the measured error coefficients with margin for placement of transitions. For local properties take C = 200 GPa, 4000 K, 3000 kg/m³, 9 MJ/kg and 2.5 for either fraction. For the whole sphere use 130 GPa and 5 × 10⁶ m, with at least twofold error reduction from 16 to 64 and 64 to 128 shells. At four and eight shells enforce the same C/n² limits without assuming monotonic reduction. Relative coefficients for volume, U and Ω are 2.5, 1.5 and 0.4. The mass allowance of 4 × 10⁻¹⁵ covers binary64 products and summation. These are regression budgets for the stated resolutions. They do not establish uniform convergence of pointwise phase amounts across a jump.
+Use second-order midpoint budgets C/n² in S06 shell count n. The ceilings round up the measured error coefficients with margin for placement of transitions. For local properties take C = 200 GPa, 4000 K, 3000 kg/m³, 9 MJ/kg and 2.5 for either fraction. For the whole sphere use 130 GPa and 5 × 10⁶ m, with at least twofold error reduction from 16 to 64 and 64 to 128 shells. At four and eight shells enforce the same C/n² limits without assuming monotonic reduction. Relative coefficients for volume, U and Ω are 2.5, 1.5 and 0.4. The mass allowance of 4 × 10⁻¹⁵ covers binary64 products and summation. These are regression budgets for the stated resolutions. They do not establish uniform convergence of pointwise phase amounts across a jump.
 
 On macOS arm64 release, `mise run test-integration --only initialReference` took 8.98 s for 19,645 checks including incremental build. The separate verbose process took 8.85 s and 3.41 MB peak resident memory. Before adding the 10% mass decrease and the four- and eight-shell comparisons, the same task took 7.70 s for 15,998 checks at `e2a36041`.
 
