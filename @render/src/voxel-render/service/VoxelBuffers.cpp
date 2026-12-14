@@ -1,20 +1,15 @@
-#include "voxel-render/service/VoxelTerrainResources.hpp"
+#include "voxel-render/service/VoxelBuffers.hpp"
 
 #include "device/fn/UploadDeviceResources.hpp"
 #include "voxel-render/constant/VoxelTextureLayout.hpp"
 #include "voxel-render/schema/VoxelTerrain.hpp"
 
 namespace derivean::render {
-VoxelTerrainResources::~VoxelTerrainResources() {
+VoxelBuffers::~VoxelBuffers() {
     clear();
 }
 
-void VoxelTerrainResources::clear() noexcept {
-    flightResources.clear();
-    clearNative();
-}
-
-void VoxelTerrainResources::clearNative() noexcept {
+void VoxelBuffers::clear() noexcept {
     if (owner) {
         if (faceBuffer) {
             SDL_ReleaseGPUBuffer(owner, faceBuffer);
@@ -33,16 +28,11 @@ void VoxelTerrainResources::clearNative() noexcept {
     cached.reset();
 }
 
-bool VoxelTerrainResources::update(SDL_GPUDevice* device, const std::shared_ptr<const VoxelTerrain>& terrain) {
-    flightResources.clear();
-    return updateNative(device, terrain);
-}
-
-bool VoxelTerrainResources::updateNative(SDL_GPUDevice* device, const std::shared_ptr<const VoxelTerrain>& terrain) {
+bool VoxelBuffers::update(SDL_GPUDevice* device, const std::shared_ptr<const VoxelTerrain>& terrain) {
     if (device == owner && terrain && cached.lock() == terrain) {
         return true;
     }
-    clearNative();
+    clear();
     if (!terrain || terrain->faces.empty()) {
         return true;
     }
@@ -67,7 +57,7 @@ bool VoxelTerrainResources::updateNative(SDL_GPUDevice* device, const std::share
         nearestSampler = SDL_CreateGPUSampler(device, &sampler);
     }
     if (!nearestSampler) {
-        clearNative();
+        clear();
         return false;
     }
     cached = terrain;

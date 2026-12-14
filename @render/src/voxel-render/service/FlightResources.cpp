@@ -2,6 +2,7 @@
 #include "device/fn/UploadDeviceResources.hpp"
 #include "voxel-render/fn/ClipFlightRegion.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
+#include "voxel-render/service/VoxelBuffers.hpp"
 #include <span>
 
 namespace derivean::render {
@@ -30,6 +31,7 @@ std::shared_ptr<SDL_GPUTexture> allocateNativeDepth(SDL_GPUDevice* device, unsig
 
 void FlightResources::clear() noexcept {
     buffers.clear();
+    nativeBuffers.clear();
     previousView.reset();
     depth.reset();
     comparison.reset();
@@ -39,14 +41,46 @@ void FlightResources::clear() noexcept {
 bool FlightResources::update(SDL_GPUDevice* device, const FlightTerrain& terrain,
                              const engine::camera::FlightView& view, unsigned width, unsigned height) {
     FlightTransfer transfer{};
-    const bool native = terrain.native && !terrain.native->faces.empty();
+    NativeBuffers nextNative;
+    const auto addNative = [&](const std::shared_ptr<const VoxelTerrain>& appearance) {
+        if (!appearance || appearance->faces.empty()) {
+            return true;
+        }
+        const auto bytes =
+            appearance->faces.size() * sizeof(VoxelFaceInstance) + appearance->materialTexels.size() * sizeof(float);
+        if (bytes > budgetBytes - transfer.residentBytes || nextNative.size() == maximumBuffers ||
+            nextNative.contains(appearance)) {
+            return SDL_SetError("Repeated or oversized native flight page");
+        }
+        transfer.residentBytes += bytes;
+        if (const auto found = nativeBuffers.find(appearance); found != nativeBuffers.end()) {
+            nextNative.emplace(appearance, found->second);
+            ++transfer.reusedPages;
+            return true;
+        }
+        auto uploaded = std::make_shared<VoxelBuffers>();
+        if (!uploaded->update(device, appearance)) {
+            return false;
+        }
+        nextNative.emplace(appearance, std::move(uploaded));
+        transfer.uploadedBytes += bytes;
+        ++transfer.uploadedPages;
+        return true;
+    };
+    if (!addNative(terrain.native)) {
+        return false;
+    }
+    for (const auto& page : terrain.pages) {
+        if (!addNative(page.appearance)) {
+            return false;
+        }
+    }
+    const bool native = !nextNative.empty();
     if (native) {
-        if (!height || !width || width > budgetBytes / sizeof(float) / height) {
+        if (!height || !width || width > (budgetBytes - transfer.residentBytes) / sizeof(float) / height) {
             return SDL_SetError("Native flight depth exceeds the terrain budget");
         }
-        transfer.residentBytes = width * height * sizeof(float) +
-                                 terrain.native->faces.size() * sizeof(VoxelFaceInstance) +
-                                 terrain.native->materialTexels.size() * sizeof(float);
+        transfer.residentBytes += width * height * sizeof(float);
     }
     if (terrain.regions.size() > maximumBuffers || transfer.residentBytes > budgetBytes) {
         return SDL_SetError("Flight terrain exceeds the device budget");
@@ -126,6 +160,7 @@ bool FlightResources::update(SDL_GPUDevice* device, const FlightTerrain& terrain
     if (!sameView) {
         previousView = std::make_shared<const engine::camera::FlightView>(view);
     }
+    nativeBuffers.swap(nextNative);
     buffers.swap(next);
     lastTransfer = transfer;
     return true;
