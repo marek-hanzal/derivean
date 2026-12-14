@@ -43,7 +43,8 @@ void readInspectorNeighborhoods(PlanetFrame& frame, const PlanetFrame* previous)
 
 std::expected<PlanetControl::Frame, std::string> buildFrame(
     PlanetControl::StorageStatus status, const engine::planetView::View& view, SDL_Rect viewport, bool inspectorVisible,
-    const PlanetFrame* previous, std::shared_ptr<const LocalTerrainFrame> localTerrain = {}) {
+    const PlanetFrame* previous, const std::optional<engine::planetView::Ray>& observer,
+    std::shared_ptr<const LocalTerrainFrame> localTerrain = {}) {
     if (viewport.w <= 0 || viewport.h <= 0) {
         return std::unexpected("The planet viewport must have a positive finite aspect ratio.");
     }
@@ -51,6 +52,7 @@ std::expected<PlanetControl::Frame, std::string> buildFrame(
     frame->status = std::move(status.run);
     frame->storageOperation = std::move(status.operation);
     frame->view = view;
+    frame->mapObserver = observer;
     frame->viewport = viewport;
     frame->aspectRatio = static_cast<double>(viewport.w) / viewport.h;
     frame->inspectorVisible = inspectorVisible;
@@ -118,7 +120,8 @@ PlanetControl::Result PlanetControl::setView(engine::planetView::View view) {
     }
     engine::planetView::adjustSectionZoom(source, view_, view);
     const auto* previous = prepared_ ? prepared_.get() : submitted_.get();
-    auto frame = buildFrame(std::move(status), view, viewport(), inspectorVisible_ && !helpVisible_, previous);
+    auto frame =
+        buildFrame(std::move(status), view, viewport(), inspectorVisible_ && !helpVisible_, previous, map_.observer);
     if (!frame) {
         return std::unexpected(frame.error());
     }
@@ -154,7 +157,7 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare() {
     }
     const auto* previous = prepared_ ? prepared_.get() : submitted_.get();
     auto frame = buildFrame(std::move(status), view_, viewport(), inspectorVisible_ && !helpVisible_, previous,
-                            std::move(local));
+                            map_.observer, std::move(local));
     if (frame) {
         prepared_ = *frame;
     }

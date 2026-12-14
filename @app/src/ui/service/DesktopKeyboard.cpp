@@ -20,7 +20,7 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
             showHelp(false);
         } else if (setupVisible_ && displayedRun_) {
             showSetup(false);
-        } else if (planet_ && planet_->localTerrainActive()) {
+        } else if (planet_ && (planet_->localTerrainActive() || planet_->mapActive())) {
             activate("localTerrain");
         } else {
             requestQuit();
@@ -28,6 +28,13 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
     } else if (key == SDLK_TAB) {
         if (helpVisible_) {
             element(*document_, "closeHelp").Focus(true);
+        } else if (!inField && !setupVisible_ && planet_ && (planet_->localTerrainActive() || planet_->mapActive()) &&
+                   !(event.mod & (SDL_KMOD_SHIFT | SDL_KMOD_CTRL | SDL_KMOD_GUI | SDL_KMOD_ALT))) {
+            // Cancel a pressed control without sending a click into the other view.
+            context_->ProcessMouseMove(-1, -1, 0);
+            context_->ProcessMouseButtonUp(0, 0);
+            context_->ProcessMouseLeave();
+            activate("toggleMap");
         } else {
             context_->ProcessKeyDown(Rml::Input::KI_TAB, input::modifiers(event.mod));
         }

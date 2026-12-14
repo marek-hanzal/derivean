@@ -150,11 +150,14 @@ void DiagnosticHud::activate(const std::string& action) {
                 label(*document_, "validation", started.error());
             }
         }
-    } else if (action == "localTerrain") {
+    } else if (action == "localTerrain" || action == "toggleMap") {
         if (!planet_ || helpVisible_) {
             return;
         }
-        if (planet_->localTerrainActive()) {
+        if (action == "toggleMap" || planet_->mapActive()) {
+            const auto result = planet_->toggleMap();
+            feedback_ = result ? "" : result.error();
+        } else if (planet_->localTerrainActive()) {
             planet_->leaveLocalTerrain();
             feedback_.clear();
         } else {
@@ -162,6 +165,8 @@ void DiagnosticHud::activate(const std::string& action) {
             feedback_ = result ? "" : result.error();
         }
         dragOrigin_.reset();
+        dragging_ = false;
+        panning_ = false;
         document_->Focus();
         updateFeedback();
     } else if (planet_) {

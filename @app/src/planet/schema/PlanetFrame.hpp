@@ -18,5 +18,6 @@ struct PlanetFrame {
     std::optional<engine::planetStorage::Operation> storageOperation;
     std::shared_ptr<const LocalTerrainFrame> localTerrain{};
     std::optional<std::string> neighborhoodError{};
+    std::optional<engine::planetView::Ray> mapObserver{};
 };
 } // namespace derivean::application

@@ -1,4 +1,5 @@
 #include "planet/service/PlanetControl.hpp"
+#include "ui/map/fn/MapPresentation.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/planet/fn/Inspector.hpp"
 #include "ui/planet/fn/LocalTerrainPresentation.hpp"
@@ -74,7 +75,7 @@ void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame) {
     element(document, "runTo").SetClass("inactive", !canAdvance && !failed);
     label(document, "hint",
           !time                ? "Preparing the first complete state"
-          : frame.localTerrain ? "Click a voxel   /   Shift + drag to pan"
+          : frame.localTerrain ? "Tab  Map   /   Shift + drag to pan"
           : frame.view.section ? "Click to sample   /   L  Layer   /   S  Surface"
                                : "Drag to rotate   /   Scroll to zoom   /   Click to inspect");
 }
@@ -208,13 +209,16 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         displayedTarget_ = status.targetStep;
     }
     displayTimeline(document, frame);
+    displayMap(document, frame);
     if (!available) {
         label(document, "status", phaseLabel(status));
         label(document, "reason", "No committed planet yet.");
         return;
     }
     const bool section = !localTerrain && frame.projection && frame.projection->section;
-    displayLocalTerrain(document, frame);
+    if (!frame.mapObserver) {
+        displayLocalTerrain(document, frame);
+    }
     show(document, "resetView", !localTerrain);
     show(document, "daylight", !section);
     element(document, "daylight").SetClass("chosen", localTerrain ? frame.localTerrain->daylight : frame.view.daylight);
