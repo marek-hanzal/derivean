@@ -9,6 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from archive_projection import check_projection
 from boundaries import DEEP_TIME_SECONDS, SHORT_STEP_SECONDS, advance, complete, origin, sample, start
 from diagnostic_archives import archived_points, checkpoint
 from motion_diagnostics import check_displacement, check_maxima, check_peak_queries
@@ -49,8 +50,12 @@ def motion_checkpoint(game, archives, name, state, diagnostic, expected=None, pr
         if initial and not expected:
             result["trackedSelection"] = check_selection(game, state, initial, points)
         result["views"] = inspect_motion(game, state, name)
-        for probe in ("near", "far", "inside"):
-            check_trace(result["views"][probe], points)
+        readings = {name: result["views"][name] for name in ("near", "far", "inside")}
+        for reading in readings.values():
+            check_trace(reading, points)
+        geometry = check_projection(points, readings)
+        assert geometry["inside"]["surfacePoint"] == readings["inside"]["point"], geometry
+        result["geometry"] = geometry
         current = game.call("game_get_state")
         assert sample(current) == sample(state), current
         source = initial if initial else {"points": points, "views": result["views"]}

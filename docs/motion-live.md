@@ -86,6 +86,16 @@ Follow a selected owner only while its constituent inventory is retained.
 After refinement the previous archive can bound displacement using retained
 owners but cannot provide the unseen initial corners of a new child.
 
+[The archive projection](../@app/test/planet/archive_projection.py) sums
+occupied volumes and mass moments independently for the equal-volume
+radius and mass center. Cancel matching interior vertex triples on the
+conforming mesh. On the plane normal to each radial ray, the three signed
+areas subtended by the projected edges are proportional to the barycentric
+weights of the ray. Interpolate the distances of the vertices along the ray
+and take the first surface beyond the buried sample. Compare that radial
+depth with MCP. This check uses interior probes, away from tangencies, and
+requires matching triangulations on internal faces.
+
 The globe uses longitude 0.63 rad, latitude 0.31 rad, zoom one and daylight
 off. Query the central ray and sample 0.0625 m on either side of the
 exposed surface. The center pixel of the local orthographic view has its
@@ -125,7 +135,9 @@ temperature from 4169.978 to 4155.616 K. At step 5 the speed at A was
 75.398 m/s. The magnitude of the owner's mean velocity was 78.587 m/s.
 The resultant acceleration decreased from 1.629951 to 1.448799 m/s².
 
-The measured radius increased by 7740.625 m. The selected native voxel
+The equal-volume radius went from 6295578.911 to 6298656.959 m.
+The mass center moved less than 10⁻⁹ m from the origin. Independently,
+the central ray radius increased by 7740.625 m. The selected native voxel
 changed from (38550669, 28107860, 15282697) to (38598321, 28142604,
 15301588). Its exposed forsterite texture identifier changed from
 `11949942379620927025` to `8670170113986297013`. Collision distance minus
