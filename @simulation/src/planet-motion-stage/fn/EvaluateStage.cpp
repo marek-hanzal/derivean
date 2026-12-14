@@ -1,6 +1,5 @@
 #include "planet-motion-stage/fn/EvaluateStage.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
-#include "matter-field/fn/UniformComponentDensities.hpp"
 #include "planet-motion-force/fn/MotionForces.hpp"
 #include "planet-motion-mesh/fn/ConnectMotion.hpp"
 #include "planet-motion/fn/EvaluateMotionGravity.hpp"
@@ -10,6 +9,9 @@ std::expected<MotionStage, MotionError> evaluateStage(const world::MatterView& m
                                                       std::stop_token cancellation) {
     if (cancellation.stop_requested()) {
         return std::unexpected(MotionError{"motion cancelled"});
+    }
+    if (!matter || !matter->fields || matter->fields->extents.empty() || !provider) {
+        return std::unexpected(MotionError{"motion requires occupied material and a material provider"});
     }
     const auto& fields = *matter->fields;
     const auto count = fields.extents.size();
