@@ -1,6 +1,7 @@
 #include "desktop/fn/RunDesktop.hpp"
 
 #include "desktop/fn/DrawDesktop.hpp"
+#include "desktop/schema/DesktopScene.hpp"
 #include "input/service/DesktopEventQueue.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "mcp/schema/McpTools.hpp"
@@ -44,36 +45,34 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         return 1;
     }
 
+    DesktopScene scene;
+    scene.planet.showInspector(inspect);
+    scene.planet.resizeViewport(viewport->pixelWidth, viewport->pixelHeight,
+                                input::computeWindowPixelDensity(*viewport));
     std::optional<render::device::GraphicsDevice> graphics;
     std::optional<ui::DiagnosticHud> desktop;
     PresentedFrame frame;
     const auto initializeGraphics = [&] {
         if (!graphics.emplace().initialize(window) ||
             !desktop.emplace().initialize(*graphics, viewport->pixelWidth, viewport->pixelHeight,
-                                          input::computeWindowPixelDensity(*viewport), inspect,
+                                          input::computeWindowPixelDensity(*viewport), scene.planet.inspectorVisible(),
                                           connection != nullptr)) {
             desktop.reset();
             graphics.reset();
             return false;
         }
+        desktop->bindPlanet(scene.planet);
         return true;
     };
     if (window && !initializeGraphics()) {
         std::fprintf(stderr, "[desktop] Interface initialization failed: %s\n", SDL_GetError());
         return 1;
     }
-    std::fprintf(stderr, "[desktop] No planet available. This build has no planetary simulation.\n");
     bool redraw = window != nullptr;
     bool retryPending = false;
     const McpTools tools{
-        .readState =
-            [&] {
-                return nlohmann::json{{"worldAvailable", false},
-                                      {"headless", !window},
-                                      {"inspectorVisible", desktop ? desktop->inspectorVisible() : inspect}};
-            },
-        .screenshot = [&]() -> nlohmann::json {
-            if (redraw) {
+        .planet = scene.planet, .headless = !window, .screenshot = [&]() -> nlohmann::json {
+            if (redraw || !connection) {
                 return nullptr;
             }
             if (!window) {
@@ -81,27 +80,28 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
                     ((!SDL_WasInit(SDL_INIT_VIDEO) && !SDL_InitSubSystem(SDL_INIT_VIDEO)) || !initializeGraphics())) {
                     return nullptr;
                 }
-                if (drawDesktop(*graphics, *desktop, &frame) != DesktopFrameResult::Complete) {
+                if (drawDesktop(*graphics, *desktop, &frame, &scene) != DesktopFrameResult::Complete) {
                     return nullptr;
                 }
             }
             return connection->capture(frame);
         }};
 
-    // The status screen has no animation or clock. Poll local control even when there is nothing to present.
+    // A worker can publish while the window has no input. Headless rendering stays on demand.
     while (!stopRequested.load(std::memory_order_relaxed)) {
-        if (desktop) {
+        if (window) {
             SDL_Event event{};
             while (events.poll(event)) {
                 desktop->handleEvent(event);
-                redraw = window != nullptr;
+                redraw = true;
             }
+            redraw = redraw || scene.planet.needsRedraw();
             if (!desktop->running()) {
                 break;
             }
         }
         if (redraw && !(SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN))) {
-            const auto outcome = drawDesktop(*graphics, *desktop, connection ? &frame : nullptr);
+            const auto outcome = drawDesktop(*graphics, *desktop, &frame, &scene);
             if (outcome == DesktopFrameResult::Failed) {
                 std::fprintf(stderr, "[desktop] Frame failed: %s\n", SDL_GetError());
                 return 1;
@@ -117,7 +117,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         }
         if (window) {
             // A null event leaves the first input in the queue for DesktopEventQueue.
-            SDL_WaitEventTimeout(nullptr, connection || redraw ? 5 : 100);
+            SDL_WaitEventTimeout(nullptr, connection || redraw ? 5 : 16);
         } else {
             SDL_Delay(5);
         }
