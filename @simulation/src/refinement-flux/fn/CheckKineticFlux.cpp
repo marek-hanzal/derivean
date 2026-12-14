@@ -1,35 +1,22 @@
 #include "refinement-flux/fn/CheckKineticFlux.hpp"
-#include "material-geometry/fn/ScaledInteger.hpp"
 #include "material-geometry/schema/ExactPosition.hpp"
-#include "matter-field/fn/ExactMaterialField.hpp"
-#include "matter-field/fn/MaterialField.hpp"
 #include "matter-field/schema/ExactMaterialFieldGeometry.hpp"
-#include "matter-field/schema/MaterialFieldQuantity.hpp"
 #include "matter-section/fn/ExactPlaneGeometry.hpp"
-#include "matter/schema/MaterialPointInput.hpp"
 #include "refinement-flux/constant/RefinementFluxTolerance.hpp"
 #include "refinement-flux/fn/EncloseReciprocalDensity.hpp"
 #include "refinement-flux/fn/FluxEnclosureOperations.hpp"
-#include "refinement-flux/schema/AffineFluxChange.hpp"
 #include "refinement-flux/schema/FluxEnclosure.hpp"
-#include "refinement-flux/schema/RefinementFluxBasis.hpp"
-#include "world-vector/schema/Vector3Double.hpp"
+#include "refinement-flux/schema/FluxKineticState.hpp"
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <expected>
-#include <optional>
 #include <string>
-#include <utility>
 
 namespace derivean::simulation::transfer::detail {
 namespace {
 using world::ExactMaterialFieldNumber;
 using world::ExactPosition;
-
-constexpr std::array momentumQuantities{world::MaterialFieldQuantity::momentumX,
-                                        world::MaterialFieldQuantity::momentumY,
-                                        world::MaterialFieldQuantity::momentumZ};
 
 FluxEnclosure boundVariance(const std::array<ExactMaterialFieldNumber, 4>& densities,
                             const std::array<ExactPosition, 4>& residuals, const ExactMaterialFieldNumber& volume) {
@@ -71,33 +58,17 @@ FluxEnclosure integrateVariance(const std::array<ExactMaterialFieldNumber, 4>& d
     return scaleEnclosure(result, 6 * volume);
 }
 
-FluxEnclosure kineticEnergy(const world::MaterialPointInput& material, const RefinementFluxBasis& basis) {
-    ExactMaterialFieldNumber mass = 0;
-    ExactPosition massGradient;
-    for (const auto& component : material.components) {
-        mass += world::rationalCoordinate(component.kilograms);
-        const auto gradient = world::exactMaterialFieldPosition(world::fieldGradient(
-            material.fieldGradients, world::MaterialFieldQuantity::componentMass, component.component));
-        for (std::size_t axis = 0; axis < gradient.size(); ++axis) {
-            massGradient[axis] += gradient[axis];
-        }
-    }
-    const auto momentum = world::exactMaterialFieldPosition(material.momentumKilogramMetersPerSecond);
-    const auto& volume = basis.geometry.volumeCubicMeters;
-    const ExactMaterialFieldNumber bulkEnergy = world::faceDotProduct(momentum, momentum) / (2 * mass);
-    std::array<ExactMaterialFieldNumber, 4> densities;
-    std::array<ExactPosition, 4> residuals;
-    for (std::size_t corner = 0; corner < densities.size(); ++corner) {
-        densities[corner] = mass / volume + world::faceDotProduct(massGradient, basis.cornerOffsets[corner]);
-    }
+} // namespace
+
+FluxEnclosure encloseKineticFlux(const FluxKineticState& state, const ExactMaterialFieldNumber& volume) {
+    const auto& densities = state.densities;
+    const auto& momentum = state.momentum;
+    const ExactMaterialFieldNumber bulkEnergy = world::faceDotProduct(momentum, momentum) / (2 * state.mass);
+    auto residuals = state.momentumDensities;
     for (std::size_t axis = 0; axis < momentum.size(); ++axis) {
-        const auto gradient =
-            world::exactMaterialFieldPosition(world::fieldGradient(material.fieldGradients, momentumQuantities[axis]));
-        const ExactMaterialFieldNumber velocity = momentum[axis] / mass;
+        const ExactMaterialFieldNumber velocity = momentum[axis] / state.mass;
         for (std::size_t corner = 0; corner < densities.size(); ++corner) {
-            residuals[corner][axis] = momentum[axis] / volume +
-                                      world::faceDotProduct(gradient, basis.cornerOffsets[corner]) -
-                                      velocity * densities[corner];
+            residuals[corner][axis] -= velocity * densities[corner];
         }
     }
     auto variance = boundVariance(densities, residuals, volume);
@@ -112,27 +83,17 @@ FluxEnclosure kineticEnergy(const world::MaterialPointInput& material, const Ref
     }
     return addEnclosures(variance, {bulkEnergy, bulkEnergy});
 }
-} // namespace
 
-std::expected<void, std::string> checkKineticFlux(const world::MaterialPointInput& before,
-                                                  const world::MaterialPointInput& after,
-                                                  const RefinementFluxBasis& basis,
-                                                  const AffineFluxChange& kineticEnergyChange,
-                                                  std::optional<FluxEnclosure>& previousEnergy) {
-    if (!previousEnergy) {
-        previousEnergy = kineticEnergy(before, basis);
-    }
-    const auto& beforeEnergy = *previousEnergy;
-    auto afterEnergy = kineticEnergy(after, basis);
-    const ExactMaterialFieldNumber lower = afterEnergy.lower - beforeEnergy.upper - kineticEnergyChange.amount;
-    const ExactMaterialFieldNumber upper = afterEnergy.upper - beforeEnergy.lower - kineticEnergyChange.amount;
+std::expected<void, std::string> checkKineticFlux(const FluxEnclosure& before, const FluxEnclosure& after,
+                                                  const ExactMaterialFieldNumber& expectedChange,
+                                                  const ExactMaterialFieldNumber& absoluteContributions) {
+    const ExactMaterialFieldNumber lower = after.lower - before.upper - expectedChange;
+    const ExactMaterialFieldNumber upper = after.upper - before.lower - expectedChange;
     const ExactMaterialFieldNumber budget =
-        (beforeEnergy.lower + afterEnergy.lower + kineticEnergyChange.absoluteContributions) /
-        relativeBalanceToleranceDenominator;
+        (before.lower + after.lower + absoluteContributions) / relativeBalanceToleranceDenominator;
     if (lower > upper || lower < -budget || upper > budget) {
         return std::unexpected("resolved kinetic energy change violates the supplied flux or exchange");
     }
-    previousEnergy = std::move(afterEnergy);
     return {};
 }
 } // namespace derivean::simulation::transfer::detail
