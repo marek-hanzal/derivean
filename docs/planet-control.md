@@ -57,7 +57,9 @@ Compare them on the same instance before comparing readings.
   `referenceRadiusMeters`, `centerOfMassMeters`, `depthMeters`, `crossings` and
   `gravityMetersPerSecondSquared`. Signed height zero is the equal-volume sphere centered
   on the center of mass. Depth zero is the exposed material boundary. Null denotes an
-  unavailable measurement. Vacuum can have a gravitational field and a negative height.
+  unavailable measurement, including temperature and pressure if an occupied
+  volume lacks thermal data. Vacuum omits material fields and can have a
+  gravitational field and a negative height.
 - Occupied readings provide `point`, `volumeCubicMeters`, `massKilograms`,
   `internalEnergyJoules`, `temperatureKelvin`, `pressurePascals`, `densityKilogramsPerCubicMeter`,
   `ironMassPercent`, `liquidMassPercent` and `components` for the containing volume.

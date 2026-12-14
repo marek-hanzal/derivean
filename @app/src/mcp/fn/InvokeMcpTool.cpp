@@ -1,7 +1,9 @@
 #include "mcp/fn/InvokeMcpTool.hpp"
 #include "mcp/fn/DescribePlanet.hpp"
+#include "mcp/fn/ListMcpTools.hpp"
 #include "mcp/fn/ParseMcpArguments.hpp"
 #include "mcp/fn/PlanetViewTools.hpp"
+#include <algorithm>
 
 namespace derivean::application {
 namespace {
@@ -64,11 +66,24 @@ nlohmann::json invokeMcpTool(const nlohmann::json& parameters, const McpTools& t
     if (!name.starts_with("game_")) {
         return nullptr;
     }
-    if (name != "game_get_state" && name != "game_screenshot" && name != "game_start_planet" &&
-        tools.planet.read().phase == Phase::empty) {
+    const auto& definitions = listMcpTools().at("tools");
+    const auto definition = std::ranges::find_if(definitions, [&](const json& tool) {
+        return tool.at("name") == name;
+    });
+    const bool missingPlanet = name != "game_get_state" && name != "game_screenshot" && name != "game_start_planet" &&
+                               tools.planet.read().phase == Phase::empty;
+    if (definition == definitions.end()) {
+        std::string message = "Unknown game tool. Use tools/list for available operations.";
+        if (missingPlanet) {
+            message += " This instance has no planet.";
+        }
+        return error(message);
+    }
+    if (missingPlanet) {
         return error("Operation unavailable. There is no planet. Use game_start_planet first.");
     }
-    const auto arguments = parseMcpArguments(parameters);
+    const auto arguments =
+        parseMcpArguments(parameters.value("arguments", json::object()), definition->at("inputSchema"));
     if (!arguments) {
         return error(arguments.error());
     }

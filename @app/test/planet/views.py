@@ -13,7 +13,17 @@ def edit(game, state, **changes):
     updated = game.call("game_set_view", **changes)
     assert sample(updated) == sample(state), updated
     assert (updated["phase"], updated["targetStep"]) == (state["phase"], state["targetStep"]), updated
-    for key in ("daylight", "longitudeRadians", "latitudeRadians", "zoom", "layer", "section"):
+    for key in (
+        "daylight",
+        "longitudeRadians",
+        "latitudeRadians",
+        "zoom",
+        "layer",
+        "section",
+        "sectionAngleRadians",
+        "sectionZoom",
+        "positionMeters",
+    ):
         if key in changes:
             assert updated["view"][key] == changes[key], (changes, updated["view"])
     if "inspectorVisible" in changes:
@@ -28,6 +38,13 @@ def capture(game, state, label):
         assert sample(result) == sample(state), (label, result, state)
         assert result["view"] == state["view"], (label, result["view"], state["view"])
         assert result["inspectorVisible"] == state["inspectorVisible"], label
+        assert result["phase"] == state["phase"] and result["targetStep"] == state["targetStep"], label
+    viewport = frame["viewport"]
+    assert frame["aspectRatio"] == viewport["width"] / viewport["height"], label
+    if state["view"]["section"]:
+        scale = (29.75, 30.25, "%") if state["view"]["layer"] == "iron" else (0, 160e9, "Pa")
+        assert frame["scale"] == dict(zip(("minimum", "maximum", "unit"), scale)), frame["scale"]
+        assert all(0 <= coordinate <= 1 for coordinate in frame["marker"]), frame
     if "reading" in frame:
         assert frame["reading"] == query(game, state), label
         assert latest["presented"]["reading"] == frame["reading"], label
@@ -42,6 +59,7 @@ def iron_color(percent):
 
 
 def pressure_color(pascals):
+    # docs/seeded-display.md and @app/test/matter/seeded-planet/Scale.hpp, linear pressure at 0/80/160 GPa.
     weight = min(1, abs(pascals - 80e9) / 80e9)
     endpoint = (43, 27, 85) if pascals < 80e9 else (242, 242, 136)
     return tuple(round(middle + weight * (end - middle)) for middle, end in zip((39, 154, 165), endpoint))
@@ -60,6 +78,11 @@ def check_pixels(game, frame, color, layer):
         check_height(reading)
         if layer == "globe":
             assert reading["depthMeters"] == 0 and len(reading["crossings"]) == 2, reading
+            entry, exit_crossing = reading["crossings"]
+            assert entry["entering"] and not exit_crossing["entering"], reading
+            assert entry["distanceMeters"] < exit_crossing["distanceMeters"], reading
+            assert entry["positionMeters"] == reading["positionMeters"] and entry["point"] == reading["point"], reading
+            # docs/seeded-display.md, Metal emission-only readback for the unlit S08 exterior at fixed exposure.
             expected = (168, 124, 78)
         else:
             assert reading["depthMeters"] > 0, reading
@@ -103,6 +126,22 @@ def pair(game, state, began=None):
     return {"readings": unseen, "empty": empty, "surface": surface, "iron": iron}
 
 
+def horizontal_span(game, state):
+    # Differences remove any translation used to keep the selected point anchored during zoom.
+    left = query(game, state, screen=[0.39, 0.5])
+    right = query(game, state, screen=[0.61, 0.5])
+    return [end - start for start, end in zip(left["positionMeters"], right["positionMeters"])]
+
+
+def check_rotation(first, second):
+    product = math.fsum(left * right for left, right in zip(first, second))
+    cosine = product / (math.hypot(*first) * math.hypot(*second))
+    ratio = math.hypot(*second) / math.hypot(*first)
+    # Allow binary64 normalization and dot-product roundoff, well below a pixel of movement.
+    assert abs(ratio - 1.125) <= 64 * math.ulp(1.0), ratio
+    assert abs(cosine - math.cos(0.36)) <= 64 * math.ulp(1.0), cosine
+
+
 def far_side(game, state):
     back = edit(game, state, section=False, longitudeRadians=LONGITUDE + math.pi, latitudeRadians=0.2, zoom=1.4)
     back = edit(game, back, screen=[0.5, 0.5])
@@ -111,7 +150,11 @@ def far_side(game, state):
     assert reading["depthMeters"] == 0 and reading["occupied"], reading
     assert reading == query(game, back, screen=[0.5, 0.5]), reading
     below = edit(game, back, depthMeters=1_000_000)
-    section = edit(game, below, section=True, sectionAngleRadians=0.36, layer="pressure")
+    # docs/planet-view.md. The same horizontal offset rotates around the chosen radius and scales as 1/zoom.
+    original = edit(game, below, section=True, sectionAngleRadians=0, sectionZoom=1.125, layer="pressure")
+    before = horizontal_span(game, original)
+    section = edit(game, original, sectionAngleRadians=0.36, sectionZoom=1)
+    check_rotation(before, horizontal_span(game, section))
     first = query(game, section)
     assert abs(first["depthMeters"] - 1_000_000) < 1e-6, first
     return section
@@ -160,7 +203,9 @@ def other_seed(game, previous):
     state = start(game, seed=43)
     assert state["runIdentity"] != previous["end"]["runIdentity"]
     initial = pair(game, state, began)
-    assert pair(game, advance(game, state, 5)) == initial
+    later = advance(game, state, 5)
+    assert pair(game, later) == initial
+    edit(game, later, inspectorVisible=False)
     assert initial["surface"] == previous["initial"]["surface"]
     assert any(
         abs(left - right) > 2

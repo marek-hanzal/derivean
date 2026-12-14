@@ -16,6 +16,9 @@ inline constexpr double maximumZoom = 32;
 [[nodiscard]] std::expected<Section, std::string> makeSection(const Source& source, const View& view,
                                                               double angleRadians);
 
+// Apply once when editing the view, before projection. A zoom change preserves the selected screen position.
+void adjustSectionZoom(const Source& source, const View& previous, View& next);
+
 [[nodiscard]] std::expected<Projection, std::string> project(const Source& source, const View& view,
                                                              double aspectRatio);
 

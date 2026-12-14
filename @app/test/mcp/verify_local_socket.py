@@ -58,6 +58,9 @@ def verify_discovery(binary):
         with connected(endpoint) as client:
             assert client.request("tools/list")["error"]["code"] == -32000
             discover(client)
+            for name, arguments in (("game_get_state", []), ("game_screenshot", None), ("game_pause", 42)):
+                response = client.request("tools/call", {"name": name, "arguments": arguments})
+                assert response["error"]["code"] == -32602, response
             client.send_raw("x" * 32769 + "\n")
             assert client.receive()["error"]["code"] == -32700
             assert client.call("game_get_state") == state(True)
@@ -131,9 +134,11 @@ def verify_start(binary, headless, inspect):
             assert window_count(process) == int(not headless)
             expected = state(headless, inspect)
             assert client.call("game_get_state") == expected
-            for tool in ("game_get_planet_cell", "game_set_view", "game_step", "game_reset", "game_save_checkpoint"):
+            for tool in ("game_get_planet_cell", "game_step", "game_reset", "game_save_checkpoint", "game_unknown"):
                 result = client.request("tools/call", {"name": tool, "arguments": {"cellIndex": 42}})["result"]
-                assert result["isError"] and "no planet" in result["content"][0]["text"] and "structuredContent" not in result
+                message = result["content"][0]["text"]
+                assert result["isError"] and "no planet" in message and "structuredContent" not in result
+                assert "Unknown game tool" in message and "tools/list" in message and "game_start_planet" not in message
             for name in NATIVE_TOOLS - {"game_get_state", "game_screenshot", "game_start_planet"}:
                 result = client.request("tools/call", {"name": name})["result"]
                 assert result["isError"] and "no planet" in result["content"][0]["text"] and "structuredContent" not in result

@@ -10,6 +10,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from readings import FIRST, check_inventory
+
 application = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(application / "test/mcp"), str(application / "tools")]
 from derivean_mcp import invoke
@@ -71,34 +73,55 @@ class Session:
         self.review = review
         self.metrics = {}
         self.last_state = None
+        self.last_reply = time.monotonic()
 
     def record(self, **observation):
         with (self.directory / "observations.jsonl").open("a") as stream:
             print(json.dumps({"seconds": time.monotonic() - self.started, **observation}, allow_nan=False), file=stream)
 
     def call(self, tool, **arguments):
+        sent = time.monotonic()
+        idle = sent - self.last_reply
         result = self.client.call(tool, arguments)
+        self.last_reply = time.monotonic()
         if tool != "game_get_state" or self.last_state != result:
-            self.record(tool=tool, arguments=arguments, result=result)
+            self.record(
+                tool=tool,
+                arguments=arguments,
+                result=result,
+                betweenRequestsSeconds=idle,
+                roundTripSeconds=self.last_reply - sent,
+            )
         self.last_state = result if tool == "game_get_state" else None
+        if result.get("worldAvailable") and tool not in ("game_screenshot", "game_query"):
+            check_inventory(result, self.metrics.setdefault("inventory", {}))
         return result
 
     def reject(self, tool, **arguments):
+        sent = time.monotonic()
         response = self.client.request("tools/call", {"name": tool, "arguments": arguments})["result"]
-        self.record(tool=tool, arguments=arguments, rejection=response)
+        self.last_reply = time.monotonic()
+        self.last_state = None
+        self.record(tool=tool, arguments=arguments, rejection=response, roundTripSeconds=self.last_reply - sent)
         assert response.get("isError") and "structuredContent" not in response, response
         assert response["content"][0]["text"].strip(), response
 
     def capture(self, label):
         frame = self.call("game_screenshot")
-        captured = time.monotonic()
+        captured = self.last_reply
         source = Path(frame["path"])
         assert source.parent == self.endpoint.parent and not source.is_symlink(), source
         destination = self.directory / f"{label}.png"
         with destination.open("xb") as stream:
             stream.write(source.read_bytes())
+        copied = time.monotonic()
         color = open_pixels(destination, frame["width"], frame["height"])
-        self.record(image=destination.name, source=str(source))
+        self.record(
+            image=destination.name,
+            source=str(source),
+            copySeconds=copied - captured,
+            decodeSeconds=time.monotonic() - copied,
+        )
         if self.review and label in ("startup", "42-0-globe"):
             print(f"Review {destination}", flush=True)
             input("Press Return after opening the PNG. ")
@@ -137,6 +160,8 @@ def observe(binary, directory, *, window=False, render=True, review=False):
                 assert not frame.get("worldAvailable") and "step" not in frame, frame
             state = game.call("game_get_state")
             assert state["headless"] is not window and not state["worldAvailable"], state
+            # No worker can publish until the first start. A query after that command may already succeed.
+            game.reject("game_query", positionMeters=FIRST)
             assert window_count(process) == int(window)
             yield game
         game.metrics["peakResidentBytes"] = reap(process)
