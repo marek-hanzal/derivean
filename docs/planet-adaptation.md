@@ -97,9 +97,17 @@ labels and exact clock, plus the locked initial configuration. Rebuild S04
 and S05 from those inputs. The immutable initial count comes from the
 original surface refinement and is independent of actual count. The current
 partition already accounts for the consumed point capacity. Contacts and
-query indices follow from the stored geometry. The production graph has
-no pending physical law or extra continuation record for this step.
-[Planet archive](planet-archive.md)
+query indices follow from the stored geometry. The production graph uses
+an empty continuation. [Planet archive](planet-archive.md)
+
+The native v2 check at the measured revision saved the same 800-owner,
+seed-42 run at k=0 and k=1. The files occupied 131,315 and 131,649 bytes.
+After decoding with one worker in place of four, the restored snapshot and
+its next committed physics encoded to exactly the same bytes as the live
+control with the run identity fixed. The next index and S05 binding energy
+also agreed. A separate generic archive control round-tripped an affine
+energy density derivative of (15, −12, 1) J/m⁴. The production graph requires
+the uniform source contract for S04 and S05.
 
 ## Native measurements
 
