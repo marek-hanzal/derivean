@@ -23,6 +23,7 @@ inline constexpr double peakMassToleranceKilograms = 1e-10;
 [[nodiscard]] std::vector<world::MaterialPointInput> peakInputs(double peakMeters, world::Vector3Double translation);
 [[nodiscard]] double expectedPeakMassKilograms(double leftMeters, double rightMeters, double peakMeters);
 void checkPeakIndexBoundary();
+void checkSpatialReadingNumerics();
 void checkPeakReadStability(const world::MatterView& source);
 
 } // namespace derivean::engine::test::spatialAccuracy::fixtures

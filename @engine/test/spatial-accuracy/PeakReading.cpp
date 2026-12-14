@@ -176,6 +176,7 @@ bool checkSpatialPeakReading() try {
                    peakDensityToleranceKilogramsPerCubicMeter + densityAllowance);
     checkPeakPartitions(moved, movedPeakMeters, translation,
                         peakMassToleranceKilograms + 0.10 * densityAllowance + 4 * coordinateSpacing);
+    checkSpatialReadingNumerics();
     return true;
 } catch (const std::exception& failure) {
     std::fprintf(stderr, "S09d peak production reads failed | %s\n", failure.what());
