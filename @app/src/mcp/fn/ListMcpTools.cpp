@@ -74,11 +74,15 @@ json definitions() {
     add("game_load_planet", "Open a saved planet at its paused boundary. Poll storage in game_get_state.",
         {{"slot", slot}}, true);
     json selection{{"positionMeters", position}, {"screen", screen}};
-    add("game_query",
-        "Inspect planet XYZ in meters, normalized screen XY from top left, or the current selection. "
-        "Set halfWidthMeters to also integrate over the surrounding cube. "
-        "Signed height is relative to the equal-volume sphere. Depth zero is the material surface.",
-        selection, true)["properties"]["halfWidthMeters"] = {{"type", "number"}, {"exclusiveMinimum", 0}};
+    const json positiveDistance{{"type", "number"}, {"exclusiveMinimum", 0}};
+    auto& query = add("game_query",
+                      "Inspect planet XYZ in meters, normalized screen XY from top left, or the current selection. "
+                      "Set halfWidthMeters to integrate over a cube or radiusMeters to find the matter volumes "
+                      "intersecting a sphere. "
+                      "Signed height is relative to the equal-volume sphere. Depth zero is the material surface.",
+                      selection, true)["properties"];
+    query["halfWidthMeters"] = positiveDistance;
+    query["radiusMeters"] = positiveDistance;
     selection.update({{"longitudeRadians", number},
                       {"latitudeRadians", number},
                       {"zoom", number},
