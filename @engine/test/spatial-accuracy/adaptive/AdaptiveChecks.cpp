@@ -19,6 +19,8 @@ bool checkAdaptiveExecution() try {
     adaptive::checkNeighborRead();
     adaptive::checkRetainedDetail();
     adaptive::checkEquivalentRequests();
+    adaptive::checkSubstepRepair();
+    adaptive::checkSubstepStateBudget();
     std::puts("S09e adaptive | repair order, rollback, replay, neighborhood and retained detail PASS");
     return true;
 } catch (const std::exception& failure) {

@@ -62,6 +62,9 @@ std::optional<refinement::RefinementCandidate> laneSpaceRequest(const world::Mat
 }
 
 refinement::RefinementCandidate laneTimeRequest(const simulation::graph::CalculationContext& context) {
+    constexpr int fullControlDurationSeconds = 2;
+    fixtures::require(context.physicalInterval.durationSeconds == fullControlDurationSeconds,
+                      "time repair must describe the full two-second lane sample");
     const auto cut = simulation::interval::bindPosition(context.interval, {1, 2}).value();
     const refinement::AccuracyRequest request{
         "lane-time",
@@ -69,8 +72,8 @@ refinement::RefinementCandidate laneTimeRequest(const simulation::graph::Calcula
         context.interval,
         laneRegion(0, 0.75),
         {"interval duration", "s", "lane time", 0, 1},
-        {refinement::ActivitySource::internalEvolution, context.physicalInterval.durationSeconds.convert_to<double>(),
-         true, "prescribed maximum interval for the lane control"},
+        {refinement::ActivitySource::internalEvolution, static_cast<double>(fullControlDurationSeconds), true,
+         "prescribed maximum interval for the lane control"},
         {refinement::RefinementAxis::time, cut},
         true,
     };
