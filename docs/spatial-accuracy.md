@@ -13,11 +13,16 @@
 | S09a, `@engine` | The archive stores original binary64 geometry and extensive fields, the exact S03 clock and graph continuation. Recovery validates the four-shell mapping and derives the index, thermodynamics, gravity and surface reference again. | The format and gameplay recovery encode the current partition. A committed coefficient, changed support, or relationship needed for continuation needs an explicit versioned persistence decision and restart proof. [Archive](planet-archive.md) · [shell validation](../@engine/src/planet-restoration/fn/RestoreInventory.cpp) |
 | S09b, `@engine`, `@render`, `@app` | The physical cut and point inspector read the committed inventory. The local view projects the same source into majority-filled cubes of edge 0.125 m. Exposed material chooses one texture and the projected cubes supply local collision. | Thin layers and gaps can disappear in the projection. Texture and collision may need their own error checks. Point, cut and volume retain physical support even when omitted by the projection. [Inspection](../@engine/src/planet-view/fn/Inspect.cpp) · [grid](voxel-grid.md) · [materials](voxel-material.md) · [collision](voxel-collision.md) |
 
-### Production planet receipt
+### Production planet measurements
 
-macOS arm64, `81bbe54f`, seed 42, refinement 1 (800 initial volumes), Deep Time step 5 of 16 with matter revision 6. The exact age is `45048474000000000 s`. Use the production [planet controls](planet-control.md) to start and pause the run, select the unlit iron section, and call `game_query` with explicit XYZ metres.
+macOS arm64, `81bbe54f`, seed 42, refinement 1 (800 initial volumes), Deep Time step 5 of 16 with matter revision 6. The exact age is `45048474000000000 s` (1,427,500,000 Julian years). Use the production [planet controls](planet-control.md) to start and pause the run, select the unlit iron section, and call `game_query` with explicit XYZ metres.
 
 At `(-2496000, 1872000, 2340000)` m and X offsets of 0, 0.0625, 0.125, 1, 1,000, 10,000 and 100,000 m, each point read returns source 403, 29.98350983348769% iron by mass and 4170.406029886776 K. The gravity magnitude changes from 6.203145926811209 to 6.203145811181861 m/s² over the first 0.125 m of X. With Y and Z fixed, X = −2269132.875 and −2269132.75 m straddle a material interface. The former still reads source 403. The latter reads source 402 with 29.983743543975876% iron and 4170.411633012158 K. An X offset of 10,000,000 m from the original point reads vacuum. The values describe one current planet and its planar geometry.
+
+
+The native volume control reads the same configuration. The largest centred axis-aligned cube at A inside owner 403 has an edge of about 306,264 m, derived from the four face planes. The checked 1 m cube at A contains 5486.825400446898 kg and 2.5339392732962265 × 10¹⁰ J. The checked 0.125 m cubes at A and its two offsets contain 10.716455860247848 kg and 49,491,001.431566924 J each. Their mean density is 5486.825400446898 kg/m³ at both scales. The native interface voxel starts at `(-2269132.875, 1872000, 2340000)` m and contains 0.001226809801432903 m³ from 402 and 0.000726315198567097 m³ from 403, with total 0.001953125 m³ and zero true exterior area. Its near-equal source densities give the same total mass at the printed precision, while its internal energy is 49,490,973.464588776 J. The vacuum cube has zero occupied volume, mass and internal energy. S01 and prepared S09b volume cuts differ by at most 2.17 × 10⁻¹⁹ m³ on this fixture.
+
+On an Apple M3 Max, one focused run measured a mean S01 index point read of 2.7 µs over 128 repetitions at A. The 1 m box took 4.1 µs for S01 inventory integration and 0.13 µs for the prepared S09b geometry read. The internal interface voxel took 11.7 ms and 1.9 µs respectively. S09b preparation for the 8 m³ region around that interface took 46 µs. The S01 timing includes physical inventory accumulation and the S09b timing returns geometry contributions, so the two times identify where work lies on this fixture, with distinct outputs and preparation costs.
 
 ## Common read contract
 
@@ -91,6 +96,27 @@ The separate `derivean-spatial-accuracy-tests` target under `@engine/test/` runs
 .out/engine/derivean-spatial-accuracy-tests
 ```
 
-Compare constant subdivision, interior reconstruction and hybrid by point and region errors, whole and split integrals, time per query and retained state. The curved control uses a unit sphere, one ray along `(1, 1, 1)` and the cap `X ≥ 0.75 m`. The sphere volume is `4π/3 m³` and the cap volume is `11π/192 m³`. The S06 builder matches the full sphere volume by scaling the polyhedral support. The resulting shapes can lie inside the reference at some locations and outside it at others. Overall volume alone cannot diagnose the stored boundary. On the paused seed-42 source the native check reads a 1 m cube, 0.125 m cubes at interior sites, an interface voxel and a vacuum cube. Compare occupied volume and component mass using the intersected supports.
+### Profile and shape measurements
+
+The profile fixture tests the same inputs with the peak at 0.35 m and at 0.62 m. Both sets of five coarse samples are all zero. All four representations integrate 0.10 kg over the metre even when the point and crop values differ. The exact crop from `peak − 0.021 m` to `peak + 0.024 m` contains 0.06966 kg. The linear and hybrid reads also match analytic point, mass and peak over seven uneven subintervals within `10⁻¹²` in each quantity's units.
+
+| Profile | Peak (kg/m³) | Maximum point error (kg/m³) | Crop mass error (kg) | State (bytes) | Point / mass and peak (ns) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Aligned constant cells | 1.75 | 0.25 | −0.00091 | 184 | 3.95 / 10.98 |
+| Uneven constant cells | 1.720740740741 | 0.717777777778 | −0.006862222222 | 168 | 3.40 / 11.14 |
+| Linear interior | 2 | ≤10⁻¹² on checked points | ≤10⁻¹² | 80 | 2.46 / 7.42 |
+| Constant background with local linear profile | 2 | ≤10⁻¹² on checked points | ≤10⁻¹² | 72 | 1.65 / 4.72 |
+
+The uneven constant cells spread 0.004408768769 kg outside the prescribed support. State bytes are the object size and any owned cell allocation in the fixture. The timings are median batches of 4,096 deterministic queries repeated 32 times per batch, five batches on an Apple M3 Max for the original peak. Only the linear and hybrid fixtures meet the same point and crop targets. Their timings cover the one-dimensional control and exclude tetrahedra, indexes and law evaluation. The controlled profile motivates low-order fields. The shape control supplies a separate reason to allow geometry to change.
+
+The shape fixture uses a unit sphere, a ray along `(1, 1, 1)` and the cap `X ≥ 0.75 m`. The reference volume is `4π/3 m³` and the cap is `11π/192 m³`, approximately 0.179987079112 m³. S06 scales each faceted shape to the full sphere volume. Facets may lie inside or outside the reference at different locations.
+
+| Stored geometry and query | Tetrahedra | Field / index bytes | Ray radius error (m) | Cap volume error (m³) | Time (µs) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Coarse, ray and one box | 20 | 3,176 / 616 | −0.060674348432 | +0.010213818281 | 9.9 |
+| Coarse, 24 points and four boxes | 20 | 3,176 / 616 | −0.060674346983 | +0.010213818281 | 6.8 |
+| Refined geometry, ray and one box | 80 | 12,296 / 1,768 | −0.022731727370 | +0.002973993845 | 17.3 |
+
+The time is the median of 32 repeated query groups in one focused macOS arm64 run on Apple M3 Max. The dense read moves the inferred crossing by 1.45 × 10⁻⁹ m on the same shape. Its cap agrees within `10⁻¹² m³`. The refined shape reduces both errors but still misses the proposed 0.005 m S09d target on this ray. The ray and cap are local checks, so they cannot certify a whole-surface or planetary geometry bound.
 
 The common read is ready for consumers after these further proofs. `@world` must demonstrate queries, boundaries and conserved fields over the same committed representation ([S09d](https://github.com/marek-hanzal/derivean/issues/504)). The executive and laws must demonstrate deterministic, reversible-on-failure remapping and mixed-resolution transfers ([S09e](https://github.com/marek-hanzal/derivean/issues/505)). Initialization, thermodynamics and gravity must distinguish geometric error from law error against an independent reference ([S09f](https://github.com/marek-hanzal/derivean/issues/506)). Recovery must preserve the partition, authority and a subsequent calculation sensitive to detail ([S09g](https://github.com/marek-hanzal/derivean/issues/507)). The game must demonstrate coherent projection, diagnostics and collision from that one authoritative world, including a partition change and a return to a site ([S09h](https://github.com/marek-hanzal/derivean/issues/508)).
