@@ -30,7 +30,7 @@ TransferModel::Result TransferModel::initialize(Configuration configuration, std
 }
 
 TransferModel::Result TransferModel::advance(const Snapshot& base, const simulation::time::PreparedSample& prepared,
-                                             WorkQueue& queue) {
+                                             WorkQueue& queue, std::stop_token) {
     const auto third = prepared.after.step == 3;
     if (third && holdThird) {
         std::exchange(holdThird, nullptr)->block();
