@@ -4,7 +4,7 @@ from fractions import Fraction
 import math
 from pathlib import Path
 
-from verify_planet_control import IDENTITY
+from verify_planet_boundary import IDENTITY
 
 
 LAYERS = {"pressureAcceleration": "m/s²", "gravityAcceleration": "m/s²",
