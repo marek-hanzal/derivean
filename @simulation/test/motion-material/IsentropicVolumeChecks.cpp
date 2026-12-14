@@ -5,6 +5,7 @@
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include <array>
+#include <numeric>
 
 namespace derivean::simulation::test {
 namespace {
@@ -62,36 +63,49 @@ void checkPoint(int& failures, std::span<const ComponentLaw> laws, const Thermod
     requireSimulationNear(failures, label.c_str(), result->bulkModulusPascals, maximum, 1.e-5 * maximum, "Pa");
 }
 
-void checkSection(int& failures, std::span<const ComponentLaw> laws) {
-    // At fixed s the three-phase interval permits volume changes at constant p.
-    constexpr std::array stocks{world::ComponentMass{ironComponent, 1.6527180092269252e20},
-                                world::ComponentMass{forsteriteComponent, 3.8954765646839978e20}};
-    const auto state = recoverFromVolumeAndEnergy(stocks, laws, 92261043008569520., 3.5326422144683074e27).value();
-    const double entropy = state.specificEntropyJoulesPerKilogramKelvin;
-    const auto ambiguous = evaluateAtPressureAndEntropy(stocks, laws, state.pressurePascals, entropy);
+void checkSection(int& failures, std::span<const ComponentLaw> laws, double entropy) {
+    const double pressure = laws.back().solidusIntersectionPascals.value();
+    const auto ambiguous = evaluateAtPressureAndEntropy(masses, laws, pressure, entropy);
     requireSimulationCondition(failures,
                                !ambiguous && ambiguous.error().failure == ThermodynamicFailure::ambiguousState,
                                "Pressure and entropy alone leave the two solids unresolved");
+    // Interpolate between two regular S04 branches 1 Pa either side of the
+    // intersection. Their deviation from constant-pressure work is quadratic.
+    const auto left = evaluateAtPressureAndEntropy(masses, laws, pressure - 1., entropy).value();
+    const auto right = evaluateAtPressureAndEntropy(masses, laws, pressure + 1., entropy).value();
+    const double middle = std::midpoint(left.volumeCubicMeters, right.volumeCubicMeters);
     for (double strain : {-1.e-6, 0., 1.e-6}) {
-        const double change = state.volumeCubicMeters * strain;
-        const auto label = std::format("Three-phase isentrope with strain {}", strain);
-        auto result = recoverIsentrope(stocks, state.volumeCubicMeters + change, entropy, strain < 0 ? 120.e9 : 160.e9);
+        const double volume = middle * (1. + strain);
+        const auto label =
+            std::format("Three-phase isentrope with strain {} at {} Pa and {} J/(kg K)", strain, pressure, entropy);
+        auto result = recoverIsentrope(masses, volume, entropy, strain < 0 ? 120.e9 : 160.e9);
         if (!result) {
             requireSimulationCondition(failures, false, (label + " " + result.error().reason).c_str());
             continue;
         }
-        requireSimulationCondition(failures,
-                                   result->pressurePascals == laws.back().solidusIntersectionPascals &&
-                                       result->bulkModulusPascals == 0.,
+        requireSimulationCondition(failures, result->pressurePascals == pressure && result->bulkModulusPascals == 0.,
                                    label.c_str());
-        const double expected = state.internalEnergyJoules - state.pressurePascals * change;
+        const double expected = left.internalEnergyJoules - pressure * (volume - left.volumeCubicMeters);
         requireSimulationNear(failures, label.c_str(), result->internalEnergyJoules, expected,
                               64 * std::numeric_limits<double>::epsilon() * expected, "J");
-        const auto replay =
-            recoverFromVolumeAndEnergy(stocks, laws, state.volumeCubicMeters + change, result->internalEnergyJoules)
-                .value();
-        requireSimulationNear(failures, label.c_str(), replay.specificEntropyJoulesPerKilogramKelvin, entropy, 1.e-9,
+        const auto replay = recoverFromVolumeAndEnergy(masses, laws, volume, result->internalEnergyJoules);
+        if (!replay) {
+            requireSimulationCondition(failures, false, (label + " " + replay.error().reason).c_str());
+            continue;
+        }
+        requireSimulationNear(failures, label.c_str(), replay->pressurePascals, pressure, .01, "Pa");
+        requireSimulationNear(failures, label.c_str(), replay->specificEntropyJoulesPerKilogramKelvin, entropy, 1.e-9,
                               "J/(kg K)");
+    }
+    for (const auto* branch : {&left, &right}) {
+        const auto result = recoverIsentrope(masses, branch->volumeCubicMeters, entropy, pressure);
+        const auto label = std::format("Leaving the three-phase interval at {} Pa", branch->pressurePascals);
+        if (!result) {
+            requireSimulationCondition(failures, false, (label + " " + result.error().reason).c_str());
+            continue;
+        }
+        requireSimulationCondition(failures, result->bulkModulusPascals > 0, label.c_str());
+        requireSimulationNear(failures, label.c_str(), result->pressurePascals, branch->pressurePascals, .01, "Pa");
     }
 }
 } // namespace
@@ -109,7 +123,18 @@ void checkIsentropicVolumes(int& failures) {
     for (double offset : {-.01, 0., .01}) {
         checkPoint(failures, laws, evaluateAtPressureAndTemperature(masses, laws, 24.e9, liquidus + offset).value());
     }
-    checkSection(failures, laws);
+    checkSection(failures, laws, entropy);
+    const auto surface = evaluateAtPressureAndEntropy(masses, laws, 1507., entropy).value();
+    const auto recovered = recoverIsentrope(masses, surface.volumeCubicMeters, entropy, 0.);
+    if (!recovered) {
+        requireSimulationCondition(failures, false, recovered.error().reason.c_str());
+    } else {
+        requireSimulationNear(failures, "Recovering from a vacuum pressure hint at 2400 K reference",
+                              recovered->pressurePascals, 1507., .01, "Pa");
+        requireSimulationCondition(
+            failures, recovered->bulkModulusPascals > 0 && !evaluateAtPressureAndEntropy(masses, laws, 1506., entropy),
+            "Near the occupied limit only the compression slope is supported");
+    }
     requireSimulationCondition(failures, !recoverIsentrope(masses, reference.volumeCubicMeters, entropy, 0.),
                                "A reference at 0 Pa cannot occupy the specified volume");
     requireSimulationCondition(failures,
