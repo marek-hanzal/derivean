@@ -54,7 +54,8 @@ void printPoint(const initialPlanet::Initialization& initial, std::size_t point,
 }
 } // namespace
 
-void inspectPoints(const initialPlanet::Initialization& initial, double referenceEntropyJoulesPerKilogramKelvin) {
+std::pair<double, double> inspectPoints(const initialPlanet::Initialization& initial,
+                                        double referenceEntropyJoulesPerKilogramKelvin) {
     const auto& planet = initial.planet;
     const auto& fields = *planet.sample->matter->fields;
     const std::size_t count = fields.extents.size();
@@ -97,9 +98,10 @@ void inspectPoints(const initialPlanet::Initialization& initial, double referenc
     }
 
     const auto& balance = initial.balance;
-    compare(balance.ironMassKilograms, iron.convert_to<double>(), "exact point Fe kg",
-            2 * epsilon * balance.ironMassKilograms);
-    compare(balance.silicateMassKilograms, silicate.convert_to<double>(), "exact point Mg2SiO4 kg",
+    const double ironKilograms = iron.convert_to<double>();
+    const double silicateKilograms = silicate.convert_to<double>();
+    compare(balance.ironMassKilograms, ironKilograms, "exact point Fe kg", 2 * epsilon * balance.ironMassKilograms);
+    compare(balance.silicateMassKilograms, silicateKilograms, "exact point Mg2SiO4 kg",
             2 * epsilon * balance.silicateMassKilograms);
     compare(balance.internalEnergyJoules, energy.convert_to<double>(), "exact point energy J",
             2 * epsilon * std::abs(balance.internalEnergyJoules));
@@ -115,8 +117,9 @@ void inspectPoints(const initialPlanet::Initialization& initial, double referenc
     checkClipping(initial);
     std::printf("S07 exact sums | Fe %.17g kg, Mg2SiO4 %.17g kg, volume %.17g m^3, internal %.17g J, "
                 "gravity %.17g J, liquid Fe %.12g kg, liquid Mg2SiO4 %.12g kg, max entropy error %.12g J/(kg K)\n",
-                iron.convert_to<double>(), silicate.convert_to<double>(), volume.convert_to<double>(),
-                energy.convert_to<double>(), balance.gravitationalEnergyJoules, liquidIron.convert_to<double>(),
-                liquidSilicate.convert_to<double>(), maximumEntropyError);
+                ironKilograms, silicateKilograms, volume.convert_to<double>(), energy.convert_to<double>(),
+                balance.gravitationalEnergyJoules, liquidIron.convert_to<double>(), liquidSilicate.convert_to<double>(),
+                maximumEntropyError);
+    return {ironKilograms, silicateKilograms};
 }
 } // namespace derivean::engine::test
