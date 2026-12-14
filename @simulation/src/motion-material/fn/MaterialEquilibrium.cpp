@@ -1,11 +1,13 @@
 #include "motion-material/fn/MaterialEquilibrium.hpp"
-#include "motion-material/fn/MaterialTrial.hpp"
+#include "isentropic/fn/MaterialTrial.hpp"
 #include <numeric>
 
 namespace derivean::simulation::motion {
 namespace {
 using namespace thermodynamics;
 using namespace thermodynamics::mixture;
+using thermodynamics::isentropic::materialTrial;
+using thermodynamics::isentropic::meltingTrial;
 
 // Use the ordinary S04 enthalpy allocation only inside its closed two-state interval.
 std::optional<PressureTrial> mixedTrial(const Composition& composition, Inventory inventory, double pressurePascals) {
@@ -35,13 +37,24 @@ bool hotBranch(const PressureTrial& trial) {
 std::optional<ThermodynamicState> tryMolten(const Composition& composition, Inventory inventory) {
     double pressure = 80.e9;
     double temperature = 4250.;
+    double previousPressure = pressure;
+    double previousTemperature = temperature;
     bool melting = false;
     for (unsigned iteration = 0; iteration < 12; ++iteration) {
         auto trial =
             melting ? mixedTrial(composition, inventory, pressure) : materialTrial(composition, pressure, temperature);
+        // A Newton proposal can cross the temperature limit at its new pressure.
+        // Backtrack both coordinates towards the last supported state of this solve.
+        if (!trial && !melting && iteration != 0) {
+            pressure = std::midpoint(previousPressure, pressure);
+            temperature = std::midpoint(previousTemperature, temperature);
+            continue;
+        }
         if (!trial) {
             return {};
         }
+        previousPressure = pressure;
+        previousTemperature = temperature;
         if (!melting && !hotBranch(*trial)) {
             melting = true;
             trial = mixedTrial(composition, inventory, pressure);

@@ -2,6 +2,7 @@
 
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "planet-motion/schema/MotionError.hpp"
+#include "planet-motion/schema/MotionResult.hpp"
 #include "spatial-index/fn/SpatialIndex.hpp"
 #include <array>
 #include <cmath>
@@ -63,6 +64,7 @@ struct LayerTotals {
     Vector3Double momentumKilogramMetersPerSecond{};
     Vector3Double angularMomentumKilogramMetersSquaredPerSecond{};
     double kineticJoules = 0;
+    double maximumSpeedMetersPerSecond = 0;
     double internalJoules = 0;
     double volumeCubicMeters = 0;
     std::array<double, 2> kilograms{};
@@ -77,6 +79,12 @@ struct Clearance {
 
 Clearance clearance(const world::MatterView& view);
 LayerPair measureLayers(const world::MaterialFields& fields);
+void checkContactBalance(const world::MatterView& start, const motion::MotionResult& result, double seconds);
+void checkClockRounding();
+void checkContactCrossings();
+void checkBoostContact();
+void checkEndpointContacts();
+void checkSlidingContact();
 void checkTriangularContact();
 void checkLayerDynamics();
 } // namespace derivean::simulation::test::motionReference::layers

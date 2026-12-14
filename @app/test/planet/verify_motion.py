@@ -16,6 +16,7 @@ from motion_diagnostics import check_displacement, check_maxima, check_peak_quer
 from motion_material import check_selection, check_trace, motion_difference, track_material
 from motion_views import inspect_motion
 from planet_diagnostics import TOOL, Diagnostic, cursor
+from readings import probes
 from restart_archives import Archives
 from restart_cases import distinct_process
 from restart_storage import STORAGE_TOOLS, load
@@ -71,12 +72,17 @@ def motion_checkpoint(game, archives, name, state, diagnostic, expected=None, pr
     return {**result, "payload": payload, "state": state, "points": points}
 
 
-def uninterrupted(game, archives, settings):
+def initial_checkpoint(game, archives, settings):
     diagnostic = Diagnostic()
     diagnostic.worldless(game)
     zero = start(game, **settings)
     diagnostic.boundary(game, zero)
     initial = motion_checkpoint(game, archives, "jump-0", zero, diagnostic, views=True)
+    return diagnostic, zero, initial
+
+
+def uninterrupted(game, archives, settings):
+    diagnostic, zero, initial = initial_checkpoint(game, archives, settings)
     began = time.monotonic()
     accepted = game.call("game_advance", **origin(zero), steps=5)
     assert accepted["runIdentity"] == zero["runIdentity"], accepted
@@ -137,7 +143,23 @@ def individual(game, archives, settings, expected):
     game.metrics.update(singleRequestSeconds=durations, diagnosticRoundTrips=diagnostic.timings())
 
 
-def verify(binary, directory, settings, review):
+def first_interval(game, archives, settings):
+    diagnostic, zero, initial = initial_checkpoint(game, archives, settings)
+    state = game.call("game_get_state")
+    assert probes(game, state) == [initial["views"][field] for field in ("near", "far")]
+    following = advance(game, zero, 1)
+    diagnostic.boundary(game, following, zero)
+    later = motion_checkpoint(game, archives, "jump-1", following, diagnostic, previous=initial["inventory"],
+                              views=True, initial=initial)
+    state = game.call("game_get_state")
+    assert probes(game, state) == [later["views"][field] for field in ("near", "far")]
+    displacement = diagnostic.current["lastInterval"]["motion"]["maximumCornerDisplacement"]
+    check_displacement(displacement, initial["points"], later["points"])
+    game.metrics["motion"] = motion_difference(initial, later)
+    game.metrics["diagnosticRoundTrips"] = diagnostic.timings()
+
+
+def verify(binary, directory, settings, review, *, first_only=False):
     archives = Archives(directory / "profile")
     options = dict(
         environment=archives.environment, review=review,
@@ -145,6 +167,9 @@ def verify(binary, directory, settings, review):
     )
     with observe(binary, directory / "writer", **options) as writer:
         writer.metrics["stepCount"] = str(settings["count"])
+        if first_only:
+            first_interval(writer, archives, settings)
+            return {"writer": writer.metrics}
         expected = uninterrupted(writer, archives, settings)
     with observe(binary, directory / "reader", **options) as reader:
         reader.metrics["stepCount"] = str(settings["count"])
@@ -163,6 +188,7 @@ def main():
     parser.add_argument("--volumes", type=int, choices=(200, 800), default=200)
     parser.add_argument("--seed", type=int, choices=(42, 43), default=42)
     parser.add_argument("--step-seconds", type=int, choices=(10, 100), default=SHORT_STEP_SECONDS)
+    parser.add_argument("--first-interval", action="store_true", help="measure only k0 and k1, without a restart")
     parser.add_argument("--review", action="store_true", help="wait for PNG inspection before reading each startup state")
     options = parser.parse_args()
     binary = options.binary.resolve(strict=True)
@@ -171,13 +197,17 @@ def main():
     ).strip()
     settings = dict(seed=options.seed, refinement=REFINEMENTS[options.volumes], count=DEEP_TIME_SECONDS // options.step_seconds)
     report = {"revision": revision, "gameSha256": digest(binary), "platform": platform.platform(), "settings": settings}
+    report["scope"] = "firstInterval" if options.first_interval else "restartAndContinuation"
     OUTPUT.mkdir(parents=True, exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix="motion-", dir=OUTPUT))
     print(directory, flush=True)
     write_report(directory, "build.json", report)
-    report["metrics"] = verify(binary, directory, settings, options.review)
+    report["metrics"] = verify(binary, directory, settings, options.review, first_only=options.first_interval)
     write_report(directory, "results.json", report)
-    print("Verified motion, projections, v2 restart and continuation", flush=True)
+    if options.first_interval:
+        print("Verified initial state and first interval projections", flush=True)
+    else:
+        print("Verified motion, projections, v2 restart and continuation", flush=True)
 
 
 if __name__ == "__main__":

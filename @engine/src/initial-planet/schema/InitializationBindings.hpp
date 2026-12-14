@@ -6,6 +6,7 @@
 #include "initial-planet/fn/VerifyCoverage.hpp"
 #include "initial-planet/fn/VerifyEquilibrium.hpp"
 #include "initial-planet/schema/Initialization.hpp"
+#include "planet-motion/fn/MotionLayout.hpp"
 
 namespace derivean::engine::initialPlanet {
 // S06 supplies an independent pressure coverage check. Only the S07 isentrope creates occupied points.
@@ -47,12 +48,28 @@ template <class Queue> struct InitializationBindings {
             return std::unexpected("S07 initialization cancelled");
         }
         auto projected = simulation::initialEquilibrium::solve(parameters, radial.shells.size(), surfaceRefinements,
-                                                               emptyMarginMeters);
+                                                               emptyMarginMeters, cancellation);
         if (!projected) {
             return std::unexpected(std::move(projected.error()));
         }
+        if (auto coverage = simulation::initialPlanet::verifyProfileCoverage(input, projected->radial); !coverage) {
+            return coverage;
+        }
         equilibrium = std::move(*projected);
-        state.points = std::move(equilibrium.geometry.points);
+        // Keep the solver's point inputs until S01, S04 and the initial forces have been checked.
+        state.points = equilibrium.geometry.points;
+        if (emptyMarginMeters == 0) {
+            std::vector<world::MaterialVolume> extents;
+            extents.reserve(state.points.size());
+            for (const auto& point : state.points) {
+                extents.push_back(point.extent);
+            }
+            const auto layout = simulation::motion::motionLayout(extents);
+            if (!layout) {
+                return std::unexpected(layout.error().reason);
+            }
+            equilibrium.geometry.layout = *layout;
+        }
         return {};
     }
 
@@ -81,7 +98,7 @@ template <class Queue> struct InitializationBindings {
             return std::unexpected(std::move(checked.error()));
         }
         auto totals =
-            verifyBalance(*fields, input.inventory, equilibrium.radial, checked->mechanics.potentialEnergyJoules);
+            verifyBalance(*fields, input.inventory, equilibrium.occupied, checked->mechanics.potentialEnergyJoules);
         if (!totals) {
             return std::unexpected(std::move(totals.error()));
         }

@@ -3,6 +3,7 @@
 #include "initial-equilibrium-column/fn/Expand.hpp"
 #include "initial-equilibrium-pressure/fn/Integrate.hpp"
 #include "initial-equilibrium/fn/Project.hpp"
+#include "initial-equilibrium/fn/Relax.hpp"
 #include "initial-planet/fn/InitialPlanet.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include <algorithm>
@@ -84,7 +85,11 @@ std::expected<bool, std::string> weigh(hydrostatic::RadialSolution& radial, std:
 } // namespace
 
 std::expected<Solution, std::string> solve(initialPlanet::Parameters parameters, std::size_t shellCount,
-                                           unsigned surfaceRefinements, double emptyMarginMeters) try {
+                                           unsigned surfaceRefinements, double emptyMarginMeters,
+                                           std::stop_token cancellation) try {
+    if (cancellation.stop_requested()) {
+        return std::unexpected("Initial equilibrium cancelled");
+    }
     if (!representable(shellCount, surfaceRefinements) || !std::isfinite(emptyMarginMeters) || emptyMarginMeters < 0) {
         return std::unexpected("Invalid initial equilibrium mesh or empty margin");
     }
@@ -97,6 +102,9 @@ std::expected<Solution, std::string> solve(initialPlanet::Parameters parameters,
         return std::unexpected(std::move(initial.error().reason));
     }
     const auto& configuration = initial->input;
+    if (configuration.layers.size() != 1 || !configuration.layers.front().specificEntropyJoulesPerKilogramKelvin) {
+        return std::unexpected("Initial equilibrium requires one isentropic layer");
+    }
     const double entropy = *configuration.layers.front().specificEntropyJoulesPerKilogramKelvin;
     auto& radial = initial->solution;
     std::vector<Column> columns(shellCount);
@@ -105,6 +113,9 @@ std::expected<Solution, std::string> solve(initialPlanet::Parameters parameters,
     }
     auto& diagnostics = radial.diagnostics;
     while (diagnostics.iterations < configuration.maximumIterations) {
+        if (cancellation.stop_requested()) {
+            return std::unexpected("Initial equilibrium cancelled");
+        }
         ++diagnostics.iterations;
         if (auto expanded = expand(radial, columns, entropy); !expanded) {
             return std::unexpected(std::move(expanded.error()));
@@ -117,7 +128,15 @@ std::expected<Solution, std::string> solve(initialPlanet::Parameters parameters,
             if (auto covered = checkProfile(radial, columns, entropy); !covered) {
                 return std::unexpected(std::move(covered.error()));
             }
-            return project(std::move(radial), columns, surfaceRefinements, emptyMarginMeters);
+            auto solution = project(std::move(radial), columns, surfaceRefinements, emptyMarginMeters);
+            if (!solution) {
+                return solution;
+            }
+            auto relaxed = relax(*solution, entropy, emptyMarginMeters, configuration.relativeTolerance, cancellation);
+            if (!relaxed) {
+                return std::unexpected(std::move(relaxed.error()));
+            }
+            return solution;
         }
     }
     return std::unexpected(std::format(

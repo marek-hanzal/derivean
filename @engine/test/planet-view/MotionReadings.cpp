@@ -15,22 +15,24 @@ using simulation::thermodynamics::ironComponent;
 constexpr world::Vector3Double site{0.25, 0.5, 0.125};
 
 // Prescribed endpoint columns test observation only. The two owners have identical component ledgers.
-world::MaterialPointInput owner(double leftMeters, double thicknessMeters, double massKilograms) {
+world::MaterialPointInput owner(double leftMeters, double thicknessMeters, double massKilograms,
+                                double ironKilograms = 4) {
     world::MaterialVolume extent{{world::Vector3Double{leftMeters, 0, 0},
                                   {leftMeters + 2, 0, 0},
                                   {leftMeters, 3, 0},
                                   {leftMeters, 0, thicknessMeters}}};
     return {extent,
-            {{ironComponent, 4}, {forsteriteComponent, massKilograms - 4}},
+            {{ironComponent, ironKilograms}, {forsteriteComponent, massKilograms - ironKilograms}},
             100,
             {30, 40, 0},
             {{world::MaterialFieldQuantity::momentumX, 0, {40, 0, 0}}}};
 }
 
-planetRun::Snapshot observation(std::uint64_t revision, double firstMassKilograms = 10) {
+planetRun::Snapshot observation(std::uint64_t revision, double firstMassKilograms = 10, double ironKilograms = 4) {
     using namespace simulation::thermodynamics;
     const bool start = revision == 1;
-    const std::array owners{owner(start ? 0 : 3, start ? 1 : 0.5, firstMassKilograms), owner(start ? 3 : 0, 1, 10)};
+    const std::array owners{owner(start ? 0 : 3, start ? 1 : 0.5, firstMassKilograms, ironKilograms),
+                            owner(start ? 3 : 0, 1, 10)};
     const auto matter = checked(world::makeMatterView(owners, revision, {{{-1, -1, -1}, {6, 4, 2}}, 1, 1024}));
     const auto time = simulation::time::deepTimeBoundary(revision - 1, Configuration{}.stepCount).value();
     auto sample = std::make_shared<const seededPlanet::Store::Sample>(seededPlanet::Store::Sample{matter, time, {}});
@@ -118,8 +120,18 @@ void checkMotionReadings() {
     compare(tracked.temperatureKelvin - fixed.materialOrigin->temperatureKelvin, 100, "temperature change K");
     const auto changed = observation(2, 9);
     require(!checked(inspect(Source{changed}, fixed)).trackedMaterial, "a child inherited an intact parent comparison");
+    const auto exchanged = observation(2, 10, 5);
+    require(!checked(inspect(Source{exchanged}, fixed)).trackedMaterial, "equal mass hid changed constituents");
+    fixed.materialOrigin->point = 2;
+    require(!checked(inspect(Source{after}, fixed)).trackedMaterial, "a missing slot substituted its current occupant");
+    fixed.materialOrigin->point = 0;
     ++fixed.materialOrigin->runIdentity;
     require(!checked(inspect(Source{after}, fixed)).trackedMaterial, "new run inherited another run's material");
+
+    auto unrelated = before;
+    unrelated.motion = after.motion;
+    require(!inspect(Source{unrelated}, {site}) && !project(Source{unrelated}, {}, 1),
+            "a different revision's equal-sized motion column was accepted");
 
     auto missing = before;
     missing.motion.reset();

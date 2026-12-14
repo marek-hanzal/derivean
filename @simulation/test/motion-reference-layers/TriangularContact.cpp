@@ -1,4 +1,5 @@
 #include "LayerChecks.hpp"
+#include "motion-contact/fn/ResolveMotionContact.hpp"
 #include "motion-reference/ReferenceGas.hpp"
 #include "planet-motion/fn/AdvanceMotion.hpp"
 #include "planet-motion/fn/FirstMotionContact.hpp"
@@ -6,10 +7,10 @@
 
 namespace derivean::simulation::test::motionReference::layers {
 namespace {
-world::MatterView opposingFaces(world::MaterialVolume lower, world::MaterialVolume upper, double lowerMetersPerSecond,
-                                double upperMetersPerSecond) {
-    const std::array pair{world::MaterialPointInput{lower, {{0, 1}}, 1, {0, 0, lowerMetersPerSecond}},
-                          world::MaterialPointInput{upper, {{0, 1}}, 1, {0, 0, upperMetersPerSecond}}};
+world::MatterView opposingFaces(world::MaterialVolume lower, world::MaterialVolume upper,
+                                Vector3Double lowerMetersPerSecond, Vector3Double upperMetersPerSecond) {
+    const std::array pair{world::MaterialPointInput{lower, {{0, 1}}, 1, lowerMetersPerSecond},
+                          world::MaterialPointInput{upper, {{0, 1}}, 1, upperMetersPerSecond}};
     return checked(world::makeMatterView(pair, 474, {{{0, 0, -1}, {1, 1, 2}}, 1, 100}), "store opposing triangles");
 }
 
@@ -24,6 +25,50 @@ void checkFace(const world::MatterView& start, std::span<const world::MaterialVo
     compare(contact->unitNormalFromFirst, {0, 0, contact->firstPoint == 0 ? 1.0 : -1.0}, rounding, "triangle normal");
 }
 
+bool resolvedImpact(const world::MatterView& start, double seconds) {
+    auto end = start->fields->extents;
+    for (std::uint32_t owner = 0; owner < end.size(); ++owner) {
+        const auto velocity = world::pointProperties(*start->fields, owner).velocityMetersPerSecond;
+        for (auto& corner : end[owner].cornersMeters) {
+            corner = world::addVectors(corner, world::scaleVector(velocity, seconds));
+        }
+    }
+    const auto contact =
+        checked(motion::firstMotionContact(start, end, std::array<std::size_t, 2>{0, 1}), "sweep closing faces");
+    require(contact.has_value(), "missed closing triangular faces");
+    return checked(motion::withinMotionContactResolution(start, *contact, end), "resolve swept impact");
+}
+
+void checkObliqueImpact(world::MaterialVolume lower, world::MaterialVolume upper, double seconds) {
+    // At 2^-53 s the faces close a one-spacing gap and slip by half a spacing.
+    const auto start = opposingFaces(lower, upper, {0, 0, 1}, {1, 0, -1});
+    const auto result =
+        checked(motion::advanceMotion(start, 475, seconds, recoverReferenceGas), "advance one-spacing oblique impact");
+    compare(result.report.elapsedSeconds, seconds, rounding * seconds, "oblique impact interval (s)");
+    // The two unit masses give inverse effective mass 16/3 per kg at the face centroid.
+    // The slip shifts the weights by at most one spacing. Reversing 2 m/s still takes 3/4 N s to roundoff.
+    compare(result.report.work.at(0).pressureImpulseKilogramMetersPerSecond, {0, 0, -0.75}, rounding,
+            "lower oblique impact impulse (N s)");
+    compare(result.report.work.at(1).pressureImpulseKilogramMetersPerSecond, {0, 0, 0.75}, rounding,
+            "upper oblique impact impulse (N s)");
+    compare(result.report.balance.angularMomentumResidualKilogramSquareMetersPerSecond, {}, rounding,
+            "oblique impact angular momentum residual (kg m^2/s)");
+    const auto& extents = result.matter->fields->extents;
+    require(extents.at(1).cornersMeters[0].coordinateZ > extents.at(0).cornersMeters[0].coordinateZ,
+            "oblique impact failed to reopen the gap");
+
+    require(resolvedImpact(opposingFaces(lower, upper, {0, 0, 1}, {2, 0, -1}), seconds / 2),
+            "rejected a one-spacing lever arm");
+    // In squared spacings the transverse arm is 1 + 2^-54, which binary64 alone would round to 1.
+    require(!resolvedImpact(opposingFaces(lower, upper, {0, 0, 1}, {2, 0x1p-26, -1}), seconds / 2),
+            "accepted a lever arm longer than one spacing");
+    for (std::size_t corner = 0; corner < 3; ++corner) {
+        upper.cornersMeters[corner].coordinateZ += 0x1p-52;
+    }
+    require(!resolvedImpact(opposingFaces(lower, upper, {0, 0, 1}, {0, 0, -1}), seconds / 2),
+            "accepted a two-spacing normal gap");
+}
+
 void checkMovingImpact() {
     // At 1 m the gap is one binary64 spacing. Contact at 2^-54 s is independent of common drift.
     constexpr double height = 1.0 + 0x1p-52;
@@ -31,7 +76,7 @@ void checkMovingImpact() {
     constexpr world::MaterialVolume lower{{{{0, 0, 1}, {1, 0, 1}, {0, 1, 1}, {0, 0, 0}}}};
     constexpr world::MaterialVolume upper{{{{0, 0, height}, {1, 0, height}, {0, 1, height}, {0, 0, 2}}}};
     const auto impact = [&](double drift) {
-        const auto start = opposingFaces(lower, upper, drift + 2, drift - 2);
+        const auto start = opposingFaces(lower, upper, {0, 0, drift + 2}, {0, 0, drift - 2});
         auto result = checked(motion::advanceMotion(start, 475, seconds, recoverReferenceGas),
                               std::format("advance one-spacing impact with drift {} m/s", drift));
         compare(result.report.elapsedSeconds, seconds, rounding * seconds, "moving impact interval (s)");
@@ -41,6 +86,7 @@ void checkMovingImpact() {
                 rounding * 8, "opposing contact impulses (N s)");
         return result.matter->fields;
     };
+    checkObliqueImpact(lower, upper, seconds);
     const auto reference = impact(0);
     const auto referenceVelocities = checked(motion::motionVelocities(*reference), "read reference velocities");
     for (double drift : {-4., 4.}) {
@@ -67,7 +113,7 @@ void checkMovingImpact() {
 void checkTriangularContact() {
     constexpr world::MaterialVolume lower{{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, -1}}}};
     constexpr world::MaterialVolume upper{{{{0, 0, 1}, {1, 0, 1}, {0, 1, 1}, {0, 0, 2}}}};
-    const auto falling = opposingFaces(lower, upper, 0, -4);
+    const auto falling = opposingFaces(lower, upper, {}, {0, 0, -4});
     auto end = falling->fields->extents;
     for (auto& corner : end[1].cornersMeters) {
         corner.coordinateZ -= 4;
@@ -76,7 +122,7 @@ void checkTriangularContact() {
 
     // One edge is shared throughout. The third vertex closes the face only at the endpoint.
     constexpr world::MaterialVolume tilted{{{{0, 0, 0}, {1, 0, 0.25}, {0, 1, 0}, {0, 0, 1}}}};
-    const auto hinged = opposingFaces(lower, tilted, 0, 0);
+    const auto hinged = opposingFaces(lower, tilted, {}, {});
     for (std::size_t component : {0, 1}) {
         const std::array<std::size_t, 2> components{0, component};
         end = hinged->fields->extents;

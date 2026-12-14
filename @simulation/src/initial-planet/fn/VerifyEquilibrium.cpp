@@ -3,10 +3,13 @@
 #include "hydrostatic-balance/fn/PressureForces.hpp"
 #include "hydrostatic-geometry/constant/LayerVolumeTolerance.hpp"
 #include "hydrostatic-graph/fn/VerifyProjection.hpp"
+#include "initial-planet/fn/VerifyCorners.hpp"
+#include "isentropic/fn/EntropySection.hpp"
 #include "isentropic/fn/Isentropic.hpp"
 #include "matter-field/fn/MaterialField.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "mixture/fn/PressureTrial.hpp"
 #include "planet-motion-force/fn/MotionForces.hpp"
 #include "planet-motion-mesh/fn/ConnectMotion.hpp"
 #include "planet-motion/fn/EvaluateMotionGravity.hpp"
@@ -17,7 +20,6 @@
 #include <cmath>
 #include <format>
 #include <limits>
-#include <map>
 
 namespace derivean::simulation::initialPlanet {
 namespace {
@@ -51,7 +53,8 @@ std::expected<void, std::string> verifyProjection(const world::MaterialFields& f
     const auto& layers = equilibrium.geometry.layerByPoint;
     const auto count = fields.extents.size();
     if (count == 0 || count != layers.size() || count != equilibrium.pressurePascalsByPoint.size() ||
-        count != material.states.size() || input.layers.size() != 1 ||
+        count != material.states.size() || count != equilibrium.geometry.points.size() ||
+        shells.size() != equilibrium.occupied.size() || input.layers.size() != 1 ||
         input.layers.front().shellCount != shells.size() ||
         !input.layers.front().specificEntropyJoulesPerKilogramKelvin || world::hasMaterialFieldGradients(fields)) {
         return std::unexpected("Incomplete S07 equilibrium or nonuniform S01 fields");
@@ -61,12 +64,9 @@ std::expected<void, std::string> verifyProjection(const world::MaterialFields& f
     const auto& layer = input.layers.front();
     std::size_t point = 0;
     for (std::size_t index = 0; index < shells.size(); ++index) {
-        const auto& shell = shells[index];
-        const double kilograms = world::componentMassKilograms(shell.components);
+        const auto& shell = equilibrium.occupied[index];
+        const double kilograms = world::componentMassKilograms(shells[index].components);
         world::CompensatedSum occupied, mass, energy, absoluteEnergy;
-        // A shell has up to three column means. Reuse only forward solves at identical pressures
-        // and composition. The S04 inverse was run independently on every actual tetrahedron.
-        std::map<double, thermodynamics::ThermodynamicState> references;
         while (point < count && layers[point] == index) {
             const auto reject = [&](const std::string& reason) {
                 return std::unexpected(std::format("S07 shell {} point {}. {}", index, point, reason));
@@ -81,20 +81,32 @@ std::expected<void, std::string> verifyProjection(const world::MaterialFields& f
                 return reject(std::format("invalid pressure {} Pa, recovered {} Pa or shell mass {} kg", pressure,
                                           state.pressurePascals, kilograms));
             }
-            const auto [entry, inserted] = references.try_emplace(pressure);
-            auto& reference = entry->second;
-            if (inserted) {
-                auto forward = thermodynamics::evaluateAtPressureAndEntropy(
-                    shell.components, laws, pressure, *layer.specificEntropyJoulesPerKilogramKelvin);
-                if (!forward) {
-                    return reject(forward.error().reason);
-                }
-                reference = std::move(*forward);
+            const auto& source = equilibrium.geometry.points[point];
+            if (source.extent.cornersMeters != fields.extents[point].cornersMeters) {
+                return reject("S01 differs from the equilibrium geometry");
             }
-            const double share = properties.volumeCubicMeters * reference.densityKilogramsPerCubicMeter / kilograms;
-            const double joules = properties.massKilograms * (reference.internalEnergyJoules / kilograms);
-            const auto error =
-                hydrostatic::binding::compareRecoveredPoint(fields, properties, state, shell, reference, share, joules);
+            const double entropy = *layer.specificEntropyJoulesPerKilogramKelvin;
+            auto reference = thermodynamics::evaluateAtPressureAndEntropy(source.components, laws, pressure, entropy);
+            // At the three-phase intersection p and s alone leave one free phase share. S01 fixes V.
+            if (!reference && reference.error().failure == thermodynamics::ThermodynamicFailure::ambiguousState &&
+                pressure == laws.back().solidusIntersectionPascals) {
+                const auto composition = thermodynamics::mixture::bindComposition(source.components, laws);
+                if (!composition) {
+                    return reject(composition.error().reason);
+                }
+                const auto volume = properties.volumeCubicMeters;
+                reference = thermodynamics::isentropic::entropySection(*composition, pressure, entropy, volume);
+                if (reference && !(std::abs(reference->volumeCubicMeters - volume) <=
+                                   thermodynamics::mixture::volumeTolerance({volume, source.internalEnergyJoules}))) {
+                    return reject(std::format("Three-phase volume {} m³ does not cover {} m³ at {} Pa",
+                                              reference->volumeCubicMeters, volume, pressure));
+                }
+            }
+            if (!reference) {
+                return reject(reference.error().reason);
+            }
+            const auto error = hydrostatic::binding::compareRecoveredPoint(fields, properties, state, source.components,
+                                                                           *reference, 1., source.internalEnergyJoules);
             if (!error.empty()) {
                 return reject(error);
             }
@@ -146,6 +158,7 @@ std::expected<hydrostatic::HydrostaticBalance, std::string> verifyEquilibrium(
     }
     auto& mechanics = gravity->mechanics;
     if (!mechanics.field || mechanics.field->fields != fields || mechanics.volumes.size() != fields->extents.size() ||
+        mechanics.field->massesKilograms.size() != fields->extents.size() ||
         gravity->cornerForcesNewtons.size() != fields->extents.size()) {
         return std::unexpected("S07 gravity does not belong to the initial fields");
     }
@@ -161,10 +174,14 @@ std::expected<hydrostatic::HydrostaticBalance, std::string> verifyEquilibrium(
     // mass solve. The unprojected gravitational integral stays with S05 for energy and field queries.
     std::vector<world::Vector3Double> pressureNewtons, gravityNewtons;
     const auto& masses = mechanics.field->massesKilograms;
+    if (forces->averages.size() != masses.size() ||
+        forces->accelerationMetersPerSecondSquared.size() != masses.size()) {
+        return std::unexpected("Incomplete S07 motion acceleration columns");
+    }
     pressureNewtons.reserve(masses.size());
     gravityNewtons.reserve(masses.size());
     for (std::size_t point = 0; point < masses.size(); ++point) {
-        const auto& acceleration = forces->averages.at(point);
+        const auto& acceleration = forces->averages[point];
         pressureNewtons.push_back(scaleVector(acceleration.pressureMetersPerSecondSquared, masses[point]));
         gravityNewtons.push_back(scaleVector(acceleration.gravityMetersPerSecondSquared, masses[point]));
     }
@@ -174,6 +191,12 @@ std::expected<hydrostatic::HydrostaticBalance, std::string> verifyEquilibrium(
         const auto& failure = diagnostics.error();
         return std::unexpected(failure.diagnostics ? "S07 " + failure.reason : locate(failure));
     }
-    return hydrostatic::HydrostaticBalance{std::move(mechanics), std::move(pressureNewtons), *diagnostics};
+    const auto corners = verifyCorners(forces->accelerationMetersPerSecondSquared,
+                                       forces->gravityMetersPerSecondSquared, *shells, maximumRelativeForceResidual);
+    if (!corners) {
+        return std::unexpected(std::move(corners.error()));
+    }
+    return hydrostatic::HydrostaticBalance{std::move(mechanics), std::move(pressureNewtons), std::move(gravityNewtons),
+                                           *diagnostics, *corners};
 }
 } // namespace derivean::simulation::initialPlanet

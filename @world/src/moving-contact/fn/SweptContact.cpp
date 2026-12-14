@@ -1,8 +1,10 @@
 #include "moving-contact/fn/SweptContact.hpp"
 #include "moving-contact/constant/ContactAxes.hpp"
 #include "moving-contact/fn/ContactLocation.hpp"
+#include "moving-contact/fn/SubdivideProjections.hpp"
 #include <algorithm>
 #include <numeric>
+#include <tuple>
 #include <vector>
 
 namespace derivean::world::moving {
@@ -92,51 +94,15 @@ SearchResult locate(const CornerPaths& paths, const Projections& projections, do
     return std::unexpected("could not resolve a common contact feature");
 }
 
-Projections subdivide(const Projections& projections, bool right) {
-    Projections child;
-    child.reserve(projections.size());
-    for (const auto& projection : projections) {
-        // Two opposite strict signs rule out this axis throughout the open interval.
-        int direction = 0;
-        bool impossible = false;
-        for (const auto& entry : projection.distances) {
-            const auto& values = entry.second;
-            if (values.front() == 0 || values.back() == 0) {
-                continue;
-            }
-            const int sign = values.front().sign();
-            if (std::ranges::none_of(values, [&](const Integer& value) {
-                    return value.sign() == -sign;
-                })) {
-                if (direction == -sign) {
-                    impossible = true;
-                    break;
-                }
-                direction = sign;
-            }
-        }
-        if (impossible) {
-            continue;
-        }
-        auto& part = child.emplace_back(projection.axis, decltype(AxisProjection::distances){});
-        part.distances.reserve(projection.distances.size());
-        for (const auto& [edge, values] : projection.distances) {
-            part.distances.emplace_back(edge, halfInterval(values, right));
-        }
-    }
-    return child;
-}
-
 SearchResult bracketedContact(const CornerPaths& paths, const Projections& projections, double lower, double upper,
                               bool strict) {
     if (!separated(projections, Portion::end, strict)) {
         return locate(paths, projections, lower, upper);
     }
     // A grazing instant can lie strictly between adjacent binary64 times.
-    // Prove strict separation before the candidate and exact closed contact there.
-    for (std::size_t index = 0; strict && index < projections.size(); ++index) {
+    for (std::size_t index = 0; index < projections.size(); ++index) {
         const auto& axis = projections[index];
-        const int direction = separation(axis, Portion::start, true);
+        const int direction = separation(axis, Portion::start, strict);
         if (direction == 0) {
             continue;
         }
@@ -151,7 +117,22 @@ SearchResult bracketedContact(const CornerPaths& paths, const Projections& proje
                     distance.second = prefixInterval(distance.second, *local);
                 }
             }
-            if (separation(prefix[index], Portion::throughout, false) != 0 && !separated(prefix, Portion::end, true)) {
+            if (separation(prefix[index], Portion::throughout, false) == 0) {
+                continue;
+            }
+            if (!strict) {
+                // An existing contact may persist through a double root. Certify the same nonzero
+                // axis on the split and on each side. Reverse the cubic for the suffix.
+                auto suffix = axis;
+                for (auto& distance : suffix.distances) {
+                    std::ranges::reverse(distance.second);
+                    distance.second = prefixInterval(distance.second, 1 - *local);
+                }
+                if (separation(prefix[index], Portion::end, false) != 0 &&
+                    separation(suffix, Portion::throughout, false) != 0) {
+                    return std::nullopt;
+                }
+            } else if (!separated(prefix, Portion::end, true)) {
                 const auto start = rationalCoordinate(lower);
                 auto event = contactLocation(paths, prefix[index], direction, lower,
                                              start + (rationalCoordinate(upper) - start) * *local);
@@ -164,26 +145,42 @@ SearchResult bracketedContact(const CornerPaths& paths, const Projections& proje
     return std::unexpected("contact chronology unresolved within one binary64 spacing");
 }
 
-SearchResult search(const CornerPaths& paths, const Projections& projections, double lower, double upper, bool strict,
-                    unsigned depth) {
-    if (separated(projections, Portion::throughout, strict)) {
-        return std::nullopt;
+SearchResult search(const CornerPaths& paths, Projections root, bool strict) {
+    // A positive gap can close before 2^-128 of the drift. Visit earlier intervals first until
+    // adjacent binary64 bounds, keeping the call stack independent of the exponent (docs/motion-boost.md).
+    std::vector<std::tuple<double, double, Projections>> pending;
+    pending.emplace_back(0, 1, std::move(root));
+    while (!pending.empty()) {
+        auto [lower, upper, projections] = std::move(pending.back());
+        pending.pop_back();
+        if (separated(projections, Portion::throughout, strict)) {
+            continue;
+        }
+        if (!separated(projections, Portion::afterStart, false)) {
+            return locate(paths, projections, lower, lower);
+        }
+        const double middle = std::midpoint(lower, upper);
+        if (middle == lower || middle == upper) {
+            auto result = bracketedContact(paths, projections, lower, upper, strict);
+            if (!result) {
+                return result;
+            }
+            if (!*result) {
+                continue;
+            }
+            if ((*result)->timeFraction == 0 && (*result)->sampleFraction > 0) {
+                return std::unexpected("positive contact fraction below binary64 range");
+            }
+            return result;
+        }
+        // An impact by the midpoint excludes the later half from the first-contact query.
+        auto left = subdivideProjections(projections, false);
+        if (separated(left, Portion::end, strict)) {
+            pending.emplace_back(middle, upper, subdivideProjections(projections, true));
+        }
+        pending.emplace_back(lower, middle, std::move(left));
     }
-    if (!separated(projections, Portion::afterStart, false)) {
-        return locate(paths, projections, lower, lower);
-    }
-    const double middle = std::midpoint(lower, upper);
-    if (middle == lower || middle == upper) {
-        return bracketedContact(paths, projections, lower, upper, strict);
-    }
-    if (depth == 0) {
-        return std::unexpected("contact fraction exceeds subdivision precision");
-    }
-    auto left = search(paths, subdivide(projections, false), lower, middle, strict, depth - 1);
-    if (!left || left->has_value()) {
-        return left;
-    }
-    return search(paths, subdivide(projections, true), middle, upper, strict, depth - 1);
+    return std::nullopt;
 }
 } // namespace
 
@@ -197,10 +194,11 @@ std::expected<std::optional<ContactInstant>, std::string> sweptContact(const Cor
     if (separatedThroughout(paths, knownTouch)) {
         return std::nullopt;
     }
-    const auto projections = distances(paths);
+    auto projections = distances(paths);
     const bool strict = separated(projections, Portion::afterStart, true);
-    auto result = search(paths, projections, 0, 1, strict, 128);
-    if (!result || *result || strict || separated(projections, Portion::afterEnd, false)) {
+    const bool closesAtEnd = !strict && !separated(projections, Portion::afterEnd, false);
+    auto result = search(paths, std::move(projections), strict);
+    if (!result || *result || !closesAtEnd) {
         return result;
     }
     // A persistent edge or vertex can close into a face precisely at the end of the drift.
@@ -209,6 +207,19 @@ std::expected<std::optional<ContactInstant>, std::string> sweptContact(const Cor
         path.front() = path.back();
     }
     return locate(endpoint, distances(endpoint), 1, 1);
+}
+
+bool closesImmediately(const MaterialVolume& first, const MaterialVolume& second,
+                       const std::array<Vector3Double, 4>& firstRates,
+                       const std::array<Vector3Double, 4>& secondRates) {
+    // (1-s)x + s v is a positive common scaling of x + t v with t=s/(1-s).
+    // Only the right-hand sign at zero matters. No rounded x + epsilon * v is needed.
+    CornerPaths paths;
+    for (std::size_t corner = 0; corner < 4; ++corner) {
+        paths[corner] = {first.cornersMeters[corner], firstRates[corner]};
+        paths[corner + 4] = {second.cornersMeters[corner], secondRates[corner]};
+    }
+    return !separated(distances(paths), Portion::afterStart, false);
 }
 
 std::optional<ContactInstant> touchingFeature(const MaterialVolume& first, const MaterialVolume& second) {

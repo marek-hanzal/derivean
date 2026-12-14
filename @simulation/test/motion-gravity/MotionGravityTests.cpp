@@ -2,6 +2,7 @@
 #include "gravity-spheres/SphereChecks.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "motion-gravity-interaction/constant/CloseQuadrature.hpp"
+#include "motion-gravity/SameGravity.hpp"
 #include "planet-motion/fn/EvaluateMotionGravity.hpp"
 #include <format>
 
@@ -134,6 +135,50 @@ void checkIsolated(int& failures) {
     requireSimulationCondition(failures, !motion::evaluateMotionGravity({}), "A missing candidate has no gravity");
 }
 
+void checkBatch(int& failures) {
+    // 92 sources give 4,186 pairs. The first 4,096 slots end inside a row.
+    std::vector<MaterialPointInput> points;
+    for (std::size_t point = 0; point < 92; ++point) {
+        auto extent = lower;
+        for (auto& corner : extent.cornersMeters) {
+            corner.coordinateX += 8.0 * point;
+        }
+        points.push_back({extent, {{1, 1000.0 + point}}, 0, {}});
+    }
+    const auto fields = assemble(points);
+    const auto direct = solve(fields);
+    std::size_t batches = 0;
+    std::size_t evaluations = 0;
+    const auto reverse = motion::evaluateMotionGravity(fields, {}, [&](std::size_t count, const auto& evaluate) {
+        ++batches;
+        for (std::size_t remaining = count; remaining > 0; --remaining) {
+            evaluate(remaining - 1);
+            ++evaluations;
+        }
+    });
+    requireSimulationCondition(failures,
+                               batches > 1 && evaluations == 4186 && reverse && sameMotionGravity(direct, *reverse),
+                               "Reversing 4186 pair evaluations preserves every S05 integral bit");
+    std::stop_source cancellation;
+    const auto cancelled =
+        motion::evaluateMotionGravity(fields, cancellation.get_token(), [&](std::size_t count, const auto& evaluate) {
+            for (std::size_t index = 0; index < count; ++index) {
+                evaluate(index);
+                if (index == 0) {
+                    cancellation.request_stop();
+                }
+            }
+        });
+    requireSimulationCondition(failures, !cancelled && cancelled.error().reason == "Motion gravity cancelled",
+                               "Cancellation after the first pair discards the whole batch");
+    const auto failed = motion::evaluateMotionGravity(fields, {}, [](std::size_t, const auto& evaluate) {
+        evaluate(0);
+        throw std::runtime_error("Worker batch failed");
+    });
+    requireSimulationCondition(failures, !failed && failed.error().reason == "Worker batch failed",
+                               "Worker failure after one result cannot publish partial gravity");
+}
+
 void checkCloseRule(int& failures) {
     // All degree-14 barycentric moments imply the lower orders by the partition of unity.
     double maximumRelativeError = 0;
@@ -169,6 +214,7 @@ int runMotionGravityTests() {
     int failures = 0;
     checkCloseRule(failures);
     checkIsolated(failures);
+    checkBatch(failures);
     for (double gapMeters : {0.0, 0.5, 1.0, 1.875, 4.0}) {
         checkPair(failures, gapMeters);
     }

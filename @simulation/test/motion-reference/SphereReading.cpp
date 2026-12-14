@@ -18,6 +18,12 @@ Corners readVelocities(const world::MaterialFields& fields, std::uint32_t point)
         if (!sample || !sample->velocityMetersPerSecond) {
             throw std::runtime_error("Missing material velocity on sphere point " + std::to_string(point));
         }
+        // Affine traces are positive on the whole face if they are positive at its vertices.
+        if (!(sample->internalEnergyJoulesPerCubicMeter > 0) ||
+            !std::isfinite(sample->internalEnergyJoulesPerCubicMeter)) {
+            throw std::runtime_error("Nonpositive or nonfinite gas energy at a corner of point " +
+                                     std::to_string(point));
+        }
         velocities[corner] = *sample->velocityMetersPerSecond;
     }
     return velocities;

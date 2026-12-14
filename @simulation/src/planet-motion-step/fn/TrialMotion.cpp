@@ -21,15 +21,26 @@ std::unexpected<MotionError> shorten(MotionError error, double durationSeconds) 
     return std::unexpected(std::move(error));
 }
 
+void includeImpact(std::span<MotionWork> accumulated, std::span<const MotionWork> impulses) {
+    for (std::size_t point = 0; point < impulses.size(); ++point) {
+        auto& total = accumulated[point];
+        const auto& addition = impulses[point];
+        total.pressureWorkJoules += addition.pressureWorkJoules;
+        total.pressureImpulseKilogramMetersPerSecond =
+            addVectors(total.pressureImpulseKilogramMetersPerSecond, addition.pressureImpulseKilogramMetersPerSecond);
+    }
+}
+
 std::expected<MotionStage, MotionError> impact(const MotionStage& current, std::uint64_t revision,
-                                               const MotionContact& contact, std::span<MotionWork> accumulated,
-                                               MaterialProvider material, std::stop_token cancellation,
+                                               std::span<const MotionContact> contacts,
+                                               std::span<MotionWork> accumulated, MaterialProvider material,
+                                               std::stop_token cancellation,
                                                std::span<const world::MaterialVolume> witness = {}) {
     auto velocities = current.mesh.velocities;
     std::vector<MotionWork> impulses(velocities.size());
     const auto resolved =
-        resolveMotionContact(current.matter, contact, current.mesh, current.gravity.mechanics.field->massesKilograms,
-                             velocities, impulses, witness);
+        resolveMotionContacts(current.matter, contacts, current.mesh, current.gravity.mechanics.field->massesKilograms,
+                              velocities, impulses, witness, cancellation);
     if (!resolved) {
         return std::unexpected(resolved.error());
     }
@@ -45,10 +56,7 @@ std::expected<MotionStage, MotionError> impact(const MotionStage& current, std::
     if (!checked) {
         return std::unexpected(checked.error());
     }
-    for (std::size_t point = 0; point < impulses.size(); ++point) {
-        auto& impulse = accumulated[point].pressureImpulseKilogramMetersPerSecond;
-        impulse = addVectors(impulse, impulses[point].pressureImpulseKilogramMetersPerSecond);
-    }
+    includeImpact(accumulated, impulses);
     return updated;
 }
 
@@ -56,13 +64,13 @@ std::expected<MotionStepTrial, MotionError> moveFromBoundary(const MotionStage& 
                                                              double durationSeconds, MaterialProvider material,
                                                              std::stop_token cancellation, double maximumRelativeError,
                                                              const Volumes& predictor) {
-    const auto predicted = predictMiddle(start, revision, predictor, material, cancellation);
+    const auto predicted = predictMiddle(start, revision, durationSeconds, predictor, material, cancellation);
     if (!predicted) {
         auto error = predicted.error();
         error.elapsedSeconds = 0.5 * durationSeconds;
         return shorten(std::move(error), durationSeconds);
     }
-    const auto& middle = *predicted ? **predicted : start;
+    const auto& middle = *predicted;
     const auto [middleLimit, middlePoint] = stableDuration(middle);
     if (durationSeconds > middleLimit) {
         return shorten(MotionError{"midpoint motion exceeds acoustic or deformation limit", middlePoint},
@@ -77,12 +85,12 @@ std::expected<MotionStepTrial, MotionError> moveFromBoundary(const MotionStage& 
     if (!volumes) {
         return shorten(volumes.error(), durationSeconds);
     }
-    const auto contact = firstMotionContact(start.matter, *volumes, start.mesh.components, cancellation);
-    if (!contact) {
-        return shorten(contact.error(), durationSeconds);
+    const auto contacts = firstMotionContacts(start.matter, *volumes, start.mesh.components, cancellation);
+    if (!contacts) {
+        return shorten(contacts.error(), durationSeconds);
     }
-    if (*contact && (*contact)->timeFraction < 1) {
-        return refineContactTime(start, revision, **contact, durationSeconds, material, cancellation);
+    if (!contacts->empty() && contacts->front().timeFraction < 1) {
+        return refineContactTime(start, revision, contacts->front(), durationSeconds, material, cancellation);
     }
     const auto candidate = movedInventory(start, revision, *volumes, finalVelocities, work);
     if (!candidate) {
@@ -97,7 +105,7 @@ std::expected<MotionStepTrial, MotionError> moveFromBoundary(const MotionStage& 
     if (durationSeconds > endLimit) {
         return shorten(MotionError{"endpoint motion exceeds acoustic or deformation limit", endPoint}, durationSeconds);
     }
-    const auto [error, point] = motionError(start, middle, *end, durationSeconds);
+    const auto [error, point] = motionError(start, middle, *end, durationSeconds, work);
     if (error > maximumRelativeError) {
         return shorten(MotionError{"motion impulse or swept volume exceeds error limit", point}, durationSeconds);
     }
@@ -105,9 +113,9 @@ std::expected<MotionStepTrial, MotionError> moveFromBoundary(const MotionStage& 
     if (!balance) {
         return shorten(balance.error(), durationSeconds);
     }
-    if (*contact) {
+    if (!contacts->empty()) {
         // The smooth drift, the instantaneous collision and their composition must each balance.
-        auto updated = impact(*end, revision, **contact, work, material, cancellation);
+        auto updated = impact(*end, revision, *contacts, work, material, cancellation);
         if (!updated) {
             updated.error().elapsedSeconds = durationSeconds;
             return shorten(std::move(updated.error()), durationSeconds);
@@ -134,20 +142,18 @@ std::expected<MotionStepTrial, MotionError> trialMotion(const MotionStage& start
         if (!predictor) {
             return shorten(predictor.error(), durationSeconds);
         }
-        auto contact = firstMotionContact(active.matter, *predictor, active.mesh.components, cancellation);
-        if (!contact) {
-            return std::unexpected(contact.error());
+        auto contacts = firstMotionContacts(active.matter, *predictor, active.mesh.components, cancellation);
+        if (!contacts) {
+            // A shorter physical trial can resolve a positive hit too close to the start of this chord.
+            return shorten(contacts.error(), durationSeconds);
         }
-        if (!*contact) {
+        if (contacts->empty()) {
             auto result = moveFromBoundary(active, revision, durationSeconds, material, cancellation,
                                            maximumRelativeError, *predictor);
             if (!result || !afterImpact) {
                 return result;
             }
-            for (std::size_t point = 0; point < impulses.size(); ++point) {
-                auto& impulse = result->work[point].pressureImpulseKilogramMetersPerSecond;
-                impulse = addVectors(impulse, impulses[point].pressureImpulseKilogramMetersPerSecond);
-            }
+            includeImpact(result->work, impulses);
             auto balance = checkMotionBalance(start.gravity.mechanics, result->end.gravity.mechanics, durationSeconds,
                                               result->work);
             if (!balance) {
@@ -157,20 +163,23 @@ std::expected<MotionStepTrial, MotionError> trialMotion(const MotionStage& start
             return result;
         }
         std::span<const world::MaterialVolume> witness;
-        if ((*contact)->timeFraction > 0) {
-            // A new trial can re-enter a certified contact inside one rounding interval of the surface.
-            // Keep the full predicted path so the impulse is evaluated at the swept feature.
-            const std::expected<bool, MotionError> atBoundary =
-                withinMotionContactResolution(active.matter, **contact, *predictor);
-            if (!atBoundary) {
-                return std::unexpected(atBoundary.error());
-            }
-            if (!*atBoundary) {
-                return refineContactTime(active, revision, **contact, half, material, cancellation);
+        if (contacts->front().timeFraction > 0) {
+            // Each pair needs its own proof on the same trajectory, even at an identical impact time.
+            for (const auto& contact : *contacts) {
+                const bool sameComponent =
+                    active.mesh.components[contact.firstPoint] == active.mesh.components[contact.secondPoint];
+                const auto atBoundary =
+                    withinMotionContactResolution(active.matter, contact, *predictor, sameComponent);
+                if (!atBoundary) {
+                    return std::unexpected(atBoundary.error());
+                }
+                if (!*atBoundary) {
+                    return refineContactTime(active, revision, contact, half, material, cancellation);
+                }
             }
             witness = *predictor;
         }
-        auto updated = impact(active, revision, **contact, impulses, material, cancellation, witness);
+        auto updated = impact(active, revision, *contacts, impulses, material, cancellation, witness);
         if (!updated) {
             return std::unexpected(updated.error());
         }

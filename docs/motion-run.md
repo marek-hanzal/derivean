@@ -68,9 +68,10 @@ For an interval that needs a cut, the executive estimates admission using
 the [local stable duration](../@simulation/src/planet-motion-stage/fn/StepResolution.cpp)
 and any smaller configured step limit. It reserves one step for each pending
 sibling. If the requested seconds exceed the remaining step count times the
-current limit in seconds, it rejects the request. This is a conservative
-work policy at the present rates. Future rates can change in either direction.
-Both the number of accepted steps and the number of subdivisions are bounded.
+current limit in seconds, it rejects the request. This conservative work
+estimate can refuse an interval which would fit if the stable duration grew
+during expansion or rebound. A shorter local duration can still exhaust
+the budget after admission.
 The [production limit](../@simulation/src/planet-motion/schema/MotionLimits.hpp)
 is 4,096 steps. The law and the graph permit up to 24 retries at an unchanged
 start. No duration is credited for a rejected trial.
@@ -91,6 +92,72 @@ root. A smaller requested interval can place the split at a new starting
 boundary. A state outside S04 validity can still fail at any resolution.
 Reducing the step duration cannot extend the range of a material law.
 
+The graph keeps each unsupported material trial together with the end of
+the corresponding unresolved parent interval. A shorter attempt may succeed.
+The diagnostic expires when the whole parent interval is covered.
+If the root fails, the terminal failure and the last still relevant S04
+trial are reported separately. An unsuccessful predictor contributes no
+elapsed time, impulse or work to the published run.
+
+The [standalone motion call](../@simulation/src/planet-motion/fn/AdvanceMotion.cpp)
+uses the same duration convention. It subtracts accepted offsets exactly
+and rounds the remaining duration for the last evaluation. The rounded
+elapsed time is only a reading. At `6e6c753c`, accumulating rounded times
+could exhaust ten steps after seven accepted tenths of 2⁻¹⁰ s. The
+[gas control](../@simulation/test/motion-reference-layers/ClockRounding.cpp)
+also compares thirds to a prescribed partition in units of 2⁻⁶⁴ s.
+
+## Starting from the projected S07 inventory
+
+At `980a9e2e`, run two independent release CPU processes on macOS arm64.
+Use a two-participant queue, seed 42, four shells, amplitude 0.01,
+`N = 14415511680000000` and surface refinement 0 or 1. Time
+`PlanetModel::initialize` and six successive `PlanetModel::advance` calls
+with `prepareDeepTimeSample`. Retain the previous snapshot until its
+successor is ready. Read wall time with a steady clock and CPU time from
+the difference in user plus system time reported by `getrusage`.
+Process peak resident bytes are cumulative at the end of each call.
+S09e bytes cover the peak retained material and index payload of that sample.
+
+| Volumes | Physical seconds | Substeps | Wall s | CPU s | Process peak bytes | S09e bytes | Maximum mean speed (m/s) | Maximum corner displacement (m) |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 200 | Start | 0 | 1.769 | 1.087 | 4,308,992 | — | 0 | — |
+| 200 | 0–10 | 1 | 1.694 | 0.876 | 5,603,328 | 189,664 | 1.989 | 33.389 |
+| 200 | 50–60 | 1 | 2.232 | 1.259 | 6,471,680 | 214,752 | 11.368 | 353.091 |
+| 800 | Start | 0 | 8.137 | 5.397 | 6,897,664 | — | 0 | — |
+| 800 | 0–10 | 1 | 5.739 | 4.719 | 8,912,896 | 757,936 | 2.783 | 29.854 |
+| 800 | 50–60 | 1 | 23.219 | 7.296 | 11,681,792 | 856,096 | 16.360 | 325.287 |
+
+Both initial [volume-equivalent radii](surface-height.md) were 6,307,097.577 m.
+At rest, the largest owner-mean accelerations were 0.198891 and 0.278264 m/s².
+Mean speed uses the norm of owner momentum divided by its mass. The first
+interval starts in relative quiet. The sixth has faster material and larger
+displacement. The same corner 3 of owner 82 or 658 respectively moved
+farthest in both windows. Interior corners participate in this maximum.
+All twelve samples passed without cuts or spatial repairs. The largest
+absolute energy residual divided by actual exchange was 4.45 × 10⁻⁷ and
+3.49 × 10⁻⁷ respectively. These observations cannot establish long-term
+stability or attribute the motion to composition alone.
+
+Over the six steps, mean wall times were 2.243 and 10.680 s. The shared
+host delayed some steps considerably. Multiplying each mean by `N` and
+dividing by 31,557,600 s per Julian year gives about 1.02 and 4.88 billion
+wall-clock years. This cost illustration assumes unchanged resolution,
+step count, host load and cost per step, with no later rejection. It
+excludes graphics and storage. No geological interval was skipped.
+
+On 200 volumes the first 10 s split into four equal steps changed the
+maximum corner displacement from 33.3894 to 33.3686 m. The greatest
+position difference between matching corners was 0.074613 m. Across
+owners, differences in mean velocity and pressure reached 0.00793638 m/s
+and 134,422 Pa. This measures sensitivity to the timestep only.
+
+At `N = 1441551168000000` both 100 s roots passed in seven steps each.
+Maximum pressure after 200 s was 152.5431 GPa. For `N = 1` and `N = 8`,
+the initial 16.3571 s limit at point 50 rejected both oversized requests.
+The archive, cancellation, pause and Day Time checks below also passed
+on this inventory.
+
 ## Historical controls with the initial planet at c6c27ce5
 
 All measurements below use the original S07/S08 at `c6c27ce5`, with
@@ -102,13 +169,9 @@ check, and `3be8556f` the mode and subdivision controls.
 
 ### Initial column check
 
-Compare the pressure recovered from the original S08 fields and the S05
-binding energy in the motion stage with the corresponding S08 initialization
-columns on the same inventory. Use four shells, the default mixing amplitude
-and `evaluateStage` directly on `initial.sample->matter`. The table gives
-the largest absolute relative pressure difference over all owners and the
-absolute relative difference in total binding energy. Each denominator is
-the corresponding S08 value.
+Run `evaluateStage` directly on `initial.sample->matter`. Relative to
+the S08 initialization columns, take the maximum absolute relative difference
+in pressure and absolute relative change in S05 binding energy.
 
 | Seed | Volumes | Pressure | Binding energy | Initial duration limit (s) |
 | ---: | ---: | ---: | ---: | ---: |
@@ -116,114 +179,57 @@ the corresponding S08 value.
 | 43 | 200 | 4.04121 × 10⁻¹⁴ | 7.39259 × 10⁻⁹ | 16.9604 |
 | 42 | 800 | 3.54161 × 10⁻¹⁴ | 3.51195 × 10⁻⁸ | 11.2943 |
 
-The small differences are in the recovered columns. S01 matter, velocities
-and the S03 clock remain unchanged. The S10 stage is used consistently for
-the first interval and restoration to avoid a change of integration method
-in the measured energy balance.
-
 ### Measurements
 
-Release CPU checks on macOS arm64 used seed 42, four shells, zero surface
-refinements, 200 initial tetrahedra, the default S08 amplitude and two queue
-participants. Times vary with concurrent load. These measurements cover the
-first seconds of this discretization. They cannot establish hydrostatic
-stability or the validity of later material states.
+Release CPU checks used macOS arm64, seed 42, four shells, 200 tetrahedra,
+default S08 mixing and two participants unless specified.
 
-* Start with `N = 14415511680000000`. Prepare six successive Deep Time
-  samples. With 10 s per sample the run reached 60 s and revision 7. A
-  standalone run at `ecb37430` before retaining the last stage took 8.54 s including
-  initialization and used 7,569,408 peak resident bytes. Each sample
-  accepted one interval. The largest displacement of a material corner in
-  the fifth interval was 6,883.62 m. This statistic includes interior
-  corners. It cannot measure free-surface motion on its own.
-* Round-trip the v2 archive at steps 0, 4 and 6. The restored snapshots
-  retained acceleration and had no previous work receipt. From step 4
-  compute the next 10 s both directly and after restoration with one
-  participant for decoding. With the new run identity normalized, the
-  complete step-5 archives matched byte for byte. The check used a single
-  process. The [restart control](../@engine/test/planet-restart/verify.py)
-  covers the separate-process procedure.
-* On the original snapshot, use `planetDerivation` and set
-  `motionLimits.maximumSubstepSeconds = 3`. Give each call to
-  `executeSample` a budget of one evaluation. Request cancellation once
-  `acceptedIntervals == 1`. The store retained revision 1, time 0 and
-  identical archived state. Restart from that store without cancellation.
-  After 27 pauses, the four intervals of 3, 3, 3 and 1 s produced one
-  publication at 10 s, revision 2. Including the archive checks, this
-  process took 25.65 s and 8,634,368 peak resident bytes.
-* Use the [final boundary control](../@engine/test/planet-restart/FinalIntervalControl.hpp)
-  to copy the moving step-1 state to the last Deep Time boundary as an
-  independent test input. Enter Day Time through `computeBoundary`. A
-  request for 144,155,116,800,000,000 s failed and retained the complete
-  archive. A new 10 s request with one participant reached exactly
+* Six 10 s samples at `ecb37430` each took one step, reaching revision 7
+  in 8.54 s including initialization, using 7,569,408 peak resident bytes.
+  The maximum corner displacement in the fifth interval was 6,883.62 m.
+* In one process, round-trip v2 at steps 0, 4 and 6. The restored snapshots
+  retained acceleration and cleared work. At step 4, restore with one
+  participant and compute another 10 s. Normalizing the run identity gave
+  identical bytes to uninterrupted step 5. See the [separate-process
+  control](../@engine/test/planet-restart/verify.py).
+* On the original snapshot, set `motionLimits.maximumSubstepSeconds = 3`
+  and give `executeSample` one evaluation per call. Cancel after one private
+  acceptance. The archive retained revision 1 at 0 s byte for byte.
+  Retrying from the same store took 27 pauses and four steps of 3, 3, 3
+  and 1 s to publish revision 2 at 10 s. With the archive checks, this
+  took 25.65 s and 8,634,368 peak resident bytes.
+* The [final boundary control](../@engine/test/planet-restart/FinalIntervalControl.hpp)
+  placed the moving step-1 state at the end of Deep Time as an independent
+  test input. After entering Day Time, an oversized request failed without
+  changing the archive. A new 10 s request with one participant reached
   144,155,116,800,000,010 s. After normalizing clock and revision, its
-  archived physical state matched the second Deep Time step with two
-  participants byte for byte. The process took 9.13 s and 7,995,392 peak
-  resident bytes. The control does not evolve the intervening ages.
-* Repeat the first 100 s with `N = 1441551168000000`. Use the same S03
-  budget of one evaluation per call. In a separate comparison driver,
-  release the private stage at each pause for one run and leave it intact
-  for another. Both runs took seven accepted intervals and six cuts, from
-  4.83032 to 16.1206 s per accepted interval, with no spatial repair.
-  The v2 archive, per-owner work, impulses, endpoint acceleration and
-  balance matched byte for byte. The signed energy residual divided by
-  actual exchange was −1.31318 × 10⁻⁵. The S09e peak retained payload was
-  196,832 bytes in both cases. Time just the execution from the prepared
-  starting snapshot through publication. Measure the complete process with
-  `/usr/bin/time -l`.
+  archived physical state matched the second Deep Time step byte for byte.
+* For 100 s at `N = 1441551168000000`, give S03 one evaluation per call.
+  Release the private stage at each pause in one comparison driver. Both
+  runs took seven steps of 4.83032–16.1206 s, six cuts and no spatial repair.
+  The archive, work, impulses, acceleration and balance matched byte for byte.
+  Energy residual divided by exchange was −1.31318 × 10⁻⁵. Both retained
+  196,832 peak S09e bytes. Time execution from the prepared snapshot
+  through publication. Measure the complete process with `/usr/bin/time -l`.
 
 | Use of the last stage | Seconds for 100 s | Peak process bytes |
 | --- | ---: | ---: |
 | Recompute after each pause | 12.565 | 7,962,624 |
 | Retain within this attempt | 6.473 | 7,651,328 |
 
-Holding the measured 100 s cost and resolution fixed for the full Deep Time
-duration would take about 296 million Julian years on this CPU. This linear
-cost estimate omits changes of state, finer steps and later failures.
-It illustrates the limits of explicit integration at geological scales.
+At point 35, the initial limit was 16.969068565787868 s. Requests
+with `N = 1` and `N = 8` exceeded 4,096 steps at that rate. Both
+failed on the first assessment in 0.42 and 0.50 s after initialization.
 
-With `N = 1` and `N = 8`, the initial limit at point 35 was
-16.969068565787868 s. Both requests exceeded 4,096 steps at that rate.
-They failed at the first assessment in 0.42 and 0.50 s respectively, after
-initialization. The exact requested durations were 144,155,116,800,000,000
-and 18,019,389,600,000,000 s.
+Setting `motionLimits.maximumSubstepSeconds` to 2.5 instead of 10
+changed the maximum displacement over the first 10 s from 799.531 to
+798.693 m, with 0.841828 m maximum position difference.
 
-### Sensitivity to time subdivision
-
-Keep the original 200-volume state, seed 42 and first 10 s sample fixed.
-In a separate calculation driver, set
-`planetDerivation(...).motionLimits.maximumSubstepSeconds` to 5 and then 2.5
-before starting S03. For every initial owner and corner, compare the final
-position to the single 10 s calculation and measure the velocity difference
-from each owner's total momentum divided by its mass. Compare the endpoint
-S04 pressures. Take the maximum of each quantity independently.
-
-| Intervals over 10 s | Maximum displacement (m) | Maximum position difference (m) | Maximum mean velocity difference (m/s) | Maximum pressure difference (Pa) |
-| --- | ---: | ---: | ---: | ---: |
-| 1 × 10 s | 799.531 | 0 | 0 | 0 |
-| 2 × 5 s | 798.860 | 0.673685 | 0.0703755 | 805,845 |
-| 4 × 2.5 s | 798.693 | 0.841828 | 0.0878041 | 1,005,200 |
-
-The largest mean speed at four steps was 25.2953 m/s. The observed motion
-persists under both refinements. The differences measure sensitivity to
-the temporal subdivision only. The local mechanical acceptance criterion
-does not bound the relative error in every derived reading. The combined
-comparison took 17.89 s and 8,159,232 peak resident bytes.
-
-### The 800-volume desktop preset
-
-On the same CPU with two participants, seed 42, four shells, **one**
-surface refinement, default mixing and `N = 14415511680000000`, a direct
-evaluation of `stableDuration` on the initial stage gave 11.2943 s at
-point 122. The first 10 s sample therefore passed the initial duration
-test. It also passed the midpoint and endpoint checks in one accepted
-step, with zero cuts, zero spatial repairs and maximum relative error
-2.13182 × 10⁻⁵. Initialization took 7.76 s and that sample took 6.81 s.
-Peak process size was 11,911,168 bytes. The greatest material corner
-displacement in those 10 s was 758.062 m. This is a separate calculation
-on its own geometry. The limit depends on the state at each evaluation.
-Later samples can require cuts or fail, and the 10 s choice does not
-remove an initial force imbalance.
+With 800 volumes and one surface refinement the initial limit at point
+122 was 11.2943 s. The first 10 s passed in one step without repair,
+with maximum relative error 2.13182 × 10⁻⁵ and maximum displacement
+758.062 m. Initialization took 7.76 s and the sample 6.81 s. The process
+used 11,911,168 peak resident bytes.
 
 ### Rejected material trials
 
@@ -236,11 +242,9 @@ domain. This records a failed trial. It establishes neither a measured
 pressure above the limit nor the exact instant at which a physical solution
 would reach it. Different subdivisions visit different trial states.
 
-The graph keeps each unsupported material trial together with the end of
-the corresponding unresolved parent interval. A shorter attempt may succeed.
-The diagnostic expires when the whole parent interval is covered.
-If the root fails, the terminal failure and the last still relevant S04
-trial are reported separately. An unsuccessful predictor contributes no
-elapsed time, impulse or work to the published run. For this historical initial state,
-the last valid publication stayed at 100 s. A successful beginning with six
-10 s samples covers only 60 s.
+In the `e1a9bf02` PlanetModel run the second 100 s root exhausted its
+subdivision budget near 110.74255120998644 s. The last trial of
+2.14657 × 10⁻¹⁶ s failed the pressure-work check. The terminal message
+also retained point 3's earlier S04 failure at 6.25474018011688576 × 10¹⁷ m³
+and 3.049950689074402 × 10²⁸ J. After rejection the complete v2 archive
+still matched revision 2 at exactly 100 s byte for byte.

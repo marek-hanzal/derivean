@@ -52,7 +52,10 @@ only the resulting S01 inventory. The reader never adds the radial profile
 or a second copy of the pre-exchange inventory. Its S04 material column
 checks every owner's volume, density, energy and phase masses against S01.
 S05 uses those same owners and masses. Capture rejects a different source
-object even when the fields have identical values.
+object even when the fields have identical values. It also checks
+[the snapshot binding](../@engine/src/planet-run/schema/Snapshot.hpp) of
+the motion report to these fields. Replacing the report by a copy with
+identical accelerations breaks that binding and prevents capture.
 
 Let ε denote binary64 epsilon and d the number of owners added. The relative
 mass allowance is 2⁻⁴⁰ + (32 + d) ε. It includes the enforced S07 projection

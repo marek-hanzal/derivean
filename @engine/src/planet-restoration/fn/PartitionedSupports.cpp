@@ -52,8 +52,8 @@ std::optional<Edge> splitEdge(const Corners& retained, const Corners& appended, 
     return edge;
 }
 
-std::vector<Siblings> sharedEdge(const Incidence& owners, std::span<const Corners> corners, Position inserted,
-                                 std::size_t initialPointCount) {
+std::optional<Edge> sharedEdge(const Incidence& owners, std::span<const Corners> corners, Position inserted,
+                               std::size_t initialPointCount, std::vector<Siblings>& pairs) {
     const auto& incident = owners.at(inserted);
     if (incident.empty() || incident.size() % 2 != 0) {
         return {};
@@ -63,7 +63,6 @@ std::vector<Siblings> sharedEdge(const Incidence& owners, std::span<const Corner
     auto retained = incident.begin();
     auto appended = std::next(retained, static_cast<std::ptrdiff_t>(incident.size() / 2));
     std::optional<Edge> common;
-    std::vector<Siblings> result;
     for (; appended != incident.end(); ++appended, ++retained) {
         if (*appended < initialPointCount) {
             return {};
@@ -73,7 +72,7 @@ std::vector<Siblings> sharedEdge(const Incidence& owners, std::span<const Corner
             return {};
         }
         common = edge;
-        result.emplace_back(*retained, *appended);
+        pairs.emplace_back(*retained, *appended);
     }
     // A missing pair can leave an intact copy of the bisected edge in the same fan.
     for (const auto point : owners.at(common->front())) {
@@ -81,7 +80,7 @@ std::vector<Siblings> sharedEdge(const Incidence& owners, std::span<const Corner
             return {};
         }
     }
-    return result;
+    return common;
 }
 
 void foldEdge(Incidence& owners, std::span<Corners> corners, Position inserted, std::span<const Siblings> pairs) {
@@ -129,22 +128,31 @@ std::expected<void, std::string> checkPartition(const world::MaterialFields& fie
         if (corners[point] == Corners{}) {
             continue;
         }
-        std::vector<Siblings> pairs;
-        Position inserted{};
-        for (std::size_t lower = 0; lower < 3; ++lower) {
-            const auto vertex = corners[point][lower];
-            auto candidate = sharedEdge(owners, corners, vertex, initialPointCount);
-            if (!candidate.empty()) {
-                if (!pairs.empty()) {
-                    return std::unexpected(std::format("Ambiguous S09e motion edge at point {}", point));
-                }
-                pairs = std::move(candidate);
-                inserted = vertex;
-            }
+        std::array<std::optional<Edge>, 3> edges;
+        std::array<std::vector<Siblings>, 3> pairings;
+        for (std::size_t lower = 0; lower < edges.size(); ++lower) {
+            edges[lower] = sharedEdge(owners, corners, corners[point][lower], initialPointCount, pairings[lower]);
         }
-        if (pairs.empty()) {
+        // A transverse split can leave both generations locally pairable. A vertex used as an
+        // endpoint of another split predates it and must survive until that split is folded.
+        std::optional<std::size_t> selected;
+        for (std::size_t lower = 0; lower < edges.size(); ++lower) {
+            const auto usedByAnotherSplit = [&](const auto& edge) {
+                return edge && std::ranges::contains(*edge, corners[point][lower]);
+            };
+            if (!edges[lower] || std::ranges::any_of(edges, usedByAnotherSplit)) {
+                continue;
+            }
+            if (selected) {
+                return std::unexpected(std::format("Ambiguous S09e motion edge at point {}", point));
+            }
+            selected = lower;
+        }
+        if (!selected) {
             return std::unexpected(std::format("Incomplete S09e motion edge at point {}", point));
         }
+        const auto inserted = corners[point][*selected];
+        const auto& pairs = pairings[*selected];
         for (const auto& pair : pairs) {
             if (layers[pair.first] != layers[pair.second] || !sameComposition(fields, pair, tolerance)) {
                 return std::unexpected(std::format("Inconsistent S09e layer or composition at point {}", pair.second));

@@ -5,6 +5,7 @@
 #include "motion-reference/ExactMotion.hpp"
 #include "motion-reference/ReferenceGas.hpp"
 #include <algorithm>
+#include <limits>
 
 namespace derivean::simulation::test::motionReference {
 namespace {
@@ -17,7 +18,26 @@ void update(double& maximum, double value) {
     maximum = std::max(maximum, std::abs(value));
 }
 
-void inspectSurface(SphereProfile& profile, const SphereSample& sample, std::uint32_t point, double radiusMeters) {
+// Independent four-point volume quadrature for this exposed owner's initial pressure.
+double initialOuterPressurePascals(const world::MaterialVolume& cell, double multiplier) {
+    const auto& corners = cell.cornersMeters;
+    const auto sum = addVectors(addVectors(corners[1], corners[2]), corners[3]);
+    double squared = computeVectorLengthSquared(sum);
+    for (unsigned corner = 1; corner < 4; ++corner) {
+        squared += computeVectorLengthSquared(corners[corner]);
+    }
+    const double referenceSquared = squared / 12;
+    const auto center = volumeCentroid(cell);
+    double mean = 0;
+    for (const auto& corner : corners) {
+        const auto offset = scaleVector(subtractVectors(corner, center), 1 / std::sqrt(5.0));
+        mean += (1 - computeVectorLengthSquared(addVectors(center, offset)) / referenceSquared) / 4;
+    }
+    return mean * multiplier * centralPressurePascals();
+}
+
+void inspectSurface(SphereProfile& profile, const SphereSample& sample, std::uint32_t point, double radiusMeters,
+                    double expectedPascals) {
     const auto& fields = *sample.state.matter->fields;
     const auto& corners = fields.extents[point].cornersMeters;
     // The last tetrahedron in every sector has vertices 1, 2 and 3 on the initially exposed face.
@@ -28,7 +48,18 @@ void inspectSurface(SphereProfile& profile, const SphereSample& sample, std::uin
     if (!trace) {
         throw std::runtime_error("Sphere surface gas trace: " + trace.error());
     }
-    update(profile.boundaryPressurePascals, (heatCapacityRatio - 1) * trace->internalEnergyJoulesPerCubicMeter);
+    const double pascals = (heatCapacityRatio - 1) * trace->internalEnergyJoulesPerCubicMeter;
+    if (!(pascals > 0 && expectedPascals > 0)) {
+        throw std::runtime_error("Nonpositive gas pressure on exposed sphere point " + std::to_string(point));
+    }
+    const double relativeError = pascals / expectedPascals - 1;
+    if (!std::isfinite(relativeError)) {
+        throw std::runtime_error("Nonfinite surface pressure error on sphere point " + std::to_string(point));
+    }
+    profile.boundaryPressurePascals = std::max(profile.boundaryPressurePascals, pascals);
+    if (std::abs(relativeError) > std::abs(profile.signedBoundaryPressureError)) {
+        profile.signedBoundaryPressureError = relativeError;
+    }
 }
 
 Vector3Double velocityInBody(const SphereSample& sample, std::size_t point, std::size_t corner) {
@@ -55,14 +86,47 @@ void reportProbe(const SphereSample& sample, std::size_t point, bool exposed) {
                 sample.state.material.at(point).pressurePascals);
 }
 
-bool crossedInitialCell(const world::SpatialLayout& layout, Vector3Double position, Vector3Double translated) {
-    const auto delta = subtractVectors(position, layout.coverage.lowerMeters);
-    const auto moved = subtractVectors(translated, layout.coverage.lowerMeters);
-    const auto cell = [&](double coordinate) {
-        return std::floor(coordinate / layout.cellWidthMeters);
+// The S01 lattice is anchored at world zero. Coverage bounds only clip its extent.
+// Check the actual owner entry for an interior sample, avoiding ambiguous corners on shared boundaries.
+auto indexedCell(const SphereSample& sample, std::uint32_t point) {
+    const auto& snapshot = *sample.state.matter;
+    if (!(snapshot.layout.cellWidthMeters > 0) || !std::isfinite(snapshot.layout.cellWidthMeters)) {
+        throw std::runtime_error("Invalid motion reference cell width");
+    }
+    const auto center = volumeCentroid(snapshot.fields->extents.at(point));
+    const auto coordinate = [&](double meters) {
+        const double cell = std::floor(meters / snapshot.layout.cellWidthMeters);
+        if (!std::isfinite(cell) || cell < std::numeric_limits<std::int32_t>::min() ||
+            cell > std::numeric_limits<std::int32_t>::max()) {
+            throw std::runtime_error("Invalid motion reference cell coordinate");
+        }
+        return static_cast<std::int32_t>(cell);
     };
-    return cell(delta.coordinateX) != cell(moved.coordinateX) || cell(delta.coordinateY) != cell(moved.coordinateY) ||
-           cell(delta.coordinateZ) != cell(moved.coordinateZ);
+    const world::SpatialEntry entry{
+        {coordinate(center.coordinateX), coordinate(center.coordinateY), coordinate(center.coordinateZ)}, point};
+    if (!std::ranges::binary_search(snapshot.entries, entry)) {
+        throw std::runtime_error("Missing active sphere index entry at point " + std::to_string(point));
+    }
+    return entry.cell;
+}
+
+void countCrossings(const SphereTrajectory& original, const SphereTrajectory& translated, std::size_t index,
+                    std::uint32_t point, std::array<std::size_t, 3>& crossings) {
+    const auto control = indexedCell(original[index], point);
+    const auto moving = indexedCell(translated[index], point);
+    if (index == 0) {
+        return;
+    }
+    const auto previousControl = indexedCell(original[index - 1], point);
+    const auto previousMoving = indexedCell(translated[index - 1], point);
+    for (std::size_t axis = 0; axis < crossings.size(); ++axis) {
+        // The zero plane remains a cell boundary even when the working width changes.
+        const bool negative = control[axis] < 0;
+        if ((previousControl[axis] < 0) == negative && (previousMoving[axis] < 0) == negative &&
+            (moving[axis] < 0) != negative) {
+            ++crossings[axis];
+        }
+    }
 }
 } // namespace
 
@@ -77,7 +141,9 @@ SphereProfile measureProfile(const SphereSample& initial, const SphereSample& sa
         update(profile.relativePressureError, sample.state.material.at(point).pressurePascals / expectedPressure - 1);
         const bool exposed = (point + 1) % outerPointStride == 0;
         if (exposed) {
-            inspectSurface(profile, sample, point, initialRadiusMeters() * exact.lengthFactor);
+            const double initialPascals = initialOuterPressurePascals(reference[point], inventory.pressureMultiplier);
+            inspectSurface(profile, sample, point, initialRadiusMeters() * exact.lengthFactor,
+                           initialPascals * exact.pressureFactor);
         }
         for (std::size_t corner = 0; corner < 4; ++corner) {
             const auto start = reference[point].cornersMeters[corner];
@@ -115,14 +181,16 @@ void compareTrajectories(const SphereTrajectory& original, const SphereTrajector
         (!translated && longestSubstepSeconds(other) > 0.5 * longestSubstepSeconds(original))) {
         throw std::runtime_error("Unequal sample count or ineffective substep refinement");
     }
-    const auto& layout = original.front().state.matter->layout;
-    std::size_t crossings = 0;
+    std::array<std::size_t, 3> crossings{};
     double distanceMeters = 0, speedMetersPerSecond = 0, pressurePascals = 0;
     for (std::size_t index = 0; index < original.size(); ++index) {
         const auto& first = original[index];
         const auto& second = other[index];
         compare("observation time", second.reading.seconds, first.reading.seconds, 0, "s");
-        for (std::size_t point = 0; point < first.state.material.size(); ++point) {
+        for (std::uint32_t point = 0; point < first.state.material.size(); ++point) {
+            if (translated) {
+                countCrossings(original, other, index, point, crossings);
+            }
             update(pressurePascals,
                    first.state.material[point].pressurePascals - second.state.material.at(point).pressurePascals);
             for (std::size_t corner = 0; corner < 4; ++corner) {
@@ -132,17 +200,16 @@ void compareTrajectories(const SphereTrajectory& original, const SphereTrajector
                 update(speedMetersPerSecond,
                        computeVectorLength(subtractVectors(velocityInBody(first, point, corner),
                                                            velocityInBody(second, point, corner))));
-                if (translated &&
-                    crossedInitialCell(layout, position, addVectors(moved, second.reading.centerMeters))) {
-                    ++crossings;
-                }
             }
         }
     }
-    std::printf("%s differences %.9g m %.9g m/s %.9g Pa initial cell changes %zu\n",
-                translated ? "boost" : "subdivision", distanceMeters, speedMetersPerSecond, pressurePascals, crossings);
-    if (translated && crossings == 0) {
-        throw std::runtime_error("Translation never crossed the initial spatial partition");
+    std::printf("%s differences %.9g m %.9g m/s %.9g Pa\n", translated ? "boost" : "subdivision", distanceMeters,
+                speedMetersPerSecond, pressurePascals);
+    if (translated) {
+        std::printf("active index crossings X %zu Y %zu Z %zu\n", crossings[0], crossings[1], crossings[2]);
+        if (std::ranges::find(crossings, 0) != crossings.end()) {
+            throw std::runtime_error("Translation missed an active working partition plane");
+        }
     }
     const double allowance = translated ? 1e-9 : 0.005;
     compare("body displacement difference", distanceMeters, 0, allowance * initialRadiusMeters(), "m");

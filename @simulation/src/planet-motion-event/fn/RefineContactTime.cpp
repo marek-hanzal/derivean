@@ -77,6 +77,10 @@ std::unexpected<MotionError> refineContactTime(const MotionStage& start, std::ui
                                                const MotionContact& contact, double sweptSeconds,
                                                MaterialProvider material, std::stop_token cancellation) {
     const double original = sweptSeconds * contact.timeFraction;
+    if (!(original > 0)) {
+        // The acceleration constraint has already acted. There is no positive interval to bracket.
+        return std::unexpected(MotionError{"unresolved initial contact after normal reaction", contact.firstPoint});
+    }
     const auto request = [&](double seconds) {
         return std::unexpected(MotionError{"motion reaches a new material contact", contact.firstPoint, 0,
                                            seconds > 0 && seconds < sweptSeconds ? seconds : sweptSeconds * 0.5});
@@ -94,14 +98,14 @@ std::unexpected<MotionError> refineContactTime(const MotionStage& start, std::ui
         if (!half) {
             break;
         }
-        const auto middle = predictMiddle(start, revision, *half, material, cancellation);
+        const auto middle = predictMiddle(start, revision, seconds, *half, material, cancellation);
         if (!middle) {
             if (cancellation.stop_requested()) {
                 return std::unexpected(middle.error());
             }
             break;
         }
-        pressureKick(start, *middle ? **middle : start, seconds, finalVelocities, averageVelocities, work);
+        pressureKick(start, *middle, seconds, finalVelocities, averageVelocities, work);
         auto result = safeDuration(start, contact, averageVelocities, seconds, sweptSeconds, cancellation);
         if (!result) {
             return std::unexpected(result.error());

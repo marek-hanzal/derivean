@@ -173,6 +173,11 @@ void checkTransfers() {
 
 void checkMotionLayers() {
     layers::checkTransfers();
+    layers::checkClockRounding();
+    layers::checkContactCrossings();
+    layers::checkBoostContact();
+    layers::checkEndpointContacts();
+    layers::checkSlidingContact();
     layers::checkLayerDynamics();
 }
 } // namespace derivean::simulation::test::motionReference

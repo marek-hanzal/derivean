@@ -76,7 +76,7 @@ std::expected<Solution, std::string> project(hydrostatic::RadialSolution radial,
     if (!geometry) {
         return std::unexpected(std::move(geometry.error().reason));
     }
-    Solution result{std::move(radial), std::move(*geometry), {}};
+    Solution result{std::move(radial), std::move(*geometry), {}, {}};
     if (auto distributed = distribute(result, columns); !distributed) {
         return std::unexpected(std::move(distributed.error()));
     }

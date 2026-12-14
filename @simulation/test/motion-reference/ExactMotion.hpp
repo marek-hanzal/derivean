@@ -2,6 +2,7 @@
 #include "motion-reference/SphereConditions.hpp"
 #include <numeric>
 #include <optional>
+#include <stdexcept>
 
 namespace derivean::simulation::test::motionReference {
 struct ExactMotion {
@@ -11,6 +12,9 @@ struct ExactMotion {
 };
 
 inline std::optional<double> firstTurnSeconds(double pressureMultiplier) {
+    if (!(pressureMultiplier > 0 && pressureMultiplier < 2)) {
+        throw std::invalid_argument("Bound sphere requires a pressure multiplier strictly between zero and two");
+    }
     if (pressureMultiplier == 1) {
         return std::nullopt;
     }
@@ -20,6 +24,9 @@ inline std::optional<double> firstTurnSeconds(double pressureMultiplier) {
 // One oscillation of the exact solution derived in docs/motion-sphere.md. The material callback never sees this.
 inline ExactMotion exactMotion(double pressureMultiplier, double seconds) {
     const auto turnSeconds = firstTurnSeconds(pressureMultiplier);
+    if (!std::isfinite(seconds) || seconds < 0 || (turnSeconds && seconds > 2 * *turnSeconds)) {
+        throw std::invalid_argument("Sphere time outside the first oscillation");
+    }
     if (seconds == 0 || !turnSeconds) {
         return {1, 0, 1};
     }
