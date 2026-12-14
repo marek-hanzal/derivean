@@ -5,6 +5,10 @@
 #include "thermodynamics/schema/ThermodynamicState.hpp"
 
 namespace derivean::simulation::hydrostatic {
+// Forward evaluation only, for comparing the requested shell phases with the independent point recovery.
+[[nodiscard]] std::expected<thermodynamics::ThermodynamicState, thermodynamics::ThermodynamicError>
+evaluateMaterialState(const MaterialRequest& request);
+
 [[nodiscard]] std::expected<MaterialResponse, thermodynamics::ThermodynamicError> evaluateMaterial(
     const MaterialRequest& request);
 
