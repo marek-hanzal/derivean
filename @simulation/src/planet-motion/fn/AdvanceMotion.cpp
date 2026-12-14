@@ -72,6 +72,7 @@ std::expected<MotionResult, MotionError> advanceMotion(const world::MatterView& 
     }
     const auto initial = stage->gravity.mechanics;
     report.work.resize(start->fields->extents.size());
+    std::optional<MotionError> materialLimit;
     while (report.elapsedSeconds < durationSeconds) {
         const double remaining = durationSeconds - report.elapsedSeconds;
         auto seconds = chooseDuration(*stage, remaining, limits, report);
@@ -81,7 +82,8 @@ std::expected<MotionResult, MotionError> advanceMotion(const world::MatterView& 
         for (unsigned attempt = 0;; ++attempt) {
             const double next = *seconds == remaining ? durationSeconds : report.elapsedSeconds + *seconds;
             if (!(next > report.elapsedSeconds) || !(*seconds * 0.5 > 0)) {
-                return std::unexpected(MotionError{"unrepresentable motion interval", {}, report.elapsedSeconds});
+                return std::unexpected(
+                    materialLimit.value_or(MotionError{"unrepresentable motion interval", {}, report.elapsedSeconds}));
             }
             if (cancellation.stop_requested()) {
                 return std::unexpected(MotionError{"motion cancelled", {}, report.elapsedSeconds});
@@ -91,11 +93,21 @@ std::expected<MotionResult, MotionError> advanceMotion(const world::MatterView& 
                 includeTrial(report, *trial, *seconds);
                 report.elapsedSeconds = next;
                 stage = std::move(trial->end);
+                if (materialLimit && next >= materialLimit->elapsedSeconds) {
+                    materialLimit.reset();
+                }
                 break;
             }
             ++report.rejectedSubsteps;
             auto failure = std::move(trial.error());
-            failure.elapsedSeconds = report.elapsedSeconds;
+            failure.elapsedSeconds += report.elapsedSeconds;
+            if (failure.materialLimit) {
+                materialLimit = failure;
+                materialLimit->retrySeconds.reset();
+            }
+            if (attempt >= 24 && materialLimit && !cancellation.stop_requested()) {
+                return std::unexpected(std::move(*materialLimit));
+            }
             if (cancellation.stop_requested() || attempt >= 24) {
                 failure.retrySeconds.reset();
             }

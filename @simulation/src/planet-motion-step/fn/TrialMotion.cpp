@@ -81,7 +81,9 @@ std::expected<MotionStepTrial, MotionError> moveFromBoundary(const MotionStage& 
                                                              const Volumes& predictor) {
     const auto predicted = predictMiddle(start, revision, predictor, material, cancellation);
     if (!predicted) {
-        return shorten(predicted.error(), durationSeconds);
+        auto error = predicted.error();
+        error.elapsedSeconds = 0.5 * durationSeconds;
+        return shorten(std::move(error), durationSeconds);
     }
     const auto& middle = *predicted ? **predicted : start;
     const auto [middleLimit, middlePoint] = stableDuration(middle);
@@ -100,7 +102,8 @@ std::expected<MotionStepTrial, MotionError> moveFromBoundary(const MotionStage& 
     }
     auto end = finishDrift(start, revision, durationSeconds, *volumes, finalVelocities, work, material, cancellation);
     if (!end) {
-        return shorten(end.error(), durationSeconds);
+        end.error().elapsedSeconds = durationSeconds;
+        return shorten(std::move(end.error()), durationSeconds);
     }
     const auto [endLimit, endPoint] = stableDuration(*end);
     if (durationSeconds > endLimit) {
