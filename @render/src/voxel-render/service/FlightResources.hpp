@@ -37,6 +37,10 @@ class FlightResources final {
         return strictComparison.get();
     }
 
+    [[nodiscard]] SDL_GPUTextureSamplerBinding firstInterface() const noexcept {
+        return {interfaceTexture.get(), nearest.get()};
+    }
+
     [[nodiscard]] SDL_GPUTexture* nextBoundary() const noexcept {
         return boundary.get();
     }
@@ -61,6 +65,8 @@ class FlightResources final {
     std::shared_ptr<const engine::camera::FlightView> previousView;
     std::shared_ptr<SDL_GPUTexture> depth;
     std::shared_ptr<SDL_GPUTexture> boundary;
+    std::shared_ptr<SDL_GPUTexture> interfaceTexture;
+    std::shared_ptr<SDL_GPUSampler> nearest;
     std::shared_ptr<SDL_GPUSampler> comparison;
     std::shared_ptr<SDL_GPUSampler> strictComparison;
     unsigned depthWidth = 0;

@@ -55,8 +55,7 @@ void checkPageCapacity(const terrainStream::TerrainFrame& frame, const terrainDe
             ++activePages;
             faces += pageFaces;
             compactFaces += compact ? pageFaces : 0;
-            // Each atlas row stores 256 two-texel RGBA32F entries.
-            atlasBytes += (textureBound + 255) / 256 * 8192;
+            atlasBytes += terrainDetail::surfaceAtlasBytes(textureBound);
         }
     }
     require(counter.balanced(compactPages, reservedBytes), "expected one balanced allocation per compact page");

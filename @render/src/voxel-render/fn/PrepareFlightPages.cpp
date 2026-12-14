@@ -1,5 +1,5 @@
 #include "voxel-render/fn/PrepareFlightPages.hpp"
-#include "terrain-surface/fn/BuildSurfaceTile.hpp"
+#include "terrain-surface/fn/SurfacePage.hpp"
 #include "voxel-grid/fn/VoxelBoxLayout.hpp"
 #include "voxel-material/fn/SelectVoxelMaterial.hpp"
 #include "voxel-render/fn/VoxelAtlas.hpp"
@@ -13,15 +13,6 @@ namespace derivean::render {
 namespace {
 using namespace engine::voxelGrid;
 using engine::terrainDetail::surfaceEdgeVoxels;
-
-// A page groups at most eight adjacent tiles. Even one distinct material per cell fits the atlas.
-VoxelIndex pageOrigin(VoxelIndex lower) {
-    constexpr auto side = surfaceEdgeVoxels * 2;
-    const auto anchor = [](std::int64_t index) {
-        return index - (index % side + side) % side;
-    };
-    return {anchor(lower.coordinateX), anchor(lower.coordinateY), anchor(lower.coordinateZ)};
-}
 
 bool validBox(VoxelBox box) {
     const auto aligned = [](std::int64_t lower, std::int64_t upper) {
@@ -65,10 +56,17 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> pack(const Fligh
     auto output = std::make_shared<VoxelTerrain>();
     output->origin = page.origin;
     std::size_t count = 0;
+    std::size_t textureBound = 0;
     for (const auto& tile : page.tiles) {
         count += tile->faceCount;
+        textureBound += engine::terrainDetail::surfaceTextureBound(*tile->geometry);
     }
-    output->faces.reserve(count);
+    const bool packed = engine::terrainDetail::surfaceFaceStrideBytes(textureBound) == sizeof(std::uint32_t);
+    if (packed) {
+        output->pageFaces.reserve(count);
+    } else {
+        output->faces.reserve(count);
+    }
     VoxelTextureSlots slots;
     std::vector<VoxelBox> excluded;
     for (const auto& tile : page.tiles) {
@@ -79,6 +77,7 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> pack(const Fligh
             }
         }
         const auto lower = tile->box.lower;
+        const bool shared = engine::terrainDetail::canShareSurfaceSlot(*tile->geometry);
         std::optional<std::uint32_t> common;
         for (const auto& cell : tile->geometry->cells) {
             const VoxelIndex index{lower.coordinateX + cell.offsetX, lower.coordinateY + cell.offsetY,
@@ -104,19 +103,33 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> pack(const Fligh
                 if (!*material || !validTexture((**material).texture)) {
                     return std::unexpected("Invalid material in a flight surface tile");
                 }
-                slot = assignTexture(*output, slots, **material);
+                slot = assignTexture(*output, slots, **material, cell.volumePointPlusOne);
                 if (!slot) {
                     return std::unexpected("Flight page exceeded material atlas capacity");
                 }
-                // Every validated nonempty subspan of a singleton has the same material input.
-                if (tile->geometry->exposures.size() == 1) {
+                if (shared) {
                     common = slot;
                 }
             }
-            addExposedFaces(*output, Voxel{index, cell.exposedFaces}, *slot);
+            if (!packed) {
+                addExposedFaces(*output, Voxel{index, cell.exposedFaces}, *slot);
+                continue;
+            }
+            for (std::uint32_t ordinal = 0; ordinal < 6; ++ordinal) {
+                if (cell.exposedFaces & (1U << ordinal)) {
+                    const auto word = engine::terrainDetail::packSurfaceFace(page.origin, index, ordinal, *slot);
+                    if (!word) {
+                        return std::unexpected("A flight face exceeds the selected page encoding");
+                    }
+                    output->pageFaces.push_back(*word);
+                }
+            }
         }
     }
-    finishAtlas(*output);
+    finishAtlas(*output, slots);
+    if (output->materialTexels.size() * sizeof(float) > engine::terrainDetail::surfaceAtlasBytes(textureBound)) {
+        return std::unexpected("A flight atlas exceeded the selected page allocation");
+    }
     return output;
 }
 } // namespace
@@ -131,7 +144,7 @@ std::expected<void, std::string> prepareFlightPages(FlightTerrain& terrain,
         if (!tile || !tile->geometry || tile->source != coverage.source || !validBox(tile->box)) {
             return std::unexpected("Flight tiles must be aligned and belong to the presented coverage");
         }
-        auto& page = pages[pageOrigin(tile->box.lower)];
+        auto& page = pages[engine::terrainDetail::surfacePageOrigin(tile->box.lower)];
         if (std::ranges::any_of(page.tiles, [&](const auto& existing) {
                 return existing->box == tile->box;
             })) {

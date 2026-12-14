@@ -4,5 +4,6 @@
 
 namespace derivean::application::test::flightTerrain {
 void compareSurfaceLimit(GraphicsDevice& graphics, const engine::terrainStream::TerrainStream::Snapshot& snapshot,
-                         const FlightView& view);
-}
+                         const FlightView& view, std::optional<engine::voxelGrid::VoxelIndex> target = std::nullopt);
+void compareInclinedLimit(GraphicsDevice& graphics);
+} // namespace derivean::application::test::flightTerrain

@@ -58,13 +58,19 @@ double checkSlope(GraphicsDevice& graphics, double temperatureKelvin, double edg
         render::prepareFlightTerrain(coverage, selection.visibleRegions, nullptr, exterior.get(), std::array{tile}));
     const auto coarse = renderImage(graphics, view, *exterior, illumination);
     const auto native = renderImage(graphics, view, *detailed, illumination);
+    if (temperatureKelvin == 1800) {
+        measureDepth(graphics, view, 720, 450);
+    }
+    const auto isolated =
+        checked(render::prepareFlightTerrain(coverage, {}, nullptr, detailed.get(), std::array{tile}));
+    const auto page = renderImage(graphics, view, *isolated, illumination);
     const auto faces = checked(render::prepareVoxelTerrain(std::array{geometry}, *source.material));
     const auto direct =
         readGpuImage(graphics, area.widthPixels, area.heightPixels, {0, 0, 0, 1}, [&](auto* commands, auto* target) {
             return render::drawFlightVoxels(graphics, commands, target, area.widthPixels, area.heightPixels, view,
                                             faces, illumination);
         });
-    unsigned displaced = 0, litPixels = 0;
+    unsigned displaced = 0, litPixels = 0, fallback = 0, isolatedDifferences = 0, advanced = 0;
     std::array<int, 3> difference{};
     std::array<double, 3> projected{}, referenceLight{}, combined{};
     unsigned lit = 0, dark = 0;
@@ -85,6 +91,9 @@ double checkSlope(GraphicsDevice& graphics, double temperatureKelvin, double edg
             const auto second = pixel(native, column, row);
             const auto reference = pixel(direct, column, row);
             displaced += reference != second;
+            isolatedDifferences += reference != pixel(page, column, row);
+            fallback += first == second;
+            advanced += hit.contact->distanceMeters < physical.crossings.front().distanceMeters;
             litPixels += reference[2] > first[2];
             require(reference != Color{}, "independent native raster missed a visible slope face");
             require(first != Color{} && second != Color{}, "slope coverage changed");
@@ -102,6 +111,9 @@ double checkSlope(GraphicsDevice& graphics, double temperatureKelvin, double edg
                 difference[2] / 256.);
     std::printf("[flight-terrain] native draw | %u brighter than exterior | %u composite mismatches\n", litPixels,
                 displaced);
+    std::printf("[flight-terrain] page only %u mismatches | combined %u exterior samples | in front of S01 %u\n",
+                isolatedDifferences, fallback, advanced);
+    require(isolatedDifferences == 0 && displaced == 0, "a single inclined surface was mistaken for a second boundary");
     double worst = 0;
     for (std::size_t channel = 0; channel < 3; ++channel) {
         const double change = encode(projected[channel]) - encode(referenceLight[channel]);

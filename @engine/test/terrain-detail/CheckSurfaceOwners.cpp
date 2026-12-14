@@ -41,10 +41,12 @@ void checkSurfaceOwners() {
         if (lower == ownerTileOrigins[3] || lower == ownerTileOrigins.back()) {
             const bool last = lower == ownerTileOrigins.back();
             const auto stride = terrainDetail::surfaceFaceStrideBytes(bound);
+            const auto atlasBytes = terrainDetail::surfaceAtlasBytes(bound);
+            require(atlasBytes == (last ? 81920 : 73728), "page lost the independent source channel");
             require(bound == (last ? 2049 : 2048) && stride == (last ? 16 : 4),
                     "page failed to widen when the last owner arrived");
-            std::printf("S10c | one S04 optical state | %zu owners, %zu faces, %zu instance bytes\n", bound, faces,
-                        stride * faces);
+            std::printf("S10c | one S04 optical state | %zu owners, %zu faces, %zu atlas bytes, %zu instance bytes\n",
+                        bound, faces, atlasBytes, stride * faces);
         }
     }
 }
