@@ -5,6 +5,7 @@
 #include "planet/map/schema/MapState.hpp"
 #include "planet/schema/PlanetFrame.hpp"
 #include "planet/service/LocalTerrainControl.hpp"
+#include <memory>
 #include <string_view>
 
 namespace derivean::application {
@@ -43,7 +44,9 @@ class PlanetControl final {
     [[nodiscard]] StorageStatus readWithStorage() const;
     [[nodiscard]] engine::planetRun::Status read() const;
     [[nodiscard]] engine::planetView::View view() const;
-    [[nodiscard]] Result setView(engine::planetView::View view);
+    // A caller staging an edit over a retained sample supplies that sample even if a newer one can commit.
+    [[nodiscard]] Result setView(engine::planetView::View view,
+                                 const std::shared_ptr<const engine::planetRun::Snapshot>& selectedFrom = {});
     [[nodiscard]] Result setSection(double angleRadians);
     [[nodiscard]] Result setDepth(double depthMeters);
     [[nodiscard]] Result pick(double horizontal, double vertical);
@@ -81,7 +84,6 @@ class PlanetControl final {
     [[nodiscard]] Result requestStorage(engine::planetStorage::OperationKind kind,
                                         std::optional<std::string_view> slot);
     void resetView(std::uint64_t runIdentity);
-    [[nodiscard]] Result applyView(engine::planetView::View view, const engine::planetRun::Snapshot* pickedFrom);
     [[nodiscard]] Result editLocalTerrainCamera(const std::expected<engine::voxelView::View, std::string>& camera);
     void updateLocalTerrain(const std::shared_ptr<const engine::planetRun::Snapshot>& snapshot);
     [[nodiscard]] Result pickLocalTerrainFrame(const std::shared_ptr<const LocalTerrainFrame>& frame, double horizontal,

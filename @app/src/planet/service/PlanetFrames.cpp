@@ -110,12 +110,8 @@ double PlanetControl::aspectRatio() const {
     return static_cast<double>(area.w) / area.h;
 }
 
-PlanetControl::Result PlanetControl::setView(engine::planetView::View view) {
-    return applyView(std::move(view), nullptr);
-}
-
-PlanetControl::Result PlanetControl::applyView(engine::planetView::View view,
-                                               const engine::planetRun::Snapshot* pickedFrom) {
+PlanetControl::Result PlanetControl::setView(engine::planetView::View view,
+                                             const std::shared_ptr<const engine::planetRun::Snapshot>& selectedFrom) {
     if (localTerrainActive()) {
         return std::unexpected("Return to the globe or cut to edit that view.");
     }
@@ -124,8 +120,11 @@ PlanetControl::Result PlanetControl::applyView(engine::planetView::View view,
         return std::unexpected("No planet available.");
     }
     // A worker can commit between presentation and the click. Only that case needs two readings.
-    if (pickedFrom && view.selection && pickedFrom != status.run.snapshot.get()) {
-        auto displayed = engine::planetView::inspect(planetSource(*pickedFrom), *view.selection);
+    if (selectedFrom && selectedFrom->runIdentity != status.run.runIdentity) {
+        return std::unexpected("The selected planet run has changed.");
+    }
+    if (selectedFrom && view.selection && selectedFrom != status.run.snapshot) {
+        auto displayed = engine::planetView::inspect(planetSource(*selectedFrom), *view.selection);
         if (!displayed) {
             return std::unexpected(displayed.error());
         }

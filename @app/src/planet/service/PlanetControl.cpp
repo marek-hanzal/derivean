@@ -147,7 +147,7 @@ PlanetControl::Result PlanetControl::setDepth(double depthMeters) {
     }
     auto next = view_;
     next.selection = *selection;
-    return setView(next);
+    return setView(std::move(next), status.snapshot);
 }
 
 PlanetControl::Result PlanetControl::pickPixel(double horizontal, double vertical) {
@@ -189,6 +189,6 @@ PlanetControl::Result PlanetControl::pick(double horizontal, double vertical) {
     }
     auto next = view_;
     next.selection = *selection;
-    return applyView(std::move(next), frame->status.snapshot.get());
+    return setView(std::move(next), frame->status.snapshot);
 }
 } // namespace derivean::application
