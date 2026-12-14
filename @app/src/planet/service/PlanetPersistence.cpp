@@ -19,7 +19,14 @@ PlanetControl::Result PlanetControl::loadPlanet(std::optional<std::string_view> 
     return requestStorage(OperationKind::load, slot);
 }
 
+void PlanetControl::holdStorageForQuit(bool held) noexcept {
+    storageHeldForQuit_ = held;
+}
+
 PlanetControl::Result PlanetControl::requestStorage(OperationKind kind, std::optional<std::string_view> slot) {
+    if (storageHeldForQuit_) {
+        return std::unexpected("Wait for the save result before starting another storage operation.");
+    }
     if (!directories_) {
         return std::unexpected(directories_.error());
     }

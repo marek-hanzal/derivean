@@ -125,7 +125,9 @@ void checkQuitAfterSave(const Player& player) {
     require(!ui::allowQuit(quit, operation) && !ui::allowDeferredQuit(quit, operation),
             "quit ended the session while a save was pending");
     operation->phase = OperationPhase::succeeded;
-    require(ui::allowDeferredQuit(quit, operation), "a successful write failed to release deferred quit");
+    require(ui::allowDeferredQuit(quit, operation) && ui::holdsStorageForQuit(quit),
+            "a successful write failed to release deferred quit with its result protected");
+    quit = {};
 
     operation->number = 2;
     operation->phase = OperationPhase::pending;
@@ -133,13 +135,24 @@ void checkQuitAfterSave(const Player& player) {
     operation->phase = OperationPhase::failed;
     require(!ui::allowDeferredQuit(quit, operation) && !ui::allowQuit(quit, operation),
             "a failed write released quit before its error reached the window");
-    quit.presentedFailure = operation->number;
-    require(!ui::allowDeferredQuit(quit, operation) && ui::allowQuit(quit, operation),
+    require(ui::holdsStorageForQuit(quit), "the failed save was released before the window presented it");
+    ui::acknowledgeSaveFailure(quit, operation->number - 1);
+    require(ui::holdsStorageForQuit(quit), "presenting another failure released the saved operation");
+    ui::acknowledgeSaveFailure(quit, operation->number);
+    require(!ui::holdsStorageForQuit(quit) && !ui::allowDeferredQuit(quit, operation) && ui::allowQuit(quit, operation),
             "a presented failure must require a new quit request");
     operation->number = 3;
     require(!ui::allowQuit(quit, operation), "an earlier failure authorized an unseen failure");
     operation->kind = OperationKind::load;
-    require(ui::allowQuit(quit, operation), "load failure changed normal quit behavior");
+    ui::SaveBeforeQuit unrelatedLoad;
+    require(ui::allowQuit(unrelatedLoad, operation), "load failure changed normal quit behavior");
+
+    ui::SaveBeforeQuit interruptedQuit;
+    operation = Operation{4, OperationKind::save, OperationPhase::pending, {}, {}};
+    require(!ui::allowQuit(interruptedQuit, operation), "a pending save allowed immediate quit");
+    operation = Operation{5, OperationKind::load, OperationPhase::pending, {}, {}};
+    require(!ui::allowDeferredQuit(interruptedQuit, operation) && !ui::allowQuit(interruptedQuit, operation),
+            "a later load erased the unseen outcome of the save that held quit");
 
     player.update();
     player.refocus();
@@ -156,12 +169,20 @@ void checkQuitAfterSave(const Player& player) {
     player.desktop.handleEvent(event);
     auto& notice = ui::element(player.document, "storageNotice");
     const auto& frame = player.update();
+    const auto blockedSave = player.planet.savePlanet("another-save");
+    const auto blockedLoad = player.planet.loadPlanet("another-load");
+    require(!blockedSave && !blockedLoad && blockedSave.error().contains("Wait for the save result") &&
+                blockedLoad.error() == blockedSave.error(),
+            "another storage request could replace the save result before the error was presented");
     require(player.desktop.running() && notice.IsVisible(true) && notice.IsClassSet("error") &&
                 notice.GetInnerRML().contains("Planet storage is unavailable"),
             "native close prevented an immediate save refusal from reaching the window");
     player.key(SDLK_ESCAPE);
     require(player.desktop.running(), "updating the layout counted as presenting the save refusal");
     (void)player.desktop.windowFramePresented(frame);
+    const auto releasedLoad = player.planet.loadPlanet("another-load");
+    require(!releasedLoad && releasedLoad.error() == "Planet storage is unavailable",
+            "presenting the failure did not restore storage commands");
     require(player.desktop.running(), "presenting the refusal closed the window without a new quit request");
     player.key(SDLK_ESCAPE);
     require(!player.desktop.running(), "a deliberate quit failed after presenting the save refusal");

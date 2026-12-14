@@ -26,38 +26,51 @@ std::string failureMessage(OperationKind kind, std::string_view error, bool prev
 }
 } // namespace
 
+bool holdsStorageForQuit(const SaveBeforeQuit& quit) {
+    return quit.rejectionAwaitingPresentation || quit.deferredOperation.has_value();
+}
+
 bool allowQuit(SaveBeforeQuit& quit, const std::optional<Operation>& operation) {
-    if (quit.rejectionAwaitingPresentation) {
+    if (quit.rejectionAwaitingPresentation ||
+        (quit.deferredOperation && (!operation || operation->number != quit.deferredOperation))) {
         return false;
     }
     if (!operation || operation->kind != OperationKind::save) {
         return true;
     }
-    if (operation->phase == OperationPhase::pending) {
+    if (operation->phase == OperationPhase::pending ||
+        (operation->phase == OperationPhase::failed && quit.presentedFailure != operation->number)) {
         quit.deferredOperation = operation->number;
         return false;
     }
-    return operation->phase != OperationPhase::failed || quit.presentedFailure == operation->number;
+    return true;
 }
 
-bool allowDeferredQuit(SaveBeforeQuit& quit, const std::optional<Operation>& operation) {
-    if (!quit.deferredOperation) {
-        return false;
+bool allowDeferredQuit(const SaveBeforeQuit& quit, const std::optional<Operation>& operation) {
+    return quit.deferredOperation && operation && operation->number == quit.deferredOperation &&
+           operation->phase == OperationPhase::succeeded;
+}
+
+void acknowledgeSaveFailure(SaveBeforeQuit& quit, std::uint64_t operationNumber) {
+    quit.presentedFailure = operationNumber;
+    if (quit.deferredOperation == operationNumber) {
+        quit.deferredOperation.reset();
     }
-    const bool sameSave = operation && operation->number == quit.deferredOperation;
-    if (sameSave && operation->phase == OperationPhase::pending) {
-        return false;
-    }
-    quit.deferredOperation.reset();
-    return sameSave && operation->phase == OperationPhase::succeeded;
 }
 
 void DiagnosticHud::requestQuit() {
     const auto status = planet_ ? planet_->readWithStorage() : PlanetControl::StorageStatus{};
     if (allowQuit(saveBeforeQuit_, status.operation)) {
         running_ = false;
-    } else if (!saveBeforeQuit_.rejectionAwaitingPresentation && status.operation &&
-               status.operation->kind == OperationKind::save && status.operation->phase == OperationPhase::failed) {
+        return;
+    }
+    if (planet_) {
+        planet_->holdStorageForQuit(true);
+    }
+    updateStorageButtons(false);
+    if (!saveBeforeQuit_.rejectionAwaitingPresentation && status.operation &&
+        status.operation->number == saveBeforeQuit_.deferredOperation &&
+        status.operation->phase == OperationPhase::failed) {
         const auto& revision = status.operation->revision;
         showStorageFailure(*status.operation, revision && revision->runIdentity != status.run.runIdentity);
     }
@@ -70,27 +83,32 @@ void DiagnosticHud::pollQuitAfterSave() {
 }
 
 bool DiagnosticHud::windowFramePresented(const PlanetFrame& frame) {
+    const bool held = holdsStorageForQuit(saveBeforeQuit_);
     if (saveBeforeQuit_.rejectionAwaitingPresentation) {
         saveBeforeQuit_.rejectionAwaitingPresentation = false;
-        updateStorage(frame, false);
-        return true;
+    } else if (saveFailureInNotice_) {
+        acknowledgeSaveFailure(saveBeforeQuit_, *saveFailureInNotice_);
     }
-    if (saveFailureInNotice_) {
-        saveBeforeQuit_.presentedFailure = saveFailureInNotice_;
+    if (!held || holdsStorageForQuit(saveBeforeQuit_)) {
+        return false;
     }
-    return false;
+    if (planet_) {
+        planet_->holdStorageForQuit(false);
+    }
+    updateStorage(frame, false);
+    return true;
 }
 
 void DiagnosticHud::updateStorageButtons(bool pending) {
-    element(*document_, "savePlanet").SetClass("inactive", pending || !globeAvailable_);
-    element(*document_, "loadPlanet").SetClass("inactive", pending);
+    const bool blocked = pending || holdsStorageForQuit(saveBeforeQuit_);
+    element(*document_, "savePlanet").SetClass("inactive", blocked || !globeAvailable_);
+    element(*document_, "loadPlanet").SetClass("inactive", blocked);
 }
 
 void DiagnosticHud::requestStorage(OperationKind kind) {
     const bool saving = kind == OperationKind::save;
     auto& button = element(*document_, saving ? "savePlanet" : "loadPlanet");
-    if (!planet_ || !button.IsVisible(true) || button.IsClassSet("inactive") ||
-        saveBeforeQuit_.rejectionAwaitingPresentation) {
+    if (!planet_ || !button.IsVisible(true) || button.IsClassSet("inactive") || holdsStorageForQuit(saveBeforeQuit_)) {
         return;
     }
     const auto request = saving ? planet_->savePlanet() : planet_->loadPlanet();
@@ -98,7 +116,8 @@ void DiagnosticHud::requestStorage(OperationKind kind) {
     if (!request) {
         if (saving) {
             saveBeforeQuit_.rejectionAwaitingPresentation = true;
-            saveBeforeQuit_.deferredOperation.reset();
+            planet_->holdStorageForQuit(true);
+            updateStorageButtons(false);
         }
         showStorageNotice(*document_, failureMessage(kind, request.error()), true);
         return;
