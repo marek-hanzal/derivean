@@ -8,6 +8,7 @@
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace derivean::application {
 namespace {
@@ -57,6 +58,25 @@ world::Vector3Double pointAlong(const Ray& ray, double distance) {
             std::fma(ray.direction.coordinateY, distance, ray.originMeters.coordinateY),
             std::fma(ray.direction.coordinateZ, distance, ray.originMeters.coordinateZ)};
 }
+
+bool visibleBoundary(const engine::camera::FlightView& view, const Ray& ray, double contactDistanceMeters,
+                     std::span<const world::SurfaceCrossing> crossings) {
+    if (crossings.empty() || crossings.front().distanceMeters > ray.maximumDistanceMeters) {
+        return true;
+    }
+    // Use the same reversed D32 comparison as CompositeFlightVoxel.frag.slang. In particular,
+    // a contact rounded just in front of the second surface still fails at equal stored depth.
+    const double forward = world::computeDotProduct(ray.direction, view.forward);
+    const auto depth = [&](double distance) {
+        const double eyeDepth = view.nearMeters + std::max(0., distance) * forward;
+        return static_cast<float>((view.nearMeters / eyeDepth) *
+                                  ((view.farMeters - eyeDepth) / (view.farMeters - view.nearMeters)));
+    };
+    constexpr double diagonalMeters = std::numbers::sqrt3 * engine::voxelGrid::VoxelEdgeMeters;
+    return depth(contactDistanceMeters - diagonalMeters) >= depth(crossings.front().distanceMeters) &&
+           (crossings.size() == 1 || crossings[1].distanceMeters > ray.maximumDistanceMeters ||
+            depth(contactDistanceMeters) > depth(crossings[1].distanceMeters));
+}
 } // namespace
 
 LocalTerrainRayReading readLocalTerrainRay(const LocalTerrainFrame& frame, const Ray& ray) {
@@ -88,6 +108,11 @@ LocalTerrainRayReading readLocalTerrainRay(const LocalTerrainFrame& frame, const
     };
     result.collision = cast(collision::CollisionSurface::matterBoundary);
     result.support = cast(collision::CollisionSurface::verifiedSupport);
+    if (!frame.flight || !result.collision.contact ||
+        (result.matter &&
+         visibleBoundary(*frame.flight, ray, result.collision.contact->distanceMeters, result.matter->crossings))) {
+        result.selection = result.collision;
+    }
     return result;
 }
 } // namespace derivean::application

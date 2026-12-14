@@ -13,9 +13,9 @@ namespace {
 std::expected<engine::planetView::Reading, std::string> inspectVoxel(
     const engine::planetView::Source& source, const engine::voxelView::Ray& ray,
     const engine::voxelCollision::CollisionContact& contact, world::Vector3Double outwardDirection,
-    const world::SurfaceRayReading& physicalRay) {
+    std::span<const world::SurfaceCrossing> crossings) {
     const auto corner = engine::voxelGrid::voxelCornerMeters(contact.voxel);
-    const auto* crossing = findLocalTerrainCrossing(physicalRay.crossings, corner, ray.maximumDistanceMeters);
+    const auto* crossing = findLocalTerrainCrossing(crossings, corner, ray.maximumDistanceMeters);
 
     engine::planetView::Selection site{.positionMeters = contact.positionMeters, .centerDirection = outwardDirection};
     if (crossing) {
@@ -41,8 +41,8 @@ LocalTerrainControl::Result LocalTerrainControl::pick(const Frame& frame, const 
         return std::unexpected("The local terrain view has changed. Wait for the next image.");
     }
     const auto result = readLocalTerrainRay(*frame, ray);
-    const auto& hit = result.collision;
-    if (hit.status == engine::voxelCollision::CollisionStatus::clear) {
+    const auto& hit = result.selection;
+    if (hit.status == engine::voxelCollision::CollisionStatus::clear || (result.collision.contact && !hit.contact)) {
         clearSelection();
         return std::unexpected("No visible voxel at that location.");
     }
@@ -54,7 +54,11 @@ LocalTerrainControl::Result LocalTerrainControl::pick(const Frame& frame, const 
         return std::unexpected(result.matter.error());
     }
     const auto outward = frame->flight ? frame->flight->outward : camera_->outwardDirection;
-    auto reading = inspectVoxel(planetSource(*frame->snapshot), ray, *hit.contact, outward, *result.matter);
+    std::span<const world::SurfaceCrossing> crossings = result.matter->crossings;
+    if (frame->flight && !crossings.empty()) {
+        crossings = crossings.first(1);
+    }
+    auto reading = inspectVoxel(planetSource(*frame->snapshot), ray, *hit.contact, outward, crossings);
     if (!reading) {
         return std::unexpected(reading.error());
     }
