@@ -12,7 +12,7 @@
 #include "SpatialDisplay.hpp"
 #include "adaptive/AdaptiveChecks.hpp"
 #include "flux/FluxChecks.hpp"
-#include "refinement-view/RefinementDisplay.hpp"
+#include "refinement-control/RefinementChecks.hpp"
 #include "remap/RemapChecks.hpp"
 
 #include <array>
@@ -37,7 +37,7 @@ int main() try {
                                 checkRemap,
                                 checkRefinementFlux,
                                 checkAdaptiveExecution,
-                                checkRefinementDisplay};
+                                checkRefinementControls};
     std::size_t passed = 0;
     for (const auto check : checks) {
         if (check()) {

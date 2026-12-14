@@ -5,7 +5,7 @@
 #include <cstddef>
 #include <vector>
 
-namespace derivean::engine::test::spatialAccuracy::refinementView {
+namespace derivean::engine::test::spatialAccuracy::refinementControl {
 struct DensityCell {
     double lowerMeters;
     double upperMeters;
@@ -32,4 +32,4 @@ struct ReadoutComparison {
 [[nodiscard]] ReadoutComparison compareReadouts(const world::MatterView& source, const ProfileLinear& reference,
                                                 double tolerance);
 void verifyPreservedReadout(const world::MatterView& partition, const DensityReadout& original);
-} // namespace derivean::engine::test::spatialAccuracy::refinementView
+} // namespace derivean::engine::test::spatialAccuracy::refinementControl

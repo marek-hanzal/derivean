@@ -10,14 +10,21 @@
 #include "refinement-evidence/schema/ActivityEvidence.hpp"
 #include "refinement-evidence/schema/ActivitySource.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
+#include "world-vector/schema/Vector3Double.hpp"
 #include <algorithm>
 #include <array>
 #include <utility>
 #include <vector>
 
-namespace derivean::engine::test::spatialAccuracy::refinementView {
+namespace derivean::engine::test::spatialAccuracy::refinementControl {
 LoadExperiment measureLoad(const world::MatterView& source) {
     using namespace simulation::refinement;
+
+    struct PrescribedLoad {
+        world::Vector3Double positionMeters;
+        world::Vector3Double forceNewtons;
+    };
+
     constexpr double threshold = 5;
     constexpr std::array loads{PrescribedLoad{{0.125, 0.375, 0.625}, {8, 0, 0}},
                                PrescribedLoad{{0.875, 0.375, 0.625}, {-8, 0, 0}}};
@@ -33,17 +40,18 @@ LoadExperiment measureLoad(const world::MatterView& source) {
     }
     const std::array applied{ActivityEvidence{ActivitySource::interfaceLoad, threshold, localPeak, localPeak}};
     const std::array released{ActivityEvidence{ActivitySource::interfaceLoad, threshold, 0.0, 0.0}};
-    const auto assessment = fixtures::checked(assessActivity(applied), "display local load gate");
-    fixtures::require(resultant == world::Vector3Double{} && moment == world::Vector3Double{} &&
-                          assessment == ActivityAssessment::active &&
-                          fixtures::checked(assessActivity(released), "display released load gate") ==
-                              ActivityAssessment::quiet,
-                      "display load must be locally active with zero resultant and moment, then become quiet");
-    auto store = beginDisplayTrial(source);
-    const auto idle = advanceDisplayTrial(store, {});
+    const auto assessment = fixtures::checked(assessActivity(applied), "refinement control local load gate");
+    fixtures::require(
+        resultant == world::Vector3Double{} && moment == world::Vector3Double{} &&
+            assessment == ActivityAssessment::active &&
+            fixtures::checked(assessActivity(released), "refinement control released load gate") ==
+                ActivityAssessment::quiet,
+        "refinement control load must be locally active with zero resultant and moment, then become quiet");
+    auto store = beginControlTrial(source);
+    const auto idle = advanceControlTrial(store, {});
     const auto coarse = store.read()->matter;
     fixtures::require(checkPartitionGeometry(source, coarse, {}).splitParents == 0,
-                      "quiet display trial changed the initial partition");
+                      "quiet refinement control trial changed the initial partition");
 
     const auto requests = [coarse, &loads, assessment](const world::MatterView& matter,
                                                        const simulation::graph::CalculationContext& context) {
@@ -54,7 +62,7 @@ LoadExperiment measureLoad(const world::MatterView& source) {
                 const double positionMeters = load.positionMeters.coordinateX;
                 const auto region = fixtures::peakBox(positionMeters - reachMeters, positionMeters + reachMeters);
                 if (hasUnsplitParent(coarse, matter, region)) {
-                    candidates.push_back(makeDisplayCandidate(
+                    candidates.push_back(makeControlCandidate(
                         context, region, fixtures::peakBox(0, 1), "local load", "N", threshold,
                         world::computeVectorLength(load.forceNewtons), ActivitySource::interfaceLoad));
                 }
@@ -62,7 +70,7 @@ LoadExperiment measureLoad(const world::MatterView& source) {
         }
         return candidates;
     };
-    const auto loaded = advanceDisplayTrial(store, requests);
+    const auto loaded = advanceControlTrial(store, requests);
     const auto resolved = store.read()->matter;
     const std::array expectedRegions{fixtures::peakBox(0, 0.25), fixtures::peakBox(0.75, 1)};
     auto changes = checkPartitionGeometry(coarse, resolved, expectedRegions);
@@ -72,11 +80,10 @@ LoadExperiment measureLoad(const world::MatterView& source) {
                           loaded.relativeSecond == idle.relativeSecond + 1,
                       "the same loaded sample must split both outer slabs and keep both central slabs");
 
-    const auto calm = advanceDisplayTrial(store, {});
+    const auto calm = advanceControlTrial(store, {});
     const auto still = store.read()->matter;
     fixtures::require(calm.counts.spatialRepairs == 0 && checkPartitionGeometry(resolved, still, {}).splitParents == 0,
                       "released load lost or changed the retained material partition");
-    return {loads,      resultant, moment, localPeak, threshold,
-            assessment, idle,      loaded, calm,      std::move(changes.footprints)};
+    return {localPeak, threshold, idle, loaded, calm, std::move(changes.footprints)};
 }
-} // namespace derivean::engine::test::spatialAccuracy::refinementView
+} // namespace derivean::engine::test::spatialAccuracy::refinementControl

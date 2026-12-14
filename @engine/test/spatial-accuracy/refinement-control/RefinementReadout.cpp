@@ -13,7 +13,7 @@
 #include <limits>
 #include <numeric>
 
-namespace derivean::engine::test::spatialAccuracy::refinementView {
+namespace derivean::engine::test::spatialAccuracy::refinementControl {
 namespace {
 double upperRounded(double error) {
     return error == 0 ? 0 : std::nextafter(error, std::numeric_limits<double>::infinity());
@@ -43,7 +43,7 @@ void readLocally(const world::MatterView& source, double lowerMeters, double upp
         readout.cells.push_back(cell);
         return;
     }
-    fixtures::require(depth < 10, "S09e display exceeded its maximum local readout depth");
+    fixtures::require(depth < 10, "S09e refinement control exceeded its maximum local readout depth");
     const double midpointMeters = std::midpoint(lowerMeters, upperMeters);
     readLocally(source, lowerMeters, midpointMeters, depth + 1, tolerance, readout);
     readLocally(source, midpointMeters, upperMeters, depth + 1, tolerance, readout);
@@ -109,4 +109,4 @@ void verifyPreservedReadout(const world::MatterView& partition, const DensityRea
                           "preserved cut maximum (kg/m^3)");
     }
 }
-} // namespace derivean::engine::test::spatialAccuracy::refinementView
+} // namespace derivean::engine::test::spatialAccuracy::refinementControl
