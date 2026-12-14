@@ -39,6 +39,19 @@ void checkVirtualWork(int& failures, const DirectGravity& reference) {
                           integrated, 2e-6, "N m");
 }
 
+void checkDistantRefinement(int& failures, int order, double potentialError, double vectorError,
+                            double magnitudeError) {
+    // Limit reference drift to one tenth of the far-field comparison budget. See docs/gravity-reference.md.
+    constexpr double potentialTolerance = distantPotentialToleranceJoulesPerKilogram / 10;
+    constexpr double accelerationTolerance = distantAccelerationToleranceMetersPerSecondSquared / 10;
+    const auto label = std::format("order {} vs 22, distant probe {}", order, distantProbeIndex);
+    std::printf("%s | potential %.8g J/kg, vector %.8g m/s^2, magnitude %.8g m/s^2\n", label.c_str(), potentialError,
+                vectorError, magnitudeError);
+    requireSimulationNear(failures, (label + " potential").c_str(), potentialError, 0, potentialTolerance, "J/kg");
+    requireSimulationNear(failures, (label + " vector").c_str(), vectorError, 0, accelerationTolerance, "m/s^2");
+    requireSimulationNear(failures, (label + " magnitude").c_str(), magnitudeError, 0, accelerationTolerance, "m/s^2");
+}
+
 void reportRefinement(int& failures, int order, const DirectGravity& trial, const DirectGravity& fine) {
     double potential = 0;
     double acceleration = 0;
@@ -64,9 +77,15 @@ void reportRefinement(int& failures, int order, const DirectGravity& trial, cons
         const auto second = fine.probes[probe];
         const auto actual = first.accelerationMetersPerSecondSquared;
         const auto expected = second.accelerationMetersPerSecondSquared;
-        potential = largest(potential, std::abs(first.potentialJoulesPerKilogram - second.potentialJoulesPerKilogram));
-        acceleration = largest(acceleration, separation(actual, expected));
-        magnitude = largest(magnitude, std::abs(computeVectorLength(actual) - computeVectorLength(expected)));
+        const double potentialError = std::abs(first.potentialJoulesPerKilogram - second.potentialJoulesPerKilogram);
+        const double vectorError = separation(actual, expected);
+        const double magnitudeError = std::abs(computeVectorLength(actual) - computeVectorLength(expected));
+        if (probe == distantProbeIndex && order >= routineOrder) {
+            checkDistantRefinement(failures, order, potentialError, vectorError, magnitudeError);
+        }
+        potential = largest(potential, potentialError);
+        acceleration = largest(acceleration, vectorError);
+        magnitude = largest(magnitude, magnitudeError);
         angle = largest(angle, directionErrorRadians(actual, expected));
     }
     for (std::size_t point = 0; point < trial.volumes.size(); ++point) {

@@ -25,6 +25,9 @@ inline void checkVector(int& failures, const std::string& inputs, Vector3Double 
 }
 
 inline constexpr int routineOrder = 14;
+inline constexpr std::size_t distantProbeIndex = probesMeters.size() - 1;
+inline constexpr double distantPotentialToleranceJoulesPerKilogram = 2e-19;
+inline constexpr double distantAccelerationToleranceMetersPerSecondSquared = 2e-23;
 
 void checkReference(int& failures, const DirectGravity& reference, const world::MaterialFields& fields);
 

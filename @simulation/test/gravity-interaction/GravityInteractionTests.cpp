@@ -11,6 +11,7 @@
 namespace derivean::simulation::test {
 namespace gravityInteraction {
 void checkGravityQuadrature(int& failures);
+void checkGravityRange(int& failures);
 
 namespace {
 using world::MaterialVolume;
@@ -197,8 +198,7 @@ void checkRefinement(int& failures) {
         for (auto& vertex : second.cornersMeters) {
             vertex.coordinateZ -= 1.01 * heightMeters;
         }
-        const auto field = sources({{first, firstKilograms}, {second, secondKilograms}});
-        const auto result = gravity::gravityMechanics(field);
+        const auto result = gravity::gravityMechanics(sources({{first, firstKilograms}, {second, secondKilograms}}));
         if (heightMeters == 0.01) {
             requireSimulationCondition(failures, result && result->volumes[0].forceNewtons.coordinateZ < 0,
                                        "Two 10 mm thick tetrahedra with a 0.1 mm gap converge");
@@ -236,6 +236,7 @@ int runGravityInteractionTests() {
     using namespace gravityInteraction;
     int failures = 0;
     checkGravityQuadrature(failures);
+    checkGravityRange(failures);
     checkPair(failures, {1, 0.875, 0.125});
     checkPair(failures, skew.cornersMeters[1]);
     checkPair(failures, {8, 7, 1});
