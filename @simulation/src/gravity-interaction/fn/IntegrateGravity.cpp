@@ -31,6 +31,9 @@ world::Vector3Double resultant(const VectorSum& total) {
 }
 
 Status directInteraction(GravityTotals& totals, std::size_t first, std::size_t second) {
+    if (totals.cancellation.stop_requested()) {
+        return std::unexpected(GravityMechanicsError{"Gravity integration cancelled"});
+    }
     const auto& extents = totals.mechanics.field->fields->extents;
     const auto& left = totals.bodies[first];
     const auto& right = totals.bodies[second];
@@ -71,7 +74,8 @@ Status direct(GravityTotals& totals) {
 
 namespace {
 std::expected<GravityMechanics, GravityMechanicsError> integrateVolumes(const GravityView& field, GravityMethod method,
-                                                                        GravityStatistics& statistics) {
+                                                                        GravityStatistics& statistics,
+                                                                        std::stop_token cancellation = {}) {
     statistics = {};
     if (!field || !field->fields || field->massesKilograms.size() != field->fields->extents.size()) {
         return std::unexpected(GravityMechanicsError{"Missing or inconsistent gravity field"});
@@ -92,6 +96,7 @@ std::expected<GravityMechanics, GravityMechanicsError> integrateVolumes(const Gr
     GravityMechanics result{field, std::vector<VolumeGravity>(bodies.size()), 0};
     tree::GravityTotals totals{bodies, result, statistics, std::vector<tree::VectorSum>(bodies.size()),
                                std::vector<tree::VectorSum>(bodies.size())};
+    totals.cancellation = cancellation;
     constexpr std::size_t directLimit = 64;
     RepeatedGeometry geometry{};
     const bool hierarchy = method == GravityMethod::Automatic && bodies.size() > directLimit;
@@ -126,9 +131,10 @@ std::expected<GravityMechanics, GravityMechanicsError> integrateVolumes(const Gr
 
 } // namespace
 
-std::expected<GravityMechanics, GravityMechanicsError> integrateGravityWithDiagnostics(const GravityView& field) {
+std::expected<GravityMechanics, GravityMechanicsError> integrateGravityWithDiagnostics(const GravityView& field,
+                                                                                       std::stop_token cancellation) {
     GravityStatistics statistics{};
-    return integrateVolumes(field, GravityMethod::Automatic, statistics);
+    return integrateVolumes(field, GravityMethod::Automatic, statistics, cancellation);
 }
 
 std::expected<GravityMechanics, std::string> integrateGravityTree(const GravityView& field, GravityMethod method,

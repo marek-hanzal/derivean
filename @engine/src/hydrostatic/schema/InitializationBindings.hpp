@@ -26,6 +26,7 @@ struct InitializationBindings {
     double emptyMarginMeters;
     double maximumRelativeForceResidual;
     InventoryCheck checkInventory{};
+    std::stop_token cancellation{};
 
     // Projection and publication are serial and private to this attempt.
     mutable Initialization result{};
@@ -115,7 +116,7 @@ struct InitializationBindings {
             pressuresPascals.push_back(state.pressurePascals);
         }
         auto balance = simulation::hydrostatic::assessHydrostaticBalance(fields, result.layerByPoint, pressuresPascals,
-                                                                         maximumRelativeForceResidual);
+                                                                         maximumRelativeForceResidual, cancellation);
         if (!balance) {
             const auto& error = balance.error();
             auto reason = error.reason;

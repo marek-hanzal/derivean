@@ -102,7 +102,8 @@ std::expected<BalanceDiagnostics, BalanceError> measureForces(
 
 std::expected<HydrostaticBalance, BalanceError> assessHydrostaticBalance(
     const std::shared_ptr<const world::MaterialFields>& fields, std::span<const std::size_t> layerByPoint,
-    std::span<const double> recoveredPressurePascals, double maximumRelativeForceResidual) try {
+    std::span<const double> recoveredPressurePascals, double maximumRelativeForceResidual,
+    std::stop_token cancellation) try {
     if (!fields || layerByPoint.empty() || layerByPoint.size() != fields->extents.size() ||
         recoveredPressurePascals.size() != layerByPoint.size()) {
         return std::unexpected(BalanceError{"missing or inconsistent hydrostatic point columns"});
@@ -127,7 +128,7 @@ std::expected<HydrostaticBalance, BalanceError> assessHydrostaticBalance(
     if (!forces) {
         return std::unexpected(forces.error());
     }
-    auto mechanics = gravityMechanicsWithDiagnostics(*field);
+    auto mechanics = gravityMechanicsWithDiagnostics(*field, cancellation);
     if (!mechanics) {
         const auto& error = mechanics.error();
         return std::unexpected(BalanceError{error.reason, error.point, {}, error.otherPoint});
