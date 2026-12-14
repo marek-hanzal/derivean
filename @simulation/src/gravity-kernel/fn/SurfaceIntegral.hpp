@@ -73,11 +73,17 @@ GravitySample surfaceIntegral(const world::MaterialVolume& volume, world::Vector
         rays[index] = displacement<Scalar>(corners[index], positionMeters, inverseLength);
         distances[index] = length(rays[index]);
     }
-    const auto edge = [&](std::size_t start, std::size_t end) {
-        return displacement<Scalar>(corners[end], corners[start], inverseLength);
-    };
+    std::array<std::array<Scalar, 4>, 4> rayProducts;
+    std::array<std::array<Triple<Scalar>, 4>, 4> edges;
+    for (std::size_t start = 0; start < 4; ++start) {
+        for (std::size_t end = start + 1; end < 4; ++end) {
+            edges[start][end] = displacement<Scalar>(corners[end], corners[start], inverseLength);
+            edges[end][start] = scaled(edges[start][end], Scalar(-1));
+            rayProducts[start][end] = rayProducts[end][start] = dotProduct(rays[start], rays[end]);
+        }
+    }
     const auto integral = [&](std::size_t start, std::size_t end) {
-        return edgeIntegral(edge(start, end), rays[start], rays[end], distances[start], distances[end]);
+        return edgeIntegral(edges[start][end], rays[start], rays[end], distances[start], distances[end]);
     };
     const auto firstBase = integral(0, 1);
     const auto secondBase = integral(1, 2);
@@ -90,7 +96,7 @@ GravitySample surfaceIntegral(const world::MaterialVolume& volume, world::Vector
     Triple<Scalar> acceleration{};
     const auto face = [&](std::size_t first, std::size_t second, std::size_t third, const Triple<Scalar>& forward,
                           const Triple<Scalar>& ascending, const Triple<Scalar>& descending) {
-        const auto areaVector = crossProduct(edge(first, second), edge(first, third));
+        const auto areaVector = crossProduct(edges[first][second], edges[first][third]);
         const Scalar twiceArea = length(areaVector);
         const auto normal = scaled(areaVector, 1 / twiceArea);
         const auto closest = distances[first] < distances[second] ? first : second;
@@ -105,9 +111,9 @@ GravitySample surfaceIntegral(const world::MaterialVolume& volume, world::Vector
             // Van Oosterom & Strackee in unnormalised coordinates. Use the actual
             // face edges for the determinant, even when the rays are nearly parallel.
             const Scalar denominator = distances[first] * distances[second] * distances[third] +
-                                       distances[first] * dotProduct(rays[second], rays[third]) +
-                                       distances[second] * dotProduct(rays[third], rays[first]) +
-                                       distances[third] * dotProduct(rays[first], rays[second]);
+                                       distances[first] * rayProducts[second][third] +
+                                       distances[second] * rayProducts[third][first] +
+                                       distances[third] * rayProducts[first][second];
             surface -= 2 * height * atan2(height * twiceArea, denominator);
         }
         potential += height * surface;
@@ -119,7 +125,7 @@ GravitySample surfaceIntegral(const world::MaterialVolume& volume, world::Vector
     face(1, 2, 3, secondBase, thirdSide, secondSide);
     face(2, 0, 3, thirdBase, firstSide, thirdSide);
     face(0, 2, 1, scaled(thirdBase, Scalar(-1)), scaled(secondBase, Scalar(-1)), firstBase);
-    const Scalar determinant = dotProduct(edge(0, 1), crossProduct(edge(0, 2), edge(0, 3)));
+    const Scalar determinant = dotProduct(edges[0][1], crossProduct(edges[0][2], edges[0][3]));
     const Scalar factor = -6 / determinant;
     return {static_cast<double>(factor * potential * potentialScale / 2),
             {static_cast<double>(factor * acceleration[0] * accelerationScale),

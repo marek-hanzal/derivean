@@ -78,6 +78,11 @@ Vector3Double rotateAndTriple(Vector3Double point) {
 }
 
 void checkGeometry(int& failures) {
+    constexpr MaterialVolume regular{{{{1, 1, 1}, {1, -1, -1}, {-1, 1, -1}, {-1, -1, 1}}}};
+    check(failures, "regular tetrahedron at symmetry center", {},
+          2 * std::numbers::pi / 3 - 4 * std::sqrt(2.) * std::asinh(std::sqrt(2.)), {}, 4.e-14, 2.e-14, regular,
+          8. / 3);
+
     constexpr Vector3Double translation{0x1p40, -0x1p41, 0x1p42};
     const auto transform = [translation](Vector3Double corner) {
         return addVectors(rotateAndTriple(corner), translation);
