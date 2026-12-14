@@ -9,9 +9,12 @@ std::expected<void, std::string> checkShellMapping(std::span<const world::Materi
                                                    std::span<const std::size_t> layers, unsigned surfaceRefinements) {
     // The production graph retains the four-shell S09 partition. Each refinement splits a base face into four.
     constexpr std::size_t shellCount = 4;
-    constexpr std::size_t baseFaces = 20;
+    constexpr std::array<std::size_t, 3> faceCounts{20, 80, 320};
     constexpr std::size_t outerPointsPerFace = 3;
-    const auto faceCount = baseFaces << (2 * surfaceRefinements);
+    if (surfaceRefinements >= faceCounts.size()) {
+        return std::unexpected("Unsupported surface refinement for S09 shell mapping");
+    }
+    const auto faceCount = faceCounts[surfaceRefinements];
     const auto pointCount = faceCount * (1 + outerPointsPerFace * (shellCount - 1));
     if (extents.size() != pointCount || layers.size() != pointCount) {
         return std::unexpected(std::format("Surface refinement {} requires {} S01 points and shell references",

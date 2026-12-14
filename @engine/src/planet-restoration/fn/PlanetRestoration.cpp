@@ -25,6 +25,9 @@ std::expected<void, std::string> checkBoundary(const time::SampleTime& clock, st
         return std::unexpected("Matter revision precedes the Deep Time boundary stored in the S03 clock");
     }
     const auto deepBoundary = time::deepTimeBoundary(clock.step, clock.stepCount);
+    if (!deepBoundary) {
+        return std::unexpected("Invalid S03 Deep Time reference boundary");
+    }
     if ((revision - 1 == clock.step) != (clock.elapsedSeconds == deepBoundary->elapsedSeconds)) {
         return std::unexpected("Matter revision and S03 elapsed time disagree about committed Day Time intervals");
     }
@@ -38,6 +41,9 @@ std::expected<std::vector<std::byte>, std::string> encode(const planetRun::Statu
         return std::unexpected("No committed sample belongs to the selected planet run");
     }
     const auto& [runIdentity, sample, material, mechanics, layers, reference, version] = *status.snapshot;
+    if (version == 0) {
+        return std::unexpected("Missing planet initialization version");
+    }
     if (!sample || !sample->matter || !sample->matter->fields) {
         return std::unexpected("Selected planet run has no committed matter");
     }
@@ -72,6 +78,9 @@ std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> 
         return std::unexpected(std::move(archive.error()));
     }
     auto& [metadata, fields, clock, layers, continuation] = *archive;
+    if (metadata.initializationVersion == 0) {
+        return std::unexpected("Missing planet initialization version");
+    }
     if (!continuation.empty()) {
         return std::unexpected("Unsupported continuation for the production planet graph");
     }

@@ -3,6 +3,7 @@
 #include "matter/fn/MaterialFields.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
 #include "planet-restoration/fn/PlanetRestoration.hpp"
+#include "planet-restoration/fn/RestoreInventory.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include <algorithm>
@@ -49,6 +50,15 @@ bool checkPlanetRestoration() {
     }
     const planetArchive::Archive archive{
         {1, 42, 1, 0}, *fields, time::deepTimeBoundary(0, 16).value(), geometry->layerByPoint, {}};
+    auto missingInitializationVersion = archive;
+    missingInitializationVersion.metadata.initializationVersion = 0;
+    const auto unsupportedRefinement =
+        planetRestoration::checkShellMapping({}, {}, std::numeric_limits<unsigned>::max());
+    if (unsupportedRefinement || !unsupportedRefinement.error().contains("Unsupported surface refinement")) {
+        std::fputs("S09a restore shell mapping accepted an unsupported refinement or reported the wrong error\n",
+                   stderr);
+        return false;
+    }
     auto wrongLayer = archive;
     wrongLayer.layerByPoint[20] = 2;
     auto wrongLink = archive;
@@ -69,6 +79,7 @@ bool checkPlanetRestoration() {
     exhaustedIdentity.metadata.originRunIdentity = std::numeric_limits<std::uint64_t>::max();
 
     const std::array rejected{
+        rejects(missingInitializationVersion, "Missing planet initialization version"),
         rejects(wrongLayer, "Invalid shell 1 reference"),
         rejects(wrongLink, "Invalid shell 1 face 0 links"),
         rejects(wrongResolution, "requires 800 S01 points"),
@@ -79,7 +90,8 @@ bool checkPlanetRestoration() {
     };
     const bool accepted = std::ranges::all_of(rejected, std::identity{});
     if (accepted) {
-        std::puts("S09a | restoration rejects wrong layer relation, resolution, clock, identity and S04 energy");
+        std::puts(
+            "S09a | restoration rejects invalid provenance, resolution, shell links, clock, identity and S04 energy");
     }
     return accepted;
 }

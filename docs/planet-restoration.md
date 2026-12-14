@@ -22,9 +22,9 @@ Recovery uses the exact S03 clock. A Deep Time boundary at step k has matter
 revision k + 1. The entry to Day Time retains that revision at the same instant.
 Each accepted positive Day Time interval requires a newer revision and moves
 the exact clock. The elapsed duration permits an arbitrary positive partition
-into committed intervals. Seed and initialization version have no influence on
-recovery. The selected refinement comes from the archive and is independent of
-current game settings.
+into committed intervals. Seed and the required nonzero initialization version
+are provenance. Recovery uses the archived refinement independently of current
+game settings.
 
 Using the archived point order and revision, S01 reconstructs its zero-margin
 index from the greatest corner radius, widest point bounding span and capacity
