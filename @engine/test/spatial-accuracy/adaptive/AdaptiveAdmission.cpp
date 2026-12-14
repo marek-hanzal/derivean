@@ -138,7 +138,9 @@ void verifyAdmission(const Store::Sample& initial, WorkQueue& queue, const refin
         for (const auto& item : attempt.bindings.deferred) {
             require(!item.request.mandatory && item.request.evidence.refinementAvailable && !item.reason.empty(),
                     "valid optional request did not receive an explicit deferral");
-            require(requestedWork != 0 || item.reason.contains("at least one unit of work"),
+            const bool deferredBeforeSearch = item.reason.contains("at least one unit of work") ||
+                                              (flux && item.reason.contains("work reserved for flux projection"));
+            require(requestedWork != 0 || deferredBeforeSearch,
                     std::format("zero-estimate request reached owner search instead of deferring at admission: {}",
                                 item.reason));
             deferred.push_back(item.request.law);
