@@ -85,9 +85,10 @@ These figures describe the radial calculation before spatial relaxation.
 
 [CheckProjection](../@engine/test/initial-planet/CheckProjection.cpp) compares two vertex maps
 numbered by first occurrence of each coordinate triple. Every corner in original storage order
-must retain its vertex number. Each point must retain its layer. Compare the published fields
-and spatial layout with a fresh S07 solve, including the layer totals in `occupied`. Sum the
-point volumes and energies at 100 digits. Allow δ times layer volume and δ times the sum of
+must retain its vertex number. Each point must retain its layer. Compare the published fields,
+relaxation count and layer totals in `occupied` with a fresh S07 solve. At zero margin the
+spatial index must match the coordinate extrema and largest element span of the final vertices.
+Sum the point volumes and energies at 100 digits. Allow δ times layer volume and δ times the sum of
 absolute energy contributions. The radius is (3 ΣV / 4π)^(1/3) from the **occupied** volumes.
 Integrate the center of mass by assigning a quarter of each tetrahedron's mass to each vertex.
 Allow a shift per axis of δ times this radius, the projection budget expressed in metres.
@@ -201,9 +202,12 @@ The absolute relative differences for seed 42 at amplitude 0.01 were
 | 200 | 1.177 × 10⁻⁹ | 2.220 × 10⁻⁵ | 1.243 × 10⁻⁵ |
 | 800 | 3.115 × 10⁻⁸ | 7.084 × 10⁻⁵ | 2.315 × 10⁻⁵ |
 
-The 80-point check on `45c33794` published revision 2 at the measured maximum relative
-volume force residual 0.067051399972673537. The adjacent lower binary64 value
-0.067051399972673523 rejected point 2 and preserved the published sample. In a separate
+The 80-point S08 check on `0e187f25` compares the largest relative volume residual
+(0.067051399972673537) with the largest corner residual (0.19031115451300842). Each corner
+uses the norm of its own projected gravity acceleration as denominator, except for the central
+node which uses GM/R². The larger residual sets the test threshold. Revision 2 was published
+at equality. The adjacent lower binary64 value 0.1903111545130084 rejected point 5 corner 1
+before exchange and preserved revision 2. In a separate
 three-shell case with seed 8, amplitude 1 and L = 3000 km, point 2 in shell 0 had
 1.549503713209307 × 10¹⁸ m³ and 6.383323738176030 × 10²⁸ J after exchange. S04 found
 no occupied solution in [10.4 Pa, 170 GPa]. The Day Time sample at revision 3 survived.

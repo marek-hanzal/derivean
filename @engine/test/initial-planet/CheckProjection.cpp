@@ -2,11 +2,13 @@
 #include "calculation-acceptance/Expect.hpp"
 #include "hydrostatic-geometry/constant/LayerVolumeTolerance.hpp"
 #include "initial-equilibrium/fn/Solve.hpp"
+#include "material-geometry/fn/BoxBounds.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-field/fn/MaterialField.hpp"
 #include <array>
 #include <boost/multiprecision/cpp_dec_float.hpp>
 #include <cstdio>
+#include <limits>
 #include <map>
 #include <numbers>
 
@@ -37,6 +39,25 @@ struct Geometry {
     }
 };
 
+void checkLayout(const world::SpatialLayout& layout, const world::MaterialFields& fields) {
+    // At zero margin v2 has to regenerate these bounds using the final coordinates alone.
+    double width = 0;
+    for (auto axis : world::coordinateAxes) {
+        double lower = std::numeric_limits<double>::infinity();
+        double upper = -lower;
+        for (const auto& extent : fields.extents) {
+            const auto [first, last] = std::ranges::minmax_element(extent.cornersMeters, std::less{}, axis);
+            lower = std::min(lower, (*first).*axis);
+            upper = std::max(upper, (*last).*axis);
+            width = std::max(width, (*last).*axis - (*first).*axis);
+        }
+        compare(layout.coverage.lowerMeters.*axis, lower, "S07 lower bound m");
+        compare(layout.coverage.upperMeters.*axis, upper, "S07 upper bound m");
+    }
+    compare(layout.cellWidthMeters, width, "S07 cell width m");
+    require(layout.maximumReferences == 27 * fields.extents.size(), "S07 index capacity changed");
+}
+
 void checkLoads(const simulation::hydrostatic::HydrostaticBalance& balance, std::size_t count) {
     require(balance.pressureForcesNewtons.size() == count && balance.gravityForcesNewtons.size() == count,
             "S07 lost pressure or gravity resultants");
@@ -63,20 +84,16 @@ void checkProjection(const initialPlanet::Initialization& initial,
         throw std::runtime_error(solved.error());
     }
     const auto rebuilt = world::assembleMaterialFields(solved->geometry.points, fields.revision);
-    require(rebuilt && solved->occupied.size() == count && !world::hasMaterialFieldGradients(fields) &&
-                reference.layerByPoint == planet.layerByPoint && solved->geometry.layerByPoint == planet.layerByPoint &&
+    require(rebuilt && initial.occupied.size() == count && solved->occupied.size() == count &&
+                initial.relaxationIterations == solved->relaxationIterations &&
+                !world::hasMaterialFieldGradients(fields) && reference.layerByPoint == planet.layerByPoint &&
+                solved->geometry.layerByPoint == planet.layerByPoint &&
                 solved->pressurePascalsByPoint.size() == fields.extents.size() &&
                 planet.radial.diagnostics.iterations == solved->radial.diagnostics.iterations,
             "S07 projection lost uniform point fields, layer membership, pressures or iteration count");
     compareMatter(fields, **rebuilt);
     checkLoads(planet.balance, fields.extents.size());
-    const auto& layout = planet.sample->matter->layout;
-    const auto& expected = solved->geometry.layout;
-    require(layout.coverage.lowerMeters == expected.coverage.lowerMeters &&
-                layout.coverage.upperMeters == expected.coverage.upperMeters &&
-                layout.cellWidthMeters == expected.cellWidthMeters &&
-                layout.maximumReferences == expected.maximumReferences,
-            "S07 published a different spatial layout");
+    checkLayout(planet.sample->matter->layout, fields);
     Geometry before, after;
     std::vector<LayerSum> sums(count);
     double greatest = 0;
@@ -105,8 +122,10 @@ void checkProjection(const initialPlanet::Initialization& initial,
         current.magnitude += std::abs(fields.internalEnergyJoules.at(point));
     }
     for (std::size_t index = 0; index < count; ++index) {
-        const auto& occupied = solved->occupied.at(index);
+        const auto& occupied = initial.occupied.at(index);
         const auto location = std::format("S07 occupied shell {} ", index);
+        compare(occupied.volumeCubicMeters, solved->occupied.at(index).volumeCubicMeters, location + "replay m^3");
+        compare(occupied.internalEnergyJoules, solved->occupied.at(index).internalEnergyJoules, location + "replay J");
         compare(sums[index].volume.convert_to<double>(), occupied.volumeCubicMeters, location + "m^3",
                 projectionTolerance * occupied.volumeCubicMeters);
         compare(sums[index].energy.convert_to<double>(), occupied.internalEnergyJoules, location + "J",
