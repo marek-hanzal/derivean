@@ -28,7 +28,8 @@ world::MaterialPointInput owner(double leftMeters, double thicknessMeters, doubl
             {{world::MaterialFieldQuantity::momentumX, 0, {40, 0, 0}}}};
 }
 
-planetRun::Snapshot observation(std::uint64_t revision, double firstMassKilograms = 10, double ironKilograms = 4) {
+planetRun::Snapshot observation(std::uint64_t revision, double firstMassKilograms = 10, double ironKilograms = 4,
+                                std::size_t accelerationCount = 2) {
     using namespace simulation::thermodynamics;
     const bool start = revision == 1;
     const std::array owners{owner(start ? 0 : 3, start ? 1 : 0.5, firstMassKilograms, ironKilograms),
@@ -58,6 +59,7 @@ planetRun::Snapshot observation(std::uint64_t revision, double firstMassKilogram
     }
     auto report = std::make_shared<simulation::motion::MotionReport>();
     report->acceleration = {{{3, 4, 0}, {-3, 0, 0}}, {{3, 4, 0}, {-3, -4, 0}}};
+    report->acceleration.resize(accelerationCount);
     return {1,
             sample,
             std::move(states),
@@ -137,7 +139,7 @@ void checkMotionReadings() {
 
     auto unrelated = before;
     unrelated.motion = after.motion;
-    require(!inspect(Source{unrelated}, {site}) && !project(Source{unrelated}, {}, 1),
+    require(!unrelated.hasBoundMotion() && !inspect(Source{unrelated}, {site}) && !project(Source{unrelated}, {}, 1),
             "a different revision's equal-sized motion column was accepted");
 
     auto missing = before;
@@ -149,7 +151,17 @@ void checkMotionReadings() {
     View view{.layer = Layer::pressureAcceleration};
     view.section = checked(makeSection(start, view, 0));
     require(!project(Source{missing}, view, 1), "missing accelerations produced a colored layer");
-    missing.motion = std::make_shared<const simulation::motion::MotionReport>();
-    require(!inspect(Source{missing}, {site}), "truncated accelerations produced a reading");
+
+    // A substituted report fails the source binding before the size check. Bind each malformed column at creation.
+    for (const auto count : {0U, 1U, 3U}) {
+        const auto malformed = observation(1, 10, 4, count);
+        require(malformed.hasBoundMotion() && malformed.motion->acceleration.size() == count,
+                "acceleration count control used a foreign or unexpected motion report");
+        const auto reading = inspect(Source{malformed}, {site});
+        const auto cut = project(Source{malformed}, view, 1);
+        require(!reading && !cut && reading.error().contains("one acceleration per committed volume") &&
+                    cut.error() == reading.error(),
+                std::format("inspection and projection must both reject {} accelerations for two volumes", count));
+    }
 }
 } // namespace derivean::engine::test::planetChecks
