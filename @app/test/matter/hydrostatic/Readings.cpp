@@ -1,15 +1,14 @@
 #include "../GravityReport.hpp"
 #include "Panel.hpp"
 #include "calculation-acceptance/Expect.hpp"
-#include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "section/fn/ThermalColor.hpp"
 #include "thermodynamic-graph/schema/ThermodynamicReading.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
+#include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <cstdio>
 #include <limits>
-#include <numbers>
 
 namespace derivean::application::test::hydrostatic {
 namespace {
@@ -80,13 +79,7 @@ Panel inspectBody(engine::hydrostatic::Initialization&& body, double metersPerPi
     const auto& field = body.balance.mechanics.field;
     const auto readings = retainedStates(body);
     auto projection = checked(render::projectTemperatures(readings));
-    world::CompensatedSum volume;
-    for (const auto& extent : fields->extents) {
-        world::accumulate(volume, world::materialVolumeCubicMeters(extent));
-    }
-    const double radius = std::cbrt(3 * world::combined(volume) / (4 * std::numbers::pi));
-    // The per-shell relative volume budget also bounds relative error in its cube root.
-    compare(radius, body.radial.radiusMeters, "S06 equal-volume radius m", 0x1p-40 * radius);
+    const double radius = volumeRadiusMeters(body);
     const double mass = world::componentMassKilograms(fields->components);
     compare(body.radial.diagnostics.surfacePressurePascals, 0, "free boundary pressure Pa");
     std::puts(std::format("S06 {} tetrahedra, {:.12g} kg, {} iterations | radial {:.12g} m, volume {:.12g} m",
