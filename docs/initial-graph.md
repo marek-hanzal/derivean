@@ -9,8 +9,8 @@ shell count, number of surface refinements, empty index margin in metres and the
 permitted maximum force residual relative to local weight. Keep the revision of the
 code and these numerical settings with the four physical parameters for replay.
 
-Preparation obtains the component kilograms and the reference entropy once per
-request. Failure at the reference has no graph occurrence and takes no lease.
+Preparation obtains the component kilograms and reference entropy for the selected
+grid. A reference failure here has no graph occurrence and takes no lease.
 The [S06 graph](hydrostatic-graph.md) owns the pressure iterations, the only
 conversion to occupied tetrahedra and the single publication at time zero. It
 compares recovered S04 states against the isentropic solution on the same shell
@@ -27,8 +27,18 @@ For each component, require the difference from the prepared kilograms to be
 within the [S06 volume budget](hydrostatic-geometry.md#inventory-and-numerical-limits)
 of 2⁻⁴⁰ times its prescribed mass. The point share multiplies mass and energy
 by the same volume ratio. Compare the energy difference against 2⁻⁴⁰ times
-the sum of absolute shell energies to allow cancellation. A failure at any
-stage preserves the previously published sample, including the empty state.
+the sum of absolute shell energies to allow cancellation.
+
+The same callback then passes the original parameters and the selected radial
+solution to [verifyCoverage](../@simulation/src/initial-planet/fn/VerifyCoverage.cpp).
+A coarse solution can satisfy the balance tests while underestimating central
+pressure. The [scenario check](initial-planet.md) repeats preparation for the
+same inputs and runs bounded radial refinements through S06. An unsupported
+state or inconclusive check vetoes publication. The check returns only success
+or a diagnostic. It builds no geometry, field or clock. The selected graph
+supplies every published point and its original shell assignment, forces and
+balance. A failure at any stage preserves the previous sample and revision,
+including the empty state.
 
 The [result](../@engine/src/initial-planet/schema/Initialization.hpp) has three parts.
 
@@ -54,6 +64,27 @@ These cover invalid fractions, coexistence at 2163 K, unsupported Fe at 2501 K
 and the [original Earth-mass trial](initial-planet.md#coverage-of-the-original-earth-mass-input)
 in empty and populated stores. A converged Fe control also checks that a wrong
 prescribed mass at the final validation stage cannot replace a live sample.
+
+A single shell fails in preparation. The following cases reach final validation
+with one surface refinement and force limit 1/6. M is 5.97217 × 10²⁴ kg. Each
+[radial rejection](initial-controls.md) identifies the selected and failing
+shell counts, pressure, enclosed mass interval q and silicate component 3.
+
+| Input | Selected shells | Selected center (GPa) | Failing shells | Rejected pressure (GPa) | Location |
+| --- | ---: | ---: | ---: | ---: | --- |
+| M, 30/70, 2500 K | 2 | 169.909054 | 4 | 170.309796 | q = 1/128, sweep 6 |
+| 0.90 M, 31/69, 2400 K | 4 | 165.660349 | 16 | 170.297806 | q = 0, sweep 21 |
+| 0.90 M, 31/69, 2400 K | 8 | 169.066883 | 16 | 170.297806 | q = 0, sweep 21 |
+
+On `bdcadc9c` the first two cases published 320 and 800 points respectively,
+advancing revisions 0 → 1 and 1 → 2. On `1398ad9d` the same direct API tests
+retained both handles and revisions. The slower eight-shell case was measured
+separately on an empty store and a retained 0.88 M sample. Both rejections
+kept the original handle and took 10.78 and 10.96 s respectively. Reproduce
+a populated-store rejection with
+`.out/engine/derivean-engine-tests --initial-planet 8 1 0.90`. Expect two
+successful 30/70 publications in separate stores and a nonzero exit at the
+31/69 comparison with the first store unchanged.
 
 The explicit [3D study](../@engine/test/initial-planet/CheckInitialPlanet.cpp)
 takes a shell count and a surface refinement level. Without a third number it
@@ -133,8 +164,20 @@ carries 0 Pa. Even the outermost material sample represents a deep, coarse shell
 
 ## Resolution and cost
 
+On the same machine, the five-call `--initial-planet 4 1 0.88` study took 16.54 s
+and 8,814,592 peak resident bytes on `bdcadc9c`, then 16.51 s and 8,896,512
+bytes on `1398ad9d`. All reported physical results and point counts matched.
+These single process timings include ordinary run-to-run variation.
+
+To isolate the extra work, prepare and solve the selected profile once, then
+time 11 calls to `verifyCoverage(parameters, selected)` with a steady clock.
+Median times on `1398ad9d` were 0.65, 20.14 and 9.27 ms for the three rejection
+rows above, in order. At 0.88 M, 30/70 and 2400 K the median was 47.72 ms for
+four selected shells and 93.07 ms for eight. The selected 3D projection and
+gravity assessment have already run when this callback starts.
+
 Each row below is one isolated `--initial-reference` invocation for 0.88 at
-2400 K on the same revision and machine. Wall time covers the initialization
+2400 K from the earlier `10223b35` measurements. Wall time covers the initialization
 call. Peak resident memory covers the process including independent verification.
 
 | Shells | Surface triangles | Points | Maximum force residual | Limit | Time (s) | Peak (bytes) |
