@@ -117,20 +117,32 @@ limits allow floating-point evaluation differences and separately catch
 orientation-dependent quadrature. They are numerical checks, with no claim
 of laboratory calibration.
 
-## Closing a 0.2 mm gap
+## Two controls at a 0.2 mm gap
 
 The [close-pair test](../@engine/test/gravity-graph/GravityClosePair.cpp)
-keeps the iron density and specific internal energy. Two tetrahedra of height
-0.002 m and mass 2.306500661954582 kg each have parallel faces at Z = ±0.0001 m.
-After a quarter turn of the upper body, both faces project to (1, 0), (2, 0),
-(1, 1) m. Each apex extends outward from the first vertex. Start the upper
-body a quarter turn back. The lower body stays fixed.
+keeps the iron density and specific internal energy. Start the upper body
+a quarter turn back from each specified configuration. The lower body stays
+fixed. Both controls use the probe at (1,000,000, 1,000,000, 0) m.
 
 Run the same graph with one and two workers in each clock. Pause before
 the remote read and repeat the private calculation once. The receiver on
 the lower body must obtain the new force and probe reading. Compare both
 passes with the single published successor and with the specified geometry
 at revision 2. The retained revision 1 probe must still agree exactly.
+
+Use the [interaction threshold](gravity.md#adaptive-interaction-error) of
+10⁻⁴ relative to the reference mutual energy magnitude and force vector
+length. For every nonzero force component also require 10⁻⁴ relative to
+its own magnitude. This additional regression check keeps small lateral
+forces visible when the vertical component dominates. For a zero component
+use 10⁻⁴ of the vector length. The reaction must be exactly opposite.
+
+### Parallel faces
+
+Two tetrahedra of height 0.002 m and mass 2.306500661954582 kg each
+have parallel faces at Z = ±0.0001 m. After the turn both faces project
+to (1, 0), (2, 0), (1, 1) m. Each apex extends outward from the first
+vertex. Bringing the faces together increases binding.
 
 | Quantity | Before | After |
 | --- | ---: | ---: |
@@ -139,7 +151,7 @@ at revision 2. The retained revision 1 probe must still agree exactly.
 | Total gravitational energy (J) | −1.94342750 × 10⁻⁹ | −3.48166215 × 10⁻⁹ |
 | Potential at (a, a, 0) (J/kg) | −2.17707986 × 10⁻¹⁶ | −2.17708122 × 10⁻¹⁶ |
 
-### Independent separation integral
+#### Independent separation integral
 
 Check the [thin-volume interaction](gravity-contact.md) by integrating
 the distribution of separations directly. Use the horizontal leg L = 1 m
@@ -170,11 +182,81 @@ order. The weight alone integrates to one within 5 × 10⁻¹³ at order 24.
 | 16 | 18.40304656027 | −4.89357160637 |
 | 24 | 18.40304656027 | −4.89357160637 |
 
-Use the [interaction threshold](gravity.md#adaptive-interaction-error) of
-10⁻⁴ relative to the reference energy magnitude and to the vertical force
-for each force component. The observed relative differences were 8.30 × 10⁻¹⁰
-in mutual energy and 1.17 × 10⁻⁶ in vertical force. The force on the upper
-body must be exactly opposite.
+The observed relative differences were 8.30 × 10⁻¹⁰ in mutual energy
+and 1.17 × 10⁻⁶ in vertical force.
+
+### Crossing edges
+
+Each body has mass 3.5427850167622386 kg. The final corners in metres are
+
+| Body | Long edge endpoints | Other edge endpoints |
+| --- | --- | --- |
+| Lower | (±32, 0, 0) | (0, 0.024, 0), (0, 0.024, −0.002) |
+| Upper | (0, ±32, 0.0002) | (0.024, 0, 0.0002), (0.024, 0, 0.0022) |
+
+Turning the upper body from parallel to perpendicular reduces binding.
+The probe potential still decreases. The receiver on the stationary lower
+body reads the following force components at revision 2 in all four runs.
+
+| Quantity | Committed result | Relative error against the rectangle integral |
+| --- | ---: | ---: |
+| Lower X (N) | 4.79683863961 × 10⁻¹⁴ | 1.2684 × 10⁻⁵ |
+| Lower Y (N) | −4.79683863961 × 10⁻¹⁴ | 1.2684 × 10⁻⁵ |
+| Lower Z (N) | 1.15323635246 × 10⁻¹¹ | 8.3783 × 10⁻⁸ |
+| Mutual energy (J) | −1.10073996614 × 10⁻¹⁰ | 1.3705 × 10⁻⁸ |
+
+The Euclidean force error divided by the reference magnitude is
+1.1219 × 10⁻⁷. The X and Y magnitudes are each just 0.416% of the Z
+magnitude. An absolute allowance of 10⁻⁴ of Z would permit a 2.4% error
+in either lateral component. The component checks limit this to 0.01%.
+Total gravitational energy changes from −7.56712596574 × 10⁻¹⁰ J to
+−5.33686966278 × 10⁻¹⁰ J.
+
+#### Independent rectangle integral
+
+Normalize distances by the half-length L = 32 m. Set w = 0.024/L,
+h = 0.002/L and g = 0.0002/L using lengths in metres. For half-length
+fractions a,b in [0,1] put A = 1−a and B = 1−b. Axial positions u and v
+range over [−a,a] and [−b,b]. At fractional depths p,q in [0,1] the
+separation from lower to upper fills a rectangle at z = g + h(Ap+Bq).
+
+- x = wB−u ranges from wB−a to wB+a.
+- y = v−wA ranges from −b−wA to b−wA.
+
+The volume Jacobians give joint mass fraction 9AB du dv da db dp dq.
+Integrating the two depths at fixed d = Ap+Bq replaces AB dp dq by
+min(d,A,B,A+B−d) dd for 0 ≤ d ≤ A+B. This is the overlap length of
+[0,A] and [d−B,d]. The resulting reference needs only a,b,d as variables.
+
+At each corner put R = √(x²+y²+z²), X = asinh(y/√(x²+z²)),
+Y = asinh(x/√(y²+z²)) and Ω = atan2(xy,zR). Take the alternating corner
+sum (upper right and lower left positive) of (−X,−Y,Ω) for the force and
+of zΩ−xX−yY for the mutual energy. Differentiating once in x and once in
+y recovers [the Newtonian integrands](gravity-interaction.md#resultants-for-mechanics)
+(x,y,z)/R³ and −1/R. Positive z fixes the sign of the
+[solid angle](credits.md#crossing-slender-volumes). Multiply by 9 and
+the depth weight, then restore units with Gm²/L² and Gm²/L respectively.
+
+Split b at w/(1+w) and w. Split a at b, w(1−b) and 1−b/w whenever
+interior. These cuts follow both moving rectangle boundaries and the
+change in the smaller depth. From both ends of each a or b interval,
+place panels at distances g, 3g, 9g and so on up to its midpoint.
+Split d at A and B. Use [Gauss–Legendre nodes](credits.md#gravity-across-a-prescribed-displacement)
+per panel. Orders below are for each of a,b and for d respectively.
+
+| Orders | Lower X (N) | Lower Y (N) | Lower Z (N) | Mutual energy (J) |
+| --- | ---: | ---: | ---: | ---: |
+| 6 × 10 | 4.79689920505 × 10⁻¹⁴ | −4.79689900707 × 10⁻¹⁴ | 1.15323644920 × 10⁻¹¹ | −1.10073995155 × 10⁻¹⁰ |
+| 8 × 14 | 4.79689948196 × 10⁻¹⁴ | −4.79689948096 × 10⁻¹⁴ | 1.15323644908 × 10⁻¹¹ | −1.10073995106 × 10⁻¹⁰ |
+| 12 × 18 | 4.79689948323 × 10⁻¹⁴ | −4.79689948323 × 10⁻¹⁴ | 1.15323644908 × 10⁻¹¹ | −1.10073995106 × 10⁻¹⁰ |
+
+The 12 × 18 values also hold to the displayed precision with panel
+growth factors 2 and 4 at orders 12 × 20 and 14 × 22 respectively.
+The largest relative change from 8 × 14 to 12 × 18 is below 5 × 10⁻¹⁰.
+A separate integration retaining p,q instead of d gives the same X and Z
+at orders 14 × 8. For that check omit the cut at a = b, use panel growth
+factor 4 on a,b and bisect both unit depth intervals. The lateral components
+have opposite signs by exchange symmetry.
 
 ## Rejection and cost
 
