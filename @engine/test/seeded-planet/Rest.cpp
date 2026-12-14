@@ -1,6 +1,8 @@
 #include "Gravity.hpp"
 #include "Study.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
+#include "initial-planet/ControlInputs.hpp"
+#include "initial-planet/RelaxationLimit.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-motion-stage/fn/EvaluateStage.hpp"
@@ -38,7 +40,7 @@ double meanMoment(const world::MaterialVolume& volume, const simulation::motion:
 }
 } // namespace
 
-void checkRest(const Initialization& control) {
+void checkRest(const Initialization& control, const initialPlanet::Initialization* original) {
     namespace motion = simulation::motion;
     const auto& matter = fields(control);
     const auto stage = motion::evaluateStage(control.sample->matter, motion::recoverMotionMaterial, {});
@@ -52,7 +54,7 @@ void checkRest(const Initialization& control) {
                 mechanics.field->massesKilograms == control.mechanics.field->massesKilograms,
             "S10 changed S08 sources before motion");
     compareMechanics(mechanics, control.mechanics);
-    world::CompensatedSum pressureVolume, occupied, moment;
+    world::CompensatedSum pressureVolume, occupied, moment, radiusMoment;
     Peak peak, tangent;
     for (std::size_t point = 0; point < matter.extents.size(); ++point) {
         const auto& volume = matter.extents[point];
@@ -72,6 +74,7 @@ void checkRest(const Initialization& control) {
         world::accumulate(moment, kilograms * meanMoment(volume, acceleration));
         for (std::size_t index = 0; index < acceleration.size(); ++index) {
             const auto corner = volume.cornersMeters[index];
+            world::accumulate(radiusMoment, kilograms * computeVectorLength(corner) / 4);
             peak.include(acceleration[index], point, index);
             if (computeVectorLength(corner) > 0) {
                 tangent.include(projectOntoTangentPlane(acceleration[index], normalizeVector(corner)), point, index);
@@ -91,11 +94,18 @@ void checkRest(const Initialization& control) {
                 matter.extents.size(), radius, surfaceGravity, pressure, binding, residual, residual / -binding,
                 world::combined(moment), peak.magnitude, peak.owner, peak.corner, tangent.magnitude, tangent.owner,
                 tangent.corner);
-    compare(world::combined(moment), residual, "S08 rest virial J", 1.e-10 * (pressure - binding));
-    // Catch acceleration as large as free fall even when opposite local errors cancel globally.
-    require(peak.magnitude < surfaceGravity,
-            std::format("Unmixed point {} corner {} accelerates at {:.17g} m/s^2, expected below surface "
-                        "gravity {:.17g} m/s^2",
-                        peak.owner, peak.corner, peak.magnitude, surfaceGravity));
+    const auto input = simulation::test::initialControls::prepareControl(control.parameters, control.shellCount);
+    // Standalone S08 samples retain only the occupied geometry. Paired checks use the exact S07 scale.
+    const double scale = original ? original->planet.radial.radiusMeters : radius;
+    const double target = relaxationLimit(input.relativeTolerance, control.parameters.massKilograms, scale);
+    const double identityTolerance = 1.e-10 * (pressure - binding);
+    // Linear interpolation bounds |a| by its largest corner and |x| by the interpolated vertex norms.
+    const double virialLimit = (target * world::combined(radiusMoment) + identityTolerance) / -binding;
+    std::printf("S08 equilibrium limits | acceleration %.12g m/s^2, absolute relative virial %.12g\n", target,
+                virialLimit);
+    compare(world::combined(moment), residual, "S08 rest virial J", identityTolerance);
+    compare(peak.magnitude, 0, std::format("S08 unmixed point {} corner {} peak m/s^2", peak.owner, peak.corner),
+            target);
+    compare(residual / -binding, 0, "S08 unmixed relative virial", virialLimit);
 }
 } // namespace derivean::engine::test::seededStudy
