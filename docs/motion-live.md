@@ -104,6 +104,22 @@ by ray and index, exposed texture source, S04 temperature, emission, Jolt
 contact and verified support independently. A voxel collision alone
 provides no evidence of structural strength.
 
+[The pixel check](../@app/test/planet/surface_color.py) integrates the
+frequency form of Planck radiance at the observed temperature with the
+[existing independent reader](../@simulation/test/material/BlackbodyReference.py).
+See [CIE 17-24-005, the SI constants, CIE 018:2019 Table 6 and ICC A.7–8](credits.md#thermal-surface-rendering).
+Check the bundled observer against the digest of every fifth original
+CSV row packed as four little-endian binary64 values each. Integrate every
+bundled row with 5 nm weight. Apply the 0.5 grey display emissivity and
+[exposure](globe-render.md#exposed-matter). This predicts pixel values
+from the selected S04 sample, without treating display assumptions as
+measured optical properties. To compare resolution, follow the
+[1 nm CSV procedure](thermal-rendering.md#visible-radiance) with the
+observed temperatures. Across the seven paired globe and local captures
+below the maximum channel difference between 5 nm and 1 nm sampling
+was below 1.07 × 10⁻⁶ of peak radiance. Both integrations gave the same
+8-bit values.
+
 ## Measured boundaries
 
 These are single observations on macOS arm64 with seed 42, mixing 0.01.
@@ -142,7 +158,10 @@ changed from (38550669, 28107860, 15282697) to (38598321, 28142604,
 15301588). Its exposed forsterite texture identifier changed from
 `11949942379620927025` to `8670170113986297013`. Collision distance minus
 the S01 ray distance changed from +0.025370 to −0.029517 m. Both support
-queries missed. The step 5 observations repeated after restoration.
+queries missed. At the surface, 3206.307 K at step 0 and 3163.665 K
+at step 5 gave emission-only colors (168, 124, 78) and (163, 120, 74)
+respectively on both globe and native voxel. The step 5 observations
+repeated after restoration.
 
 Each of the six intervals used one accepted substep with zero retries.
 The moving archives contained 600 momentum-gradient rows after step 1.

@@ -13,6 +13,7 @@ from boundaries import advance, sample, start
 from restart_archives import Archives
 from restart_storage import STORAGE_TOOLS, load
 from session import observe
+from surface_color import display_color, globe_emission
 from voxel_archives import compare, retain
 from voxel_observation import FACES, check_voxel_face
 from voxel_surface import dot, exterior_plane
@@ -85,12 +86,6 @@ def local_star(game, state, name, focus, sign):
     return sky["centralColor"]
 
 
-def expected_pixel(emission, reflection):
-    # The chosen day and night probes all lie above the sRGB linear segment.
-    exposed = [thermal + 256 * reflected for thermal, reflected in zip(emission, reflection)]
-    return [round(255 * (1.055 * (value / (100000 + max(exposed))) ** (1 / 2.4) - 0.055)) for value in exposed]
-
-
 def check_day(game, state, entry, globe_day, globe_dark):
     camera = entry["camera"]
     width, height = camera["widthPixels"], camera["heightPixels"]
@@ -118,9 +113,10 @@ def check_day(game, state, entry, globe_day, globe_dark):
     surface = globe_day["reading"]
     (_, normal), _ = exterior_plane(surface["positionMeters"], surface["cornersMeters"])
     diffuse = max(0, dot(normal, DIRECTION)) * FLUX / (2 * math.pi)
-    for actual, expected in ((entry["centralColor"], expected_pixel(emission, reflection)),
-                             (globe_day["centralColors"][0], expected_pixel(emission, [diffuse] * 3)),
-                             (globe_dark, expected_pixel(emission, [0] * 3))):
+    globe_radiance = globe_emission(surface["temperatureKelvin"])
+    for actual, expected in ((entry["centralColor"], display_color(emission, reflection)),
+                             (globe_day["centralColors"][0], display_color(globe_radiance, [diffuse] * 3)),
+                             (globe_dark, display_color(globe_radiance))):
         assert max(abs(first - second) for first, second in zip(actual, expected)) <= 1, (actual, expected)
 
 
