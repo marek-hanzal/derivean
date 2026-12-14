@@ -1,7 +1,8 @@
 #include "planet-diagnostics/fn/ReadPlanetInventory.hpp"
-#include "planet-diagnostics/fn/ReadHomogeneousMotion.hpp"
+#include "matter-field/fn/MaterialField.hpp"
 #include "planet-diagnostics/fn/ReadPlanetMaterialTotals.hpp"
 #include "planet-diagnostics/fn/ReadPlanetThermodynamics.hpp"
+#include "planet-diagnostics/fn/ReadResolvedMotion.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include <cmath>
 #include <utility>
@@ -29,18 +30,22 @@ std::expected<double, std::string_view> readPotentialEnergy(
 PlanetInventory readPlanetInventory(const planetRun::Snapshot& snapshot) {
     if (!snapshot.sample || !snapshot.sample->matter || !snapshot.sample->matter->fields) {
         const std::unexpected<std::string_view> unavailable{"Missing committed S01 material sample"};
-        return {unavailable, unavailable, unavailable, unavailable};
+        return {unavailable, unavailable, unavailable, unavailable, unavailable};
     }
     const auto& fields = snapshot.sample->matter->fields;
     auto potentialEnergy = readPotentialEnergy(snapshot.mechanics, fields);
     auto material = readPlanetMaterialTotals(*fields);
     if (!material) {
         const std::unexpected unavailable{material.error()};
-        return {unavailable, unavailable, unavailable, potentialEnergy};
+        return {unavailable, unavailable, unavailable, unavailable, potentialEnergy};
     }
 
-    auto motion = detail::readHomogeneousMotion(*fields);
+    const auto motion = detail::readResolvedMotion(*fields);
+    auto homogeneous = motion;
+    if (world::hasMaterialFieldGradients(*fields)) {
+        homogeneous = std::unexpected("Homogeneous motion reading requires material without spatial gradients");
+    }
     auto thermodynamics = detail::readPlanetThermodynamics(snapshot, material->massKilograms);
-    return {std::move(material), motion, thermodynamics, potentialEnergy};
+    return {std::move(material), motion, homogeneous, thermodynamics, potentialEnergy};
 }
 } // namespace derivean::engine::planetDiagnostics
