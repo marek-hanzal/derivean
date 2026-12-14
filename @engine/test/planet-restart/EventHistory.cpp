@@ -55,7 +55,9 @@ void runFixedTransfer(const std::filesystem::path& directory, std::string_view a
         observeStep(completed);
     }
     if (action == "save") {
-        saveEvent(directory / "fixed-5.planet", EventGraph::fixedStep, *store.read());
+        const auto path = directory / "fixed-5.planet";
+        saveEvent(path, EventGraph::fixedStep, *store.read());
+        checkVaryingSaveRejection(path, EventGraph::fixedStep, *store.read());
     }
 }
 

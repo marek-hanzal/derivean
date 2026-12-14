@@ -1,11 +1,18 @@
 #include "EventPersistence.hpp"
+#include "FieldEvidence.hpp"
 #include "RestartFiles.hpp"
+#include "matter-field/schema/MaterialFieldGradient.hpp"
+#include "matter-field/schema/MaterialFieldGradientRange.hpp"
+#include "matter/fn/MaterialFields.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
 #include <cmath>
 #include <iomanip>
 #include <limits>
 #include <locale>
 #include <sstream>
+#include <stdexcept>
+#include <string_view>
+#include <vector>
 
 namespace derivean::engine::test::planetRestart {
 namespace {
@@ -65,6 +72,50 @@ void saveEvent(const std::filesystem::path& path, EventGraph graph, const sample
                                          eventLayersByPoint(*sample.matter->fields),
                                          encodeContinuation(sample.continuation)};
     writeSave(path, planetChecks::checked(planetArchive::encodeArchive(archive, schema(graph))));
+}
+
+void checkVaryingSaveRejection(const std::filesystem::path& path, EventGraph graph,
+                               const samples::EventStore::Sample& homogeneous) {
+    const auto originalBytes = readSave(path);
+    auto varying = homogeneous;
+    const auto& fields = *homogeneous.matter->fields;
+    std::vector<world::MaterialPointInput> input;
+    input.reserve(fields.extents.size());
+    for (std::size_t point = 0; point < fields.extents.size(); ++point) {
+        const auto components = world::pointComponents(fields, point);
+        input.push_back({fields.extents[point],
+                         {components.begin(), components.end()},
+                         fields.internalEnergyJoules[point],
+                         fields.momentumKilogramMetersPerSecond[point]});
+    }
+    input.front().fieldGradients.push_back({world::MaterialFieldQuantity::internalEnergy, 0, {0, 0, 1}});
+    varying.matter = planetChecks::checked(world::makeMatterView(input, fields.revision, homogeneous.matter->layout));
+    const auto& changed = *varying.matter->fields;
+    const auto gradientBytes = changed.fieldGradientRanges.capacity() * sizeof(world::MaterialFieldGradientRange) +
+                               changed.fieldGradients.capacity() * sizeof(world::MaterialFieldGradient);
+    require(gradientBytes > 0 &&
+                world::materialStorageBytes(changed) == world::materialStorageBytes(fields) + gradientBytes,
+            "sparse gradient storage was omitted from material memory");
+    auto evidencePath = path;
+    evidencePath.replace_extension(".varying-evidence");
+    const auto observe = [&](bool record) {
+        FieldEvidence evidence{evidencePath, record};
+        observeTime(evidence, varying.time);
+        observeMatter(evidence, *varying.matter);
+        evidence.finish();
+    };
+    observe(true);
+    bool rejected = false;
+    try {
+        saveEvent(path, graph, varying);
+    } catch (const std::runtime_error& failure) {
+        require(std::string_view{failure.what()}.contains("cannot preserve spatial material gradients"),
+                failure.what());
+        rejected = true;
+    }
+    require(rejected && readSave(path) == originalBytes,
+            "unsupported material replaced the existing homogeneous archive");
+    observe(false);
 }
 
 samples::EventStore::Sample restoreEvent(const std::filesystem::path& path, EventGraph graph) {
