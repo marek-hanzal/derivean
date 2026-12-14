@@ -1,6 +1,7 @@
 #include "SimulationTestSupport.hpp"
 #include "isentropic/fn/Isentropic.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "motion-material/AcousticProbes.hpp"
 #include "motion-material/AdiabaticChecks.hpp"
 #include "motion-material/IsentropicVolumeChecks.hpp"
 #include "planet-motion/fn/RecoverMotionMaterial.hpp"
@@ -41,15 +42,6 @@ motion::MotionMaterial equilibrate(int& failures, const world::MaterialFields& f
     return std::move(*result);
 }
 
-// Displace V at fixed component mass, using dU = -p dV. The centered pressure
-// difference is independent of the production isentropic pressure probes.
-double compressionSpeed(std::span<const world::ComponentMass> masses, std::span<const ComponentLaw> laws,
-                        const ThermodynamicState& state, double strain) {
-    const auto compressed = adiabatic::displace(masses, laws, state, -strain).value();
-    const auto expanded = adiabatic::displace(masses, laws, state, strain).value();
-    return adiabatic::signal(compressed, expanded);
-}
-
 double compareCompression(int& failures, std::span<const world::ComponentMass> components,
                           std::span<const ComponentLaw> laws, const ThermodynamicState& state) {
     const auto fields = parcel(components, state.volumeCubicMeters, state.internalEnergyJoules);
@@ -60,8 +52,8 @@ double compareCompression(int& failures, std::span<const world::ComponentMass> c
     const auto label = std::format("Compression at {} Pa, {} K and {} kg/m³", state.pressurePascals,
                                    state.temperatureKelvin, state.densityKilogramsPerCubicMeter);
     adiabatic::checkState(failures, result.states.front(), state);
-    const auto coarse = compressionSpeed(components, laws, state, 0x1p-19);
-    const auto fine = compressionSpeed(components, laws, state, 0x1p-20);
+    const auto coarse = adiabatic::compressionSpeed(components, laws, state, 0x1p-19);
+    const auto fine = adiabatic::compressionSpeed(components, laws, state, 0x1p-20);
     const auto signal = result.soundSpeedMetersPerSecond.front();
     requireSimulationNear(failures, label.c_str(), coarse, fine, .003, "m/s");
     requireSimulationNear(failures, label.c_str(), signal, fine, .05, "m/s");
@@ -127,6 +119,16 @@ void checkPhaseBoundary(int& failures, std::span<const ComponentLaw> laws) {
         const auto state = evaluateAtPressureAndTemperature(masses, laws, pressure, liquidus + offset).value();
         const auto result = equilibrate(failures, parcel(masses, state.volumeCubicMeters, state.internalEnergyJoules));
         adiabatic::checkOneSided(failures, masses, laws, state, result, {-1., 1.});
+    }
+
+    adiabatic::checkIntersectionProbes(failures, laws);
+    // Recovered pressures put one of the four acoustic samples at the
+    // intersection on macOS arm64. Direct probe tests above cover the slopes.
+    for (const auto& [volume, energy] :
+         {std::pair{0.00016618641198484419, 6377480.9256756855}, std::pair{0.00016618645290300427, 6377475.1897596624},
+          std::pair{0.00016619154858579102, 6376760.8769816672},
+          std::pair{0.00016619158366454532, 6376755.9596494166}}) {
+        equilibrate(failures, parcel(masses, volume, energy));
     }
 
     // Fixed three-state inventory from the historical S08 case in docs/motion-state.md.

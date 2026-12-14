@@ -74,7 +74,7 @@ during expansion or rebound. A shorter local duration can still exhaust
 the budget after admission.
 The [production limit](../@simulation/src/planet-motion/schema/MotionLimits.hpp)
 is 4,096 steps. The law and the graph permit up to 24 retries at an unchanged
-start. No duration is credited for a rejected trial.
+start. A [rejected trial](planet-run.md#failed-motion-trials) earns no elapsed time.
 
 [Planet limits](../@engine/src/planet-run/fn/PlanetDerivation.cpp) allow
 up to four times the initial owner count, the capacity of two complete binary

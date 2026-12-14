@@ -50,7 +50,7 @@ certified isolated graze. An unresolved ordering rejects the trial.
 
 The `simulation-motion-reference` executable runs the layer checks first.
 [BoostContact.cpp](../@simulation/test/motion-reference-layers/BoostContact.cpp)
-uses two deterministic controls without time integration.
+checks the following time and location controls before integrating motion.
 
 * Opposing unit right triangles start at Z = 0 and Z = h metres. Keep the
   lower one fixed and move the upper one to −1 m. The exact first fraction
@@ -66,13 +66,97 @@ uses two deterministic controls without time integration.
   leaves only the shared vertex. Decreasing it by one spacing adds
   −2⁻⁵¹(1−s) m to the gap. Check opposite signs of this independent
   quadratic at the returned lower fraction and its successor. Both
-  component assignments give the same result.
+  component assignments give the same result. Finally give another vertex
+  a gap 1.5−2s m. The search must pass the harmless graze and report the
+  newly closing edge at ¾, with midpoint (1/16, 1/2, −15/64) m.
 
-On `73be47d6` the earliest failing height above was 2⁻⁷⁶ m and the
-unperturbed shared-vertex case rejected the drift. Both controls now pass.
+On `73be47d6` the first failing gap in descending order was 2⁻⁷⁶ m.
+The unperturbed shared-vertex case also rejected the drift. Both controls
+now pass. A separate frame check applied all 48 signed permutations of XYZ
+before adding (2,2,−2) + s(128,−96,64) m to every path. With or without
+the crossing at ¾, for both owner orders and both component assignments,
+all 384 cases returned the expected event or its absence. The event
+fraction and transformed midpoint matched exactly.
+
 For 21 consecutive searches at each height in a single release process,
 median times at 2⁻¹⁰ and 2⁻⁷⁵ m changed from 1.917 and 4.484 ms to 1.792
 and 3.601 ms. At 2⁻⁷⁶ and 2⁻⁸⁷ m the earlier searches rejected after
 3.861 and 4.045 ms. The resolved searches took 4.203 and 4.786 ms.
 Peak resident memory for this four-height process changed from 9,027,584
 to 3,522,560 bytes. These local timings exclude physics and broad phase.
+
+## Which normal a point impact can use
+
+A vertex opposite a vertex may admit several supporting normals. A tiny
+tangential difference in the two input corners can select just one of the
+adjacent faces. On a subsequent rebound the different tangential impulse
+can affect which end of a closing edge appears first.
+
+The [corner query](../@world/src/moving-contact/fn/CornerContactCandidate.cpp)
+takes an already witnessed moving point hit. Keep its exact sample fraction,
+interpolate the eight corners at that fraction and find each corner nearest
+to its owner's contact site. Require at least one of these corners to be
+an actual site or prove incidence with two crossing edges. For the latter
+case use the edge e from each corner and the site's displacement r from
+that corner. Test r × e = 0 and 0 < r·e < e·e on both sides. Require the
+two edges to be nonparallel. These tests are exact, including the two
+sites on their respective planes when they differ by a secant residual.
+For corners a and b, require each site displacement to be no greater than
+‖b−a‖. Return the full vector b−a as the residual.
+
+For the two corners let D = Δa − Δb in metres, using their exact
+displacements over the full drift. Choose the largest absolute component
+of D, breaking ties in X, Y, Z order. Start with the first owner if that
+component is positive and the second otherwise. Enumerate its faces,
+then the opposite faces, then edge pairs in the same owner order.
+Exchanging the owners negates D and preserves the physical axis order.
+
+Orient each candidate axis n so that n·D > 0. This is strict approach
+since the derivative of (b−a)·n with respect to the drift fraction at
+fixed n is −D·n. Discard any axis with n·D = 0. At the sample fraction
+test (x−a)·n ≤ 0 for every first corner x and (y−b)·n ≥ 0 for every
+second corner y. These exact inequalities prove that n supports both
+tetrahedra at their respective tips. Use the first such axis. Selection
+takes place after the collision search and cannot advance the impact.
+
+[Fetecau et al.](credits.md#moving-contact), p. 386, Eqs. 1a–b require
+a normal impulse and energy conservation. Their law does not select a
+unique normal at a nonsmooth feature. Axis order is a numerical
+convention. Rotating the geometry, perturbing tied components of D or
+changing the local corner order can affect this convention.
+
+This candidate alone never authorizes an impulse. The original contact
+must be accepted first. Check the candidate's approach, gap, lever arm
+and residual independently in [the impulse solver](motion-contact.md).
+In particular, the norm of the retained vector bounds both site changes
+and must fit within the projected spatial resolution. No input coordinate
+or event time is replaced.
+
+For the opposing tips at height 1.5 m, the bottom face has slopes −¼ in X
+and Y. The top tip starts at (±d,±d,1.5) m and drops ¼ m. Equal signs
+select one of the two faces, opposite signs select two crossing edges.
+The first admissible corner normal is (1,1,4)/√18 for all four choices.
+For |d| = 2⁻⁶⁶ m both tips pass the resolution check. At |d| = 1.5 × 2⁻⁵² m the first contact still passes,
+but the tip separation in XY alone exceeds two spacings in Z, requiring
+rejection of the corner candidate. Exchange the two owners in each case.
+Require exactly exchanged sites and exactly opposite normals. On
+`7b912916` the X and Y components kept their signs upon exchange. The
+same defect occurred for all 288 combinations of d = ±2⁻⁶⁶ m, the 48
+signed permutations of XYZ and uniform scales ½, 1 and 2. All 288 now
+preserve the physical normal under exchange.
+
+For an exact tip encounter the incident face itself can change upon
+owner exchange. Put the lower tip at the origin with neighbours at
+(1,0,−k), (0,1,−k) and (0,0,−1) m. Reflect the tetrahedron in Z and lift
+it by (1/8 − s/4) m. The two bodies lie in opposite open half-spaces
+until s = ½, when only the tips meet. The lower face supplies the normal
+(k,k,1)/√(1+2k²). At k = ⅞ the earlier incident-face convention in
+`a656d6f4` gave X = +0.12309149098 instead of −0.54997194092 after
+exchange. Relative travel gives the opposite normal exactly under
+exchange. Test k = ⅞ and 2. Halting the approach with 1/16 m still
+between the tips must produce no event.
+
+A separate check varied the two slopes independently over ¼, ⅞, 1, 1⅛
+and 2. Add (½−s)u to the upper X coordinates with u = −¼, −1/16, 0,
+1/16 or ¼ m. In both orders, require opposite normals with positive
+approach. Failures dropped from 94 of 250 evaluations to zero.
