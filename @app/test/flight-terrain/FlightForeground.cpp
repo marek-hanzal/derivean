@@ -47,7 +47,7 @@ void checkSelection(const streaming::Frame& frame, const FlightView& view, bool 
             "CPU selection differs from the authored first interface");
 }
 
-void behind(GraphicsDevice& graphics, double foreground, double sign, bool inside = false) {
+void behind(GraphicsDevice& graphics, double foreground, double sign, bool inside = false, double rearEntry = 2) {
     // A real, detached 1/32 m sheet occupies only a quarter of its voxel.
     // The colder rear slab is visible in S09b. Identify each layer by its own S04 emission.
     ControlPoints front, rear;
@@ -55,7 +55,7 @@ void behind(GraphicsDevice& graphics, double foreground, double sign, bool insid
         addBox(points, {-1, sign > 0 ? lower : -upper, 6370999}, {1, sign > 0 ? upper : -lower, 6371002});
     };
     slab(front, foreground, foreground + 0.03125);
-    slab(rear, 2, 3);
+    slab(rear, rearEntry, 3);
     auto source = makeSource(front, 1, 2700);
     engine::test::voxelControl::assignIron(front, 2700);
     engine::test::voxelControl::assignIron(rear, 1800);
@@ -72,14 +72,14 @@ void behind(GraphicsDevice& graphics, double foreground, double sign, bool insid
     const auto first = physical.crossings.front().distanceMeters;
     if (inside) {
         requireNear(first, foreground + 0.03125 - origin - view.nearMeters, 1e-10, "foreground exit from inside (m)");
-        requireNear(physical.crossings[1].distanceMeters, 2 - origin - view.nearMeters, 1e-10, "rear entry (m)");
+        requireNear(physical.crossings[1].distanceMeters, rearEntry - origin - view.nearMeters, 1e-10,
+                    "rear entry (m)");
     } else {
         requireNear(first, foreground - view.nearMeters, 1e-10, "foreground entry (m)");
         requireNear(physical.crossings[1].distanceMeters, first + 0.03125, 1e-10, "foreground exit (m)");
     }
 
     const auto frame = nativeFrame(source, sign);
-    checkSelection(frame, view, false);
     const auto contact = frame.collision->castRay(ray.originMeters, {0.0625, sign * 2.25, 6371001.0625});
     require(contact.contact && contact.contact->voxel.coordinateY == (sign > 0 ? 16 : -17),
             "expected the rear native wall");
@@ -97,6 +97,7 @@ void behind(GraphicsDevice& graphics, double foreground, double sign, bool insid
                 first, nativeDistance, exact[0], cold[0], actual[0]);
     require(exact[0] > cold[0] && cold[0] > 0, "missing distinct optical controls");
     requireSameColor(actual, exact, 0, "a voxel behind a separate S01 sheet must remain hidden");
+    checkSelection(frame, view, false);
 }
 
 void displacement(GraphicsDevice& graphics, bool inside) {
@@ -138,5 +139,8 @@ void checkForeground(GraphicsDevice& graphics) {
     }
     displacement(graphics, false);
     displacement(graphics, true);
+    for (const double sign : {1., -1.}) {
+        behind(graphics, 1.875, sign, true, 2.03125);
+    }
 }
 } // namespace derivean::application::test::flightTerrain
