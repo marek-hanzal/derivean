@@ -16,7 +16,7 @@ DeRivean is a desktop voxel game. [V5 #463](https://github.com/marek-hanzal/deri
 | [@render](../@render) | SDL_GPU device, swapchain, shader and pipeline loading, uploads, interface drawing and opaque surfaces. The device allocates depth only on explicit request. The separate section library projects material polygons and [thermal surfaces](thermal-rendering.md) from committed readings. |
 | [@engine](../@engine) | [Direct CPU sample execution](#cpu-sample-execution), worker batches, atomic publication and native thread scheduling hints used by the PNG writer. The engine tests exercise independent camera matrices, rays and Jolt type registration. The application creates no Jolt world or player. |
 | [@world](../@world) | [Finite material fields, spatial index, point, volume and section queries](matter.md), vectors, spherical geometry and error-free summation. |
-| [@simulation](../@simulation) | [Compiled calculation graph](#compiled-calculation-graph), [dimensionless intervals and exact sample time](intervals.md), [physical transfer allocation and balance](#transfer-ownership-and-balances), [material equilibrium](#material-equilibrium), validation and handoff of explicit inventories, standalone split clock, calendars, reference astronomy, geographic coordinates and illumination geometry. The CPU, engine and section tests supply the inputs. The desktop target has no dependency on this library or its reference ephemeris. |
+| [@simulation](../@simulation) | [Compiled calculation graph](#compiled-calculation-graph), [dimensionless intervals and exact sample time](intervals.md), [physical transfer allocation and balance](#transfer-ownership-and-balances), [material equilibrium](#material-equilibrium), [self-gravity](#self-gravity), validation and handoff of explicit inventories, standalone split clock, calendars, reference astronomy, geographic coordinates and illumination geometry. The CPU, engine and section tests supply the inputs. The desktop target has no dependency on this library or its reference ephemeris. |
 
 ## MCP control
 
@@ -62,6 +62,12 @@ The [point contract](thermodynamics.md) keeps [iron](iron.md) and [Mg₂SiO₄](
 The [transfer graph](thermodynamic-graph.md) recovers each point from the joint settlement before dependent calculations run. It checks the combined candidate before publication and rejects the sample if recovery fails. The current control holds geometry fixed. Density contrasts inform future buoyancy calculations. The [surface and section](thermal-rendering.md) read the same retained point as the numerical query. Drawing its emission leaves the energy balance unchanged.
 
 Run `mise run test-core` for component laws, analytical mixture controls and radiance. Run `mise run test-integration --only thermalLimits` for the two material laws together, including rejection outside coverage. The [engine cycle](thermodynamic-graph.md#reproducing-the-control) and [visible control](thermal-rendering.md#from-a-committed-point-to-a-pixel) use separate targets.
+
+### Self-gravity
+
+[Gravity](gravity.md) reads one immutable material inventory. A point query sums the contributions from all occupied volumes, including sources outside the camera and the query cell. A separate calculation gives each volume its mean acceleration, force at the centroid and torque about that centroid. Gravitational potential energy includes self interactions and remains separate from material internal energy. These calculations leave the source inventory and clock unchanged.
+
+Use the same [field interface](../@simulation/src/gravity/fn/Gravity.hpp) before the first step, in Deep Time and in Day Time. Retain the source handle with the result. A point index or a revision number alone cannot identify a candidate. Validate all required outputs before publishing the joint sample. The desktop continues to report an unavailable world.
 
 ### Compiled calculation graph
 
