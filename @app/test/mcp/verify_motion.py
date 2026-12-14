@@ -1,5 +1,6 @@
 """Cross-check motion on a committed planet through its public socket readings."""
 
+from fractions import Fraction
 import math
 from pathlib import Path
 
@@ -127,7 +128,8 @@ def verify_interval(client, start, end, initial_report):
     substeps = motion["substeps"]
     assert isinstance(substeps, str) and substeps == interval["execution"]["acceptedIntervals"], motion
     assert str(int(substeps)) == substeps and int(substeps) > 0, motion
-    assert motion["durationSeconds"] == "100" and motion["coveredSeconds"] == 100, motion
+    duration = Fraction(end["elapsedSeconds"]) - Fraction(start["elapsedSeconds"])
+    assert motion["durationSeconds"] == str(duration) and motion["coveredSeconds"] == float(duration), motion
     assert 0 < motion["shortestSubstepSeconds"] <= motion["longestSubstepSeconds"] <= motion["coveredSeconds"], motion
     totals = motion["work"]
     verify_work(totals, "committedOwnerIntegrals")
