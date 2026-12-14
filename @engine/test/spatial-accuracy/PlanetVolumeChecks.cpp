@@ -3,9 +3,20 @@
 #include "matter-query/fn/ReadMatter.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "planet-run/RunExpectations.hpp"
+#include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
+#include <exception>
+#include <format>
+#include <initializer_list>
 #include <map>
+#include <ratio>
+#include <stdexcept>
+#include <string_view>
+#include <vector>
 
 namespace derivean::engine::test::spatialAccuracy {
 namespace {
@@ -46,6 +57,8 @@ void checkInventory(const world::VolumeReading& reading, const std::vector<world
         expectedMass += expected->second;
     }
     compareVolumeArithmetic(world::totalMassKilograms(reading), expectedMass, "S01 cropped mass in kg");
+    // The measured seed 42 owners have positive internal energy and zero momentum.
+    // Energy contributions add without cancellation. Each momentum component must match zero exactly.
     compareVolumeArithmetic(reading.internalEnergyJoules, expectedEnergy, "S01 cropped internal energy in J");
     compareVolumeArithmetic(reading.momentumKilogramMetersPerSecond.coordinateX, expectedMomentum.coordinateX,
                             "S01 cropped x momentum in kg m/s");

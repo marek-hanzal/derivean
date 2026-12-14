@@ -11,8 +11,13 @@
 #include "voxel-grid/fn/VoxelGrid.hpp"
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <exception>
+#include <format>
 #include <limits>
+#include <ratio>
 
 namespace derivean::engine::test::spatialAccuracy {
 namespace {
