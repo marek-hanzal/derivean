@@ -1,5 +1,6 @@
 #include "planet-restoration/fn/RestoreInventory.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter-field/fn/MaterialField.hpp"
 #include <algorithm>
 #include <array>
 #include <format>
@@ -50,6 +51,9 @@ std::expected<void, std::string> checkShellMapping(std::span<const world::Materi
 }
 
 std::expected<world::MatterView, std::string> restoreInventory(const world::MaterialFields& fields) {
+    if (world::hasMaterialFieldGradients(fields)) {
+        return std::unexpected("Planet restoration cannot preserve spatial material gradients");
+    }
     const auto pointCount = fields.extents.size();
     std::vector<world::MaterialPointInput> points;
     points.reserve(pointCount);
