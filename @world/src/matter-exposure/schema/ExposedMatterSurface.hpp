@@ -1,7 +1,7 @@
 #pragma once
 #include "material-geometry/schema/SectionInequality.hpp"
 #include "material-geometry/schema/SpaceBox.hpp"
-#include "matter-section/schema/SectionCoordinate.hpp"
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -15,9 +15,11 @@ struct ExposedMatterSurface {
     SpaceBox planetBounds;
     std::size_t heightAxis;
     double inwardHeight;
+    Vector3Double faceOriginMeters;
     SectionInequality heightMeters;
+    std::array<SectionInequality, 3> sourceEdges;
     double areaScale;
-    std::vector<std::vector<SectionCoordinate>> polygons;
+    std::vector<SpaceBox> coverBounds;
     std::shared_ptr<const ExactExposedMatterSurface> exact;
 };
 } // namespace derivean::world
