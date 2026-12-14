@@ -50,10 +50,17 @@ def start_planet(client, request):
 
 
 def settled(client, run):
-    deadline = time.monotonic() + 60
+    stage_timeout = 60
+    deadline = time.monotonic() + stage_timeout
+    published = None
     while time.monotonic() < deadline:
         state = client.call("game_get_state")
         assert state["runIdentity"] == run, state
+        assert not published or state["worldAvailable"], state
+        # A nonzero target can queue motion behind initialization. Bound each wait separately.
+        if published is False and state["worldAvailable"]:
+            deadline = time.monotonic() + stage_timeout
+        published = state["worldAvailable"]
         if state["phase"] in ("paused", "failed"):
             assert state["worldAvailable"], state
             assert all(isinstance(state[field], str) for field in IDENTITY), state
