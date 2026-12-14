@@ -7,6 +7,7 @@
 #include "terrain-detail/fn/SelectDetail.hpp"
 #include "terrain-stream/service/TerrainStream.hpp"
 #include "terrain-surface/fn/BuildSurfaceTile.hpp"
+#include "voxel-grid/fn/VoxelGrid.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <format>
