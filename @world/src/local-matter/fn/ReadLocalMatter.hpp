@@ -13,11 +13,15 @@ using LocalMatter = std::shared_ptr<const LocalMatterRegion>;
 
 // One positive intersection per point, in point-index order. Values use the same
 // units and point-index space as readVolume.
-[[nodiscard]] std::expected<std::vector<VolumeContribution>, std::string>
-readLocalVolume(const LocalMatter& matter, SpaceBox box);
+[[nodiscard]] std::expected<std::vector<VolumeContribution>, std::string> readLocalVolume(const LocalMatter& matter,
+                                                                                          SpaceBox box);
 
 // True exterior boundary within the box, grouped by source point. Faces on a
 // box boundary belong to the box on their material side. The cut makes no faces.
-[[nodiscard]] std::expected<std::vector<ExposedMatterContribution>, std::string>
-readLocalExposure(const LocalMatter& matter, SpaceBox box);
+[[nodiscard]] std::expected<std::vector<ExposedMatterContribution>, std::string> readLocalExposure(
+    const LocalMatter& matter, SpaceBox box);
+// Keep only adjacent exterior reachable from matter in the source through
+// positive-area material contacts inside the two face-adjacent boxes.
+[[nodiscard]] std::expected<std::vector<ExposedMatterContribution>, std::string> readConnectedLocalExposure(
+    const LocalMatter& matter, SpaceBox sourceBox, SpaceBox adjacentBox);
 } // namespace derivean::world
