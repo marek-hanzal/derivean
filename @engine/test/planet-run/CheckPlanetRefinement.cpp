@@ -1,15 +1,14 @@
 #include "CheckPlanetRefinement.hpp"
 #include "RunExpectations.hpp"
+#include "calculation-execution/schema/ExecutionAttempt.hpp"
 #include "gravity/fn/Gravity.hpp"
 #include "interval/fn/Intervals.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-refinement/fn/RefineMatter.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "planet-run/fn/CompositionRefinement.hpp"
-#include "planet-run/fn/PlanetDerivation.hpp"
 #include "planet-run/schema/PlanetBindings.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
-#include "refinement-execution/fn/BeginRefinementSample.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include <algorithm>
 #include <array>
@@ -191,42 +190,6 @@ void checkRequestBounds(const planetRun::Snapshot& coarse, const Partitions& par
     }
 }
 
-void checkDerivedRejection(const planetRun::Snapshot& coarse) {
-    WorkQueue queue{1};
-    const auto prepared = simulation::time::prepareDeepTimeSample(coarse.sample->time).value();
-    const auto root = simulation::interval::rootInterval(coarse.sample->matter->fields->revision);
-    const auto pointLimit = coarse.initialPointCount + planetRun::maximumAddedCompositionPoints;
-    refinement::RefinementLimits limits;
-    limits.matter.maximumResultPoints = pointLimit;
-    limits.maximumSpatialRepairs = 1;
-    limits.budget.work = pointLimit * 100;
-    for (const bool rejectMaterial : {true, false}) {
-        seededPlanet::Store store{*coarse.sample};
-        const auto unrefined = store.read();
-        auto inputs = planetRun::planetDerivation(coarse, pointLimit, {});
-        const std::string failure = rejectMaterial ? "refined S04 test rejection" : "refined S05 test rejection";
-        if (rejectMaterial) {
-            inputs.recoverMaterial = [&](const world::MatterView& candidate)
-                -> std::expected<decltype(planetRun::PlanetMaterial::value), std::string> {
-                require(candidate != unrefined->matter, "S04 ran before spatial refinement");
-                return std::unexpected(failure);
-            };
-        } else {
-            inputs.integrateGravity = [&](const world::MatterView& candidate)
-                -> std::expected<decltype(planetRun::PlanetGravity::value), std::string> {
-                require(candidate != unrefined->matter, "S05 ran before spatial refinement");
-                return std::unexpected(failure);
-            };
-        }
-        auto attempt = refinement::beginRefinementSample<planetRun::PlanetGraph, planetRun::PlanetBindings>(
-            store, unrefined, prepared, root, std::move(inputs), limits);
-        const auto result = execution::executeSample(attempt, queue);
-        require(!result && result.error().reason == failure &&
-                    attempt.counts.refinedParents == planetRun::compositionInterfaceOwners && !attempt.published &&
-                    store.read() == unrefined,
-                std::format("{} failed to reject the whole candidate", failure));
-    }
-}
 } // namespace
 
 void checkPlanetRefinement(const planetRun::Snapshot& coarse, const planetRun::Snapshot& refined) {
@@ -238,7 +201,6 @@ void checkPlanetRefinement(const planetRun::Snapshot& coarse, const planetRun::S
     require(partitions.size() == 2, "did not divide two volumes on the selected interface");
     checkSelection(coarse, partitions);
     checkRequestBounds(coarse, partitions);
-    checkDerivedRejection(coarse);
     for (const auto& [parent, children] : partitions) {
         checkConservativeChildren(coarse, refined, parent, children);
         checkMeanGravity(coarse, refined, parent, children);

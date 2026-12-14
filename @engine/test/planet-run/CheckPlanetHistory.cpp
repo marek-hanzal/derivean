@@ -1,3 +1,4 @@
+#include "CheckPlanetDerivation.hpp"
 #include "CheckPlanetRefinement.hpp"
 #include "CheckPlanetRun.hpp"
 #include "CheckStepInputs.hpp"
@@ -5,12 +6,10 @@
 #include "RunExpectations.hpp"
 #include "interval/fn/Intervals.hpp"
 #include "planet-run/fn/CompositionRefinement.hpp"
-#include "planet-run/fn/PlanetDerivation.hpp"
 #include "planet-run/service/PlanetRun.hpp"
 #include "planet-view/ViewChecks.hpp"
 #include <array>
 #include <cstdio>
-#include <utility>
 
 namespace derivean::engine::test {
 namespace planetChecks {
@@ -18,14 +17,6 @@ namespace {
 using planetRun::PlanetModel;
 using planetRun::Snapshot;
 using PlanetHistory = std::vector<std::shared_ptr<const Snapshot>>;
-
-template <class Base>
-concept AcceptsPlanetDerivation =
-    requires(Base&& base) { planetRun::planetDerivation(std::forward<Base>(base), std::size_t{}, std::stop_token{}); };
-
-static_assert(AcceptsPlanetDerivation<const Snapshot&>);
-static_assert(!AcceptsPlanetDerivation<Snapshot>);
-static_assert(!AcceptsPlanetDerivation<const Snapshot>);
 
 // Only the worker appends. Read the log after settling a command under the controller lock.
 struct RecordedModel {
@@ -216,6 +207,7 @@ bool checkPlanetHistory() try {
     compareYearZero(stationary, quiet);
     compareInventory(*stationary.at(5), *stationary.front(), quiet.surfaceRefinements, 6);
     const auto coarse = runRoute({.surfaceRefinements = 0, .targetStep = 2}, {1, 2});
+    checkPlanetDerivation(*coarse.front());
     const auto otherCoarse = runRoute({.seed = 43, .surfaceRefinements = 0, .targetStep = 5}, {});
     for (unsigned step : {2, 5}) {
         checkForeignColumns(*coarse.at(step), *otherCoarse.at(step));
