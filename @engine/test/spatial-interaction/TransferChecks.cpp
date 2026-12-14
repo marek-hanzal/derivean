@@ -1,4 +1,4 @@
-// 307 lines. The contact checks share one inventory fixture, observation helpers, and balance tolerance.
+// 369 lines. The contact checks share one inventory fixture, observation helpers, and balance tolerance.
 #include "TransferChecks.hpp"
 #include "interval/fn/Intervals.hpp"
 #include "material-geometry/schema/MaterialVolume.hpp"
@@ -152,6 +152,67 @@ void checkImpulseEnergy() {
     std::cout << "Contact impulse ±10 N s, local kinetic energy " << energyJoules << " J per owner\n";
 }
 
+void checkZeroRateBoundaries() {
+    const auto before = makePair(0);
+    const auto root = interval::rootInterval(511);
+    const auto secondHalf = checked(interval::intervalPart(root, 1, 2), "split zero-rate contact interval");
+    const PhysicalInterval sample{29, {1, 10}};
+    const SpaceBox left = planetRegion({{0, 0, 0}, {0.5, 1, 0}});
+    const SpaceBox right = planetRegion({{0.5, 0, 0}, {2, 1, 0}});
+    const transfer::RefinementFlux impulse{0, 1, root, root, {}, 0, 0, {0, 0, 100}, {{before, left}}};
+    const transfer::RefinementFlux zero{0, 1, root, secondHalf, {}, 0, 0, {}, {{before, right}}};
+    auto secondZero = zero;
+    secondZero.contact->region = planetRegion({{0.75, 0, 0}, {2, 1, 0}});
+    // The left crop has area 7/16 m² and face centroid barycentrics (37/84, 5/42, 37/84, 0).
+    // Integrate the squared affine impulse as in the whole-face control, with M = 100 kg.
+    constexpr double firstWeight = 5.0 / 42;
+    constexpr double secondWeight = 37.0 / 84;
+    constexpr double impulseMagnitude = 100.0 * 0.1 * (7.0 / 16);
+    constexpr double energyJoules = (20 * (firstWeight * firstWeight + 2 * secondWeight * secondWeight) - 4) *
+                                    impulseMagnitude * impulseMagnitude / 200;
+    const std::array work{transfer::RefinementEnergyExchange{0, energyJoules},
+                          transfer::RefinementEnergyExchange{1, energyJoules}};
+    require(checked(transfer::resolveRefinementFluxes(before, root, sample, std::span(&impulse, 1), work),
+                    "settle cropped impulse over the whole interval")
+                    .size() == 2,
+            "cropped impulse must replace both owners");
+    const std::array withZero{impulse, zero};
+    const std::array withRepeatedZero{impulse, zero, secondZero};
+    const auto single = transfer::resolveRefinementFluxes(before, root, sample, withZero, work);
+    const auto repeated = transfer::resolveRefinementFluxes(before, root, sample, withRepeatedZero, work);
+    if (single || repeated || single.error() != repeated.error() || !single.error().contains("kinetic") ||
+        !single.error().contains("581/20")) {
+        std::cerr << "One zero crop: " << (single ? "accepted" : single.error())
+                  << "\nTwo overlapping zero crops: " << (repeated ? "accepted" : repeated.error()) << '\n';
+        throw std::runtime_error("zero-rate declarations did not enforce the same local half-step balance");
+    }
+
+    const std::array onlyZero{zero, secondZero};
+    const std::array noWork{transfer::RefinementEnergyExchange{0, 0}};
+    require(checked(transfer::resolveRefinementFluxes(before, root, sample, onlyZero, noWork),
+                    "settle two overlapping zero-rate contacts with zero work")
+                .empty(),
+            "zero-rate contacts must leave the inventory untouched");
+    const auto unsupportedWork = transfer::resolveRefinementFluxes(before, root, sample, onlyZero, work);
+    require(!unsupportedWork && unsupportedWork.error().contains("kinetic"), "work without an impulse was accepted");
+    auto conflicting = withZero;
+    conflicting[1].contact->region.lowerMeters.coordinateX -= 0.25;
+    const auto overlap = transfer::resolveRefinementFluxes(before, root, sample, conflicting, work);
+    require(!overlap && overlap.error().contains("conflicting rates"), "a zero rate masked a conflicting impulse");
+
+    const auto separated = makePair(0, 0.015625);
+    auto gapProposals = withRepeatedZero;
+    for (auto& proposal : gapProposals) {
+        proposal.contact->source = separated;
+    }
+    require(checked(transfer::resolveRefinementFluxes(separated, root, sample, gapProposals, noWork),
+                    "evaluate the same declarations across vacuum")
+                .empty(),
+            "declarations across vacuum must leave the inventory untouched");
+    std::cout << "Contact midpoint at 29.05 s enforced for one or two zero-rate crops, analytic kinetic residual "
+              << -energyJoules / 4 << " J per owner\n";
+}
+
 void checkSelectedPatches() {
     const auto before = makePair(4);
     const auto root = interval::rootInterval(509);
@@ -298,6 +359,7 @@ bool checkTransfers() {
         checkSelectedPatches();
         checkPartiallyOverlappingFootprints();
         checkImpulseEnergy();
+        checkZeroRateBoundaries();
         return true;
     } catch (const std::exception& error) {
         std::cerr << "Contact transfer checks: " << error.what() << '\n';

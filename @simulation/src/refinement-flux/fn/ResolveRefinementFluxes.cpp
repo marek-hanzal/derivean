@@ -131,14 +131,27 @@ std::expected<std::vector<RefinementFluxPoint>, std::string> resolveRefinementFl
         return std::unexpected(transfers.error());
     }
     PointTimelines timelines;
+    std::vector<const detail::ContactFluxTransfer*> zeroRates;
     for (const auto& transfer : *transfers) {
-        if (transfersAnything(transfer)) {
-            addContact(pointTimeline(timelines, *base->fields, transfer.firstPoint), transfer, -1);
-            addContact(pointTimeline(timelines, *base->fields, transfer.secondPoint), transfer, 1);
+        if (!transfersAnything(transfer)) {
+            zeroRates.push_back(&transfer);
+            continue;
         }
+        addContact(pointTimeline(timelines, *base->fields, transfer.firstPoint), transfer, -1);
+        addContact(pointTimeline(timelines, *base->fields, transfer.secondPoint), transfer, 1);
     }
     if (auto added = addEnergyExchanges(timelines, *base->fields, energyExchanges, *active); !added) {
         return std::unexpected(std::move(added.error()));
+    }
+    // A positive-area declaration still contributes its time boundaries at zero rate.
+    // Only owners with a nonzero transfer or conversion have a timeline to check.
+    for (const auto* transfer : zeroRates) {
+        for (const auto point : {transfer->firstPoint, transfer->secondPoint}) {
+            if (const auto timeline = timelines.find(point); timeline != timelines.end()) {
+                timeline->second.rateBoundaries.try_emplace(transfer->beginSeconds);
+                timeline->second.rateBoundaries.try_emplace(transfer->endSeconds);
+            }
+        }
     }
     std::vector<RefinementFluxPoint> replacements;
     replacements.reserve(timelines.size());

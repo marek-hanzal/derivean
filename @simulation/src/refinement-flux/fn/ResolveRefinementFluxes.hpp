@@ -13,7 +13,8 @@
 namespace derivean::simulation::transfer {
 // Matching rates on overlapping explicit contact crops cover each part of the face and time interval once.
 // Conflicting overlap, including overlap with a legacy full-footprint proposal, rejects the batch.
-// Empty time intersections and pairs without a positive-area contact produce no change.
+// A positive-area contact with zero rates contributes time boundaries to its participating owners' active timelines.
+// Empty time intersections and pairs without a positive-area contact contribute neither transfer nor boundaries.
 // An empty settlement interval uses the whole sample root. Energy exchange is prescribed for the settlement interval.
 // Returns validated replacements in point order, bound to the exact input view by the caller's attempt.
 [[nodiscard]] std::expected<std::vector<RefinementFluxPoint>, std::string> resolveRefinementFluxes(
