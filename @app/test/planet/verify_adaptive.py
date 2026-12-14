@@ -9,7 +9,9 @@ from argparse import ArgumentParser
 from pathlib import Path
 
 from boundaries import advance, start
-from neighborhoods import HALF_WIDTHS, assert_near, read_neighborhood, read_neighborhoods
+from diagnostic_archives import archived_points, close_inventory, inventory
+from motion_material import check_trace
+from neighborhoods import HALF_WIDTHS, read_neighborhood, read_neighborhoods
 from planet_interfaces import detail_position, interface_positions, read_interface
 from readings import compare_engine, vacuum
 from restart_archives import Archives
@@ -19,9 +21,8 @@ from session import observe
 from verify import digest
 from verify_restart import OUTPUT, REFINEMENTS, ROOT, write_report
 from views import capture, edit
-from voxel_archives import CHECKSUM, compare, material_tables, retain
+from voxel_archives import compare, material_tables, retain
 
-STEP_COUNT = 16
 CHECK_STEP = 5
 
 
@@ -62,23 +63,24 @@ def compare_integral(label, key, actual, expected, differences):
     differences[key] = difference
 
 
-def check_shape(before, after):
-    radius = before["readings"]["near"]["referenceRadiusMeters"]
-    # Allow accumulated binary64 camera, radial and ray intersection arithmetic at planetary scale.
-    tolerance = 64 * math.ulp(radius)
-    for label, earlier in before["readings"].items():
-        later = after["readings"][label]
-        for key in ("referenceRadiusMeters", "depthMeters"):
-            assert_near(label, key, later[key], earlier[key], tolerance)
-    first, next_ = (item["globe"]["surfaceCrossingsMeters"] for item in (before, after))
-    for earlier, later in zip(first, next_):
-        assert math.dist(earlier, later) <= tolerance, (earlier, later, tolerance)
+def check_shape(observations, original, updated):
+    before, after = inventory(original), inventory(updated)
+    assert before["kineticEnergyJoules"] == 0 < after["kineticEnergyJoules"], (before, after)
+    assert before["componentMasses"].keys() == after["componentMasses"].keys()
+    for key, mass in before["componentMasses"].items():
+        close_inventory("motion", f"component {key} kg", after["componentMasses"][key], mass)
+    for label, archive in (("zero", original), ("five", updated)):
+        points = list(archived_points(archive))
+        for reading in observations[label]["readings"].values():
+            check_trace(reading, points)
+    earlier, later = (observations[label]["globe"]["surfaceCrossingsMeters"] for label in ("zero", "five"))
+    observations["surfaceDisplacementsMeters"] = [math.dist(start, end) for start, end in zip(earlier, later)]
 
 
 def case(binary, engine, directory, archives, seed, refinement, amplitude):
     observations = {}
     with observe(binary, directory, required_tools=STORAGE_TOOLS, environment=archives.environment) as game:
-        zero = start(game, seed=seed, refinement=refinement, count=STEP_COUNT, mixing_amplitude=amplitude)
+        zero = start(game, seed=seed, refinement=refinement, mixing_amplitude=amplitude)
         assert zero["pointCount"] == zero["initialPointCount"], zero
         observations["zero"] = inspect(game, zero, "step-0")
         retain(game, archives, "zero", zero)
@@ -88,7 +90,6 @@ def case(binary, engine, directory, archives, seed, refinement, amplitude):
         assert frame["neighborhoods"] == read_neighborhoods(game, five, frame["reading"]["positionMeters"]), frame
         before_visits = retain(game, archives, "five", five)
         observations["five"] = inspect(game, five, "step-5")
-        check_shape(observations["zero"], observations["five"])
         current = game.call("game_get_state")
         zoomed = edit(game, current, sectionZoom=1.25)
         zoomed_frame, _, _ = capture(game, zoomed, "step-5-zoom")
@@ -107,22 +108,20 @@ def case(binary, engine, directory, archives, seed, refinement, amplitude):
         original = archives.path("zero").read_bytes()
         updated = archives.path("five").read_bytes()
         tables = {name: material_tables(data) for name, data in (("zero", original), ("five", updated))}
+        check_shape(observations, original, updated)
         if amplitude:
-            geometry = interface_positions(original, updated)
+            geometry = interface_positions(updated, five["initialPointCount"])
             observations["interface"] = read_interface(game, current, geometry)
+        if five["pointCount"] > five["initialPointCount"]:
             position = detail_position(updated, five)
             observations["detail"] = inspect(game, current, "step-5-detail", near=position)
             assert observations["detail"]["readings"]["near"]["point"] >= five["initialPointCount"], observations["detail"]
-        else:
-            assert five["pointCount"] == zero["pointCount"], (zero, five)
-            compare("unmixed material tables", original[tables["zero"]["pointOffset"]:-CHECKSUM.size],
-                    updated[tables["five"]["pointOffset"]:-CHECKSUM.size])
         compare("camera visits", before_visits, retain(game, archives, "after-visits", five))
     cpu_errors = {
         label: compare_cpu(engine, directory, label, state, observations[label])
         for label, state in (("zero", zero), ("five", five))
     }
-    if amplitude and seed == 42 and refinement == REFINEMENTS[800]:
+    if "detail" in observations and seed == 42 and refinement == REFINEMENTS[800]:
         cpu_errors["detail"] = compare_cpu(engine, directory, "detail", five, observations["detail"])
     return {"observations": observations, "tables": tables, "measurements": game.metrics, "cpuErrors": cpu_errors}
 

@@ -1,92 +1,107 @@
 # Verify planet restart
 
-Run the [socket driver](../@app/test/planet/verify_restart.py) from a checkout
-on macOS with a release game binary. Supply the commit used to build the
-binary. The driver records the platform, commit and binary SHA-256.
+## Moving planet and independent continuation
+
+Use the [native process driver](../@engine/test/planet-restart/verify.py)
+from the repository root. It creates private temporary files beside its
+binary, with separate processes for the uninterrupted reference, writer
+and each reload. They use one, two and four workers respectively. The
+test calls the production [archive](planet-archive.md), [file operations](planet-storage.md)
+and [recovery path](planet-restoration.md). The reference reads scalar
+bits from the published state independently of the archive codec.
 
 ```sh
-python3 -B @app/test/planet/verify_restart.py \
-  --binary .out/app/derivean --revision HEAD --measure
+xmake build -P @app -j2 derivean-planet-restart-tests
+python3 -B @engine/test/planet-restart/verify.py \
+  .out/engine/derivean-planet-restart-tests --refinement 0 --seed 42
 ```
 
-The driver starts private `--mcp --headless` children and calls the
-[native socket tools](planet-control.md#saving-and-loading). It verifies
-that Foundation resolves the isolated profile before starting a child.
-Each validation uses unique named slots under `.out/planet/`. The driver
-removes the temporary profiles and retains screenshots, JSONL observations
-and result files in the printed directory. Use `--seed 42 --volumes 800` to
-repeat one pair. Run on an otherwise idle machine for performance comparisons.
+The example starts with 200 volumes. The driver also accepts refinements
+1 and 2 for 800 and 3,200 volumes, seed 43 and `--mixing quiet`.
+Each selected grid and seed has its own reference. The configured
+N = 14,415,511,680,000,000 partitions the S03 duration into 10 s intervals.
+The uninterrupted calculation covers k = 0 through 6, or 0 through 60 s.
+The writer checks every visited boundary before saving k = 0 and k = 5.
+The reader compares the loaded state and the next committed interval
+against the uninterrupted result at k = 1 or 6. The test requires changed
+geometry, internal energy, nonzero momentum and affine terms.
 
-## Physical state and view
+[Field evidence](../@engine/test/planet-restart/FieldEvidence.cpp) covers
+every S01 scalar, sparse gradient range, spatial entry, index layout, exact
+time and revision. [Planet evidence](../@engine/test/planet-restart/PlanetEvidence.cpp)
+adds layer links, material and phase states, gravity sources and mechanics,
+pressure and gravity acceleration, and the surface reference. The tests
+probe centroids of the first and last actual owner in opposite orders
+across restoration. At k = 5 the inspector also compares velocity,
+acceleration, depth, potential and 100 km and 500 km half-width integrals.
+A seed-only change in the 200-volume seed 42 archive checks that the reader
+uses stored matter and that continuation is independent of seed provenance.
 
-Within each 200-, 800- or 3,200-volume grid for seeds 42 and 43, compare an
-uninterrupted headless process, a writer and a reader. The writer exits
-normally and removes its socket before the reader starts with no planet.
-The reader compares the seed, revision, exact clock, point and constituent
-counts, full archive and the same globe and section after loading the
-four boundaries below.
+## Separate mode transition control
 
-| Boundary | Exact physical time | Continuation |
-| --- | --- | --- |
-| Step 0 of 16 | 0 Julian years | Advance to 1, then to 5 to reproduce refinement from the year-zero archive. |
-| Step 5 of 16 | 1,427,500,000 Julian years | Advance to 6 and compare against an uninterrupted step. |
-| Step 16 of 16 | 4,568,000,000 Julian years | Enter Day Time while preserving the original Deep Time boundary. |
-| Day Time after interval 37 | Age at step 16 plus 37/128 s | Confirm the next 1/128 s against the uninterrupted process. |
+For 200 initial volumes and seed 42, [a new test run](../@engine/test/planet-restart/FinalIntervalControl.hpp)
+starts with a copy of the moving k = 4 fields. The new clock starts at
+k = N − 1 and the new revision is N. The source remains untouched. This
+is a prescribed initial condition for the final 10 s. It provides no
+evidence for the intervening ages or stability over geological durations.
 
-The year-zero probes use (−2,496,000, 1,872,000, 2,340,000) m and its
-antipode. The later probes use an appended child's centroid and its
-antipode. The writer selects the child in the inspector and queries the
-far site out of view. After the load, select the far site first, then
-restore the same camera and cut through the child. Compare both sites'
-point values, containing geometry and 100 km and 500 km half-width
-integrals. At step 5 also compare the archived common face of the two
-partitioned parents, the probe on each side and the extrema of these
-readings. Match the central RGB area and verify two projected pixel
-samples in each view against screen queries. The output retains the exact
-XYZ coordinates and the original 1440 × 900 screenshots.
+| Independent checkpoint | Verified continuation |
+| --- | --- |
+| Deep Time k = N | Enter Day Time with the same exact instant and inventory, then advance twice. |
+| Day Time at entry | Advance by two separate intervals of 1/128 s. |
+| Day Time at +1/128 s | Advance by 1/128 s and compare at +2/128 s. |
 
-Compare every byte of the v2 envelope and payload after normalizing the
-writer identity. Check the original checksum separately. This covers the
-actual tetrahedra, conserved quantities, initial configuration, physical
-versions, revision and clock. The separate [affine restart and
-continuation checks](adaptive-replay.md) exercise stored gradients and
-a calculation sensitive to their fine-scale variation under different
-worker counts.
+The reader requires a fresh identity, the saved origin and a paused status.
+It restores instantaneous fields without any preceding interval work or
+receipt. The [deformation and rejection controls](motion-archive.md)
+and the [separate affine transfer control](adaptive-replay.md#affine-control)
+exercise additional subdivision, damaged inputs and a future transfer
+sensitive to the restored gradient.
 
-## Rejection and publication
+## Native measurements on macOS arm64
 
-On the first selected pair, load a missing slot, a truncated archive, a
-file one byte above the 64 MiB limit, an incorrect checksum, a v1 version,
-and an incompatible graph version.
-Also test a component-range error, coincident vertices and zero mass in
-one point. The malformed payloads have updated checksums so table and
-physical checks must reject them. The previous run, boundary, view and
-physical payload must survive every rejection. The resumed step must
-still match the uninterrupted process.
+At 48b8c911 the release driver passed the following two pairs, each from
+200 initial volumes over 0–60 s in 10 s intervals. Times include reference,
+writing and reloads for each planetary case on a shared machine. Additional
+S09a event and S09g affine controls passed in both invocations.
 
-Switch the running game to a different seed and grid, then load the
-saved final Deep Time boundary. Verify the replacement selects a new
-identity, correctly publishes the archived state and rejects a command
-issued against the superseded run.
+| Seed | Mixing | Fresh reloads | Planetary check |
+| --- | --- | ---: | ---: |
+| 42 | Seeded | 6 | 42.13 s |
+| 43 | Zero | 2 | 28.21 s |
 
-## Measurements
+For seed 42 the archive grew from 32,915 bytes at k = 0 to 50,315 bytes
+at k = 5. The 17,400 extra bytes are the 600 momentum gradients at 29
+bytes each. Both states had 200 owners. The separate transition control
+used 50,322 bytes at the final Deep Time boundary and 50,323 bytes at
++1/128 s. The exact clock accounts for the change. These measurements
+cover the native driver on this platform only.
 
-`--measure` adds a matched pair of 16-step games for every selected seed
-and grid, one with a step 5 save and one without. Both perform the same
-view and state probes and then advance to 10. The results record the file size, command
-acknowledgement, time to terminal save or load status, the phase and
-round trip of each state poll, and each child's peak resident bytes from
-`wait4`. The client includes socket work and polling delay in the timing.
-A save that finishes before the first state poll yields only a
-post-completion observation.
+## Game and limits
 
-The [format](planet-archive.md) sets a 64 MiB ceiling and defines how to
-compute space from the actual point and gradient counts. Whole-planet
-play currently publishes homogeneous tetrahedra. The controlled affine
-restart check covers nonzero coefficients and physical continuation.
-Window input response and Windows require their own measurements.
+The [motion socket driver](../@app/test/planet/verify_motion.py) provides a
+separate check of a paused production game, archived state, visible queries
+and a later process loading k = 5 and advancing to k = 6. It requires the
+actual binary and its matching revision. The native driver above covers
+neither the desktop nor the socket.
 
-## macOS arm64 measurements
+The interval length controls which part of the trajectory this check
+covers. A longer control with seed 42, 200 initial volumes and 100 s
+intervals on the early 588e5bbf mechanics completed the first interval.
+The second failed in the uninterrupted reference at 930223125/8388608 s
+(about 110.891 s). The final retry reported an absolute pressure work
+discrepancy of 7.8094 × 10⁻⁹ J against 7.8094 × 10⁻¹² J and no representable
+midpoint. The 60 s check does not address the initial imbalance or extend
+the pressure domain of S04.
+
+## Historical macOS arm64 measurements before motion
+
+The following measurements cover the former static graph, N = 16, and
+its [socket driver](../@app/test/planet/verify_restart.py). They include
+Deep Time boundaries 0, 5 and 16 and the Day Time boundary at +37/128 s.
+The then-current measurements include the old refinement limit and
+homogeneous volumes. These timings and point counts describe only that
+build. Its physics version is incompatible with motion.
 
 All six seeded cases passed with the production game built from
 `6940ca0fda021de5ee9053fc0cdf1921832d4dff` on macOS 27.0.1. The game SHA-256
@@ -112,7 +127,7 @@ account for 328 bytes and the longer exact-time representation adds six
 bytes between step 0 and step 5. The most expensive observed load was the
 3,200-point year-zero boundary at 29.284 s, including reconstruction
 and observation by the client. A 64 MiB plus one byte input was rejected
-before decoding. The live test covers the production refinement cap.
+before decoding. The live test covered that graph’s refinement cap.
 The separate affine fixture covers persistence of spatial coefficients.
 
 In each matched pair the first state poll found the save complete. Thus the

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from restart_archives import Archives
 from restart_cases import compare_save_cost, verify_pair
+from terminal_boundary import terminal_option
 from verify import digest
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -31,6 +32,7 @@ def main():
     parser.add_argument("--seed", type=int, choices=(42, 43), action="append", help="repeat to select seeds")
     parser.add_argument("--volumes", type=int, choices=tuple(REFINEMENTS), action="append", help="repeat to select grids")
     parser.add_argument("--measure", action="store_true", help="also repeat a matched run with and without a save")
+    terminal_option(parser)
     options = parser.parse_args()
     binary = options.binary.resolve(strict=True)
     revision = subprocess.check_output(
@@ -41,9 +43,11 @@ def main():
     directory = Path(tempfile.mkdtemp(prefix="restart-", dir=OUTPUT))
     print(directory, flush=True)
     write_report(directory, "build.json", report)
-    report["pairs"] = {}
+    report.update(pairs={}, dayTime=bool(options.terminal_archive))
     seeds = tuple(dict.fromkeys(options.seed or (42, 43)))
     grids = tuple(dict.fromkeys(options.volumes or REFINEMENTS))
+    if options.terminal_archive and (len(seeds) != 1 or len(grids) != 1):
+        parser.error("Select the terminal archive's single --seed and --volumes configuration")
     with tempfile.TemporaryDirectory(prefix="profiles-", dir=directory) as home:
         profiles = Path(home)
         for seed in seeds:
@@ -54,7 +58,7 @@ def main():
                 refinement = REFINEMENTS[volumes]
                 result = verify_pair(
                     binary, directory / label, seed, refinement, archives,
-                    negative_cases=first_pair,
+                    terminal=options.terminal_archive, negative_cases=first_pair,
                     switch_grids=first_pair or volumes in (200, 800),
                 )
                 report["pairs"][label] = result

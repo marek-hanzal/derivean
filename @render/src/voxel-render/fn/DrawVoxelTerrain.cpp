@@ -66,7 +66,10 @@ std::optional<VoxelPassLighting> makeLighting(const VoxelLighting& light, world:
     const double lightScale = std::max({std::abs(lightX), std::abs(lightY), std::abs(lightZ)});
     // Leave room for the narrowest normalized specular lobe and the independent signed S04 emission.
     if (!(lightScale > 0) || !std::isfinite(lightScale) || !(light.irradianceWattsPerSquareMeter >= 0) ||
-        light.irradianceWattsPerSquareMeter > std::numeric_limits<float>::max() / 64 ||
+        !(light.reflectionExposure >= std::numeric_limits<float>::min()) ||
+        light.reflectionExposure > std::numeric_limits<float>::max() ||
+        light.irradianceWattsPerSquareMeter >
+            std::numeric_limits<float>::max() / (64 * std::max(1., light.reflectionExposure)) ||
         !(light.halfResponseWattsPerSquareMeterSteradian >= std::numeric_limits<float>::min()) ||
         light.halfResponseWattsPerSquareMeterSteradian > std::numeric_limits<float>::max() || !textureHeight) {
         return std::nullopt;
@@ -74,9 +77,10 @@ std::optional<VoxelPassLighting> makeLighting(const VoxelLighting& light, world:
     // Divide before squaring so both subnormal and very large directions retain their angles.
     const world::Vector3Double scaledLight{lightX / lightScale, lightY / lightScale, lightZ / lightScale};
     const auto lightDirection = world::scaleVector(scaledLight, 1 / world::computeVectorLength(scaledLight));
-    VoxelPassLighting lighting{components(lightDirection, light.irradianceWattsPerSquareMeter),
+    VoxelPassLighting lighting{components(lightDirection, light.occluded ? 0 : light.irradianceWattsPerSquareMeter),
                                {static_cast<float>(light.halfResponseWattsPerSquareMeterSteradian),
-                                static_cast<float>(VoxelTextureWidth), 1.0f / static_cast<float>(textureHeight), 0},
+                                static_cast<float>(VoxelTextureWidth), 1.0f / static_cast<float>(textureHeight),
+                                static_cast<float>(light.reflectionExposure)},
                                components(towardCamera, 0)};
     if (!finite(lighting.directionAndIrradiance) || !finite(lighting.towardCamera)) {
         return std::nullopt;

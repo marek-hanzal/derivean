@@ -19,6 +19,22 @@ ExactPosition position(const DirectedSegment& path, const Fraction& time) {
     return advance(start, faceDifference(exactPlanePosition(path.back()), start), time);
 }
 
+ExactPosition closestPosition(const ContactPolygon& feature, const ExactPosition& other) {
+    if (feature.size() == 1) {
+        return feature.front();
+    }
+    const auto direction = faceDifference(feature.back(), feature.front());
+    const auto distance = faceDotProduct(faceDifference(other, feature.front()), direction);
+    const auto lengthSquared = faceDotProduct(direction, direction);
+    if (distance <= 0) {
+        return feature.front();
+    }
+    if (distance >= lengthSquared) {
+        return feature.back();
+    }
+    return advance(feature.front(), direction, distance / lengthSquared);
+}
+
 ContactPolygon sharedFeature(ContactPolygon first, ContactPolygon second) {
     if (first.size() < second.size()) {
         first.swap(second);
@@ -28,9 +44,6 @@ ContactPolygon sharedFeature(ContactPolygon first, ContactPolygon second) {
     }
     if (first.size() == 3) {
         return intersectContactPolygon(second, {first[0], first[1], first[2]});
-    }
-    if (second.size() == 1) {
-        return second;
     }
     const auto firstEdge = faceDifference(first.back(), first.front());
     const auto secondEdge = faceDifference(second.back(), second.front());
@@ -94,12 +107,24 @@ std::optional<ContactInstant> contactLocation(const CornerPaths& paths, const Ax
     if (first.empty() || second.empty()) {
         return {};
     }
-    // Project the last fraction's residual onto the first supporting plane for this location read alone.
-    for (auto& vertex : second) {
-        const auto distance = faceDotProduct(faceDifference(first.front(), vertex), normal);
-        vertex = advance(vertex, normal, distance / faceDotProduct(normal, normal));
+    ExactPosition offset;
+    ContactPolygon polygon;
+    if (first.size() + second.size() <= 3) {
+        // At an edge-vertex root a secant need not place the vertex exactly on the line.
+        // Evaluate each side on its own support, retaining the entire residual.
+        const auto left = closestPosition(first, second.front());
+        const auto right = closestPosition(second, left);
+        polygon.push_back(left);
+        offset = faceDifference(right, left);
+    } else {
+        offset = advance({}, normal,
+                         faceDotProduct(faceDifference(second.front(), first.front()), normal) /
+                             faceDotProduct(normal, normal));
+        for (auto& vertex : second) {
+            vertex = faceDifference(vertex, offset);
+        }
+        polygon = sharedFeature(std::move(first), std::move(second));
     }
-    auto polygon = sharedFeature(std::move(first), std::move(second));
     if (polygon.empty()) {
         return std::nullopt;
     }
@@ -113,6 +138,8 @@ std::optional<ContactInstant> contactLocation(const CornerPaths& paths, const Ax
     return ContactInstant{time == rationalCoordinate(upper) ? upper : lower,
                           center,
                           std::move(polygon),
-                          {unit.coordinateX * direction, unit.coordinateY * direction, unit.coordinateZ * direction}};
+                          {unit.coordinateX * direction, unit.coordinateY * direction, unit.coordinateZ * direction},
+                          time,
+                          offset};
 }
 } // namespace derivean::world::moving

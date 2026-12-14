@@ -122,7 +122,7 @@
                 </div>
             </div>
             <div id="track"><div id="distance"></div><div id="boundaries"></div><div id="tick"></div></div>
-            <div class="split endpoints"><div>Formation</div><div id="horizon"></div></div>
+            <div class="split endpoints"><div>Formation</div><div id="stepDuration"></div><div id="horizon"></div></div>
             <div class="formRow split">
                 <div class="field">
                     <label for="seed">Seed</label>
@@ -139,7 +139,7 @@
             </div>
             <div class="formRow split">
                 <div class="field">
-                    <label for="stepCount">Main steps</label>
+                    <label for="stepCount">Total steps</label>
                     <input id="stepCount" type="text"/>
                     <div class="note">Divide Deep Time into equal intervals.</div>
                 </div>

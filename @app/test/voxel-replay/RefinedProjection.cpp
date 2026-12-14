@@ -1,13 +1,14 @@
 #include "AdaptiveProjection.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
+#include "matter-refinement/fn/RefineMatter.hpp"
+#include "planet-motion/fn/RecoverMotionMaterial.hpp"
 #include "planet-run/RunExpectations.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
 #include "voxel-material/fn/ProjectVoxelMaterial.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <map>
 
 namespace derivean::engine::test::voxelReplay {
 namespace {
@@ -21,13 +22,14 @@ double liquidVolumeFraction(const simulation::thermodynamics::ComponentPhases& p
     return fraction;
 }
 
-render::VoxelMaterialTexture opticalControl(const planetRun::Snapshot& snapshot, std::uint32_t point) {
+render::VoxelMaterialTexture opticalControl(const world::MatterView& matter, const planetRun::MaterialColumn& material,
+                                            std::uint32_t point) {
     // Give each real S04 state the same test patch. Some refined owners are buried in the planet.
     Geometry patch;
-    patch.matter = snapshot.sample->matter;
+    patch.matter = matter;
     patch.exposedContributions = {{point, VoxelEdgeMeters * VoxelEdgeMeters}};
     const Voxel voxel{.exposedContributionCount = 1};
-    return checked(render::projectVoxelMaterial(patch, voxel, snapshot.material)).value().texture;
+    return checked(render::projectVoxelMaterial(patch, voxel, material)).value().texture;
 }
 
 std::optional<world::Vector3Double> sharedFaceCenter(const world::MaterialVolume& first,
@@ -63,41 +65,75 @@ void checkSiblingSeam(const world::MatterView& original, const world::MatterView
                 std::format("seam crop missed refined child {}", child));
     }
 }
-} // namespace
 
-void checkRefinedMaterial(const planetRun::Snapshot& original, const planetRun::Snapshot& refined) {
-    const auto first = original.sample->matter;
-    const auto next = refined.sample->matter;
-    double maximumTemperatureChangeKelvin = 0;
-    double maximumLiquidFractionChange = 0;
-    std::size_t childCount = 0;
-    std::size_t textureChanges = 0;
-    std::map<std::uint32_t, std::uint32_t> firstChildByParent;
-    bool sawSiblingSeam = false;
-    for (std::uint32_t child = 0; child < next->fields->extents.size(); ++child) {
-        const auto& extent = next->fields->extents[child];
-        if (std::ranges::contains(first->fields->extents, extent.cornersMeters,
-                                  &world::MaterialVolume::cornersMeters)) {
+void checkStableSurface(const Geometry& before, const planetRun::MaterialColumn& original, const Geometry& after,
+                        const planetRun::MaterialColumn& refined) {
+    require(before.voxelIndices == after.voxelIndices && !before.voxels.empty(),
+            "partitioning initial matter changed occupancy at the surface control site");
+    std::size_t visible = 0;
+    for (const auto& voxel : before.voxels) {
+        const auto* changed = findVoxel(after, voxel.index);
+        require(changed && changed->exposedFaces == voxel.exposedFaces,
+                "partitioning initial matter changed exposed voxel faces");
+        if (voxel.exposedFaces == 0) {
             continue;
         }
-        const auto center = world::volumeCentroid(extent);
-        const auto before = checked(world::readPosition(first, center));
-        require(before.material.has_value(), "new material center entered initial vacuum");
-        const auto parent = before.material->point;
-        ++childCount;
-        const auto [sibling, firstChild] = firstChildByParent.try_emplace(parent, child);
-        if (!sawSiblingSeam && !firstChild) {
-            if (const auto faceCenter = sharedFaceCenter(next->fields->extents[sibling->second], extent)) {
-                checkSiblingSeam(first, next, *faceCenter, sibling->second, child);
+        ++visible;
+        const auto originalTexture = checked(render::projectVoxelMaterial(before, voxel, original));
+        const auto refinedTexture = checked(render::projectVoxelMaterial(after, *changed, refined));
+        require(originalTexture && refinedTexture && originalTexture->component == refinedTexture->component &&
+                    originalTexture->texture == refinedTexture->texture,
+                "partitioning initial matter changed the control site's rendered texture");
+        require(!render::projectVoxelMaterial(after, *changed, original),
+                "voxel projection accepted the stale S04 column after repartitioning");
+    }
+    require(visible > 0, "the control site did not exercise a visible voxel");
+}
+} // namespace
+
+void checkStationarySubdivision(const planetRun::Snapshot& original, world::Vector3Double surfaceMeters) {
+    // Isolate subdivision at a fixed instant. Motion can legitimately change occupancy and temperature.
+    const auto first = original.sample->matter;
+    const auto index = voxelIndexAt(surfaceMeters);
+    require(index.has_value(), "no voxel at the surface check site");
+    const auto [column, row, layer] = *index;
+    const VoxelBox crop{{column - 1, row - 1, layer - 1}, {column + 2, row + 2, layer + 2}};
+    const auto before = checked(buildGeometry(first, crop));
+    require(!before->exposedContributions.empty(), "the subdivision control requires a real surface owner");
+    const auto parent = before->exposedContributions.front().point;
+    const auto split = checked(world::refineMatter(first, std::array{parent}));
+    require(split.changes.size() == 1 && split.changes.front().ancestorPoint == parent,
+            "the selected surface owner was not split");
+    const auto& children = split.changes.front().childPoints;
+    const auto& next = split.matter;
+    auto recovered = simulation::motion::recoverMotionMaterial(*next->fields);
+    require(recovered.has_value(), recovered ? "" : recovered.error().reason);
+    const planetRun::MaterialColumn refined{next->fields, std::move(recovered->states)};
+    const auto after = checked(buildGeometry(next, crop));
+    checkStableSurface(*before, original.material, *after, refined);
+
+    double maximumTemperatureChangeKelvin = 0;
+    double maximumLiquidFractionChange = 0;
+    std::size_t textureChanges = 0;
+    bool sawSiblingSeam = false;
+    const auto parentTexture = opticalControl(first, original.material, parent);
+    for (const auto child : children) {
+        const auto& extent = next->fields->extents.at(child);
+        if (!sawSiblingSeam && child != children[0]) {
+            if (const auto faceCenter = sharedFaceCenter(next->fields->extents.at(children[0]), extent)) {
+                checkSiblingSeam(first, next, *faceCenter, children[0], child);
                 sawSiblingSeam = true;
             }
         }
-        textureChanges += opticalControl(original, parent) != opticalControl(refined, child);
-        const auto after = checked(world::readPosition(next, center));
-        require(after.material && after.material->point == child,
-                "refined index did not return its child at its center");
+        textureChanges += parentTexture != opticalControl(next, refined, child);
+        const auto center = world::volumeCentroid(extent);
+        const auto previous = checked(world::readPosition(first, center));
+        const auto current = checked(world::readPosition(next, center));
+        require(previous.material && previous.material->point == parent && current.material &&
+                    current.material->point == child,
+                "the child center does not resolve to its parent and then to itself");
         const auto& earlier = original.material.at(parent);
-        const auto& later = refined.material.at(child);
+        const auto& later = refined.at(child);
         const double temperatureChangeKelvin = std::abs(later.temperatureKelvin - earlier.temperatureKelvin);
         require(std::isfinite(temperatureChangeKelvin), "nonfinite S04 temperature change at a refined support");
         maximumTemperatureChangeKelvin = std::max(maximumTemperatureChangeKelvin, temperatureChangeKelvin);
@@ -110,12 +146,11 @@ void checkRefinedMaterial(const planetRun::Snapshot& original, const planetRun::
                                                                liquidVolumeFraction(earlier.components[index])));
         }
     }
-    require(sawSiblingSeam,
-            "the nonzero-amplitude planet did not exercise a projected interface between real children");
-    std::printf("S09f | revision %llu | %zu children | largest S04 temperature change %.17g K | liquid volume fraction "
-                "change %.17g | %zu changed binary32 textures for equal exposure\n",
-                static_cast<unsigned long long>(next->fields->revision), childCount, maximumTemperatureChangeKelvin,
-                maximumLiquidFractionChange, textureChanges);
+    require(sawSiblingSeam, "the stationary partition did not exercise a projected interface between real children");
+    std::printf("stationary subdivision | revision %llu | %zu children | largest S04 temperature change %.17g K | "
+                "liquid volume fraction change %.17g | %zu changed binary32 textures for equal exposure\n",
+                static_cast<unsigned long long>(next->fields->revision), children.size(),
+                maximumTemperatureChangeKelvin, maximumLiquidFractionChange, textureChanges);
     require(textureChanges == 0, "S04 roundoff changed the controlled parent-to-child optical projection");
 }
 

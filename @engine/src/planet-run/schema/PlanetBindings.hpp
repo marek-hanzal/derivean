@@ -11,6 +11,8 @@ struct PlanetBindings {
   private:
     refinement::RefinementBindings refinementBinding;
     PlanetDerivation derivation;
+    std::weak_ptr<const world::MatterSnapshot> previous;
+    std::size_t consecutiveCuts = 0;
 
     std::expected<void, std::string> applyMotion(const motion::MotionOutput& output, const world::MatterView& base,
                                                  world::MatterView& matter, execution::ExecutionCounts& counts);
@@ -20,7 +22,7 @@ struct PlanetBindings {
 
     std::vector<std::size_t> layerByPoint;
     motion::MotionHistory history;
-    std::shared_ptr<const motion::MotionTrial> endpoint;
+    std::shared_ptr<const motion::MotionStage> stage;
     std::optional<double> remapAllowanceJoules;
 
     PlanetBindings(std::shared_ptr<const simulation::refinement::RefinementParameters> parameters,
@@ -40,7 +42,18 @@ struct PlanetBindings {
 
     std::expected<motion::MotionAccuracyLimits, std::string> read(std::type_identity<motion::MotionAccuracyLimits>,
                                                                   const auto&, const execution::Occurrence&) const {
-        return motion::MotionAccuracyLimits{derivation.motionLimits};
+        auto limits = derivation.motionLimits;
+        const auto reserved = history.report.substeps + refinementBinding.parameters->pendingIntervals;
+        if (reserved >= limits.maximumSubsteps) {
+            return std::unexpected("No motion substeps left for this interval");
+        }
+        limits.maximumSubsteps -= reserved;
+        return motion::MotionAccuracyLimits{limits};
+    }
+
+    std::expected<motion::MotionStart, std::string> read(std::type_identity<motion::MotionStart>, const auto&,
+                                                         const execution::Occurrence&) const {
+        return motion::MotionStart{stage};
     }
 
     std::expected<motion::MotionCancellation, std::string> read(std::type_identity<motion::MotionCancellation>,
@@ -61,7 +74,7 @@ struct PlanetBindings {
     }
 
     std::expected<void, std::string> validate(const auto& before, const auto& after) const {
-        if (!endpoint || endpoint->source != before.matter || endpoint->result.matter != after.matter) {
+        if (!stage || previous.lock() != before.matter || stage->matter != after.matter) {
             return std::unexpected("Motion projection did not bind both interval endpoints");
         }
         return refinementBinding.validate(before, after);

@@ -1,15 +1,18 @@
 #include "VisitPlanet.hpp"
 #include "AdaptiveProjection.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter-field/fn/MaterialField.hpp"
 #include "planet-restart/FieldEvidence.hpp"
 #include "planet-run/RunExpectations.hpp"
 #include "planet-view/fn/PlanetView.hpp"
+#include "surface-height/fn/SurfaceHeight.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
 #include "voxel-control/StreamChecks.hpp"
 #include "voxel-material/fn/ProjectVoxelMaterial.hpp"
 #include "voxel-stream/fn/RegionCoordinates.hpp"
 #include "voxel-stream/fn/Source.hpp"
 #include "voxel-view/fn/VoxelView.hpp"
+#include <cstdio>
 
 namespace derivean::engine::test::voxelReplay {
 namespace {
@@ -25,6 +28,12 @@ void observeAppearance(FieldEvidence& evidence, const Geometry& geometry, const 
     if (!appearance) {
         return;
     }
+    require(std::ranges::contains(exposedContributions(geometry, voxel), appearance->sourcePoint,
+                                  &ExposedContribution::point) &&
+                appearance->temperatureKelvin == material.at(appearance->sourcePoint).temperatureKelvin,
+            "texture did not use an exposed owner and its committed S04 temperature");
+    evidence.field("texture.temperature", "K", appearance->temperatureKelvin);
+    evidence.field("texture.liquidVolumeFraction", "fraction", appearance->liquidVolumeFraction);
     evidence.field("texture.identifier", "identifier", appearance->textureIdentifier);
     evidence.field("texture.component", "key", appearance->component);
     evidence.field("texture.sourcePoint", "point", appearance->sourcePoint);
@@ -93,8 +102,7 @@ void observeFrame(FieldEvidence& evidence, const voxelStream::Frame& frame) {
     }
 }
 
-VoxelIndex observePick(FieldEvidence& evidence, const voxelView::Projection& projection,
-                       const voxelStream::Frame& frame) {
+void observePick(FieldEvidence& evidence, const voxelView::Projection& projection, const voxelStream::Frame& frame) {
     const auto ray = checked(voxelView::pixelRay(projection, 160, 160));
     const auto pick = voxelView::pick(ray, frame.collision.get());
     const auto& reading = pick.matter;
@@ -107,8 +115,35 @@ VoxelIndex observePick(FieldEvidence& evidence, const voxelView::Projection& pro
     evidence.field("pick.face", "face", static_cast<int>(hit.face));
     evidence.field("pick.distance", "m", hit.distanceMeters);
     evidence.vector("pick.position", "m", hit.positionMeters);
-    require(!hit.hasVerifiedSupport, "the production projection asserted verified support");
-    return hit.voxel;
+    const auto entry = std::ranges::find_if(frame.regions, [&](const auto& region) {
+        return containsVoxel(region.product->geometry->box, hit.voxel);
+    });
+    require(entry != frame.regions.end(), "the collision pick is outside the projected regions");
+    const auto& geometry = *entry->product->geometry;
+    checkVoxelSeam(geometry, hit);
+
+    // Production has no verified support indices. An uncovered segment is not evidence of a clear support ray.
+    const auto end = world::addVectors(ray.originMeters, world::scaleVector(ray.direction, ray.maximumDistanceMeters));
+    const auto support =
+        frame.collision->castRay(ray.originMeters, end, voxelCollision::CollisionSurface::verifiedSupport);
+    require(!hit.hasVerifiedSupport && support.status == voxelCollision::CollisionStatus::clear && !support.contact,
+            "expected a covered support miss on the production matter ray");
+    evidence.field("pick.support", "status", static_cast<int>(support.status));
+
+    // The true S01 crossing and the digital face are distinct measurements on the same ray.
+    const auto surface = checked(world::readSurfaceRay(frame.source.matter, ray.originMeters, ray.direction));
+    require(surface.fields == geometry.matter->fields && !surface.crossings.empty() &&
+                surface.crossings.front().entering &&
+                surface.crossings.front().distanceMeters <= ray.maximumDistanceMeters,
+            "the voxel ray did not enter the current S01 surface within the viewport");
+    const auto& crossing = surface.crossings.front();
+    const auto trace = checked(world::sampleMaterialField(*surface.fields, crossing.point, crossing.positionMeters));
+    require(trace.velocityMetersPerSecond.has_value(), "no S01 velocity on the occupied side of the surface");
+    evidence.vector("surface.velocity", "m/s", *trace.velocityMetersPerSecond);
+    evidence.vector("surface.position", "m", crossing.positionMeters);
+    evidence.field("surface.distance", "m", crossing.distanceMeters);
+    evidence.field("surface.owner", "point", crossing.point);
+    evidence.field("surface.temperature", "K", frame.source.material->at(crossing.point).temperatureKelvin);
 }
 
 voxelStream::RegionStream::FrameHandle requestView(voxelStream::RegionStream& stream, const voxelStream::Source& source,
@@ -126,20 +161,39 @@ voxelStream::RegionStream::FrameHandle requestView(voxelStream::RegionStream& st
             "the published frame did not cover exactly the requested region coordinates");
     return frame;
 }
-} // namespace
 
-namespace {
-voxelView::View siteCamera(const planetRun::Snapshot& snapshot, Site site) {
-    const planetView::Source planet{snapshot.sample->matter, snapshot.material, snapshot.mechanics, snapshot.reference};
+planetView::Selection selectSite(const planetView::Source& planet, Site site) {
     const planetView::View globe{.longitudeRadians = 0,
                                  .latitudeRadians = site == Site::northPole ? std::numbers::pi / 2 : 0};
-    const auto selection = checked(planetView::pick(planet, globe, 1, 0.5, 0.5));
-    return checked(voxelView::makeView(planet, selection));
+    return checked(planetView::pick(planet, globe, 1, 0.5, 0.5));
+}
+
+voxelView::View siteCamera(const planetRun::Snapshot& snapshot, Site site) {
+    const planetView::Source planet{snapshot};
+    return checked(voxelView::makeView(planet, selectSite(planet, site)));
 }
 } // namespace
 
 world::Vector3Double siteSurface(const planetRun::Snapshot& snapshot, Site site) {
     return siteCamera(snapshot, site).surfaceMeters;
+}
+
+void reportSurfaceMotion(const planetRun::Snapshot& initial, const planetRun::Snapshot& moving) {
+    // Reuse the initial globe ray in planet coordinates. A recentered camera can follow a different line.
+    for (const auto site : {Site::referenceMeridian, Site::northPole}) {
+        const auto start = selectSite(planetView::Source{initial}, site);
+        require(start.surfaceRay.has_value(), "the original globe pick is missing its ray");
+        const auto& ray = *start.surfaceRay;
+        const auto end = checked(world::readSurfaceRay(moving.sample->matter, ray.originMeters, ray.direction));
+        require(!end.crossings.empty() && end.crossings.front().entering, "the fixed globe ray missed moving matter");
+        const auto& position = end.crossings.front().positionMeters;
+        const auto displacement = world::subtractVectors(position, start.positionMeters);
+        const auto outwardMeters = -world::computeDotProduct(displacement, ray.direction);
+        std::printf("%s s | %s | fixed ray S01 XYZ (%.17g, %.17g, %.17g) m | outward change %.17g m\n",
+                    moving.sample->time.elapsedSeconds.str().c_str(),
+                    site == Site::northPole ? "north pole" : "reference meridian", position.coordinateX,
+                    position.coordinateY, position.coordinateZ, outwardMeters);
+    }
 }
 
 void visitPlanet(const std::filesystem::path& directory, const std::shared_ptr<const planetRun::Snapshot>& snapshot,
@@ -151,12 +205,10 @@ void visitPlanet(const std::filesystem::path& directory, const std::shared_ptr<c
     require(source.has_value(), "visit source is missing the committed S01 or S04 snapshot");
     auto frame = requestView(stream, *source, projection, camera.surfaceMeters, selection);
     const auto& supports = source->matter->fields->extents;
-    if (supports.size() > snapshot->initialPointCount) {
-        const auto detailRegion = voxelStream::regionContaining(world::volumeCentroid(supports.back()));
-        require(detailRegion &&
-                    !std::ranges::contains(frame->regions, *detailRegion, &voxelStream::RegionEntry::coordinate),
-                "the appended owner probed by the whole-planet replay must remain outside the streamed site");
-    }
+    const auto detailRegion = voxelStream::regionContaining(world::volumeCentroid(supports.back()));
+    require(detailRegion &&
+                !std::ranges::contains(frame->regions, *detailRegion, &voxelStream::RegionEntry::coordinate),
+            "the last material owner probed by the replay must remain outside the streamed site");
     if (visit == Visit::compareAfterZoom) {
         const auto wideProjection = checked(voxelView::project(checked(voxelView::zoom(camera, 1.0 / 16)), 321, 321));
         const auto wideFrame = requestView(stream, *source, wideProjection, camera.surfaceMeters, selection);
@@ -167,14 +219,7 @@ void visitPlanet(const std::filesystem::path& directory, const std::shared_ptr<c
     FieldEvidence evidence{directory / filename, visit == Visit::record};
     evidence.vector("camera.surface", "m", camera.surfaceMeters);
     observeFrame(evidence, *frame);
-    const auto picked = observePick(evidence, projection, *frame);
-    if (visit == Visit::record) {
-        const auto entry = std::ranges::find_if(frame->regions, [&](const auto& region) {
-            return containsVoxel(region.product->geometry->box, picked);
-        });
-        require(entry != frame->regions.end(), "the collision pick is outside the projected regions");
-        checkVoxelSeam(*entry->product->geometry, picked);
-    }
+    observePick(evidence, projection, *frame);
     evidence.finish();
     stream.deactivate();
     require(!stream.read(), "the stream still has a published frame after leaving the site");

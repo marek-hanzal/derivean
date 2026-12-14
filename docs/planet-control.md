@@ -17,7 +17,7 @@ Ages are in Julian years. Vectors are arrays in planet X, Y, Z order.
 | Tool | Arguments | Result |
 | --- | --- | --- |
 | `game_get_state` | none | Current state and last presented frame, if any. |
-| `game_get_planet_diagnostics` | optional `previous` cursor | Inventory at one committed sample, latest confirmed physical interval and cursor continuity. |
+| `game_get_planet_diagnostics` | optional `previous` cursor | Inventory, motion peaks, work and balances at a committed sample, with cursor continuity. |
 | `game_screenshot` | none | Local PNG and metadata of that submitted frame. |
 | `game_start_planet` | `seed`, `surfaceRefinements` (0, 1 or 2), `stepCount`, `targetStep`, optional `mixingAmplitude` (number from 0 to 1) | Start a new four-shell run with 200, 800 or 3200 initial volumes. |
 | `game_save_planet` | optional `slot` | Save the committed boundary observed at acceptance. |
@@ -31,12 +31,21 @@ Ages are in Julian years. Vectors are arrays in planet X, Y, Z order.
 | `game_set_view` | one or more view properties below | Edit the shared player view. |
 | `game_set_local_view` | one local view action below | Enter, leave or edit the native terrain view. |
 | `game_query_local` | optional `screen` or `voxelCoordinates` | Inspect native terrain without editing the view. |
-| `game_query` | `positionMeters: [x,y,z]`, `screen: [x,y]` or neither for the current selection, optional `halfWidthMeters` and `radiusMeters` | Read a point and optionally inspect its surrounding cube or sphere from one committed sample. |
+| `game_query` | `positionMeters: [x,y,z]`, `screen: [x,y]` or neither for the current selection, optional `halfWidthMeters` and `radiusMeters` | Read a site, its current owner’s work and optionally its surrounding cube or sphere. A retained selection can also track a moving volume. |
 
 Successful commands return a state observation. Poll `game_get_state` until the requested
 boundary is confirmed. Supply the observed `runIdentity` and `revision` on relative advances
 so that retries and pipelined requests cannot advance twice from the same observation.
 Never infer completion from an accepted command, an image, or the passage of wall time.
+
+`stepCount` specifies the number of main intervals over all of Deep Time.
+For example, `"14415511680000000"` gives 10 s per interval. This count exceeds
+the exact JSON integer input range above, so send it as a decimal string.
+The desktop defaults to that count and 800 initial volumes
+(`surfaceRefinements: 1`). The player can choose another count or resolution.
+The socket requires both inputs. `targetStep` specifies the absolute destination
+and `steps` requests a relative advance. The solver chooses any necessary
+substeps within each interval.
 
 The dimensionless `mixingAmplitude` defaults to 0.01. Set it to 0 for an unmixed
 planet at the selected resolution. Both `0` and `-0` start a run with amplitude `0`.
@@ -74,14 +83,16 @@ available world, use the returned cursor to start a new contiguous segment.
 The socket retains no cursor or subscription per client.
 
 `configuration` records the seed, refinement setting, number of Deep Time steps,
-mixing amplitude, initialization version and initial owner count. `instant` gives
-the main step, exact elapsed seconds and the inventory of that single boundary.
+mixing amplitude, `initializationVersion`, `simulationVersion` and initial owner count.
+`instant` gives the main step, exact elapsed seconds and inventory at that boundary.
 The available inventory groups use the following scopes.
 
 | Group | Scope and units |
 | --- | --- |
 | `material` | S01 committed material owners across the planet. Component masses and the total are in kilograms, internal energy in joules and linear momentum in kg·m/s. `componentMasses` is ordered by the same component keys as `game_query` (2 iron, 3 forsterite). |
-| `homogeneousMotion` | Kinetic energy of homogeneous material in joules and angular momentum in kg·m²/s about `angularMomentumOriginMeters: [0,0,0]`. |
+| `resolvedMotion` | Whole-planet `kineticEnergyJoules` and `angularMomentumKilogramMetersSquaredPerSecond` about `angularMomentumOriginMeters: [0,0,0]`, including motion within volumes. |
+| `homogeneousMotion` | Same integrals for a sample without spatial gradients. Unavailable when gradients are present. |
+| `motion` | Independent maxima of speed and acceleration magnitude. Each reports its `point`, `centroidMeters`, `vector` and `magnitude`. The peak corner speed also identifies `corner` and `cornerMeters`. |
 | `thermodynamics` | Range of the S04 estimates in committed occupied volumes, in kelvin and pascals. The extremes span the covered owners. The mean weights each owner by its S01 mass. `liquidMassFraction` divides the summed estimated liquid mass by `coveredMassKilograms`, the total S01 mass. The available group covers the complete material inventory. `measurementOrExtrapolation` is unavailable because the committed column lacks source-range classification for the estimates. |
 | `gravitationalPotentialEnergy` | Signed S05 numerical estimate in joules, including self energy and each unordered source pair once. The committed summary carries no global error estimate. |
 
@@ -92,31 +103,37 @@ restoration and immediately after entry to Day Time, it is unavailable with
 `initialBoundary`, `restoredBoundary` or `dayTimeBoundary` respectively. A
 missing interval at a later boundary reports `noConfirmedInterval`.
 
-`lastInterval.endpointBalance` reports signed changes from the start to the
-end of the whole homogeneous material inventory on the production
-retained-matter or conservative-remap path. It covers component mass, internal
-and resolved kinetic energy, linear momentum and angular momentum. Complete
-physical accounting also needs the applicable external work, potential energy
-and subinterval balances. If the two homogeneous material endpoints cannot
-be reduced to a complete supported difference, the endpoint balance reports
-`homogeneousEndpointReductionFailed`. The current production path supplies no
-active contact transfer or external work mechanism. The accepted subinterval
-balances and attained spatial error estimates are unavailable. For each
-unavailable group, `reason` describes its coverage limit and the numeric
-fields are absent.
+`lastInterval.endpointBalance` reports the final inventory minus the original
+inventory over the entire planet, including any repartition. It covers component
+mass, internal and resolved kinetic energy, linear momentum and angular momentum.
+The scope is `wholePlanetMaterialEndpoints` if either endpoint has gradients,
+otherwise `wholePlanetHomogeneousMaterialEndpoints`. A failed comparison reports
+`materialEndpointReductionFailed`.
 
-`lastInterval.gravitationalPotentialEnergyChange` reports the whole-planet
-S05 estimate at the interval end minus the estimate at its start, in `joules`.
-The fields are `scope: "wholePlanetS05SourceEndpoints"`,
-`quantityKind: "endMinusStart"` and `valueKind: "numericalEstimateDifference"`.
-During a remap, `remapAllowanceJoules` is the magnitude
-allowed by the existing numerical S05 binding-energy check. This allowance
-describes numerical agreement across partitions. A measurement uncertainty
-would require independent evidence. Outside a remap the allowance is `null`.
-For seed 42, 800 initial owners and 16 Deep Time steps, the first interval
-refines to 802 owners. Its estimated potential changes from approximately
-−1.6790443382366533 × 10³² J to −1.6790443381752411 × 10³² J, a difference of
-+6.14122 × 10²¹ J across the remap. [S05 remap allowance](planet-adaptation.md).
+`lastInterval.gravitationalPotentialEnergyChange` reports the signed difference
+of the two whole-planet S05 estimates in `joules`. It includes motion and any
+remap. Its `remapAllowanceJoules` applies only to the
+[S05 partition comparison](planet-adaptation.md) before motion and is otherwise
+`null`. It gives no uncertainty bound on the physical energy change.
+
+`lastInterval.motion` covers the accepted root after any initial spatial repair.
+Compare the exact `durationSeconds` with `coveredSeconds` (a JSON number in
+seconds) and `substeps` with `execution.acceptedIntervals`. It also reports
+`rejectedSubsteps`, `shortestSubstepSeconds`, `longestSubstepSeconds` and
+`maximumRelativeError`. The group includes the following measurements.
+
+| Field | Physical support |
+| --- | --- |
+| `centerOfMassDisplacementMeters` | Change in the planet's center of mass from one published boundary to the next, or `null` if unavailable. |
+| `maximumCornerDisplacement` | Largest straight-line distance between matched material corners over the root. Reports the final `point`, `corner`, `startMeters`, `endMeters` and `distanceMeters`. Unavailable with `noMatchedCorners` if correspondence is lost. |
+| `work` | Signed `pressureWorkJoules` and `gravityWorkJoules`, vector `pressureImpulseKilogramMetersPerSecond` and `gravityImpulseKilogramMetersPerSecond`. The sums `absolutePressureWorkJoules` and `absoluteGravityWorkJoules` take the magnitude of each owner's integrated work before summing. |
+| `balance` | Changes in internal, kinetic and potential energy, total energy residual, exchange scale and allowance, linear and angular momentum residuals and center-of-mass residual from the accepted motion calculation. |
+
+Separate contact transfers and individual subinterval balances are unavailable
+with `evidenceNotRetained`. The external work mechanism is inactive. The report
+has no attained spatial error estimate. Unavailable groups omit numeric fields.
+See [motion measurements](motion-monitor.md) for signs, precision, coverage and
+a reproducible comparison at a selected site.
 
 `lastInterval.execution` contains the root execution counters, including
 accepted calculation groups per interval, repeated passes, subdivisions,
@@ -127,13 +144,11 @@ an error estimate at the relevant spatial scale. Counts and byte quantities
 in this tool use decimal strings. The diagnostic only observes confirmed
 state and provides evidence for investigation.
 
-Examples for interpreting a read:
+### Interpreting a read
 
-- At step 5 of that same run, a retained interval has
-  `lastInterval.endpointBalance.internalEnergyJoules: 0` and
-  `lastInterval.gravitationalPotentialEnergyChange.joules: 0`. These are
-  endpoint differences. The instantaneous inventory still carries the
-  material energy and signed S05 potential.
+- In an isolated run with unchanged component masses, the whole-planet iron
+  mass stays constant even as the iron moves between locations. A zero total
+  impulse also permits opposing local impulses.
 - At step 0, `lastInterval.availability` is `unavailable` with
   `reason: "initialBoundary"`. The initial inventory is already available.
   The first committed physical interval can be read after advancing once.
@@ -209,6 +224,32 @@ Compare them on the same instance before comparing readings.
   A surface pick includes all ray crossings in distance order with the occupied-side
   point index. A fixed XYZ query uses position ownership, including on rounded boundaries.
 
+### Motion at a site
+
+Occupied readings give the following vectors in the planet frame.
+
+| Field | Physical support |
+| --- | --- |
+| `velocityMetersPerSecond` | Local momentum density divided by local density at the probe, when defined. |
+| `meanVelocityMetersPerSecond` | The owner's integrated momentum divided by its mass. |
+| `linearMomentumKilogramMetersPerSecond` | Integrated momentum of the containing material volume. |
+| `pressureAccelerationMetersPerSecondSquared`, `gravityAccelerationMetersPerSecondSquared` | Mean corner accelerations from the two parts of the S10 endpoint calculation. |
+| `resultantAccelerationMetersPerSecondSquared` | Vector sum of those two S10 contributions. The S05 probe remains `accelerationMetersPerSecondSquared`. |
+
+For an occupied site, `game_query.lastIntervalWork` gives the two signed work
+integrals and both impulses for the current `point` between `start` and `end`.
+A boundary without accepted work reports `noConfirmedMotion`. A vacuum site
+omits this group.
+
+With a retained globe or cut selection, call `game_query` without coordinates.
+When a material origin is recorded, `trackedMaterial` follows that volume from
+selection to the current revision, even if the site is now empty. It reports
+`components`, the `start` and `end` centroid, volume and temperature, plus
+`displacementMeters`, `volumeChangeCubicMeters` and `temperatureChangeKelvin`.
+A lost correspondence reports `materialOwnerChanged`. Presented frames with
+that retained selection also carry the comparison. The site in `reading` stays
+fixed. Check its `point` before associating its work with the tracked volume.
+
 ## Point and neighborhood readings
 
 Select a point on the globe, cut or local terrain with the inspector open. The
@@ -233,7 +274,7 @@ A neighborhood entry contains the following measurements in SI.
 | --- | --- |
 | `halfWidthMeters`, `lowerMeters`, `upperMeters` | Requested half width and represented bounds along the planet axes. |
 | `queryCubicMeters`, `occupiedCubicMeters` | Volume of the cube and its intersections with material volumes. Their ratio gives the occupied share. |
-| `massKilograms`, `internalEnergyJoules` | Integrals of the conserved fields over those intersections. |
+| `massKilograms`, `internalEnergyJoules`, `linearMomentumKilogramMetersPerSecond` | Integrals of the conserved fields over those intersections. |
 | `occupiedMeanDensityKilogramsPerCubicMeter` | Mass divided by occupied volume. |
 | `massWeightedTemperatureKelvin` | Local equilibrium temperatures weighted by the mass inside the cube. |
 | `volumeWeightedPressurePascals` | Local equilibrium pressures weighted by the occupied volume inside the cube. |
@@ -241,8 +282,8 @@ A neighborhood entry contains the following measurements in SI.
 | `components` | Intersected mass and mass fraction for each component, with solid and liquid masses when available. |
 | `contributions` | `point` indices in this revision, with `occupiedCubicMeters` and `fractionOfPoint` for each intersected volume. `fractionOfPoint` divides by that point's full geometric volume. |
 
-A cube wholly in vacuum has zero occupied volume, mass, internal energy and liquid
-mass. Its component and contribution lists are empty. Material density, temperature,
+A cube wholly in vacuum has zero occupied volume, mass, internal energy, momentum and
+liquid mass. Its component and contribution lists are empty. Material density, temperature,
 pressure and liquid mass percentage are null. A point in vacuum can have a partly
 occupied cube. The region phase totals integrate local
 phase masses across interfaces. The point gravity reports the field at the selected
@@ -264,10 +305,10 @@ Use both optional arguments to read the cube and sphere around the same point on
 committed sample. In local terrain view, provide explicit `positionMeters` to `game_query`.
 `game_query_local` reads the voxel or view ray separately.
 
-### Paused S09h control
+### Historical S09h control
 
-The headless MCP check runs the same seed 42 planet from 800 initial volumes to step 5 of
-16. Revision 6 retains 802 volumes at `45048474000000000 s`. It reads each fixed XYZ
+These measurements predate S10 motion. The headless MCP check ran the same seed 42
+planet from 800 initial volumes to step 5 of 16. Revision 6 retains 802 volumes at `45048474000000000 s`. It reads each fixed XYZ
 through the native query, opens the production cut through the interface and checks the same
 positions while local terrain is active. The local view's ray crosses the exterior of that
 planet. For the unlit site, the Jolt hit lies 0.011529609852309441 m farther along the ray
@@ -308,7 +349,7 @@ mkdir -p .out
 python3 @app/test/planet/verify_spatial_interaction.py \
     /absolute/path/to/db5f23cf/.out/app/derivean .out/509-baseline
 
-# In the candidate checkout
+# In the historical candidate checkout at 6fa80db2
 mise run build
 python3 @app/test/planet/verify_spatial_interaction.py \
     .out/app/derivean .out/509-planet-check \
@@ -317,9 +358,12 @@ python3 @app/test/planet/verify_spatial_interaction.py \
 
 ## View properties
 
-Use `longitudeRadians`, `latitudeRadians`, `zoom`, `inspectorVisible`, `daylight` (initially false),
+Use `longitudeRadians`, `latitudeRadians`, `zoom`, `inspectorVisible`, `daylight` (initially true),
 `section` (boolean), `sectionAngleRadians`, `sectionZoom` and `layer` (`iron`, `temperature`, `pressure`,
-`density`, `liquid` or `gravity`). Pick with `screen: [x,y]` normalized from the top left
+`density`, `liquid`, `gravity`, `pressureAcceleration`, `gravityAcceleration`,
+`resultantAcceleration` or `speed`). The three acceleration layers show magnitudes
+of the S10 owner vectors. The speed layer shows the magnitude of the owner's
+mass-weighted mean velocity. Pick with `screen: [x,y]` normalized from the top left
 of the planet viewport, or select `positionMeters: [x,y,z]` in the fixed planet frame.
 Use `depthMeters` to move inward from a selected surface. The two coordinate systems are
 mutually exclusive. In one edit, pick with the updated globe camera in the existing
@@ -386,7 +430,12 @@ physical sample independently of local terrain submission.
 
 - `localTerrain` reports `focusMeters`, `spanMeters`, `voxelEdgeMeters` and `daylight`,
   along with `towardLight`, `irradianceWattsPerSquareMeter` and
-  `halfResponseWattsPerSquareMeterSteradian` from the renderer's settings.
+  `halfResponseWattsPerSquareMeterSteradian` from the displayed frame.
+  With [daylight](planetary-light.md) and a valid stellar sample, the frame includes
+  `starDistanceMeters` and `directLightOccluded` for direct reflection at the
+  representative surface, independent of how much of the disc the eye sees.
+  `irradianceWattsPerSquareMeter` is the unattenuated normal flux even when
+  occluded, or zero with daylight disabled, when both extra fields are absent.
   `camera` describes the orthographic origin, relative center, basis, width, height,
   depth, pixel dimensions and `metersPerPixel` of the available projection.
 - `localTerrain.regions` contains the stream's `selection` identity, `regionCount`,

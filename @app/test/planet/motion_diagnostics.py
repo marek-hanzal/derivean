@@ -54,19 +54,22 @@ def check_peak_queries(game, state, observed, points):
 
 
 def check_displacement(displacement, before, after):
-    if len(before) != len(after):
-        assert displacement == {"availability": "unavailable", "reason": "noMatchedCorners"}, displacement
-        return
     assert displacement["availability"] == "available", displacement
     point, corner = displacement["point"], displacement["corner"]
-    assert 0 <= point < len(before) and 0 <= corner < 4, displacement
-    assert tuple(displacement["startMeters"]) == before[point].corners[corner], displacement
+    assert 0 <= point < len(after) and 0 <= corner < 4, displacement
     assert tuple(displacement["endMeters"]) == after[point].corners[corner], displacement
-    greatest = max(math.dist(first, second) for earlier, later in zip(before, after)
-                   for first, second in zip(earlier.corners, later.corners))
-    close_inventory("planet", "maximum displacement m", displacement["distanceMeters"], greatest)
     close_inventory(point, "corner displacement m", displacement["distanceMeters"],
                     math.dist(displacement["startMeters"], displacement["endMeters"]))
+    # The initial private split is absent from the preceding archive. Use all unchanged owner slots as a lower bound.
+    matched = [(earlier, later) for earlier, later in zip(before, after) if earlier.components == later.components]
+    if point < len(before) and before[point].components == after[point].components:
+        assert tuple(displacement["startMeters"]) == before[point].corners[corner], displacement
+    greatest = max((math.dist(first, second) for earlier, later in matched
+                    for first, second in zip(earlier.corners, later.corners)), default=0.0)
+    if len(matched) == len(after):
+        close_inventory("planet", "maximum displacement m", displacement["distanceMeters"], greatest)
+    else:
+        assert displacement["distanceMeters"] + 4 * math.ulp(greatest) >= greatest, displacement
 
 
 def check_motion_interval(interval, counts):

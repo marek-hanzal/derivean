@@ -41,9 +41,10 @@ void checkDayClock(const Player& player) {
 } // namespace
 
 void verifyDesktopZeroAmplitude(const Player& player) {
-    require(ui::field(player.document, "stepCount").GetValue() == "1441551168000000" &&
+    require(ui::field(player.document, "stepCount").GetValue() == "14415511680000000" &&
+                ui::element(player.document, "stepDuration").GetInnerRML() == "10 s per step" &&
                 ui::readForm(player.document) == engine::planetRun::Configuration{},
-            "desktop did not start with the 100 s default");
+            "desktop did not start with the 10 s default");
     player.press("coarse");
     player.edit("mixingAmplitude", "-0.0");
     player.press("start");
@@ -98,7 +99,11 @@ void createDesktopPlanet(const Player& player) {
     require(ui::readForm(player.document) == engine::planetRun::Configuration{0, 0, 8, 2, 0},
             "zero mixing amplitude changed in the desktop form");
     player.edit("stepCount", "1441551168000000");
-    require(ui::element(player.document, "preview").GetInnerRML() == "200 s", "wrong age for two 100 s intervals");
+    require(ui::element(player.document, "preview").GetInnerRML() == "200 s" &&
+                ui::element(player.document, "stepDuration").GetInnerRML() == "100 s per step",
+            "wrong duration or age for two user-selected 100 s intervals");
+    player.edit("stepCount", "14415511680000000");
+    require(ui::element(player.document, "preview").GetInnerRML() == "20 s", "wrong age for two 10 s intervals");
     player.edit("mixingAmplitude", "0.01");
     player.press("start");
     player.key(SDLK_RETURN, true);
@@ -106,9 +111,9 @@ void createDesktopPlanet(const Player& player) {
     const auto& snapshot = *frame.status.snapshot;
     const auto activePoints = snapshot.sample->matter->fields->extents.size();
     require(frame.status.runIdentity == 1 &&
-                frame.status.configuration == engine::planetRun::Configuration{0, 0, 1'441'551'168'000'000, 2} &&
+                frame.status.configuration == engine::planetRun::Configuration{0, 0, 14'415'511'680'000'000, 2} &&
                 snapshot.initialPointCount == 200 && activePoints >= snapshot.initialPointCount &&
-                snapshot.sample->time.elapsedSeconds == 200 && snapshot.motion && snapshot.motion->substeps > 0 &&
+                snapshot.sample->time.elapsedSeconds == 20 && snapshot.motion && snapshot.motion->substeps > 0 &&
                 snapshot.motion->acceleration.size() == activePoints,
             std::format("wrong seeded planet at step 2: {} initial volumes, {} active volumes, mixing amplitude {}",
                         snapshot.initialPointCount, activePoints, frame.status.configuration.mixingAmplitude));

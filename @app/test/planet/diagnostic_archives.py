@@ -6,7 +6,7 @@ import struct
 import sys
 from typing import NamedTuple
 
-from voxel_archives import EXACT_SECONDS_OFFSET, material_tables
+from voxel_archives import EXACT_SECONDS_OFFSET, material_tables, retain
 from voxel_surface import difference, dot
 
 POINT = struct.Struct("<III16d")
@@ -179,3 +179,15 @@ def compare_delta(name, balance, current, previous):
         wire_field = "resolvedKineticEnergyJoules" if field == "kineticEnergyJoules" else field
         close_inventory(name, wire_field, balance[wire_field], end - start, scale=abs(end) + abs(start))
     check_momentum(name, balance, balance, current, previous)
+
+
+def checkpoint(game, archives, route, name, state, checkpoints):
+    slot = f"{route}-{name}" if route else name
+    checkpoints[name] = retain(game, archives, slot, state)
+    reference = inventory(archives.path(slot).read_bytes())
+    for field in ("elapsedSeconds", "pointCount"):
+        assert state[field] == reference[field], (name, field, state[field], reference[field])
+    for field in ("massKilograms", "internalEnergyJoules"):
+        close_inventory(name, field, state[field], reference[field])
+    game.record(checkpoint=name, archiveInventory=reference)
+    return reference

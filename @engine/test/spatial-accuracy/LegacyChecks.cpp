@@ -1,15 +1,13 @@
-// This 279-line fixture follows the same affine S01 controls through all legacy consumers and the v2 codec.
 #include "LegacyChecks.hpp"
 
-#include "calculation-execution/fn/ExecuteSample.hpp"
+#include "LegacyExecution.hpp"
 #include "gravity-graph/fn/GravityGraph.hpp"
 #include "gravity/fn/Gravity.hpp"
 #include "initial-mixing-material/fn/Material.hpp"
-#include "interval/fn/Intervals.hpp"
 #include "matter-field/fn/MaterialField.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
-#include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "planet-run/RunExpectations.hpp"
+#include "planet-run/schema/Snapshot.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
@@ -21,8 +19,10 @@
 #include "voxel-grid/fn/VoxelGrid.hpp"
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstdio>
 #include <exception>
+#include <limits>
 #include <stdexcept>
 #include <string_view>
 
@@ -30,8 +30,6 @@ namespace derivean::engine::test::spatialAccuracy {
 namespace {
 namespace clock = simulation::time;
 namespace gravity = simulation::gravity;
-namespace graph = simulation::graph;
-namespace interval = simulation::interval;
 namespace material = simulation::thermodynamics;
 namespace thermal = simulation::thermal;
 using planetChecks::checked;
@@ -84,58 +82,6 @@ void checkGeometry(const MatterView& uniform, const MatterView& varying) {
     }
 }
 
-using Decision = graph::Field<"decision", graph::Quantity::decision, graph::Scope::interval>;
-
-Decision calculate() {
-    return {};
-}
-
-using Graph = graph::Graph<graph::Node<"check", "legacy", calculate>>;
-
-struct Bindings {
-    using State = execution::WorkingState<std::monostate>;
-    bool addGradient;
-
-    std::expected<void, std::string> apply(const Decision&, State& state, const execution::Occurrence&) const {
-        if (addGradient) {
-            state.points.front().fieldGradients.push_back(motionGradient);
-        }
-        return {};
-    }
-
-    std::expected<void, std::string> validate(const State&, const State&) const {
-        return {};
-    }
-};
-
-void checkExecution(const MatterView& uniform, const MatterView& motion, const clock::SampleTime& time) {
-    const auto prepared = clock::prepareDeepTimeSample(time).value();
-    WorkQueue queue{1};
-    const auto check = [&](const MatterView& matter, bool addGradient, std::string_view reason) {
-        seededPlanet::Store store{{matter, time, {}}};
-        const auto base = store.read();
-        const auto precedingLease = store.begin(base);
-        auto attempt = execution::beginSample<Graph>(store, base, prepared, Bindings{addGradient},
-                                                     {{1, "legacy", 0, interval::rootInterval(revision)}});
-        const auto outcome = execution::executeSample(attempt, queue);
-        if (!reason.empty()) {
-            require(!outcome && outcome.error().reason.find(reason) != std::string::npos && store.read() == base &&
-                        !attempt.published,
-                    std::format("S03 must reject {} without publishing or advancing time, got '{}'", reason,
-                                outcome ? "success" : outcome.error().reason));
-            require(addGradient || store.isActive(precedingLease), "invalid base displaced an active lease");
-        } else {
-            require(outcome && *outcome == execution::ExecutionStatus::committed && attempt.published == store.read() &&
-                        attempt.published->time == prepared.after &&
-                        attempt.published->matter->fields->revision == revision + 1,
-                    "S03 no longer commits a homogeneous sample");
-        }
-    };
-    check(motion, false, "cannot evolve matter with spatial gradients");
-    check(uniform, true, "projection contains unsupported spatial gradients");
-    check(uniform, false, {});
-}
-
 void checkArchive(const MatterView& matter, const clock::SampleTime& time) {
     const auto& fields = *matter->fields;
     const planetArchive::Metadata metadata{runIdentity, configuration.seed, simulation::initialMixing::algorithmVersion,
@@ -179,26 +125,41 @@ void checkPublication(const MatterView& varying, const clock::SampleTime& time,
         std::make_shared<const seededPlanet::Store::Sample>(seededPlanet::Store::Sample{varying, time, {}});
     const auto mechanics = checked(gravity::gravityMechanics(checked(gravity::assembleGravityField(varying->fields))));
     const auto surface = checked(world::measureSurfaceReference(varying));
-    const auto bind = [&]() -> planetRun::BoundaryResult<planetRun::Snapshot> {
-        try {
-            return std::make_shared<const planetRun::Snapshot>(runIdentity, candidate, *moving->states.value, mechanics,
-                                                               std::vector<std::size_t>{0}, surface);
-        } catch (const std::invalid_argument& failure) {
-            return std::unexpected(failure.what());
-        }
-    };
-    rejected(bind(), "S08 inventory requires homogeneous matter at rest", "binding the exact S04 column");
+    const auto snapshot = std::make_shared<const planetRun::Snapshot>(runIdentity, candidate, *moving->states.value,
+                                                                      mechanics, std::vector<std::size_t>{0}, surface);
+    const auto published =
+        checked(planetRun::verifyPublication<planetRun::Snapshot>(snapshot, runIdentity, revision, time));
+    const planetView::Source source{*published};
+    const auto reading = checked(planetView::inspect(source, {probe}));
+    require(reading.material && reading.state && reading.velocityMetersPerSecond && !reading.acceleration,
+            "a momentum gradient must preserve S04 and site velocity without inventing acceleration");
+    // The 1/6 m³ tetrahedron has centroid Z = 1/4 m. The affine trace at Z = 1/8 m is -2 kg/(m² s).
+    // Allow four binary64 roundoffs for the equivalent density and reciprocal evaluations.
+    const auto expected = -2 / (6 * varying->fields->components.front().kilograms);
+    compare(reading.velocityMetersPerSecond->coordinateZ, expected, "S01 affine Z velocity in m/s",
+            4 * std::numeric_limits<double>::epsilon() * std::abs(expected));
+    planetView::View view{.layer = planetView::Layer::speed, .selection = planetView::Selection{probe}};
+    view.section = checked(planetView::makeSection(source, view, 0));
+    const auto cut = checked(planetView::project(source, view, 1));
+    require(cut.section && cut.section->patches.size() == 1, "the zero-mean moving volume disappeared from the cut");
+    compare(cut.valuesByPoint.at(0), 0, "magnitude of mean velocity in m/s");
+    rejected(planetView::project({varying, *moving->states.value, mechanics, surface}, view, 1),
+             "missing or unrelated thermodynamic measurements", "projection with a detached S04 column");
+}
 
-    struct Publication {
-        std::uint64_t runIdentity;
-        seededPlanet::Store::View sample;
-    };
-
-    rejected(planetRun::verifyPublication<Publication>(std::make_shared<const Publication>(runIdentity, candidate),
-                                                       runIdentity, revision, time),
-             "requires homogeneous S04 and S05 sources", "planet publication");
-    rejected(planetView::project({varying, *moving->states.value, mechanics, surface}, {}, 1),
-             "homogeneous material fields", "legacy planet projection");
+void checkHiddenGradient(const MatterView& matter, const thermal::ThermodynamicView& original) {
+    constexpr std::string_view reason = "uniform component and internal energy densities";
+    try {
+        const planetRun::MaterialColumn column{matter->fields, *original->states.value};
+        throw std::runtime_error("a copied S04 column hid a thermal gradient");
+    } catch (const std::invalid_argument& failure) {
+        require(std::string_view{failure.what()}.contains(reason), failure.what());
+    }
+    // A nonuniform mass density cannot even supply S05. Check the first refusal independently of later bindings.
+    const simulation::gravity::GravityMechanics absent{};
+    const planetView::Source source{matter, *original->states.value, absent, {}};
+    rejected(planetView::inspect(source, {probe}), reason, "inspection of a hidden thermal gradient");
+    rejected(planetView::project(source, {}, 1), reason, "projection of a hidden thermal gradient");
 }
 
 void checkConsumers(const thermal::PointLaws& laws) {
@@ -225,6 +186,7 @@ void checkConsumers(const thermal::PointLaws& laws) {
             "S04 temperature for motion gradient in K");
     compare(movingState->pressurePascals, originalState->pressurePascals, "S04 pressure for motion gradient in Pa");
     for (const auto& matter : {mass, energy}) {
+        checkHiddenGradient(matter, original);
         rejected(thermal::readThermodynamics(laws, matter->fields), "requires uniform component", "S04 thermodynamics");
         const auto rebound = std::make_shared<const thermal::ThermodynamicReading>(matter->fields, original->states);
         require(!thermal::stateAt(rebound, matter->fields, 0), "relabelled S04 column hid a gradient");
@@ -260,7 +222,7 @@ void checkConsumers(const thermal::PointLaws& laws) {
 
     checkGeometry(uniform, mass);
     const auto time = clock::deepTimeBoundary(0, configuration.stepCount).value();
-    checkExecution(uniform, motion, time);
+    checkLegacyExecution(uniform, motion, time);
     for (const auto& matter : {uniform, mass, energy, motion}) {
         checkArchive(matter, time);
     }
@@ -270,7 +232,7 @@ void checkConsumers(const thermal::PointLaws& laws) {
 
 bool checkSpatialLegacy() try {
     checkConsumers(thermal::PointLaws{{material::ironLaw()}});
-    std::puts("S09d legacy consumers | archive v2 gradients, stale columns and homogeneous controls PASS");
+    std::puts("S09d legacy consumers | archive v2, affine motion and hidden thermal gradients PASS");
     return true;
 } catch (const std::exception& failure) {
     std::fprintf(stderr, "S09d legacy consumers failed | %s\n", failure.what());
