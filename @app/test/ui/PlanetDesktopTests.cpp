@@ -227,6 +227,7 @@ bool verifyPlanetDesktop(render::device::GraphicsDevice& graphics, const input::
             checkSection(player);
             checkTime(player);
             checkStorageReceipts(player);
+            checkQuitAfterSave(player);
         });
         return true;
     } catch (const std::exception& failure) {

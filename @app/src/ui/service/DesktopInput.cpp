@@ -69,7 +69,7 @@ void DiagnosticHud::handleEvent(const SDL_Event& event) {
     switch (event.type) {
     case SDL_EVENT_QUIT:
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
-        running_ = false;
+        requestQuit();
         break;
     case SDL_EVENT_KEY_DOWN:
         handleKeyboard(event.key);

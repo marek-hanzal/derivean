@@ -114,7 +114,7 @@ void DiagnosticHud::ProcessEvent(Rml::Event& event) {
 
 void DiagnosticHud::activate(const std::string& action) {
     if (action == "quit") {
-        running_ = false;
+        requestQuit();
     } else if (action == "help" || action == "closeHelp") {
         showHelp(!helpVisible_);
     } else if (action == "inspect") {

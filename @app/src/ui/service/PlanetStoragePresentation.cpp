@@ -5,6 +5,7 @@
 
 namespace derivean::application::ui {
 namespace {
+using engine::planetStorage::Operation;
 using engine::planetStorage::OperationKind;
 using engine::planetStorage::OperationPhase;
 
@@ -25,6 +26,61 @@ std::string failureMessage(OperationKind kind, std::string_view error, bool prev
 }
 } // namespace
 
+bool allowQuit(SaveBeforeQuit& quit, const std::optional<Operation>& operation) {
+    if (quit.rejectionAwaitingPresentation) {
+        return false;
+    }
+    if (!operation || operation->kind != OperationKind::save) {
+        return true;
+    }
+    if (operation->phase == OperationPhase::pending) {
+        quit.deferredOperation = operation->number;
+        return false;
+    }
+    return operation->phase != OperationPhase::failed || quit.presentedFailure == operation->number;
+}
+
+bool allowDeferredQuit(SaveBeforeQuit& quit, const std::optional<Operation>& operation) {
+    if (!quit.deferredOperation) {
+        return false;
+    }
+    const bool sameSave = operation && operation->number == quit.deferredOperation;
+    if (sameSave && operation->phase == OperationPhase::pending) {
+        return false;
+    }
+    quit.deferredOperation.reset();
+    return sameSave && operation->phase == OperationPhase::succeeded;
+}
+
+void DiagnosticHud::requestQuit() {
+    const auto status = planet_ ? planet_->readWithStorage() : PlanetControl::StorageStatus{};
+    if (allowQuit(saveBeforeQuit_, status.operation)) {
+        running_ = false;
+    } else if (!saveBeforeQuit_.rejectionAwaitingPresentation && status.operation &&
+               status.operation->kind == OperationKind::save && status.operation->phase == OperationPhase::failed) {
+        const auto& revision = status.operation->revision;
+        showStorageFailure(*status.operation, revision && revision->runIdentity != status.run.runIdentity);
+    }
+}
+
+void DiagnosticHud::pollQuitAfterSave() {
+    if (saveBeforeQuit_.deferredOperation && allowDeferredQuit(saveBeforeQuit_, planet_->readWithStorage().operation)) {
+        running_ = false;
+    }
+}
+
+bool DiagnosticHud::windowFramePresented(const PlanetFrame& frame) {
+    if (saveBeforeQuit_.rejectionAwaitingPresentation) {
+        saveBeforeQuit_.rejectionAwaitingPresentation = false;
+        updateStorage(frame, false);
+        return true;
+    }
+    if (saveFailureInNotice_) {
+        saveBeforeQuit_.presentedFailure = saveFailureInNotice_;
+    }
+    return false;
+}
+
 void DiagnosticHud::updateStorageButtons(bool pending) {
     element(*document_, "savePlanet").SetClass("inactive", pending || !globeAvailable_);
     element(*document_, "loadPlanet").SetClass("inactive", pending);
@@ -33,11 +89,17 @@ void DiagnosticHud::updateStorageButtons(bool pending) {
 void DiagnosticHud::requestStorage(OperationKind kind) {
     const bool saving = kind == OperationKind::save;
     auto& button = element(*document_, saving ? "savePlanet" : "loadPlanet");
-    if (!planet_ || !button.IsVisible(true) || button.IsClassSet("inactive")) {
+    if (!planet_ || !button.IsVisible(true) || button.IsClassSet("inactive") ||
+        saveBeforeQuit_.rejectionAwaitingPresentation) {
         return;
     }
     const auto request = saving ? planet_->savePlanet() : planet_->loadPlanet();
+    saveFailureInNotice_.reset();
     if (!request) {
+        if (saving) {
+            saveBeforeQuit_.rejectionAwaitingPresentation = true;
+            saveBeforeQuit_.deferredOperation.reset();
+        }
         showStorageNotice(*document_, failureMessage(kind, request.error()), true);
         return;
     }
@@ -46,15 +108,26 @@ void DiagnosticHud::requestStorage(OperationKind kind) {
     showStorageNotice(*document_, pendingMessage(kind));
 }
 
+void DiagnosticHud::showStorageFailure(const Operation& operation, bool previousPlanet) {
+    if (operation.kind == OperationKind::save) {
+        saveFailureInNotice_ = operation.number;
+    }
+    showStorageNotice(*document_, failureMessage(operation.kind, operation.error, previousPlanet), true);
+}
+
 void DiagnosticHud::updateStorage(const PlanetFrame& frame, bool runChanged) {
     if (!interactive_) {
         return;
     }
     const auto& operation = frame.storageOperation;
     updateStorageButtons(operation && operation->phase == OperationPhase::pending);
+    if (saveBeforeQuit_.rejectionAwaitingPresentation) {
+        return;
+    }
     if (!operation) {
         if (displayedStorageState_) {
             displayedStorageState_.reset();
+            saveFailureInNotice_.reset();
             showStorageNotice(*document_, "");
         }
         return;
@@ -64,6 +137,7 @@ void DiagnosticHud::updateStorage(const PlanetFrame& frame, bool runChanged) {
         return;
     }
     displayedStorageState_ = state;
+    saveFailureInNotice_.reset();
     const bool saving = operation->kind == OperationKind::save;
     const bool previousPlanet =
         saving && operation->revision && operation->revision->runIdentity != frame.status.runIdentity;
@@ -72,7 +146,7 @@ void DiagnosticHud::updateStorage(const PlanetFrame& frame, bool runChanged) {
         showStorageNotice(*document_, pendingMessage(operation->kind, previousPlanet));
         break;
     case OperationPhase::failed:
-        showStorageNotice(*document_, failureMessage(operation->kind, operation->error, previousPlanet), true);
+        showStorageFailure(*operation, previousPlanet);
         break;
     case OperationPhase::succeeded: {
         if (!saving && frame.status.origin != operation->revision) {
