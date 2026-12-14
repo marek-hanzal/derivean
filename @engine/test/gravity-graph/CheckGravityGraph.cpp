@@ -7,6 +7,7 @@
 
 namespace derivean::engine::test {
 namespace gravityControl {
+void checkClosePair();
 void checkGravityRejections(clock::TimeMode mode, const GravityFrame& target);
 
 namespace {
@@ -190,6 +191,7 @@ void checkCycles() {
         checkGravityRejections(mode, both.frames.back());
     }
     checkForces(both, rotated, single.frames[1], shifted);
+    checkClosePair();
 }
 } // namespace
 } // namespace gravityControl

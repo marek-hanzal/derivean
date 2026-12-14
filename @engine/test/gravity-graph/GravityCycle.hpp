@@ -4,6 +4,7 @@
 #include "calculation-acceptance/Expect.hpp"
 #include "calculation-execution/fn/ExecuteSample.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
+#include <span>
 
 namespace derivean::engine::test {
 struct GravityCycle {
@@ -22,15 +23,18 @@ inline auto checked(auto result) {
     return std::move(*result);
 }
 
-inline Store initialStore(clock::TimeMode mode) {
+inline Store initialStore(clock::TimeMode mode, std::span<const world::MaterialPointInput> points) {
     const auto time = mode == clock::TimeMode::DeepTime ? clock::deepTimeBoundary(0, 1)
                                                         : clock::enterDayTime(clock::deepTimeBoundary(1, 1).value());
-    const auto points = spheres::ironSpheres(spheres::Configuration::alongX);
     world::MatterView initial;
     if (auto result = simulation::commitMatter(initial, points, spheres::sphereLayout()); !result) {
         throw std::runtime_error(result.error());
     }
     return Store{{initial, time.value(), {}}};
+}
+
+inline Store initialStore(clock::TimeMode mode) {
+    return initialStore(mode, spheres::ironSpheres(spheres::Configuration::alongX));
 }
 
 inline GravityFrame frame(const world::MatterView& matter) {

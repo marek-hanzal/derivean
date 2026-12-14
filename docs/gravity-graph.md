@@ -70,7 +70,7 @@ The X and Y probe components in m/s² change from (−0.04325634034,
 −0.26319787806) to (−0.26319787806, −0.04325634034) when both bodies turn.
 The absolute Z residual stays below 1.2 × 10⁻¹⁷ m/s². Moving only the positive
 body gives the unchanged body a force of (3.09884472312 × 10²⁰,
-3.09884472312 × 10²⁰, −8047.12) N, with the last component a numerical residual.
+3.09884472312 × 10²⁰, −16239.12) N, with the last component a numerical residual.
 Gravitational energy includes [analytic self energy](gravity-interaction.md#self-energy-of-a-uniform-tetrahedron),
 using [the separate energy
 convention](credits.md#isolated-gravitational-field). The control supplies
@@ -117,6 +117,65 @@ limits allow floating-point evaluation differences and separately catch
 orientation-dependent quadrature. They are numerical checks, with no claim
 of laboratory calibration.
 
+## Closing a 0.2 mm gap
+
+The [close-pair test](../@engine/test/gravity-graph/GravityClosePair.cpp)
+keeps the iron density and specific internal energy. Two tetrahedra of height
+0.002 m and mass 2.306500661954582 kg each have parallel faces at Z = ±0.0001 m.
+After a quarter turn of the upper body, both faces project to (1, 0), (2, 0),
+(1, 1) m. Each apex extends outward from the first vertex. Start the upper
+body a quarter turn back. The lower body stays fixed.
+
+Run the same graph with one and two workers in each clock. Pause before
+the remote read and repeat the private calculation once. The receiver on
+the lower body must obtain the new force and probe reading. Compare both
+passes with the single published successor and with the specified geometry
+at revision 2. The retained revision 1 probe must still agree exactly.
+
+| Quantity | Before | After |
+| --- | ---: | ---: |
+| Lower body force Z (N) | 8.51411311 × 10⁻¹⁴ | 6.53434574 × 10⁻⁹ |
+| Mutual energy (J) | −1.99321465 × 10⁻¹⁰ | −1.73755611 × 10⁻⁹ |
+| Total gravitational energy (J) | −1.94342750 × 10⁻⁹ | −3.48166215 × 10⁻⁹ |
+| Potential at (a, a, 0) (J/kg) | −2.17707986 × 10⁻¹⁶ | −2.17708122 × 10⁻¹⁶ |
+
+### Independent separation integral
+
+Check the [thin-volume interaction](gravity-contact.md) by integrating
+the distribution of separations directly. Use the horizontal leg L = 1 m
+as length unit. For projected displacement (x,y) from lower to upper, put
+A = 1 − max(−x,0) − max(−y,0) and B = 1 − max(x,0) − max(y,0). Let t and p−t
+be the depths into the two volumes in units of their height. The projected
+overlap is a right triangle of leg max(0,min(A−t,B−p+t)). Its area and the
+two normalized densities of 6 give the weight
+
+`18 ∫₀ᵖ max(0,min(A−t,B−p+t))² dt`.
+
+Integrate this piecewise quadratic exactly by splitting at the intersection
+of the lines and their zeros. For p in [0,A+B] use z = 0.0002 + 0.002p and
+R² = x²+y²+z². Multiply the weight by [−1/R for energy and z/R³ for the
+vertical force](gravity-interaction.md#resultants-for-mechanics). Reflection
+in the gap midplane exchanges the bodies and cancels both horizontal forces.
+
+For r and v in [0,1] take (x,y) = (rv,r(1−v)) twice and (r,−rv) four times
+by symmetry. The Jacobian is r. Use [Gauss–Legendre integration](credits.md#gravity-across-a-prescribed-displacement)
+on v, r and p. Split r at powers of two times 0.0001 through 0.4096,
+then at 1/2 or 1/(2−v) respectively. Split p at |A−B|, A and B in sorted
+order. The weight alone integrates to one within 5 × 10⁻¹³ at order 24.
+
+| Order per panel | Force Z / (Gm²/L²) | Mutual energy / (Gm²/L) |
+| ---: | ---: | ---: |
+| 8 | 18.40303595629 | −4.89357105805 |
+| 12 | 18.40304655162 | −4.89357160597 |
+| 16 | 18.40304656027 | −4.89357160637 |
+| 24 | 18.40304656027 | −4.89357160637 |
+
+Use the [interaction threshold](gravity.md#adaptive-interaction-error) of
+10⁻⁴ relative to the reference energy magnitude and to the vertical force
+for each force component. The observed relative differences were 8.30 × 10⁻¹⁰
+in mutual energy and 1.17 × 10⁻⁶ in vertical force. The force on the upper
+body must be exactly opposite.
+
 ## Rejection and cost
 
 [Rollback checks](../@engine/test/gravity-graph/GravityRejection.cpp) cover a
@@ -125,15 +184,6 @@ at 10²⁰⁰ m and a late change of one metre to the last projected corner.
 Replacing a paused session with rotated fields at the same clock and
 revision supersedes the pending work. A valid retry after rejection starts
 from the same retained publication.
-
-For the refinement failure take two tetrahedra of height 0.002 m with
-parallel right-triangular faces at Z = ±0.0001 m. Their projected face
-vertices after the turn are (1, 0), (2, 0), (1, 1) m. Each apex extends
-outward from the first vertex. Initialize the upper one a quarter turn
-back about Z. Keep the iron density and specific internal energy when
-setting up these small points. The initial interaction succeeds. After the
-turn the probe still resolves but pair 0, 1 exhausts the refinement budget.
-The mechanics decision rejects the whole sample in both time modes.
 
 ### Overflow of the total energy
 
@@ -175,13 +225,18 @@ energy after the turn and preserve the initial −1.75560168 × 10³⁰⁸ J.
 
 ### Cost
 
-On Apple M3 Max, macOS arm64 release, run the engine test binary five times
-under `/usr/bin/time -lp`. With 40 points, the one-thread median assembly
-on the initial fields took 0.272 µs and the rebuild after motion took 0.256 µs.
-A retained-field probe took 4.546 µs. Each run takes the median of five
-batches of 128 assemblies or 32 probes after warm-up. These costs exclude
-S01 construction and mechanical integration. The two-thread Day Time
-cycle including both thermal reads, integration and S03 publication took
-99.019 ms median (98.412–100.831 ms). Peak RSS across the five full
-engine test processes was 8,617,984 bytes. These
-measurements cover a small control and give no planetary throughput estimate.
+On Apple M3 Max, macOS arm64 release, run two batches of five engine tests
+under `/usr/bin/time -lp`. With 40 points and one thread, each process takes
+the median of five batches of 128 assemblies or 32 probes after warm-up.
+These costs exclude S01 construction and mechanical integration. The
+two-thread Day Time cycle includes both thermal reads, integration and
+S03 publication. Report the batch medians and the highest whole-process
+RSS in each batch.
+
+| Batch | Assembly (µs) | Rebuild (µs) | Probe (µs) | Cycle (ms) | Cycle range (ms) | Peak RSS (bytes) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| First | 0.288 | 0.290 | 4.934 | 269.426 | 104.726–335.038 | 8,519,680 |
+| Repeat | 0.282 | 0.284 | 4.837 | 103.798 | 101.365–104.296 | 8,470,528 |
+
+Machine load was uncontrolled. The variation between consecutive batches
+limits timing comparisons. This small control gives no planetary throughput estimate.
