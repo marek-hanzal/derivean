@@ -15,12 +15,20 @@
 namespace derivean::engine::refinement {
 namespace {
 std::expected<std::size_t, std::string> affectedReaders(const physical::RefinementPlan& plan,
+                                                        const physical::RefinementFluxBatch* flux,
                                                         const world::MatterRefinement& material) {
     std::vector<physical::SpatialRead> reads;
-    reads.reserve(plan.candidates.size());
-    for (std::size_t index = 0; index < plan.candidates.size(); ++index) {
+    const auto appendReader = [&](std::size_t index) {
         const auto& request = plan.candidates[index].request;
-        reads.push_back({index, request.tolerance.observable, request.region.reads});
+        reads.push_back({reads.size(), request.tolerance.observable, request.region.reads});
+    };
+    std::ranges::for_each(plan.selection.selected, appendReader);
+    std::ranges::for_each(plan.selection.deferred, appendReader);
+    if (flux) {
+        for (auto read : flux->reads) {
+            read.reader = reads.size();
+            reads.push_back(std::move(read));
+        }
     }
     std::vector<physical::SpatialChange> changes;
     changes.reserve(material.changes.size());
@@ -36,6 +44,7 @@ std::expected<std::size_t, std::string> affectedReaders(const physical::Refineme
 } // namespace
 
 std::expected<bool, std::string> RefinementBindings::repairPlan(const physical::RefinementPlan& plan,
+                                                                const physical::RefinementFluxBatch* flux,
                                                                 world::MatterView& matter,
                                                                 execution::ExecutionCounts& counts) {
     if (plan.source != matter) {
@@ -45,20 +54,21 @@ std::expected<bool, std::string> RefinementBindings::repairPlan(const physical::
     auto next = *parameters;
     next.remaining.work -= plan.candidateTests;
     counts.refinementWork += plan.candidateTests;
-    counts.deferredRefinements += plan.selection.deferred.size();
     if (selected.empty()) {
+        if (auto result = rememberDeferrals(plan, counts); !result) {
+            return std::unexpected(result.error());
+        }
+        next.remaining.stateBytes = limits.budget.stateBytes - deferralBytes;
         parameters = std::make_shared<const physical::RefinementParameters>(std::move(next));
         return false;
     }
     const auto axis = plan.candidates[selected.front()].request.change.axis;
-    const auto estimatedWork = plan.selection.used.work;
     if (axis == physical::RefinementAxis::time) {
-        const auto work = std::max<std::uint64_t>(1, estimatedWork);
-        if (work > next.remaining.work) {
+        if (next.remaining.work == 0) {
             return std::unexpected("temporal refinement exceeds the sample refinement work limit");
         }
-        next.remaining.work -= work;
-        counts.refinementWork += work;
+        --next.remaining.work;
+        ++counts.refinementWork;
         parameters = std::make_shared<const physical::RefinementParameters>(std::move(next));
         return false;
     }
@@ -68,7 +78,7 @@ std::expected<bool, std::string> RefinementBindings::repairPlan(const physical::
     std::vector<std::uint32_t> owners;
     for (const auto index : selected) {
         if (plan.candidates[index].request.change.axis == physical::RefinementAxis::space) {
-            const auto& requestOwners = plan.owners[index];
+            const auto& requestOwners = *plan.owners[index];
             owners.insert(owners.end(), requestOwners.begin(), requestOwners.end());
         }
     }
@@ -89,17 +99,17 @@ std::expected<bool, std::string> RefinementBindings::repairPlan(const physical::
         return std::unexpected("invalid private material refinement");
     }
     const auto& actual = refined->work;
-    const std::uint64_t work = std::max<std::uint64_t>(estimatedWork, actual.parentsSplit + actual.childrenValidated +
-                                                                          actual.indexReferencesBuilt);
+    const std::uint64_t work = actual.parentsSplit + actual.childrenValidated + actual.indexReferencesBuilt;
     if (work > next.remaining.work) {
         return std::unexpected("private material refinement exceeds the sample refinement work limit");
     }
     const std::uint64_t bytes = world::materialStorageBytes(*matter->fields) + world::indexStorageBytes(*matter) +
-                                actual.candidateFieldBytes + actual.candidateIndexBytes + actual.partitionChangeBytes;
+                                actual.candidateFieldBytes + actual.candidateIndexBytes + actual.partitionChangeBytes +
+                                deferralBytes;
     if (bytes > limits.budget.stateBytes) {
         return std::unexpected("private material refinement exceeds the sample refinement state limit");
     }
-    const auto readers = affectedReaders(plan, *refined);
+    const auto readers = affectedReaders(plan, flux, *refined);
     if (!readers) {
         return std::unexpected(readers.error());
     }

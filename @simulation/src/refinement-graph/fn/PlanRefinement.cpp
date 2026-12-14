@@ -4,6 +4,8 @@
 #include "refinement-budget/fn/SelectRefinements.hpp"
 #include "refinement-graph/fn/FindRefinementOwners.hpp"
 #include "refinement-request/fn/RefinementRegion.hpp"
+#include <array>
+#include <map>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -12,6 +14,11 @@
 namespace derivean::simulation::refinement {
 namespace {
 using Planned = decltype(PlanOutput::value);
+
+auto supportKey(world::SpaceBox region) {
+    return std::array{region.lowerMeters.coordinateX, region.lowerMeters.coordinateY, region.lowerMeters.coordinateZ,
+                      region.upperMeters.coordinateX, region.upperMeters.coordinateY, region.upperMeters.coordinateZ};
+}
 
 Planned select(const MatterInput& matter, const IntervalInput& frame, const ParametersInput& parameters) {
     std::vector<RefinementCandidate> candidates;
@@ -26,8 +33,10 @@ Planned select(const MatterInput& matter, const IntervalInput& frame, const Para
         return std::unexpected("sample refinement request limit exhausted");
     }
     auto remaining = parameters.value->remaining;
-    std::vector<std::vector<std::uint32_t>> owners;
+    using Owners = std::shared_ptr<const std::vector<std::uint32_t>>;
+    std::vector<Owners> owners;
     owners.reserve(candidates.size());
+    std::map<std::array<double, 6>, Owners> ownersBySupport;
     for (auto& candidate : candidates) {
         auto& selectedOwners = owners.emplace_back();
         const auto start = interval::bindPosition(candidate.request.interval, {0, 1});
@@ -43,15 +52,19 @@ Planned select(const MatterInput& matter, const IntervalInput& frame, const Para
         if (request.change.axis != RefinementAxis::space || !request.evidence.refinementAvailable) {
             continue;
         }
-        auto affected = findRefinementOwners(matter.value, request.region.accuracy, remaining.work);
-        if (!affected) {
-            return std::unexpected(affected.error());
+        auto found = ownersBySupport.try_emplace(supportKey(request.region.accuracy));
+        if (found.second) {
+            auto affected = findRefinementOwners(matter.value, request.region.accuracy, remaining.work);
+            if (!affected) {
+                return std::unexpected(affected.error());
+            }
+            found.first->second = std::make_shared<const std::vector<std::uint32_t>>(std::move(*affected));
         }
-        if (affected->empty()) {
+        selectedOwners = found.first->second;
+        if (selectedOwners->empty()) {
             candidate.request.evidence.refinementAvailable = false;
-            candidate.request.evidence.reason = "the accuracy region contains no refinable matter";
+            candidate.request.evidence.reason += " (the accuracy region contains no refinable matter)";
         }
-        selectedOwners = std::move(*affected);
     }
     auto selection = selectRefinements(candidates, remaining);
     if (!selection) {

@@ -17,6 +17,15 @@ std::expected<physical::IntervalInput, std::string> RefinementBindings::readInte
     return physical::IntervalInput{{occurrence.area, occurrence.interval, *physicalInterval, 0}};
 }
 
+std::expected<void, std::string> RefinementBindings::validateFrame(
+    const simulation::time::PhysicalInterval& physicalInterval, const std::vector<execution::Activation>& roots) const {
+    if (!parameters || physicalInterval != parameters->physical || roots.size() != 1 || roots.front().sleeping ||
+        roots.front().interval != parameters->root || !roots.front().subgraph.empty()) {
+        return std::unexpected("local refinement requires one full coupled graph activation and the prepared clock");
+    }
+    return {};
+}
+
 std::expected<void, std::string> RefinementBindings::validateBase(const world::MatterView& base) const {
     const auto root = simulation::interval::intervalBounds(parameters->root);
     if (!root || root->parent) {
