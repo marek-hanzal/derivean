@@ -32,12 +32,12 @@ the sum of absolute shell energies to allow cancellation.
 The same callback then passes the original parameters and the selected radial
 solution to [verifyCoverage](../@simulation/src/initial-planet/fn/VerifyCoverage.cpp).
 A coarse solution can satisfy the balance tests while underestimating central
-pressure. The [scenario check](initial-planet.md) repeats preparation for the
-same inputs and runs bounded radial refinements through S06. An unsupported
-state or inconclusive check vetoes publication. The check returns only success
-or a diagnostic. It builds no geometry, field or clock. The selected graph
-supplies every published point and its original shell assignment, forces and
-balance. A failure at any stage preserves the previous sample and revision,
+pressure. The [scenario check](initial-planet.md#checking-pressure-coverage-before-publication)
+repeats preparation for the same inputs and runs bounded radial refinements
+through S06. An unsupported state or inconclusive check vetoes publication.
+The check returns only success or a diagnostic. It builds no geometry, field
+or clock. The selected graph supplies every published point and its original
+shell assignment, forces and balance. A failure at any stage preserves the previous sample and revision,
 including the empty state.
 
 The [result](../@engine/src/initial-planet/schema/Initialization.hpp) has three parts.
@@ -86,26 +86,27 @@ a populated-store rejection with
 successful 30/70 publications in separate stores and a nonzero exit at the
 31/69 comparison with the first store unchanged.
 
-The explicit [3D study](../@engine/test/initial-planet/CheckInitialPlanet.cpp)
-takes a shell count and a surface refinement level. Without a third number it
-uses the scenario defaults. A third number selects a test-only multiple of the
-original 5.97217 × 10²⁴ kg at 30/70 and 2400 K. Resolution, the
-[force budget](hydrostatic-balance.md#resolution-budget), zero empty margin and
-one Deep Time step in the clock remain fixed across each sensitivity study.
+The [3D study](../@engine/test/initial-planet/CheckInitialPlanet.cpp) takes a
+shell count and a surface refinement level. Its default is 0.85 M, 30/70 and
+2400 K. A third number selects a test-only multiple of the original M.
+Resolution, the [force budget](hydrostatic-balance.md#resolution-budget), zero
+empty margin and one Deep Time step in the clock stay fixed across each
+sensitivity study.
 
 ```sh
-.out/engine/derivean-engine-tests --initial-reference 4 1 1
-.out/engine/derivean-engine-tests --initial-planet 4 1 0.85
-.out/engine/derivean-engine-tests --initial-planet 4 1 0.88
+.out/engine/derivean-engine-tests --initial-planet 4 1
+.out/engine/derivean-engine-tests --initial-reference 4 1
+.out/engine/derivean-engine-tests --initial-reference 4 2
+.out/engine/derivean-engine-tests --initial-reference 8 1
 .out/engine/derivean-engine-tests --initial-reference 4 1 0.88
-.out/engine/derivean-engine-tests --initial-reference 4 2 0.88
-.out/engine/derivean-engine-tests --initial-reference 8 1 0.88
+.out/engine/derivean-engine-tests --initial-reference 4 1 1
 ```
 
-The first command returns failure under the 170 GPa silicate limit. The fifth
-sweep requests 171.635952 GPa at q = 1/128. No temperature, energy or 3D sample
-exists for that failed trial. The other commands are diagnostics with explicitly
-changed input mass. None changes the default or retries after an error.
+The first command runs the selected graph, replay and three single-input
+changes. Each reference command runs one graph. The 0.88 M run is a
+comparison. The final command must fail under the 170 GPa silicate limit.
+The fifth sweep requests 171.635952 GPa at q = 1/128. No temperature, energy
+or 3D sample exists for that failed trial. The store retains its handle.
 
 [The independent check](../@engine/test/initial-planet/InspectPoints.cpp)
 visits the points in reverse order. It reads the stored masses, energy and
@@ -115,56 +116,69 @@ coordinates and adds the binary64 contributions as exact
 is exact with unbounded integers. Allow two binary64 epsilons relative to the
 rounded sum for comparison with the compensated totals on these positive inputs.
 Check all local mass fractions within eight epsilons absolute for the common
-share, products, sum and division. Require global mass agreement and the 0.01 M
-exchange to 16 epsilons on the corresponding mass scale, the S06 inventory
-rounding allowance. The entropy tolerance is the S04 recovery budget of
-10⁻⁹ J/(kg K). Splitting the full coverage at x = R/3 cuts through volumes and
-includes empty space on both sides. The two clipped inventories must recover the
-component totals and internal energy within the S06 projection budget.
+share, products, sum and division. Require global mass agreement and the
+one-percentage-point exchange to 16 epsilons on the corresponding mass scale,
+the S06 inventory rounding allowance. The entropy tolerance is the S04
+recovery budget of 10⁻⁹ J/(kg K). Splitting the full coverage at x = R/3 cuts
+through volumes and includes empty space on both sides. The two clipped
+inventories must recover the component totals and internal energy within the
+S06 projection budget.
 
-## Diagnostic results
+## Default graph and sensitivity
 
-On macOS arm64, Apple M3 Max, release, revision `10223b35`, the 0.88 study
+The prescribed mass is 5.0763445 × 10²⁴ kg. Multiplying in decimal by 0.30 and
+0.70 gives 1.52290335 × 10²⁴ kg Fe and 3.55344115 × 10²⁴ kg Mg₂SiO₄. Compare
+each prepared component directly to that decimal result within two binary64
+epsilons relative for input rounding and multiplication. Compare the independent
+sum over the committed points directly to the same target within the 16-epsilon
+inventory allowance.
+
+| Component | Prepared (kg) | Sum of 800 points, rounded to binary64 (kg) |
+| --- | ---: | ---: |
+| Fe | 1.5229033500000001 × 10²⁴ | 1.5229033500000001 × 10²⁴ |
+| Mg₂SiO₄ | 3.5534411499999997 × 10²⁴ | 3.5534411500000002 × 10²⁴ |
+
+On macOS arm64, Apple M3 Max, release, revision `d77a5e57`, the default study
 published 800 points at each setting. One worker and a replay with two workers
 gave identical S01 fields, time, shell assignments and balances in 42 sweeps.
-The single graph node runs on the caller in either configuration. The two
-initializations took 3.319 and 3.363 s. The full five-call study took 16.90 s
-with peak resident memory of 8,601,600 bytes (`/usr/bin/time -l`). S01 field
+The single graph node runs on the caller in either configuration. Both
+initializations took 3.417 s. The full five-call study took 17.24 s
+with peak resident memory of 8,814,592 bytes (`/usr/bin/time -l`). S01 field
 storage was 134,536 bytes and the index used 42,296 bytes per sample.
+For comparison, `--initial-planet 4 1 0.85` on `e2a36041` reported the same
+physical values for all five runs in 16.87 s with 8,683,520 peak resident bytes.
 
 The following rows change one input relative to the first. Volumes come from
 actual tetrahedra, radii from occupied volume and central pressures from S06.
-Energies are the two 3D totals. Fe was liquid throughout these particular runs.
+Energies are the two 3D totals. Fe was liquid throughout these runs.
 
 | Input | Volume (10²¹ m³) | Radius (km) | Center (GPa) | Internal (10³¹ J) | Gravity (10³² J) | Liquid silicate (10²⁴ kg) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0.88, 30/70, 2400 K | 1.075503 | 6355.86 | 160.474 | 1.906534 | −1.782483 | 3.190710 |
-| 31/69 | 1.066311 | 6337.70 | 162.320 | 1.913586 | −1.787528 | 3.140558 |
-| 2500 K | 1.084133 | 6372.81 | 158.935 | 1.990538 | −1.778256 | 3.312022 |
-| 90% of the first mass | 0.985995 | 6174.41 | 145.947 | 1.625463 | −1.486519 | 2.907758 |
+| 0.85 M, 30/70, 2400 K | 1.045191 | 6295.58 | 155.523 | 1.808637 | −1.679044 | 3.094639 |
+| 31/69 | 1.036253 | 6277.58 | 157.307 | 1.815324 | −1.683794 | 3.045970 |
+| 2500 K | 1.053623 | 6312.46 | 154.107 | 1.890003 | −1.675076 | 3.208565 |
+| 90% of the default mass | 0.958121 | 6115.67 | 141.538 | 1.543277 | −1.400322 | 2.817268 |
+| 0.88 M comparison | 1.075503 | 6355.86 | 160.474 | 1.906534 | −1.782483 | 3.190710 |
 
-The reference stored 1.57665288 × 10²⁴ kg Fe and 3.67885672 × 10²⁴ kg silicate.
-Changing the fractions moved 5.2555096 × 10²² kg between them, within
-1.87 × 10¹⁰ kg of 0.01 M. Warming added 8.4003936 × 10²⁹ J of internal energy
-at unchanged masses. The maximum absolute entropy error across all 800-point
-variants was 9.55 × 10⁻¹² J/(kg K). The equivalent 0.85 study on `9835a9e8`
-gave 1.52290335 × 10²⁴ kg Fe, 3.55344115 × 10²⁴ kg silicate, 155.523 GPa at
-the center, 1.8086373 × 10³¹ J internal and −1.6790443 × 10³² J gravitational.
+Changing the fractions moved 5.0763445 × 10²² kg from silicate to Fe.
+The tolerance on each change was 1.80348 × 10¹⁰ kg. Warming added
+8.1366071 × 10²⁹ J of internal energy at unchanged masses. The maximum
+absolute entropy error across the five calls was 9.44 × 10⁻¹¹ J/(kg K).
 
-For the 0.88 baseline the first point of each shell gives the readings below.
+For the default baseline the first point of each shell gives the readings below.
 The two liquid fractions use the silicate alone as denominator. The free face
 carries 0 Pa. Even the outermost material sample represents a deep, coarse shell.
 
 | Point | q | Pressure (GPa) | Temperature (K) | Density (kg/m³) | Internal (MJ/kg) | Liquid mass fraction | Liquid volume fraction |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0 | 0.0078125 | 153.248 | 5077.91 | 6157.59 | 6.93273 | 0.613934 | 0.621143 |
-| 80 | 0.0703125 | 129.741 | 4673.04 | 5931.72 | 6.05384 | 0.813008 | 0.810452 |
-| 320 | 0.2734375 | 86.652 | 4203.89 | 5517.08 | 4.70321 | 0.822538 | 0.817644 |
-| 560 | 0.7109375 | 28.108 | 3227.38 | 4452.04 | 2.52706 | 0.907423 | 0.908553 |
+| 0 | 0.0078125 | 148.540 | 4967.30 | 6106.63 | 6.72825 | 0.682506 | 0.686999 |
+| 80 | 0.0703125 | 125.787 | 4634.52 | 5898.28 | 5.93173 | 0.813369 | 0.810580 |
+| 320 | 0.2734375 | 84.013 | 4170.80 | 5486.83 | 4.61793 | 0.823702 | 0.818714 |
+| 560 | 0.7109375 | 27.246 | 3206.32 | 4423.80 | 2.48737 | 0.911087 | 0.912447 |
 
 ## Resolution and cost
 
-On the same machine, the five-call `--initial-planet 4 1 0.88` study took 16.54 s
+For a separate comparison, `--initial-planet 4 1 0.88` took 16.54 s
 and 8,814,592 peak resident bytes on `bdcadc9c`, then 16.51 s and 8,896,512
 bytes on `1398ad9d`. All reported physical results and point counts matched.
 These single process timings include ordinary run-to-run variation.
@@ -176,22 +190,22 @@ rows above, in order. At 0.88 M, 30/70 and 2400 K the median was 47.72 ms for
 four selected shells and 93.07 ms for eight. The selected 3D projection and
 gravity assessment have already run when this callback starts.
 
-Each row below is one isolated `--initial-reference` invocation for 0.88 at
-2400 K from the earlier `10223b35` measurements. Wall time covers the initialization
-call. Peak resident memory covers the process including independent verification.
+Each row below is one isolated `--initial-reference` invocation with the
+0.85 M default on `d77a5e57`. Wall time covers the initialization call.
+Peak resident memory covers the process including independent verification.
 
 | Shells | Surface triangles | Points | Maximum force residual | Limit | Time (s) | Peak (bytes) |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 4 | 80 | 800 | 0.161641 | 1/6 | 3.380 | 7,356,416 |
-| 4 | 320 | 3200 | 0.082118 | 1/12 | 26.680 | 15,745,024 |
-| 8 | 80 | 1760 | 0.160546 | 1/6 | 11.588 | 10,551,296 |
+| 4 | 80 | 800 | 0.161568 | 1/6 | 3.441 | 7,372,800 |
+| 4 | 320 | 3200 | 0.082061 | 1/12 | 23.291 | 15,728,640 |
+| 8 | 80 | 1760 | 0.160532 | 1/6 | 11.239 | 10,469,376 |
 
 At four shells the smaller triangles reduce the maximum relative radius error
-from 0.046133 to 0.011541. S05 gravitational energy changes to −1.783032 × 10³² J.
+from 0.046133 to 0.011541. S05 gravitational energy changes to −1.679562 × 10³² J.
 The radial solution is identical. With eight shells at the original angular
-resolution the central pressure rises to 163.691 GPa, the radius to 6388.13 km
-and the internal energy to 1.936510 × 10³¹ J. The outermost occupied point
-represents 15.385 GPa and 2868.22 K. The coarse outer shells cannot resolve the
+resolution the central pressure rises to 158.578 GPa, the radius to 6326.42 km
+and the internal energy to 1.837315 × 10³¹ J. The outermost occupied point
+represents 14.921 GPa and 2852.50 K. The coarse outer shells cannot resolve the
 [low-pressure vapor regime](initial-evidence.md). These are numerical checks
 of one discrete initialization. They establish neither experimental calibration
 nor stability under future motion.
