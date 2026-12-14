@@ -101,13 +101,17 @@ bool validInput(const world::MatterView& atContact, const MotionContact& contact
 std::expected<void, MotionError> resolveMotionContact(const world::MatterView& atContact, const MotionContact& contact,
                                                       const MotionMesh& mesh, std::span<const double> massesKilograms,
                                                       std::span<CornerVectors> velocitiesMetersPerSecond,
-                                                      std::span<MotionWork> work) try {
+                                                      std::span<MotionWork> work,
+                                                      std::span<const world::MaterialVolume> trajectoryEnd) try {
     if (!validInput(atContact, contact, mesh, massesKilograms, velocitiesMetersPerSecond, work)) {
         return std::unexpected(MotionError{"invalid impact columns or connectivity", contact.firstPoint});
     }
-    const auto constraints = contactConstraints(atContact, contact);
+    const auto constraints = contactConstraints(atContact, contact, trajectoryEnd);
     if (!constraints) {
         return std::unexpected(constraints.error());
+    }
+    if (constraints->empty()) {
+        return std::unexpected(MotionError{"contact requires a shorter drift", contact.firstPoint});
     }
     std::vector<CornerVectors> velocities(velocitiesMetersPerSecond.begin(), velocitiesMetersPerSecond.end());
     for (unsigned iteration = 0; iteration < 64; ++iteration) {

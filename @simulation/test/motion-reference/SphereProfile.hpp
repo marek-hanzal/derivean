@@ -7,6 +7,7 @@ struct SphereProfile {
     double velocityErrorMetersPerSecond = 0;
     double relativePressureError = 0;
     double deformationMeters = 0;
+    double centralSpeedMetersPerSecond = 0;
     double transverseSpeedMetersPerSecond = 0;
     double absoluteSurfaceErrorMeters = 0;
     double boundaryPressurePascals = 0;

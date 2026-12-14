@@ -4,7 +4,10 @@
 #include "matter-field/fn/MaterialField.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "motion-balance/fn/IntegrateMotion.hpp"
+#include "thermodynamic-graph/fn/UniformThermodynamicInput.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
+#include <array>
 #include <cmath>
 #include <format>
 #include <limits>
@@ -14,7 +17,7 @@ namespace {
 namespace material = simulation::thermodynamics;
 constexpr simulation::initialPlanet::Parameters initial;
 
-std::expected<void, std::string> checkComponentMass(const world::MaterialFields& fields) {
+std::expected<void, std::string> checkComponentMass(const world::MaterialFields& fields, double relativeTolerance) {
     world::CompensatedSum iron;
     world::CompensatedSum silicate;
     for (const auto& [component, kilograms] : fields.components) {
@@ -28,11 +31,6 @@ std::expected<void, std::string> checkComponentMass(const world::MaterialFields&
         }
     }
 
-    // S07 enforces the S06 projection budget and S08 spends at most 16 epsilons. This graph has one
-    // subdivision with exact volume shares and one rounding per child mass. Another 16 epsilons
-    // cover restriction, compensated totals and composition of the relative budgets.
-    constexpr double relativeTolerance =
-        simulation::hydrostatic::relativeLayerVolumeTolerance + 32 * std::numeric_limits<double>::epsilon();
     constexpr double expectedIron = initial.massKilograms * initial.ironMassFraction;
     constexpr double expectedSilicate = initial.massKilograms * initial.silicateMassFraction;
     const double actualIron = world::combined(iron);
@@ -47,10 +45,33 @@ std::expected<void, std::string> checkComponentMass(const world::MaterialFields&
     return {};
 }
 
-std::expected<void, std::string> checkQuietComposition(const world::MaterialFields& fields) {
+std::expected<void, std::string> checkLayerMass(const world::MaterialFields& fields,
+                                                std::span<const std::size_t> layers, double relativeTolerance) {
+    // S07 uniformCubeRootMass has q = (i / 4)^3. S08 preserves total mass per point. Lagrangian
+    // motion preserves that same material and S09e distributes it among descendants of one layer.
+    constexpr std::array shares{1, 7, 19, 37};
+    std::array<world::CompensatedSum, shares.size()> totals{};
+    for (std::size_t point = 0; point < layers.size(); ++point) {
+        world::accumulate(totals.at(layers[point]),
+                          world::componentMassKilograms(world::pointComponents(fields, point)));
+    }
+    for (std::size_t layer = 0; layer < totals.size(); ++layer) {
+        const double actual = world::combined(totals[layer]);
+        const double expected = initial.massKilograms * shares[layer] / 64;
+        if (!(std::abs(actual - expected) <= relativeTolerance * expected)) {
+            return std::unexpected(
+                std::format("S08 layer {} retained {:.17g} kg, expected {:.17g} kg within {:.17g} relative", layer,
+                            actual, expected, relativeTolerance));
+        }
+    }
+    return {};
+}
+
+std::expected<void, std::string> checkQuietComposition(const world::MaterialFields& fields,
+                                                       double restrictionRoundoff) {
     // The common shell and tetrahedron weights cancel in a fraction. Allow rounding in the two
     // mass products, their sum, the division and the final difference from the scenario input.
-    constexpr double absoluteRoundoff = 8 * std::numeric_limits<double>::epsilon();
+    const double absoluteRoundoff = 8 * std::numeric_limits<double>::epsilon() + restrictionRoundoff;
     for (std::size_t point = 0; point < fields.extents.size(); ++point) {
         const auto components = world::pointComponents(fields, point);
         const double kilograms = world::componentMassKilograms(components);
@@ -66,23 +87,47 @@ std::expected<void, std::string> checkQuietComposition(const world::MaterialFiel
 }
 } // namespace
 
-std::expected<void, std::string> checkProductionMatter(const world::MaterialFields& fields, double mixingAmplitude) {
-    if (world::hasMaterialFieldGradients(fields)) {
-        return std::unexpected("The production planet graph cannot continue from spatial material gradients");
+std::expected<void, std::string> checkProductionMatter(const world::MaterialFields& fields,
+                                                       std::span<const std::size_t> layers,
+                                                       std::size_t initialPointCount, double mixingAmplitude) {
+    if (simulation::thermal::hasThermodynamicFieldGradients(fields.fieldGradients)) {
+        return std::unexpected("Production motion requires uniform component and internal energy densities");
     }
-    for (std::size_t point = 0; point < fields.momentumKilogramMetersPerSecond.size(); ++point) {
-        const auto momentum = fields.momentumKilogramMetersPerSecond[point];
-        if (momentum != world::Vector3Double{}) {
-            return std::unexpected(std::format("Production planet point {} must be at rest, got ({}, {}, {}) kg m/s",
-                                               point, momentum.coordinateX, momentum.coordinateY,
-                                               momentum.coordinateZ));
+    if (fields.revision == 1 && world::hasMaterialFieldGradients(fields)) {
+        return std::unexpected("Initial S08 matter cannot continue from spatial material gradients");
+    }
+    if (fields.revision == 1) {
+        for (std::size_t point = 0; point < fields.momentumKilogramMetersPerSecond.size(); ++point) {
+            const auto momentum = fields.momentumKilogramMetersPerSecond[point];
+            if (momentum != world::Vector3Double{}) {
+                return std::unexpected(
+                    std::format("Production planet point {} must be at rest, got ({}, {}, {}) kg m/s", point,
+                                momentum.coordinateX, momentum.coordinateY, momentum.coordinateZ));
+            }
         }
     }
-    if (auto mass = checkComponentMass(fields); !mass) {
+    // Every subdivision adds at least one owner. Exact volume shares round once per child mass.
+    // One epsilon per possible generation bounds the product of those half-epsilon errors.
+    constexpr double epsilon = std::numeric_limits<double>::epsilon();
+    const double restrictionRoundoff = static_cast<double>(fields.extents.size() - initialPointCount) * epsilon;
+    const double relativeTolerance =
+        simulation::hydrostatic::relativeLayerVolumeTolerance + 32 * epsilon + restrictionRoundoff;
+    if (auto mass = checkComponentMass(fields, relativeTolerance); !mass) {
+        return mass;
+    }
+    if (auto mass = checkLayerMass(fields, layers, relativeTolerance); !mass) {
         return mass;
     }
     if (mixingAmplitude == 0) {
-        return checkQuietComposition(fields);
+        if (auto quiet = checkQuietComposition(fields, restrictionRoundoff); !quiet) {
+            return quiet;
+        }
+    }
+    // Finite S01 coefficients alone do not ensure representable kinetic energy or angular momentum.
+    if (fields.revision != 1) {
+        if (auto integral = simulation::motion::integrateMotion(fields); !integral) {
+            return std::unexpected("Invalid motion integral. " + integral.error());
+        }
     }
     return {};
 }

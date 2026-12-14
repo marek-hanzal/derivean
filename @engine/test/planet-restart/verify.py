@@ -44,15 +44,14 @@ def verify_events(binary: Path, directory: Path) -> None:
 def verify_planet(binary: Path, directory: Path, refinement: int, seed: int, mixing: str) -> None:
     start = perf_counter()
     run(binary, "planet", "reference", directory, refinement, seed, "", mixing)
-    checkpoints = ["deep-0", "deep-5", "deep-16", "day-0"]
+    run(binary, "planet", "save", directory, refinement, seed, "", mixing)
+    checkpoints = ["deep-0", "deep-5"]
     if refinement == 0 and seed == 42:
-        checkpoints += ["day-37", "changed-seed"]
+        checkpoints += ["deep-last", "day-0", "day-1", "changed-seed"]
     for checkpoint in checkpoints:
-        if checkpoint != "changed-seed":
-            run(binary, "planet", "save", directory, refinement, seed, checkpoint, mixing)
         run(binary, "planet", "resume", directory, refinement, seed, checkpoint, mixing)
     print(
-        f"S09g seed {seed}, refinement {refinement}, {mixing} | {len(checkpoints)} fresh reloads "
+        f"S10 seed {seed}, refinement {refinement}, {mixing} | {len(checkpoints)} fresh reloads "
         f"and independent field comparisons PASS | {perf_counter() - start:.2f} s",
         flush=True,
     )

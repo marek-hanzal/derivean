@@ -62,7 +62,7 @@ void saveLayerSection(render::device::GraphicsDevice& graphics, const ControlMat
     const view::Source source{input.matter, *input.column, mechanics, {}};
     render::GlobeCache cache;
     constexpr SDL_Rect cutViewport{17, 11, 512, 256};
-    const auto surface = checked(render::prepareGlobe(source, section, cutViewport, true, 1, cache));
+    const auto surface = checked(render::prepareGlobe(source, section, cutViewport, nullptr, 1, cache));
     const auto image = globe::draw(graphics, surface);
     int minimumBandRows = cutViewport.h;
     int maximumBandRows = 0;

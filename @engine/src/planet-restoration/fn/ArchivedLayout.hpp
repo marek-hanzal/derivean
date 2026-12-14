@@ -8,6 +8,5 @@
 namespace derivean::engine::planetRestoration {
 [[nodiscard]] std::expected<world::SpatialLayout, std::string> archivedLayout(const world::MaterialFields& fields,
                                                                               std::span<const std::size_t> layers,
-                                                                              std::size_t initialPointCount,
-                                                                              bool refinementAllowed);
+                                                                              std::size_t initialPointCount);
 } // namespace derivean::engine::planetRestoration

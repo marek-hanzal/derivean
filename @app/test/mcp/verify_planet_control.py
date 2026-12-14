@@ -19,8 +19,8 @@ NATIVE_TOOLS = {
 }
 IDENTITY = ("runIdentity", "revision", "step", "stepCount", "timeMode", "elapsedSeconds", "ageYears")
 MAXIMUM = str(2**64 - 1)
-# The S10 run advances 100 seconds per step. The maximum count exercises a smaller rational interval.
-START = {"seed": "0", "surfaceRefinements": 0, "stepCount": "1441551168000000", "targetStep": "0"}
+# Use a 10 s interval for the socket checks. This count exceeds the exact integer range of JSON clients.
+START = {"seed": "0", "surfaceRefinements": 0, "stepCount": "14415511680000000", "targetStep": "0"}
 
 
 def verify_deep_time(state):

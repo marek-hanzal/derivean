@@ -115,7 +115,8 @@ void checkStorageReceipts(const Player& player) {
     ui::field(player.document, "mixingAmplitude").SetValue("0.025");
     frame.status.runIdentity += 1;
     frame.status.configuration = {43, 0, 8, 3, 0.125};
-    const Revision loaded{9, 17, frame.status.snapshot->sample->time};
+    const auto finalBoundary = simulation::time::deepTimeBoundary(8, 8).value();
+    const Revision loaded{9, 17, simulation::time::enterDayTime(finalBoundary).value()};
     frame.status.origin = loaded;
     frame.storageOperation = Operation{3, OperationKind::load, OperationPhase::succeeded, loaded, {}};
     frame.view.selection.reset();

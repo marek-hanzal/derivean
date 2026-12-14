@@ -1,5 +1,6 @@
 #include "motion-graph/fn/RecordMotion.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "motion-graph/fn/MotionBoundary.hpp"
 #include "planet-motion/fn/CheckMotionBalance.hpp"
 #include <algorithm>
 #include <cmath>
@@ -41,7 +42,7 @@ std::expected<void, std::string> recordMotion(MotionHistory& history, const time
     const auto count = trial.source->fields->extents.size();
     auto& report = history.report;
     if (accepted.work.size() != count || accepted.acceleration.size() != count || accepted.substeps != 1 ||
-        accepted.elapsedSeconds != interval.durationSeconds.convert_to<double>()) {
+        accepted.elapsedSeconds != motionDuration(interval.durationSeconds)) {
         return std::unexpected("Missing work, acceleration or time coverage for an accepted motion trial");
     }
     if (report.substeps == 0) {
@@ -63,7 +64,7 @@ std::expected<void, std::string> recordMotion(MotionHistory& history, const time
     ++report.substeps;
     report.rejectedSubsteps += accepted.rejectedSubsteps;
     if (last) {
-        report.elapsedSeconds = root.durationSeconds.convert_to<double>();
+        report.elapsedSeconds = motionDuration(root.durationSeconds);
         report.acceleration = accepted.acceleration;
         const auto balance = checkMotionBalance(start, trial.result.mechanics, report.elapsedSeconds, report.work);
         if (!balance) {
