@@ -4,13 +4,13 @@ import time
 from fractions import Fraction
 
 from boundaries import SHORT_STEP_COUNT, SHORT_STEP_SECONDS, advance, configuration, day_time, origin, sample, start, wait_for
-from planet_interfaces import detail_position, interface_positions, read_interface
+from planet_interfaces import child_coverage, detail_position, interface_positions, read_interface
 from readings import FIRST
 from restart_archives import REJECTIONS
 from restart_storage import POLL_SECONDS, STORAGE_TOOLS, boundary, load, operation, save
 from restart_views import inspect, location_readings, match
 from session import observe
-from terminal_boundary import enter_terminal
+from terminal_boundary import day_steps, enter_day, enter_terminal
 from voxel_archives import compare, read_saved, retain
 
 DAY_SAVE_INTERVAL = 37
@@ -22,24 +22,6 @@ def check_deep_time(state, step):
     sample(state)
     assert state["elapsedSeconds"] == str(step * SHORT_STEP_SECONDS) and state["step"] == state["targetStep"] == str(step), state
     assert state["phase"] == "paused", state
-
-
-def enter_day(game, state):
-    entered = wait_for(game, game.call("game_enter_day_time"))
-    sample(entered, day_seconds=0)
-    assert entered["runIdentity"] == state["runIdentity"] and entered["ageYears"] == state["ageYears"], entered
-    return entered
-
-
-def day_steps(game, state, start_interval, final_interval):
-    for interval in range(start_interval + 1, final_interval + 1):
-        accepted = game.call("game_advance_day_time", **origin(state), numerator="1", denominator="128")
-        next_state = wait_for(game, accepted)
-        sample(next_state, day_seconds=Fraction(interval, 128))
-        assert next_state["runIdentity"] == state["runIdentity"], next_state
-        assert int(next_state["revision"]) == int(state["revision"]) + 1, next_state
-        state = next_state
-    return state
 
 
 def fail_load(game, slot, before, diagnostic=None):
@@ -125,11 +107,10 @@ def verify_pair(binary, directory, seed, refinement, archives, *, terminal=None,
         checkpoints["zero"] = inspect(writer, zero, "step-0")
         record_save(writer, "zero", zero)
         five = deep_step(writer, zero, 5)
-        near = detail_position(split, five)
+        near = detail_position(split, five) if five["pointCount"] > five["initialPointCount"] else FIRST
         checkpoints["interface"] = read_interface(writer, five, geometry)
         checkpoints["five"] = inspect(writer, five, "step-5", near=near)
-        if five["pointCount"] > five["initialPointCount"]:
-            assert checkpoints["five"]["readings"]["near"]["point"] >= five["initialPointCount"], checkpoints["five"]
+        coverage = child_coverage(five, [checkpoints["five"]["readings"]["near"]["point"]], require_if_split=True)
         record_save(writer, "five", five)
         if terminal:
             final = enter_terminal(writer, archives, terminal, "writer", five)
@@ -168,7 +149,7 @@ def verify_pair(binary, directory, seed, refinement, archives, *, terminal=None,
         first = advance(reader, restored, 1)
         five_from_zero = deep_step(reader, first, 5)
         assert first["origin"] == five_from_zero["origin"] == boundary(zero), five_from_zero
-        compare("refinement after restored year zero", expected["five"], retain(reader, archives, "five-from-zero", five_from_zero))
+        compare("step five after restored year zero", expected["five"], retain(reader, archives, "five-from-zero", five_from_zero))
 
         if switch_grids:
             switched, timings["load-running"] = switch_running(reader, seed, five, slots["five"])
@@ -190,6 +171,7 @@ def verify_pair(binary, directory, seed, refinement, archives, *, terminal=None,
         "seed": seed,
         "initialVolumes": zero["initialPointCount"],
         "volumesAtFive": five["pointCount"],
+        "restoredChildQuery": coverage,
         "stages": stages,
         "timings": timings,
         "archiveBytes": archives.sizes(("zero", "five", "final", "day") if terminal else ("zero", "five")),

@@ -73,10 +73,13 @@ std::expected<void, std::string> weighTrial(const motion::MotionMesh& mesh, Tria
 }
 } // namespace
 
-std::expected<Trial, std::string> evaluate(const motion::MotionMesh& mesh, const Trial& previous,
-                                           std::span<const double> displacementMeters, double fraction,
-                                           double specificEntropyJoulesPerKilogramKelvin, double emptyMarginMeters,
-                                           std::stop_token cancellation, const motion::GravityBatch& runBatch) {
+std::expected<Trial, TrialError> evaluate(const motion::MotionMesh& mesh, const Trial& previous,
+                                          std::span<const double> displacementMeters, double fraction,
+                                          double specificEntropyJoulesPerKilogramKelvin, double emptyMarginMeters,
+                                          std::stop_token cancellation, const motion::GravityBatch& runBatch) {
+    const auto inadmissible = [](std::string reason) {
+        return std::unexpected(TrialError{std::move(reason), true});
+    };
     Trial trial;
     trial.points = previous.points;
     std::vector<world::MaterialVolume> volumes;
@@ -84,7 +87,7 @@ std::expected<Trial, std::string> evaluate(const motion::MotionMesh& mesh, const
     const auto origin = mesh.nodes.front().front();
     for (std::size_t point = 0; point < trial.points.size(); ++point) {
         if (cancellation.stop_requested()) {
-            return std::unexpected("Initial equilibrium cancelled");
+            return std::unexpected(TrialError{"Initial equilibrium cancelled"});
         }
         auto& current = trial.points[point];
         const auto& nodes = mesh.nodes[point];
@@ -96,18 +99,18 @@ std::expected<Trial, std::string> evaluate(const motion::MotionMesh& mesh, const
                 current.extent.cornersMeters[corner].*world::coordinateAxes[axis] += fraction * change;
             }
             if (!finitePosition(current.extent.cornersMeters[corner])) {
-                return std::unexpected(std::format("Initial point {} corner {} is not finite", point, corner));
+                return inadmissible(std::format("Initial point {} corner {} is not finite", point, corner));
             }
         }
         const double volume = materialVolumeCubicMeters(current.extent);
         if (!(volume > 0 && std::isfinite(volume)) ||
             orientation(current.extent) != orientation(previous.points[point].extent)) {
-            return std::unexpected(std::format("Initial point {} inverted or unresolved at {} m³", point, volume));
+            return inadmissible(std::format("Initial point {} inverted or unresolved at {} m³", point, volume));
         }
         const auto state = thermodynamics::recoverIsentrope(
             current.components, volume, specificEntropyJoulesPerKilogramKelvin, previous.pressurePascals[point]);
         if (!state) {
-            return std::unexpected(std::format("Initial point {} at {} m³. {}", point, volume, state.error().reason));
+            return inadmissible(std::format("Initial point {} at {} m³. {}", point, volume, state.error().reason));
         }
         current.internalEnergyJoules = state->internalEnergyJoules;
         trial.pressurePascals.push_back(state->pressurePascals);
@@ -116,7 +119,7 @@ std::expected<Trial, std::string> evaluate(const motion::MotionMesh& mesh, const
     }
     auto layout = motion::motionLayout(volumes);
     if (!layout) {
-        return std::unexpected(location(layout.error()));
+        return inadmissible(location(layout.error()));
     }
     if (emptyMarginMeters > 0) {
         const world::Vector3Double margin{emptyMarginMeters, emptyMarginMeters, emptyMarginMeters};
@@ -126,10 +129,11 @@ std::expected<Trial, std::string> evaluate(const motion::MotionMesh& mesh, const
     trial.layout = *layout;
     auto matter = world::makeMatterView(trial.points, 1, trial.layout);
     if (!matter) {
-        return std::unexpected(std::move(matter.error()));
+        return inadmissible(std::move(matter.error()));
     }
     if (auto verified = weighTrial(mesh, trial, *matter, cancellation, runBatch); !verified) {
-        return std::unexpected(std::move(verified.error()));
+        // Failures of the force evaluation, including worker exceptions, cannot be repaired by moving vertices.
+        return std::unexpected(TrialError{std::move(verified.error())});
     }
     return trial;
 }

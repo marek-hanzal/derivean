@@ -120,7 +120,8 @@ N = 14415511680000000. Steps 0, 2, 3, 5 and 6 occur at 0, 20, 30, 50 and
   site, resume, then replace the moving run. A stale request must fail.
   On 200 volumes compare steps 5 and 6 after a jump and a direct start.
   Doubling N puts step 5 at 25 s. [Separate Day Time controls](motion-live.md#other-production-checks-and-limits)
-  require a native terminal archive.
+  use a separate native v2 boundary at k = N. Its N can differ from the
+  short run. Only the supplied matter and its continuation are tested.
 - The [S07 mass](initial-planet.md) uses the [S08 inventory tolerance](seeded-checks.md#checks-on-committed-matter).
   Require fixed totals within a revision. Compare initial internal energy
   across seeds on the same grid, allowing 16 binary64 epsilons per exchange.
@@ -145,8 +146,9 @@ step 5 of 8. The 800-volume
 reading also matched the direct CPU measurement at step 0. For all three
 grids the center remained at the origin and the equal-volume radius remained
 6,295,578.911 m. The different depths reflect the independently resolved
-faceted surfaces. For the [corrected S07](motion-live.md#corrected-s07-on-200-volumes)
-the initial equal-volume radius at 200 volumes was 6,307,097.577 m.
+faceted surfaces. At 200 volumes the initial equal-volume radius was
+6,307,097.577 m on [`45c33794`](motion-live.md#corrected-s07-on-200-volumes)
+and 6,309,824.749 m on [`455d2b41`](motion-live.md#relaxed-initial-geometry).
 
 | Volumes | Point | Depth m | Temperature K | Iron mass % |
 | ---: | ---: | ---: | ---: | ---: |

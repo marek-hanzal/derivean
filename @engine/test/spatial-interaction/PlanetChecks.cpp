@@ -1,11 +1,11 @@
 #include "PlanetChecks.hpp"
-#include "InterfaceArea.hpp"
 #include "matter-contact/fn/ReadMatterContacts.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
 #include "matter-refinement/fn/RefineMatter.hpp"
 #include "matter-section/fn/ReadExactSection.hpp"
 #include "matter-section/fn/ReadSectionTrace.hpp"
 #include "matter-sphere/fn/ReadMatterSphere.hpp"
+#include "planet-run/InterfaceCube.hpp"
 #include "planet-run/InterfaceVoxel.hpp"
 #include "planet-run/RunExpectations.hpp"
 #include "planet-run/service/PlanetRun.hpp"
@@ -213,10 +213,10 @@ void checkPublishedSample(const planetRun::Snapshot& snapshot) {
         const auto originalArea = checkContact(view, lower, before, interfaceCenter, radiusMeters);
         const auto refinedArea = checkContact(refinement.matter, lower, after, interfaceCenter, radiusMeters);
         // Both methods integrate the exact represented geometry. Only the final square roots can round differently.
-        const auto expectedArea = interfaceArea(view->fields->extents.at(lower), view->fields->extents.at(upper),
-                                                interfaceCenter, radiusMeters);
-        compare(originalArea, expectedArea, "S09h contact area (m²)",
-                std::numeric_limits<double>::epsilon() * expectedArea);
+        const auto expected = planetChecks::interfaceCube(
+            view->fields->extents.at(lower), view->fields->extents.at(upper), interfaceCenter, radiusMeters);
+        compare(originalArea, expected.areaSquareMeters, "S09h contact area (m²)",
+                std::numeric_limits<double>::epsilon() * expected.areaSquareMeters);
         compare(refinedArea, originalArea, "private split contact area (m²)");
     }
 }

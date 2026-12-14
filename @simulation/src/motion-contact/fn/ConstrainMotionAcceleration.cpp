@@ -117,9 +117,8 @@ std::expected<void, MotionError> applyReaction(const world::MatterView& atContac
                                                std::stop_token cancellation, const MotionStage* start,
                                                double seconds) try {
     const auto count = mesh.nodes.size();
-    if (!atContact || !atContact->fields || count != atContact->fields->extents.size() ||
-        count != mesh.velocities.size() || count != forces.accelerationMetersPerSecondSquared.size() ||
-        count != forces.averages.size() || count != massesKilograms.size() || cancellation.stop_requested()) {
+    if (cancellation.stop_requested() || !validContactMesh(atContact, mesh, massesKilograms, mesh.velocities) ||
+        count != forces.accelerationMetersPerSecondSquared.size() || count != forces.averages.size()) {
         return std::unexpected(MotionError{"invalid or cancelled resting contact"});
     }
     auto patches = closedContacts(atContact, mesh, {}, {}, cancellation);

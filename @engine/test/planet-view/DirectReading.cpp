@@ -1,5 +1,6 @@
 #include "DirectReading.hpp"
 #include "gravity/fn/Gravity.hpp"
+#include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-field/fn/MaterialField.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
 #include "planet-run/RunExpectations.hpp"
@@ -23,6 +24,29 @@ double liquidPercent(const simulation::thermodynamics::ThermodynamicState& state
         liquidKilograms += phase.liquidMassKilograms;
     }
     return 100 * liquidKilograms / massKilograms;
+}
+
+void checkTracking(const planetRun::Snapshot& snapshot, const planetView::Selection& selection,
+                   const planetView::Reading& reading) {
+    const auto& fields = *snapshot.sample->matter->fields;
+    const auto& origin = selection.materialOrigin.value();
+    const auto point = origin.point;
+    const auto& current = reading.trackedMaterial;
+    require(origin.runIdentity == snapshot.runIdentity && origin.revision <= fields.revision &&
+                origin.siteMeters == selection.positionMeters && point < fields.extents.size(),
+            "a moving cut lost the selected run, site or original slot");
+    const auto components = world::pointComponents(fields, point);
+    if (!std::ranges::equal(components, origin.components)) {
+        require(!current, "a refined child replaced the tracked parent");
+        return;
+    }
+    const auto& volume = fields.extents[point];
+    require(current && current->runIdentity == origin.runIdentity && current->revision == fields.revision &&
+                current->point == point && current->siteMeters == origin.siteMeters &&
+                current->components == origin.components && current->centroidMeters == world::volumeCentroid(volume) &&
+                current->volumeCubicMeters == world::materialVolumeCubicMeters(volume) &&
+                current->temperatureKelvin == snapshot.material.at(point).temperatureKelvin,
+            "a moving cut lost its original owner or the current S01 geometry and S04 temperature");
 }
 
 // Go directly to the S01, S04 and S05 owners. No projection, inspector or control protocol participates.

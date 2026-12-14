@@ -67,10 +67,10 @@ double driftOpening(const MotionStage& start, const MotionContact& contact, cons
             return -std::numeric_limits<double>::infinity();
         }
     }
-    double rate = normalRate(contact, row, acceleration);
     if (!world::interiorsIntersect(end[0], end[1])) {
-        return rate;
+        return 0;
     }
+    double rate = 0;
     for (std::size_t side = 0; side < 2; ++side) {
         const auto other = 1 - side;
         if (std::ranges::count(row[other], Vector3Double{}) != 3) {

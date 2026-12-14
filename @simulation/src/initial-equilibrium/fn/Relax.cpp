@@ -93,7 +93,10 @@ std::expected<Trial, std::string> search(const motion::MotionMesh& mesh, const T
         auto trial = evaluate(mesh, current, displacementMeters, fraction, specificEntropyJoulesPerKilogramKelvin,
                               emptyMarginMeters, cancellation, runBatch);
         if (!trial) {
-            reason = std::move(trial.error());
+            if (!trial.error().canShorten) {
+                return std::unexpected(std::move(trial.error().reason));
+            }
+            reason = std::move(trial.error().reason);
             continue;
         }
         const double change = trial->totalEnergyJoules - current.totalEnergyJoules;
@@ -102,7 +105,7 @@ std::expected<Trial, std::string> search(const motion::MotionMesh& mesh, const T
         if (change <= -1.e-4 * fraction * work ||
             (std::abs(change) <= resolution &&
              trial->maximumAccelerationMetersPerSecondSquared < current.maximumAccelerationMetersPerSecondSquared)) {
-            return trial;
+            return std::move(*trial);
         }
         reason = std::format("Energy change {} J, predicted work {} J, peak acceleration {} m/s²", change,
                              fraction * work, trial->maximumAccelerationMetersPerSecondSquared);
@@ -129,7 +132,7 @@ std::expected<void, std::string> relax(Solution& solution, double specificEntrop
     auto current = evaluate(*mesh, initial, zero, 0, specificEntropyJoulesPerKilogramKelvin, emptyMarginMeters,
                             cancellation, runBatch);
     if (!current) {
-        return std::unexpected(std::move(current.error()));
+        return std::unexpected(std::move(current.error().reason));
     }
     auto tangent = initializeTangent(*mesh, *current);
     if (!tangent) {
@@ -159,7 +162,7 @@ std::expected<void, std::string> relax(Solution& solution, double specificEntrop
             return updated;
         }
         ++solution.relaxationIterations;
-        current = std::move(next);
+        *current = std::move(*next);
     }
     return finish(solution, *mesh, std::move(*current));
 }

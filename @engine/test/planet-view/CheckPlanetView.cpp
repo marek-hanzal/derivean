@@ -142,7 +142,9 @@ void checkSurfaceZoom(const Source& source, View view, const Selection& hit) {
 void checkSection(const planetRun::Snapshot& snapshot, View view) {
     const Source source{snapshot};
     const auto& selection = view.selection.value();
-    compareReading(checked(inspect(source, selection)), directReading(snapshot, selection));
+    const auto reading = checked(inspect(source, selection));
+    compareReading(reading, directReading(snapshot, selection));
+    checkTracking(snapshot, selection, reading);
     require(source.motion(), "committed planet lacks endpoint accelerations");
     for (Layer layer :
          {Layer::iron, Layer::temperature, Layer::pressure, Layer::density, Layer::liquid, Layer::gravity,
@@ -215,6 +217,7 @@ void enterSection(const planetRun::Snapshot& snapshot, View& view) {
             "absolute depth did not preserve the original surface through the center");
     compareReading(checked(inspect(source, center)), directReading(snapshot, center));
     view.selection = middle;
+    view.selection->materialOrigin = checked(inspect(source, middle)).trackedMaterial;
     require(!checked(project(source, view, aspectRatio)).marker, "buried selection is visible through the globe");
     view.section = checked(makeSection(source, view, 0));
     const auto original = view.section->right;
