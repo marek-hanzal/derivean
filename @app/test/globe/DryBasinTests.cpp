@@ -31,7 +31,7 @@ world::MatterView basin(std::vector<State>& material) {
     // At Y=0 the three probe positions have radii 8800, 10000 and 10300 m.
     // The slope is linear across the middle probe. Prescribe temperature, pressure and mass fractions for the control.
     const std::array laws{materialLaw::ironLaw(), materialLaw::forsteriteLaw()};
-    constexpr double pressurePascals = 10e9;
+    constexpr double pressurePascals = 50e9;
     simulation::test::ControlPoints points;
     const auto strip = [&](double left, double right, double first, double last, std::size_t index) {
         const double ironFraction = ironPercent.at(index) / 100;
