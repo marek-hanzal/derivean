@@ -35,6 +35,10 @@ At 2400 K the layered control places 5 × 10²¹ kg of Fe inside q = 0.5 and 5 �
 
 For a separate low-pressure check of the outer material, Shuseki et al. measured **pure** liquid Mg₂SiO₄ in 2 atm dry air. Their fit spans 1495–2270 °C. At 2400 K, `2911 − 0.13 (2400 − 273.15)` gives 2634.51 kg/m³ with a 3% density error, against 2584.99 kg/m³ at 202650 Pa in S04. Combining the two pure-liquid fits using `1 / (0.3/6517.08 + 0.7/2634.5095)` gives 3207.83 kg/m³ against 3160.51 kg/m³ in S04 at 202650 Pa. This estimate neglects the small pressure mismatch and assumes [additive volumes](mixture.md). It cannot test that assumption, reactions or high-pressure phase boundaries.
 
+## Coexistence at 10 GPa
+
+The separate [single-shell control](hydrostatic-reference.md#rejection-and-multiple-equilibria) uses the S04 melting temperature of 2145.65 K at 10 GPa. In [Ezenwa and Fei, Table S1](credits.md#pure-iron-equilibrium), the last solid (W119, 1933 K) and first liquid (W124, 1973 K) give 1953 ± 20 K by midpoint and half-width. The model crossing is 193 K higher. Evaluate pure Fe at 10 GPa and the two run temperatures, then at 2053 K (W137, liquid). S04 returns solid in all three cases. This [known discrepancy](iron.md#the-unresolved-cooling-interval) limits the physical interpretation of the coexistence and rejection checks. All three 10²² kg profiles stay below 4 GPa, outside this experiment’s pressure range.
+
 ## Unresolved surface band
 
 The [occupied-volume limits](thermal-limits.md#which-states-can-be-used) apply to every representative material state. A finite layer can straddle the lower limit. For each computed spherical radius R, substitute `B = R` in the [mass bound](thermal-limits.md#how-much-material-could-the-surface-approximation-affect). Use the Fe screening pressure `100000 × 10^(log₁₀ Kf)` Pa from JANAF Fe-008. The values −6.816 and −1.822 give 0.01528 and 1506.61 Pa respectively. At 2400 K the [silicate limit](forsterite.md#range-and-purpose) is lower. The mean densities of the cold, hot and layered controls are 7578, 6719 and 4351 kg/m³.

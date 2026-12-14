@@ -162,7 +162,8 @@ Status applyField(const GravityNode& node, GravityTotals& totals) {
             scaleVector(addVectors(force, scaleVector(node.centerDerivative, body.massKilograms)), attraction);
         const auto energy = -0.5 * attraction * binding;
         if (!std::isnormal(energy) || energy >= 0 || !finitePosition(corrected) || !finitePosition(torque)) {
-            return std::unexpected("Unrepresentable gravity expansion on source " + std::to_string(index));
+            return std::unexpected(
+                GravityMechanicsError{"Unrepresentable gravity expansion on source " + std::to_string(index), index});
         }
         accumulate(totals.energy, energy);
         addContribution(totals.forces[index], corrected);

@@ -1,5 +1,6 @@
 #pragma once
 #include "gravity/schema/GravityMechanics.hpp"
+#include "gravity/schema/GravityMechanicsError.hpp"
 #include "gravity/schema/GravitySample.hpp"
 #include <expected>
 #include <string>
@@ -11,4 +12,6 @@ namespace derivean::simulation::gravity {
 [[nodiscard]] std::expected<GravitySample, std::string> gravityAt(const GravityView& field,
                                                                   world::Vector3Double positionMeters);
 [[nodiscard]] std::expected<GravityMechanics, std::string> gravityMechanics(const GravityView& field);
+[[nodiscard]] std::expected<GravityMechanics, GravityMechanicsError> gravityMechanicsWithDiagnostics(
+    const GravityView& field);
 } // namespace derivean::simulation::gravity
