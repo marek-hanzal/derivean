@@ -19,11 +19,15 @@ WorkingState<Continuation> workingCopy(const world::MaterialFields& fields, cons
 }
 
 template <typename Attempt> Evaluation prepare(Attempt& attempt, const auto& base) {
-    if (!base.matter || !base.matter->fields || attempt.roots.empty() || !attempt.limits.maximumIterations) {
-        return reject(attempt.current, "sample requires matter, activations and a positive iteration limit");
+    if (attempt.roots.empty() || !attempt.limits.maximumIterations) {
+        return reject(attempt.current, "sample requires activations and a positive iteration limit");
     }
-    if constexpr (requires { std::as_const(attempt.bindings).validateTime(base.time, attempt.targetTime); }) {
-        if (auto valid = std::as_const(attempt.bindings).validateTime(base.time, attempt.targetTime); !valid) {
+    if (base && (!base->matter || !base->matter->fields)) {
+        return reject(attempt.current, "invalid sample inventory");
+    }
+    if constexpr (requires { std::as_const(attempt.bindings).validateTime(base->time, attempt.targetTime); }) {
+        static_assert(!Attempt::initializing, "initialization has no time transition");
+        if (auto valid = std::as_const(attempt.bindings).validateTime(base->time, attempt.targetTime); !valid) {
             return reject(attempt.current, valid.error());
         }
     }
@@ -59,6 +63,10 @@ template <typename Attempt> Evaluation prepare(Attempt& attempt, const auto& bas
         if (auto result = validateActivation(group); !result) {
             return result;
         }
+    }
+    attempt.lease = attempt.store.begin(base);
+    if (!attempt.lease) {
+        return reject(attempt.current, "superseded sample or session");
     }
     return {};
 }

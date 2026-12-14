@@ -90,9 +90,22 @@ template <typename Attempt> Evaluation acceptIntervals(Attempt& attempt) {
 }
 
 template <class Attempt> Evaluation publish(Attempt& attempt) {
-    auto matter = (**attempt.lease).matter;
-    if (auto result = simulation::commitMatter(matter, attempt.working->points, matter->layout); !result) {
+    const auto& base = *attempt.lease;
+    auto matter = base ? base->matter : world::MatterView{};
+    world::SpatialLayout layout;
+    if constexpr (Attempt::initializing) {
+        layout = attempt.bindings.initialLayout();
+    } else {
+        layout = matter->layout;
+    }
+    if (auto result = simulation::commitMatter(matter, attempt.working->points, layout); !result) {
         return reject(attempt.current, result.error());
+    }
+    if constexpr (Attempt::initializing) {
+        // Check the exact S01 object the reader will acquire, including its index and component ordering.
+        if (auto valid = attempt.bindings.validateInitialMatter(std::as_const(matter)); !valid) {
+            return reject(attempt.current, valid.error());
+        }
     }
     attempt.published = attempt.store.publish(
         attempt.lease, {std::move(matter), std::move(attempt.targetTime), std::move(attempt.working->continuation)});
