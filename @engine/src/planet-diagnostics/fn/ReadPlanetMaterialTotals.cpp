@@ -1,7 +1,7 @@
 #include "planet-diagnostics/fn/ReadPlanetMaterialTotals.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter/fn/EndpointSum.hpp"
 #include "matter/schema/MaterialFields.hpp"
-#include "planet-diagnostics/fn/EndpointSum.hpp"
 #include "planet-diagnostics/fn/ReadHomogeneousMotion.hpp"
 #include "planet-diagnostics/fn/ReadPlanetMaterialChange.hpp"
 #include "planet-diagnostics/fn/SumVector.hpp"
@@ -101,7 +101,7 @@ std::expected<PlanetMaterialChange, std::string_view> readPlanetMaterialChange(
     if (const auto valid = validateMaterial(after); !valid) {
         return std::unexpected(valid.error());
     }
-    MaterialReduction<detail::EndpointSum> sums;
+    MaterialReduction<world::EndpointSum> sums;
     accumulateMaterial(sums, before, -1);
     accumulateMaterial(sums, after, 1);
     auto material = finishMaterial(sums, after.extents.size());

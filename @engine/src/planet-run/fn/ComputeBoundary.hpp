@@ -1,5 +1,4 @@
 #pragma once
-#include "matter-field/fn/MaterialField.hpp"
 #include "planet-run/fn/AgeYears.hpp"
 #include "planet-run/schema/RunStatus.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -21,9 +20,6 @@ BoundaryResult<State> verifyPublication(BoundaryResult<State> result, std::uint6
         !state->sample->matter->fields || state->sample->matter->fields->revision != revision ||
         state->sample->time != time) {
         return std::unexpected("Missing publication of the expected run, matter revision and exact clock");
-    }
-    if (world::hasMaterialFieldGradients(*state->sample->matter->fields)) {
-        return std::unexpected("Planet publication requires homogeneous S04 and S05 sources");
     }
     return result;
 }
