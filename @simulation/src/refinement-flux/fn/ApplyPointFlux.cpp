@@ -5,10 +5,9 @@
 #include "matter-field/schema/MaterialFieldQuantity.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/schema/ComponentMass.hpp"
-#include "matter/schema/MaterialFields.hpp"
 #include "matter/schema/MaterialPointInput.hpp"
+#include "refinement-flux/fn/CheckComponentFlux.hpp"
 #include "refinement-flux/fn/CheckKineticFlux.hpp"
-#include "refinement-flux/fn/ProjectComponentFlux.hpp"
 #include "refinement-flux/fn/ProjectContactFlux.hpp"
 #include "refinement-flux/schema/AffineFluxChange.hpp"
 #include "refinement-flux/schema/PointFluxChange.hpp"
@@ -53,13 +52,14 @@ std::expected<void, std::string> applyField(world::MaterialPointInput& material,
     return {};
 }
 
-std::expected<void, std::string> applyComponents(world::MaterialPointInput& material, const PointFluxChange& change) {
+std::expected<void, std::string> applyComponents(world::MaterialPointInput& material, const RefinementFluxBasis& basis,
+                                                 const PointFluxChange& change) {
     for (const auto& [component, contribution] : change.components) {
         auto& mixture = material.components;
         auto position = std::ranges::lower_bound(mixture, component, {}, &world::ComponentMass::component);
         const bool present = position != mixture.end() && position->component == component;
         if (auto result = checkComponentFlux(
-                contribution, change.basis, present ? position->kilograms : 0,
+                contribution, basis, present ? position->kilograms : 0,
                 world::fieldGradient(material.fieldGradients, MaterialFieldQuantity::componentMass, component));
             !result) {
             return result;
@@ -67,7 +67,7 @@ std::expected<void, std::string> applyComponents(world::MaterialPointInput& mate
         if (!present) {
             position = mixture.insert(position, {component, 0});
         }
-        if (auto result = applyField(material, change.basis, contribution.affine, position->kilograms,
+        if (auto result = applyField(material, basis, contribution, position->kilograms,
                                      MaterialFieldQuantity::componentMass, component);
             !result) {
             return result;
@@ -77,21 +77,14 @@ std::expected<void, std::string> applyComponents(world::MaterialPointInput& mate
 }
 } // namespace
 
-std::expected<world::MaterialPointInput, std::string> applyPointFlux(const world::MaterialFields& fields,
-                                                                     std::uint32_t point,
+std::expected<world::MaterialPointInput, std::string> applyPointFlux(const world::MaterialPointInput& before,
+                                                                     const RefinementFluxBasis& basis,
                                                                      const PointFluxChange& change) {
-    const auto components = world::pointComponents(fields, point);
-    const auto gradients = world::pointFieldGradients(fields, point);
-    const world::MaterialPointInput before{fields.extents[point],
-                                           {components.begin(), components.end()},
-                                           fields.internalEnergyJoules[point],
-                                           fields.momentumKilogramMetersPerSecond[point],
-                                           {gradients.begin(), gradients.end()}};
     auto after = before;
-    if (auto material = applyComponents(after, change); !material) {
+    if (auto material = applyComponents(after, basis, change); !material) {
         return std::unexpected(std::move(material.error()));
     }
-    if (auto internal = applyField(after, change.basis, change.internalEnergy, after.internalEnergyJoules,
+    if (auto internal = applyField(after, basis, change.internalEnergy, after.internalEnergyJoules,
                                    MaterialFieldQuantity::internalEnergy);
         !internal) {
         return std::unexpected(std::move(internal.error()));
@@ -99,7 +92,7 @@ std::expected<world::MaterialPointInput, std::string> applyPointFlux(const world
     constexpr std::array momentumQuantities{MaterialFieldQuantity::momentumX, MaterialFieldQuantity::momentumY,
                                             MaterialFieldQuantity::momentumZ};
     for (std::size_t axis = 0; axis < momentumQuantities.size(); ++axis) {
-        if (auto momentum = applyField(after, change.basis, change.momentum[axis],
+        if (auto momentum = applyField(after, basis, change.momentum[axis],
                                        after.momentumKilogramMetersPerSecond.*world::coordinateAxes[axis],
                                        momentumQuantities[axis]);
             !momentum) {
@@ -107,10 +100,10 @@ std::expected<world::MaterialPointInput, std::string> applyPointFlux(const world
         }
     }
     // Geometry is immutable. Reuse the authoritative validation of the rounded inventory and its closed support.
-    if (auto validated = world::assembleMaterialFields(std::span(&after, 1), fields.revision); !validated) {
+    if (auto validated = world::assembleMaterialFields(std::span(&after, 1), 0); !validated) {
         return std::unexpected(std::move(validated.error()));
     }
-    if (auto kinetic = checkKineticFlux(before, after, change.basis, change.kineticEnergy); !kinetic) {
+    if (auto kinetic = checkKineticFlux(before, after, basis, change.kineticEnergy); !kinetic) {
         return std::unexpected(std::move(kinetic.error()));
     }
     return after;
