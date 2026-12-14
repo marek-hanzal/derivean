@@ -32,11 +32,12 @@ void checkCoverage(int& failures, initialPlanet::Parameters parameters, std::siz
                                  " | selected S06 solve failed before checking coverage: " + selected.error().reason);
     }
     const auto location = std::format("{} | selected center {} Pa", inputs, selected->centralPressurePascals);
+    const auto limitingLaw =
+        parameters.silicateMassFraction == 0 ? thermodynamics::ironLaw() : thermodynamics::forsteriteLaw();
     requireSimulationCondition(failures,
                                selected->shells.size() == count &&
-                                   selected->centralPressurePascals <=
-                                       thermodynamics::forsteriteLaw().maximumPressurePascals,
-                               (location + " selected grid converged inside silicate coverage").c_str());
+                                   selected->centralPressurePascals <= limitingLaw.maximumPressurePascals,
+                               (location + " selected grid converged inside material coverage").c_str());
     const auto before = *selected;
     const auto start = std::chrono::steady_clock::now();
     const auto result = initialPlanet::verifyCoverage(parameters, *selected);
@@ -47,9 +48,8 @@ void checkCoverage(int& failures, initialPlanet::Parameters parameters, std::siz
     requireSimulationCondition(
         failures,
         result.has_value() == expectCoverage &&
-            (result ||
-             (result.error().contains("q=") && result.error().contains(" Pa") &&
-              result.error().contains(std::format("component {}", thermodynamics::forsteriteLaw().component)))),
+            (result || (result.error().contains("q=") && result.error().contains(" Pa") &&
+                        result.error().contains(std::format("component {}", limitingLaw.component)))),
         std::format("{} | expected {}, got {}", location, expectCoverage ? "coverage" : "rejection",
                     result ? "coverage" : result.error())
             .c_str());
@@ -65,6 +65,8 @@ int runInitialCoverageTests() {
     using namespace initialControls;
     int failures = 0;
     const auto [reference, richer, warmer, lighter] = variants(original);
+    // A cold iron body can alternate between adjacent representable central pressures under refinement.
+    checkCoverage(failures, {159, 1, 0, 500}, 2, true);
     checkCoverage(failures, warmer, 2, false);
     auto lighterMetal = richer;
     lighterMetal.massKilograms = lighter.massKilograms;
