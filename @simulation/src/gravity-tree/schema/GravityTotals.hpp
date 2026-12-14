@@ -4,6 +4,7 @@
 #include "gravity-tree/schema/GravityStatistics.hpp"
 #include "gravity/schema/GravityMechanics.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include <stop_token>
 
 namespace derivean::simulation::gravity::tree {
 using VectorSum = std::array<world::CompensatedSum, 3>;
@@ -16,5 +17,6 @@ struct GravityTotals {
     std::vector<VectorSum> torques;
     world::CompensatedSum energy{};
     RepeatedGeometry* repeatedGeometry{};
+    std::stop_token cancellation{};
 };
 } // namespace derivean::simulation::gravity::tree
