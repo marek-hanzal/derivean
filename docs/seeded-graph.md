@@ -11,8 +11,8 @@ identity check and the previous revision number.
 
 The [result](../@engine/src/seeded-planet/schema/Initialization.hpp) retains
 the committed sample, the recovered material states, the original point-to-shell
-map and S05 mechanics bound to the committed fields. Shell indices identify the
-geometric partition at initialization. The pre-exchange radial solution, pressure
+map and motion gravity mechanics bound to the committed fields. Shell indices
+track material lineage through 3D equilibration. The pre-exchange radial solution, pressure
 forces and hydrostatic residuals describe the source alone. They stay
 private to the attempt.
 
@@ -25,20 +25,23 @@ render or switch to Day Time has no generator or redistribution settings.
 
 ## One attempt
 
-1. Reuse S07 preparation and the [S06 graph](hydrostatic-graph.md) on the
-   requested grid. The radial node receives only its ordinary physical input.
-   The executor takes one lease on the retained base and sets the target
-   to Deep Time step zero. No physical interval elapses.
-2. On convergence, [the binding](../@engine/src/seeded-planet/schema/InitializationBindings.hpp)
-   projects the geometry once. S01 assembles private source columns with
-   revision zero. These have no public handle or spatial index. Independently
-   recover every S04 state, verify the projection and pressure balance against
-   S05 and check S07 totals and radial coverage with the original parameters.
+1. Prepare S07 and run the [S06 pressure check](initial-planet.md#checking-pressure-coverage-before-publication)
+   on the requested grid. The executor takes one lease on the retained base
+   and sets the target to Deep Time step zero. No physical interval elapses.
+2. On success, [the binding](../@engine/src/seeded-planet/schema/InitializationBindings.hpp)
+   uses the same [equilibrium](initial-equilibrium.md) as direct S07.
+   The final occupied geometry, kilograms and joules enter S01. At zero margin
+   derive the spatial layout from the same ordered extents as motion and restoration.
+   S01 assembles private source columns with revision zero. These have no
+   public handle or spatial index. Independently recover every S04 state,
+   verify the [projection and force balance](motion-start.md) and check S07 totals.
 3. [Redistribute](../@engine/src/seeded-planet/fn/Redistribute.hpp) reads source
    [inventories](seeded-matter.md) including the component energies selected
    by S04. [Region proposals](seeded-region.md) and the [joint exchange](seeded-exchange.md)
    share that immutable source. Only after settlement can the private point
-   components and internal joules change.
+   components and internal joules change. The two sources of an exchange
+   can have different total masses. Both sides exchange the same kilograms.
+   Each departing component carries its own source energy per kilogram.
    Zero amplitude retains the original inputs, including their component keys.
    A nonzero amplitude with no representable Fe redistribution fails.
 4. S03 calls `commitMatter` once for the final points. It checks the S01 index,
@@ -68,6 +71,12 @@ error slots keep the first failing point in S01 order independent of scheduling.
 Every occupied volume next to vacuum participates. The shell index supplies
 context for a diagnostic only.
 
+Each 3D equilibrium trial and the final pre-exchange force check also
+use the caller's queue for [gravity](motion-gravity.md). Pair evaluations
+write separate outputs. The reduction reads them in canonical point order
+after the queue joins the batch. The graph does not issue nested calls.
+Gravity batches can contain more items than an S04 batch.
+
 A reversed scheduler can call `evaluate(count - 1 - index)` from its
 `runBatch(count, evaluate)` adapter over the same queue. Other work retains
 its ordinary ordering. Neither worker count nor task order enters the
@@ -75,16 +84,15 @@ selection of regions or the exchange sums.
 
 ## Reusing gravity within this attempt
 
-[The S05 integrator](../@simulation/src/gravity-interaction/fn/IntegrateGravity.cpp)
-builds each body from its tetrahedron and total mass. Both direct interactions
-and [tree traversal](../@simulation/src/gravity-tree/fn/Traversal.cpp) depend
-on the same ordered inputs. The tree uses the vertices to partition bodies.
+[The motion gravity integrator](../@simulation/src/motion-gravity/fn/EvaluateMotionGravity.cpp)
+uses each tetrahedron and its total mass in S01 order, including for self
+interactions. See [the gravity quadrature](motion-gravity.md).
 [Point queries](../@simulation/src/gravity/fn/GravityAt.cpp) use those inputs
 and the requested position. Changing the component partition at fixed total
 mass changes no S05 input. This relies on uniform mass density inside each
 S01 point. A future subvolume mass distribution would require a new check.
 
-The private binding obtains a successful S05 integration through S06.
+The private binding obtains the gravity integrals during the S07 force check.
 It checks that the original field retains the exact projected S01 columns
 and that every source volume has a result. There is no input for caller-supplied
 forces or energies. Assemble a fresh gravity field from the final S01 columns.
@@ -98,13 +106,17 @@ Only then can the binding move the entire vector of centroids, mean
 accelerations, forces, torques and self energies to the result, with the
 original total gravitational energy and the new field. Reuse lasts for
 this handoff alone. Any failed comparison rejects the attempt.
+The [game](../@engine/src/planet-run/fn/PlanetModel.cpp) evaluates the
+post-exchange S10 state at zero duration, including pressure and gravity,
+before exposing its first snapshot.
 
 [Negative controls](../@engine/test/seeded-gravity/CheckGravitySources.hpp)
 keep the same revision and vary mass, a single vertex coordinate, the sign
 of zero, point count or order. Distinct compositions at the same mass and
 geometry pass the gravity comparison. Component and energy conservation
-are checked separately. For a full independent integration on the
-published fields use the [engine checks](seeded-checks.md).
+are checked separately. The [engine checks](seeded-checks.md) recompute motion
+gravity on the published fields for exact replay. The static S05 quadrature
+provides a separate numerical comparison.
 
 ```sh
 mise run test-engine
@@ -112,15 +124,18 @@ mise run test-engine
 .out/engine/derivean-engine-tests --seeded-gravity 4 2 4 42
 ```
 
-With the default scenario, seed 42, amplitude 0.01 and length 3,000,000 m,
-the independent calculation matched all binary64 masses, mechanical outputs
+See [the current controls](motion-start.md) for the 3D equilibrium.
+The following gravity figures and cost comparison cover the uniform-shell
+projection at `da946936`. With the default scenario, seed 42, amplitude 0.01
+and length 3,000,000 m, the fresh calculation matched all binary64 masses, mechanical outputs
 and energies on each grid separately. Both gravity fields retained the
 published S01 columns. The total potential energies were
 −1.6790443382366533 × 10³² J for 800 points and
 −1.6795615251863117 × 10³² J for 3,200 points.
 
-## Initialization cost
+## Historical cost of gravity reuse
 
+The figures here describe the preceding uniform-shell geometry only.
 On macOS arm64, Apple M3 Max, compare release builds at `0faef89a`
 (two complete integrations) and `da946936` (one integration and verified
 reuse). Use an empty store and a four-thread queue including the caller.
@@ -152,9 +167,9 @@ The remaining S05 integration dominates these workloads.
 
 ## Failure inside the final inversion
 
-With the default scenario, three shells, zero refinements, zero empty
-margin, force limit 1/3 and `Settings{2, 1., 2'000'000.}`, S07 succeeds.
-At `da946936`, point 6 in shell 0 then has 1.4282086981986065 × 10²¹ kg
+At `da946936`, with the default scenario, three shells, zero refinements,
+zero empty margin, force limit 1/3 and `Settings{2, 1., 2'000'000.}`, S07 succeeds.
+Point 6 in shell 0 then has 1.4282086981986065 × 10²¹ kg
 Fe and 7.9724292647643502 × 10²¹ kg Mg₂SiO₄ in 1.5601422100334523 × 10¹⁸ m³,
 with 6.1929706197196614 × 10²⁸ J. S04 reports no occupied solution in
 its common pressure range of 10.4 Pa to 170 GPa. The store retained the

@@ -1,10 +1,6 @@
 #pragma once
 #include "gravity-spheres/SphereGeometry.hpp"
 #include "gravity/fn/Gravity.hpp"
-#include "hydrostatic-geometry/fn/HydrostaticGeometry.hpp"
-#include "hydrostatic-material/fn/Material.hpp"
-#include "hydrostatic/fn/Radial.hpp"
-#include "initial-planet/fn/InitialPlanet.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "planet-motion/fn/EvaluateMotionGravity.hpp"
 #include <chrono>
@@ -22,18 +18,6 @@ inline Fields sphere(unsigned refinement) {
         points.push_back({extent, {{1, density * materialVolumeCubicMeters(extent)}}, 0, {}});
     }
     return world::assembleMaterialFields(points, 1).value();
-}
-
-template <class Redistribute> Fields planet(unsigned refinement, const Redistribute& redistribute) {
-    const auto solution = hydrostatic::solveRadial(initialPlanet::prepare({}, 4).value()).value();
-    std::vector<hydrostatic::GeometryLayer> layers;
-    for (const auto& shell : solution.shells) {
-        layers.push_back({shell.components, shell.volumeCubicMeters, shell.internalEnergyJoules});
-    }
-    auto geometry = hydrostatic::buildHydrostaticGeometry(layers, refinement, 0).value();
-    auto source = world::assembleMaterialFields(geometry.points, 1).value();
-    redistribute(geometry.points, *source, hydrostatic::recoverMaterialStates(*source).value());
-    return world::assembleMaterialFields(geometry.points, 1).value();
 }
 
 inline Fields displaced(const Fields& source, double fraction) {
@@ -90,19 +74,22 @@ inline double work(const motion::MotionGravity& first, const motion::MotionGravi
     return combined(total);
 }
 
-inline void measure(const Fields& fields) {
+// Planet studies consume the immutable fields from the caller's published S08 sample.
+inline motion::MotionGravity evaluate(const Fields& sources, const motion::GravityBatch& runBatch = {}) {
     using Timer = std::chrono::steady_clock;
-    const auto evaluate = [](const Fields& sources) {
-        const auto start = Timer::now();
-        auto candidate = motion::evaluateMotionGravity(sources);
-        if (!candidate) {
-            throw std::runtime_error(candidate.error().reason);
-        }
-        const auto elapsed = std::chrono::duration<double>(Timer::now() - start).count();
-        std::printf("%zu sources, motion %.9g s, %.17g J\n", sources->extents.size(), elapsed,
-                    candidate->mechanics.potentialEnergyJoules);
-        return std::move(*candidate);
-    };
+    const auto start = Timer::now();
+    auto candidate = motion::evaluateMotionGravity(sources, {}, runBatch);
+    if (!candidate) {
+        throw std::runtime_error(candidate.error().reason);
+    }
+    const auto elapsed = std::chrono::duration<double>(Timer::now() - start).count();
+    std::printf("%zu sources, motion %.9g s, %.17g J\n", sources->extents.size(), elapsed,
+                candidate->mechanics.potentialEnergyJoules);
+    return std::move(*candidate);
+}
+
+inline void measure(const Fields& fields, bool includeWork) {
+    using Timer = std::chrono::steady_clock;
     const auto verify = [](const motion::MotionGravity& measured) {
         const auto start = Timer::now();
         auto reference =
@@ -117,6 +104,9 @@ inline void measure(const Fields& fields) {
     };
     const auto initial = evaluate(fields);
     const double originalEnergy = verify(initial);
+    if (!includeWork) {
+        return;
+    }
     const auto middle = evaluate(displaced(fields, 0.0005));
     const auto final = evaluate(displaced(fields, 0.001));
     const double released = initial.mechanics.potentialEnergyJoules - final.mechanics.potentialEnergyJoules;
