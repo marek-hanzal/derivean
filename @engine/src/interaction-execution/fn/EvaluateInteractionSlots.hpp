@@ -19,11 +19,9 @@ template <class Queue, class Request, class Evaluate>
     using Slot = std::invoke_result_t<const Evaluate&, const Request&>;
     using Reading = typename Slot::value_type;
     std::vector<std::optional<Slot>> slots(requests.size());
-    if (!requests.empty()) {
-        queue.runBatch(requests.size(), [&](std::size_t index) {
-            slots[index].emplace(std::invoke(evaluate, requests[index]));
-        });
-    }
+    queue.runBatch(requests.size(), [&](std::size_t index) {
+        slots[index].emplace(std::invoke(evaluate, requests[index]));
+    });
 
     std::vector<Reading> readings;
     readings.reserve(slots.size());
