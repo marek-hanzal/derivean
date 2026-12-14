@@ -21,7 +21,7 @@ double referenceEntropy(thermodynamics::ComponentLaw law, double temperatureKelv
     return state->lower.specificEntropyJoulesPerKilogramKelvin;
 }
 
-void checkInventory(int& failures, Parameters parameters) {
+void checkInventory(int& failures, Parameters parameters, double ironKilograms, double silicateKilograms) {
     const auto inputs = describe(parameters, shellCount);
     const auto input = prepareControl(parameters, shellCount);
     const auto& layer = input.layers.at(0);
@@ -33,18 +33,17 @@ void checkInventory(int& failures, Parameters parameters) {
             layer.liquidMassFractions.empty() && !layer.specificInternalEnergyJoulesPerKilogram &&
             layer.specificEntropyJoulesPerKilogramKelvin.has_value(),
         (inputs + " one uniform composition with entropy as the only thermal constraint").c_str());
-    const auto check = [&](std::size_t index, std::uint32_t key, double fraction, double tableKilograms) {
+    const auto check = [&](std::size_t index, std::uint32_t key, double fraction, double expectedKilograms) {
         const auto& amount = input.inventory.at(index);
         const auto& component = layer.components.at(index);
         requireSimulationCondition(
             failures, amount.component == key && component.component == key && component.massFraction == fraction,
             std::format("{} | key {} fraction {}", inputs, key, fraction).c_str());
-        const auto expected = parameters == original ? tableKilograms : fraction * parameters.massKilograms;
-        requireSimulationNear(failures, std::format("{} | key {}", inputs, key).c_str(), amount.kilograms, expected,
-                              5.e-16 * expected, "kg");
+        requireSimulationNear(failures, std::format("{} | key {}", inputs, key).c_str(), amount.kilograms,
+                              expectedKilograms, 5.e-16 * expectedKilograms, "kg");
     };
-    check(0, thermodynamics::ironComponent, parameters.ironMassFraction, 1.791651e24);
-    check(1, thermodynamics::forsteriteComponent, parameters.silicateMassFraction, 4.180519e24);
+    check(0, thermodynamics::ironComponent, parameters.ironMassFraction, ironKilograms);
+    check(1, thermodynamics::forsteriteComponent, parameters.silicateMassFraction, silicateKilograms);
     const double entropy = parameters.ironMassFraction *
                                referenceEntropy(thermodynamics::ironLaw(), parameters.potentialTemperatureKelvin) +
                            parameters.silicateMassFraction *
@@ -149,11 +148,16 @@ void checkRejections(int& failures) {
 int runInitialInventoryTests() {
     using namespace initialControls;
     int failures = 0;
-    requireSimulationCondition(failures, initialPlanet::Parameters{} == original,
-                               "Original #471 default inputs: 5.97217e24 kg, 30/70, 2400 K");
-    for (const auto& parameters : variants(original)) {
-        checkInventory(failures, parameters);
-    }
+    const auto [reference, composition, warmer, lighter] = variants(initialPlanet::Parameters{});
+    requireSimulationCondition(
+        failures, reference == initialPlanet::Parameters{5.0763445e24, 0.30, 0.70, 2400},
+        (describe(reference, shellCount) + " | expected 5.0763445e24 kg, 30/70, 2400 K").c_str());
+    // Decimal inventories from docs/initial-controls.md, independent of the binary64 products in prepare.
+    checkInventory(failures, reference, 1.52290335e24, 3.55344115e24);
+    checkInventory(failures, composition, 1.573666795e24, 3.502677705e24);
+    checkInventory(failures, warmer, 1.52290335e24, 3.55344115e24);
+    checkInventory(failures, lighter, 1.370613015e24, 3.198097035e24);
+    checkInventory(failures, original, 1.791651e24, 4.180519e24);
     checkRejections(failures);
     checkPhaseProbe(failures);
     checkConflictingInputs(failures);
