@@ -6,7 +6,7 @@
 
 The [S06](https://github.com/marek-hanzal/derivean/issues/470) controls compare separate equilibria at fixed mass. They prescribe temperature and composition by enclosed mass fraction q. They describe neither the heating path nor the heat required to move a planet between those states. Rotation, tides, sustained shear, atmospheric loading and appreciable inertia would change the force balance. Even a static profile can be unstable to later motion.
 
-For 10²² kg of pure Fe, the outward integration with 1024 steps per region gives the following scales. To reproduce them, call `integrateProfile` in `hydrostatic-reference/ThermalReference.hpp` for `solidIron`, `liquidIron` and `layered` at 256, 512 and 1024 steps per region. The outward reference and the inward sweep share [the Fe model](iron.md). Refinement tests the integration. A separate comparison with experiments tests the material.
+For 10²² kg, run `integrateProfile` in [ThermalReference.hpp](../@simulation/test/hydrostatic-reference/ThermalReference.hpp) for `solidIron`, `liquidIron` and `layered` at 256, 512 and 1024 steps per region. The table gives the two pure Fe results at 1024 steps. Across all three cases, the last doubling changed the radius by at most 0.024 mm. The outward reference and the inward sweep share [the Fe model](iron.md). Refinement tests the integration. A separate comparison with experiments tests the material.
 
 | Isotherm | Phase | Radius (m) | Central pressure (GPa) | Central density (kg/m³) |
 | --- | --- | ---: | ---: | ---: |
@@ -17,7 +17,9 @@ The hotter body has a 27.83 km larger radius. Its central pressure is lower by 5
 
 ## Material at low pressure
 
-Use `evaluateAtPressureAndTemperature` on 1 kg of pure Fe at 100000 Pa with `occupiedVolume`. This is a common laboratory pressure scale inside the profile, distinct from both the vacuum face and the representative pressure of the outermost finite volume. The original furnace pressures are not specified to this precision. Varying the probe from 10 kPa to 1 MPa changes either computed density by less than 0.13 kg/m³.
+Use `evaluateAtPressureAndTemperature` on 1 kg of pure Fe at 100 kPa with `occupiedVolume`. The original furnace pressures are not specified to this precision. Varying the probe from 10 kPa to 1 MPa changes either computed density by less than 0.13 kg/m³.
+
+In the [radial refinement](hydrostatic.md#material-refinement) with four shells the last Fe samples are at 757 and 645 MPa, far above this range. At 4096 shells both fall below 1 MPa. Dividing the last shell mass by its occupied volume then gives 7479.57 and 6577.57 kg/m³, within 0.09 kg/m³ of the respective 100 kPa probes. The zero-pressure face supplies no density sample.
 
 | Fe comparison | Data-derived density (kg/m³) | S04 (kg/m³) | (S04 − data) / data |
 | --- | ---: | ---: | ---: |
