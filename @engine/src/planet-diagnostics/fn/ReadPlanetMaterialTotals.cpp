@@ -1,25 +1,23 @@
 #include "planet-diagnostics/fn/ReadPlanetMaterialTotals.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
-#include "matter/fn/MaterialFields.hpp"
-#include "planet-diagnostics/fn/AccumulateDifference.hpp"
+#include "matter/schema/MaterialFields.hpp"
+#include "planet-diagnostics/fn/EndpointSum.hpp"
 #include "planet-diagnostics/fn/ReadHomogeneousMotion.hpp"
 #include "planet-diagnostics/fn/ReadPlanetMaterialChange.hpp"
 #include "planet-diagnostics/fn/SumVector.hpp"
-#include <algorithm>
 #include <cmath>
 #include <map>
 #include <new>
-#include <span>
 #include <stdexcept>
 #include <utility>
 
 namespace derivean::engine::planetDiagnostics {
 namespace {
-struct MaterialReduction {
-    std::map<std::uint32_t, world::CompensatedSum> componentMasses;
-    world::CompensatedSum mass;
-    world::CompensatedSum internalEnergy;
-    detail::VectorSum momentum;
+template <typename Sum> struct MaterialReduction {
+    std::map<std::uint32_t, Sum> componentMasses;
+    Sum mass;
+    Sum internalEnergy;
+    detail::VectorSum<Sum> momentum;
 };
 
 std::expected<void, std::string_view> validateMaterial(const world::MaterialFields& fields) {
@@ -45,66 +43,32 @@ std::expected<void, std::string_view> validateMaterial(const world::MaterialFiel
     return {};
 }
 
-void accumulateComponents(MaterialReduction& totals, std::span<const world::ComponentMass> before,
-                          std::span<const world::ComponentMass> after) {
-    // The slot groups summands. Only a shared component key lets their masses cancel before reduction.
-    const std::size_t pairedCount = std::min(before.size(), after.size());
-    for (std::size_t slot = 0; slot < pairedCount; ++slot) {
-        const auto& opening = before[slot];
-        const auto& closing = after[slot];
-        detail::accumulateDifference(totals.mass, opening.kilograms, closing.kilograms);
-        if (opening.component == closing.component) {
-            detail::accumulateDifference(totals.componentMasses[closing.component], opening.kilograms,
-                                         closing.kilograms);
-        } else {
-            world::accumulate(totals.componentMasses[opening.component], -opening.kilograms);
-            world::accumulate(totals.componentMasses[closing.component], closing.kilograms);
-        }
+template <typename Sum>
+void accumulateMaterial(MaterialReduction<Sum>& totals, const world::MaterialFields& fields, double sign) {
+    using world::accumulate;
+    for (const auto& component : fields.components) {
+        accumulate(totals.componentMasses[component.component], sign * component.kilograms);
+        accumulate(totals.mass, sign * component.kilograms);
     }
-    for (const auto& component : before.subspan(pairedCount)) {
-        world::accumulate(totals.componentMasses[component.component], -component.kilograms);
-        world::accumulate(totals.mass, -component.kilograms);
-    }
-    for (const auto& component : after.subspan(pairedCount)) {
-        world::accumulate(totals.componentMasses[component.component], component.kilograms);
-        world::accumulate(totals.mass, component.kilograms);
+    for (std::size_t owner = 0; owner < fields.extents.size(); ++owner) {
+        accumulate(totals.internalEnergy, sign * fields.internalEnergyJoules[owner]);
+        detail::accumulateVector(totals.momentum, fields.momentumKilogramMetersPerSecond[owner], sign);
     }
 }
 
-MaterialReduction reduceMaterial(const world::MaterialFields* before, const world::MaterialFields& after) {
-    MaterialReduction totals;
-    const auto beforeCount = before ? before->extents.size() : 0;
-    const auto afterCount = after.extents.size();
-    for (std::size_t owner = 0; owner < std::max(beforeCount, afterCount); ++owner) {
-        const auto openingEnergy = owner < beforeCount ? before->internalEnergyJoules[owner] : 0;
-        const auto closingEnergy = owner < afterCount ? after.internalEnergyJoules[owner] : 0;
-        const auto openingMomentum =
-            owner < beforeCount ? before->momentumKilogramMetersPerSecond[owner] : world::Vector3Double{};
-        const auto closingMomentum =
-            owner < afterCount ? after.momentumKilogramMetersPerSecond[owner] : world::Vector3Double{};
-        detail::accumulateDifference(totals.internalEnergy, openingEnergy, closingEnergy);
-        detail::accumulateVectorDifference(totals.momentum, openingMomentum, closingMomentum);
-    }
-    const auto beforeComponents =
-        before ? std::span<const world::ComponentMass>{before->components} : std::span<const world::ComponentMass>{};
-    accumulateComponents(totals, beforeComponents, after.components);
-    return totals;
-}
-
-std::expected<PlanetMaterialTotals, std::string_view> finishMaterial(const MaterialReduction& sums,
+template <typename Sum>
+std::expected<PlanetMaterialTotals, std::string_view> finishMaterial(const MaterialReduction<Sum>& sums,
                                                                      std::size_t ownerCount) {
-    PlanetMaterialTotals result{ownerCount,
-                                {},
-                                world::combined(sums.mass),
-                                world::combined(sums.internalEnergy),
-                                detail::combinedVector(sums.momentum)};
+    using world::combined;
+    PlanetMaterialTotals result{
+        ownerCount, {}, combined(sums.mass), combined(sums.internalEnergy), detail::combinedVector(sums.momentum)};
     if (!std::isfinite(result.massKilograms) || !std::isfinite(result.internalEnergyJoules) ||
         !world::finitePosition(result.momentumKilogramMetersPerSecond)) {
         return std::unexpected("The S01 material reduction is outside the representable range");
     }
     result.componentMasses.reserve(sums.componentMasses.size());
     for (const auto& [component, kilograms] : sums.componentMasses) {
-        const double mass = world::combined(kilograms);
+        const double mass = combined(kilograms);
         if (!std::isfinite(mass)) {
             return std::unexpected("An S01 component reduction is outside the representable range");
         }
@@ -119,7 +83,9 @@ std::expected<PlanetMaterialTotals, std::string_view> readPlanetMaterialTotals(
     if (const auto valid = validateMaterial(fields); !valid) {
         return std::unexpected(valid.error());
     }
-    return finishMaterial(reduceMaterial(nullptr, fields), fields.extents.size());
+    MaterialReduction<world::CompensatedSum> sums;
+    accumulateMaterial(sums, fields, 1);
+    return finishMaterial(sums, fields.extents.size());
 } catch (const std::bad_alloc&) {
     return std::unexpected("Insufficient memory for the S01 material reading");
 } catch (const std::length_error&) {
@@ -134,7 +100,10 @@ std::expected<PlanetMaterialChange, std::string_view> readPlanetMaterialChange(
     if (const auto valid = validateMaterial(after); !valid) {
         return std::unexpected(valid.error());
     }
-    auto material = finishMaterial(reduceMaterial(&before, after), after.extents.size());
+    MaterialReduction<detail::EndpointSum> sums;
+    accumulateMaterial(sums, before, -1);
+    accumulateMaterial(sums, after, 1);
+    auto material = finishMaterial(sums, after.extents.size());
     if (!material) {
         return std::unexpected(material.error());
     }

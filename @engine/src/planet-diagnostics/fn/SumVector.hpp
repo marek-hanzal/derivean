@@ -1,18 +1,21 @@
 #pragma once
-#include "planet-diagnostics/fn/AccumulateDifference.hpp"
+#include "matter/fn/MaterialTotals.hpp"
+#include "planet-diagnostics/fn/EndpointSum.hpp"
 #include "world-vector/schema/Vector3Double.hpp"
 #include <array>
 
 namespace derivean::engine::planetDiagnostics::detail {
-using VectorSum = std::array<world::CompensatedSum, 3>;
+template <typename Sum> using VectorSum = std::array<Sum, 3>;
 
-inline void accumulateVectorDifference(VectorSum& sum, world::Vector3Double before, world::Vector3Double after) {
-    accumulateDifference(sum[0], before.coordinateX, after.coordinateX);
-    accumulateDifference(sum[1], before.coordinateY, after.coordinateY);
-    accumulateDifference(sum[2], before.coordinateZ, after.coordinateZ);
+template <typename Sum> void accumulateVector(VectorSum<Sum>& sum, world::Vector3Double amount, double sign) {
+    using world::accumulate;
+    accumulate(sum[0], sign * amount.coordinateX);
+    accumulate(sum[1], sign * amount.coordinateY);
+    accumulate(sum[2], sign * amount.coordinateZ);
 }
 
-[[nodiscard]] inline world::Vector3Double combinedVector(const VectorSum& sum) {
-    return {world::combined(sum[0]), world::combined(sum[1]), world::combined(sum[2])};
+template <typename Sum> [[nodiscard]] world::Vector3Double combinedVector(const VectorSum<Sum>& sum) {
+    using world::combined;
+    return {combined(sum[0]), combined(sum[1]), combined(sum[2])};
 }
 } // namespace derivean::engine::planetDiagnostics::detail
