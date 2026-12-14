@@ -77,9 +77,14 @@ void LocalTerrainControl::setDaylight(bool daylight) {
 
 void LocalTerrainControl::clearRequest() {
     flight_.reset();
-    requestedFlight_.reset();
-    completeFlight_.reset();
-    flightWindow_.clear();
+    coveredFlight_.reset();
+    if (flightStream_) {
+        flightStream_->reset();
+    }
+    completeFlightSource_.reset();
+    preparingFlightSource_.reset();
+    completeFlightTerrain_.reset();
+    flightPending_ = false;
     frame_.reset();
     requestedSnapshot_.reset();
     requestedSource_.reset();
@@ -127,15 +132,13 @@ void LocalTerrainControl::request(const Snapshot& snapshot) {
     observed_.reset();
     requestedSnapshot_ = snapshot;
     requestedSource_ = engine::voxelStream::sourceFrom(snapshot);
-    requestedFlight_ = flight_;
-    const auto& window = flight_ ? flightWindow_ : visibleRegions_;
-    requestedRegions_ = window;
+    requestedRegions_ = visibleRegions_;
     std::ranges::sort(requestedRegions_);
     if (!requestedSource_) {
         requestError_ = "The committed snapshot has no local terrain source.";
         return;
     }
-    const auto outcome = stream_->request(*requestedSource_, selectionIdentity_, window);
+    const auto outcome = stream_->request(*requestedSource_, selectionIdentity_, visibleRegions_);
     if (!outcome) {
         // The stream keeps its preceding publication after a rejected request.
         requestedSource_.reset();
@@ -147,6 +150,9 @@ void LocalTerrainControl::request(const Snapshot& snapshot) {
 
 void LocalTerrainControl::update(const Snapshot& snapshot, SDL_Rect viewport,
                                  const std::optional<engine::camera::FlightState>& flight) {
+    if (requestedSnapshot_ && snapshot->runIdentity < requestedSnapshot_->runIdentity) {
+        return;
+    }
     std::string projectionError;
     const bool switching = flight.has_value() != flight_.has_value();
     if (switching || (requestedSnapshot_ && requestedSnapshot_->runIdentity != snapshot->runIdentity)) {
@@ -154,11 +160,15 @@ void LocalTerrainControl::update(const Snapshot& snapshot, SDL_Rect viewport,
         clearRequest();
     }
     if (flight) {
+        finishAppearance();
         if (const auto changed = changeFlight(snapshot, viewport, *flight); !changed) {
             projectionError = changed.error();
         }
-    } else if (switching || !std::cmp_equal(viewport.w, projection_->widthPixels) ||
-               !std::cmp_equal(viewport.h, projection_->heightPixels)) {
+        publish(snapshot, std::move(projectionError));
+        return;
+    }
+    if (switching || !std::cmp_equal(viewport.w, projection_->widthPixels) ||
+        !std::cmp_equal(viewport.h, projection_->heightPixels)) {
         const auto resized = changeCamera(*camera_, viewport);
         if (!resized) {
             projectionError = resized.error();
@@ -182,21 +192,16 @@ void LocalTerrainControl::update(const Snapshot& snapshot, SDL_Rect viewport,
 }
 
 void LocalTerrainControl::publish(const Snapshot& snapshot, std::string projectionError) {
-    const bool withinWindow = complete_ && covers(completeRegions_, visibleRegions_);
-    const bool covered = projectionError.empty() && (withinWindow || (flight_ && completeFlight_));
-    if (flight_ && withinWindow && covered) {
-        completeFlight_ = flight_;
-        completeFlight_->revision = complete_->source.revision;
-    } else if (flight_ && covered) {
-        // The native cube is independent of aspect ratio. Reproject its original eye into the current drawable.
-        completeFlight_->viewport = flight_->viewport;
-    }
-    const auto flight = covered ? completeFlight_ : flight_;
+    const bool withinWindow = flight_
+                                  ? completeFlightSource_ && completeFlightSource_->view == *flight_ && !flightPending_
+                                  : complete_ && covers(completeRegions_, visibleRegions_);
+    const bool covered = flight_ ? completeFlightSource_ != nullptr : projectionError.empty() && withinWindow;
+    const auto flight = flight_ && covered ? std::optional{presentedFlight()} : flight_;
     const auto terrain = covered ? complete_ : nullptr;
     const auto boundary = covered ? completeSnapshot_ : snapshot;
     const auto revision = snapshot->sample->matter->fields->revision;
     const auto projection = projectionError.empty() && !flight ? projection_ : nullptr;
-    if (projectionError.empty() && covers(requestedRegions_, visibleRegions_)) {
+    if (projectionError.empty() && (flight_ || covers(requestedRegions_, visibleRegions_))) {
         projectionError = requestError_;
     }
     auto phase = LocalTerrainPhase::pending;
@@ -205,9 +210,10 @@ void LocalTerrainControl::publish(const Snapshot& snapshot, std::string projecti
     } else if (covered) {
         phase = withinWindow && boundary == snapshot ? LocalTerrainPhase::ready : LocalTerrainPhase::stale;
     }
-    if (frame_ && frame_->phase == phase && frame_->requestedRevision == revision && frame_->snapshot == boundary &&
-        frame_->terrain == terrain && frame_->flight == flight && frame_->projection == projection &&
-        frame_->daylight == daylight_ && frame_->error == projectionError && !selectionChanged_) {
+    if (frame_ && frame_->flightTerrain == completeFlightTerrain_ && frame_->phase == phase &&
+        frame_->requestedRevision == revision && frame_->snapshot == boundary && frame_->terrain == terrain &&
+        frame_->flight == flight && frame_->projection == projection && frame_->daylight == daylight_ &&
+        frame_->error == projectionError && !selectionChanged_) {
         return;
     }
 
@@ -217,6 +223,8 @@ void LocalTerrainControl::publish(const Snapshot& snapshot, std::string projecti
     frame->requestedRevision = revision;
     frame->snapshot = boundary;
     frame->flight = flight;
+    frame->flightTerrain = completeFlightTerrain_;
+    frame->flightSurface = completeFlightSource_ ? completeFlightSource_->surface : nullptr;
     frame->focusMeters =
         flight ? flight->eyeMeters : world::addVectors(camera_->surfaceMeters, camera_->focusOffsetMeters);
     frame->spanMeters = camera_->spanMeters;
