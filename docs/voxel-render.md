@@ -251,8 +251,8 @@ Use the signs of `nᵢ` for the outward face normals. Retain the orientations
 facing the observed side of the interface, including rays leaving matter
 when the eye is inside. For each contributing orientation, sum reflection
 and emission and apply the same display transform as for a resolved
-voxel. Average the resulting display samples using normalized projected
-weights, as for a resolved patch of the UNORM image. This is a display
+voxel up to its linear display value. Average these values using normalized
+projected weights, then apply sRGB encoding once to the result. This is a display
 filter. It does not change S04 emission or the light arriving at any face.
 Averaging reflected radiance before the nonlinear display transform
 would brighten the unlit portion of the footprint. The true S01

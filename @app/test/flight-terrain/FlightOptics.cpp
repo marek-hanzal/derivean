@@ -9,6 +9,7 @@
 #include "voxel-render/fn/DrawFlightVoxels.hpp"
 #include "voxel-render/fn/PrepareVoxelTerrain.hpp"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <numbers>
 
@@ -17,6 +18,17 @@ namespace {
 namespace detail = engine::terrainDetail;
 namespace collision = engine::voxelCollision;
 namespace grid = engine::voxelGrid;
+
+// IEC 61966-2-1, see the credited ICC specification. Compare equal-area image
+// patches in linear display light. An average of nonlinear codes is diagnostic only.
+double decode(int code) {
+    const double value = code / 255.;
+    return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
+}
+
+double encode(double value) {
+    return 255 * (value <= 0.0031308 ? 12.92 * value : 1.055 * std::pow(value, 1. / 2.4) - 0.055);
+}
 
 double checkSlope(GraphicsDevice& graphics, double temperatureKelvin, double edgePixels) {
     // At 45 degrees half the centre samples see the illuminated Y wall and half see the dark Z wall.
@@ -54,6 +66,7 @@ double checkSlope(GraphicsDevice& graphics, double temperatureKelvin, double edg
         });
     unsigned displaced = 0, litPixels = 0;
     std::array<int, 3> difference{};
+    std::array<double, 3> projected{}, referenceLight{}, combined{};
     unsigned lit = 0, dark = 0;
     for (int row = 442; row < 458; ++row) {
         for (int column = 712; column < 728; ++column) {
@@ -77,6 +90,9 @@ double checkSlope(GraphicsDevice& graphics, double temperatureKelvin, double edg
             require(first != Color{} && second != Color{}, "slope coverage changed");
             for (std::size_t channel = 0; channel < 3; ++channel) {
                 difference[channel] += first[channel] - reference[channel];
+                projected[channel] += decode(first[channel]) / 256;
+                referenceLight[channel] += decode(reference[channel]) / 256;
+                combined[channel] += decode(second[channel]) / 256;
             }
         }
     }
@@ -86,7 +102,16 @@ double checkSlope(GraphicsDevice& graphics, double temperatureKelvin, double edg
                 difference[2] / 256.);
     std::printf("[flight-terrain] native draw | %u brighter than exterior | %u composite mismatches\n", litPixels,
                 displaced);
-    return std::max({std::abs(difference[0]), std::abs(difference[1]), std::abs(difference[2])}) / 256.;
+    double worst = 0;
+    for (std::size_t channel = 0; channel < 3; ++channel) {
+        const double change = encode(projected[channel]) - encode(referenceLight[channel]);
+        const double compositeChange = encode(combined[channel]) - encode(referenceLight[channel]);
+        worst = std::max({worst, std::abs(change), std::abs(compositeChange)});
+        std::printf("[flight-terrain] channel %zu | linear coarse %.7f native %.7f combined %.7f | encoded patch "
+                    "difference %.4f, %.4f\n",
+                    channel, projected[channel], referenceLight[channel], combined[channel], change, compositeChange);
+    }
+    return worst;
 }
 } // namespace
 
