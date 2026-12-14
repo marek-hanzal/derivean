@@ -31,6 +31,5 @@ float3 surfaceDisplayColor(FlightSurfaceVaryings input, float3 towardEye) {
 
 [shader("fragment")]
 float4 fragmentMain(FlightSurfaceVaryings input) : SV_Target {
-    const float3 display = surfaceReflection(input, normalize(-input.fromEye));
-    return displayVoxel(input.emissionAndGloss.rgb, reflected);
+    return float4(surfaceDisplayColor(input, normalize(-input.fromEye)), 1);
 }
