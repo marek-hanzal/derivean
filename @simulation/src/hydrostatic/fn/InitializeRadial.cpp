@@ -25,6 +25,11 @@ std::string validateLayer(RadialLayer& layer, double innerFraction, std::span<co
          !std::isfinite(*layer.specificInternalEnergyJoulesPerKilogram))) {
         return "Require finite positive temperature in K and finite optional energy in J/kg";
     }
+    if (layer.specificEntropyJoulesPerKilogramKelvin &&
+        (!std::isfinite(*layer.specificEntropyJoulesPerKilogramKelvin) ||
+         layer.specificInternalEnergyJoulesPerKilogram || !layer.liquidMassFractions.empty())) {
+        return "Require finite entropy in J/(kg K) without prescribed energy or phase fractions";
+    }
     std::ranges::sort(layer.components, {}, &ComponentFraction::component);
     world::CompensatedSum sum;
     std::optional<std::uint32_t> previous;
