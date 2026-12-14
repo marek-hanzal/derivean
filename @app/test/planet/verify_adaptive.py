@@ -8,7 +8,7 @@ import tempfile
 from argparse import ArgumentParser
 from pathlib import Path
 
-from archive_projection import check_projection
+from archive_projection import check_initial, check_projection
 from boundaries import advance, start
 from diagnostic_archives import archived_points, close_inventory, inventory
 from motion_material import check_trace
@@ -72,6 +72,8 @@ def check_shape(observations, original, updated):
         close_inventory("motion", f"component {key} kg", after["componentMasses"][key], mass)
     for label, archive in (("zero", original), ("five", updated)):
         points = list(archived_points(archive))
+        if label == "zero":
+            check_initial(points, observations[label]["sample"]["surfaceRefinements"])
         observations[label]["geometry"] = check_projection(points, observations[label]["readings"])
         for reading in observations[label]["readings"].values():
             check_trace(reading, points)
