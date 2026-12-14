@@ -39,7 +39,7 @@ std::expected<MotionStage, MotionError> impact(const MotionStage& current, std::
     std::vector<MotionWork> impulses(velocities.size());
     const auto resolved =
         resolveMotionContact(current.matter, contact, current.mesh, current.gravity.mechanics.field->massesKilograms,
-                             velocities, impulses, witness);
+                             velocities, impulses, witness, cancellation);
     if (!resolved) {
         return std::unexpected(resolved.error());
     }
@@ -143,7 +143,8 @@ std::expected<MotionStepTrial, MotionError> trialMotion(const MotionStage& start
         }
         auto contact = firstMotionContact(active.matter, *predictor, active.mesh.components, cancellation);
         if (!contact) {
-            return std::unexpected(contact.error());
+            // A shorter physical trial can resolve a positive hit too close to the start of this chord.
+            return shorten(contact.error(), durationSeconds);
         }
         if (!*contact) {
             auto result = moveFromBoundary(active, revision, durationSeconds, material, cancellation,
@@ -164,8 +165,9 @@ std::expected<MotionStepTrial, MotionError> trialMotion(const MotionStage& start
         if ((*contact)->timeFraction > 0) {
             // A new trial can re-enter a certified contact inside one rounding interval of the surface.
             // Keep the full predicted path so the impulse is evaluated at the swept feature.
-            const std::expected<bool, MotionError> atBoundary =
-                withinMotionContactResolution(active.matter, **contact, *predictor);
+            const bool sameComponent =
+                active.mesh.components[(*contact)->firstPoint] == active.mesh.components[(*contact)->secondPoint];
+            const auto atBoundary = withinMotionContactResolution(active.matter, **contact, *predictor, sameComponent);
             if (!atBoundary) {
                 return std::unexpected(atBoundary.error());
             }
