@@ -19,23 +19,28 @@ exposed points. The largest estimated area wins. Areas within 32 binary64 epsilo
 the largest, relative to that area, tie by the smaller stable S04 component key. This
 roundoff allowance is below the resolution of the projected area.
 
-For the winning component, compare the exposed area in bounded windows of
-S04 temperature and component liquid volume fraction
-*Vliquid / (Vsolid + Vliquid)*. A window spans at most one [binary32 input
-epsilon](../@render/src/voxel-material/constant/AppearancePrecision.hpp)
-times its lowest temperature and one binary32 epsilon of the full liquid
-fraction, about 2.92 × 10⁻⁴ K at 2450 K and 1.19 × 10⁻⁷ in fraction.
-The relative temperature scale and the unit phase scale give the two
-inputs display precision before conversion to the binary32 texels.
+For the winning component, score each distinct S04 temperature and liquid
+volume fraction as a candidate. For each exposed patch, take the larger of
+its relative temperature difference and its absolute liquid volume fraction
+difference from the candidate. Divide the temperature difference by the lower
+of the two temperatures. Measure both differences in units of one [binary32
+input epsilon](../@render/src/voxel-material/constant/AppearancePrecision.hpp),
+about 2.92 × 10⁻⁴ K at 2450 K and 1.19 × 10⁻⁷ in fraction.
 
-The two lower bounds come from points in the window and can come from
-different points. Count each patch once in a candidate window and choose
-the largest combined area. Windows may overlap. Their bounded extent keeps
-a chain of similar readings from joining states across a wider interval.
-Choose the actual point with the largest projected component area in the
-winning window. Apply the existing area allowance to ties between windows
-and candidate points. The tie order is lower temperature, then smaller
-liquid volume fraction, then lower point index for identical readings.
+A patch contributes its full projected component area up to one input step.
+Over the next step that contribution decreases linearly to zero. A change
+in normalized distance can change support by at most that change times
+the patch area. Each candidate compares directly with the exposed patches.
+This bounds the reach of the score and keeps a chain of intermediate
+readings from extending it. The score uses each point's original temperature
+and liquid volume fraction.
+
+Choose the largest support. Supports within one binary32 epsilon of that
+maximum, relative to the maximum, are comparable at display precision.
+Among them prefer the point with the largest individual projected component
+area. Apply the existing area roundoff allowance to those individual areas.
+Remaining ties prefer lower temperature, then smaller liquid volume
+fraction, then lower point index for identical readings.
 
 Project and hash the representative's full S04 values. Rounding in the
 nonlinear temperature conversion can move individual channels across a
@@ -44,6 +49,9 @@ texel boundary. On macOS arm64, independently recovered half masses at
 5223.45654296875 W/(m² sr). Their joint area still outweighs the 2200 K patch.
 The [phase-change regression](../@app/test/voxel-replay/MaterialSubdivision.cpp)
 also recovers 30% iron and 70% forsterite by mass near half melt at 10 GPa.
+The edge control gives the hot material 0.75 voxel faces of projected area,
+the cool material 0.875 and a nearby melt fraction 0.3125. A binary64 step
+in one child's liquid fraction preserves the hot group's advantage.
 The S04 values remain available at their original precision. A point with no
 true exposed contribution supplies neither color nor emission. A thin minority
 layer can disappear in the voxel image while remaining in the S01 query and cut.

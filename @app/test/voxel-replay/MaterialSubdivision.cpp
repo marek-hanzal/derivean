@@ -1,3 +1,4 @@
+// This 258-line fixture shares S04 inputs and projected patches across the subdivision and tie checks.
 #include "MaterialSubdivision.hpp"
 #include "calculation-acceptance/Expect.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
@@ -111,7 +112,7 @@ void checkPartiallyMoltenMixture() {
             "mixture appearance did not use the selected child's exact texture");
 }
 
-void checkBoundedSupport() {
+void checkOpticalSupport() {
     ThermodynamicState solid{};
     solid.purpose = EvaluationPurpose::occupiedVolume;
     solid.volumeCubicMeters = 1;
@@ -120,13 +121,13 @@ void checkBoundedSupport() {
     constexpr double inputResolution = std::numeric_limits<float>::epsilon();
     const double resolutionKelvin = solid.temperatureKelvin * inputResolution;
     auto intermediate = solid;
-    intermediate.temperatureKelvin += 0.75 * resolutionKelvin;
+    intermediate.temperatureKelvin += 1.5 * resolutionKelvin;
     auto hotter = solid;
-    hotter.temperatureKelvin += 1.5 * resolutionKelvin;
+    hotter.temperatureKelvin += 3 * resolutionKelvin;
     auto cool = solid;
     cool.temperatureKelvin = 1900;
 
-    // The cool patch outweighs any bounded window of the chain, while the combined chain would win.
+    // The cool patch outweighs the direct support of each link. Summing a chain would change the winner.
     const std::array chain{
         ExposedContribution{1, 0.25 * faceAreaSquareMeters}, ExposedContribution{2, 0.125 * faceAreaSquareMeters},
         ExposedContribution{0, 0.5 * faceAreaSquareMeters}, ExposedContribution{3, 0.65625 * faceAreaSquareMeters}};
@@ -134,24 +135,26 @@ void checkBoundedSupport() {
     require(separated && *separated && (*separated)->sourcePoint == 3,
             "an intermediate temperature bridged two distinct appearance groups");
 
-    // A small colder patch meets only the lower child. The children have the greatest joint support.
+    // A small colder patch lies one input step from the children. The largest hot patch still represents them.
     auto firstChild = solid;
     firstChild.temperatureKelvin += resolutionKelvin;
     auto secondChild = firstChild;
     secondChild.temperatureKelvin = std::nextafter(firstChild.temperatureKelvin, 4096);
-    const std::array bounded{
+    const std::array nearEdge{
         ExposedContribution{0, 0.2 * faceAreaSquareMeters}, ExposedContribution{1, 0.3 * faceAreaSquareMeters},
         ExposedContribution{2, 0.25 * faceAreaSquareMeters}, ExposedContribution{3, 0.03125 * faceAreaSquareMeters}};
-    const auto strongest = render::selectVoxelMaterial(bounded, std::array{firstChild, cool, secondChild, solid});
+    const auto strongest = render::selectVoxelMaterial(nearEdge, std::array{firstChild, cool, secondChild, solid});
     require(strongest && *strongest && (*strongest)->sourcePoint == 2,
-            "a small window-edge patch stole a child or the winning window lost its largest real source");
+            "a small edge patch displaced the dominant child's real sample");
 
     auto liquid = solid;
     liquid.components = {{ironComponent, 0, 1, 0, 1, 0}};
     const std::array phases{ExposedContribution{0, 0.25 * faceAreaSquareMeters},
                             ExposedContribution{1, 0.375 * faceAreaSquareMeters},
                             ExposedContribution{2, 0.25 * faceAreaSquareMeters}};
-    const auto phase = render::selectVoxelMaterial(phases, std::array{solid, liquid, intermediate});
+    auto nearby = solid;
+    nearby.temperatureKelvin += 0.75 * resolutionKelvin;
+    const auto phase = render::selectVoxelMaterial(phases, std::array{solid, liquid, nearby});
     require(phase && *phase && (*phase)->sourcePoint == 0 && (*phase)->liquidVolumeFraction == 0,
             "an intervening liquid state split numerically equivalent solid states");
 
@@ -164,7 +167,25 @@ void checkBoundedSupport() {
     const auto crossed = render::selectVoxelMaterial(phases, std::array{colder, liquid, halfMolten});
     require(crossed && *crossed && (*crossed)->sourcePoint == 0 &&
                 (*crossed)->liquidVolumeFraction == colder.components.front().liquidVolumeCubicMeters,
-            "a window missed its two lower bounds on different sources or rounded its representative");
+            "nearby readings lost support across the two input coordinates");
+
+    halfMolten.temperatureKelvin = solid.temperatureKelvin;
+    const auto atLiquidFraction = [&](double fraction) {
+        auto state = halfMolten;
+        state.components.front().liquidVolumeCubicMeters = fraction;
+        state.components.front().solidVolumeCubicMeters = 1 - fraction;
+        return state;
+    };
+    const auto edgeMelt = atLiquidFraction(0.5 + inputResolution);
+    const auto recoveredMelt = atLiquidFraction(std::nextafter(0.5, 0));
+    const std::array mixture{
+        ExposedContribution{0, 0.375 * faceAreaSquareMeters}, ExposedContribution{1, 0.875 * faceAreaSquareMeters},
+        ExposedContribution{2, 0.375 * faceAreaSquareMeters}, ExposedContribution{3, 0.3125 * faceAreaSquareMeters}};
+    const auto exact = render::selectVoxelMaterial(mixture, std::array{halfMolten, cool, halfMolten, edgeMelt});
+    const auto rounded = render::selectVoxelMaterial(mixture, std::array{halfMolten, cool, recoveredMelt, edgeMelt});
+    require(exact && *exact && rounded && *rounded && (*exact)->temperatureKelvin == solid.temperatureKelvin &&
+                (*rounded)->temperatureKelvin == solid.temperatureKelvin && (*rounded)->sourcePoint == 2,
+            "one binary64 step at the edge of melt support displaced the dominant hot source");
 }
 } // namespace
 
@@ -172,8 +193,7 @@ void checkMaterialSubdivision() {
     checkRecoveredSubdivision();
     checkRecoveredTextureBoundary();
     checkPartiallyMoltenMixture();
-    checkBoundedSupport();
-    using namespace simulation::thermodynamics;
+    checkOpticalSupport();
     ThermodynamicState cool{};
     cool.purpose = EvaluationPurpose::occupiedVolume;
     cool.temperatureKelvin = 2200;
