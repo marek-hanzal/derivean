@@ -3,6 +3,7 @@
 #include <charconv>
 #include <cmath>
 #include <optional>
+#include <utility>
 
 namespace derivean::application {
 namespace {
@@ -47,13 +48,24 @@ bool finiteNumber(const json& input) {
     return input.is_number() && std::isfinite(input.get<double>());
 }
 
-// Only the primitive shapes declared by the native tools are permitted. Normalize
+// Only the shapes declared by the native tools are permitted. Normalize
 // decimal integer strings before any game command can observe the arguments.
 bool normalize(const json& property, json& value) {
     if (property.contains("oneOf")) {
         return normalizeInteger(property.at("oneOf").at(1), value);
     }
     const auto& type = property.at("type");
+    if (type == "object") {
+        if (!value.is_object()) {
+            return false;
+        }
+        auto normalized = parseMcpArguments(std::move(value), property);
+        if (!normalized) {
+            return false;
+        }
+        value = std::move(*normalized);
+        return true;
+    }
     if (type == "array") {
         return value.is_array() && value.size() == property.at("minItems") &&
                std::ranges::all_of(value, [&](json& item) {
