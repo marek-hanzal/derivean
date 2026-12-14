@@ -1,11 +1,13 @@
 #include "motion-material/fn/MaterialEquilibrium.hpp"
-#include "motion-material/fn/MaterialTrial.hpp"
+#include "isentropic/fn/MaterialTrial.hpp"
 #include <numeric>
 
 namespace derivean::simulation::motion {
 namespace {
 using namespace thermodynamics;
 using namespace thermodynamics::mixture;
+using thermodynamics::isentropic::materialTrial;
+using thermodynamics::isentropic::meltingTrial;
 
 // Use the ordinary S04 enthalpy allocation only inside its closed two-state interval.
 std::optional<PressureTrial> mixedTrial(const Composition& composition, Inventory inventory, double pressurePascals) {
