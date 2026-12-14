@@ -20,10 +20,11 @@ under the directory printed at startup. The test removes its private profiles.
 ## Production comparison
 
 Treat every seed and surface refinement as a separate planet. For each of seeds
-42 and 43, start fresh 16-step runs and stop at step 5 (1,427,500,000 Julian
-years). Prepare two repeatable sites from globe surface picks, one on the
-unlit side and one at the north pole. Keep the globe camera, section plane and
-scale, viewport, local camera and exposure fixed for comparisons of each site.
+42 and 43, start fresh runs with [10 s steps](../@app/test/planet/boundaries.py)
+and stop at step 5 (50 s). Prepare two repeatable sites from globe surface
+picks, one on the unlit side and one at the north pole. Keep the globe camera,
+section plane and scale, viewport, local camera and exposure fixed for
+comparisons of each site.
 Retain the PNG and the matching MCP observations. Open the frame before reading
 its state and check its run, revision, exact clock and view against the query.
 
@@ -58,46 +59,107 @@ its state and check its run, revision, exact clock and view against the query.
   On the restarted route, the first pole visit occurs in the fresh process
   after loading the save. That process then returns to the unlit site.
   Compare the serialized physical state immediately after reopening, after
-  the route, at k = 6, on entering Day Time and after the first 1/128 s interval.
-  Compare the local visits at k = 5 and in Day Time. The
+  the route and at k = 6 (60 s). Compare the local visits at k = 5. With a
+  [separate terminal archive](motion-live.md#other-production-checks-and-limits),
+  also compare the Day Time visits and the physical state at entry and
+  after the first 1/128 s interval. The
   [archive format](planet-archive.md#binary-layout-version-2) defines the byte
   ranges included. Ignore only the process-local writer identity and validate
   the checksum before comparing the payload. Whole-field comparisons in memory,
   full per-coordinate region comparisons and delayed changes of occupancy belong
   to the independent native tests.
 
-Run the short engine controls with `mise run test-engine`. The independent
-[visit replay](../@app/test/voxel-replay/VoxelVisitTestsMain.cpp) uses one
-Deep Time step. It visits k = 0 in both orders and compares the state with
-the unvisited run before taking the step that can refine the partition.
-It repeats both uninterrupted routes at k = 1. After completing the pole-first
-route, it starts a separate route at the pole with a fresh stream, saves and
-restores the v2 archive, then uses a new stream to visit the meridian and return
-to the pole. It compares the whole in-memory state, a refined owner outside the
-streamed site when present, every streamed voxel's occupancy, contributions
-and texture, and the center ray pick. It checks the Day Time entry and the
-first 1/128 s interval against the unvisited run. A separate restore starts
-in Day Time. The runner also checks a
-split crop against its joined crop at both surface sites and compares geometric
-occupancy and component inventories against an exact S01 volume query. A second
-crop straddles the shared interior face of two actual refined children. Both
-children must contribute and the subdivision must create no exposed face there.
-The optical control independently projects each child's S04 state at the same
-exposed area as its parent. A delayed Jolt build must remain bound to its old
-source across a change of partition and the replacement of the run during
-restoration. The visit replay uses 1, 2 and 4 workers. The
-[S09g control](adaptive-replay.md#affine-control) reverses work order and
-checks a subsequent transfer that depends on the restored detail. With both
-seed and refinement omitted, the runner includes both seeds at every supported
-initial resolution and the standard resolution at zero mixing amplitude.
-Add `42 2` to repeat one configuration.
+## CPU replay
+
+Run the short engine controls with `mise run test-engine`. The
+[native replay](../@app/test/voxel-replay/VoxelVisitTestsMain.cpp)
+sets the Deep Time step count to N = 14,415,511,680,000,000 and computes
+the first 10 s. Run the two 200-volume checks from the repository root.
 
 ```sh
 mise -C @app exec -- xmake build -j 2 derivean-voxel-visit-tests
-.out/app/derivean-voxel-visit-tests .out/voxel-texture-visits
+.out/app/derivean-voxel-visit-tests .out/voxel-texture-visits 42 0
+.out/app/derivean-voxel-visit-tests .out/voxel-texture-visits 43 0
 ```
 
-## Measurements
+The last argument is the surface refinement. Omitting both numbers runs
+both seeds at all supported initial resolutions and seed 42 at the standard
+resolution with zero mixing amplitude.
+
+At k = 0 and k = 1 the unvisited run uses one worker. The meridian-first
+and pole-first routes use two and four workers respectively. Compare the
+physical fields bit for bit with the unvisited run. The two routes must also
+agree on every streamed voxel's occupancy, contributions and texture, the
+center ray's matter and support results and the S01 crossing. Read the
+first and last material owners independently, with the last centroid outside
+the loaded regions. After the pole-first route, visit the pole with a fresh
+stream, restore the v2 archive and visit the meridian and pole again.
+
+The [Day Time control](../@engine/test/planet-restart/FinalIntervalControl.hpp)
+uses the moving k = 1 inventory as an independent initial condition at k = N.
+The intervening history is untested. Verify the same local readings on
+entry, restore again in Day Time and compare the following 1/128 s of
+evolution with the unvisited control.
+
+At both sites the replay checks a split crop against its joined crop and
+compares occupancy and component masses with an exact S01 volume query.
+At k = 0 a [separate subdivision](../@app/test/voxel-replay/RefinedProjection.cpp)
+splits an exposed meridian owner at fixed time. Both children must contribute
+at the interior seam without exposing an internal face. Compare the actual
+surface textures before and after the split and project each child's S04
+state with the same exposed area as its parent. A delayed Jolt build must
+stay bound to its source across motion and restoration. The separate
+[S09g control](adaptive-replay.md#affine-control) reverses work order and
+checks a subsequent transfer that depends on the restored detail.
+
+### Surface displacement over 10 s
+
+[VisitPlanet](../@app/test/voxel-replay/VisitPlanet.cpp) retains the original
+globe center rays at longitude 0 and latitude 0 or π/2. For each ray with
+inward unit direction **d**, take the first S01 entry at both boundaries
+in fixed planet coordinates. Report (**p**₀ − **p**₁₀) · **d** in metres,
+positive outward. This measures a boundary along a line. Its material
+owner can change. The local 321 × 321 view recenters at each visit and
+picks a face on the 0.125 m grid separately.
+
+On `b524d013` with the 3D S07 solve, both seeds passed on macOS 27.0.1
+arm64 with 200 volumes and mixing amplitude 0.01. The two visit orders
+and both v2 restores reproduced the unvisited physical fields. Each
+separate split produced four children with unchanged binary32 textures.
+The CPU runs took 63.19 s and 31.19 s for seeds 42 and 43 respectively
+on a shared host, with peak resident sizes of 33.06 and 33.41 MB. The
+test binary had SHA-256
+`8832d02d382f1c359b2806c282b687c9d4635608112b7fc590d8870d62b5919e`.
+
+The initial globe crossings were at X = 6,377,632.667734 m on the meridian
+and Z = 6,250,471.215182 m at the pole. Read the fixed S01 changes from
+the replay log. For the other columns compare the local center ray's
+`pick.position`, `surface.owner` and `surface.temperature` in the
+[recorded fields](../@engine/test/planet-restart/FieldEvidence.hpp)
+under `initial-visits` and `deep-visits`. Use the X coordinate of the
+meridian face and Z of the polar face. At each site both local S01
+crossings sampled the same material owner and its current S04 state.
+
+| Seed | Site | Fixed S01 change (m) | Picked face change (m) | S01 owner | S04 temperature change (K) |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 42 | Meridian | −0.061050 | −0.125 | 196 | +0.000297 |
+| 42 | North pole | −0.061349 | −0.125 | 193 | +0.000103 |
+| 43 | Meridian | +0.110645 | 0 | 196 | −0.000010 |
+| 43 | North pole | +0.003916 | 0 | 193 | −0.000217 |
+
+At seed 43 the pole kept the same voxel. The meridian pick changed its
+Z index from −1 to 0 while the X face stayed at 6,377,632.750 m. Every
+center ray hit matter. None hit a verified support surface.
+The recorded digits describe differences within this model and resolution.
+Two rays give no estimate of motion across the whole surface.
+
+Historical runs at the same seed settings, volume count and interval gave
+different signed displacements. At `ff83979c` the meridian and pole pairs
+were (+408.510, −136.071) m for seed 42 and (+408.655, −136.080) m for seed
+43. At `45c33794` they were (+1.310, −5.435) m and (+1.401, −5.412) m
+respectively. Each revision starts from its own geometry and material state.
+
+## Production measurements
 
 Record the build commit, binary digest, platform, seed, refinement, physical
 boundary, viewport and route. Keep identical camera commands on the first pass
@@ -116,9 +178,10 @@ are separate test costs. A headless screenshot sweep measures the offscreen path
 Use the window run for visible-frame timings and record the backend and host
 conditions with results.
 
-## macOS arm64 results
+## Historical macOS arm64 production results
 
-All six configurations passed on a shared Apple M3 Max running macOS 27.0.1.
+The earlier 16-step driver passed all six configurations on a shared
+Apple M3 Max running macOS 27.0.1.
 The game used Metal offscreen at 1440 × 900. Source commit
 `50438513568476a8e5b7b189a7189fbb4939165e` and binary SHA-256
 `cde89a4047a640a4cf7542dcf562583f0df69cab6851b42a0677c88169bdcd63`.
