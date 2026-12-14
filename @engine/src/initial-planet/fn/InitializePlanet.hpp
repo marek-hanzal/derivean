@@ -41,6 +41,8 @@ namespace derivean::engine::initialPlanet {
     auto& planet = attempt.bindings.result;
     planet.sample = std::move(attempt.published);
     planet.counts = attempt.counts;
-    return Initialization{std::move(planet), parameters, attempt.bindings.balance};
+    auto& equilibrium = attempt.bindings.equilibrium;
+    return Initialization{std::move(planet), parameters, attempt.bindings.balance, std::move(equilibrium.occupied),
+                          equilibrium.relaxationIterations};
 }
 } // namespace derivean::engine::initialPlanet

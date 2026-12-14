@@ -31,6 +31,10 @@ struct Source {
         return report;
     }
 
+    [[nodiscard]] bool hasUnboundMotion() const {
+        return unboundMotion;
+    }
+
     [[nodiscard]] std::optional<std::uint64_t> runIdentity() const {
         return identity;
     }
@@ -64,6 +68,7 @@ struct Source {
 
   private:
     bool unboundMaterial;
+    bool unboundMotion = false;
     const simulation::motion::MotionReport* report = nullptr;
     std::optional<std::uint64_t> identity{};
 };

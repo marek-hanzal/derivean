@@ -68,13 +68,33 @@ bool sharedCorner(bool reverse) {
     const auto velocity = checked(motion::motionVelocities(fields), "read shared corner");
     const std::size_t middle = reverse ? 2 : 0;
     const auto site = fields.extents[middle].cornersMeters[0];
-    for (std::size_t other : {std::size_t{1}, 2 - middle}) {
-        compare(fields.extents[other].cornersMeters[0], site, rounding * 2, "shared impact location (m)");
-    }
-    const double openingX = velocity.at(middle)[0].coordinateX - velocity.at(1)[0].coordinateX;
-    const double openingZ = velocity.at(middle)[0].coordinateZ - velocity.at(2 - middle)[0].coordinateZ;
-    require(openingX > 0 && openingZ > 0,
-            std::format("shared corner still closing, opening rates X {} and Z {} m/s", openingX, openingZ));
+    const auto checkOpening = [&](std::size_t first, std::size_t second, Vector3Double axis) {
+        const auto& positive = fields.extents[first].cornersMeters;
+        const auto& negative = fields.extents[second].cornersMeters;
+        compare(positive[0], site, rounding * 2, "shared impact location (m)");
+        compare(negative[0], site, rounding * 2, "shared impact location (m)");
+        // Tilt the separating plane towards the relative velocity. By Cauchy-Schwarz, all
+        // six other vertices keep at least half their original clearance from the plane.
+        double margin = std::numeric_limits<double>::infinity();
+        double radius = 0;
+        for (std::size_t corner = 1; corner < 4; ++corner) {
+            for (const auto arm :
+                 {world::subtractVectors(positive[corner], site), world::subtractVectors(site, negative[corner])}) {
+                margin = std::min(margin, world::computeDotProduct(arm, axis));
+                radius = std::max(radius, world::computeVectorLength(arm));
+            }
+        }
+        require(margin > 2 * rounding, "contact plane does not isolate a shared vertex");
+        const auto relative = world::subtractVectors(velocity.at(first)[0], velocity.at(second)[0]);
+        const auto tilt = world::scaleVector(world::normalizeVector(relative), margin / (2 * radius));
+        const auto normal = world::normalizeVector(world::addVectors(axis, tilt));
+        const double opening = world::computeDotProduct(normal, relative);
+        require(opening > rounding * 8,
+                std::format("shared corner {}/{} failed to open at {} m/s", first, second, opening));
+    };
+    checkOpening(middle, 1, {1, 0, 0});
+    checkOpening(middle, 2 - middle, {0, 0, 1});
+    checkOpening(1, 2 - middle, world::normalizeVector({-1, 0, 1}));
     return true;
 }
 } // namespace
