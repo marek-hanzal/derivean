@@ -146,8 +146,9 @@ step 5 of 8. The 800-volume
 reading also matched the direct CPU measurement at step 0. For all three
 grids the center remained at the origin and the equal-volume radius remained
 6,295,578.911 m. The different depths reflect the independently resolved
-faceted surfaces. For the [corrected S07](motion-live.md#corrected-s07-on-200-volumes)
-the initial equal-volume radius at 200 volumes was 6,307,097.577 m.
+faceted surfaces. At 200 volumes the initial equal-volume radius was
+6,307,097.577 m on [`45c33794`](motion-live.md#corrected-s07-on-200-volumes)
+and 6,309,824.749 m on [`455d2b41`](motion-live.md#relaxed-initial-geometry).
 
 | Volumes | Point | Depth m | Temperature K | Iron mass % |
 | ---: | ---: | ---: | ---: | ---: |
