@@ -3,17 +3,15 @@
 #include "calculation-graph/schema/CalculationDecision.hpp"
 #include "interval/fn/Intervals.hpp"
 #include "interval/schema/IntervalPosition.hpp"
-#include "material-geometry/schema/SpaceBox.hpp"
 #include "refinement-budget/fn/SelectRefinements.hpp"
 #include "refinement-budget/schema/RefinementCandidate.hpp"
-#include "refinement-graph/fn/FindRefinementOwners.hpp"
+#include "refinement-graph/fn/InspectRefinementOwners.hpp"
+#include "refinement-graph/fn/MatterCopyWork.hpp"
+#include "refinement-graph/schema/RefinementOwnerSearch.hpp"
 #include "refinement-graph/schema/RefinementPlan.hpp"
-#include "refinement-request/fn/RefinementRegion.hpp"
 #include "refinement-request/schema/RefinementChange.hpp"
-#include <array>
-#include <cstdint>
+#include <algorithm>
 #include <expected>
-#include <map>
 #include <memory>
 #include <optional>
 #include <tuple>
@@ -23,11 +21,6 @@
 namespace derivean::simulation::refinement {
 namespace {
 using Planned = decltype(PlanOutput::value);
-
-auto supportKey(world::SpaceBox region) {
-    return std::array{region.lowerMeters.coordinateX, region.lowerMeters.coordinateY, region.lowerMeters.coordinateZ,
-                      region.upperMeters.coordinateX, region.upperMeters.coordinateY, region.upperMeters.coordinateZ};
-}
 
 Planned select(const MatterInput& matter, const IntervalInput& frame, const ParametersInput& parameters) {
     const auto frameStart = interval::positionIdentity({frame.value.interval, {0, 1}});
@@ -46,15 +39,10 @@ Planned select(const MatterInput& matter, const IntervalInput& frame, const Para
     if (candidates.size() > parameters.value->maximumRequests) {
         return std::unexpected("sample refinement request limit exhausted");
     }
-    auto remaining = parameters.value->remaining;
-    using Owners = std::shared_ptr<const std::vector<std::uint32_t>>;
-    std::vector<Owners> owners;
-    owners.reserve(candidates.size());
+    std::vector<RefinementOwners> owners(candidates.size());
     std::vector<std::optional<interval::IntervalPosition>> futureStarts;
     futureStarts.reserve(candidates.size());
-    std::map<std::array<double, 6>, Owners> ownersBySupport;
-    for (auto& candidate : candidates) {
-        auto& selectedOwners = owners.emplace_back();
+    for (const auto& candidate : candidates) {
         auto& futureStart = futureStarts.emplace_back();
         const auto& request = candidate.request;
         const interval::IntervalPosition requestStart{request.interval, {0, 1}};
@@ -64,37 +52,24 @@ Planned select(const MatterInput& matter, const IntervalInput& frame, const Para
             *end > *frameEnd) {
             return std::unexpected("refinement request interval is outside the active interval");
         }
-        if (!validRefinementRegion(request.region)) {
-            return std::unexpected("invalid refinement accuracy or read region");
-        }
-        if (request.change.axis != RefinementAxis::space || !request.evidence.refinementAvailable) {
-            continue;
-        }
         if (*start != *frameStart) {
             futureStart = requestStart;
-            continue;
-        }
-        auto found = ownersBySupport.try_emplace(supportKey(request.region.accuracy));
-        if (found.second) {
-            auto affected = findRefinementOwners(matter.value, request.region.accuracy, remaining.work);
-            if (!affected) {
-                return std::unexpected(affected.error());
-            }
-            found.first->second = std::make_shared<const std::vector<std::uint32_t>>(std::move(*affected));
-        }
-        selectedOwners = found.first->second;
-        if (selectedOwners->empty()) {
-            candidate.request.evidence.refinementAvailable = false;
-            candidate.request.evidence.reason += " (the accuracy region contains no refinable matter)";
         }
     }
-    auto selection = selectRefinements(candidates, remaining);
+    auto remaining = parameters.value->remaining;
+    // S03 also needs to copy the accepted inventory and its index when it publishes the sample.
+    remaining.work -= std::min(remaining.work, matterCopyWork(*matter.value));
+    RefinementOwnerSearch search{matter.value, candidates, futureStarts, owners};
+    auto selection = selectRefinements(candidates, remaining, [&](auto group, auto availableTests) {
+        return inspectRefinementOwners(search, group, availableTests);
+    });
     if (!selection) {
         return std::unexpected(selection.error());
     }
-    return std::make_shared<const RefinementPlan>(
-        RefinementPlan{matter.value, std::move(candidates), std::move(*selection), std::move(owners),
-                       std::move(futureStarts), parameters.value->remaining.work - remaining.work});
+    const auto candidateTests = selection->inspectionWork;
+    return std::make_shared<const RefinementPlan>(RefinementPlan{matter.value, std::move(candidates),
+                                                                 std::move(*selection), std::move(owners),
+                                                                 std::move(futureStarts), candidateTests});
 }
 
 graph::CalculationDecision selectCut(const RefinementPlan& plan) {
