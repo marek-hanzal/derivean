@@ -83,6 +83,8 @@ void checkRejections(int& failures) {
 int runInitialInventoryTests() {
     using namespace initialControls;
     int failures = 0;
+    requireSimulationCondition(failures, initialPlanet::Parameters{} == original,
+                               "Original #471 default inputs: 5.97217e24 kg, 30/70, 2400 K");
     for (const auto& parameters : variants(original)) {
         checkInventory(failures, parameters);
     }
