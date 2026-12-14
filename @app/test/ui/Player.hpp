@@ -51,6 +51,7 @@ struct Player {
         return *prepared;
     }
 
+    // PlanetControl retains the submitted frame even while setup hides it. Another submission can release it.
     const PlanetFrame& update() const {
         return *submit();
     }
