@@ -53,6 +53,23 @@ void checkRoute() {
                 positionErrorMeters, directionError, pixelMeters / 4);
 }
 
+void checkRepeatedLook() {
+    const auto outward = world::normalizeVector({15.3, -4.7, 9.3});
+    const auto right = world::normalizeVector(world::computeCrossProduct(outward, {0, 1, 0}));
+    FlightState state{world::scaleVector(outward, radiusMeters), right, outward};
+    constexpr unsigned turns = 100'000;
+    constexpr double turnRadians = 0.001;
+    for (unsigned index = 0; index < turns; ++index) {
+        state = checked(moveFlight(state, {}, {.turnRightRadians = turnRadians}));
+    }
+    const auto expected = world::addVectors(
+        world::scaleVector(right, std::cos(turns * turnRadians)),
+        world::scaleVector(world::computeCrossProduct(outward, right), -std::sin(turns * turnRadians)));
+    compare(difference(state.right, expected), 0, "repeated yaw [unit chord]",
+            16 * turns * std::numeric_limits<double>::epsilon());
+    require(!moveFlight(state, {}, {.outward = 1, .elapsedSeconds = 1e40}), "accepted an unresolved eye position");
+}
+
 void checkControls() {
     const auto site = checked(voxelView::makeView({0, 0, radiusMeters}, {0, 0, 1}));
     const auto initial = checked(beginFlight(site, {}));
@@ -159,6 +176,7 @@ void checkDepth() {
 bool checkFlightCamera() {
     try {
         checkRoute();
+        checkRepeatedLook();
         checkControls();
         checkPixels({37, 64, 1440, 724});
         checkPixels({0, 128, 2880, 1448});
