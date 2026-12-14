@@ -14,6 +14,7 @@ struct MomentumAccounting {
     double absolutePressureImpulse = 0;
     double absoluteGravityImpulse = 0;
     double absoluteAngularMomentum = 0;
+    double angularCoordinateAllowance = 0;
     double centerTransportAllowance = 0;
 };
 } // namespace derivean::simulation::motion::detail

@@ -16,7 +16,8 @@ namespace derivean::engine::planetRun {
 namespace {
 PlanetModel::Result describe(Snapshot state, const Snapshot* previous = nullptr,
                              const execution::ExecutionCounts& counts = {},
-                             std::optional<double> remapAllowanceJoules = std::nullopt) {
+                             std::optional<double> remapAllowanceJoules = std::nullopt,
+                             const world::MaterialFields* motionStart = nullptr) {
     const auto& matter = state.sample->matter;
     const auto count = matter->fields->extents.size();
     if (!state.material.belongsTo(matter->fields) || state.material.size() != count ||
@@ -32,7 +33,7 @@ PlanetModel::Result describe(Snapshot state, const Snapshot* previous = nullptr,
     state.reference = std::move(*reference);
     auto snapshot = std::make_shared<Snapshot>(std::move(state));
     if (previous) {
-        planetInterval::recordCommittedInterval(*previous, *snapshot, counts, remapAllowanceJoules);
+        planetInterval::recordCommittedInterval(*previous, *snapshot, counts, remapAllowanceJoules, motionStart);
     }
     return snapshot;
 }
@@ -70,7 +71,7 @@ PlanetModel::Result publishMotion(const Snapshot& base, seededPlanet::Store::Vie
                      base.version,
                      base.initialPointCount,
                      std::make_shared<const motion::MotionReport>(std::move(bindings.history.report))},
-                    &base, counts, bindings.remapAllowanceJoules);
+                    &base, counts, bindings.remapAllowanceJoules, bindings.motionStart());
 }
 } // namespace
 

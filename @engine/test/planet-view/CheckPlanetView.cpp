@@ -160,11 +160,9 @@ void checkSection(const planetRun::Snapshot& snapshot, View view) {
         compareReading(checked(inspect(source, picked)), directReading(snapshot, picked));
         for (std::uint32_t point = 0; point < source.material.size(); ++point) {
             const auto expected = expectedValue(source, point, layer);
-            // The component ratios and hypot versus sqrt(dot) round in different orders.
-            const auto tolerance =
-                layer == Layer::iron || layer == Layer::liquid || layer >= Layer::pressureAcceleration
-                    ? 4 * epsilon * expected
-                    : 0.;
+            // Allow rounding of the independent norm's products, additions and square root versus hypot.
+            const bool rounded = layer == Layer::iron || layer == Layer::liquid || layer >= Layer::pressureAcceleration;
+            const auto tolerance = rounded ? 4 * epsilon * expected : 0.;
             compare(cut.valuesByPoint[point], expected, std::format("section point {} {}", point, cut.scale.unit),
                     tolerance);
         }

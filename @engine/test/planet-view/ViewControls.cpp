@@ -168,6 +168,7 @@ void checkOffsetSection(const planetView::Source& source) {
 
 void checkViewControls() {
     checkNeighborhoods();
+    checkMotionReadings();
     using namespace planetView;
     const auto layers = simulation::test::separatedLayers();
     const auto matter = checked(world::makeMatterView(layers, 1, simulation::test::controlLayout));

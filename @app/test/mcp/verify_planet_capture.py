@@ -4,6 +4,7 @@ from pathlib import Path
 
 from mcp_client import connected, discover, game_process
 from verify_local_terrain import verify_local_frame
+from verify_motion import LAYERS, verify_initial_motion, verify_interval, verify_motion_layers, verify_vacuum_motion
 from verify_neighborhoods import verify_inspector_neighborhoods
 from verify_planet_control import IDENTITY, MAXIMUM, START, boundary, paused, start_planet
 from verify_section import verify_orientation, verify_section
@@ -11,7 +12,8 @@ from verify_section import verify_orientation, verify_section
 
 def verify_captures(binary):
     with game_process(binary) as (_, endpoint), connected(endpoint) as client:
-        discover(client)
+        schemas = discover(client)
+        assert LAYERS.keys() <= set(schemas["game_set_view"]["properties"]["layer"]["enum"])
         start = start_planet(client, {**START, "seed": MAXIMUM})
         run = start["runIdentity"]
         state = paused(client, run, 0)
@@ -26,11 +28,12 @@ def verify_captures(binary):
         assert all(image[key] == state[key] for key in IDENTITY)
         assert image["initializationVersion"] == state["initializationVersion"]
         verify_inspector_neighborhoods(client, image)
+        initial_report = verify_initial_motion(client, state)
         client.call("game_set_view", {"positionMeters": [0, 0, 20_000_000], "section": False})
         client.call("game_advance", {**boundary(state), "steps": 1})
         advanced = paused(client, run, 1)
         assert advanced["elapsedSeconds"] == "100" and advanced["view"] != image["view"], advanced
-        assert not client.call("game_query")["reading"]["occupied"]
+        verify_vacuum_motion(client.call("game_query"))
         presented = client.call("game_get_state")["presented"]
         assert all(image[key] == value for key, value in presented.items())
         assert presented["reading"] == image["reading"] and presented["step"] == "0"
@@ -42,6 +45,8 @@ def verify_captures(binary):
         assert not new_image["reading"]["occupied"]
         verify_inspector_neighborhoods(client, new_image)
         assert all(reading["occupiedCubicMeters"] == 0 for reading in new_image["neighborhoods"])
+        report = verify_interval(client, state, advanced, initial_report)
+        verify_motion_layers(client, advanced, report)
         # Check the unsigned jump cap on acceptance, then cancel the unfinished run.
         capped = client.call("game_advance", {**boundary(advanced), "steps": MAXIMUM})
         assert capped["targetStep"] == advanced["stepCount"] and capped["phase"] == "running", capped

@@ -1,177 +1,157 @@
 #include "planet-restoration/fn/PartitionedSupports.hpp"
-#include "material-geometry/fn/ScaledInteger.hpp"
-#include "material-subdivision/fn/SubdivideMaterialVolume.hpp"
-#include "matter-field/fn/ExactMaterialField.hpp"
-#include "matter-refinement/schema/MatterRefinementLimits.hpp"
 #include "matter/fn/MaterialFields.hpp"
-#include "planet-run/fn/CompositionRefinement.hpp"
+#include "matter/fn/MaterialTotals.hpp"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <format>
+#include <limits>
+#include <map>
 #include <optional>
+#include <set>
 
 namespace derivean::engine::planetRestoration {
 namespace {
-using world::MaterialVolume;
+using Position = std::array<double, 3>;
+using Edge = std::array<Position, 2>;
+using Corners = std::array<Position, 4>;
+using Incidence = std::map<Position, std::set<std::size_t>>;
+using Siblings = std::pair<std::size_t, std::size_t>;
 
-std::optional<MaterialVolume> recoverParent(const MaterialVolume& firstChild,
-                                            std::span<const MaterialVolume> appended) {
-    const auto& first = firstChild.cornersMeters;
-    const auto& second = appended.front().cornersMeters;
-    std::array<std::size_t, 4> differences{};
-    std::size_t differentCount = 0;
-    for (std::size_t corner = 0; corner < first.size(); ++corner) {
-        if (first[corner] != second[corner]) {
-            differences[differentCount++] = corner;
-        }
-    }
-    if (differentCount != 2) {
-        return std::nullopt;
-    }
-
-    MaterialVolume parent = firstChild;
-    const auto firstDifference = differences[0];
-    const auto secondDifference = differences[1];
-    if (appended.size() == 1) {
-        if (first[secondDifference] != second[firstDifference]) {
-            return std::nullopt;
-        }
-        parent.cornersMeters[secondDifference] = second[secondDifference];
-    } else {
-        if (firstDifference != 0 || secondDifference != 1 || first[0] != second[1]) {
-            return std::nullopt;
-        }
-        parent.cornersMeters[0] = second[0];
-    }
-
-    // S09e uses equal resolution scales for this graph. Reapply the exact geometry rule to the inferred
-    // support, then match every stored corner and child in order. Never use these supports as matter.
-    const auto subdivision = world::subdivideMaterialVolume(parent, {1, 1, 1});
-    const auto sameCorners = [](const MaterialVolume& left, const MaterialVolume& right) {
-        return left.cornersMeters == right.cornersMeters;
-    };
-    if (!subdivision || subdivision->count != 1 + appended.size() ||
-        !sameCorners(firstChild, subdivision->extents.front()) ||
-        !std::ranges::equal(appended, subdivision->children().subspan(1), sameCorners)) {
-        return std::nullopt;
-    }
-    return parent;
+bool sameComposition(const world::MaterialFields& fields, Siblings pair, double tolerance) {
+    const auto left = world::pointComponents(fields, pair.first);
+    const auto right = world::pointComponents(fields, pair.second);
+    const auto leftMass = world::componentMassKilograms(left);
+    const auto rightMass = world::componentMassKilograms(right);
+    return std::ranges::equal(left, right, [&](const auto& original, const auto& other) {
+        return original.component == other.component &&
+               std::abs(original.kilograms / leftMass - other.kilograms / rightMass) <= tolerance;
+    });
 }
 
-bool sameUniformInventory(const world::MaterialFields& fields, std::size_t first, std::size_t other,
-                          const world::ExactMaterialFieldNumber& firstVolume,
-                          const world::ExactMaterialFieldNumber& otherVolume) {
-    // Two rounded restrictions of one source may each spend the S09e local relative error budget.
-    constexpr auto limits = world::MatterRefinementLimits{};
-    const auto tolerance = world::rationalCoordinate(limits.relativeTolerance);
-    const auto consistent = [&](double firstIntegral, double otherIntegral) {
-        const world::ExactMaterialFieldNumber scaledFirst = world::rationalCoordinate(firstIntegral) * otherVolume;
-        const world::ExactMaterialFieldNumber scaledOther = world::rationalCoordinate(otherIntegral) * firstVolume;
-        return abs(scaledFirst - scaledOther) * (1 - tolerance) <=
-               2 * tolerance * std::max(abs(scaledFirst), abs(scaledOther));
-    };
-    return std::ranges::equal(world::pointComponents(fields, first), world::pointComponents(fields, other),
-                              [&](const auto& left, const auto& right) {
-                                  return left.component == right.component &&
-                                         consistent(left.kilograms, right.kilograms);
-                              }) &&
-           consistent(fields.internalEnergyJoules[first], fields.internalEnergyJoules[other]);
+// bisectMaterialVolume replaces the higher slot in the retained child and the lower in the appended one.
+// The inserted vertex may have moved off the original segment. Its identity survives at both slots.
+std::optional<Edge> splitEdge(const Corners& retained, const Corners& appended, Position inserted) {
+    const auto first = std::ranges::find(appended, inserted);
+    const auto second = std::ranges::find(retained, inserted);
+    if (first == appended.end() || second == retained.end()) {
+        return std::nullopt;
+    }
+    const auto lower = static_cast<std::size_t>(first - appended.begin());
+    const auto upper = static_cast<std::size_t>(second - retained.begin());
+    if (lower >= upper || retained[lower] == appended[upper]) {
+        return std::nullopt;
+    }
+    for (std::size_t corner = 0; corner < 4; ++corner) {
+        if (corner != lower && corner != upper && retained[corner] != appended[corner]) {
+            return std::nullopt;
+        }
+    }
+    Edge edge{retained[lower], appended[upper]};
+    std::ranges::sort(edge);
+    return edge;
 }
 
-struct Partition {
-    MaterialVolume parent;
-    std::size_t firstChild;
-    std::size_t appendedChildCount;
-};
-
-std::expected<Partition, std::string> findPartition(std::span<const MaterialVolume> extents, std::size_t searchStart,
-                                                    std::size_t initialPointCount, std::size_t appendedStart) {
-    std::optional<Partition> match;
-    // Edge bisection appends one child. Interior coning appends three.
-    for (std::size_t appendedCount : {1, 3}) {
-        if (appendedCount > extents.size() - appendedStart) {
-            continue;
+std::vector<Siblings> sharedEdge(const Incidence& owners, std::span<const Corners> corners, Position inserted,
+                                 std::size_t initialPointCount) {
+    const auto& incident = owners.at(inserted);
+    if (incident.empty() || incident.size() % 2 != 0) {
+        return {};
+    }
+    // A conforming repair splits every owner of this edge at once. S09e visits those owners in
+    // ascending index order, retaining the lower half of these slots and appending the upper half.
+    auto retained = incident.begin();
+    auto appended = std::next(retained, static_cast<std::ptrdiff_t>(incident.size() / 2));
+    std::optional<Edge> common;
+    std::vector<Siblings> result;
+    for (; appended != incident.end(); ++appended, ++retained) {
+        if (*appended < initialPointCount) {
+            return {};
         }
-        const auto appended = extents.subspan(appendedStart, appendedCount);
-        for (std::size_t first = searchStart; first < initialPointCount; ++first) {
-            if (const auto parent = recoverParent(extents[first], appended)) {
-                if (match) {
-                    return std::unexpected(std::format("Ambiguous S09e sibling geometry at point {}", appendedStart));
-                }
-                match = Partition{*parent, first, appendedCount};
+        const auto edge = splitEdge(corners[*retained], corners[*appended], inserted);
+        if (!edge || (common && *common != *edge)) {
+            return {};
+        }
+        common = edge;
+        result.emplace_back(*retained, *appended);
+    }
+    // A missing pair can leave an intact copy of the bisected edge in the same fan.
+    for (const auto point : owners.at(common->front())) {
+        if (owners.at(common->back()).contains(point)) {
+            return {};
+        }
+    }
+    return result;
+}
+
+void foldEdge(Incidence& owners, std::span<Corners> corners, Position inserted, std::span<const Siblings> pairs) {
+    for (const auto& [retained, appended] : pairs) {
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            const auto position = corners[appended][corner];
+            owners.at(position).erase(appended);
+            if (corners[retained][corner] == inserted) {
+                corners[retained][corner] = position;
+                owners.at(position).insert(retained);
             }
         }
+        corners[appended] = {};
     }
-    if (!match) {
-        return std::unexpected(
-            std::format("Missing S09e sibling or invalid child geometry at point {}", appendedStart));
-    }
-    return *match;
-}
-
-bool shareFace(const MaterialVolume& first, const MaterialVolume& second) {
-    return std::ranges::count_if(first.cornersMeters, [&](world::Vector3Double corner) {
-               return std::ranges::contains(second.cornersMeters, corner);
-           }) == 3;
+    owners.erase(inserted);
 }
 } // namespace
 
-std::expected<std::vector<world::MaterialVolume>, std::string> recoverSupports(const world::MaterialFields& fields,
-                                                                               std::span<const std::size_t> layers,
-                                                                               std::size_t initialPointCount) {
-    const auto pointCount = fields.extents.size();
-    if (pointCount < initialPointCount || pointCount - initialPointCount > planetRun::maximumAddedCompositionPoints) {
-        return std::unexpected(std::format("Planet has {} actual tetrahedra for {} initial supports; S09f allows at "
-                                           "most {} added children",
-                                           pointCount, initialPointCount, planetRun::maximumAddedCompositionPoints));
+std::expected<void, std::string> checkPartition(const world::MaterialFields& fields,
+                                                std::span<const std::size_t> layers, std::size_t initialPointCount) {
+    const auto count = fields.extents.size();
+    if (count < initialPointCount || count != layers.size()) {
+        return std::unexpected("Incomplete S09e motion partition");
     }
-    auto extents = std::span(fields.extents);
-    const auto initial = extents.first(initialPointCount);
-    std::vector<MaterialVolume> supports(initial.begin(), initial.end());
-    if (pointCount == initialPointCount) {
-        return supports;
+    if (count == initialPointCount) {
+        return {};
     }
-
-    std::array<std::size_t, planetRun::compositionInterfaceOwners> firstChildren{};
-    std::size_t appended = initialPointCount;
-    std::size_t searchStart = 0;
-    for (auto& first : firstChildren) {
-        if (appended == pointCount) {
-            return std::unexpected("Incomplete S09f partition of the two incident supports");
+    // Check incidence on a private copy only. No parent is ever used to evaluate a physical property.
+    std::vector<Corners> corners(count);
+    Incidence owners;
+    for (std::size_t point = 0; point < count; ++point) {
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            const auto& [coordinateX, coordinateY, coordinateZ] = fields.extents[point].cornersMeters[corner];
+            const Position position{coordinateX, coordinateY, coordinateZ};
+            corners[point][corner] = position;
+            owners[position].insert(point);
         }
-        const auto partition = findPartition(extents, searchStart, initialPointCount, appended);
-        if (!partition) {
-            return std::unexpected(partition.error());
+    }
+    // A common homogeneous parent gives identical component shares. Allow one rounding of each
+    // mass per generation on both lineages, plus two compensated totals and two divisions.
+    const auto tolerance =
+        (8 + 2 * static_cast<double>(count - initialPointCount)) * std::numeric_limits<double>::epsilon();
+    for (std::size_t end = count; end > initialPointCount; --end) {
+        const auto point = end - 1;
+        if (corners[point] == Corners{}) {
+            continue;
         }
-        first = partition->firstChild;
-        const auto firstVolume = world::exactMaterialFieldGeometry(extents[first]).volumeCubicMeters;
-        const auto parentVolume = world::exactMaterialFieldGeometry(partition->parent).volumeCubicMeters;
-        const world::ExactMaterialFieldNumber maximumChildVolume =
-            parentVolume * world::rationalCoordinate(planetRun::maximumChildVolumeFraction);
-        if (firstVolume > maximumChildVolume) {
-            return std::unexpected(std::format("S09e child {} exceeds the support volume fraction", first));
-        }
-        for (std::size_t child = appended; child < appended + partition->appendedChildCount; ++child) {
-            const auto childVolume = world::exactMaterialFieldGeometry(extents[child]).volumeCubicMeters;
-            if (childVolume > maximumChildVolume) {
-                return std::unexpected(std::format("S09e child {} exceeds the support volume fraction", child));
-            }
-            if (layers[child] != layers[first] ||
-                !sameUniformInventory(fields, first, child, firstVolume, childVolume)) {
-                return std::unexpected(std::format("S09e child {} and sibling {} disagree on layer, component "
-                                                   "density or internal energy density",
-                                                   child, first));
+        std::vector<Siblings> pairs;
+        Position inserted{};
+        for (std::size_t lower = 0; lower < 3; ++lower) {
+            const auto vertex = corners[point][lower];
+            auto candidate = sharedEdge(owners, corners, vertex, initialPointCount);
+            if (!candidate.empty()) {
+                if (!pairs.empty()) {
+                    return std::unexpected(std::format("Ambiguous S09e motion edge at point {}", point));
+                }
+                pairs = std::move(candidate);
+                inserted = vertex;
             }
         }
-        supports[first] = partition->parent;
-        appended += partition->appendedChildCount;
-        // S09e sorts source owners before appending each group (MatterRefinement::changes).
-        searchStart = first + 1;
+        if (pairs.empty()) {
+            return std::unexpected(std::format("Incomplete S09e motion edge at point {}", point));
+        }
+        for (const auto& pair : pairs) {
+            if (layers[pair.first] != layers[pair.second] || !sameComposition(fields, pair, tolerance)) {
+                return std::unexpected(std::format("Inconsistent S09e layer or composition at point {}", pair.second));
+            }
+        }
+        foldEdge(owners, corners, inserted, pairs);
     }
-    const auto [first, second] = firstChildren;
-    if (appended != pointCount || layers[first] != layers[second] || !shareFace(supports[first], supports[second])) {
-        return std::unexpected("S09f requires two complete partitions of adjacent supports in the same layer");
-    }
-    return supports;
+    return {};
 }
 } // namespace derivean::engine::planetRestoration

@@ -15,7 +15,8 @@ std::optional<MaterialObservation> observeMaterial(const Source& source, const S
     if (!following && !reading.material) {
         return {};
     }
-    // A site may now be empty or have a different owner. S10 transports each volume in its own slot.
+    // S10 preserves slots. S09e replaces only the split parent with a smaller first child and
+    // appends the others. See extendPlanetLayers and docs/motion-view.md for the identity limit.
     const auto point = following ? origin->point : reading.material->point;
     if (point >= fields.extents.size()) {
         return {};
