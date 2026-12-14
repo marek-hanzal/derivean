@@ -204,7 +204,8 @@ void checkFailureAndFreshIdentity(const Directory& directory) {
         const auto failed = finished(storage, checked(storage.savePlanet(invalidDestination)), OperationPhase::failed);
         require(failed.run.snapshot == next.snapshot && !failed.operation->error.empty(),
                 "failed replacement displaced the current snapshot");
-        finished(storage, checked(storage.savePlanet(path)));
+        // Shut down immediately after acceptance. The fresh controller must find this save on disk.
+        static_cast<void>(checked(storage.savePlanet(path)));
     }
     std::vector<TransferStore::View> history;
     TransferRun run{TransferModel{history}};
@@ -233,8 +234,8 @@ bool checkPlanetStorage() try {
         checkReplacement(directory.path / "replace.planet", variant);
     }
     checkFailureAndFreshIdentity(directory);
-    std::puts(
-        "S09a | committed capture, exclusive storage, load replacement, failure recovery and fresh identity PASS");
+    std::puts("S09a | committed capture, exclusive storage, load replacement, failure recovery, shutdown save and "
+              "fresh identity PASS");
     return true;
 } catch (const std::exception& failure) {
     std::fprintf(stderr, "S09a storage failed | %s\n", failure.what());
