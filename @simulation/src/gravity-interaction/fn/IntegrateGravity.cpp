@@ -1,6 +1,7 @@
-#include "gravity/fn/IntegrateGravity.hpp"
 #include "gravity-interaction/fn/BodyInteraction.hpp"
 #include "gravity-interaction/fn/InteractionArithmetic.hpp"
+#include "gravity-tree/fn/IntegrateGravityTree.hpp"
+#include "gravity-tree/fn/Traversal.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 
 namespace derivean::simulation::gravity {
@@ -14,7 +15,9 @@ GravityBody centeredBody(const world::MaterialVolume& volume, double massKilogra
     return body;
 }
 
-using VectorSum = std::array<world::CompensatedSum, 3>;
+} // namespace
+
+namespace tree {
 
 void addContribution(VectorSum& total, world::Vector3Double contribution) {
     accumulate(total[0], contribution.coordinateX);
@@ -25,9 +28,43 @@ void addContribution(VectorSum& total, world::Vector3Double contribution) {
 world::Vector3Double resultant(const VectorSum& total) {
     return {combined(total[0]), combined(total[1]), combined(total[2])};
 }
-} // namespace
 
-std::expected<GravityMechanics, std::string> integrateGravity(const GravityView& field) {
+Status directInteraction(GravityTotals& totals, std::size_t first, std::size_t second) {
+    const auto& extents = totals.mechanics.field->fields->extents;
+    const auto pair = bodyInteraction(totals.bodies[first], totals.bodies[second], extents[first], extents[second]);
+    if (!pair || !resolvedNumbers(*pair)) {
+        return std::unexpected("Gravity pair " + std::to_string(first) + ", " + std::to_string(second) + ": " +
+                               (pair ? "unrepresentable result" : pair.error()));
+    }
+    accumulate(totals.energy, pair->energyJoules);
+    if (first == second) {
+        totals.mechanics.volumes[first].selfEnergyJoules = pair->energyJoules;
+        ++totals.statistics.selfInteractions;
+    } else {
+        addContribution(totals.forces[first], pair->forceOnFirstNewtons);
+        addContribution(totals.forces[second], scaleVector(pair->forceOnFirstNewtons, -1.0));
+        addContribution(totals.torques[first], pair->firstTorqueNewtonMeters);
+        addContribution(totals.torques[second], pair->secondTorqueNewtonMeters);
+        ++totals.statistics.directPairs;
+    }
+    return {};
+}
+
+Status direct(GravityTotals& totals) {
+    for (std::size_t first = 0; first < totals.bodies.size(); ++first) {
+        for (std::size_t second = first; second < totals.bodies.size(); ++second) {
+            if (auto status = directInteraction(totals, first, second); !status) {
+                return status;
+            }
+        }
+    }
+    return {};
+}
+} // namespace tree
+
+std::expected<GravityMechanics, std::string> integrateGravityTree(const GravityView& field, GravityMethod method,
+                                                                  GravityStatistics& statistics) {
+    statistics = {};
     if (!field || !field->fields || field->massesKilograms.size() != field->fields->extents.size()) {
         return std::unexpected("Missing or inconsistent gravity field");
     }
@@ -44,30 +81,19 @@ std::expected<GravityMechanics, std::string> integrateGravity(const GravityView&
     }
 
     GravityMechanics result{field, std::vector<VolumeGravity>(bodies.size()), 0};
-    std::vector<VectorSum> forces(bodies.size());
-    std::vector<VectorSum> torques(bodies.size());
-    world::CompensatedSum energy;
+    tree::GravityTotals totals{bodies, result, statistics, std::vector<tree::VectorSum>(bodies.size()),
+                               std::vector<tree::VectorSum>(bodies.size())};
+    constexpr std::size_t directLimit = 64;
+    const auto status =
+        method == GravityMethod::Direct || bodies.size() <= directLimit ? tree::direct(totals) : tree::traverse(totals);
+    if (!status) {
+        return std::unexpected(status.error());
+    }
     for (std::size_t first = 0; first < bodies.size(); ++first) {
         auto& current = result.volumes[first];
         current.centroidMeters = bodies[first].centroidMeters;
-        for (std::size_t second = first; second < bodies.size(); ++second) {
-            const auto pair = bodyInteraction(bodies[first], bodies[second], extents[first], extents[second]);
-            if (!pair || !resolvedNumbers(*pair)) {
-                return std::unexpected("Gravity pair " + std::to_string(first) + ", " + std::to_string(second) + ": " +
-                                       (pair ? "unrepresentable result" : pair.error()));
-            }
-            accumulate(energy, pair->energyJoules);
-            if (first == second) {
-                current.selfEnergyJoules = pair->energyJoules;
-                continue;
-            }
-            addContribution(forces[first], pair->forceOnFirstNewtons);
-            addContribution(forces[second], scaleVector(pair->forceOnFirstNewtons, -1.0));
-            addContribution(torques[first], pair->firstTorqueNewtonMeters);
-            addContribution(torques[second], pair->secondTorqueNewtonMeters);
-        }
-        current.forceNewtons = resultant(forces[first]);
-        current.torqueAboutCentroidNewtonMeters = resultant(torques[first]);
+        current.forceNewtons = tree::resultant(totals.forces[first]);
+        current.torqueAboutCentroidNewtonMeters = tree::resultant(totals.torques[first]);
         current.meanAccelerationMetersPerSecondSquared =
             scaleVector(current.forceNewtons, 1.0 / bodies[first].massKilograms);
         if (!finitePosition(current.forceNewtons) || !finitePosition(current.torqueAboutCentroidNewtonMeters) ||
@@ -75,10 +101,15 @@ std::expected<GravityMechanics, std::string> integrateGravity(const GravityView&
             return std::unexpected("Unrepresentable resultant on gravity source " + std::to_string(first));
         }
     }
-    result.potentialEnergyJoules = combined(energy);
+    result.potentialEnergyJoules = combined(totals.energy);
     if (!std::isfinite(result.potentialEnergyJoules)) {
         return std::unexpected("Unrepresentable total gravitational energy");
     }
     return result;
+}
+
+std::expected<GravityMechanics, std::string> integrateGravity(const GravityView& field) {
+    GravityStatistics statistics{};
+    return integrateGravityTree(field, GravityMethod::Automatic, statistics);
 }
 } // namespace derivean::simulation::gravity

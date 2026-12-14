@@ -62,6 +62,10 @@ The [previous implementation and its sources](https://github.com/marek-hanzal/de
 - **Temme, N. M. (2010, online edition accessed 2026).** [Numerical Methods, §3.5(v)](https://dlmf.nist.gov/3.5.v), *NIST Digital Library of Mathematical Functions*, equations 3.5.18–21. Gauss–Legendre nodes and weights for the independent [shape comparison](gravity-graph.md#independent-comparisons) on well-separated volumes.
 - **DeRivean project (2026).** [V5 S05](https://github.com/marek-hanzal/derivean/issues/469), GitHub Issues, two-sphere acceptance case. The controlled positions, probe and prescribed changes belong to the test target.
 
+## Mutual gravity of spatial groups
+
+- **Dehnen, W. (2014).** [A fast multipole method for stellar dynamics](https://arxiv.org/pdf/1405.2255), *Computational Astrophysics and Cosmology* 1, 1. Section 2.2.2, equations 5–10 and appendix A, equations 41, 46–48 and 52. The [gravity tree](gravity-tree.md) uses the dual tree walk, finite support radii and harmonic translations. The tetrahedron integrals, moving centers and integrated error bounds are derived for S01 below the linked contract.
+
 ## Calculation graph
 
 - **Kahn, A. B. (1962).** [Topological sorting of large networks](https://doi.org/10.1145/368996.369025), Communications of the ACM 5(11), 558–562. **Lee, E. A., & Seshia, S. A. (2017).** [Introduction to Embedded Systems, second edition, Appendix B, Algorithm B.1, p. 519](https://ptolemy.berkeley.edu/books/leeseshia/releases/LeeSeshia_DigitalV2_2.pdf#page=539), MIT Press. The ready set and elimination of incoming dependencies in `orderNodes`. DeRivean orders each ready set by operation name and keeps initial iteration dependencies separate from wake routes.
