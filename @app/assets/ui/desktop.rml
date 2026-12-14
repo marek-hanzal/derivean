@@ -23,6 +23,10 @@
             <div id="status">No planet available</div>
             <div id="reason" class="note"></div>
         </div>
+        <div id="mapOverlay">
+            <div id="observer"><div id="observerRing"></div><div id="heading"></div></div>
+            <div id="mapStatus" class="caption"></div>
+        </div>
         <div id="navigation" class="line">
             <button id="zoomOut">−</button><button id="zoomIn">+</button>
             <button id="resetView" class="quiet">Reset</button>
@@ -182,6 +186,8 @@
         </div>
         <div class="group">
             <div class="split"><div>Local terrain</div><span>V</span></div>
+            <div class="split"><div>Open map / return</div><span>Tab</span></div>
+            <div class="note">The turquoise ring shows your location. Its arrow shows your heading. The white ring marks the inspected site. Selecting a site leaves your camera in place.</div>
             <div class="split"><div>Pan local terrain</div><span>Shift + Drag / Arrows</span></div>
             <div class="split"><div>Return to globe or section</div><span>Esc / V</span></div>
             <div class="note">Select a place, then press V. Drag to orbit and view the terrain from the side. Zoom in to see individual 0.125 m voxels. Click a face to select it.</div>
@@ -197,7 +203,7 @@
             <div class="split"><div>Pause / resume</div><span>Space</span></div>
             <div class="split"><div>Enter a target</div><span>G</span></div>
             <div class="split"><div>Apply</div><span>Enter</span></div>
-            <div class="split"><div>Next control</div><span>Tab</span></div>
+            <div class="split"><div>Next control while editing</div><span>Tab</span></div>
             <div class="split"><div>Help</div><span>F1</span></div>
             <div class="split"><div>Scroll panel</div><span>PgUp / PgDn</span></div>
             <div class="split"><div>Back / Quit</div><span>Esc</span></div>

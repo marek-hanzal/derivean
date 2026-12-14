@@ -23,16 +23,35 @@ The [capture check](../@app/test/mcp/verify_planet_capture.py) uses seed
 `N = 14415511680000000`. The first step runs from revision 1 at 0 s to revision 2 at
 10 s. The last submitted pressure cut and its PNG must survive a new selection,
 a physical step and further reads until another frame is submitted. The client then
-checks a new view at `(0, 0, 20000000) m`. This vacuum site retains its S05 field
-and has no material velocity or owner work.
+checks a fixed vacuum site selected from the initial measurement. It retains
+its S05 field and has no material velocity or owner work.
+
+Use the initial equal-volume radius R and mass center C from `game_query`.
+The [cut check](../@app/test/mcp/verify_section.py) offsets C by R/2 along
++X and then +Y. The [exterior probe](../@app/test/mcp/verify_neighborhoods.py)
+sets X and Y to zero. It adds four reference radii and 500,000 m to the Z
+coordinate of C and rounds up to a whole metre for exact inspector cube spans.
+The queries must confirm that the site, both cubes and the 1 m sphere are empty.
+In `610ad597` the cut used fixed offsets of 3,000 km and the exterior probe
+used Z = 20,000 km.
+
+The whole dry body must report both component masses. At the occupied
+surface, check the local component fractions and phase sums against the
+measured owner.
 
 The socket check explicitly selects the [default division](architecture.md#desktop-lifecycle).
-The player can specify another `N` to change the duration per main step. In the
-separate 100 s control with `N = 1441551168000000` and 200 initial volumes,
-the second step was rejected when pressure exceeded the
+The player can specify another `N` to change the duration per main step.
+
+## Historical pressure rejection
+
+The [earlier S07/S08 control at `588e5bbf`](https://github.com/marek-hanzal/derivean/issues/474#issuecomment-7716701674)
+used seed 42, four layers, 200 initial volumes and 100 s per main step
+(`N = 1441551168000000`). Pressure exceeded the
 [S04 limit of 170 GPa](forsterite.md#range-and-purpose) near 110.842 s of
-physical time. The published boundary must remain at 100 s. Observing the
-first 10 s leaves the initial imbalance and the pressure limit unresolved.
+physical time. The second step was rejected. The last accepted boundary
+was 100 s. Zero mixing also encountered the pressure limit. This observation
+belongs to that initial state. Repeat the longer control after changing
+initialization. A 10 s sample alone cannot establish longer pressure coverage.
 
 ## Cross-checks on one revision
 

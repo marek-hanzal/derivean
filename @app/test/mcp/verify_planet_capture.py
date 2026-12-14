@@ -5,7 +5,7 @@ from pathlib import Path
 from mcp_client import connected, discover, game_process
 from verify_local_terrain import verify_local_frame
 from verify_motion import LAYERS, verify_initial_motion, verify_interval, verify_motion_layers, verify_vacuum_motion
-from verify_neighborhoods import verify_inspector_neighborhoods
+from verify_neighborhoods import vacuum_position, verify_inspector_neighborhoods
 from verify_planet_control import IDENTITY, MAXIMUM, START, boundary, paused, start_planet
 from verify_section import verify_orientation, verify_section
 
@@ -29,7 +29,8 @@ def verify_captures(binary):
         assert image["initializationVersion"] == state["initializationVersion"]
         verify_inspector_neighborhoods(client, image)
         initial_report = verify_initial_motion(client, state)
-        client.call("game_set_view", {"positionMeters": [0, 0, 20_000_000], "section": False})
+        outside = vacuum_position(image["reading"])
+        client.call("game_set_view", {"positionMeters": outside, "section": False})
         client.call("game_advance", {**boundary(state), "steps": 1})
         advanced = paused(client, run, 1)
         assert advanced["elapsedSeconds"] == "10" and advanced["view"] != image["view"], advanced
@@ -42,7 +43,7 @@ def verify_captures(binary):
         assert Path(new_image["path"]).read_bytes().startswith(b"\x89PNG")
         assert all(new_image[key] == advanced[key] for key in IDENTITY)
         assert new_image["initializationVersion"] == advanced["initializationVersion"] == image["initializationVersion"]
-        assert not new_image["reading"]["occupied"]
+        assert new_image["reading"]["positionMeters"] == outside and not new_image["reading"]["occupied"]
         verify_inspector_neighborhoods(client, new_image)
         assert all(reading["occupiedCubicMeters"] == 0 for reading in new_image["neighborhoods"])
         report = verify_interval(client, state, advanced, initial_report)

@@ -104,8 +104,9 @@ applies to the partition change alone. The following fields come from the
 2. Keep the diagnostics cursor, configuration, inventory and exact time.
    Use the initial resultant maximum's `centroidMeters` as `positionMeters`
    in `game_set_view` with `section: true` and `layer: "resultantAcceleration"`.
-   Save the fixed XYZ site. Read `game_query` with no arguments, then with
-   `halfWidthMeters: 100000`. Compare owners only on matching run and revision.
+   Read `game_query` with no arguments, then with `halfWidthMeters: 100000`.
+   Save the fixed XYZ site, reference radius, center of mass, depth and
+   composition at this revision. Compare owners only on matching run and revision.
 3. Issue `game_advance` with `steps: "1"` and the observed run and revision.
    Wait for the next paused boundary at 10 s. Pass the original cursor as
    `previous`. Check adjacency, coverage, work, balance and displacement.
@@ -120,23 +121,33 @@ applies to the partition change alone. The following fields come from the
    inferring prior work. Compare the next accepted step with the uninterrupted run.
 5. For sensitivity, repeat at the same resolution and fixed XYZ with mixing
    amplitude zero, then compare seeds 42 and 43 at the original amplitude.
-   Keep the reported times and active partitions. Trends guide investigation.
+   Keep the reported times and active partitions. Check occupancy and
+   composition in each run. After an initialization change, locate the site
+   again from the new geometry. A previous XYZ can have a different depth
+   or lie in vacuum. Trends guide investigation.
    Physical validation needs an independent reference. The
    [socket checks](motion-protocol.md) exercise the production observation path.
 
-For a longer interval, use `stepCount: "1441551168000000"` for 100 s per step
-and record the first interval separately. The [200-volume integration
-control](motion-protocol.md#controls-and-time) reached the S04 pressure
-limit of 170 GPa at about 110.842 s. Its second interval was rejected.
-The error time belongs to that attempt. Keep the last published boundary and its cursor,
-and record the failure location, time and reason from `game_get_state.error`.
-A shorter observation interval leaves the initial pressure imbalance unresolved.
-Neither trace establishes long-term stability.
+For a longer interval, use `stepCount: "1441551168000000"` for 100 s per step.
+Keep the last published boundary and its cursor on rejection. Record the
+attempted location, time and reason from `game_get_state.error` separately.
+A shorter observation interval cannot establish long-term stability.
+
+### Historical pressure limit control
+
+At `588e5bbf`, the [standalone motion control](motion-state.md#reproduction-on-a-moving-planet)
+used seed 42, 200 initial volumes, mixing amplitude 0.01 and 100 s per call.
+The first call covered 100 s in seven substeps. The second failed at point 3
+near 110.842 s at the S04 pressure limit of 170 GPa. This time belongs to
+the rejected attempt with that revision's S07 and S08 initial conditions.
+Recompute the trajectory after a change to the initial state. The S04 limit
+still applies.
 
 ## Isolated reading controls
 
 These inputs exercise the reductions and wire format independently of the
-integrator. They make no claim about a physically accepted planet step.
+integrator. The original measurements used `63a6759b`. They make no claim
+about a physically accepted planet step.
 
 - Give the unit tetrahedron at the origin with vertices on the three positive
   axes a mass of 2 kg, uniform density 12 kg/m³, zero integrated momentum and
@@ -156,10 +167,19 @@ integrator. They make no claim about a physically accepted planet step.
   retained the exact duration at the end of Deep Time. A missing work row,
   nonfinite work or lost material origin yielded no substitute measurement.
 
+A separate control at `3f1302dd` used three copies of the unit tetrahedron
+at X offsets of 0, 10 and 20 m with zero momentum. Double all coordinates.
+Replace the first owner's 2 kg of iron with 0.5 kg iron and 1.5 kg forsterite,
+retaining 2 kg of iron in each other volume. The reported reference radius
+doubled, each volume grew by a factor of eight and the center of mass moved
+to (20.5, 0.5, 0.5) m. The selected owner reported mass fractions of 0.25
+and 0.75. Inventory masses were 4.5 kg and 1.5 kg. This control uses synthetic
+S04 columns to isolate the reader from the initialization method.
+
 ## Cost of a passive read
 
-For a release build on macOS arm64, prepare 200 and 800 disjoint copies of the
-affine control above at X offsets of 10 m per owner. Give every corner the same
+On macOS arm64 at `63a6759b`, use a release build with 200 and 800 disjoint
+copies of the affine control above at X offsets of 10 m per owner. Give every corner the same
 (3, 4, 0) m shift between snapshots. Use a synthetic 10 s report with 3 and 7 s
 subintervals and alternating pressure and gravity work of ±2 J and ±7 J per
 owner. Time `recordCommittedInterval` and `describePlanetDiagnostics` separately
