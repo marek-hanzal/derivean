@@ -1,5 +1,6 @@
 #include "MeasureTerrainDetail.hpp"
 #include "TerrainControls.hpp"
+#include "camera/fn/FlightMotion.hpp"
 #include "camera/fn/FlightProjection.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
@@ -7,6 +8,7 @@
 #include "terrain-surface/fn/BuildSurfaceTile.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
 #include "voxel-stream/fn/Source.hpp"
+#include "voxel-view/fn/VoxelView.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -111,7 +113,7 @@ void measureProjection(const Coverage& coverage, const camera::FlightView& view)
 void measureApproach(const Coverage& coverage, camera::FlightViewport viewport, Vector3Double center,
                      Vector3Double right, Vector3Double normal) {
     for (const double zoom : {1., 2.}) {
-        std::size_t limited = 0, maximum = 0, views = 0;
+        std::size_t limited = 0, maximum = 0, views = 0, above4096 = 0;
         double worstHeight = 0, worstPitch = 0;
         for (const auto pitch : {0., -0.55, -std::numbers::pi / 2}) {
             std::vector<voxelStream::RegionCoordinate> previous;
@@ -125,6 +127,7 @@ void measureApproach(const Coverage& coverage, camera::FlightViewport viewport, 
                 previous = std::move(selection.nativeRegions);
                 ++views;
                 limited += selection.surfaceTileBudgetExceeded;
+                above4096 += selection.surfaceTiles.size() > 4096;
                 if (selection.surfaceTiles.size() > maximum) {
                     maximum = selection.surfaceTiles.size();
                     worstHeight = height;
@@ -132,8 +135,9 @@ void measureApproach(const Coverage& coverage, camera::FlightViewport viewport, 
                 }
             }
         }
-        std::printf("approach %ux%u zoom %.0f | limited %zu/%zu | peak %zu requests at %.1f m pitch %.6f rad\n",
-                    viewport.widthPixels, viewport.heightPixels, zoom, limited, views, maximum, worstHeight,
+        std::printf("approach %ux%u zoom %.0f | limited %zu/%zu | above 4096 %zu | peak %zu requests at %.1f m pitch "
+                    "%.6f rad\n",
+                    viewport.widthPixels, viewport.heightPixels, zoom, limited, views, above4096, maximum, worstHeight,
                     worstPitch);
     }
 }
@@ -166,8 +170,16 @@ void measurePlanet() {
                 coverage.regions.size(), coverage.storageBytes, cold, repeated, triangle.point, eye.coordinateX,
                 eye.coordinateY, eye.coordinateZ, ray.crossings.front().distanceMeters - 1.5);
     checkPlanetVisibility(coverage, center, right, triangle.outward);
+    const auto origin = snapshot->reference.centerOfMassMeters;
+    const auto site = checked(voxelView::makeView(center, world::subtractVectors(center, origin)));
+    const auto initial = checked(camera::beginFlight(site, origin));
     for (const auto viewport : {camera::FlightViewport{0, 0, 1440, 900}, camera::FlightViewport{0, 0, 2880, 1800},
                                 camera::FlightViewport{0, 0, 3456, 2168}, camera::FlightViewport{0, 0, 3456, 2234}}) {
+        const auto entrance = checked(camera::projectFlight(initial, source.revision, viewport));
+        const auto requested = checked(terrainDetail::selectDetail(coverage, entrance));
+        require(!requested.surfaceTileBudgetExceeded && !requested.surfaceTiles.empty(), "missing entry coverage");
+        std::printf("entry %ux%u | pitch %.6f rad | %zu tiles\n", viewport.widthPixels, viewport.heightPixels,
+                    initial.pitchRadians, requested.surfaceTiles.size());
         measureApproach(coverage, viewport, center, right, triangle.outward);
         measureProjection(
             coverage, checked(camera::projectFlight({eye, right, triangle.outward, 0.}, source.revision, viewport)));
