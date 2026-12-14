@@ -4,10 +4,14 @@
 #include "planet-archive/fn/ArchiveNumbers.hpp"
 #include <algorithm>
 #include <cmath>
+#include <concepts>
 #include <utility>
 
 namespace derivean::engine::planetArchive {
 namespace {
+
+// An identifier width change needs an explicit compatibility decision for the fixed-width record.
+static_assert(std::same_as<decltype(world::ComponentMass::component), std::uint32_t>);
 
 bool validComponents(std::span<const world::ComponentMass> components) {
     return std::ranges::all_of(components,
@@ -74,7 +78,7 @@ void appendArchiveMatter(std::vector<std::byte>& bytes, const world::MaterialFie
         appendVector(bytes, momentum[point]);
     }
     for (const auto& [component, kilograms] : components) {
-        number::append(bytes, component);
+        number::append<std::uint32_t>(bytes, component);
         number::appendBinary64(bytes, kilograms);
     }
 }
