@@ -116,16 +116,31 @@ polygon difference used for exposed matter clips the disc at those
 half-spaces. The native voxel pass then covers its own foreground.
 The sky and the parallel foreground differ geometrically off axis,
 especially near the edges of a wide field. Neither the equal-volume
-radius nor a fixed tangent plane decides visibility.
+radius nor a fixed tangent plane decides visibility. The eye is exactly
+the origin of the center ray of the published local camera. If it lies
+inside matter, every stellar ray encounters an exit and the disc is
+hidden. An orthographic clip can still show nearby faces. On a slope
+of 20° the eye two metres from the focus at an elevation of 10° is
+`2 (cos(10°) tan(20°) − sin(10°))` or 0.370 m below the ground. Raising
+the focus by 0.5 m clears the horizontal ray toward the downhill sky.
 
 For direct reflection in the local view, the first S01 crossing along
 the current center ray within its four-metre depth represents the patch.
 If the center misses, use the displayed focus as the representative point.
 A pan and a direct visit to the same projection must agree. From this
 point trace the central beam toward the star on the displayed inventory.
-Any exit beyond one voxel edge blocks it. The first 12.5 cm accommodate
-a rounded contact inside the material. This can miss an obstruction
-within that span. All faces in the current patch (at most four metres
+Use the S01 face normal from the exact contact. An inward beam has
+no direct incidence there. For an outward beam the true starting side
+is vacuum. Ignore a possible initial exit due to rounding and block at
+**any** entry, including another body within the same voxel. At an
+edge or vertex lacking a unique normal, displace the origin along the
+camera ray into the vacuum side by four binary64 epsilons times the
+largest absolute coordinate (minimum scale one metre). This covers
+coordinate rounding at ordinary angles, about 6 nm at a planetary
+radius of 6400 km. It cannot resolve smaller gaps or guarantee a side
+for a grazing edge contact.
+
+All faces in the current patch (at most four metres
 across) share one test, which cannot resolve changes of shadow across
 the patch. If the center misses, a focus in vacuum or buried in matter
 can give a different result from a visible face. The eye and the surface can see different parts of a

@@ -1,10 +1,14 @@
 #include "globe/StellarTests.hpp"
+#include "matter-query/fn/ReadMatter.hpp"
 #include "planetary-light/fn/Evaluate.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "sky/fn/ProjectStar.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
+#include "voxel-control/ControlMatter.hpp"
+#include "voxel-view/fn/VoxelView.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <cmath>
+#include <numbers>
 
 namespace derivean::application::test::globe {
 namespace {
@@ -37,6 +41,44 @@ void checkHorizon(Graphics& graphics, const world::MatterView& matter) {
     const PlanetaryLight behind{{0, -1, 0}, light.distanceMeters, light.irradianceWattsPerSquareMeter};
     require(checked(render::projectLocalSky(viewport, camera, behind, matter->fields, boundary)).triangles.empty(),
             "a disc behind the observer leaked through the eye plane");
+}
+
+void checkSlopingGround(Graphics& graphics) {
+    namespace control = engine::test::voxelControl;
+    namespace view = engine::voxelView;
+    constexpr double elevation = std::numbers::pi / 18;
+    const auto top = [](double horizontal) {
+        return 1 + (horizontal - 0.25) * std::tan(2 * elevation);
+    };
+    control::ControlPoints points;
+    simulation::test::appendLayer(
+        points, 0, 3,
+        [](double) {
+            return 0.;
+        },
+        top,
+        [](world::MaterialVolume extent) {
+            return control::uniformMatter(extent, 0);
+        });
+    const auto ground = control::commit(std::move(points));
+    const PlanetaryLight light{{-1, 0, 0}, 149'597'870'700., 1361};
+    render::ThermalBoundary boundary;
+    // At 10 degrees above the horizontal the near-plane center lies 0.37 m below the 20 degree slope.
+    // The projected star is ten degrees above the viewing axis. Raise the focus by half a metre to clear it.
+    for (double lift : {0., 0.5}) {
+        const view::View camera{{0.25, 0.5, 1 + lift}, {0, 0, 1}, {}, std::numbers::pi / 2, elevation, 2.0025};
+        const auto projection = checked(view::project(camera, viewport.w, viewport.h));
+        const auto eye = checked(view::cameraRay(projection, 0.5, 0.5)).originMeters;
+        const bool buried = lift == 0;
+        require(checked(world::readPosition(ground, eye)).material.has_value() == buried,
+                "S01 eye classification disagrees with slope geometry");
+        const auto ray = checked(world::readSurfaceRay(ground, eye, light.towardStar));
+        require(ray.crossings.empty() == !buried && (!buried || !ray.crossings.front().entering),
+                "an embedded eye must see an exit before the star");
+        const auto sky = checked(render::projectLocalSky(viewport, projection, light, ground->fields, boundary));
+        const int row = centerRow - static_cast<int>(std::lround(800 * std::tan(elevation)));
+        comparePixel(draw(graphics, sky), centerColumn, row, buried ? Color{} : white);
+    }
 }
 
 void checkGlobe(Graphics& graphics, const engine::planetView::Source& source) {
@@ -79,6 +121,7 @@ void checkGlobe(Graphics& graphics, const engine::planetView::Source& source) {
 
 void checkStellarSky(Graphics& graphics, const engine::planetView::Source& source) {
     checkLightRoute();
+    checkSlopingGround(graphics);
     checkHorizon(graphics, source.matter);
     checkGlobe(graphics, source);
 }

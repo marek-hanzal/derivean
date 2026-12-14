@@ -1,10 +1,12 @@
 #include "globe/StellarTests.hpp"
+#include "planet/fn/LocalTerrainLighting.hpp"
 #include "planet/service/LocalTerrainControl.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "voxel-terrain/ControlMaterial.hpp"
 #include "voxel-view/fn/VoxelView.hpp"
 #include <chrono>
+#include <cmath>
 #include <format>
 #include <numbers>
 #include <thread>
@@ -46,9 +48,41 @@ LocalTerrainControl::Frame observe(LocalTerrainControl& terrain, const LocalTerr
     }
     throw std::runtime_error("local lighting never reached the displayed revision");
 }
+
+void checkGrazingBeam() {
+    namespace control = engine::test::voxelControl;
+    control::ControlPoints points;
+    const auto slab = [&](double bottom, double top) {
+        simulation::test::appendLayer(
+            points, 0, 1,
+            [=](double) {
+                return bottom;
+            },
+            [=](double) {
+                return top;
+            },
+            [](world::MaterialVolume extent) {
+                return control::uniformMatter(extent, 0);
+            });
+    };
+    slab(0.5, 0.55);
+    slab(0.625, 0.65);
+    const auto matter = control::commit(std::move(points));
+    const auto blocked = [&](double focusHeight, world::Vector3Double direction) {
+        const view::View camera{{0.25, 0.375, focusHeight}, {0, 0, 1}, {}, 0, std::numbers::pi / 2, 1};
+        return checked(directLightOccluded(matter, checked(view::project(camera, 801, 601)), direction));
+    };
+    // A focus 12.5 mm inside the top slab would report a 358 mm exit at two degrees.
+    const double slope = std::tan(std::numbers::pi / 90);
+    require(!blocked(0.6375, {1, 0, slope}), "a grazing outward ray shaded its own surface");
+    require(blocked(0.6375, {1, 0, -slope}), "a grazing inward ray escaped the top slab");
+    // The eye lies between the slabs. From z = 0.55 the next slab enters at 75 mm and exits at 100 mm.
+    require(blocked(-1.41, {0, 0, 1}), "a thin, separate occluder inside one voxel was lost");
+}
 } // namespace
 
 void checkLightRoute() {
+    checkGrazingBeam();
     const auto snapshot = illuminatedCube();
     LocalTerrainControl terrain;
     // At elevation zero camera up is +X. Pan one metre through the cube, then re-enter at +X.
