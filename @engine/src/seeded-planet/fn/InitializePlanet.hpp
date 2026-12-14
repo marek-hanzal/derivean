@@ -24,8 +24,7 @@ template <class Queue>
                                .surfaceRefinements = surfaceRefinements,
                                .emptyMarginMeters = emptyMarginMeters,
                                .maximumRelativeForceResidual = maximumRelativeForceResidual};
-    InitializationBindings<Queue> bindings{
-        {std::move(*input), surfaceRefinements, emptyMarginMeters, maximumRelativeForceResidual}, queue, destination};
+    InitializationBindings<Queue> bindings{std::move(*input), queue, destination};
     auto attempt = execution::beginInitialization<hydrostatic::binding::InitializationGraph>(
         store, base, deepTimeStepCount, std::move(bindings), limit);
     if (auto status = execution::executeSample(attempt, queue); !status) {

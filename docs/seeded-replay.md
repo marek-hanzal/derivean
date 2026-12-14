@@ -1,0 +1,121 @@
+# Continuing a seeded planet
+
+## What crosses the boundary
+
+The [initialization result](../@engine/src/seeded-planet/schema/Initialization.hpp)
+retains the scenario, resolution, settings and algorithm version for reproduction.
+Only its committed sample enters [S03](architecture.md#cpu-sample-execution).
+That sample consists of an immutable S01 matter view, the exact sample clock
+and an empty law continuation. Keep the original result with its original
+handle. A later revision needs fresh material and gravity readings.
+
+Run `mise run test-engine` from the repository root.
+[The control](../@engine/test/seeded-replay/Continuation.cpp) requests the
+[default S07 mixture](initial-planet.md) with seed 42, default mixing settings,
+two shells, no angular refinement, zero empty margin, [force limit 1/3](hydrostatic-balance.md#resolution-budget)
+and two worker threads including the caller. This is the smallest S07 grid,
+with 80 occupied tetrahedra. At least one local iron fraction must differ
+from the prescribed fraction by more than [the S07 homogeneous rounding
+allowance](initial-graph.md#checks-and-commands) of eight binary64 epsilons.
+
+The test makes a copy of the confirmed result and changes only
+`settings.seed` to 43. The two stores start from the same immutable
+inventory at revision 1 and the same zero clock. The
+[continuation](../@engine/test/seeded-replay/Evolution.cpp) takes only
+the two stores and a queue. Its translation unit has no initialization
+or generator input.
+
+## Two positive transfers per run
+
+The test graph uses the [two S04 component laws and point settlement](thermodynamic-graph.md).
+At the end of each interval, point 0 supplies point 1 with 2⁸⁰ J
+(1.2089258196146292 × 10²⁴ J). This imposed pulse exercises the accounting
+and makes no prediction about natural heat flow or mechanical motion.
+The power of two is large relative to the energy spacing at both points,
+so the test requires the exact signed change on each side with zero
+tolerance. All other energies, component identities and masses, tetrahedron
+corners and momenta must stay fixed.
+
+| Boundary | Revision | Time |
+| --- | ---: | --- |
+| Initialization | 1 | Deep Time, step 0 of 1 |
+| First transfer | 2 | Deep Time, step 1 of 1 |
+| Enter play | 2 | Same instant and matter handle in Day Time |
+| Second transfer | 3 | Day Time, exactly 1/128 s later |
+
+Each store prepares its own [clock transitions](intervals.md). After the
+balance node and before final equilibrium recovery, a work-budget pause
+must leave the prior sample visible. A successful step publishes exactly once.
+At the mode change the test rebuilds the index and reads the recipient at
+its centroid from the same fields.
+
+Compare all S01 columns, revision, index entries, continuation and exact
+clock at each boundary. After each transfer, recover all S04 states from the
+published fields and compare every scalar and both phase partitions,
+including specific internal energy per component. At the final boundary
+independently assemble S05 for both inventories. Compare masses, centroids,
+accelerations, forces, torques, self energies and total gravitational energy.
+All replay comparisons require exact equality on the same build.
+
+## Checking generator calls
+
+[Region selection](../@simulation/src/initial-mixing-regions/fn/Regions.cpp)
+contains the sole call to `philox`. On macOS arm64, after building the engine
+tests, run the [separate call check](../@engine/test/seeded-replay/check_generator.sh).
+
+```sh
+sh @engine/test/seeded-replay/check_generator.sh
+/usr/bin/time -lp .out/engine/seeded-replay
+```
+
+The check links the same xmake release objects with symbols retained and
+uses LLDB breakpoints across threads. The transcript is in
+`.out/engine/seeded-replay.log`. Compare the cumulative hits at entry to
+`compareEvolution`, on return and after an explicit replacement request.
+
+| Checkpoint | `chooseCenters` | `enterDayTime` |
+| --- | ---: | ---: |
+| After initial publication | 1 | 0 |
+| After both continuations | 1 | 2 |
+| After the failed replacement | 2 | 2 |
+
+The first and last calls verify that the breakpoint observes real generation.
+The middle interval includes the index rebuilds, position queries and both
+Day Time transfers. This covers the tested execution path on macOS arm64.
+The ordinary C++ control runs without a debugger. Injecting a single
+discarded call to `chooseCenters` between the two mode switches raised
+the middle generator count to 2. The call check failed even though both
+physical histories still matched.
+
+## Rejected replacement
+
+A new initialization with amplitude 1 and length 3,000,000 m reaches S04
+after the exchange. S04 reports `No occupied solution` within the supported
+pressure interval of 10.4 Pa to 170 GPa. The control checks the stage, shell,
+point, component masses, volume, internal energy and pressure units in the
+diagnostic. The earlier Day Time handle, exact time, revision 3 and all
+copied matter columns must survive unchanged. Before, during and after each
+queue batch a reader must still get the prior handle. This covers both S04
+passes over the source and redistributed points, including the first
+initialization when the visible handle is empty.
+
+The following measurements used production revision `0faef89a` on macOS
+arm64 with two threads. The table gives wall time for the replacement
+request alone. The angular refinement sets the force limit to 1/3 or 1/6.
+The normal control uses the first row. The others are separate cost checks.
+For those runs, supply the listed shell count, angular refinement, force limit
+and seed to the replacement call while keeping the same starting sample.
+Across three runs outside the debugger the full control took 1.93–1.95 s
+with a maximum resident set of 5,685,248 bytes.
+
+| Seed | Shells | Refinement | First rejected shell and point | Seconds |
+| ---: | ---: | ---: | --- | ---: |
+| 8 | 3 | 0 | 0, 2 | 0.512 |
+| 8 | 4 | 1 | 0, 0 | 3.506 |
+| 43 | 8 | 1 | 2, 549 | 14.135 |
+
+For the first row the rejected point contained 1.4112428783799787 × 10²¹ kg
+of iron and 7.9893950845829775 × 10²¹ kg of silicate in
+1.5601422100334523 × 10¹⁸ m³ at 6.1950180828398185 × 10²⁸ J. The control
+uses the three-shell grid to exercise a real material rejection at low cost.
+The same amplitude alone does not guarantee rejection on a coarser grid.
