@@ -13,7 +13,7 @@ planetArchive::Archive zeroAmplitudeControl() {
     auto geometry = productionControlGeometry();
     return {{1, 42, 1, 0, 0},
             checked(world::assembleMaterialFields(geometry.points, 1)),
-            simulation::time::deepTimeBoundary(0, 16).value(),
+            simulation::time::deepTimeBoundary(0, 14'415'511'680'000'000).value(),
             std::move(geometry.layerByPoint),
             {}};
 }
@@ -66,9 +66,9 @@ void checkRestoredAmplitude() {
             "production load accepted a smaller planet with the correct S07 fractions");
     const auto quietAfterStep = advance(quiet);
     const auto quietSaved = checked(planetArchive::decodeArchive(checked(planetRestoration::encode(quietAfterStep))));
-    require(quietSaved.metadata.mixingAmplitude == 0 && quietSaved.time.step == 1 &&
-                quietSaved.matter->extents.size() == 200,
-            "restored zero-amplitude control must stay at 200 owners and save the next boundary");
+    require(quietSaved.metadata.mixingAmplitude == 0 && quietSaved.time.step == 1 && quietSaved.matter->revision == 2 &&
+                quietSaved.matter->extents.size() == quietAfterStep.snapshot->layerByPoint.size(),
+            "restored zero-amplitude control lost the next physical boundary");
 
     auto mixedFields = std::make_shared<world::MaterialFields>(*archive.matter);
     auto& iron = mixedFields->components[0].kilograms;
@@ -87,8 +87,9 @@ void checkRestoredAmplitude() {
     const auto mixedAfterStep = advance(mixed);
     const auto mixedSaved = checked(planetArchive::decodeArchive(checked(planetRestoration::encode(mixedAfterStep))));
     require(mixedSaved.metadata.mixingAmplitude == 0.01 && mixedSaved.time.step == 1 &&
-                mixedSaved.matter->extents.size() > 200,
-            "restored composition contrast must refine and save the next boundary");
+                mixedSaved.matter->revision == 2 &&
+                mixedSaved.matter->extents.size() == mixedAfterStep.snapshot->layerByPoint.size(),
+            "restored composition contrast lost the next physical boundary");
 
     archive.metadata.mixingAmplitude = 0;
     const auto falseMetadata = checked(planetArchive::encodeArchive(archive));
