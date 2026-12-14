@@ -161,7 +161,7 @@ void checkTime(const Player& player) {
     player.update();
     auto& feedback = ui::element(player.document, "feedback");
     require(feedback.IsVisible(true) && feedback.GetInnerRML().contains("ahead") &&
-                player.planet.read().targetStep == 2,
+                feedback.GetScrollHeight() <= feedback.GetClientHeight() && player.planet.read().targetStep == 2,
             "earlier target was accepted or its rejection was hidden");
     player.press("one");
     player.waitFor(3);
