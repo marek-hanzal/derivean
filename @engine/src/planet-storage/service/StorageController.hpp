@@ -1,0 +1,42 @@
+#pragma once
+#include "planet-run/service/RunController.hpp"
+#include "planet-storage/schema/StorageCodec.hpp"
+#include "planet-storage/schema/StorageRequest.hpp"
+#include "planet-storage/schema/StorageStatus.hpp"
+
+namespace derivean::engine::planetStorage {
+// Keep the run alive until after this worker joins.
+template <class Model> class StorageController final {
+  public:
+    using State = typename Model::Snapshot;
+    using Receipt = std::expected<std::uint64_t, std::string>;
+
+    StorageController(planetRun::RunController<Model>& run, StorageCodec<State> codec);
+    ~StorageController();
+
+    StorageController(const StorageController&) = delete;
+    StorageController& operator=(const StorageController&) = delete;
+
+    [[nodiscard]] Receipt savePlanet(std::filesystem::path path);
+    [[nodiscard]] Receipt loadPlanet(std::filesystem::path path);
+    [[nodiscard]] StorageStatus<State> read() const;
+
+  private:
+    [[nodiscard]] Receipt requestOperation(std::filesystem::path path, OperationKind kind);
+    void work();
+    void save(const StorageRequest<State>& accepted);
+    void load(const StorageRequest<State>& accepted);
+    void fail(std::string error);
+
+    planetRun::RunController<Model>& run;
+    StorageCodec<State> codec;
+    mutable std::mutex mutex;
+    std::condition_variable changed;
+    std::optional<Operation> operation;
+    std::optional<StorageRequest<State>> request;
+    bool closing = false;
+    std::jthread worker;
+};
+} // namespace derivean::engine::planetStorage
+
+#include "planet-storage/service/StorageWorker.hpp"
