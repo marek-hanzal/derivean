@@ -9,9 +9,9 @@ from readings import FIRST, check_height, probes, vacuum
 LONGITUDE = math.atan2(-4, -3)
 
 
-def edit(game, state, **changes):
+def edit(game, state, *, day_seconds=None, **changes):
     updated = game.call("game_set_view", **changes)
-    assert sample(updated) == sample(state), updated
+    assert sample(updated, day_seconds=day_seconds) == sample(state, day_seconds=day_seconds), updated
     assert (updated["phase"], updated["targetStep"]) == (state["phase"], state["targetStep"]), updated
     for key in (
         "daylight",
@@ -31,11 +31,11 @@ def edit(game, state, **changes):
     return updated
 
 
-def capture(game, state, label):
+def capture(game, state, label, *, day_seconds=None):
     frame, color, captured = game.capture(label)
     latest = game.call("game_get_state")
     for result in (frame, latest, latest["presented"]):
-        assert sample(result) == sample(state), (label, result, state)
+        assert sample(result, day_seconds=day_seconds) == sample(state, day_seconds=day_seconds), (label, result, state)
         assert result["view"] == state["view"], (label, result["view"], state["view"])
         assert result["inspectorVisible"] == state["inspectorVisible"], label
         assert result["phase"] == state["phase"] and result["targetStep"] == state["targetStep"], label
@@ -46,7 +46,7 @@ def capture(game, state, label):
         assert frame["scale"] == dict(zip(("minimum", "maximum", "unit"), scale)), frame["scale"]
         assert all(0 <= coordinate <= 1 for coordinate in frame["marker"]), frame
     if "reading" in frame:
-        assert frame["reading"] == query(game, state), label
+        assert frame["reading"] == query(game, state, day_seconds=day_seconds), label
         assert latest["presented"]["reading"] == frame["reading"], label
     return frame, color, captured
 
@@ -65,7 +65,7 @@ def pressure_color(pascals):
     return tuple(round(middle + weight * (end - middle)) for middle, end in zip((39, 154, 165), endpoint))
 
 
-def check_pixels(game, frame, color, layer):
+def check_pixels(game, frame, color, layer, *, day_seconds=None):
     viewport = frame["viewport"]
     width, height = viewport["width"], viewport["height"]
     colors = []
@@ -73,7 +73,7 @@ def check_pixels(game, frame, color, layer):
         column = int(width / 2 + min(width, height) * horizontal)
         row = int(height / 2 + min(width, height) * vertical)
         pixel = [column + viewport["x"], row + viewport["y"]]
-        reading = query(game, frame, screen=[(column + 0.5) / width, (row + 0.5) / height])
+        reading = query(game, frame, screen=[(column + 0.5) / width, (row + 0.5) / height], day_seconds=day_seconds)
         assert reading["occupied"], reading
         check_height(reading)
         if layer == "globe":
