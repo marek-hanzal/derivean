@@ -6,6 +6,8 @@ namespace derivean::engine::test::motionReference {
 struct GravityCheck {
     Vector3Double newtons;
     double uncertaintyNewtons;
+    Vector3Double continuousMetersPerSecondSquared;
+    Vector3Double directMetersPerSecondSquared;
 };
 
 [[nodiscard]] GravityCheck checkGravity(const Observation& observation, const world::MaterialFields& fields,
