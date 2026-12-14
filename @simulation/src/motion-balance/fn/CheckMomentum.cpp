@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 
 namespace derivean::simulation::motion::detail {
 namespace {
@@ -75,6 +76,7 @@ std::expected<void, std::string> recordMomentum(MomentumAccounting& accounting, 
         world::accumulate(center, -(initial.massMomentAboutCentroidKilogramMeters.*coordinate));
         world::accumulate(center, final.massMomentAboutCentroidKilogramMeters.*coordinate);
     }
+    double coordinateScale = 0;
     // Same material corner slots. Difference first to avoid subtracting two planetary mass moments.
     for (std::size_t corner = 0; corner < before.cornersMeters.size(); ++corner) {
         const auto position = before.cornersMeters[corner];
@@ -86,10 +88,16 @@ std::expected<void, std::string> recordMomentum(MomentumAccounting& accounting, 
         for (std::size_t axis = 0; axis < coordinates.size(); ++axis) {
             world::accumulate(accounting.centerTransport[axis], movement.*coordinates[axis]);
         }
-        accounting.centerTransportAllowance +=
-            relativeBalanceTolerance * magnitude(movement) +
-            storageTolerance * 0.25 * mass * (magnitude(position) + magnitude(nextPosition));
+        const double openingRadius = magnitude(position);
+        const double closingRadius = magnitude(nextPosition);
+        coordinateScale = std::max({coordinateScale, openingRadius, closingRadius});
+        accounting.centerTransportAllowance += relativeBalanceTolerance * magnitude(movement) +
+                                               storageTolerance * 0.25 * mass * (openingRadius + closingRadius);
     }
+    // A barycentric position is a convex combination of the four rounded corners. Propagate
+    // one rounding per endpoint through the arm, separate from the local moment sum.
+    constexpr double unitRoundoff = 0.5 * std::numeric_limits<double>::epsilon();
+    accounting.angularCoordinateAllowance += unitRoundoff * coordinateScale * momentumScale;
     accounting.centerTransportAllowance += relativeBalanceTolerance * durationSeconds * (impulseScale + momentumScale);
     return {};
 }
@@ -127,7 +135,9 @@ std::expected<void, std::string> checkMomentum(MotionBalance& result, const Mome
         result.angularMomentumResidualKilogramSquareMetersPerSecond,
         world::computeCrossProduct(originMeters, result.momentumResidualKilogramMetersPerSecond));
     if (auto angular = checkResidual("angular momentum", magnitude(centered),
-                                     relativeBalanceTolerance * accounting.absoluteAngularMomentum, "kg m^2/s");
+                                     relativeBalanceTolerance * accounting.absoluteAngularMomentum +
+                                         accounting.angularCoordinateAllowance,
+                                     "kg m^2/s");
         !angular) {
         return angular;
     }

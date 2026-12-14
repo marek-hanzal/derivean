@@ -19,11 +19,16 @@ void accumulateForces(AccumulatedCorners& total, const Corners& forces) {
     }
 }
 
-bool finish(const SourceGeometry& source, const AccumulatedCorners& total, double massKilograms,
-            gravity::VolumeGravity& volume, Corners& forces) {
+bool finish(const SourceGeometry& source, const AccumulatedCorners& total, const Corners& selfForces,
+            double massKilograms, gravity::VolumeGravity& volume, Corners& forces) {
     for (std::size_t corner = 0; corner < forces.size(); ++corner) {
         const auto force = gravity::tree::resultant(total[corner]);
-        forces[corner] = force;
+        // Internal attraction deforms the element but contributes zero resultant and couple.
+        // Sum the mutual loads separately so a much smaller distant force survives.
+        forces[corner] = addVectors(force, selfForces[corner]);
+        if (!finitePosition(forces[corner])) {
+            return false;
+        }
         volume.forceNewtons = addVectors(volume.forceNewtons, force);
         volume.torqueAboutCentroidNewtonMeters = addVectors(volume.torqueAboutCentroidNewtonMeters,
                                                             computeCrossProduct(source.cornersMeters[corner], force));
@@ -39,11 +44,12 @@ std::expected<MotionGravity, MotionError> evaluateMotionGravity(std::shared_ptr<
     if (cancellation.stop_requested()) {
         return std::unexpected(MotionError{"Motion gravity cancelled"});
     }
-    auto field = gravity::assembleGravityField(fields);
+    auto field = gravity::assembleGravityField(std::move(fields));
     if (!field) {
         return std::unexpected(MotionError{std::move(field.error())});
     }
-    const auto count = fields->extents.size();
+    const auto& extents = (*field)->fields->extents;
+    const auto count = extents.size();
     MotionGravity result{{*field, std::vector<gravity::VolumeGravity>(count), 0}, std::vector<Corners>(count)};
     auto& volumes = result.mechanics.volumes;
     const auto& masses = (*field)->massesKilograms;
@@ -51,7 +57,7 @@ std::expected<MotionGravity, MotionError> evaluateMotionGravity(std::shared_ptr<
     sources.reserve(count);
     std::vector<AccumulatedCorners> totals(count);
     for (std::size_t point = 0; point < count; ++point) {
-        const auto& extent = fields->extents[point];
+        const auto& extent = extents[point];
         const auto center = volumeCentroid(extent);
         volumes[point].centroidMeters = center;
         auto corners = extent.cornersMeters;
@@ -75,7 +81,7 @@ std::expected<MotionGravity, MotionError> evaluateMotionGravity(std::shared_ptr<
         }
         volumes[first].selfEnergyJoules = self.energyJoules;
         accumulate(energy, self.energyJoules);
-        accumulateForces(totals[first], self.firstNewtons);
+
         for (std::size_t second = first + 1; second < count; ++second) {
             if (cancellation.stop_requested()) {
                 return std::unexpected(MotionError{"Motion gravity cancelled", first});
@@ -90,7 +96,8 @@ std::expected<MotionGravity, MotionError> evaluateMotionGravity(std::shared_ptr<
             accumulateForces(totals[first], pair.firstNewtons);
             accumulateForces(totals[second], pair.secondNewtons);
         }
-        if (!finish(sources[first], totals[first], masses[first], volumes[first], result.cornerForcesNewtons[first])) {
+        if (!finish(sources[first], totals[first], self.firstNewtons, masses[first], volumes[first],
+                    result.cornerForcesNewtons[first])) {
             return std::unexpected(MotionError{"Unrepresentable motion gravity force or torque", first});
         }
     }

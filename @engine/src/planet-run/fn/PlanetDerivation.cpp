@@ -6,7 +6,7 @@
 namespace derivean::engine::planetRun {
 refinement::RefinementLimits planetRefinementLimits(std::size_t initialPointCount) {
     refinement::RefinementLimits limits;
-    // At most the storage of a single full four-child partition, allocated by local need.
+    // Reserve up to two generations of binary partitions, allocated by local need.
     const auto points = initialPointCount <= initialPointCounts.back() ? 4 * initialPointCount : 0;
     limits.matter.maximumResultPoints = points;
     const auto steps = simulation::motion::MotionLimits{}.maximumSubsteps;

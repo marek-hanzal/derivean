@@ -1,6 +1,7 @@
 #include "globe/fn/DrawGlobe.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/planet/fn/Inspector.hpp"
+#include "ui/planet/fn/MotionReadings.hpp"
 #include <algorithm>
 #include <cmath>
 #include <format>
@@ -22,6 +23,14 @@ std::string sectionTitle(Layer layer) {
         return "Liquid by mass";
     case Layer::gravity:
         return "Volume mean gravity · magnitude";
+    case Layer::pressureAcceleration:
+        return "Pressure acceleration";
+    case Layer::gravityAcceleration:
+        return "Gravitational acceleration";
+    case Layer::resultantAcceleration:
+        return "Net acceleration";
+    case Layer::speed:
+        return "Magnitude of mean velocity";
     }
     return {};
 }
@@ -38,6 +47,9 @@ void displayScale(Rml::ElementDocument& document, const engine::planetView::Proj
     }
     label(document, "layerValue", value);
     show(document, "layerValue", !value.empty());
+    const auto components = reading ? layerVector(scale.layer, *reading) : std::string{};
+    label(document, "layerVector", components);
+    show(document, "layerVector", !components.empty());
     auto& bar = element(document, "colors");
     const auto key =
         std::format("{} {} {} {}", static_cast<int>(scale.layer), scale.minimum, scale.maximum, scale.unit);

@@ -64,6 +64,22 @@ void checkReciprocalDensity(int& failures) {
     }
 }
 
+void checkThinShear(int& failures) {
+    auto owner = simplex();
+    constexpr double height = 0x1p-38;
+    owner.extent.cornersMeters = {Vector3Double{}, {1, 1, 1}, {0, 1.1, 1.1}, {2.01, 1.2, 1.2 + height}};
+    owner.fieldGradients = {{MaterialFieldQuantity::momentumX, 0, {0, -0x1p44 / height, 0x1p44 / height}}};
+    const auto result = motion::integrateMotion(*inventory(std::array{owner}));
+    requireSimulationCondition(failures, result.has_value(), "resolve shear in a nearly coplanar valid S01 volume");
+    if (result) {
+        // (z-y)/height is the last barycentric coordinate. Its variance is 3/80.
+        const double amplitude = 0x1p44 * height * 1.1 / 6;
+        const double kinetic = (3.0 / 80) * amplitude * amplitude / (2 * 40);
+        requireSimulationNear(failures, "shear at 2^-38 m thickness", result->kineticEnergyJoules, kinetic,
+                              tolerance * kinetic, "J");
+    }
+}
+
 void checkRepartition(int& failures) {
     const auto background = simplex({2, 0, 0}, {0, 0x1p64, 0});
     const auto opening = inventory(std::array{background});
@@ -85,6 +101,10 @@ void checkRepartition(int& failures) {
                                loss && loss->kineticEnergyJoules == -20 &&
                                    loss->angularMomentumKilogramSquareMetersPerSecond == Vector3Double{10, 0, -10},
                                "reversed endpoints give equal opposite changes");
+    auto tiny = simplex();
+    rotate(tiny, 0x1p-650);
+    requireSimulationCondition(failures, !motion::integrateMotion(*inventory(std::array{tiny})),
+                               "unrepresentable affine kinetic energy must not become a zero-energy reading");
     auto malformed = *closing;
     malformed.fieldGradientRanges = {{0, 1, 2}};
     requireSimulationCondition(failures, !motion::integrateMotion(malformed), "reject out-of-range field gradients");
@@ -96,6 +116,7 @@ int runMotionIntegralChecks() {
     checkAffineSpin(failures);
     checkReciprocalDensity(failures);
     checkRepartition(failures);
+    checkThinShear(failures);
     return failures;
 }
 } // namespace derivean::simulation::test

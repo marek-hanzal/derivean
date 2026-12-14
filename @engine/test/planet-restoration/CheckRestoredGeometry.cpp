@@ -5,7 +5,6 @@
 #include "matter-query/fn/ReadMatter.hpp"
 #include "matter-refinement/fn/RefineMatter.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
-#include "planet-restoration/fn/PartitionedSupports.hpp"
 #include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "planet-restoration/fn/RestoreInventory.hpp"
 #include "planet-run/RunExpectations.hpp"
@@ -86,10 +85,14 @@ void checkMixedSubdivision() {
         const planetArchive::Archive archive{{1, 42, 1, 0}, refined.matter->fields, time, {0, 0, 0, 0, 0, 0}, {}};
         const auto bytes = checked(planetArchive::encodeArchive(archive));
         const auto opened = checked(planetArchive::decodeArchive(bytes));
-        const auto recovered = checked(planetRestoration::recoverSupports(*opened.matter, opened.layerByPoint, 2));
-        require(recovered[0].cornersMeters == points[0].extent.cornersMeters &&
-                    recovered[1].cornersMeters == points[1].extent.cornersMeters,
-                "mixed subdivision did not recover both original support geometries");
+        const auto restored = checked(planetRestoration::restoreInventory(*opened.matter));
+        require(restored->fields->extents.size() == refined.matter->fields->extents.size(),
+                "mixed subdivision lost an S09e child");
+        for (std::size_t point = 0; point < restored->fields->extents.size(); ++point) {
+            require(restored->fields->extents[point].cornersMeters ==
+                        refined.matter->fields->extents[point].cornersMeters,
+                    "mixed subdivision changed an S09e child");
+        }
     }
 }
 } // namespace
@@ -114,7 +117,7 @@ void checkRestoredGeometry() {
     require(opened.layerByPoint == archive.layerByPoint && checked(planetArchive::encodeArchive(opened)) == bytes,
             "recovery changed authoritative inventory, owner order, gradient coefficients or exact clock bits");
     const auto production = planetRestoration::decode(bytes, 2);
-    require(!production && production.error().contains("cannot continue from spatial material gradients"),
-            "production load must reject a valid archive with only a momentum gradient");
+    require(!production && production.error().contains("200 initial supports"),
+            "production load accepted a three-owner inventory for a 200-point origin");
 }
 } // namespace derivean::engine::test

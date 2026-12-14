@@ -1,4 +1,5 @@
 #include "ui/planet/fn/PlanetForm.hpp"
+#include "chronology/constant/JulianTime.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include <array>
 #include <charconv>
@@ -12,6 +13,12 @@ constexpr std::array resolutions{"coarse", "standard", "fine"};
 
 std::string ageLabel(const engine::planetRun::ExactYears& years) {
     if (denominator(years) != 1) {
+        const simulation::time::ExactSeconds seconds =
+            years * static_cast<std::uint64_t>(simulation::chronology::secondsPerJulianYear);
+        if (seconds < static_cast<std::uint64_t>(simulation::chronology::secondsPerJulianDay) &&
+            denominator(seconds) == 1) {
+            return numerator(seconds).str() + " s";
+        }
         // Preview only. The exact Deep Time ratio has a 64-bit step count as its largest denominator.
         const double rounded = numerator(years).convert_to<double>() / denominator(years).convert_to<double>();
         return rounded < 0.001 ? std::format("≈ {:.3g} yr", rounded) : std::format("≈ {:.3f} yr", rounded);
