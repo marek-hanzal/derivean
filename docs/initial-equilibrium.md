@@ -158,7 +158,10 @@ accelerations in opposite directions.
    reference and its own iteration count separately from occupied totals and relaxation iterations.
 
 The line search, matrix shift and iteration limits are numerical choices. They give no theorem of
-convergence or uniqueness for this material or mesh. A failed gravity batch aborts immediately with its diagnostic. No partial planet is published. The dense tangent requires quadratic storage in the number of shared coordinates.
+convergence or uniqueness for this material or mesh. Failure to build the S01 index or evaluate
+the forces aborts the solve immediately. Index errors include allocation failures, so retrying
+with a smaller displacement could change the planet in response to memory pressure.
+No partial planet is published. The dense tangent requires quadratic storage in the number of shared coordinates.
 Each gravity evaluation integrates all pairs of occupied volumes.
 
 ## Reproduction and limits
