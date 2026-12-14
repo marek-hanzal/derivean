@@ -80,6 +80,8 @@ For example, optional requests A and C exceed a temperature budget by 3 K and 1 
 
 Resolve mandatory requests and their dependencies together. If they exceed the work or state cap or fail validation, report the reason and reject the entire attempt. Consider optional requests in that order. Admit each with its outstanding dependencies only if the complete group fits the remaining caps. Record deferrals and retain any state needed for their later physical effects. Gather worker results into stable slots and use canonical reduction, conflict settlement and allocation order. Work and state caps are independent of machine speed, view and observation. A failed transfer or refinement leaves the base available for a retry. Same configuration, version and timed physical inputs must yield bitwise identical authority and continuation on the same supported platform, including with changed worker count, task order, observation and restart. Cross-platform bit equality is best effort. Reference accuracy and physical balance checks are required on both platforms.
 
+<a id="proposed-acceptance-budgets"></a>
+
 ### Accepted control budgets
 
 These are control targets for acceptance, with units and scale stated. They do not calibrate a planetary constitutive law. Each law must set a physical budget for its regime based on an independent reference, and declare invalid or uncovered cases when a budget cannot be supported.

@@ -33,29 +33,37 @@ The crop integral of angular momentum comes from `readVolume` with its reference
 
 The whole box and its opposite halves also check signed internal energy and momentum. A crop only `2⁻¹⁸ m` wide away from the spin axis keeps small linear and angular contributions, including negative off-axis terms. Reading the positive half about a point one metre above the axis origin adds 24 kg·m²/s along local X. The same checks repeat after translating the box and axis by `(6371000, −2352000, 1590000) m` and mapping its local Z axis to planet X by a cyclic permutation. For the measured run the small crop retains 7.15255737304688 × 10⁻⁷ kg, angular momentum `(−3.57628550773370 × 10⁻⁷, −1.34110450744629 × 10⁻⁷, 1.63913318829839 × 10⁻⁶) kg·m²/s` and kinetic energy 1.63913318829839 × 10⁻⁶ J. With the same extent and inventory totals in the S01 uniform representation on `21a13dac`, the negative X probe read velocity `(−1, −2, 0) m/s`. S09d preserves the intended zero X component. The independent rectangular integrals use `mean(x²) = midpoint(x)² + width(x)²/12`. Each linear and angular component uses a tolerance of 10⁻¹⁰ times its own integrated absolute contribution, in kg·m/s and kg·m²/s respectively. Local Z linear momentum is exactly zero because its density is identically zero.
 
+## Numeric limits
+
+A uniform tetrahedron with volume 8 m³ carries the smallest negative nonzero binary64 total internal energy. Its local energy density cannot be represented. The point response retains the owner and reports an unresolved sample with a reason, while a full volume query returns the assigned energy and a nearby vacuum point has no owner.
+
+A nearly coplanar homogeneous tetrahedron has a cap with one eighth of its source volume. In both corner orders, the default integral uses analytic normalization and matches the explicit analytic read at 1.9402549011752 × 10⁻¹¹ m³ and 0.375 kg. Opposing signed contributions of ±2¹⁰⁰ preserve a residual of 1 in J and kg·m/s in either inventory order.
+
+A lower eighth in height of the unit simplex keeps 169/512 of each uniform input. A contribution from one smallest subnormal total is too small to represent. Two equal contributions sum to 169/256 of that value and round to the smallest subnormal. This checks output rounding for component mass, negative internal energy and Y momentum. Each source in the momentum fixture has exactly 1 kg, so its aggregate velocity is representable before clipping.
+
 ## Homogeneous workload
 
 The benchmark places 64 identical tetrahedra with a 1 m leg in a `4 × 4 × 4` lattice, 2 m apart. All use two components, signed internal energy and constant momentum. It reads the same 64 positions, interior boxes and cropped simplices in the same fixed permutation against local `main` at `21a13dac2a4057d1d0557d468aa01ebbe83a7413` and the S09d candidate. Each volume group has 64 candidates and 64 positive source contributions per pass. The interior box has volume `1/512 m³`. The cropped simplex removes a similar simplex with ¼-scale edges, leaving volume `(1 − 1/64)/6 m³`.
 
-Each timing is the median of seven batches. Each point or box batch makes 64 passes over the 64 coordinates. Each index batch makes 64 rebuilds from 2 m to 0.5 m cells. An untimed pass checks every query against the homogeneous analytical result. The public calls tested are `readPosition(view, position)`, `readVolume(view, box)` and `rebuildIndex(view, layout)`. Both revisions evaluate identical inputs. The current point call also returns the local-state sample. Retained bytes include object and vector capacities. They exclude allocator metadata, temporary buffers and query results. No archive-format change is exercised here. This local synthetic workload does not establish a planet-wide budget or timings on Windows.
+Each timing is the median of seven batches. Each point or box batch makes 64 passes over the 64 coordinates. Each index batch makes 64 rebuilds from 2 m to 0.5 m cells. An untimed pass checks every query against the homogeneous analytical result. The public calls tested are `readPosition(view, position)`, `readVolume(view, box)` and `rebuildIndex(view, layout)`. Both revisions evaluate identical inputs. The point benchmark consumes the owning density in S01 and the correctly rounded local density from `sample` in S09d. Retained bytes include object and vector capacities. They exclude allocator metadata, temporary buffers and query results. No archive-format change is exercised here. This local synthetic workload does not establish a planet-wide budget or timings on Windows.
 
 ### Measured cost
 
 macOS arm64, Apple M3 Max, Apple clang 21.0.0, xmake release world libraries and the same benchmark translation unit compiled with `-std=c++23 -O2`. These are medians of seven paired process trials with the execution order reversed on alternating trials.
 
-| Operation | Baseline `21a13dac` | Initial S09d `ce7f9986` |
+| Operation | Baseline `21a13dac` | Exact point candidate `c2dcbd3e` |
 | --- | ---: | ---: |
-| 2 m index, point | 94.320 ns | 139.313 ns |
-| 2 m index, interior box | 1,205.495 ns | 1,196.838 ns |
-| 2 m index, cropped simplex | 227.102 ns | 230.499 ns |
-| 0.5 m index, point | 97.280 ns | 144.348 ns |
-| 0.5 m index, interior box | 1,208.649 ns | 1,208.699 ns |
-| 0.5 m index, cropped simplex | 396.006 ns | 396.779 ns |
-| Rebuild 2 m to 0.5 m | 8.904 µs | 8.886 µs |
+| 2 m index, point | 92.906 ns | 153.127 ns |
+| 2 m index, interior box | 1,201.304 ns | 1,209.808 ns |
+| 2 m index, cropped simplex | 225.118 ns | 244.263 ns |
+| 0.5 m index, point | 95.693 ns | 154.887 ns |
+| 0.5 m index, interior box | 1,221.639 ns | 1,207.642 ns |
+| 0.5 m index, cropped simplex | 402.049 ns | 409.861 ns |
+| Rebuild 2 m to 0.5 m | 8.738 µs | 8.726 µs |
 | Retained field bytes | 10,888 B | 10,936 B |
 | 2 m index, 64 references | 1,128 B | 1,128 B |
 | 0.5 m index, 512 references | 8,296 B | 8,296 B |
 
-The point increase was approximately 45–47 ns per read. The seven point trial medians for the 2 m index were 92.916–96.079 ns at baseline and 137.645–140.879 ns in the candidate. Box and rebuild measurements varied across trials within overlapping intervals. The homogeneous field has no gradient allocations. Its retained object grows by 48 B for the two sparse-field vector descriptors.
+The point increase was approximately 59–60 ns per read. At 2 m the seven point trial medians were 91.807–96.232 ns at baseline and 150.584–155.853 ns in the candidate. At the same index width, the cropped simplex increased by 19.145 ns per read. The seven trial medians for that crop ranged from 216.594 to 230.642 ns at baseline and from 237.854 to 252.645 ns in the candidate. The remaining box and rebuild trial intervals overlapped. The homogeneous field has no gradient allocations. Its retained object grows by 48 B for the two sparse-field vector descriptors.
 
 To repeat the before-and-after measurement, build `derivean-world` in release mode in each revision's checkout. From this checkout use the same [benchmark source](../@engine/test/spatial-accuracy/HomogeneousReadingCost.cpp) with a driver that returns `checkHomogeneousReadingCost() ? 0 : 1`. Compile both executables with the same compiler and flags, giving each executable only the headers and static world library from its revision. Run the two executables in alternating order and take the median across process trials.

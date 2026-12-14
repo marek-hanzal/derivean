@@ -92,10 +92,18 @@ world::Vector3Double queryOriginMeters(std::size_t sequenceIndex) {
     return placementMeters((29 * sequenceIndex + 7) % sampleCount);
 }
 
+template <typename Reading> double localDensity(const Reading& point) {
+    if constexpr (requires { point.sample; }) {
+        return point.sample ? point.sample->densityKilogramsPerCubicMeter : 0;
+    } else {
+        return point.material ? point.material->densityKilogramsPerCubicMeter : 0;
+    }
+}
+
 double pointDensity(const world::MatterView& view, std::size_t sequenceIndex) {
     const auto position = world::addVectors(queryOriginMeters(sequenceIndex), {0.25, 0.25, 0.25});
     const auto point = checked(world::readPosition(view, position));
-    return point.material ? point.material->densityKilogramsPerCubicMeter : 0;
+    return localDensity(point);
 }
 
 void measureVolumes(const world::MatterView& view, const char* label, world::SpaceBox localBox,
