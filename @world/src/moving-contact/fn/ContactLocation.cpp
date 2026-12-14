@@ -8,55 +8,101 @@ namespace derivean::world::moving {
 namespace {
 using Fraction = boost::multiprecision::cpp_rational;
 
-ExactPosition advance(ExactPosition origin, const ExactPosition& displacement, const Fraction& fraction) {
-    for (std::size_t coordinate = 0; coordinate < origin.size(); ++coordinate) {
-        origin[coordinate] += fraction * displacement[coordinate];
+Fraction crossingFraction(const Cubic& values) {
+    // In the quadratic case the secant can miss a rational root of a rotating plane.
+    const auto& start = values.front();
+    const auto& end = values.back();
+    const Integer cubic = end - 3 * values[2] + 3 * values[1] - start;
+    const Integer quadratic = 3 * (values[2] - 2 * values[1] + start);
+    if (cubic == 0 && quadratic != 0) {
+        const Integer linear = 3 * (values[1] - start);
+        const Integer discriminant = linear * linear - 4 * quadratic * start;
+        // Opposite endpoint signs guarantee a real root with derivative opposed to the initial sign.
+        const Integer root = sqrt(discriminant);
+        if (root * root == discriminant) {
+            return Fraction(-linear - start.sign() * root) / (2 * quadratic);
+        }
     }
-    return origin;
+    return {abs(start), abs(start - end)};
 }
 
-ExactPosition position(const DirectedSegment& path, const Fraction& time) {
-    const auto start = exactPlanePosition(path.front());
-    return advance(start, faceDifference(exactPlanePosition(path.back()), start), time);
+std::optional<Fraction> meetingTime(const CornerPaths& paths, ContactAxis axis, Edge witness, const Fraction& lower,
+                                    const Fraction& upper) {
+    // At a vertex coincidence the gap vector itself vanishes, even for a rotating and stretching axis.
+    for (std::size_t first = 0; first < 4; ++first) {
+        for (std::size_t second = 4; second < 8; ++second) {
+            if (representative(axis, first) != witness[0] || representative(axis, second) != witness[1]) {
+                continue;
+            }
+            const auto gap = [&](std::size_t endpoint) {
+                return faceDifference(exactPlanePosition(paths[second][endpoint]),
+                                      exactPlanePosition(paths[first][endpoint]));
+            };
+            const auto beginning = gap(0), end = gap(1);
+            if (faceDotProduct(beginning, end) >= 0 || faceCrossProduct(beginning, end) != ExactPosition{}) {
+                continue;
+            }
+            const auto closure = faceDifference(beginning, end);
+            Fraction time = faceDotProduct(beginning, closure) / faceDotProduct(closure, closure);
+            if (time > lower && time < upper) {
+                return time;
+            }
+        }
+    }
+    return {};
 }
 
-std::optional<Fraction> firstCrossing(const AxisProjection& projection, int direction, const Fraction& lower,
-                                      const Fraction& upper) {
-    std::optional<Fraction> earliest;
+bool strictlySeparatedUntil(const AxisProjection& projection, int direction, const Fraction& fraction) {
+    // All Bernstein basis functions are positive inside the prefix. At its end require a nonzero axis.
+    bool nonzero = false;
     for (const auto& entry : projection.distances) {
-        const auto& beginning = entry.second.front();
-        const auto& end = entry.second.back();
-        if (beginning == 0) {
-            if (lower == upper || end.sign() == -direction) {
-                return lower;
+        const auto prefix = prefixInterval(entry.second, fraction);
+        if (prefix.front() == 0 || std::ranges::any_of(prefix, [&](const Integer& value) {
+                return value.sign() == -direction;
+            })) {
+            return false;
+        }
+        nonzero |= prefix.back() != 0;
+    }
+    return nonzero;
+}
+
+std::optional<std::pair<Fraction, Edge>> firstCrossing(const CornerPaths& paths, const AxisProjection& projection,
+                                                       int direction, const Fraction& lower, const Fraction& upper) {
+    std::optional<std::pair<Fraction, Edge>> earliest;
+    for (const auto& [edge, values] : projection.distances) {
+        if (values.front() == 0) {
+            if (lower == upper || values.back().sign() == -direction) {
+                return std::pair{lower, edge};
             }
             // An opening or persistent corner does not set the time of a new crossing.
             continue;
         }
-        if (lower == upper || end.sign() == direction) {
+        if (lower == upper || values.back().sign() == direction) {
             continue;
         }
-        // Each secant is exact for relative translation. Several can cross in one binary64 spacing.
-        const Fraction local{abs(beginning), abs(beginning - end)};
-        if (!earliest || local < *earliest) {
-            earliest = local;
+        const auto local = crossingFraction(values);
+        if (prefixInterval(values, local).back() != 0) {
+            const auto exact = meetingTime(paths, projection.axis, edge, lower, upper);
+            if (exact && strictlySeparatedUntil(projection, direction, (*exact - lower) / (upper - lower))) {
+                return std::pair{*exact, edge};
+            }
+        }
+        const Fraction time = lower + (upper - lower) * local;
+        if (!earliest || time < earliest->first) {
+            earliest.emplace(time, edge);
         }
     }
-    if (!earliest) {
-        return {};
-    }
-    return lower + (upper - lower) * *earliest;
+    return earliest;
 }
 
-ContactPolygon support(std::span<const ExactPosition> corners, const ExactPosition& normal, int direction) {
-    // At the selected time each side has its own exact support plane even for a nonzero secant residual.
-    ContactPolygon feature{corners.front()};
-    for (const auto& corner : corners.subspan(1)) {
-        const int order = direction * faceDotProduct(faceDifference(corner, feature.front()), normal).sign();
-        if (order > 0) {
-            feature.clear();
-        }
-        if (order >= 0) {
+ContactPolygon support(std::span<const ExactPosition> corners, const ExactPosition& normal,
+                       const ExactPosition& anchor) {
+    // A nonzero secant residual can leave an older shared corner closer than the new crossing.
+    // Keep only sites coplanar with the closing witness on each side.
+    ContactPolygon feature;
+    for (const auto& corner : corners) {
+        if (faceDotProduct(faceDifference(corner, anchor), normal) == 0) {
             feature.push_back(corner);
         }
     }
@@ -76,7 +122,25 @@ ExactPosition closestPosition(const ContactPolygon& feature, const ExactPosition
     if (distance >= lengthSquared) {
         return feature.back();
     }
-    return advance(feature.front(), direction, distance / lengthSquared);
+    return contactGeometry::advance(feature.front(), direction, distance / lengthSquared);
+}
+
+bool reachable(const CornerPaths& paths, const ExactPosition& offset, const Fraction& span) {
+    // Relative travel of any pair of material sites is a convex combination of corner-pair travels.
+    const auto squared = faceDotProduct(offset, offset);
+    std::array<ExactPosition, 8> displacements;
+    std::ranges::transform(paths, displacements.begin(), [](const DirectedSegment& path) {
+        return faceDifference(exactPlanePosition(path.back()), exactPlanePosition(path.front()));
+    });
+    for (const auto& first : std::span{displacements}.first<4>()) {
+        for (const auto& second : std::span{displacements}.last<4>()) {
+            const auto relative = faceDifference(second, first);
+            if (squared <= span * span * faceDotProduct(relative, relative)) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 ContactPolygon sharedFeature(ContactPolygon first, ContactPolygon second) {
@@ -97,14 +161,10 @@ ContactPolygon sharedFeature(ContactPolygon first, ContactPolygon second) {
         if (faceCrossProduct(offset, firstEdge) != ExactPosition{}) {
             return {};
         }
-        if (first.back() < first.front()) {
-            std::swap(first.front(), first.back());
-        }
-        if (second.back() < second.front()) {
-            std::swap(second.front(), second.back());
-        }
-        const auto& lower = std::max(first.front(), second.front());
-        const auto& upper = std::min(first.back(), second.back());
+        const auto [firstLower, firstUpper] = std::minmax(first.front(), first.back());
+        const auto [secondLower, secondUpper] = std::minmax(second.front(), second.back());
+        const auto& lower = std::max(firstLower, secondLower);
+        const auto& upper = std::min(firstUpper, secondUpper);
         if (upper < lower) {
             return {};
         }
@@ -116,19 +176,21 @@ ContactPolygon sharedFeature(ContactPolygon first, ContactPolygon second) {
     if (numerator < 0 || numerator > denominator || otherNumerator < 0 || otherNumerator > denominator) {
         return {};
     }
-    return {advance(first.front(), firstEdge, numerator / denominator)};
+    return {contactGeometry::advance(first.front(), firstEdge, numerator / denominator)};
 }
 } // namespace
 
 std::optional<ContactInstant> contactLocation(const CornerPaths& paths, const AxisProjection& projection, int direction,
                                               double lower, const boost::multiprecision::cpp_rational& upper) {
-    const auto time = firstCrossing(projection, direction, rationalCoordinate(lower), upper);
-    if (!time) {
+    const auto start = rationalCoordinate(lower);
+    const auto crossing = firstCrossing(paths, projection, direction, start, upper);
+    if (!crossing) {
         return {};
     }
+    const auto& [time, witness] = *crossing;
     std::array<ExactPosition, 8> corners;
     std::ranges::transform(paths, corners.begin(), [&](const DirectedSegment& path) {
-        return position(path, *time);
+        return contactGeometry::position(path, time);
     });
     const auto edgeAt = [&](Edge edge) {
         return faceDifference(corners[edge[1]], corners[edge[0]]);
@@ -137,8 +199,8 @@ std::optional<ContactInstant> contactLocation(const CornerPaths& paths, const Ax
     if (normal == ExactPosition{}) {
         return {};
     }
-    auto first = support(std::span{corners}.first<4>(), normal, direction);
-    auto second = support(std::span{corners}.last<4>(), normal, -direction);
+    auto first = support(std::span{corners}.first<4>(), normal, corners[witness[0]]);
+    auto second = support(std::span{corners}.last<4>(), normal, corners[witness[1]]);
     ExactPosition offset;
     ContactPolygon polygon;
     if (first.size() + second.size() <= 3) {
@@ -149,76 +211,29 @@ std::optional<ContactInstant> contactLocation(const CornerPaths& paths, const Ax
         polygon.push_back(left);
         offset = faceDifference(right, left);
     } else {
-        offset = advance({}, normal,
-                         faceDotProduct(faceDifference(second.front(), first.front()), normal) /
-                             faceDotProduct(normal, normal));
+        offset = contactGeometry::advance({}, normal,
+                                          faceDotProduct(faceDifference(second.front(), first.front()), normal) /
+                                              faceDotProduct(normal, normal));
         for (auto& vertex : second) {
             vertex = faceDifference(vertex, offset);
         }
         polygon = sharedFeature(std::move(first), std::move(second));
     }
-    if (polygon.empty()) {
+    if (polygon.empty() || (offset != ExactPosition{} && !reachable(paths, offset, upper - start))) {
         return std::nullopt;
     }
     const auto area = twiceContactAreaVector(polygon);
     const auto extremes = std::minmax_element(polygon.begin(), polygon.end());
-    const auto center =
-        area != ExactPosition{}
-            ? contactCentroid(polygon, area)
-            : advance(*extremes.first, faceDifference(*extremes.second, *extremes.first), Fraction{1, 2});
+    const auto center = area != ExactPosition{}
+                            ? contactCentroid(polygon, area)
+                            : contactGeometry::advance(
+                                  *extremes.first, faceDifference(*extremes.second, *extremes.first), Fraction{1, 2});
     const auto unit = unitFaceNormal(normal);
-    const double rounded = roundRationalToBinary64(*time);
-    return ContactInstant{*time == rationalCoordinate(rounded) ? rounded : lower,
-                          center,
-                          std::move(polygon),
-                          {unit.coordinateX * direction, unit.coordinateY * direction, unit.coordinateZ * direction},
-                          *time,
-                          offset};
+    const Vector3Double outward{unit.coordinateX * direction, unit.coordinateY * direction,
+                                unit.coordinateZ * direction};
+    const double rounded = roundRationalToBinary64(time);
+    const double bound = time == rationalCoordinate(rounded) ? rounded : lower;
+    return ContactInstant{bound, center, std::move(polygon), outward, time, offset};
 }
 
-std::vector<std::pair<ExactPosition, ExactPosition>> projectedContactSites(const CornerPaths& paths,
-                                                                           const ContactInstant& instant) {
-    const auto normal = exactPlanePosition(instant.unitNormalFromFirst);
-    const auto facing = [&](std::size_t owner, int direction) {
-        std::array<ExactPosition, 4> corners;
-        for (std::size_t corner = 0; corner < 4; ++corner) {
-            corners[corner] = position(paths[owner * 4 + corner], instant.sampleFraction);
-        }
-        std::vector<std::pair<ContactTriangle, ExactPosition>> result;
-        for (std::size_t corner = 0; corner < 4; ++corner) {
-            ContactTriangle face{corners[corner], corners[(corner + 1) % 4], corners[(corner + 2) % 4]};
-            auto area = faceCrossProduct(faceDifference(face[1], face[0]), faceDifference(face[2], face[0]));
-            const auto height = faceDotProduct(area, faceDifference(corners[(corner + 3) % 4], face[0]));
-            const auto scale = faceDotProduct(area, normal);
-            // The outward side must face the other owner. A parallel ray contributes no projected area.
-            if (scale != 0 && scale.sign() == -direction * height.sign()) {
-                for (auto& component : area) {
-                    component /= scale;
-                }
-                result.emplace_back(std::move(face), std::move(area));
-            }
-        }
-        return result;
-    };
-    // Clip the projection onto each first face, then lift each vertex back to its own second face.
-    // The normalized plane covector gives the ray parameter directly, without rounding either site.
-    const auto secondFaces = facing(1, -1);
-    std::vector<std::pair<ExactPosition, ExactPosition>> result;
-    for (const auto& [first, firstPlane] : facing(0, 1)) {
-        for (const auto& [second, secondPlane] : secondFaces) {
-            ContactPolygon projected;
-            for (const auto& point : second) {
-                projected.push_back(
-                    advance(point, normal, faceDotProduct(firstPlane, faceDifference(first[0], point))));
-            }
-            for (const auto& point : intersectContactPolygon(projected, first)) {
-                const auto height = faceDotProduct(secondPlane, faceDifference(second[0], point));
-                result.emplace_back(point, advance(point, normal, height));
-            }
-        }
-    }
-    std::ranges::sort(result);
-    result.erase(std::unique(result.begin(), result.end()), result.end());
-    return result;
-}
 } // namespace derivean::world::moving
