@@ -5,6 +5,7 @@
 #include "calculation-execution/schema/ExecutionGroup.hpp"
 #include "calculation-execution/schema/Occurrence.hpp"
 #include "calculation-execution/schema/WorkingState.hpp"
+#include "interval/schema/IntervalPosition.hpp"
 #include "refinement-execution/schema/RefinementDeferral.hpp"
 #include "refinement-execution/schema/RefinementLimits.hpp"
 #include "refinement-graph/fn/RefinementGraph.hpp"
@@ -88,7 +89,8 @@ struct RefinementBindings {
         world::MatterView& matter, execution::ExecutionCounts& counts);
 
     std::expected<bool, std::string> repairPlan(const physical::RefinementPlan& plan,
-                                                const physical::RefinementFluxBatch* flux, bool cutting,
+                                                const physical::RefinementFluxBatch* flux,
+                                                const simulation::interval::IntervalPosition* cut,
                                                 const world::MatterView& base, world::MatterView& matter,
                                                 execution::ExecutionCounts& counts);
     std::expected<void, std::string> rememberDeferrals(const physical::RefinementPlan& plan,

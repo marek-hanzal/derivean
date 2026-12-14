@@ -3,6 +3,7 @@
 #include "calculation-graph/schema/CalculationDecision.hpp"
 #include "interval/fn/Intervals.hpp"
 #include "interval/schema/IntervalPosition.hpp"
+#include "interval/schema/PositionIdentity.hpp"
 #include "refinement-budget/fn/SelectRefinements.hpp"
 #include "refinement-budget/schema/RefinementCandidate.hpp"
 #include "refinement-budget/schema/RefinementGroupInspection.hpp"
@@ -12,7 +13,9 @@
 #include "refinement-graph/schema/RefinementPlan.hpp"
 #include "refinement-request/schema/RefinementChange.hpp"
 #include <algorithm>
+#include <cstdint>
 #include <expected>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -23,6 +26,11 @@
 namespace derivean::simulation::refinement {
 namespace {
 using Planned = decltype(PlanOutput::value);
+
+const std::optional<interval::IntervalPosition>& requestedCut(
+    const RefinementChange& change, const std::optional<interval::IntervalPosition>& futureStart) {
+    return change.axis == RefinementAxis::time ? change.cut : futureStart;
+}
 
 Planned select(const MatterInput& matter, const IntervalInput& frame, const ParametersInput& parameters) {
     const auto frameStart = interval::positionIdentity({frame.value.interval, {0, 1}});
@@ -63,21 +71,51 @@ Planned select(const MatterInput& matter, const IntervalInput& frame, const Para
     const auto copyWork = matterCopyWork(*matter.value);
     remaining.work -= std::min(remaining.work, copyWork);
     RefinementOwnerSearch search{matter.value, candidates, futureStarts, owners};
-    bool cutAdmitted = false;
+    // A positive declaration covers one S03 cut at that boundary, even when several laws name it.
+    std::map<interval::PositionIdentity, bool> admittedCuts;
+    for (const auto& boundary : parameters.value->pendingCutBoundaries) {
+        if (*frameStart < boundary) {
+            admittedCuts.emplace(boundary, false);
+        }
+    }
+    std::uint64_t admittedCutWork = admittedCuts.size();
     auto selection = selectRefinements(
         candidates, remaining,
         [&](auto group, auto availableTests) -> std::expected<RefinementGroupInspection, std::string> {
-            if (!parameters.value->laws->flux) {
-                return inspectRefinementOwners(search, group, availableTests);
+            std::map<interval::PositionIdentity, bool> groupCuts;
+            bool declaredWork = false;
+            bool optionalGroup = true;
+            for (const auto index : group) {
+                const auto& candidate = candidates[index];
+                const bool coversCut = candidate.cost.work != 0;
+                declaredWork |= coversCut;
+                optionalGroup &= !candidate.request.mandatory;
+                if (const auto& boundary = requestedCut(candidate.request.change, futureStarts[index])) {
+                    groupCuts[*interval::positionIdentity(*boundary)] |= coversCut;
+                }
             }
-            const bool mayCut = std::ranges::any_of(group, [&](auto index) {
-                return candidates[index].request.change.axis == RefinementAxis::time || futureStarts[index].has_value();
-            });
-            const bool optionalGroup = std::ranges::none_of(group, [&](auto index) {
-                return candidates[index].request.mandatory;
-            });
-            if (optionalGroup && copyWork != 0) {
-                const auto projections = parameters.value->pendingIntervals + 1 + (cutAdmitted || mayCut);
+
+            auto projections = parameters.value->pendingIntervals + admittedCuts.size() + 1;
+            auto cutWork = admittedCutWork;
+            std::uint64_t groupCutWork = 0;
+            for (const auto& [boundary, funded] : groupCuts) {
+                groupCutWork += !funded;
+                const auto previous = admittedCuts.find(boundary);
+                if (previous == admittedCuts.end()) {
+                    ++projections;
+                    cutWork += !funded;
+                } else if (funded && !previous->second) {
+                    --cutWork;
+                }
+            }
+            const auto reservedWork = (optionalGroup ? cutWork : groupCutWork) + (groupCuts.empty() && !declaredWork);
+            if (reservedWork > availableTests) {
+                return RefinementGroupInspection{0, reservedWork == 1 && !declaredWork
+                                                        ? "the refinement change needs at least one unit of work"
+                                                        : "work reserved for refinement changes"};
+            }
+            availableTests -= reservedWork;
+            if (optionalGroup && parameters.value->laws->flux && copyWork != 0) {
                 if (projections > availableTests / copyWork) {
                     return RefinementGroupInspection{0, "work reserved for flux projection"};
                 }
@@ -85,17 +123,25 @@ Planned select(const MatterInput& matter, const IntervalInput& frame, const Para
             }
             auto inspection = inspectRefinementOwners(search, group, availableTests);
             if (inspection && !inspection->deferralReason) {
-                cutAdmitted |= mayCut;
+                for (const auto& [boundary, funded] : groupCuts) {
+                    admittedCuts[boundary] |= funded;
+                }
+                admittedCutWork = cutWork;
             }
             return inspection;
         });
     if (!selection) {
         return std::unexpected(selection.error());
     }
+    std::vector<interval::PositionIdentity> knownCutBoundaries;
+    knownCutBoundaries.reserve(admittedCuts.size());
+    for (const auto& cut : admittedCuts) {
+        knownCutBoundaries.push_back(cut.first);
+    }
     const auto candidateTests = selection->inspectionWork;
-    return std::make_shared<const RefinementPlan>(RefinementPlan{matter.value, std::move(candidates),
-                                                                 std::move(*selection), std::move(owners),
-                                                                 std::move(futureStarts), candidateTests});
+    return std::make_shared<const RefinementPlan>(
+        RefinementPlan{matter.value, std::move(candidates), std::move(*selection), std::move(owners),
+                       std::move(futureStarts), candidateTests, std::move(knownCutBoundaries)});
 }
 
 graph::CalculationDecision selectCut(const RefinementPlan& plan) {
@@ -110,12 +156,9 @@ graph::CalculationDecision selectCut(const RefinementPlan& plan) {
     }
     std::optional<interval::IntervalPosition> earliest;
     for (const auto index : selected) {
-        const auto& change = plan.candidates[index].request.change;
-        if (change.axis == RefinementAxis::space && !plan.futureStarts[index]) {
-            continue;
-        }
-        const auto& boundary = change.axis == RefinementAxis::time ? *change.cut : *plan.futureStarts[index];
-        if (!earliest || *interval::positionIdentity(boundary) < *interval::positionIdentity(*earliest)) {
+        const auto& boundary = requestedCut(plan.candidates[index].request.change, plan.futureStarts[index]);
+        if (boundary &&
+            (!earliest || *interval::positionIdentity(*boundary) < *interval::positionIdentity(*earliest))) {
             earliest = boundary;
         }
     }
