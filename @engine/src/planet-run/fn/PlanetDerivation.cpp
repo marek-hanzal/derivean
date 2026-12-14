@@ -2,12 +2,12 @@
 #include "gravity/fn/Gravity.hpp"
 #include "initial-mixing-material/fn/Material.hpp"
 #include "planet-run/fn/CompositionRefinement.hpp"
+#include "planet-run/fn/GravitationalRemapAllowance.hpp"
 #include "planet-run/fn/RefinedPlanetLayers.hpp"
 #include "planet-run/schema/PlanetQueue.hpp"
 #include "seeded-planet/fn/RecoverMaterial.hpp"
 #include <cmath>
 #include <format>
-#include <limits>
 
 namespace derivean::engine::planetRun {
 std::expected<std::shared_ptr<const MaterialColumn::States>, std::string> recoverRefinedMaterial(
@@ -51,11 +51,8 @@ std::expected<std::shared_ptr<const simulation::gravity::GravityMechanics>, std:
         return std::unexpected(std::move(mechanics.error().reason));
     }
 
-    // A partition preserves the binding field. Allow two S05 integration tolerances plus the
-    // S09e restriction tolerance and reduction rounding (docs/planet-adaptation.md).
-    constexpr double relativeEnergyAllowance = 2e-4 + 1e-10 + 1024 * std::numeric_limits<double>::epsilon();
     const double candidateJoules = mechanics->potentialEnergyJoules;
-    const double allowedJoules = relativeEnergyAllowance * std::abs(originalJoules);
+    const double allowedJoules = gravitationalRemapAllowanceJoules(originalJoules);
     if (!(std::abs(candidateJoules - originalJoules) <= allowedJoules)) {
         return std::unexpected(
             std::format("S05 binding energy changed from {} J to {} J after subdivision (limit {} J)", originalJoules,
