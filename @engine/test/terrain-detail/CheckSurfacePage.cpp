@@ -44,15 +44,14 @@ void checkSurfacePage() {
             "invalid page, coordinate, face or material was truncated");
 }
 
-void checkSurfaceWords(VoxelIndex page, const terrainDetail::SurfaceTile& tile) {
+void checkSurfaceWords(VoxelIndex page, const terrainDetail::SurfaceTile& tile, std::vector<std::uint32_t>& packed) {
     const auto lower = tile.box.lower;
     const auto column = static_cast<unsigned>(lower.coordinateX - page.coordinateX);
     const auto row = static_cast<unsigned>(lower.coordinateY - page.coordinateY);
     const auto layer = static_cast<unsigned>(lower.coordinateZ - page.coordinateZ);
     // Stress all eight page octants and the high bits of the material slot.
     const auto slot = 2047U - (column / 32 + row / 16 + layer / 8);
-    std::vector<std::uint32_t> packed;
-    packed.reserve(tile.faceCount);
+    const auto first = packed.size();
     const auto position = [lower](const auto& cell) {
         return VoxelIndex{lower.coordinateX + cell.offsetX, lower.coordinateY + cell.offsetY,
                           lower.coordinateZ + cell.offsetZ};
@@ -66,7 +65,7 @@ void checkSurfaceWords(VoxelIndex page, const terrainDetail::SurfaceTile& tile) 
             }
         }
     }
-    auto bytes = std::as_bytes(std::span(packed));
+    auto bytes = std::as_bytes(std::span(packed).subspan(first));
     require(bytes.size() == tile.faceCount * 4, "packed face stride changed");
     for (const auto& cell : tile.geometry->cells) {
         for (const auto face : faces) {

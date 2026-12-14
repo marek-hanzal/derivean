@@ -198,6 +198,14 @@ void measurePlanet() {
         if (viewport.heightPixels == 1800 || viewport.heightPixels == 2168) {
             checkSurfaceAdmission(snapshot, horizontal);
         }
+        if (viewport.heightPixels >= 2168) {
+            const auto above = world::addVectors(center, world::scaleVector(triangle.outward, 128.));
+            auto tilted =
+                checked(camera::projectFlight({above, right, triangle.outward, -0.55}, source.revision, viewport));
+            tilted.tangentHalfVertical /= 2;
+            std::printf("tilted 128 m zoom 2 | ");
+            checkSurfaceAdmission(snapshot, tilted);
+        }
         if (viewport.heightPixels == 2168) {
             for (const double zoom : {1., 2.}) {
                 const auto above = world::addVectors(center, world::scaleVector(triangle.outward, 224 * zoom));

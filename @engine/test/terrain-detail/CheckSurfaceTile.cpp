@@ -28,7 +28,8 @@ std::size_t compareNative(const SurfaceTile& tile) {
                                          tile.geometry->cells.capacity() * sizeof(terrainDetail::SurfaceCell) +
                                          tile.geometry->exposures.capacity() * sizeof(voxelGrid::ExposedContribution),
             "missing surface geometry or incorrect allocation accounting");
-    checkSurfaceWords(terrainDetail::surfacePageOrigin(tile.box.lower), tile);
+    std::vector<std::uint32_t> words;
+    checkSurfaceWords(terrainDetail::surfacePageOrigin(tile.box.lower), tile, words);
     const auto reference = checked(voxelGrid::buildGeometry(tile.source.matter, tile.box));
     std::vector<bool> visited(reference->voxelIndices.size());
     std::size_t faces = 0;
