@@ -70,6 +70,12 @@ struct LayerTotals {
 
 using LayerPair = std::array<LayerTotals, 2>;
 
+struct Clearance {
+    double lowerMeters = std::numeric_limits<double>::infinity();
+    double upperMeters = std::numeric_limits<double>::infinity();
+};
+
+Clearance clearance(const world::MatterView& view);
 LayerPair measureLayers(const world::MaterialFields& fields);
 void checkLayerDynamics();
 } // namespace derivean::simulation::test::motionReference::layers
