@@ -111,9 +111,20 @@ void checkMotionReadings() {
     Selection filled{site};
     filled.vacantOrigin = VacantOrigin{after.runIdentity, site};
     require(!checked(inspect(Source{after}, filled)).trackedMaterial, "a filled gap began tracking its new occupant");
-    ++filled.vacantOrigin->runIdentity;
-    require(checked(inspect(Source{after}, filled)).trackedMaterial.has_value(),
-            "a vacant site from another run hid the current occupant");
+
+    // At this XYZ the thin volume leaves a gap. A new run puts the thicker volume back.
+    Selection gap{{3.25, 0.5, 0.5}};
+    require(!checked(inspect(Source{after}, gap)).material, "expected a gap above the thin volume");
+    gap.vacantOrigin = VacantOrigin{after.runIdentity, gap.positionMeters};
+    auto restored = before;
+    ++restored.runIdentity;
+    const auto occupied = checked(inspect(Source{restored}, gap));
+    require(occupied.material && occupied.material->point == 1 && !occupied.trackedMaterial,
+            "a vacant selection from the previous run must report the current occupant without tracking it");
+    const auto picked = checked(inspect(Source{restored}, {gap.positionMeters}));
+    require(picked.trackedMaterial && picked.trackedMaterial->runIdentity == restored.runIdentity &&
+                picked.trackedMaterial->point == 1,
+            "a fresh selection did not start tracking the restored occupant");
 
     fixed.materialOrigin = first.trackedMaterial;
     const auto second = checked(inspect(Source{after}, fixed));
