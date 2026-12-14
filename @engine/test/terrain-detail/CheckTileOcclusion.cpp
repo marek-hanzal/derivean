@@ -69,7 +69,7 @@ double hit(const Ray& ray, voxelGrid::VoxelIndex index, unsigned mask, double ne
 
 double firstWall(const Ray& ray, const SurfaceTile& tile, double limit) {
     const auto lower = tile.box.lower;
-    for (const auto& cell : tile.cells) {
+    for (const auto& cell : tile.geometry->cells) {
         const voxelGrid::VoxelIndex index{lower.coordinateX + cell.offsetX, lower.coordinateY + cell.offsetY,
                                           lower.coordinateZ + cell.offsetZ};
         limit = hit(ray, index, cell.exposedFaces, limit);

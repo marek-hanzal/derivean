@@ -27,7 +27,7 @@ void checkWord(VoxelIndex page, const terrainDetail::SurfaceTile& tile) {
     const auto row = static_cast<unsigned>(lower.coordinateY - page.coordinateY);
     const auto layer = static_cast<unsigned>(lower.coordinateZ - page.coordinateZ);
     const auto slot = 2047U - (column / 32 + row / 16 + layer / 8);
-    for (const auto& cell : tile.cells) {
+    for (const auto& cell : tile.geometry->cells) {
         const auto horizontal = column + cell.offsetX;
         const auto vertical = row + cell.offsetY;
         const auto depth = layer + cell.offsetZ;
@@ -63,11 +63,11 @@ void checkPageCapacity(const terrainStream::TerrainFrame& frame, const terrainDe
             ++tiles;
             storage += tile->storageBytes;
             pageFaces += tile->faceCount;
-            cells += tile->cells.size();
-            if (tile->singlePlane && !tile->cells.empty()) {
-                require(tile->exposures.size() == 1, "isolated plane lost its material owner");
+            cells += tile->geometry->cells.size();
+            if (tile->singlePlane && !tile->geometry->cells.empty()) {
+                require(tile->geometry->exposures.size() == 1, "isolated plane lost its material owner");
                 checkWord(page, *tile);
-            } else if (!tile->cells.empty()) {
+            } else if (!tile->geometry->cells.empty()) {
                 simple = false;
             }
         }
