@@ -120,6 +120,14 @@ Run `mise run test-core --only isentropic --only iron --only mixture`, then
   uses the [S04 budgets](mixture.md#numerical-scope). Check each pressure
   at offsets −2, 0 and +2 Pa. Pure Fe inputs spanning the excluded temperatures
   must fail for entropy, enthalpy, shell queries and inventory recovery.
+  Accept the exact supported edges and reject one binary64 step inward in
+  temperature, entropy and enthalpy. Check the first pressure outside each
+  exclusion too. The nearest Mg₂SiO₄ transitions at the three central
+  pressures are 2403.596346, 2457.859901 and 3939.989803 K, respectively.
+  The nearest approach in these checks exceeds 402 K. None of these
+  silicate transitions lies in an Fe exclusion. A different component
+  whose transition falls in such a gap would require a review of the
+  shared range search before using that mixture.
 - [The zero-reference control](../@simulation/test/isentropic/Resolution.cpp)
   subtracts each component's 0 Pa, 2400 K entropy from all of its phases.
   For 1 kg of the 30/70 mixture sweep 19.130 to 19.280 GPa in 1 MPa steps.
@@ -128,6 +136,10 @@ Run `mise run test-core --only isentropic --only iron --only mixture`, then
   Compare against the unshifted result with the same direct isentrope
   tolerances as the Fe intersection test. The additional 10⁻¹³ kg phase
   budget covers the change of melt partition over these temperature steps.
+  A separate control moves each internal energy origin and its withdrawal
+  bound by the same amount, setting U to zero at 19.157 GPa and 2987 K.
+  Recover the temperature from entropy and the pressure and temperature
+  from V and U at this state and at ±0.001 K, preserving both energy signs.
 - At 12139858802.812208 Pa and 95% Fe, two solid transitions near
   1084.964700703058 K are two binary64 temperatures apart on macOS arm64.
   Silicate entropy rises by 6.82 × 10⁻¹³ J/(kg K) between their facing limits.

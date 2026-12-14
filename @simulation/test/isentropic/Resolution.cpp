@@ -26,6 +26,60 @@ std::expected<ComponentEquilibrium, ThermodynamicError> relativeEntropy(double p
     return state;
 }
 
+constexpr double energyReferencePressurePascals = 19.157e9;
+constexpr double energyReferenceTemperatureKelvin = 2987;
+
+template <auto law> double energyReference() {
+    return law()
+        .evaluate(energyReferencePressurePascals, energyReferenceTemperatureKelvin, EvaluationPurpose::occupiedVolume)
+        .value()
+        .lower.specificInternalEnergyJoulesPerKilogram;
+}
+
+template <auto law> ComponentLaw shiftedEnergyLaw() {
+    auto shifted = law();
+    shifted.minimumSpecificInternalEnergyJoulesPerKilogram -= energyReference<law>();
+    shifted.evaluate = [](double pressure, double temperature, EvaluationPurpose purpose) {
+        auto state = law().evaluate(pressure, temperature, purpose);
+        if (state) {
+            const double offset = energyReference<law>();
+            state->lower.specificInternalEnergyJoulesPerKilogram -= offset;
+            if (state->upper) {
+                state->upper->specificInternalEnergyJoulesPerKilogram -= offset;
+            }
+        }
+        return state;
+    };
+    return shifted;
+}
+
+void checkEnergyOrigin(int& failures) {
+    const ComponentLaw laws[]{shiftedEnergyLaw<ironLaw>(), shiftedEnergyLaw<forsteriteLaw>()};
+    const world::ComponentMass masses[]{{laws[0].component, 0.3}, {laws[1].component, 0.7}};
+    constexpr double pressure = energyReferencePressurePascals;
+    for (double offset : {-0.001, 0., 0.001}) {
+        const double temperature = energyReferenceTemperatureKelvin + offset;
+        const auto details = std::format("30/70, 1 kg, energy zero at 19.157 GPa and 2987 K, trial {} K", temperature);
+        const auto direct = evaluateAtPressureAndTemperature(masses, laws, pressure, temperature);
+        if (!mixture::accepted(failures, direct, details.c_str())) {
+            continue;
+        }
+        const double energy = direct->internalEnergyJoules;
+        requireSimulationCondition(failures, offset == 0 ? energy == 0 : offset * energy > 0, details.c_str());
+        const auto inverse =
+            evaluateAtPressureAndEntropy(masses, laws, pressure, direct->specificEntropyJoulesPerKilogramKelvin);
+        if (mixture::accepted(failures, inverse, details.c_str())) {
+            requireSimulationNear(failures, details.c_str(), inverse->temperatureKelvin, temperature, 1e-9, "K");
+            requireSimulationNear(failures, details.c_str(), inverse->internalEnergyJoules, energy, 1e-6, "J");
+        }
+        const auto recovered = recoverFromVolumeAndEnergy(masses, laws, direct->volumeCubicMeters, energy);
+        if (mixture::accepted(failures, recovered, details.c_str())) {
+            requireSimulationNear(failures, details.c_str(), recovered->pressurePascals, pressure, 0.05, "Pa");
+            requireSimulationNear(failures, details.c_str(), recovered->temperatureKelvin, temperature, 1e-6, "K");
+        }
+    }
+}
+
 void checkCloseTransitions(int& failures) {
     // At 12.139858802812208 GPa two solid transitions lie two binary64 temperatures apart on
     // macOS arm64. The exact crossing order and rounding can depend on the math library.
@@ -77,6 +131,7 @@ void checkCloseTransitions(int& failures) {
 
 void checkEntropyResolution(int& failures) {
     checkCloseTransitions(failures);
+    checkEnergyOrigin(failures);
     const std::array laws{ironLaw(), forsteriteLaw()};
     const world::ComponentMass masses[]{{laws[0].component, 0.3}, {laws[1].component, 0.7}};
     auto shifted = laws;
