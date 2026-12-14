@@ -70,7 +70,7 @@ def check_stale(game, headless):
     raise TimeoutError(("No retained image during the active run", reply))
 
 
-def sample_image(game, name, camera, fractions):
+def sample_image(game, name, camera, fractions, *, daylight=False):
     area = camera["viewport"]
     width, height = area["width"], area["height"]
     # Resize events can submit another frame between the PNG download and the socket query.
@@ -79,7 +79,7 @@ def sample_image(game, name, camera, fractions):
         frame, color, _ = game.capture(name)
         local = frame["localTerrain"]
         assert camera == local["camera"] and frame["viewport"] == area, frame
-        assert not local["daylight"] and local["frameMilliseconds"] > 0, local
+        assert local["daylight"] == daylight and local["frameMilliseconds"] > 0, local
         samples = []
         for fraction in fractions:
             column, row = width // 2, int(height * fraction)

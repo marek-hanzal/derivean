@@ -85,7 +85,19 @@ def inspect_return(game, state, returned):
     game.record(inspectorPixel=pixel, selected=local["selection"], positionMeters=local["reading"]["positionMeters"])
 
 
-def visit(game, fullscreen, inspector):
+def check_daylight(game, state):
+    original = ready(game, state)
+    view = change(game, state, "daylight", {"daylight": True}, {"lookRadians": [0, -original["pitchRadians"]]})
+    assert view["eyeMeters"] == original["eyeMeters"] and abs(view["pitchRadians"]) < 1e-14
+    local, _, samples = sample_image(game, "daylight", view, (0.1, 0.5, 0.94), daylight=True)
+    assert local["irradianceWattsPerSquareMeter"] > 0 and local["starDistanceMeters"] > 0, local
+    assert samples[0][2]["matter"]["status"] == "miss" and samples[-1][2]["matter"]["status"] == "hit"
+    assert samples[0][3] != samples[-1][3], samples
+    game.record(daylightHorizon=[dict(screen=screen, matter=probe["matter"], pixel=pixel)
+                                for _, screen, probe, pixel in samples])
+
+
+def visit(game, fullscreen, inspector, daylight):
     print("startup", game.metrics["startupToImageSeconds"], "s", flush=True)
     state = start(game, **SETTINGS)
     game.call("game_set_view", longitudeRadians=0, latitudeRadians=0, screen=CENTER, daylight=False)
@@ -93,6 +105,8 @@ def visit(game, fullscreen, inspector):
     returned = fullscreen_travel(game, state, initial) if fullscreen else travel(game, state, initial)
     if inspector:
         inspect_return(game, state, returned)
+    if daylight:
+        check_daylight(game, state)
 
 
 if __name__ == "__main__":
@@ -102,6 +116,7 @@ if __name__ == "__main__":
     parser.add_argument("--binary", type=Path, default=ROOT / ".out/app/derivean")
     parser.add_argument("--fullscreen", action="store_true")
     parser.add_argument("--inspector", action="store_true")
+    parser.add_argument("--daylight", action="store_true")
     options = parser.parse_args()
     binary = options.binary.resolve(strict=True)
     output = Path(tempfile.mkdtemp(prefix="flight-", dir=ROOT / ".out"))
@@ -109,5 +124,5 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=output) as home:
         profile = Archives(Path(home) / "flight")
         with observe(binary, output / "visit", window=True, environment=profile.environment) as desktop:
-            visit(desktop, options.fullscreen, options.inspector)
+            visit(desktop, options.fullscreen, options.inspector, options.daylight)
         print("Window ascent and descent passed", desktop.metrics, flush=True)

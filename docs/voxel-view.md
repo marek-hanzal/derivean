@@ -198,6 +198,9 @@ A build drawing only the native window will fail that visibility check.
 For a separate window pass, `python3 @app/test/planet/verify_flight_orbit.py`
 starts from the same paused globe and records startup, motion acknowledgement,
 time to presentation and screenshot readback for the two heights and return.
+Use `--fullscreen` for the same route at full drawable size, `--inspector`
+to compare a second pick on the narrower stage with S01, and `--daylight`
+for a final look along the tangent under the current stellar light.
 
 The control process takes the same physical steps without visiting the
 planet. Compare the archived physical bytes at step 5 of 16 and again at
