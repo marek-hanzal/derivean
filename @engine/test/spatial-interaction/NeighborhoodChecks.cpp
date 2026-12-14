@@ -1,4 +1,4 @@
-// The 289-line neighborhood suite keeps its fixtures and common exact-contact checks together.
+// The 347-line neighborhood suite keeps its fixtures and common exact-contact checks together.
 
 #include "NeighborhoodChecks.hpp"
 #include "../spatial-accuracy/SpatialReadingFixtures.hpp"
@@ -11,9 +11,12 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <exception>
 #include <format>
+#include <limits>
+#include <string_view>
 #include <vector>
 
 namespace derivean::engine::test::interaction {
@@ -120,6 +123,60 @@ void compareContacts(const world::MatterContactReading& actual, const world::Mat
                     (!patch.oppositeState || sameTrace(*patch.oppositeState, *expected.oppositeState)),
                 "search envelope changed patch support");
     }
+}
+
+void checkNeighborhoodLimits() {
+    const auto matter = affineBody(false, false);
+    constexpr double radiusMeters = 1.25; // The far corner (0.75, 1, 0) completes a 3-4-5 triangle.
+    InteractionNeighborhoodQuery query{0, {}, radiusMeters, {{}, {0.75, 1, 0}}};
+    for (const auto expectedTwiceArea : {0.9375, -0.9375}) {
+        const auto reading = checked(simulation::readInteractionNeighborhood(matter, query), "read at the exact reach");
+        require(reading.contacts.exactPolygonsMeters.size() == 1, "expected one exact polygon at the reach limit");
+        const auto& polygon = reading.contacts.exactPolygonsMeters.front();
+        // Shoelace area in XY must be positive for the lower owner and negative for the upper owner.
+        world::ExactPosition::value_type twiceArea{};
+        for (std::size_t corner = 0; corner < polygon.size(); ++corner) {
+            const auto& first = polygon[corner];
+            const auto& second = polygon[(corner + 1) % polygon.size()];
+            twiceArea += first[0] * second[1] - first[1] * second[0];
+        }
+        require(twiceArea == expectedTwiceArea,
+                std::format("wrong exact outward polygon winding for owner {}", query.owner));
+        ++query.owner;
+    }
+    const auto reject = [&](InteractionNeighborhoodQuery invalid, std::string_view description) {
+        require(!simulation::readInteractionNeighborhood(matter, invalid), description);
+    };
+    query.owner = static_cast<std::uint32_t>(matter->fields->extents.size());
+    reject(query, "accepted an owner index past the snapshot");
+    query.owner = 0;
+    query.searchRadiusMeters = std::nextafter(radiusMeters, 0);
+    reject(query, "accepted a radius one binary64 value below the far corner");
+    query.searchRadiusMeters = radiusMeters;
+    query.supportMeters.lowerMeters.coordinateX = 1;
+    reject(query, "accepted unordered contact support");
+    query.supportMeters.lowerMeters.coordinateX = 0;
+    query.supportMeters.upperMeters.coordinateZ = std::numeric_limits<double>::infinity();
+    reject(query, "accepted infinite contact support");
+    query.supportMeters.upperMeters.coordinateZ = std::numeric_limits<double>::quiet_NaN();
+    reject(query, "accepted NaN contact support");
+
+    constexpr double maximum = std::numeric_limits<double>::max();
+    query = {0, {}, maximum, faceSupport};
+    const auto maximumReading =
+        checked(simulation::readInteractionNeighborhood(matter, query), "read at maximum finite radius");
+    require(maximumReading.candidates.size() == matter->fields->extents.size(),
+            "maximum radius lost occupied candidates");
+    for (const auto& candidate : maximumReading.candidates) {
+        require(candidate.use != InteractionCandidateUse::outsideSphere &&
+                    candidate.use != InteractionCandidateUse::sphereTangency,
+                "maximum radius lost positive-volume support");
+    }
+    query.centerMeters.coordinateX = 1;
+    const auto overflow = simulation::readInteractionNeighborhood(matter, query);
+    const auto sphere = world::readMatterSphere(matter, query.centerMeters, query.searchRadiusMeters);
+    require(!overflow && !sphere && overflow.error() == sphere.error(),
+            "contact selection lost the sphere bounds error");
 }
 
 template <typename Read> double medianMicroseconds(Read read) {
@@ -266,6 +323,7 @@ void checkThinLayer(double gapMeters) {
 
 bool checkNeighborhood() {
     try {
+        checkNeighborhoodLimits();
         const double affineReference = baseEnergyJoulesPerCubicMeter + amplitude / 3;
         compare(checkAffineBody(false, false), affineReference, energyToleranceJoulesPerCubicMeter,
                 "coarse affine mean (J/m³)");
