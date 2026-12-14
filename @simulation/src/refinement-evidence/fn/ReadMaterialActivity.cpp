@@ -1,11 +1,19 @@
 #include "material-geometry/fn/ScaledInteger.hpp"
+#include "material-geometry/schema/SpaceBox.hpp"
 #include "matter-query/schema/QueryNumericalQuality.hpp"
 #include "matter-range/fn/ReadRange.hpp"
+#include "matter-range/schema/RangeRequest.hpp"
 #include "matter-range/schema/StrictExceedance.hpp"
 #include "refinement-evidence/fn/AssessActivity.hpp"
+#include "refinement-evidence/schema/ActivityAssessment.hpp"
+#include "refinement-evidence/schema/ActivityEvidence.hpp"
+#include "refinement-evidence/schema/ActivitySource.hpp"
 #include "refinement-numerics/fn/OutwardRounding.hpp"
-#include <boost/multiprecision/cpp_int.hpp>
+#include "spatial-index/fn/SpatialIndex.hpp"
 #include <cmath>
+#include <expected>
+#include <optional>
+#include <string>
 
 namespace derivean::simulation::refinement {
 std::expected<ActivityEvidence, std::string> readMaterialActivity(const world::MatterView& view, world::SpaceBox region,
@@ -40,8 +48,10 @@ std::expected<ActivityEvidence, std::string> readMaterialActivity(const world::M
     }
     if (reading->quality == world::QueryNumericalQuality::certifiedEnclosure && reading->maximum) {
         const auto error = world::rationalCoordinate(*maximumRepresentationError);
-        const boost::multiprecision::cpp_rational lower = world::rationalCoordinate(reading->maximum->lower) - error;
-        const boost::multiprecision::cpp_rational upper = world::rationalCoordinate(reading->maximum->upper) + error;
+        auto lower = world::rationalCoordinate(reading->maximum->lower);
+        auto upper = world::rationalCoordinate(reading->maximum->upper);
+        lower -= error;
+        upper += error;
         evidence.maximumLower = finiteOutwardBound(lower, false);
         evidence.maximumUpper = finiteOutwardBound(upper, true);
         if (!evidence.maximumLower || !evidence.maximumUpper) {

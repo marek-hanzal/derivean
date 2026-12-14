@@ -17,3 +17,34 @@ auto replacements = transfer::resolveRefinementFluxes(
 ```
 
 The sign is first-to-second for each quantity. Reverse both endpoint and interval order and negate all densities to express the same transfer. A pair with no positive-area contact contributes nothing. Competing proposals for the same contact and overlapping exact time interiors are rejected. Adjacent time ranges may share a boundary.
+
+## Space and time of a transfer
+
+The pair identifies a face intersection on the current tetrahedral partition. Read the faces from the smaller point index so reversing a proposal uses the same patch. Use the full footprint of those two points. A coarse face can have several distinct fine neighbours, each with its own area and time partition. Exposed area, gaps and edge or vertex contact have zero occupied-to-occupied flux. This operation supports occupied-to-occupied transfer only. Boundary exchange with an external reservoir belongs to a separate law.
+
+Intersect the physical S03 intervals mapped from the same exact S02 root. For a common patch of area `A` and an overlapping duration `Δt`, an input rate density `f` transfers `f A Δt`. Carry exact seconds and the contact centroid as rationals and reuse the reader's correctly rounded binary64 area. This is the space-time balance of Berger and Colella, applied to common patches of the actual tetrahedral geometry. The law provides a constant density on each proposal's patch and interval. A law that resolves varying rates must supply finer patches or intervals.
+
+The signed rate applies continuously on its time intersection. At each point and each changed component, sum all rates that start or end at the same exact instant. Check the component density at all four corners at every such boundary before rounding the final state. The rates are constant between boundaries and the spatial field is affine, so these checks enclose the entire time and volume of the update. A future arrival cannot fund an earlier withdrawal.
+
+## State and energy
+
+For integrated amount `Q` arriving at centroid `r`, use the affine update whose corner values are `Q (20 λᵢ(r) − 4)/V`, where `λᵢ` are the receiving or donating tetrahedron's barycentric coordinates and `V` is its volume. The barycentric mass matrix `∫ λᵢ λⱼ dV = V(1 + δᵢⱼ)/20` makes the integral of the update equal to `Q` and its first moment about any origin `o` equal to `(r − o) Q`. This construction uses the monomial integrals in Powell and Abel, Eq. 3.3. Apply it to each component, internal energy and each coordinate of linear momentum. Thus the same `(r − o) × Q_momentum` leaves one point and enters the other. The receiving and donating volumes carry the angular change in their ordinary momentum gradients.
+
+The owning law supplies resolved kinetic energy flux. Evaluate `∫ |momentumDensity|²/(2 density) dV` before and after the local update, including the affine motion. Compute the bulk term from the extensive momentum and mass and bound the residual term using the affine traces. For constant density the residual has an exact quadratic integral. For variable density, use the tetrahedron monomial weights and the fifth divided difference of `x⁴ log(x)/24` at the four vertex densities plus the two repeated vertices of the quadratic weight. The Genocchi–Hermite formula of de Boor, Eq. 52, gives the reciprocal-density integral. Enclose each logarithm with Roy and Olver's DLMF Eq. 4.6.4 and propagate bounds through the differences. Momentum vanishes at vacuum corners. These corners contribute through the continuous limit of the divided differences. The calculation is bounded to 128, 256, 512 and 1,024 bits for the logarithm series and rejects a candidate when its local energy residual cannot be enclosed within budget.
+
+The law can separately supply a spatially uniform local internal-to-kinetic exchange in joules over the sample. This debits one energy and credits the other at that point. The settlement derives kinetic energy from the resulting mass and momentum and checks the signed flux and supplied exchange against it. Internal energy uses the point's signed reference. The law owns any thermodynamic minimum and the work of gravity. Fixed geometry preserves occupied support and the paired component first moments, while local mass redistribution can still change the gravitational potential. Supplying no gravitational work gives no general claim about the full gravitational energy balance.
+
+Sum the signed amounts and moments before rounding, validate the ordinary rounded material inventory and reject if any local balance exceeds the [spatial accuracy budget](spatial-accuracy.md#accepted-control-budgets). Near a component's zero density, the moment-preserving affine update can be inadmissible, including when a previously absent component would enter through a face. These cases require finer support or a law that supplies a representable update. The settlement makes no partial edits. Every retry starts from the same immutable view and reproduces the same changes. The executive checks the attempt and revision before publishing them.
+
+## Contact centroid at planetary coordinates
+
+Use the right triangle with in-plane corners `(origin, 0)`, `(origin + 1, 0)`, and `(origin, 1)` in metres. Its area is 0.5 m² and a tangential transfer of 1 kg·m/s along the second coordinate produces a moment of 1/3 kg·m²/s from the first-coordinate arm. Before using the exact centroid, the error is the difference `float(origin + 1/3) − origin − 1/3`, with the first sum and final comparison evaluated as rationals. The observed rounding errors are:
+
+| Origin (m) | Arm error (m) | Relative moment error |
+| ---: | ---: | ---: |
+| 0 | −1.85037 × 10⁻¹⁷ | −5.55112 × 10⁻¹⁷ |
+| 262,144 | −1.94026 × 10⁻¹¹ | −5.82077 × 10⁻¹¹ |
+| 524,288 | +3.88051 × 10⁻¹¹ | +1.16415 × 10⁻¹⁰ |
+| 6,378,137 | −3.10441 × 10⁻¹⁰ | −9.31323 × 10⁻¹⁰ |
+
+The 262,144 m control lies within the `10⁻¹⁰` relative budget for this arm. The 524,288 m and planet-scale controls exceed it. Subtracting the origin from the retained exact centroid gives exactly `1/3 m` at all four origins before the final field coefficients and independent query results are rounded.

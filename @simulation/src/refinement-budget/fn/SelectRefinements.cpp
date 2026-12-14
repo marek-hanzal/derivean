@@ -1,6 +1,14 @@
 #include "refinement-budget/fn/SelectRefinements.hpp"
 #include "refinement-budget/fn/FreezeRefinements.hpp"
 #include "refinement-budget/schema/FrozenRefinement.hpp"
+#include "refinement-budget/schema/RefinementCandidate.hpp"
+#include "refinement-budget/schema/RefinementCost.hpp"
+#include "refinement-budget/schema/RefinementSelection.hpp"
+#include <cstddef>
+#include <expected>
+#include <span>
+#include <string>
+#include <vector>
 
 namespace derivean::simulation::refinement {
 namespace {

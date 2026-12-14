@@ -4,9 +4,13 @@
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "material-geometry/schema/SpaceBox.hpp"
 #include "refinement-numerics/fn/OutwardRounding.hpp"
+#include "refinement-request/schema/RefinementRegion.hpp"
 #include "spatial-dependency/fn/ClosedSpatialRegion.hpp"
+#include "world-vector/schema/Vector3Double.hpp"
 #include <cmath>
+#include <expected>
 #include <optional>
+#include <string>
 
 namespace derivean::simulation::refinement {
 namespace {
