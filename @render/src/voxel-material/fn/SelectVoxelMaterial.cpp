@@ -199,7 +199,12 @@ std::expected<std::optional<VoxelMaterial>, std::string> selectVoxelMaterial(
                                                std::map<OpticalState, OpticalExposure>{})
                                   .first->second;
             world::accumulate(component.areaSquareMeters, componentAreaSquareMeters);
-            // Most voxels meet one state per component. Allocate extra entries only for distinct optical states.
+            // Keep the first state inline, and add texture areas in physical value order.
+            if (opticalState < component.firstState) {
+                component.otherStates.emplace(component.firstState, component.firstExposure);
+                component.firstState = opticalState;
+                component.firstExposure = firstExposure;
+            }
             auto& opticalExposure = opticalState == component.firstState
                                         ? component.firstExposure
                                         : component.otherStates.try_emplace(opticalState, firstExposure).first->second;

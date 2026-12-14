@@ -1,3 +1,4 @@
+// This 279-line fixture follows the same affine S01 controls through all legacy consumers and the v2 codec.
 #include "LegacyChecks.hpp"
 
 #include "calculation-execution/fn/ExecuteSample.hpp"

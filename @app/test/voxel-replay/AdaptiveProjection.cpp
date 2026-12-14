@@ -60,6 +60,15 @@ void checkInventory(const Geometry& geometry, VoxelIndex index, const Voxel* vox
 double liquidVolumeFraction(const simulation::thermodynamics::ComponentPhases& phases) {
     return phases.liquidVolumeCubicMeters / (phases.solidVolumeCubicMeters + phases.liquidVolumeCubicMeters);
 }
+
+render::VoxelMaterialTexture opticalControl(const planetRun::Snapshot& snapshot, std::uint32_t point) {
+    // Give each real S04 state the same test patch. Some refined owners are buried in the planet.
+    Geometry patch;
+    patch.matter = snapshot.sample->matter;
+    patch.exposedContributions = {{point, VoxelEdgeMeters * VoxelEdgeMeters}};
+    const Voxel voxel{.exposedContributionCount = 1};
+    return checked(render::projectVoxelMaterial(patch, voxel, snapshot.material)).value().texture;
+}
 } // namespace
 
 void checkVoxelSeam(const Geometry& streamed, VoxelIndex picked) {
@@ -95,7 +104,8 @@ void checkRefinedMaterial(const planetRun::Snapshot& original, const planetRun::
     double maximumTemperatureChangeKelvin = 0;
     double maximumLiquidFractionChange = 0;
     std::size_t childCount = 0;
-    for (std::size_t child = 0; child < next->fields->extents.size(); ++child) {
+    std::size_t textureChanges = 0;
+    for (std::uint32_t child = 0; child < next->fields->extents.size(); ++child) {
         const auto& extent = next->fields->extents[child];
         if (std::ranges::contains(first->fields->extents, extent.cornersMeters,
                                   &world::MaterialVolume::cornersMeters)) {
@@ -106,6 +116,7 @@ void checkRefinedMaterial(const planetRun::Snapshot& original, const planetRun::
         require(before.material.has_value(), "new material center entered initial vacuum");
         const auto parent = before.material->point;
         ++childCount;
+        textureChanges += opticalControl(original, parent) != opticalControl(refined, child);
         const auto after = checked(world::readPosition(next, center));
         require(after.material && after.material->point == child,
                 "refined index did not return its child at its center");
@@ -124,9 +135,10 @@ void checkRefinedMaterial(const planetRun::Snapshot& original, const planetRun::
     }
     require(childCount > 0, "the nonzero-amplitude planet did not publish refined S01 owners");
     std::printf("S09f | revision %llu | %zu children | largest S04 temperature change %.17g K | liquid volume fraction "
-                "change %.17g\n",
+                "change %.17g | %zu changed binary32 textures for equal exposure\n",
                 static_cast<unsigned long long>(next->fields->revision), childCount, maximumTemperatureChangeKelvin,
-                maximumLiquidFractionChange);
+                maximumLiquidFractionChange, textureChanges);
+    require(textureChanges == 0, "S04 roundoff changed the controlled parent-to-child optical projection");
 }
 
 void checkStableSurface(const voxelStream::Source& original, const voxelStream::Source& refined,
