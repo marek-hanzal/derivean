@@ -1,4 +1,5 @@
 #include "VisitPlanet.hpp"
+#include "AdaptiveProjection.hpp"
 #include "planet-restart/FieldEvidence.hpp"
 #include "planet-run/RunExpectations.hpp"
 #include "planet-view/fn/PlanetView.hpp"
@@ -91,7 +92,8 @@ void observeFrame(FieldEvidence& evidence, const voxelStream::Frame& frame) {
     }
 }
 
-void observePick(FieldEvidence& evidence, const voxelView::Projection& projection, const voxelStream::Frame& frame) {
+VoxelIndex observePick(FieldEvidence& evidence, const voxelView::Projection& projection,
+                       const voxelStream::Frame& frame) {
     const auto ray = checked(voxelView::pixelRay(projection, 160, 160));
     const auto pick = voxelView::pick(ray, frame.collision.get());
     const auto& reading = pick.matter;
@@ -105,6 +107,7 @@ void observePick(FieldEvidence& evidence, const voxelView::Projection& projectio
     evidence.field("pick.distance", "m", hit.distanceMeters);
     evidence.vector("pick.position", "m", hit.positionMeters);
     require(!hit.hasVerifiedSupport, "the production projection asserted verified support");
+    return hit.voxel;
 }
 
 voxelStream::RegionStream::FrameHandle requestView(voxelStream::RegionStream& stream, const voxelStream::Source& source,
@@ -124,14 +127,23 @@ voxelStream::RegionStream::FrameHandle requestView(voxelStream::RegionStream& st
 }
 } // namespace
 
-void visitPlanet(const std::filesystem::path& directory, const std::shared_ptr<const planetRun::Snapshot>& snapshot,
-                 voxelStream::RegionStream& stream, Site site, std::uint64_t selection, Visit visit) {
-    const planetView::Source planet{snapshot->sample->matter, snapshot->material, snapshot->mechanics,
-                                    snapshot->reference};
+namespace {
+voxelView::View siteCamera(const planetRun::Snapshot& snapshot, Site site) {
+    const planetView::Source planet{snapshot.sample->matter, snapshot.material, snapshot.mechanics, snapshot.reference};
     const planetView::View globe{.longitudeRadians = 0,
                                  .latitudeRadians = site == Site::northPole ? std::numbers::pi / 2 : 0};
-    const auto globePick = checked(planetView::pick(planet, globe, 1, 0.5, 0.5));
-    auto camera = checked(voxelView::makeView(planet, globePick));
+    const auto selection = checked(planetView::pick(planet, globe, 1, 0.5, 0.5));
+    return checked(voxelView::makeView(planet, selection));
+}
+} // namespace
+
+world::Vector3Double siteSurface(const planetRun::Snapshot& snapshot, Site site) {
+    return siteCamera(snapshot, site).surfaceMeters;
+}
+
+void visitPlanet(const std::filesystem::path& directory, const std::shared_ptr<const planetRun::Snapshot>& snapshot,
+                 voxelStream::RegionStream& stream, Site site, std::uint64_t selection, Visit visit) {
+    auto camera = siteCamera(*snapshot, site);
     camera = checked(voxelView::zoom(camera, 8));
     const auto projection = checked(voxelView::project(camera, 321, 321));
     const auto source = voxelStream::sourceFrom(snapshot);
@@ -147,7 +159,14 @@ void visitPlanet(const std::filesystem::path& directory, const std::shared_ptr<c
     FieldEvidence evidence{directory / filename, visit == Visit::record};
     evidence.vector("camera.surface", "m", camera.surfaceMeters);
     observeFrame(evidence, *frame);
-    observePick(evidence, projection, *frame);
+    const auto picked = observePick(evidence, projection, *frame);
+    if (visit == Visit::record) {
+        const auto entry = std::ranges::find_if(frame->regions, [&](const auto& region) {
+            return containsVoxel(region.product->geometry->box, picked);
+        });
+        require(entry != frame->regions.end(), "the collision pick is outside the projected regions");
+        checkVoxelSeam(*entry->product->geometry, picked);
+    }
     evidence.finish();
     stream.deactivate();
     require(!stream.read(), "the stream still has a published frame after leaving the site");

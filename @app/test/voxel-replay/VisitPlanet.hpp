@@ -8,6 +8,7 @@ namespace derivean::engine::test::voxelReplay {
 enum class Site { referenceMeridian, northPole };
 enum class Visit { record, compare, compareAfterZoom };
 
+[[nodiscard]] world::Vector3Double siteSurface(const planetRun::Snapshot& snapshot, Site site);
 void visitPlanet(const std::filesystem::path& directory, const std::shared_ptr<const planetRun::Snapshot>& snapshot,
                  voxelStream::RegionStream& stream, Site site, std::uint64_t selection, Visit visit);
 } // namespace derivean::engine::test::voxelReplay
