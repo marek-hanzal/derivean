@@ -1,4 +1,5 @@
 #include "map/MapDesktop.hpp"
+#include "map/MapBatch.hpp"
 #include "map/MarkerChecks.hpp"
 #include "planet/map/fn/MapSurfaceTarget.hpp"
 #include "ui/Player.hpp"
@@ -58,7 +59,11 @@ void verifyHeldControl(const Player& player, const char* identifier, SDL_Keycode
     event.button.x = (offset.x + button.GetOffsetWidth() / 2) / player.density;
     event.button.y = (offset.y + button.GetOffsetHeight() / 2) / player.density;
     player.dispatch(event);
-    dispatchKey(player, key);
+    if (key == SDLK_UNKNOWN) {
+        player.planet.toggleMap().value();
+    } else {
+        dispatchKey(player, key);
+    }
     const auto returned = player.planet.localTerrain();
     require(returned != nullptr, "keyboard did not close the map while a control was held");
     if (drawBeforeRelease) {
@@ -72,18 +77,27 @@ void verifyHeldControl(const Player& player, const char* identifier, SDL_Keycode
                 frame.localTerrain->projection == returned->projection,
             std::format("release on {} after {} (intermediate draw {}) escaped the map", identifier,
                         SDL_GetKeyName(key), drawBeforeRelease));
-    dispatchKey(player);
+    if (key == SDLK_UNKNOWN) {
+        player.planet.toggleMap().value();
+    } else {
+        dispatchKey(player);
+    }
     require(player.update().mapObserver.has_value(), "map did not reopen after a held control");
 }
 
 void verifyTransitions(const Player& player, const engine::planetView::Ray& observer) {
-    for (const auto key : {SDLK_ESCAPE, SDLK_V, SDLK_TAB}) {
+    for (const auto key : {SDLK_ESCAPE, SDLK_V, SDLK_TAB, SDLK_UNKNOWN}) {
         for (const auto* identifier : {"localTerrain", "zoomIn", "zoomOut"}) {
             for (const bool draw : {false, true}) {
                 verifyHeldControl(player, identifier, key, draw);
             }
         }
     }
+    dispatchKey(player);
+    // Both halves of this click arrive over the previous layout, before any local image has been submitted.
+    player.press("localTerrain");
+    require(player.planet.localTerrainActive(), "a complete click on stale Return closed the local camera");
+    dispatchKey(player);
     dispatchKey(player);
     dispatchKey(player);
     const auto& reopened = player.update();
@@ -120,6 +134,8 @@ void checkFocus(const Player& player) {
 
 void verifyMapReturn(const Player& player) {
     checkFocus(player);
+    verifyQueuedNavigation(player);
+    ui::field(player.document, "depth").SetValue("217");
     const auto before = player.update();
     const auto observer = engine::voxelView::cameraRay(*before.localTerrain->projection, 0.5, 0.5).value();
     beginDrag(player, before.viewport);
@@ -175,15 +191,19 @@ void verifyMapReturn(const Player& player) {
                 returned.localTerrain->spanMeters == before.localTerrain->spanMeters &&
                 returned.status.snapshot == before.status.snapshot &&
                 returned.inspectorVisible == before.inspectorVisible &&
+                ui::field(player.document, "depth").GetValue() == "217" &&
                 !ui::element(player.document, "mapOverlay").IsVisible(true),
             "Tab changed the camera, frame, inspector or sample");
     dispatchKey(player);
     const auto again = player.update();
     require(again.view.section && again.view.section->zoom == cut.view.section->zoom &&
                 again.view.section->right == cut.view.section->right && again.view.layer == cut.view.layer &&
+                ui::field(player.document, "depth").GetValue() == "13" &&
                 again.selection->positionMeters == cut.selection->positionMeters && again.inspectorVisible,
             "second map visit lost the cut, zoom, layer, inspector or selected site");
     player.press("localTerrain");
-    require(player.update().localTerrain != nullptr, "on-screen return did not resume the local camera");
+    require(player.update().localTerrain != nullptr && ui::field(player.document, "depth").GetValue() == "217",
+            "on-screen return did not resume the local camera or its depth text");
+    verifyDepthReset(player);
 }
 } // namespace derivean::application::test

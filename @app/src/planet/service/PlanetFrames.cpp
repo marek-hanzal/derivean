@@ -170,7 +170,7 @@ std::optional<std::uint64_t> PlanetControl::publish(Frame frame, bool visible) {
     if (!frame || frame != prepared_) {
         return std::nullopt;
     }
-    map_.returningObserver.reset();
+    map_.returningCamera.reset();
     submitted_ = std::move(frame);
     planetVisible_ = visible;
     return ++submittedFrameNumber_;

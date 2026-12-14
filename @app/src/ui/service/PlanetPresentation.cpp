@@ -129,6 +129,7 @@ void DiagnosticHud::updateLayout() {
     label(document, "inspect", globeAvailable_ ? "Inspector   [I]" : "System   [I]");
     if (!globeAvailable_) {
         show(document, "legend", false);
+        show(document, "mapOverlay", false);
     }
 }
 
@@ -185,7 +186,7 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
     // The form and guide cover the inspector without changing its requested state.
     const bool requested = planet_ ? planet_->inspectorVisible() : frame.inspectorVisible;
     const bool localTerrain = available && frame.localTerrain != nullptr;
-    if (!localTerrain && !frame.mapObserver) {
+    if (runChanged || (!localTerrain && !frame.mapObserver)) {
         inactiveDepth_.clear();
     }
     if (localTerrainVisible_ != localTerrain || runChanged) {
@@ -199,6 +200,7 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         updateLayout();
     }
     updateStorage(frame, runChanged);
+    displayMap(*document_, frame);
     if (!displayedRun_) {
         return;
     }
@@ -214,7 +216,6 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         displayedTarget_ = status.targetStep;
     }
     displayTimeline(document, frame);
-    displayMap(document, frame);
     if (!available) {
         label(document, "status", phaseLabel(status));
         label(document, "reason", "No committed planet yet.");

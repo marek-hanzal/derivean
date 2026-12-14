@@ -60,6 +60,7 @@ void verifyMapBoundary() {
     planet.enterLocalTerrain().value();
     const auto local = submit(planet);
     planet.orbitLocalTerrain(0.35, -0.5).value();
+    planet.zoomLocalTerrain(1.25).value();
     planet.toggleMap().value();
     require(!planet.publish(local) && !planet.pick(0.5, 0.5), "stale local input reached the map");
     submit(planet);
@@ -86,6 +87,8 @@ void verifyMapBoundary() {
                         .visibility == MapVisibility::unavailable,
             "a new revision retained a target or accepted a stale projection");
     planet.toggleMap().value();
+    require(planet.localTerrain()->projection->metersPerPixel == local->localTerrain->projection->metersPerPixel,
+            "a pan before the first local draw would use the abandoned zoom");
     const auto resumed = submit(planet);
     require(resumed->localTerrain && resumed->localTerrain->focusMeters == local->localTerrain->focusMeters &&
                 resumed->localTerrain->projection->towardCamera == local->localTerrain->projection->towardCamera &&
@@ -100,8 +103,11 @@ void verifyMapBoundary() {
     require(archive::encode(paused(planet, 2)).value() == archive::encode(paused(control, 2)).value(),
             "map changed the physical continuation");
     planet.toggleMap().value();
+    const auto previousFocus = planet.localTerrain()->focusMeters;
+    planet.panLocalTerrain(0.125, 0).value();
     require(planet.toggleMap().has_value(), "immediate map reopen rejected without a local submission");
     planet.toggleMap().value();
+    require(planet.localTerrain()->focusMeters == previousFocus, "immediate reopen resumed an unsubmitted pan");
     planet.start(configuration).value();
     require(!planet.toggleMap() && !planet.mapActive() && !planet.localTerrainActive() && !planet.presented() &&
                 !planet.view().selection && !validateMapSurfaceTarget(target, paused(planet, 0)),

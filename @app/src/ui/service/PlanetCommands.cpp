@@ -163,6 +163,7 @@ void DiagnosticHud::activate(const std::string& action) {
             feedback_ = result ? "" : result.error();
         } else if (planet_->localTerrainActive()) {
             planet_->leaveLocalTerrain();
+            inactiveDepth_.clear();
             feedback_.clear();
         } else {
             const auto result = planet_->enterLocalTerrain();

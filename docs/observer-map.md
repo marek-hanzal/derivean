@@ -17,9 +17,11 @@ local camera or its map. In setup and text inputs it continues focus traversal.
 Help retains focus. Escape closes an editor or dialog first. On the map,
 Escape, V and the return button all resume the original camera. The desktop
 cancels the active drag and releases a held control outside the interface
-before a keyboard transition. Until the next submission, a second Tab
-can reuse the returning observer in the same visit. Starting a new visit
-or replacing the run clears this pending observer. An ordinary
+before a keyboard transition. Pointer actions wait for a submitted image
+of the new mode. A keyboard pan uses the restored camera scale immediately.
+Until the next submission, a second Tab can reuse the returning camera
+in the same visit. Starting a new visit or replacing the run clears this
+pending camera. Each view retains its own unsubmitted depth text. An ordinary
 globe without a local observer already provides the map controls.
 
 ## Position and heading

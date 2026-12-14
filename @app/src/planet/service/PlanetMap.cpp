@@ -25,23 +25,26 @@ bool PlanetControl::mapActive() const {
 }
 
 PlanetControl::Result PlanetControl::toggleMap() {
-    if (mapActive() || (map_.returningObserver && localTerrainActive())) {
-        map_.observer.swap(map_.returningObserver);
+    if (mapActive()) {
+        map_.observer.reset();
     } else {
         const auto* frame = presented();
-        if (!frame || !frame->status.snapshot || !frame->localCamera || !frame->localTerrain ||
-            !frame->localTerrain->projection || frame->status.runIdentity != viewRunIdentity_ ||
-            !localTerrainActive()) {
+        if (!localTerrainActive() ||
+            (!map_.returningCamera &&
+             (!frame || !frame->status.snapshot || !frame->localCamera || !frame->localTerrain ||
+              !frame->localTerrain->projection || frame->status.runIdentity != viewRunIdentity_))) {
             return std::unexpected("Wait for the local camera to appear.");
         }
-        const auto ray = engine::voxelView::cameraRay(*frame->localTerrain->projection, 0.5, 0.5);
+        const auto camera = map_.returningCamera ? *map_.returningCamera
+                                                 : MapCamera{*frame->localCamera, frame->localTerrain->projection};
+        const auto ray = engine::voxelView::cameraRay(*camera.projection, 0.5, 0.5);
         if (!ray) {
             return std::unexpected(ray.error());
         }
         // A drag and Tab can share a batch. Resume the submitted camera, including its pan and zoom.
         const auto current = localTerrain_.frame();
-        if (!current || current->projection != frame->localTerrain->projection) {
-            if (auto restored = localTerrain_.changeCamera(*frame->localCamera, frame->viewport); !restored) {
+        if (!current || current->projection != camera.projection) {
+            if (auto restored = localTerrain_.changeCamera(camera.view, viewport()); !restored) {
                 return restored;
             }
         }
@@ -55,6 +58,14 @@ PlanetControl::Result PlanetControl::toggleMap() {
     std::swap(inspectorVisible_, map_.inactiveInspectorVisible);
     prepared_.reset();
     submitted_.reset();
+    if (localTerrainActive()) {
+        // A keyboard pan may precede the next draw. Use the restored scale without publishing an image.
+        pumpLocalTerrain();
+        map_.returningCamera.reset();
+        if (const auto local = localTerrain_.frame(); local && local->projection) {
+            map_.returningCamera = MapCamera{*localTerrain_.camera(), local->projection};
+        }
+    }
     return {};
 }
 } // namespace derivean::application
