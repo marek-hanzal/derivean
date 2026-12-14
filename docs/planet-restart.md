@@ -58,7 +58,7 @@ and the [separate affine transfer control](adaptive-replay.md#affine-control)
 exercise additional subdivision, damaged inputs and a future transfer
 sensitive to the restored gradient.
 
-## Native measurements on macOS arm64
+## Native measurements on macOS arm64 before the S07 projection change
 
 At 48b8c911 the release driver passed the following two pairs, each from
 200 initial volumes over 0–60 s in 10 s intervals. Times include reference,

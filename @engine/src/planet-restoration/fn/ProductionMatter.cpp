@@ -7,7 +7,6 @@
 #include "motion-balance/fn/IntegrateMotion.hpp"
 #include "thermodynamic-graph/fn/UniformThermodynamicInput.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
-#include <array>
 #include <cmath>
 #include <format>
 #include <limits>
@@ -45,31 +44,9 @@ std::expected<void, std::string> checkComponentMass(const world::MaterialFields&
     return {};
 }
 
-std::expected<void, std::string> checkLayerMass(const world::MaterialFields& fields,
-                                                std::span<const std::size_t> layers, double relativeTolerance) {
-    // S07 uniformCubeRootMass has q = (i / 4)^3. S08 preserves total mass per point. Lagrangian
-    // motion preserves that same material and S09e distributes it among descendants of one layer.
-    constexpr std::array shares{1, 7, 19, 37};
-    std::array<world::CompensatedSum, shares.size()> totals{};
-    for (std::size_t point = 0; point < layers.size(); ++point) {
-        world::accumulate(totals.at(layers[point]),
-                          world::componentMassKilograms(world::pointComponents(fields, point)));
-    }
-    for (std::size_t layer = 0; layer < totals.size(); ++layer) {
-        const double actual = world::combined(totals[layer]);
-        const double expected = initial.massKilograms * shares[layer] / 64;
-        if (!(std::abs(actual - expected) <= relativeTolerance * expected)) {
-            return std::unexpected(
-                std::format("S08 layer {} retained {:.17g} kg, expected {:.17g} kg within {:.17g} relative", layer,
-                            actual, expected, relativeTolerance));
-        }
-    }
-    return {};
-}
-
 std::expected<void, std::string> checkQuietComposition(const world::MaterialFields& fields,
                                                        double restrictionRoundoff) {
-    // The common shell and tetrahedron weights cancel in a fraction. Allow rounding in the two
+    // The common S07 owner mass cancels in a fraction. Allow rounding in the two
     // mass products, their sum, the division and the final difference from the scenario input.
     const double absoluteRoundoff = 8 * std::numeric_limits<double>::epsilon() + restrictionRoundoff;
     for (std::size_t point = 0; point < fields.extents.size(); ++point) {
@@ -88,7 +65,6 @@ std::expected<void, std::string> checkQuietComposition(const world::MaterialFiel
 } // namespace
 
 std::expected<void, std::string> checkProductionMatter(const world::MaterialFields& fields,
-                                                       std::span<const std::size_t> layers,
                                                        std::size_t initialPointCount, double mixingAmplitude) {
     if (simulation::thermal::hasThermodynamicFieldGradients(fields.fieldGradients)) {
         return std::unexpected("Production motion requires uniform component and internal energy densities");
@@ -112,10 +88,9 @@ std::expected<void, std::string> checkProductionMatter(const world::MaterialFiel
     const double restrictionRoundoff = static_cast<double>(fields.extents.size() - initialPointCount) * epsilon;
     const double relativeTolerance =
         simulation::hydrostatic::relativeLayerVolumeTolerance + 32 * epsilon + restrictionRoundoff;
+    // Layer numbers retain origin. S07 prescribes planetary stocks and assigns mass to actual
+    // tetrahedra, so radial sampling coordinates do not prescribe the mass in a layer.
     if (auto mass = checkComponentMass(fields, relativeTolerance); !mass) {
-        return mass;
-    }
-    if (auto mass = checkLayerMass(fields, layers, relativeTolerance); !mass) {
         return mass;
     }
     if (mixingAmplitude == 0) {

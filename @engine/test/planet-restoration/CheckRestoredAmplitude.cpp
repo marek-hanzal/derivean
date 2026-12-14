@@ -1,6 +1,8 @@
 #include "CheckRestoredAmplitude.hpp"
 #include "ProductionControl.hpp"
+#include "gravity/fn/Gravity.hpp"
 #include "matter/fn/MaterialFields.hpp"
+#include "matter/fn/MaterialTotals.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
 #include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "planet-run/RunExpectations.hpp"
@@ -11,6 +13,19 @@ using planetChecks::checked;
 
 planetArchive::Archive zeroAmplitudeControl() {
     auto geometry = productionControlGeometry();
+    // Unequal S07 inventories on unchanged supports. Transfer the same small fraction
+    // of both constituents and internal energy so the global stocks stay fixed.
+    auto& donor = geometry.points.at(199);
+    auto& receiver = geometry.points.at(100);
+    const auto transfer = [](double& source, double& destination) {
+        const double amount = source / 4096;
+        source -= amount;
+        destination += amount;
+    };
+    for (std::size_t component = 0; component < donor.components.size(); ++component) {
+        transfer(donor.components[component].kilograms, receiver.components[component].kilograms);
+    }
+    transfer(donor.internalEnergyJoules, receiver.internalEnergyJoules);
     return {{1, 42, 1, 0, 0},
             checked(world::assembleMaterialFields(geometry.points, 1)),
             simulation::time::deepTimeBoundary(0, 14'415'511'680'000'000).value(),
@@ -25,6 +40,27 @@ planetRun::Status advance(planetRun::Status status) {
     status.snapshot = checked(planetRun::PlanetModel::advance(*status.snapshot, *prepared, workers, {}));
     status.targetStep = status.configuration.targetStep = prepared->after.step;
     return status;
+}
+
+void checkPointSources(planetRun::Status status) {
+    auto snapshot = std::make_shared<planetRun::Snapshot>(*status.snapshot);
+    const auto& material = snapshot->material;
+    require(material.at(100).pressurePascals != material.at(101).pressurePascals &&
+                material.at(199).pressurePascals != material.at(198).pressurePascals,
+            "restoration replaced unequal S04 pressures by a common radial value");
+    const auto& fields = snapshot->sample->matter->fields;
+    for (const auto point : {100U, 199U}) {
+        require(snapshot->mechanics.field->massesKilograms.at(point) ==
+                        world::componentMassKilograms(world::pointComponents(*fields, point)) &&
+                    material.at(point).internalEnergyJoules == fields->internalEnergyJoules.at(point),
+                std::format("restored S04 energy or S05 mass differs from S01 point {}", point));
+    }
+    const auto other = std::make_shared<const world::MaterialFields>(*fields);
+    snapshot->mechanics.field = checked(simulation::gravity::assembleGravityField(other));
+    status.snapshot = std::move(snapshot);
+    const auto capture = planetRestoration::encode(status);
+    require(!capture && capture.error().contains("incomplete or unrelated S04, S05"),
+            "production capture accepted S05 from a different S01 source with identical values");
 }
 
 void checkWrongComponentMass(planetArchive::Archive archive, const planetRun::Status& status) {
@@ -52,6 +88,11 @@ void checkRestoredAmplitude() {
     auto archive = zeroAmplitudeControl();
     const auto quiet = checked(planetRestoration::decode(checked(planetArchive::encodeArchive(archive)), 2, 1));
     require(quiet.configuration.mixingAmplitude == 0, "load changed zero mixing amplitude");
+    auto expected = archive;
+    expected.metadata.originRunIdentity = quiet.runIdentity;
+    require(checked(planetRestoration::encode(quiet)) == checked(planetArchive::encodeArchive(expected)),
+            "restoration replaced unequal S07 point inventories by shell values");
+    checkPointSources(quiet);
     checkWrongComponentMass(archive, quiet);
 
     auto small = archive;
