@@ -3,6 +3,8 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "opaque/fn/OpaquePass.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
+#include "voxel-render/fn/DrawFlightVoxels.hpp"
+#include "voxel-render/fn/FlightPass.hpp"
 #include "voxel-render/fn/MakeVoxelLighting.hpp"
 #include "voxel-render/schema/VoxelPassCamera.hpp"
 #include "voxel-render/schema/VoxelTerrain.hpp"
@@ -14,12 +16,18 @@
 
 namespace derivean::render {
 namespace {
-SDL_GPUGraphicsPipeline* createPipeline(const device::GraphicsDevice& graphics) {
+SDL_GPUGraphicsPipeline* createPipeline(const device::GraphicsDevice& graphics, DepthOrder order) {
     const SDL_GPUVertexBufferDescription layout{0, sizeof(VoxelFaceInstance), SDL_GPU_VERTEXINPUTRATE_INSTANCE, 0};
     const SDL_GPUVertexAttribute attributes[]{
         {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(VoxelFaceInstance, lowerCornerMeters)},
         {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(VoxelFaceInstance, faceAndMaterial)}};
     // The clipping plane can start inside matter. Keep the two-sided boundary used by the Jolt picking ray.
+    if (order == DepthOrder::nearAtOne) {
+        return createOpaquePipeline(graphics,
+                                    {"shader/voxel-render/FlightVoxel.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1},
+                                    {"shader/voxel-render/FlightVoxel.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0, 1},
+                                    {&layout, 1, attributes, 2}, order);
+    }
     return createOpaquePipeline(
         graphics, {"shader/voxel-render/VoxelTerrain.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1},
         {"shader/voxel-render/VoxelTerrain.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0, 1}, {&layout, 1, attributes, 2});
@@ -56,6 +64,39 @@ bool validViewport(SDL_Rect viewport, unsigned widthPixels, unsigned heightPixel
            static_cast<unsigned>(viewport.w) == projection.widthPixels &&
            static_cast<unsigned>(viewport.h) == projection.heightPixels;
 }
+
+template <class Camera>
+bool drawNative(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* commands, SDL_GPUTexture* image,
+                unsigned widthPixels, unsigned heightPixels, SDL_Rect viewport,
+                const std::shared_ptr<const VoxelTerrain>& terrain, const Camera& camera,
+                const VoxelPassLighting& light, DepthOrder order) {
+    auto& resources = graphics.voxelTerrainResources();
+    auto* depthTarget = graphics.prepareDepthTarget(widthPixels, heightPixels);
+    auto* pipeline =
+        graphics.acquireCachedGraphicsPipeline(order == DepthOrder::nearAtOne ? "voxel/flight" : "voxel/terrain",
+                                               graphics.swapchainFormat(), [&](SDL_GPUDevice*) {
+                                                   return createPipeline(graphics, order);
+                                               });
+    if (!depthTarget || !pipeline || !resources.update(graphics.deviceHandle(), terrain)) {
+        return false;
+    }
+
+    auto* pass = beginOpaquePass(commands, image, depthTarget, order);
+    if (!pass) {
+        return false;
+    }
+    SDL_BindGPUGraphicsPipeline(pass, pipeline);
+    const SDL_GPUBufferBinding faceBinding{resources.faces(), 0};
+    const auto materialBinding = resources.materials();
+    SDL_BindGPUVertexBuffers(pass, 0, &faceBinding, 1);
+    SDL_BindGPUFragmentSamplers(pass, 0, &materialBinding, 1);
+    SDL_PushGPUVertexUniformData(commands, 0, &camera, sizeof(camera));
+    SDL_PushGPUFragmentUniformData(commands, 0, &light, sizeof(light));
+    setOpaqueViewport(pass, viewport);
+    SDL_DrawGPUPrimitives(pass, 6, static_cast<std::uint32_t>(terrain->faces.size()), 0, 0);
+    SDL_EndGPURenderPass(pass);
+    return true;
+}
 } // namespace
 
 bool drawVoxelTerrain(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* commands, SDL_GPUTexture* image,
@@ -79,29 +120,28 @@ bool drawVoxelTerrain(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* co
         return SDL_SetError("Native voxel drawing requires a finite projection and valid lighting");
     }
 
-    auto* depthTarget = graphics.prepareDepthTarget(widthPixels, heightPixels);
-    auto* pipeline =
-        graphics.acquireCachedGraphicsPipeline("voxel/terrain", graphics.swapchainFormat(), [&](SDL_GPUDevice*) {
-            return createPipeline(graphics);
-        });
-    if (!depthTarget || !pipeline || !resources.update(handle, terrain)) {
-        return false;
-    }
+    return drawNative(graphics, commands, image, widthPixels, heightPixels, viewport, terrain, *camera, *light,
+                      DepthOrder::nearAtZero);
+}
 
-    auto* pass = beginOpaquePass(commands, image, depthTarget);
-    if (!pass) {
-        return false;
+bool drawFlightVoxels(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* commands, SDL_GPUTexture* image,
+                      unsigned widthPixels, unsigned heightPixels, const engine::camera::FlightView& view,
+                      const std::shared_ptr<const VoxelTerrain>& terrain, const VoxelLighting& lighting) {
+    const auto viewport = flightViewport(view, widthPixels, heightPixels);
+    if (!graphics.deviceHandle() || !commands || !image || !terrain || !viewport) {
+        return SDL_SetError("Native flight requires ready geometry and a valid drawable viewport");
     }
-    SDL_BindGPUGraphicsPipeline(pass, pipeline);
-    const SDL_GPUBufferBinding faceBinding{resources.faces(), 0};
-    const auto materialBinding = resources.materials();
-    SDL_BindGPUVertexBuffers(pass, 0, &faceBinding, 1);
-    SDL_BindGPUFragmentSamplers(pass, 0, &materialBinding, 1);
-    SDL_PushGPUVertexUniformData(commands, 0, &*camera, sizeof(*camera));
-    SDL_PushGPUFragmentUniformData(commands, 0, &*light, sizeof(*light));
-    setOpaqueViewport(pass, viewport);
-    SDL_DrawGPUPrimitives(pass, 6, static_cast<std::uint32_t>(terrain->faces.size()), 0, 0);
-    SDL_EndGPURenderPass(pass);
-    return true;
+    if (terrain->faces.empty()) {
+        graphics.voxelTerrainResources().clear();
+        return true;
+    }
+    const auto camera = flightPassCamera(view, engine::voxelGrid::voxelCornerMeters(terrain->origin));
+    const auto light =
+        makeVoxelLighting(lighting, world::scaleVector(view.forward, -1), terrain->materialTextureHeight);
+    if (!camera || !light) {
+        return SDL_SetError("Native flight requires a finite perspective projection and valid lighting");
+    }
+    return drawNative(graphics, commands, image, widthPixels, heightPixels, *viewport, terrain, *camera, *light,
+                      DepthOrder::nearAtOne);
 }
 } // namespace derivean::render
