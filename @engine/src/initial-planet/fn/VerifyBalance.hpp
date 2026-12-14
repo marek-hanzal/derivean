@@ -1,6 +1,5 @@
 #pragma once
 #include "hydrostatic-geometry/constant/LayerVolumeTolerance.hpp"
-#include "hydrostatic/schema/RadialSolution.hpp"
 #include "initial-planet/schema/Balance.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "matter/schema/MaterialFields.hpp"
@@ -14,9 +13,10 @@
 namespace derivean::engine::initialPlanet {
 // Check the private totals after verifying each occupied volume, its rest momentum and S04 recovery.
 // Sum the actual S01 columns once, irrespective of how much vacuum the spatial index covers.
-[[nodiscard]] inline std::expected<Balance, std::string> verifyBalance(
-    const world::MaterialFields& fields, std::span<const world::ComponentMass> inventory,
-    const simulation::hydrostatic::RadialSolution& radial, double gravitationalEnergyJoules) {
+[[nodiscard]] inline std::expected<Balance, std::string> verifyBalance(const world::MaterialFields& fields,
+                                                                       std::span<const world::ComponentMass> inventory,
+                                                                       const auto& occupied,
+                                                                       double gravitationalEnergyJoules) {
     using simulation::thermodynamics::forsteriteComponent;
     using simulation::thermodynamics::ironComponent;
     world::CompensatedSum iron;
@@ -53,15 +53,16 @@ namespace derivean::engine::initialPlanet {
                                            result.ironMassKilograms, result.silicateMassKilograms, ironKilograms,
                                            silicateKilograms, tolerance));
     }
-    world::CompensatedSum absoluteEnergy;
-    for (const auto& shell : radial.shells) {
+    world::CompensatedSum expectedEnergy, absoluteEnergy;
+    for (const auto& shell : occupied) {
+        world::accumulate(expectedEnergy, shell.internalEnergyJoules);
         world::accumulate(absoluteEnergy, std::abs(shell.internalEnergyJoules));
     }
     const double scale = world::combined(absoluteEnergy);
-    if (!std::isfinite(scale) ||
-        !(std::abs(result.internalEnergyJoules - radial.internalEnergyJoules) <= tolerance * scale)) {
+    if (occupied.empty() || !std::isfinite(scale) ||
+        !(std::abs(result.internalEnergyJoules - world::combined(expectedEnergy)) <= tolerance * scale)) {
         return std::unexpected(std::format("Initial internal energy {:.17g} J, expected {:.17g} J within {:.17g} J",
-                                           result.internalEnergyJoules, radial.internalEnergyJoules,
+                                           result.internalEnergyJoules, world::combined(expectedEnergy),
                                            tolerance * scale));
     }
     return result;

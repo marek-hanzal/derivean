@@ -15,12 +15,10 @@ instances, isolated save slots and no desktop window. For each visual
 process it checks the instance list and socket tools, copies and decodes
 the initial screenshot, and pauses for inspection with `--review`. Open the
 printed PNG before continuing. Measurements start only after the world is
-available. The two processes share only the private profile. Keep the
-observations, images, archives and timing reports together.
+available. The two processes share only the private profile.
 
-For a change to the initial state, keep both completed directories.
-Run `python3 -B @app/test/planet/compare_motion.py BEFORE AFTER` with
-the two paths in that order. The reader rechecks each archive, projected
+Run `python3 -B @app/test/planet/compare_motion.py BEFORE AFTER` on
+two completed six-step runs. The reader rechecks each archive, projected
 depths, temperatures and pixels. It requires the same seed, grid, mixture,
 intervals, fixed XYZ sites and globe camera. It reports after minus before
 at 0 and 5 steps separately, plus process times, memory, voxel, texture
@@ -147,39 +145,20 @@ moving jump includes reconnecting. The two time spans and workloads differ.
 | Control | 800 → 802 | 0–500 s | 3.341 | 2.981 | 6439689.600 → 6439689.600 |
 | Moving | 200 → 200 | 0–50 s | 2.226 | 6.321 | 6262196.632 → 6269937.257 |
 
-The control had zero kinetic energy at both boundaries on each grid.
-At A the 200-volume control read 84.087566 GPa and 4169.978 K at both
-times. Peak resident memory was 117981184 bytes across its two runs.
-The moving writer and reader peaked at 117506048 and 115539968 bytes
-respectively. Loading step 5 took 0.440 s.
+Kinetic energy stayed zero on both control grids. The control peaked
+at 117981184 bytes. The earlier moving writer and reader peaked at
+117506048 and 115539968 bytes. Loading step 5 took 0.440 s.
 
-In the 200-volume moving run, A stayed inside owner 100. Its centroid
-shifted by (360.912, 1082.026, −1644.083) m in 50 s. Volume increased by
-1.5886183 × 10¹⁶ m³, pressure went from 84.087566 to 82.957023 GPa and
-temperature from 4169.978 to 4155.616 K. At step 5 the speed at A was
-75.398 m/s. The magnitude of the owner's mean velocity was 78.587 m/s.
-The resultant acceleration decreased from 1.629951 to 1.448799 m/s².
-
-With the original S07 the equal-volume radius went from 6295578.911 to 6298656.959 m.
-The mass center moved less than 10⁻⁹ m from the origin. Independently,
-the central ray radius increased by 7740.625 m. The selected native voxel
-changed from (38550669, 28107860, 15282697) to (38598321, 28142604,
-15301588). Its exposed forsterite texture identifier changed from
-`11949942379620927025` to `8670170113986297013`. Collision distance minus
-the S01 ray distance changed from +0.025370 to −0.029517 m. Both support
-queries missed. At the surface, 3206.307 K at step 0 and 3163.665 K
-at step 5 gave emission-only colors (168, 124, 78) and (163, 120, 74)
-respectively on both globe and native voxel. The step 5 observations
-repeated after restoration.
-
-Each of the six intervals used one accepted substep with zero retries.
-The moving archives contained 600 momentum-gradient rows after step 1.
-At 50 s and 60 s, K was 4.902961 × 10²⁸ and 6.781372 × 10²⁸ J. The last
-interval energy residuals were −4.98748 × 10²³ and −5.47000 × 10²³ J,
-within 7.44819 × 10²⁵ and 8.80387 × 10²⁵ J respectively. The jump,
-single requests and restoration routes agreed byte for byte at shared
-boundaries. These checks cover consistency and continuation, without
-establishing the physical accuracy of the initial relaxation.
+On the earlier S07, A stayed in owner 100. With 200 volumes, its pressure
+changed from 84.087566 to 82.957023 GPa in 50 s. The initial resultant
+was 1.629951 m/s². The equal-volume radius went from 6295578.911 to
+6298656.959 m. The measured ray radius increased by 7740.625 m.
+The surface cooled from 3206.307 to 3163.665 K. Both globe and native
+voxel colors changed from (168, 124, 78) to (163, 120, 74). At 50 s and
+60 s, K was 4.902961 × 10²⁸ and 6.781372 × 10²⁸ J. The respective energy
+residuals were −4.98748 × 10²³ and −5.47000 × 10²³ J, within 7.44819 × 10²⁵
+and 8.80387 × 10²⁵ J. The jump, individual steps and restored continuation
+agreed byte for byte at shared boundaries.
 
 ## Corrected S07 on 200 volumes
 
@@ -216,9 +195,30 @@ The center voxel went from (38621202, 28159288, 15310659) to (38621340,
 Both jumps, single-step replays and new-process restores agreed byte for
 byte at shared boundaries through 60 and 600 s respectively. Each 10 s
 interval took one substep. Each 100 s interval took seven accepted
-substeps with six rejected trials. Among the seven sampled boundaries
+substeps after six cuts. Among the seven sampled boundaries
 of the 100 s run, the highest reported pressure was 155.447 GPa at 500 s.
 At 600 s the last energy residual was 7.5310 × 10²² J within 7.6617 × 10²⁵ J.
+
+On `45c33794`, [PlanetBindings](../@engine/src/planet-run/fn/PlanetBindings.cpp)
+increments `motion.rejectedSubsteps` for every motion cut. Each cut replaces
+one planned interval with two, so `execution.subdivisions = 6` gives
+`execution.acceptedIntervals = 7`. The [duration check](../@simulation/src/planet-motion-stage/fn/AdvanceMotionStage.cpp)
+can request a shorter interval **before** calling `trialMotion`. A computed
+trial can also fail and request a cut. Neither contributes time or work.
+These socket counters do not distinguish the two causes. The direct
+[law control](../@simulation/src/planet-motion/fn/AdvanceMotion.cpp)
+chooses the shorter duration first and counts failed stage attempts separately.
+
+## Corrected S07 on 800 volumes
+
+Run the same test with `--volumes 800 --step-seconds 10 --first-interval`.
+On `45c33794`, seed 42, both fixed probes passed at 0 and 10 s.
+Owners 403 and 451 started at depth
+2306911.168 m. At A, pressure went from 76.891809 to 76.892465 GPa.
+The ray radius increased by 4.414 m. One accepted substep with zero cuts
+gave K = 4.322034 × 10²⁴ J and residual −1.08855 × 10²⁰ J within
+3.11950 × 10²³ J. Creation took 7.105 s, the step 7.454 s, and the process
+peaked at 120733696 bytes. This run omitted restart and later steps.
 
 ## Other production checks and limits
 
