@@ -18,9 +18,11 @@ namespace control = engine::test::voxelControl;
 constexpr SDL_Rect viewport{4, 5, 1440, 900};
 
 LocalTerrainControl::Snapshot sample(std::uint64_t revision = 1, double temperatureKelvin = 1000,
-                                     std::uint64_t runIdentity = 516) {
+                                     std::uint64_t runIdentity = 516, bool remote = true) {
     auto points = control::slope();
-    engine::test::terrainChecks::addBox(points, {512, 0, 0}, {520, 8, 8});
+    if (remote) {
+        engine::test::terrainChecks::addBox(points, {512, 0, 0}, {520, 8, 8});
+    }
     const auto source = engine::test::terrainChecks::makeSource(std::move(points), revision, temperatureKelvin);
     using Sample = engine::seededPlanet::Store::Sample;
     auto committed = std::make_shared<const Sample>(Sample{source.matter, source.revision.time, {}});
@@ -97,6 +99,31 @@ void checkFlightPublication() {
                 hot->flightTerrain->regions.front()->triangles.front().material.emissionAndGloss !=
                     distant->flightTerrain->regions.front()->triangles.front().material.emissionAndGloss,
             "temperature change at a stationary eye retained old emission");
+    camera.eyeMeters = {510, 4, 4};
+    camera.pitchRadians = 0;
+    const auto near = settle(terrain, sample(4), camera);
+    require(!near->flightTerrain->pages.empty() && near->terrain &&
+                std::ranges::any_of(near->flightTerrain->pages,
+                                    [](const auto& page) {
+                                        return page.appearance && !page.appearance->faces.empty() &&
+                                               !page.excluded.empty();
+                                    }),
+            "visible 8 metre box has no compact walls with the native window excluded");
+    const auto heated = settle(terrain, sample(5, 2400), camera);
+    require(!heated->flightTerrain->pages.empty(), "thermal change lost native display detail");
+    for (const auto& page : heated->flightTerrain->pages) {
+        for (const auto& tile : page.tiles) {
+            require(tile->source.revision == heated->flight->revision &&
+                        tile->source.matter == heated->snapshot->sample->matter,
+                    "surface page retained an old snapshot");
+        }
+    }
+    const auto gone = settle(terrain, sample(6, 1000, 516, false), camera);
+    require(gone->flightTerrain->pages.empty() && !gone->appearance && !gone->terrain &&
+                gone->flightTerrain->regions.empty(),
+            "a disappeared volume retained native walls or exterior at a stationary eye");
+    camera.eyeMeters = {256, 0, 1024};
+    camera.pitchRadians = -std::numbers::pi / 2;
     const auto replacement = sample(1, 1000, 517);
     terrain.update(replacement, viewport, camera);
     require(terrain.frame() && terrain.frame()->snapshot == replacement && !terrain.frame()->flightTerrain,

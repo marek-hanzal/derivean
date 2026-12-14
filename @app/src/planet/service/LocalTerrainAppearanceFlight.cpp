@@ -8,17 +8,11 @@ namespace {
 using FlightFrame = engine::terrainStream::TerrainFrame;
 using Terrain = std::shared_ptr<const render::FlightTerrain>;
 
-std::expected<Terrain, std::string> prepareTerrain(const FlightFrame& frame, const Terrain& previous, bool sameNative) {
+std::expected<Terrain, std::string> prepareTerrain(const FlightFrame& frame, const Terrain& previous) {
     engine::threading::applyCurrentThreadQualityOfService(engine::threading::ThreadQualityOfService::EfficiencyCore);
-    auto prepared = render::prepareFlightTerrain(*frame.coverage, frame.visibleRegions,
-                                                 sameNative ? nullptr : frame.nativeFrame.get(), previous.get());
-    if (!prepared || !sameNative) {
-        return prepared;
-    }
-    // A changed frustum can select other distant regions while retaining the exact same native mesh and atlas.
-    auto joined = std::make_shared<render::FlightTerrain>(**prepared);
-    joined->native = previous->native;
-    return joined;
+    // Page exclusions and native walls must come from the same complete window, including on a cache hit.
+    return render::prepareFlightTerrain(*frame.coverage, frame.visibleRegions, frame.nativeFrame.get(), previous.get(),
+                                        frame.surface->tiles);
 }
 } // namespace
 
@@ -28,7 +22,8 @@ void LocalTerrainControl::prepareFlightAppearance(const FlightFrame& frame) {
     }
     const bool sameWindow = completeFlightSource_ && completeFlightSource_->coverage == frame->coverage &&
                             completeFlightSource_->nativeFrame == frame->nativeFrame;
-    if (sameWindow && completeFlightSource_->visibleRegions == frame->visibleRegions) {
+    if (sameWindow && completeFlightSource_->visibleRegions == frame->visibleRegions &&
+        completeFlightSource_->surface->tiles == frame->surface->tiles) {
         completeFlightSource_ = frame;
         requestError_.clear();
         return;
@@ -36,8 +31,8 @@ void LocalTerrainControl::prepareFlightAppearance(const FlightFrame& frame) {
     preparingFlightSource_ = frame;
     flightStarted_ = std::chrono::steady_clock::now();
     try {
-        preparingFlight_ = std::async(std::launch::async, [frame, previous = completeFlightTerrain_, sameWindow] {
-            return prepareTerrain(*frame, previous, sameWindow && frame->nativeFrame);
+        preparingFlight_ = std::async(std::launch::async, [frame, previous = completeFlightTerrain_] {
+            return prepareTerrain(*frame, previous);
         });
     } catch (const std::exception& failure) {
         requestError_ = failure.what();
