@@ -6,6 +6,7 @@ namespace derivean::engine::test {
 bool checkTerrainDetail() try {
     terrainChecks::checkBoundary();
     terrainChecks::checkRevisions();
+    terrainChecks::checkSelection();
     std::puts("S10c | 3D terrain coverage PASS");
     return true;
 } catch (const std::exception& failure) {

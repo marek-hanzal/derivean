@@ -37,4 +37,5 @@ inline voxelStream::Source makeSource(ControlPoints points, std::uint64_t revisi
 
 void checkBoundary();
 void checkRevisions();
+void checkSelection();
 } // namespace derivean::engine::test::terrainChecks
