@@ -80,9 +80,6 @@ std::expected<Solution, std::string> project(hydrostatic::RadialSolution radial,
     if (auto distributed = distribute(result, columns); !distributed) {
         return std::unexpected(std::move(distributed.error()));
     }
-    for (const auto& shell : result.radial.shells) {
-        result.occupied.push_back({shell.volumeCubicMeters, shell.internalEnergyJoules});
-    }
     return result;
 }
 } // namespace derivean::simulation::initialEquilibrium
