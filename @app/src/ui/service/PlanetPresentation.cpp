@@ -89,7 +89,7 @@ void DiagnosticHud::updateLayout() {
     // On square and portrait views keep the scale away from the selectable material.
     auto& legend = element(document, "legend");
     auto& owner =
-        inspectorVisible_ && viewport.w < 840 * displayDensityScale_ ? element(document, "inspection") : stage;
+        inspectorVisible() && viewport.w < 840 * displayDensityScale_ ? element(document, "inspection") : stage;
     if (legend.GetParentNode() != &owner) {
         auto* next = &owner == &stage ? &element(document, "feedback") : &element(document, "depthControls");
         owner.InsertBefore(legend.GetParentNode()->RemoveChild(&legend), next);
@@ -105,13 +105,13 @@ void DiagnosticHud::updateLayout() {
     show(document, "navigation", globeAvailable_ && interactive_);
     show(document, "timeline", !setupVisible_ && displayedRun_);
     show(document, "transport", interactive_);
-    show(document, "details", inspectorVisible_ && !helpVisible_ && !setupVisible_);
-    show(document, "setupSystem", inspectorVisible_ && !helpVisible_ && !displayedRun_);
+    show(document, "details", inspectorVisible() && !setupVisible_);
+    show(document, "setupSystem", inspectorVisible() && !displayedRun_);
     element(document, "guide").SetClass("setupDetails", setupVisible_);
     show(document, "inspection", globeAvailable_);
     show(document, "inspect", !setupVisible_ || !displayedRun_);
     element(document, "details").SetClass("setupDetails", !displayedRun_);
-    element(document, "inspect").SetClass("chosen", inspectorVisible_ && !helpVisible_);
+    element(document, "inspect").SetClass("chosen", inspectorVisible());
     element(document, "help").SetClass("chosen", helpVisible_);
     label(document, "inspect", globeAvailable_ ? "Inspector   [I]" : "System   [I]");
     if (!globeAvailable_) {
@@ -120,8 +120,10 @@ void DiagnosticHud::updateLayout() {
 }
 
 void DiagnosticHud::showInspector(bool visible) {
-    restoreInspector_ = false;
     inspectorVisible_ = visible;
+    if (planet_) {
+        planet_->showInspector(visible);
+    }
     showHelp(false);
 }
 
@@ -137,16 +139,6 @@ void DiagnosticHud::showHelp(bool visible) {
     dragOrigin_.reset();
     document_->Focus();
     helpVisible_ = visible;
-    if (helpVisible_ || (setupVisible_ && displayedRun_)) {
-        restoreInspector_ = restoreInspector_ || inspectorVisible_;
-        inspectorVisible_ = false;
-    } else if (restoreInspector_) {
-        inspectorVisible_ = true;
-        restoreInspector_ = false;
-    }
-    if (planet_) {
-        planet_->showInspector(inspectorVisible_);
-    }
     updateLayout();
 }
 
@@ -170,18 +162,13 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         field(*document_, "depth").SetValue("");
         element(*document_, "details").SetScrollTop(0);
         feedback_.clear();
-        restoreInspector_ = false;
-        inspectorVisible_ = frame.inspectorVisible;
         showSetup(false);
     }
-    // An explicit inspector request from local control supersedes a covering overlay.
-    if (frame.inspectorVisible && (helpVisible_ || (setupVisible_ && displayedRun_))) {
-        setupVisible_ = !displayedRun_;
-        showInspector(true);
-    }
     const bool available = status.snapshot != nullptr;
-    if (inspectorVisible_ != frame.inspectorVisible || globeAvailable_ != available) {
-        inspectorVisible_ = frame.inspectorVisible;
+    // The form and guide cover the inspector without changing its requested state.
+    const bool requested = planet_ ? planet_->inspectorVisible() : frame.inspectorVisible;
+    if (inspectorVisible_ != requested || globeAvailable_ != available) {
+        inspectorVisible_ = requested;
         globeAvailable_ = available;
         updateLayout();
     }

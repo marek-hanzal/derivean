@@ -52,8 +52,10 @@ void checkInputs(const Player& player) {
                         expected.positionMeters.coordinateX, actual.coordinateX));
 
     player.key(SDLK_F1);
-    require(!player.update().inspectorVisible && !player.desktop.inspectorVisible() && player.desktop.helpVisible(),
-            "help reports a visible inspector");
+    player.update();
+    require(planet.inspectorVisible() && !player.desktop.inspectorVisible() && player.desktop.helpVisible() &&
+                player.desktop.planetViewport().w == 1088 * player.density,
+            "help must reserve a column without changing the inspector preference");
     for (unsigned count = 0; count < 12; ++count) {
         player.key(SDLK_TAB);
         require(player.document.GetContext()->GetFocusElement() == &ui::element(player.document, "closeHelp"),
@@ -143,8 +145,15 @@ void checkTime(const Player& player) {
                 ui::element(player.document, "age").GetInnerRML() == "2 855 000 000 yr",
             "jump lost fixed site or time");
     player.key(SDLK_N);
-    require(!player.update().inspectorVisible && !player.desktop.inspectorVisible() && player.desktop.setupVisible(),
+    player.update();
+    require(player.planet.inspectorVisible() && !player.desktop.inspectorVisible() && player.desktop.setupVisible(),
             "new planet form reports a visible inspector");
+    player.key(SDLK_SPACE);
+    player.key(SDLK_1);
+    player.key(SDLK_2);
+    player.key(SDLK_5);
+    require(player.planet.read().targetStep == 5 && player.planet.read().phase == engine::planetRun::Phase::paused,
+            "form leaked a time command to the planet");
     player.edit("targetStep", "9");
     player.key(SDLK_RETURN);
     require(player.planet.read().runIdentity == 1 && player.planet.view().selection->positionMeters == position,
