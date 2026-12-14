@@ -70,8 +70,11 @@ At given pressure and temperature, `evaluate` returns the following data.
   composition. It interpolates no temperatures. The liquid fraction can jump
   from zero to a partial value, or remain zero across a solid transition.
   [Forsterite experiments](credits.md#condensed-matter-interface) motivate this
-  distinction. Reject equilibria requiring more independent endpoints than this
-  description can represent.
+  distinction.
+- At the [Mg₂SiO₄ solidus intersection](mixture.md#two-solids-and-a-melt),
+  `intermediateSolid` supplies a third state at that same pressure and
+  temperature. The two independent mass shares require two independent
+  constraints in the interior. Reject equilibria beyond this representation.
 
 ## Solving and publication
 
