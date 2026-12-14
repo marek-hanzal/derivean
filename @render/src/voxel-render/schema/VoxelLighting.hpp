@@ -3,8 +3,10 @@
 
 namespace derivean::render {
 struct VoxelLighting {
-    double irradianceWattsPerSquareMeter = 600000;
+    double irradianceWattsPerSquareMeter = 0;
     world::Vector3Double towardLight{-1, 0, 0};
     double halfResponseWattsPerSquareMeterSteradian = 100000;
+    double distanceMeters = 0;
+    bool occluded = false;
 };
 } // namespace derivean::render

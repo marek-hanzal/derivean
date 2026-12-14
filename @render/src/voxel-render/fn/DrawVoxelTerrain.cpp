@@ -74,7 +74,7 @@ std::optional<VoxelPassLighting> makeLighting(const VoxelLighting& light, world:
     // Divide before squaring so both subnormal and very large directions retain their angles.
     const world::Vector3Double scaledLight{lightX / lightScale, lightY / lightScale, lightZ / lightScale};
     const auto lightDirection = world::scaleVector(scaledLight, 1 / world::computeVectorLength(scaledLight));
-    VoxelPassLighting lighting{components(lightDirection, light.irradianceWattsPerSquareMeter),
+    VoxelPassLighting lighting{components(lightDirection, light.occluded ? 0 : light.irradianceWattsPerSquareMeter),
                                {static_cast<float>(light.halfResponseWattsPerSquareMeterSteradian),
                                 static_cast<float>(VoxelTextureWidth), 1.0f / static_cast<float>(textureHeight), 0},
                                components(towardCamera, 0)};
