@@ -19,6 +19,8 @@ bool identical(world::Vector3Double left, world::Vector3Double right) {
            identical(left.coordinateZ, right.coordinateZ);
 }
 
+} // namespace
+
 void compareMechanics(const gravity::GravityMechanics& actual, const gravity::GravityMechanics& expected) {
     require(identical(actual.potentialEnergyJoules, expected.potentialEnergyJoules),
             std::format("S05 binding energy {:.17g} vs {:.17g} J", actual.potentialEnergyJoules,
@@ -39,7 +41,6 @@ void compareMechanics(const gravity::GravityMechanics& actual, const gravity::Gr
             std::format("S05 volume {} differs at binary64 precision", point));
     }
 }
-} // namespace
 
 void compareGravity(const gravity::GravityMechanics& current, const gravity::GravityMechanics& baseline) {
     compareMechanics(current, baseline);
