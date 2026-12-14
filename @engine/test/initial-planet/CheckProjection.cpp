@@ -5,6 +5,7 @@
 #include "material-geometry/fn/BoxBounds.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-field/fn/MaterialField.hpp"
+#include "surface-height/fn/SurfaceHeight.hpp"
 #include <array>
 #include <boost/multiprecision/cpp_dec_float.hpp>
 #include <cstdio>
@@ -134,12 +135,18 @@ void checkProjection(const initialPlanet::Initialization& initial,
     const double radius = std::cbrt(after.volume.convert_to<double>() * 3 / (4 * std::numbers::pi));
     compare(planet.balance.diagnostics.equivalentRadiusMeters, radius, "S07 occupied equivalent radius m",
             projectionTolerance * radius);
+    const auto surface = world::measureSurfaceReference(planet.sample->matter);
+    require(surface && surface->fields == planet.sample->matter->fields, "S07 missing surface reference");
+    const double tolerance = 16 * std::numeric_limits<double>::epsilon() * radius;
+    compare(surface->radiusMeters, radius, "S07 surface reference radius m", tolerance);
+    require(fields.extents.front().cornersMeters.front() == world::Vector3Double{}, "S07 lost its central vertex");
     Coordinates center{}, offset{};
     for (std::size_t axis = 0; axis < 3; ++axis) {
         center[axis] = (after.moment[axis] / initial.parameters.massKilograms).convert_to<double>();
         offset[axis] =
             ((after.moment[axis] - before.moment[axis]) / initial.parameters.massKilograms).convert_to<double>();
-        compare(offset[axis], 0, std::format("S07 center shift axis {} m", axis), projectionTolerance * radius);
+        compare(surface->centerOfMassMeters.*world::coordinateAxes[axis], center[axis],
+                std::format("S07 center of mass axis {} m", axis), tolerance);
     }
     std::printf(
         "S07 occupied | %zu vertices, %zu relaxation iterations, radius %.12g m, center (%.12g, %.12g, %.12g) m, "
