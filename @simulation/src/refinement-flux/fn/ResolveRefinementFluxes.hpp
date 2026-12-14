@@ -11,7 +11,8 @@
 #include <vector>
 
 namespace derivean::simulation::transfer {
-// Submit at most one oriented flux for a contact and any overlapping time interior.
+// Matching rates on overlapping explicit contact crops cover each part of the face and time interval once.
+// Conflicting overlap, including overlap with a legacy full-footprint proposal, rejects the batch.
 // Empty time intersections and pairs without a positive-area contact produce no change.
 // An empty settlement interval uses the whole sample root. Energy exchange is prescribed for the settlement interval.
 // Returns validated replacements in point order, bound to the exact input view by the caller's attempt.
