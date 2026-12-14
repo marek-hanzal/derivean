@@ -19,18 +19,18 @@ struct Player {
     float density = 1;
 
     const PlanetFrame& update() const {
+        planet.resizeViewport(desktop.widthPixels(), desktop.heightPixels(), density, desktop.helpVisible());
         auto prepared = planet.prepare();
         require(prepared.has_value(), prepared ? "" : prepared.error());
         desktop.updatePlanet(**prepared);
         require(document.GetContext()->Update(), "layout failed");
-        planet.publish(*prepared);
+        planet.publish(*prepared, !desktop.setupVisible());
         return **prepared;
     }
 
     void size(unsigned width, unsigned height, unsigned scale) {
         density = static_cast<float>(scale);
         desktop.resizeViewport(width * scale, height * scale, density);
-        planet.resizeViewport(width * scale, height * scale, density);
         update();
     }
 

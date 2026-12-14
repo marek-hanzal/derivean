@@ -51,9 +51,12 @@ void checkInputs(const Player& player) {
             std::format("inspector toggle changed X from {} m to {} m before presentation",
                         expected.positionMeters.coordinateX, actual.coordinateX));
 
-    player.key(SDLK_F1);
+    player.key(SDLK_I);
     player.update();
-    require(planet.inspectorVisible() && !player.desktop.inspectorVisible() && player.desktop.helpVisible() &&
+    player.key(SDLK_F1);
+    const auto& help = player.update();
+    require(!planet.inspectorVisible() && help.viewport.w == player.desktop.planetViewport().w &&
+                !player.desktop.inspectorVisible() && player.desktop.helpVisible() &&
                 player.desktop.planetViewport().w == 1088 * player.density,
             "help must reserve a column without changing the inspector preference");
     for (unsigned count = 0; count < 12; ++count) {
@@ -62,7 +65,11 @@ void checkInputs(const Player& player) {
                 "focus escaped the help panel");
     }
     player.key(SDLK_ESCAPE);
-    require(player.update().inspectorVisible && !player.desktop.helpVisible(), "closing help lost inspector");
+    require(!player.update().inspectorVisible && !player.desktop.helpVisible() &&
+                player.desktop.planetViewport().w == 1440 * player.density,
+            "closing help changed the inspector or viewport");
+    player.key(SDLK_I);
+    player.update();
 
     player.press("zoomIn");
     player.press("zoomIn", 2);
@@ -120,6 +127,16 @@ bool checkSection(const Player& player) {
     player.update();
     player.press("turnLeft");
     verify("turning +15 and -15 degrees");
+    player.key(SDLK_RIGHT);
+    player.key(SDLK_LEFT);
+    verify("turning with arrow keys");
+    player.press("zoomIn");
+    const auto enlarged = player.update().projection.value().marker.value();
+    require(std::hypot(marker.horizontal - enlarged.horizontal, marker.vertical - enlarged.vertical) <=
+                128 * std::numeric_limits<double>::epsilon(),
+            "section zoom moved the anchor");
+    player.key(SDLK_R);
+    verify("resetting zoom");
     player.press("center");
     const auto& center = player.update();
     require(center.selection->positionMeters == center.status.snapshot->reference.centerOfMassMeters,
@@ -146,7 +163,8 @@ void checkTime(const Player& player) {
             "jump lost fixed site or time");
     player.key(SDLK_N);
     player.update();
-    require(player.planet.inspectorVisible() && !player.desktop.inspectorVisible() && player.desktop.setupVisible(),
+    require(!player.planet.presented() && player.planet.inspectorVisible() && !player.desktop.inspectorVisible() &&
+                player.desktop.setupVisible(),
             "new planet form reports a visible inspector");
     player.key(SDLK_SPACE);
     player.key(SDLK_1);
