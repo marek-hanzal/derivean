@@ -114,20 +114,32 @@ PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation:
         return std::unexpected("Planet steps require homogeneous material and gravity sources");
     }
 
+    const auto pointCount = original.extents.size();
+    constexpr auto maximumPointCount = std::numeric_limits<std::uint32_t>::max();
+    if (base.initialPointCount == 0 || base.initialPointCount > maximumPointCount - maximumAddedCompositionPoints ||
+        pointCount < base.initialPointCount || pointCount - base.initialPointCount > maximumAddedCompositionPoints) {
+        return std::unexpected("Planet point count is outside its initial refinement budget");
+    }
+    const auto pointLimit = base.initialPointCount + maximumAddedCompositionPoints;
+    // Two owner searches can each examine the original inventory. The remap and publication can each
+    // rebuild or copy the configured maximum index.
+    const std::uint64_t pointWork = 3 * static_cast<std::uint64_t>(pointLimit) + 16;
+    const auto maximumReferences = base.sample->matter->layout.maximumReferences;
+    if (maximumReferences > (std::numeric_limits<std::uint64_t>::max() - pointWork) / 2) {
+        return std::unexpected("Planet index work budget overflows");
+    }
+
     // S03 holds its candidate in a private store while S04 and S05 are checked for public binding.
     seededPlanet::Store store{*base.sample};
     const auto root = simulation::interval::rootInterval(original.revision);
-    const auto pointLimit = base.initialPointCount + maximumAddedCompositionPoints;
-    const auto maximumPoints = std::max(original.extents.size(), pointLimit);
     refinement::RefinementLimits limits;
-    limits.matter.maximumResultPoints = maximumPoints;
+    limits.matter.maximumResultPoints = pointLimit;
     limits.maximumSpatialRepairs = 1;
     limits.maximumRequestsPerInterval = compositionInterfaceOwners;
-    // Two owner searches can each examine the original inventory. The remap and publication can each
-    // rebuild or copy the configured maximum index. Use actual counts when the executive charges the work.
-    limits.budget.work = 3 * maximumPoints + 2 * base.sample->matter->layout.maximumReferences + 16;
-    auto attempt = refinement::beginRefinementSample(store, store.read(), prepared, root,
-                                                     {compositionRefinement(base.layerByPoint, pointLimit)}, limits);
+    limits.budget.work = pointWork + 2 * static_cast<std::uint64_t>(maximumReferences);
+    auto attempt = refinement::beginRefinementSample(
+        store, store.read(), prepared, root,
+        {compositionRefinement(base.sample->matter, base.layerByPoint, pointLimit)}, limits);
     PlanetQueue workers{queue, cancellation};
     const auto outcome = execution::executeSample(attempt, workers);
     if (!outcome) {
@@ -144,9 +156,9 @@ PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation:
         return std::unexpected(std::move(field.error()));
     }
     if (attempt.counts.refinedParents != 0) {
-        if (attempt.counts.refinedParents != compositionInterfaceOwners ||
-            candidate.extents.size() < original.extents.size() + compositionInterfaceOwners ||
-            candidate.extents.size() > original.extents.size() + maximumAddedCompositionPoints) {
+        if (attempt.counts.refinedParents != compositionInterfaceOwners || candidate.extents.size() > pointLimit ||
+            candidate.extents.size() < pointCount ||
+            candidate.extents.size() - pointCount < compositionInterfaceOwners) {
             return std::unexpected("Planet refinement must partition both sides of one composition interface");
         }
         return describeRefinement(base, std::move(sample), *field, workers);

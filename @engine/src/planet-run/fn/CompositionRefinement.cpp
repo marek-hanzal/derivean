@@ -56,6 +56,9 @@ std::expected<std::vector<refinement::RefinementCandidate>, std::string> request
     const world::MatterView& matter, std::span<const std::size_t> layerByPoint,
     const simulation::graph::CalculationContext& context) {
     const auto& fields = *matter->fields;
+    if (layerByPoint.size() != fields.extents.size()) {
+        return std::unexpected("S08 layer mapping does not match the refinement source");
+    }
     std::vector<double> fractions;
     fractions.reserve(fields.extents.size());
     std::map<Face, std::uint32_t> faceOwners;
@@ -110,15 +113,23 @@ std::expected<std::vector<refinement::RefinementCandidate>, std::string> request
 }
 } // namespace
 
-simulation::refinement::RefinementRequestLaw compositionRefinement(std::span<const std::size_t> layerByPoint,
+simulation::refinement::RefinementRequestLaw compositionRefinement(const world::MatterView& source,
+                                                                   std::span<const std::size_t> layerByPoint,
                                                                    std::size_t pointLimit) {
-    return [layerByPoint, pointLimit](const world::MatterView& matter,
-                                      const simulation::graph::CalculationContext& context) {
-        // S09e can emit four children per parent if no edge midpoint is representable.
-        // Reserve both sides atomically. Subsequent intervals share the same retained point allowance.
+    return [source, layerByPoint, pointLimit](const world::MatterView& matter,
+                                              const simulation::graph::CalculationContext& context)
+               -> std::expected<std::vector<refinement::RefinementCandidate>, std::string> {
+        // S09e retries on a new view. The source layer order applies only to the view that supplied it.
+        if (matter != source) {
+            return {};
+        }
+        if (!matter || !matter->fields) {
+            return std::unexpected("Composition refinement requires a source matter view");
+        }
+        // Reserve both sides atomically, including a four-way subdivision on each side.
         const auto availablePoints = pointLimit - std::min(pointLimit, matter->fields->extents.size());
         if (availablePoints < maximumAddedCompositionPoints) {
-            return std::expected<std::vector<refinement::RefinementCandidate>, std::string>{};
+            return {};
         }
         return requests(matter, layerByPoint, context);
     };

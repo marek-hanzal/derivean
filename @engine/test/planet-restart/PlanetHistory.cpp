@@ -3,7 +3,7 @@
 #include "RestartFiles.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
 #include "planet-restoration/fn/PlanetRestoration.hpp"
-#include "planet-run/fn/InitialPointCount.hpp"
+#include "planet-run/constant/InitialPointCount.hpp"
 
 namespace derivean::engine::test::planetRestart {
 namespace {

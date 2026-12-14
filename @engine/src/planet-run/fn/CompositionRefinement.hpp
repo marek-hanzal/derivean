@@ -10,5 +10,5 @@ inline constexpr double maximumChildVolumeFraction = 0.75;
 
 // The point limit reserves the worst-case subdivision of both incident owners together.
 [[nodiscard]] simulation::refinement::RefinementRequestLaw compositionRefinement(
-    std::span<const std::size_t> layerByPoint, std::size_t pointLimit);
+    const world::MatterView& source, std::span<const std::size_t> layerByPoint, std::size_t pointLimit);
 } // namespace derivean::engine::planetRun
