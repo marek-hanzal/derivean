@@ -91,6 +91,27 @@ root. A smaller requested interval can place the split at a new starting
 boundary. A state outside S04 validity can still fail at any resolution.
 Reducing the step duration cannot extend the range of a material law.
 
+## Initial column check
+
+Compare the pressure recovered from the original S08 fields and the S05
+binding energy in the motion stage with the corresponding S08 initialization
+columns on the same inventory. Use four shells, the default mixing amplitude
+and `evaluateStage` directly on `initial.sample->matter`. The table gives
+the largest absolute relative pressure difference over all owners and the
+absolute relative difference in total binding energy. Each denominator is
+the corresponding S08 value.
+
+| Seed | Volumes | Pressure | Binding energy | Initial duration limit (s) |
+| ---: | ---: | ---: | ---: | ---: |
+| 42 | 200 | 3.4861 × 10⁻¹⁴ | 7.39259 × 10⁻⁹ | 16.9691 |
+| 43 | 200 | 4.04121 × 10⁻¹⁴ | 7.39259 × 10⁻⁹ | 16.9604 |
+| 42 | 800 | 3.54161 × 10⁻¹⁴ | 3.51195 × 10⁻⁸ | 11.2943 |
+
+The small differences are in the recovered columns. S01 matter, velocities
+and the S03 clock remain unchanged. The S10 stage is used consistently for
+the first interval and restoration to avoid a change of integration method
+in the measured energy balance.
+
 ## Measurements
 
 Release CPU checks on macOS arm64 used seed 42, four shells, zero surface
