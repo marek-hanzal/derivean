@@ -168,6 +168,8 @@ json describeEndpointBalance(const EndpointBalance& balance) {
 json describePotentialChange(const CommittedInterval& interval) {
     const auto& allowance = interval.gravitationalRemapAllowanceJoules;
     return {{"availability", "available"},
+            {"scope", "wholePlanetS05SourceEndpoints"},
+            {"quantityKind", "endMinusStart"},
             {"valueKind", "numericalEstimateDifference"},
             {"joules", interval.gravitationalPotentialEnergyChangeJoules},
             {"remapAllowanceJoules", allowance ? json(*allowance) : json(nullptr)}};
