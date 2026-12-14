@@ -8,25 +8,27 @@ from argparse import ArgumentParser
 from fractions import Fraction
 from pathlib import Path
 
-from boundaries import advance, origin, sample, start, wait_for
+from boundaries import SHORT_STEP_COUNT, SHORT_STEP_SECONDS, advance, origin, sample, start, wait_for
 from restart_archives import Archives
 from restart_storage import STORAGE_TOOLS, load
 from restart_views import match
 from session import observe
+from terminal_boundary import enter_terminal, terminal_option
 from verify import digest
 from verify_restart import REFINEMENTS, ROOT, write_report
 from voxel_archives import compare, retain
 from voxel_sites import SITES, visit_sites
 
-STEP_COUNT = 16
 VISIT_STEP = 5
 LOCAL_TOOLS = ("game_set_local_view", "game_query_local")
 
 
-def continue_planet(game, state, archives, route, sites):
+def continue_planet(game, state, archives, route, sites, terminal):
     state = advance(game, state, 1)
     next_deep_time = retain(game, archives, f"{route}-next-deep", state)
-    state = advance(game, state, STEP_COUNT - int(state["step"]))
+    if not terminal:
+        return {"next-deep": next_deep_time}, {}
+    state = enter_terminal(game, archives, terminal, route, state)
     day = wait_for(game, game.call("game_enter_day_time"))
     sample(day, day_seconds=0)
     assert day["runIdentity"] == state["runIdentity"], (day, state)
@@ -39,16 +41,16 @@ def continue_planet(game, state, archives, route, sites):
     return {"next-deep": next_deep_time, "day-entry": day_entry, "next-day": next_day_time}, day_visits
 
 
-def verify_pair(binary, directory, seed, refinement, archives, window):
+def verify_pair(binary, directory, seed, refinement, archives, window, terminal):
     directory.mkdir()
     required = {"required_tools": (*STORAGE_TOOLS, *LOCAL_TOOLS), "environment": archives.environment}
-    settings = {"seed": seed, "refinement": refinement, "count": STEP_COUNT, "target": VISIT_STEP}
+    settings = {"seed": seed, "refinement": refinement, "count": SHORT_STEP_COUNT, "target": VISIT_STEP}
     results = {}
     with observe(binary, directory / "control", render=False, **required) as control:
         control_state = start(control, **settings)
-        assert control_state["pointCount"] > control_state["initialPointCount"], control_state
+        assert control_state["elapsedSeconds"] == str(5 * SHORT_STEP_SECONDS), control_state
         visit_archive = retain(control, archives, "control-visit", control_state)
-        control_archives, _ = continue_planet(control, control_state, archives, "control", ())
+        control_archives, _ = continue_planet(control, control_state, archives, "control", (), terminal)
         control_archives["visit"] = visit_archive
     results["control"] = control.metrics
 
@@ -78,7 +80,7 @@ def verify_pair(binary, directory, seed, refinement, archives, window):
                 visits = visit_sites(game, state, sites)
             visit_archive = retain(game, archives, f"{route}-visit", state)
             compare(f"{route}/visit", control_archives["visit"], visit_archive)
-            continuation, day_visits = continue_planet(game, state, archives, route, sites)
+            continuation, day_visits = continue_planet(game, state, archives, route, sites, terminal)
             for boundary, payload in continuation.items():
                 compare(f"{route}/{boundary}", control_archives[boundary], payload)
             if route == "forward":
@@ -99,7 +101,10 @@ def main():
     parser.add_argument("--seed", type=int, choices=(42, 43), action="append", help="repeat to select seeds")
     parser.add_argument("--volumes", type=int, choices=tuple(REFINEMENTS), action="append", help="repeat to select grids")
     parser.add_argument("--window", action="store_true", help="run the visiting processes in ordinary game windows")
+    terminal_option(parser)
     options = parser.parse_args()
+    if options.terminal_archive and (len(options.seed or ()) != 1 or len(options.volumes or ()) != 1):
+        parser.error("Select the terminal archive's single --seed and --volumes configuration")
     binary = options.binary.resolve(strict=True)
     revision = subprocess.check_output(
         ["git", "rev-parse", "--verify", f"{options.revision}^{{commit}}"], cwd=ROOT, text=True
@@ -110,13 +115,13 @@ def main():
     directory = Path(tempfile.mkdtemp(prefix="voxel-visits-", dir=output))
     print(directory, flush=True)
     write_report(directory, "build.json", report)
-    report["pairs"] = {}
+    report.update(pairs={}, dayTime=bool(options.terminal_archive))
     with tempfile.TemporaryDirectory(prefix="profiles-", dir=directory) as home:
         for seed in dict.fromkeys(options.seed or (42, 43)):
             for volumes in dict.fromkeys(options.volumes or REFINEMENTS):
                 label = f"{seed}-{volumes}"
                 archives = Archives(Path(home) / label)
-                result = verify_pair(binary, directory / label, seed, REFINEMENTS[volumes], archives, options.window)
+                result = verify_pair(binary, directory / label, seed, REFINEMENTS[volumes], archives, options.window, options.terminal_archive)
                 report["pairs"][label] = result
                 write_report(directory / label, "results.json", result)
                 print(f"Verified voxel visits for seed {seed}, {volumes} volumes", flush=True)
