@@ -40,14 +40,19 @@ struct Player {
         dispatch(event);
     }
 
-    const PlanetFrame& update() const {
+    // Keep the submitted handle when a check spans another update or a camera transition.
+    PlanetControl::Frame submit() const {
         planet.resizeViewport(desktop.widthPixels(), desktop.heightPixels(), density, desktop.helpVisible());
         auto prepared = planet.prepare();
         require(prepared.has_value(), prepared ? "" : prepared.error());
         desktop.updatePlanet(**prepared);
         require(document.GetContext()->Update(), "layout failed");
-        planet.publish(*prepared, !desktop.setupVisible());
-        return **prepared;
+        require(planet.publish(*prepared, !desktop.setupVisible()).has_value(), "desktop rejected its prepared frame");
+        return *prepared;
+    }
+
+    const PlanetFrame& update() const {
+        return *submit();
     }
 
     void size(unsigned width, unsigned height, unsigned scale) {
