@@ -1,5 +1,6 @@
 """Verify adaptive production planets by the private MCP socket and a separate CPU reader."""
 
+import math
 import platform
 import subprocess
 import sys
@@ -8,7 +9,7 @@ from argparse import ArgumentParser
 from pathlib import Path
 
 from boundaries import advance, start
-from neighborhoods import HALF_WIDTHS, read_neighborhood, read_neighborhoods
+from neighborhoods import HALF_WIDTHS, assert_near, read_neighborhood, read_neighborhoods
 from planet_interfaces import detail_position, interface_positions, read_interface
 from readings import compare_engine, vacuum
 from restart_archives import Archives
@@ -17,8 +18,8 @@ from restart_views import inspect
 from session import observe
 from verify import digest
 from verify_restart import OUTPUT, REFINEMENTS, ROOT, write_report
-from views import capture
-from voxel_archives import compare, material_tables, retain
+from views import capture, edit
+from voxel_archives import CHECKSUM, compare, material_tables, retain
 
 STEP_COUNT = 16
 CHECK_STEP = 5
@@ -61,6 +62,19 @@ def compare_integral(label, key, actual, expected, differences):
     differences[key] = difference
 
 
+def check_shape(before, after):
+    radius = before["readings"]["near"]["referenceRadiusMeters"]
+    # Allow accumulated binary64 camera, radial and ray intersection arithmetic at planetary scale.
+    tolerance = 64 * math.ulp(radius)
+    for label, earlier in before["readings"].items():
+        later = after["readings"][label]
+        for key in ("referenceRadiusMeters", "depthMeters"):
+            assert_near(label, key, later[key], earlier[key], tolerance)
+    first, next_ = (item["globe"]["surfaceCrossingsMeters"] for item in (before, after))
+    for earlier, later in zip(first, next_):
+        assert math.dist(earlier, later) <= tolerance, (earlier, later, tolerance)
+
+
 def case(binary, engine, directory, archives, seed, refinement, amplitude):
     observations = {}
     with observe(binary, directory, required_tools=STORAGE_TOOLS, environment=archives.environment) as game:
@@ -74,7 +88,13 @@ def case(binary, engine, directory, archives, seed, refinement, amplitude):
         assert frame["neighborhoods"] == read_neighborhoods(game, five, frame["reading"]["positionMeters"]), frame
         before_visits = retain(game, archives, "five", five)
         observations["five"] = inspect(game, five, "step-5")
+        check_shape(observations["zero"], observations["five"])
         current = game.call("game_get_state")
+        zoomed = edit(game, current, sectionZoom=1.25)
+        zoomed_frame, _, _ = capture(game, zoomed, "step-5-zoom")
+        assert zoomed_frame["reading"] == observations["five"]["readings"]["near"], zoomed_frame
+        assert zoomed_frame["neighborhoods"] == observations["five"]["neighborhoods"]["near"], zoomed_frame
+        current = zoomed
         observations["vacuum"] = vacuum(game, current, observations["five"]["readings"]["near"])
         point = observations["vacuum"]["positionMeters"]
         # The surface gap is a vacuum at a point while a wide cube can still contain material.
@@ -84,9 +104,10 @@ def case(binary, engine, directory, archives, seed, refinement, amplitude):
         empty = read_neighborhood(game, current, distant, HALF_WIDTHS[1])
         assert empty["occupiedCubicMeters"] == 0, (distant, empty)
         observations["vacuumNeighborhoods"] = {"gap": gap, "outside": empty}
+        original = archives.path("zero").read_bytes()
+        updated = archives.path("five").read_bytes()
+        tables = {name: material_tables(data) for name, data in (("zero", original), ("five", updated))}
         if amplitude:
-            original = archives.path("zero").read_bytes()
-            updated = archives.path("five").read_bytes()
             geometry = interface_positions(original, updated)
             observations["interface"] = read_interface(game, current, geometry)
             position = detail_position(updated, five)
@@ -94,8 +115,9 @@ def case(binary, engine, directory, archives, seed, refinement, amplitude):
             assert observations["detail"]["readings"]["near"]["point"] >= five["initialPointCount"], observations["detail"]
         else:
             assert five["pointCount"] == zero["pointCount"], (zero, five)
+            compare("unmixed material tables", original[tables["zero"]["pointOffset"]:-CHECKSUM.size],
+                    updated[tables["five"]["pointOffset"]:-CHECKSUM.size])
         compare("camera visits", before_visits, retain(game, archives, "after-visits", five))
-        tables = {name: material_tables(archives.path(name).read_bytes()) for name in ("zero", "five")}
     cpu_errors = {
         label: compare_cpu(engine, directory, label, state, observations[label])
         for label, state in (("zero", zero), ("five", five))
