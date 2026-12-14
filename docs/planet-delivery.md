@@ -1,5 +1,9 @@
 # Verifying the playable planet
 
+For the current adaptive planet, use the [production socket verification](planet-adaptive-checks.md)
+and [archive restart checks](planet-restart.md). This page retains the original
+projection measurements and their source revisions.
+
 ## Reproduce the socket measurements on macOS
 
 Use a release build from one checkout. Run this study explicitly, outside the

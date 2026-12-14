@@ -5,7 +5,7 @@ import secrets
 import struct
 import subprocess
 
-from voxel_archives import FORMAT_VERSION_OFFSET, GRAPH_VERSION_OFFSET, material_record_offsets, with_replacement
+from voxel_archives import FORMAT_VERSION_OFFSET, GRAPH_VERSION_OFFSET, material_tables, with_replacement
 
 REJECTIONS = {
     "missing": None,
@@ -14,8 +14,8 @@ REJECTIONS = {
     "legacy": "unsupported planet archive version",
     "oldPhysics": "physics graph",
     "reference": "component",
-    "geometry": "geometry",
-    "balance": "component",
+    "geometry": "material volume",
+    "balance": "positive finite mass",
 }
 
 
@@ -55,17 +55,20 @@ class Archives:
 
     def damage(self):
         original = self.path("five").read_bytes()
-        points, components = material_record_offsets(original)
-        # Leave the checksum valid for the malformed contents to exercise the reader beyond its envelope.
-        # Zero the component count, coincide the second/third corners, and set a constituent mass to -1 kg.
+        tables = material_tables(original)
+        points = tables["pointOffset"]
+        components = tables["componentOffset"]
+        # Keep the checksum valid to reach table validation. Collapse two vertices and zero a point inventory.
+        corner_pair = struct.calcsize("<III3d")
+        first_key, _, second_key, _ = struct.unpack_from("<IdId", original, components)
         for name, contents in (
             ("truncated", original[: len(original) // 2]),
             ("damaged", original[:-1] + bytes((original[-1] ^ 1,))),
             ("legacy", with_replacement(original, FORMAT_VERSION_OFFSET, struct.pack("<I", 1))),
             ("oldPhysics", with_replacement(original, GRAPH_VERSION_OFFSET, struct.pack("<I", 1))),
             ("reference", with_replacement(original, points + 4, struct.pack("<I", 0))),
-            ("geometry", with_replacement(original, points + 36, bytes(48))),
-            ("balance", with_replacement(original, components + 4, struct.pack("<d", -1))),
+            ("geometry", with_replacement(original, points + corner_pair, bytes(struct.calcsize("<6d")))),
+            ("balance", with_replacement(original, components, struct.pack("<IdId", first_key, 0, second_key, 0))),
         ):
             with self.path(name).open("xb") as stream:
                 stream.write(contents)
