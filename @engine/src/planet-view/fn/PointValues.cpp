@@ -22,10 +22,11 @@ std::expected<void, std::string> validateSource(const Source& source) {
         return std::unexpected("missing or unrelated surface reference");
     }
     const auto& mechanics = source.mechanics;
-    if (!mechanics.field || mechanics.field->fields != fields || mechanics.volumes.size() != count) {
+    if (!mechanics.field || mechanics.field->fields != fields || mechanics.field->massesKilograms.size() != count ||
+        mechanics.volumes.size() != count) {
         return std::unexpected("missing or unrelated gravity measurements");
     }
-    if (!source.material.empty() && (!source.hasCurrentMaterial() || source.material.size() != count)) {
+    if (source.hasUnboundMaterial() || (!source.material.empty() && source.material.size() != count)) {
         return std::unexpected("missing or unrelated thermodynamic measurements");
     }
     return {};

@@ -98,11 +98,16 @@ def vacuum(game, state, buried):
     return empty
 
 
-def compare_engine(executable, directory, identity, reading):
-    command = [executable, "--planet-query", "42", "1", "8", "0", *map(str, FIRST)]
-    result = subprocess.run(command, check=True, stdout=subprocess.PIPE, timeout=240)
-    (directory / "engine.json").write_bytes(result.stdout)
+def compare_engine(executable, directory, identity, reading, *, filename="engine.json"):
+    configuration = [
+        identity["seed"], identity["surfaceRefinements"], identity["stepCount"], identity["step"],
+        *reading["positionMeters"], identity["mixingAmplitude"],
+    ]
+    command = [executable, "--planet-query", *map(str, configuration)]
+    result = subprocess.run(command, check=True, stdout=subprocess.PIPE, timeout=320)
+    (directory / filename).write_bytes(result.stdout)
     reference = json.loads(result.stdout)
+    neighborhoods = reference.pop("neighborhoods", [])
     observed = {**identity, **reading}
     # Independent ratios may multiply by 100 before dividing. Preserve the same binary64 precision.
     for key in ("ironMassPercent", "liquidMassPercent"):
@@ -110,3 +115,4 @@ def compare_engine(executable, directory, identity, reading):
         assert abs(observed[key] - expected) <= 4 * math.ulp(expected), (key, observed[key], expected)
     for key, expected in reference.items():
         assert observed[key] == expected, (key, observed[key], expected)
+    return neighborhoods

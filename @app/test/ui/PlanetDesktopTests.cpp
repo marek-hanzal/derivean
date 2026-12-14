@@ -1,8 +1,9 @@
 #include "ui/PlanetDesktopTests.hpp"
 #include "ui/LocalTerrainDesktopTests.hpp"
+#include "ui/NeighborhoodDesktopTests.hpp"
+#include "ui/PlanetSetupTests.hpp"
 #include "ui/PlanetStoragePresentationTests.hpp"
 #include "ui/Player.hpp"
-#include "ui/planet/fn/PlanetForm.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
 #include <cmath>
@@ -13,36 +14,6 @@
 
 namespace derivean::application::test {
 namespace {
-void createPlanet(const Player& player) {
-    player.press("coarse");
-    player.edit("seed", "18446744073709551615");
-    player.edit("stepCount", "18446744073709551615");
-    player.edit("targetStep", "18446744073709551615");
-    constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
-    require(ui::readForm(player.document) == engine::planetRun::Configuration{maximum, 0, maximum, maximum},
-            "64-bit configuration changed");
-    player.edit("seed", "18446744073709551616");
-    player.key(SDLK_RETURN);
-    require(!player.planet.read().runIdentity && !ui::readForm(player.document), "overflow started a run");
-    player.edit("seed", "0");
-    player.edit("stepCount", "0", SDL_KMOD_CTRL);
-    auto& warning = ui::element(player.document, "validation");
-    require(warning.IsVisible(true) && warning.IsClassSet("error") && warning.GetInnerRML().contains("at least one"),
-            "missing visible step count error");
-    player.press("start");
-    require(!player.planet.read().runIdentity && !ui::readForm(player.document), "zero steps started a run");
-    player.refocus();
-    player.edit("stepCount", "8");
-    player.edit("targetStep", "2");
-    require(ui::element(player.document, "preview").GetInnerRML() == "1 142 000 000 yr", "wrong age at step 2/8");
-    player.press("start");
-    player.key(SDLK_RETURN, true);
-    const auto& frame = player.waitFor(2);
-    require(frame.status.runIdentity == 1 && frame.status.configuration.seed == 0 &&
-                frame.status.snapshot->sample->matter->fields->extents.size() == 200,
-            "wrong seeded planet");
-}
-
 void checkInputs(const Player& player) {
     auto& planet = player.planet;
     const auto& frame = player.update();
@@ -50,13 +21,17 @@ void checkInputs(const Player& player) {
         engine::planetView::pick(planetSource(*frame.status.snapshot), frame.view, frame.aspectRatio, 0.5, 0.5).value();
     player.key(SDLK_I);
     player.click(720 * player.density, 426 * player.density);
-    const auto actual = player.update().selection.value().positionMeters;
+    const auto& selected = player.update();
+    const auto actual = selected.selection.value().positionMeters;
     require(actual == expected.positionMeters,
             std::format("inspector toggle changed X from {} m to {} m before presentation",
                         expected.positionMeters.coordinateX, actual.coordinateX));
+    verifyDesktopNeighborhoods(player, selected);
 
     player.key(SDLK_I);
-    player.update();
+    const auto& hidden = player.update();
+    require(hidden.selection && hidden.selection->neighborhoods.empty(),
+            "hidden inspector left neighborhoods in the submitted frame");
     player.key(SDLK_F1);
     const auto& help = player.update();
     require(!planet.inspectorVisible() && help.viewport.w == player.desktop.planetViewport().w &&
@@ -175,6 +150,7 @@ void checkTime(const Player& player) {
     require(frame.view.section && frame.selection->positionMeters == position &&
                 ui::element(player.document, "age").GetInnerRML() == "2 855 000 000 yr",
             "jump lost fixed site or time");
+    verifyDesktopNeighborhoods(player, frame);
     player.key(SDLK_N);
     player.update();
     require(!player.planet.presented() && player.planet.inspectorVisible() && !player.desktop.inspectorVisible() &&
@@ -223,7 +199,7 @@ bool verifyPlanetDesktop(render::device::GraphicsDevice& graphics, const input::
     try {
         withDesktopPlayer(graphics, events, checkStorageWithoutPlanet);
         withDesktopPlayer(graphics, events, [](const Player& player) {
-            createPlanet(player);
+            createDesktopPlanet(player);
             checkInputs(player);
             checkSection(player);
             verifyLocalTerrainDesktop(player);
