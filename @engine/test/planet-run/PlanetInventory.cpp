@@ -46,7 +46,9 @@ void compareMotion(const simulation::motion::MotionReport& actual, const simulat
                                           sameVector(first.pressureImpulseKilogramMetersPerSecond,
                                                      second.pressureImpulseKilogramMetersPerSecond) &&
                                           sameVector(first.gravityImpulseKilogramMetersPerSecond,
-                                                     second.gravityImpulseKilogramMetersPerSecond);
+                                                     second.gravityImpulseKilogramMetersPerSecond) &&
+                                          sameVector(first.gravityLoadImpulseKilogramMetersPerSecond,
+                                                     second.gravityLoadImpulseKilogramMetersPerSecond);
                                }),
             "motion work or impulse changed during replay");
     const auto& first = actual.balance;
@@ -168,6 +170,7 @@ void checkForeignColumns(const planetRun::Snapshot& snapshot, const planetRun::S
                 original.matter->fields->components != other.matter->fields->components &&
                 original.matter->fields->internalEnergyJoules != other.matter->fields->internalEnergyJoules,
             "cross-run control needs distinct seeds on the same boundary");
+    checkMotionDiagnostics(snapshot);
     const auto prepared = simulation::time::prepareDeepTimeSample(original.time).value();
     WorkQueue queue{2};
     const auto rejectMixed = [&](std::string_view column, auto replace) {

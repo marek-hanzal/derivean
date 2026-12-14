@@ -102,6 +102,15 @@ identities on a copy without retaining an older state. A clock-only transition
 keeps the instantaneous acceleration and establishes a new binding without
 carrying work across the boundary.
 
+[Motion readers](../@engine/src/planet-diagnostics/fn/ReadPlanetMotion.cpp)
+check work and acceleration for finiteness as they read the requested owners.
+The interval balance reader checks the reported energy residual against the
+[work allowance](motion-balance.md). For unchanged supports it also checks
+linear and angular momentum against the independent signed endpoint sums
+when available. A remap changes the opening supports of the drift. Its
+momentum comparison needs the [separate replay check](motion-replay.md).
+A rejected reading marks only the affected measurement unavailable.
+
 [The surface reference](surface-height.md) is measured once for each new
 inventory. The sample, S04 states, S05 mechanics, motion report, original shell
 mapping and reference become visible together. [Publication](../@engine/src/planet-run/fn/ComputeBoundary.hpp)

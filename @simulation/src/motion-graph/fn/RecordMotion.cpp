@@ -1,5 +1,5 @@
 #include "motion-graph/fn/RecordMotion.hpp"
-#include "matter/fn/MaterialTotals.hpp"
+#include "motion-balance/fn/AccumulateMotionWork.hpp"
 #include "motion-graph/fn/MotionBoundary.hpp"
 #include "planet-motion/fn/CheckMotionBalance.hpp"
 #include <algorithm>
@@ -7,30 +7,6 @@
 #include <format>
 
 namespace derivean::simulation::motion {
-namespace {
-void add(double& sum, double& remainder, double term, bool last) {
-    world::CompensatedSum accumulated{sum, remainder};
-    world::accumulate(accumulated, term);
-    sum = last ? world::combined(accumulated) : accumulated.sum;
-    remainder = accumulated.remainder;
-}
-
-void add(world::Vector3Double& sum, world::Vector3Double& remainder, world::Vector3Double term, bool last) {
-    add(sum.coordinateX, remainder.coordinateX, term.coordinateX, last);
-    add(sum.coordinateY, remainder.coordinateY, term.coordinateY, last);
-    add(sum.coordinateZ, remainder.coordinateZ, term.coordinateZ, last);
-}
-
-void addWork(MotionWork& sum, MotionWork& remainder, const MotionWork& work, bool last) {
-    add(sum.pressureWorkJoules, remainder.pressureWorkJoules, work.pressureWorkJoules, last);
-    add(sum.gravityWorkJoules, remainder.gravityWorkJoules, work.gravityWorkJoules, last);
-    add(sum.pressureImpulseKilogramMetersPerSecond, remainder.pressureImpulseKilogramMetersPerSecond,
-        work.pressureImpulseKilogramMetersPerSecond, last);
-    add(sum.gravityImpulseKilogramMetersPerSecond, remainder.gravityImpulseKilogramMetersPerSecond,
-        work.gravityImpulseKilogramMetersPerSecond, last);
-}
-} // namespace
-
 std::expected<void, std::string> recordMotion(MotionHistory& history, const time::PhysicalInterval& root,
                                               const gravity::GravityMechanics& start, const MotionTrial& trial) {
     const auto& interval = trial.physical;
@@ -54,13 +30,15 @@ std::expected<void, std::string> recordMotion(MotionHistory& history, const time
         history.roundoff.resize(count);
         report.shortestSubstepSeconds = seconds;
     }
-    if (report.work.size() != count) {
+    if (report.work.size() != count || history.roundoff.size() != count) {
         return std::unexpected("Motion trial changed support before closing the work integral");
     }
     history.coveredSeconds += interval.durationSeconds;
     const bool last = history.coveredSeconds == root.durationSeconds;
     for (std::size_t point = 0; point < count; ++point) {
-        addWork(report.work[point], history.roundoff[point], accepted.work[point], last);
+        if (!detail::accumulateMotionWork(report.work[point], history.roundoff[point], accepted.work[point], last)) {
+            return std::unexpected(std::format("Unrepresentable motion work or impulse at point {}", point));
+        }
     }
     report.shortestSubstepSeconds = std::min(report.shortestSubstepSeconds, seconds);
     report.longestSubstepSeconds = std::max(report.longestSubstepSeconds, seconds);

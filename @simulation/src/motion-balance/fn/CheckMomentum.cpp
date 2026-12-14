@@ -54,6 +54,7 @@ std::expected<void, std::string> recordMomentum(MomentumAccounting& accounting, 
     accounting.absoluteMomentum += momentumScale;
     accounting.absolutePressureImpulse += magnitude(pressure);
     accounting.absoluteGravityImpulse += magnitude(gravity);
+    accounting.absoluteGravityLoad += magnitude(work.gravityLoadImpulseKilogramMetersPerSecond);
     const auto& before = start.extents[point];
     const auto& after = end.extents[point];
     const auto origin = start.extents.front().cornersMeters.front();
@@ -63,6 +64,8 @@ std::expected<void, std::string> recordMomentum(MomentumAccounting& accounting, 
     world::accumulate(accounting.mass, mass);
     for (std::size_t axis = 0; axis < coordinates.size(); ++axis) {
         const auto coordinate = coordinates[axis];
+        world::accumulate(accounting.openingMomentum[axis], opening.*coordinate);
+        world::accumulate(accounting.gravityLoad[axis], work.gravityLoadImpulseKilogramMetersPerSecond.*coordinate);
         world::accumulate(accounting.linearChange[axis], -(opening.*coordinate));
         world::accumulate(accounting.linearChange[axis], closing.*coordinate);
         world::accumulate(accounting.pressureImpulse[axis], pressure.*coordinate);
@@ -119,6 +122,9 @@ std::expected<void, std::string> checkMomentum(MotionBalance& result, const Mome
     if (auto gravity = impulse("gravity impulse", accounting.gravityImpulse, accounting.absoluteGravityImpulse);
         !gravity) {
         return gravity;
+    }
+    if (auto load = impulse("gravity load impulse", accounting.gravityLoad, accounting.absoluteGravityLoad); !load) {
+        return load;
     }
     result.momentumResidualKilogramMetersPerSecond = combined(accounting.linearChange);
     if (auto momentum = checkResidual("momentum", magnitude(result.momentumResidualKilogramMetersPerSecond),

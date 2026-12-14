@@ -1,9 +1,8 @@
 # Motion on the occupied tetrahedra
 
-[AdvanceMotion](../@simulation/src/planet-motion/fn/AdvanceMotion.cpp) advances isolated matter and its Newtonian field in the inertial planet XYZ frame.
-The unknowns are the three components of velocity at each moving vertex and one internal energy per tetrahedron. Only S01 matter continues to the next
-interval. Everything else, including the connectivity, is recoverable from that state. No shell, radius, seed, reference density or S06 acceleration enters
-the law.
+[AdvanceMotion](../@simulation/src/planet-motion/fn/AdvanceMotion.cpp) advances isolated matter and its Newtonian field in the planet XYZ frame.
+The unknowns are three velocity components per vertex and one internal energy per tetrahedron. S01 matter alone determines continuation, including
+connectivity. No shell, radius, seed, reference density or S06 acceleration enters the law.
 
 ## What the approximation covers
 
@@ -82,9 +81,8 @@ assembled row must still pass a residual check of 512ε times its absolute load 
 
 ## One private substep
 
-[TrialMotion](../@simulation/src/planet-motion-step/fn/TrialMotion.cpp) uses an explicit midpoint force and a compatible velocity average for work. The
-endpoint velocity average follows [Dobrev et al. §7.1](credits.md#planetary-motion). The following stage positions and predictor specify the variant used
-here. For duration h in s, before any impact at the endpoint, compute
+[TrialMotion](../@simulation/src/planet-motion-step/fn/TrialMotion.cpp) pairs the explicit midpoint force with the endpoint velocity average for work
+([Dobrev et al. §7.1](credits.md#planetary-motion)). In a smooth interval of duration h in s without contact reactions,
 
     x* = x₀ + h v₀ / 2
     U* = U₀ − p₀ (V* − V₀)
@@ -132,22 +130,23 @@ checks](motion-balance.md) are independent acceptance conditions, including the 
 
 ### Events and rejection
 
-The predictor and accepted chord both use [continuous contact](motion-contact.md). A fractional hit requests a shorter attempt. The original fraction alone
-is insufficient because the mean velocity depends on h. For the implicated pair,
-[RefineContactTime](../@simulation/src/planet-motion-event/fn/RefineContactTime.cpp) recomputes the middle load at the proposed cut, freezes that mean
-velocity for one search and brackets the last safe representable duration by linear sweeps. Each endpoint uses the same rounded coordinate operation as the
-drift. The search returns an exact end hit or stops at adjacent binary64 times. Up to 80 probes and 12 updates bound the work. Failure to settle the
-estimate requests a shorter trial. The new trial checks all owners and forces again. For gap d and constant relative approach acceleration a from rest,
-the frozen speed a h / 2 predicts t = 2d/(a h). The positive fixed point is √(ht). Use this geometric mean for a late first estimate or h√s for a
-displacement fraction s when the linear cut loses the hit. Interpolate between opposite residuals t − h. A zero-time conflict has no positive root.
+The predictor and final chord both use [continuous contact](motion-contact.md). The hit fraction alone cannot determine a cut because velocity depends on h.
+[RefineContactTime](../@simulation/src/planet-motion-event/fn/RefineContactTime.cpp) recomputes the midpoint and drift at each proposed duration. Freeze this
+drift to bracket the last safe binary64 time for the implicated pair using the same rounded coordinate operations. The first four probes can use hit
+fractions to accelerate bracketing. Thereafter a strict endpoint overlap ([Eberly §4, Listing 2](credits.md#geometry-and-numerical-methods)) proves an
+earlier encounter by continuity, reducing the upper bound. Even disjoint endpoints require a full sweep. Each new trial rechecks all pairs and loads.
+Stop at an exact end hit or adjacent durations. After 80 probes or 12 updates without convergence request a shorter trial. For gap d and constant
+approach acceleration a from rest the frozen speed a h / 2 gives t = 2d/(a h). Use √(ht) for a late first estimate or h√s for a displacement fraction s
+when the linear cut loses the hit. Interpolate between opposite residuals t − h. A zero-time conflict has no positive root.
 
 At a closed sliding patch the gap and compressive normal reaction are nonnegative and complementary ([Sinou, Chiello and Charroyer §2.1, equation 1
 and Baraff §3, equations 1–4](credits.md#moving-contact)). At zero normal speed the first possible gap term is h² times the normal acceleration divided
-by two. Apply this unilateral constraint to the reported pressure acceleration and the acceleration driving the work. Slip can reduce the overlap at the
-midpoint. The drift must also respect the initial contact patch. A rotating face can still close later in the chord. In both the trial and event search,
-[PredictMiddle](../@simulation/src/planet-motion-step/fn/PredictMiddle.cpp) applies the finite drift constraint for that duration to a private midpoint,
-even from rest. The final sweep still checks all pairs. Any spurious work h v̄ᵀ F_contact appears in the kinetic balance. An angular residual tests the
-effect of applying reactions at different force geometries. An inward normal velocity requires an impact.
+by two. Slip can reduce the overlap at the midpoint. The drift must respect the initial contact patch too. Both the trial and event search use
+[PredictMiddle](../@simulation/src/planet-motion-step/fn/PredictMiddle.cpp) to constrain private predictor rates and the finite drift even from rest.
+The initial momentum stays unchanged. After all vertex velocities are available, [PressureKick](../@simulation/src/planet-motion-step/fn/PressureKick.cpp)
+applies the [sliding reaction](motion-contact-reaction.md) before either work sum. Use the actual drift velocity u in place of v̄ in x₁ and both work sums.
+For impulse I = M(v₁ − v₀), the angular change is Σ(x₀ + hu/2) × I + h Σ(u − v̄) × Mv̄. This follows by expanding the two endpoint moments.
+It includes the shift of the free loads from x* to the chord midpoint. Kinetic change is v̄ᵀI. Check both balances on the stored state.
 
 An incoming closed pair or certified unresolved normal gap receives an elastic impulse. For the latter the predictor must witness every simultaneous
 hit. An endpoint hit changes its outgoing velocity. The impulse enters the pressure column and performs no internal work. Check each impulse, smooth
@@ -164,10 +163,10 @@ S03 owns its own budget and clock. Publication requires full interval coverage a
 
 ### Small analytic cases
 
-Use two mirror tetrahedra with a common triangular face at (0,0,0), (1,0,0), (0,1,0) m and tips at (0,0,±1) m. Set both masses to 1 kg, pressure to 6 Pa,
+Use two mirror tetrahedra with a common triangular face at (0,0,0), (1,0,0), (0,1,0) m and tips at (0,0,±1) m. Use 1 kg and 1.5 J of gas (6 Pa) per side
 and supply zero body load directly to the force assembly. Reflection fixes the normal acceleration of the three shared vertices to zero. The normal load at
 a tip is ±1 N. Its diagonal mass entry is 0.1 kg, giving ±10 m/s² and an owner mean of ±2.5 m/s². The other three accelerations are (−20,−20,0), (20,0,0),
-(0,20,0) m/s². At rest an impulse over 0.01 s gains 0.0045 J of kinetic energy per owner and loses the same internal energy. Direct calls to `motionForces`
+(0,20,0) m/s². At rest an impulse over 0.01 s gains 0.0045 J of kinetic energy per owner and loses the same internal energy. At `6b6ccc93`, `motionForces`
 and `pressureKick` reproduced those means within 10⁻¹⁴ m/s² and work within 10⁻¹⁶ J. The corresponding 2 rad/s rotation about Z on the upper tetrahedron has
 momentum (−0.5,0.5,0) kg·m/s and the two nonzero momentum-density derivatives −12 and +12 kg/(m³·s). The transfer reproduced both derivatives and the ±2 m/s
 corner velocities exactly.
@@ -178,15 +177,19 @@ at the three contact sites gives 8R + S = 20/3 and 2R + 19S = 20/3 for the force
 is −(R + 2S) = −4/3 N. For just the origin it is −(80/3)/32 = −5/6 N. At `eea04714` the initial loads from `constrainMotionAcceleration` differed
 by 5.02 × 10⁻¹⁴ and 1.11 × 10⁻¹⁶ N respectively. Zero initial closing acceleration alone does not ensure a clear drift as the lower face tilts.
 
-Separate the resting mirror pair by 2⁻¹⁸, 2⁻²⁰, 2⁻²², 2⁻²⁶ and 2⁻³⁰ m in Z with 1 J of reference gas each. Try 1/1024 s with gravity. At `aff8cb48`
+Separate the resting mirror pair by 2⁻¹⁸, 2⁻²⁰, 2⁻²², 2⁻²⁶ and 2⁻³⁰ m in Z with 1 J of reference gas each. Try 1/1024 s with gravity. At `6b6ccc93`
 the cut agreed with √(2d/a) within one binary64 spacing in either order, using the initial normal acceleration difference at the two original origins.
 For [layers](motion-layers.md) 5/6, a single cut by the hit fraction left about 2.4 × 10⁻¹⁶ s until contact, too short to store the pressure work.
 At `638babdf` event refinement and relative contact resolution completed 1/4096 s in six substeps with residual −8.64 × 10⁻¹⁵ J. The minimum gap
-grew from 130.34 μm to 256.75 μm in the next 1/8192 s.
+grew from 130.34 μm to 256.75 μm in the next 1/8192 s. At the same revision, set the faces at Z = 1025 m and 1025 + 2⁻¹⁴ m with tips at 1024 and
+1026 m, 65536 kg and 65536 J per side, inward speeds 2 m/s and zero test pressure. One 2⁻¹⁶ s trial gave −98304 N·s on the lower body and total
+residual −1.33 × 10⁻¹⁰ J. Repeating at Z = 1 m with 1 kg and 1 J per side failed because the step could not resolve the weak gravitational work.
 
-For an exact endpoint check place the mirror faces at Z = 1025 m and 1025 + 2⁻¹⁴ m with tips at 1024 and 1026 m. Use 65536 kg and 65536 J per side,
-velocities ±2 m/s in Z and zero test pressure. At `638babdf` one 2⁻¹⁶ s trial gave −98304 N·s on the lower body and total residual −1.33 × 10⁻¹⁰ J.
-The same geometry based at 1 m with 1 kg and 1 J per side failed because the step could not resolve the weak gravitational work.
+For a timing check, use the mirror pair with faces at Z = 1.5 m ± [2 m/s × h + 10p × 1 m² × h²/(6 m)], tips 1 m farther out, inward speed 2 m/s, h = 1 μs,
+p = 27.246 GPa, m = 722.96618139221391 kg, U = 2127681698.9937918 J per side and iron mass fraction 0.3 in forsterite. Call `advanceMotion` twice for h.
+Repeating `9fbdd3f8` with the `b71004e5` overlap check reduced complete pair sweeps in refinement from 4,142 to 1,415. On a shared arm64 host the
+instrumented runs used 14.26 and 2.70 CPU s, peak memory 3.51 and 3.42 MB. All 188 trial outcomes, impact order, 42 accepted states and balances matched
+bitwise. The eight layer checks also gave identical traces over 416 trials, including the sliding angular discrepancy on that historical input.
 
 ### First motion and the resolution of short intervals
 

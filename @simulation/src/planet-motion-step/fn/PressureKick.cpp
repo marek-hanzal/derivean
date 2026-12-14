@@ -1,4 +1,5 @@
 #include "planet-motion-step/fn/PressureKick.hpp"
+#include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "motion-contact/fn/ConstrainMotionKick.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
@@ -16,6 +17,11 @@ std::expected<void, MotionError> pressureKick(const MotionStage& start, const Mo
         auto& receipt = work[point];
         receipt = {};
         const double massTime = gravity.mechanics.field->massesKilograms[point] * durationSeconds;
+        receipt.gravityLoadImpulseKilogramMetersPerSecond =
+            scaleVector(gravity.mechanics.volumes[point].forceNewtons, durationSeconds);
+        if (!finitePosition(receipt.gravityLoadImpulseKilogramMetersPerSecond)) {
+            return std::unexpected(MotionError{"unrepresentable gravity load impulse in kg m/s", point});
+        }
         receipt.pressureImpulseKilogramMetersPerSecond =
             scaleVector(forces.averages[point].pressureMetersPerSecondSquared, massTime);
         receipt.gravityImpulseKilogramMetersPerSecond =
