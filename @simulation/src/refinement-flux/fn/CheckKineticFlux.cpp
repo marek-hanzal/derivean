@@ -1,17 +1,24 @@
 #include "refinement-flux/fn/CheckKineticFlux.hpp"
-#include "material-geometry/fn/RoundRational.hpp"
+#include "material-geometry/fn/ScaledInteger.hpp"
+#include "material-geometry/schema/ExactPosition.hpp"
 #include "matter-field/fn/ExactMaterialField.hpp"
 #include "matter-field/fn/MaterialField.hpp"
+#include "matter-field/schema/ExactMaterialFieldGeometry.hpp"
 #include "matter-field/schema/MaterialFieldQuantity.hpp"
 #include "matter-section/fn/ExactPlaneGeometry.hpp"
+#include "matter/schema/MaterialPointInput.hpp"
 #include "refinement-flux/constant/RefinementFluxTolerance.hpp"
 #include "refinement-flux/fn/EncloseReciprocalDensity.hpp"
 #include "refinement-flux/fn/FluxEnclosureOperations.hpp"
+#include "refinement-flux/schema/AffineFluxChange.hpp"
 #include "refinement-flux/schema/FluxEnclosure.hpp"
+#include "refinement-flux/schema/RefinementFluxBasis.hpp"
 #include "world-vector/schema/Vector3Double.hpp"
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <expected>
+#include <string>
 
 namespace derivean::simulation::transfer::detail {
 namespace {

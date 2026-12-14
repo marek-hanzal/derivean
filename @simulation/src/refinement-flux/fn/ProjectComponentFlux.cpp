@@ -1,10 +1,18 @@
 #include "refinement-flux/fn/ProjectComponentFlux.hpp"
-#include "material-geometry/fn/RoundRational.hpp"
+#include "material-geometry/fn/ScaledInteger.hpp"
 #include "matter-field/fn/ExactMaterialField.hpp"
+#include "matter-field/schema/ExactMaterialFieldGeometry.hpp"
 #include "matter-section/fn/ExactPlaneGeometry.hpp"
 #include "refinement-flux/fn/ProjectContactFlux.hpp"
+#include "refinement-flux/schema/ComponentFluxChange.hpp"
+#include "refinement-flux/schema/ContactFluxProjection.hpp"
+#include "refinement-flux/schema/RefinementFluxBasis.hpp"
+#include "sample-time/schema/ExactSeconds.hpp"
+#include "world-vector/schema/Vector3Double.hpp"
 #include <array>
 #include <cstddef>
+#include <expected>
+#include <string>
 
 namespace derivean::simulation::transfer::detail {
 void addComponentFlux(ComponentFluxChange& change, const RefinementFluxBasis& basis,

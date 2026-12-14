@@ -1,19 +1,29 @@
 #include "refinement-flux/fn/ReadContactFluxes.hpp"
 #include "interval/fn/Intervals.hpp"
+#include "interval/schema/Interval.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-contact/fn/ReadMatterContacts.hpp"
 #include "matter-contact/schema/MatterContactPatch.hpp"
 #include "matter-contact/schema/MatterContactReading.hpp"
+#include "refinement-flux/schema/ComponentFluxDensity.hpp"
+#include "refinement-flux/schema/ContactFluxTransfer.hpp"
+#include "refinement-flux/schema/RefinementFlux.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
+#include "sample-time/schema/PhysicalInterval.hpp"
+#include "spatial-index/fn/SpatialIndex.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <iterator>
 #include <map>
+#include <span>
+#include <string>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 namespace derivean::simulation::transfer::detail {
 namespace {
