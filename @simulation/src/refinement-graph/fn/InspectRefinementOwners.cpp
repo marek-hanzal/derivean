@@ -6,6 +6,7 @@
 #include "refinement-graph/schema/RefinementOwnerSearch.hpp"
 #include "refinement-request/schema/RefinementChange.hpp"
 #include "spatial-index/fn/SpatialIndex.hpp"
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -31,6 +32,16 @@ bool activeSpaceRequest(const RefinementOwnerSearch& search, std::size_t index) 
 std::expected<RefinementGroupInspection, std::string> inspectRefinementOwners(RefinementOwnerSearch& search,
                                                                               std::span<const std::size_t> group,
                                                                               std::uint64_t availableTests) {
+    const bool zeroDeclaredWork = std::ranges::all_of(group, [&](std::size_t index) {
+        return search.candidates[index].cost.work == 0;
+    });
+    if (zeroDeclaredWork) {
+        // Even a zero estimate must leave room for the S03 change, such as a cut at a later onset.
+        if (availableTests == 0) {
+            return RefinementGroupInspection{0, "the refinement change needs at least one unit of work"};
+        }
+        --availableTests;
+    }
     const std::string absentMatter = "the accuracy region contains no refinable matter";
     std::map<RefinementSupportKey, std::pair<world::SpaceBox, std::vector<std::uint32_t>>> pending;
     // Count the broad candidates for every new support before testing any exact intersection in the group.
