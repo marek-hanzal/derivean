@@ -1,9 +1,9 @@
 #pragma once
 #include "planet-storage/service/PlanetStorage.hpp"
+#include "planet/fn/PlanetSlot.hpp"
 #include "planet/fn/PlanetSource.hpp"
 #include "planet/map/schema/MapState.hpp"
 #include "planet/schema/PlanetFrame.hpp"
-#include "planet/schema/PlanetSlotDirectories.hpp"
 #include "planet/service/LocalTerrainControl.hpp"
 #include <string_view>
 
@@ -16,10 +16,10 @@ class PlanetControl final {
     using StorageStatus = engine::planetStorage::StorageStatus<engine::planetRun::Snapshot>;
 
     PlanetControl();
-    void prepareStorage();
+    void prepareStorage(std::expected<PlanetSlotDirectories, std::string> directories = preparePlanetSlotDirectories());
 
     [[nodiscard]] Result start(engine::planetRun::Configuration configuration);
-    // Window actions require a visible paused sample. A remote caller supplies its observed boundary.
+    // Window actions require a visible idle sample. A remote caller supplies its observed boundary.
     [[nodiscard]] Result advance(const engine::planetRun::StepInput& steps);
     [[nodiscard]] Result advance(const engine::planetRun::StepInput& steps, std::uint64_t runIdentity,
                                  std::uint64_t revision);
@@ -81,6 +81,7 @@ class PlanetControl final {
     [[nodiscard]] Result requestStorage(engine::planetStorage::OperationKind kind,
                                         std::optional<std::string_view> slot);
     void resetView(std::uint64_t runIdentity);
+    [[nodiscard]] Result applyView(engine::planetView::View view, const engine::planetRun::Snapshot* pickedFrom);
     [[nodiscard]] Result editLocalTerrainCamera(const std::expected<engine::voxelView::View, std::string>& camera);
     void updateLocalTerrain(const std::shared_ptr<const engine::planetRun::Snapshot>& snapshot);
     [[nodiscard]] Result pickLocalTerrainFrame(const std::shared_ptr<const LocalTerrainFrame>& frame, double horizontal,
