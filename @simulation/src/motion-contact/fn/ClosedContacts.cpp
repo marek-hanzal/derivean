@@ -43,6 +43,29 @@ bool continuous(const std::vector<world::MaterialVolume>& volumes, const MotionM
 }
 } // namespace
 
+bool validContactMesh(const world::MatterView& atContact, const MotionMesh& mesh, std::span<const double> masses,
+                      std::span<const CornerVectors> velocities) {
+    const auto count = mesh.nodes.size();
+    if (!atContact || !atContact->fields || count != atContact->fields->extents.size() || masses.size() != count ||
+        velocities.size() != count || mesh.nodeCount > count * 4) {
+        return false;
+    }
+    std::vector<bool> used(mesh.nodeCount);
+    for (std::size_t point = 0; point < count; ++point) {
+        if (!(masses[point] > 0) || !std::isfinite(masses[point]) ||
+            !std::ranges::all_of(velocities[point], world::finitePosition)) {
+            return false;
+        }
+        for (auto node : mesh.nodes[point]) {
+            if (node >= mesh.nodeCount) {
+                return false;
+            }
+            used[node] = true;
+        }
+    }
+    return std::ranges::find(used, false) == used.end();
+}
+
 std::expected<std::vector<ContactPatch>, MotionError> closedContacts(
     const world::MatterView& matter, const MotionMesh& mesh, std::span<const MotionContact> impacts,
     std::span<const world::MaterialVolume> trajectoryEnd, std::stop_token cancellation) {
@@ -74,41 +97,53 @@ std::expected<std::vector<ContactPatch>, MotionError> closedContacts(
             }
             patches.push_back({impact, std::move(*rows), true});
         }
-    } else {
-        std::vector<world::SpaceBox> bounds(count);
-        std::ranges::transform(volumes, bounds.begin(), world::volumeBounds);
-        for (auto current = order.begin(); current != order.end(); ++current) {
-            const auto first = *current;
-            if (cancellation.stop_requested()) {
-                return std::unexpected(MotionError{"contact assembly cancelled", first});
-            }
-            for (auto other = current + 1; other != order.end(); ++other) {
-                const auto second = *other;
-                if (bounds[second].lowerMeters.coordinateX > bounds[first].upperMeters.coordinateX) {
-                    break;
-                }
-                if (!world::boxesOverlap(bounds[first], bounds[second], true) ||
-                    std::ranges::find(mesh.neighbors[first], second) != mesh.neighbors[first].end()) {
-                    continue;
-                }
-                const MotionContact pair{0, first, second, {}, {}};
-                auto rows = contactConstraints(matter, pair, {}, mesh.components[first] == mesh.components[second]);
-                if (!rows) {
-                    return std::unexpected(rows.error());
-                }
-                if (!rows->empty()) {
-                    patches.push_back({pair, std::move(*rows)});
-                }
-            }
+    }
+    const auto samePair = [](const MotionContact& first, const MotionContact& second) {
+        return std::minmax(first.firstPoint, first.secondPoint) == std::minmax(second.firstPoint, second.secondPoint);
+    };
+    // A swept impulse can activate another resting pair. Retain all exact supports for the coupled solve.
+    std::vector<world::SpaceBox> bounds(count);
+    std::ranges::transform(volumes, bounds.begin(), world::volumeBounds);
+    for (auto current = order.begin(); current != order.end(); ++current) {
+        const auto first = *current;
+        if (cancellation.stop_requested()) {
+            return std::unexpected(MotionError{"contact assembly cancelled", first});
         }
-        for (const auto& impact : impacts) {
-            if (std::ranges::none_of(patches, [&](const ContactPatch& patch) {
-                    return std::minmax(patch.contact.firstPoint, patch.contact.secondPoint) ==
-                           std::minmax(impact.firstPoint, impact.secondPoint);
+        for (auto other = current + 1; other != order.end(); ++other) {
+            const auto second = *other;
+            if (bounds[second].lowerMeters.coordinateX > bounds[first].upperMeters.coordinateX) {
+                break;
+            }
+            if (!world::boxesOverlap(bounds[first], bounds[second], true) ||
+                std::ranges::find(mesh.neighbors[first], second) != mesh.neighbors[first].end()) {
+                continue;
+            }
+            const MotionContact pair{0, first, second, {}, {}};
+            if (!trajectoryEnd.empty() && std::ranges::any_of(impacts, [&](const auto& impact) {
+                    return samePair(pair, impact);
                 })) {
-                return std::unexpected(MotionError{"impact requires closed material support", impact.firstPoint});
+                continue;
+            }
+            auto rows = contactConstraints(matter, pair, {}, mesh.components[first] == mesh.components[second]);
+            if (!rows) {
+                return std::unexpected(rows.error());
+            }
+            if (!rows->empty()) {
+                patches.push_back({pair, std::move(*rows)});
             }
         }
+    }
+    for (const auto& impact : impacts) {
+        if (std::ranges::none_of(patches, [&](const ContactPatch& patch) {
+                return samePair(patch.contact, impact);
+            })) {
+            return std::unexpected(MotionError{"impact requires closed material support", impact.firstPoint});
+        }
+    }
+    if (!trajectoryEnd.empty()) {
+        std::ranges::sort(patches, {}, [&](const ContactPatch& patch) {
+            return std::minmax(keys[patch.contact.firstPoint], keys[patch.contact.secondPoint]);
+        });
     }
     return patches;
 }
