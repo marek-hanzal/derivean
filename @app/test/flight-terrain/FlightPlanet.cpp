@@ -88,6 +88,7 @@ void nearSeededSurface(GraphicsDevice& graphics, const Coverage& coverage, const
     using Clock = std::chrono::steady_clock;
     const auto start = Clock::now();
     std::vector<render::FlightTile> tiles;
+    tiles.reserve(selection.surfaceTiles.size());
     for (const auto lower : selection.surfaceTiles) {
         tiles.push_back(
             std::make_shared<const detail::SurfaceTile>(checked(detail::buildSurfaceTile(coverage, lower))));
