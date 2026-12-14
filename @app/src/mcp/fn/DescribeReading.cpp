@@ -79,6 +79,7 @@ json describeNeighborhood(const engine::planetView::NeighborhoodReading& reading
             {"occupiedCubicMeters", volume.occupiedCubicMeters},
             {"massKilograms", mass},
             {"internalEnergyJoules", volume.internalEnergyJoules},
+            {"linearMomentumKilogramMetersPerSecond", coordinates(volume.momentumKilogramMetersPerSecond)},
             {"occupiedMeanDensityKilogramsPerCubicMeter", world::occupiedMeanDensityKilogramsPerCubicMeter(volume)},
             {"massWeightedTemperatureKelvin", reading.massWeightedTemperatureKelvin},
             {"volumeWeightedPressurePascals", reading.occupiedVolumeWeightedPressurePascals},
@@ -116,6 +117,19 @@ nlohmann::json describeReading(const engine::planetView::Reading& reading) {
         data["massKilograms"] = volume.massKilograms;
         data["densityKilogramsPerCubicMeter"] = volume.densityKilogramsPerCubicMeter;
         data["internalEnergyJoules"] = reference.fields->internalEnergyJoules.at(volume.point);
+        data["linearMomentumKilogramMetersPerSecond"] =
+            coordinates(reference.fields->momentumKilogramMetersPerSecond.at(volume.point));
+        data["meanVelocityMetersPerSecond"] = coordinates(volume.velocityMetersPerSecond);
+        data["velocityMetersPerSecond"] =
+            reading.velocityMetersPerSecond ? coordinates(*reading.velocityMetersPerSecond) : json(nullptr);
+        const auto& acceleration = reading.acceleration;
+        data["pressureAccelerationMetersPerSecondSquared"] =
+            acceleration ? coordinates(acceleration->pressureMetersPerSecondSquared) : json(nullptr);
+        data["gravityAccelerationMetersPerSecondSquared"] =
+            acceleration ? coordinates(acceleration->gravityMetersPerSecondSquared) : json(nullptr);
+        data["resultantAccelerationMetersPerSecondSquared"] =
+            reading.resultantMetersPerSecondSquared ? coordinates(*reading.resultantMetersPerSecondSquared)
+                                                    : json(nullptr);
         data["components"] = composition(reading);
         data["ironMassPercent"] = reading.ironMassPercent;
         data["liquidMassPercent"] = reading.liquidMassPercent;

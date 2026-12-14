@@ -91,7 +91,7 @@ void checkRepartition(int& failures) {
 }
 } // namespace
 
-int runMotionBalanceTests() {
+int runMotionIntegralChecks() {
     int failures = 0;
     checkAffineSpin(failures);
     checkReciprocalDensity(failures);
