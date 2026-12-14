@@ -1,5 +1,6 @@
 #pragma once
 #include "gravity-interaction/schema/GravityBody.hpp"
+#include "gravity-near/schema/RepeatedGeometry.hpp"
 #include "gravity-tree/schema/GravityStatistics.hpp"
 #include "gravity/schema/GravityMechanics.hpp"
 #include "matter/fn/MaterialTotals.hpp"
@@ -14,5 +15,6 @@ struct GravityTotals {
     std::vector<VectorSum> forces;
     std::vector<VectorSum> torques;
     world::CompensatedSum energy{};
+    RepeatedGeometry* repeatedGeometry{};
 };
 } // namespace derivean::simulation::gravity::tree

@@ -106,7 +106,8 @@ Vector3Double centerForce(const Expansion& first, const Expansion& second, const
 } // namespace
 
 bool interactIfSeparated(GravityNode& first, GravityNode& second) {
-    const auto separation = subtractVectors(second.centerMeters, first.centerMeters);
+    const auto separation = addVectors(subtractVectors(second.anchorMeters, first.anchorMeters),
+                                       subtractVectors(second.centerOffsetMeters, first.centerOffsetMeters));
     const auto distance = computeVectorLength(separation);
     if (!resolvedTail(first, second, distance)) {
         return false;

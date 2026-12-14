@@ -8,9 +8,13 @@ namespace derivean::simulation::gravity::tree {
 namespace {
 using world::Vector3Double;
 
-auto relativeCorners(const GravityBody& body, Vector3Double centerMeters) {
+Vector3Double relativeCentroid(const GravityBody& body, const GravityNode& node) {
+    return subtractVectors(subtractVectors(body.centroidMeters, node.anchorMeters), node.centerOffsetMeters);
+}
+
+auto relativeCorners(const GravityBody& body, const GravityNode& node) {
     auto corners = body.centeredVolume.cornersMeters;
-    const auto offset = subtractVectors(body.centroidMeters, centerMeters);
+    const auto offset = relativeCentroid(body, node);
     for (auto& corner : corners) {
         corner = addVectors(corner, offset);
     }
@@ -118,11 +122,11 @@ void prepareNode(GravityNode& node, std::span<const GravityBody> bodies) {
         accumulate(mass, body.massKilograms);
         addContribution(offsets, scaleVector(subtractVectors(body.centroidMeters, anchor), body.massKilograms));
     }
-    const Vector3Double weighted{combined(offsets[0]), combined(offsets[1]), combined(offsets[2])};
-    node.centerMeters = addVectors(anchor, scaleVector(weighted, 1 / combined(mass)));
+    node.anchorMeters = anchor;
+    node.centerOffsetMeters = scaleVector(resultant(offsets), 1 / combined(mass));
     for (auto index : node.members) {
         const auto& body = bodies[index];
-        const auto corners = relativeCorners(body, node.centerMeters);
+        const auto corners = relativeCorners(body, node);
         boundRadii(node, corners);
         const auto contribution = volumeMoments(corners, body.massKilograms);
         for (std::size_t term = 0; term < contribution.size(); ++term) {
@@ -135,14 +139,14 @@ Status applyField(const GravityNode& node, GravityTotals& totals) {
     constexpr double attraction = newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared;
     for (auto index : node.members) {
         const auto& body = totals.bodies[index];
-        const auto moments = volumeMoments(relativeCorners(body, node.centerMeters), body.massKilograms);
+        const auto moments = volumeMoments(relativeCorners(body, node), body.massKilograms);
         double binding = 0;
         for (std::size_t term = 0; term < moments.size(); ++term) {
             binding += std::real(moments[term] * node.localField[term]);
         }
         Vector3Double force{}, moment{};
         differentiate(moments, node.localField, force, moment);
-        const auto offset = subtractVectors(body.centroidMeters, node.centerMeters);
+        const auto offset = relativeCentroid(body, node);
         const auto torque = scaleVector(subtractVectors(moment, computeCrossProduct(offset, force)), attraction);
         const auto corrected =
             scaleVector(addVectors(force, scaleVector(node.centerDerivative, body.massKilograms)), attraction);

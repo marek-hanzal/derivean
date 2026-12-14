@@ -14,7 +14,9 @@ struct GravityNode {
     std::span<const std::size_t> members;
     std::size_t left{};
     std::size_t right{};
-    world::Vector3Double centerMeters;
+    // Keep the center offset separate so a common translation cannot round it away.
+    world::Vector3Double anchorMeters;
+    world::Vector3Double centerOffsetMeters;
     double radiusMeters{};
     RadialBounds maximumMeans{};
     Expansion moments{};

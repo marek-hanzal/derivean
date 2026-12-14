@@ -1,5 +1,6 @@
 #include "gravity-interaction/fn/BodyInteraction.hpp"
 #include "gravity-interaction/fn/InteractionArithmetic.hpp"
+#include "gravity-near/fn/RepeatedInteraction.hpp"
 #include "gravity-tree/fn/IntegrateGravityTree.hpp"
 #include "gravity-tree/fn/Traversal.hpp"
 #include "matter/fn/MaterialTotals.hpp"
@@ -31,7 +32,11 @@ world::Vector3Double resultant(const VectorSum& total) {
 
 Status directInteraction(GravityTotals& totals, std::size_t first, std::size_t second) {
     const auto& extents = totals.mechanics.field->fields->extents;
-    const auto pair = bodyInteraction(totals.bodies[first], totals.bodies[second], extents[first], extents[second]);
+    const auto& left = totals.bodies[first];
+    const auto& right = totals.bodies[second];
+    const auto pair = totals.repeatedGeometry
+                          ? repeatedInteraction(*totals.repeatedGeometry, left, right, extents[first], extents[second])
+                          : bodyInteraction(left, right, extents[first], extents[second]);
     if (!pair || !resolvedNumbers(*pair)) {
         return std::unexpected("Gravity pair " + std::to_string(first) + ", " + std::to_string(second) + ": " +
                                (pair ? "unrepresentable result" : pair.error()));
@@ -84,8 +89,14 @@ std::expected<GravityMechanics, std::string> integrateGravityTree(const GravityV
     tree::GravityTotals totals{bodies, result, statistics, std::vector<tree::VectorSum>(bodies.size()),
                                std::vector<tree::VectorSum>(bodies.size())};
     constexpr std::size_t directLimit = 64;
-    const auto status =
-        method == GravityMethod::Direct || bodies.size() <= directLimit ? tree::direct(totals) : tree::traverse(totals);
+    RepeatedGeometry geometry{};
+    const bool hierarchy = method == GravityMethod::Automatic && bodies.size() > directLimit;
+    if (hierarchy) {
+        totals.repeatedGeometry = &geometry;
+    }
+    const auto status = hierarchy ? tree::traverse(totals) : tree::direct(totals);
+    statistics.reusedInteractions = geometry.reusedInteractions;
+    statistics.repeatedGeometryPeakBytes = geometry.peakBytes;
     if (!status) {
         return std::unexpected(status.error());
     }
