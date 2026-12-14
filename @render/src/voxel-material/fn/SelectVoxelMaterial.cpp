@@ -1,6 +1,10 @@
 #include "voxel-material/fn/SelectVoxelMaterial.hpp"
+#include "material/fn/BlackbodyRadiation.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "voxel-material/constant/VoxelAppearance.hpp"
+#include "voxel-material/schema/VoxelMaterialSource.hpp"
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <format>
 #include <limits>
@@ -27,24 +31,107 @@ struct ComponentExposure {
     std::map<OpticalState, OpticalExposure> otherStates;
 };
 
-VoxelMaterialSource representative(std::uint32_t key, const ComponentExposure& component) {
-    auto state = component.firstState;
-    auto area = world::combined(component.firstExposure.areaSquareMeters);
-    auto point = component.firstExposure.largestPoint;
-    for (const auto& [candidate, exposure] : component.otherStates) {
-        const auto candidateArea = world::combined(exposure.areaSquareMeters);
-        if (candidateArea > area || (candidateArea == area && candidate < state)) {
-            state = candidate;
-            area = candidateArea;
-            point = exposure.largestPoint;
+std::uint64_t textureIdentifier(const VoxelMaterialTexture& texture) {
+    // RFC 9923 sections 2 and 5, with a fixed little-endian serialization of each channel.
+    std::uint64_t identifier = 14695981039346656037ull;
+    for (const auto& texel : {texture.reflectanceAndRoughness, texture.emissionAndGloss}) {
+        for (const float channel : texel) {
+            const auto bits = std::bit_cast<std::uint32_t>(channel == 0 ? 0.0f : channel);
+            for (unsigned shift = 0; shift < 32; shift += 8) {
+                identifier = (identifier ^ ((bits >> shift) & 0xffu)) * 1099511628211ull;
+            }
         }
     }
-    const auto [temperatureKelvin, liquidVolumeFraction] = state;
-    return {key, point, temperatureKelvin, liquidVolumeFraction};
+    return identifier;
+}
+
+std::expected<VoxelMaterialTexture, std::string> materialTexture(const VoxelMaterialSource& source) {
+    const auto profile = std::ranges::find(voxelAppearances, source.component, &VoxelComponentAppearance::component);
+    const auto& appearance = profile == voxelAppearances.end() ? neutralVoxelAppearance : *profile;
+    const auto liquid = static_cast<float>(source.liquidVolumeFraction);
+    const auto reflectance = [&](std::size_t channel) {
+        return std::lerp(appearance.solid.reflectanceAndRoughness[channel],
+                         appearance.liquid.reflectanceAndRoughness[channel], liquid);
+    };
+    const auto blackbody = simulation::material::blackbodyRadiance(source.temperatureKelvin);
+    if (!blackbody) {
+        return std::unexpected(std::format("voxel material point {} at {} K: {}", source.point,
+                                           source.temperatureKelvin, blackbody.error()));
+    }
+    const double emissivity =
+        std::lerp(appearance.solid.emissivity, appearance.liquid.emissivity, source.liquidVolumeFraction);
+    const std::array emitted{blackbody->redChannel * emissivity, blackbody->greenChannel * emissivity,
+                             blackbody->blueChannel * emissivity};
+    if (!std::ranges::all_of(emitted, [](double channel) {
+            return std::abs(channel) <= std::numeric_limits<float>::max();
+        })) {
+        return std::unexpected(std::format("voxel material point {} has unrepresentable emission", source.point));
+    }
+    return VoxelMaterialTexture{{reflectance(0), reflectance(1), reflectance(2), reflectance(3)},
+                                {static_cast<float>(emitted[0]), static_cast<float>(emitted[1]),
+                                 static_cast<float>(emitted[2]),
+                                 std::lerp(appearance.solid.gloss, appearance.liquid.gloss, liquid)}};
+}
+
+VoxelMaterial selectedMaterial(VoxelMaterialSource source, VoxelMaterialTexture texture) {
+    return {texture,      textureIdentifier(texture), source.component,
+            source.point, source.temperatureKelvin,   source.liquidVolumeFraction};
+}
+
+bool earlierSource(const VoxelMaterialSource& left, const VoxelMaterialSource& right) {
+    return std::tie(left.temperatureKelvin, left.liquidVolumeFraction) <
+           std::tie(right.temperatureKelvin, right.liquidVolumeFraction);
+}
+
+struct TextureExposure {
+    world::CompensatedSum areaSquareMeters;
+    VoxelMaterialSource source;
+};
+
+std::expected<VoxelMaterial, std::string> representative(std::uint32_t key, const ComponentExposure& component) {
+    const auto sourceFor = [key](const OpticalState& state, const OpticalExposure& exposure) {
+        const auto [temperatureKelvin, liquidVolumeFraction] = state;
+        return VoxelMaterialSource{key, exposure.largestPoint, temperatureKelvin, liquidVolumeFraction};
+    };
+    const auto firstSource = sourceFor(component.firstState, component.firstExposure);
+    const auto firstTexture = materialTexture(firstSource);
+    if (!firstTexture) {
+        return std::unexpected(firstTexture.error());
+    }
+    if (component.otherStates.empty()) {
+        return selectedMaterial(firstSource, *firstTexture);
+    }
+
+    // These are the complete finite texels that the renderer will upload, in the two texels.
+    const auto textureOrder = [](const VoxelMaterialTexture& left, const VoxelMaterialTexture& right) {
+        return std::tie(left.reflectanceAndRoughness, left.emissionAndGloss) <
+               std::tie(right.reflectanceAndRoughness, right.emissionAndGloss);
+    };
+    std::map<VoxelMaterialTexture, TextureExposure, decltype(textureOrder)> textures;
+    textures.emplace(*firstTexture, TextureExposure{component.firstExposure.areaSquareMeters, firstSource});
+    for (const auto& [state, exposure] : component.otherStates) {
+        const auto source = sourceFor(state, exposure);
+        const auto texture = materialTexture(source);
+        if (!texture) {
+            return std::unexpected(texture.error());
+        }
+        auto& accumulated = textures.try_emplace(*texture, TextureExposure{{}, source}).first->second;
+        world::accumulate(accumulated.areaSquareMeters, world::combined(exposure.areaSquareMeters));
+        if (earlierSource(source, accumulated.source)) {
+            accumulated.source = source;
+        }
+    }
+    const auto strongest = std::ranges::max_element(textures, [](const auto& left, const auto& right) {
+        const double leftArea = world::combined(left.second.areaSquareMeters);
+        const double rightArea = world::combined(right.second.areaSquareMeters);
+        return leftArea < rightArea ||
+               (leftArea == rightArea && earlierSource(right.second.source, left.second.source));
+    });
+    return selectedMaterial(strongest->second.source, strongest->first);
 }
 } // namespace
 
-std::expected<std::optional<VoxelMaterialSource>, std::string> selectVoxelMaterial(
+std::expected<std::optional<VoxelMaterial>, std::string> selectVoxelMaterial(
     std::span<const engine::voxelGrid::ExposedContribution> exposures,
     std::span<const simulation::thermodynamics::ThermodynamicState> states) {
     if (!std::ranges::all_of(exposures, [](const auto& exposure) {
@@ -138,6 +225,10 @@ std::expected<std::optional<VoxelMaterialSource>, std::string> selectVoxelMateri
         return strongestAreaSquareMeters - world::combined(entry.second.areaSquareMeters) <=
                relativeAreaRoundoff * strongestAreaSquareMeters;
     });
-    return representative(selected->first, selected->second);
+    auto appearance = representative(selected->first, selected->second);
+    if (!appearance) {
+        return std::unexpected(std::move(appearance.error()));
+    }
+    return *appearance;
 }
 } // namespace derivean::render
