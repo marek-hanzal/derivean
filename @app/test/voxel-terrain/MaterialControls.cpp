@@ -1,5 +1,6 @@
 #include "voxel-terrain/Contracts.hpp"
 #include "voxel-terrain/ControlMaterial.hpp"
+#include "voxel-terrain/SubdivisionAppearance.hpp"
 #include "voxel-terrain/TerrainImage.hpp"
 
 #include "thermodynamics/constant/ComponentKeys.hpp"
@@ -210,6 +211,7 @@ void checkEmission(render::device::GraphicsDevice& graphics) {
 void checkMaterialAppearance(render::device::GraphicsDevice& graphics) {
     checkTextureAcrossViews(graphics);
     checkEmission(graphics);
+    checkSubdivisionAppearance(graphics);
 }
 
 } // namespace derivean::application::test::voxelTerrain
