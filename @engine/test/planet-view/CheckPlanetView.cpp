@@ -70,6 +70,48 @@ double expectedValue(const Source& source, std::uint32_t point, Layer layer) {
     throw std::runtime_error("unknown projection layer");
 }
 
+Selection checkMarker(const Source& source, const View& view, const Projection& cut) {
+    const auto& selection = view.selection.value();
+    const auto& plane = cut.section.value().plane;
+    const auto& camera = cut.camera;
+    const auto marker = *cut.marker;
+    const auto picked = checked(pick(source, view, aspectRatio, marker.horizontal, marker.vertical));
+    const auto separation =
+        world::computeVectorLength(world::subtractVectors(picked.positionMeters, selection.positionMeters));
+    compare(separation, 0, "marker round trip m", 128 * epsilon * camera.depthMeters);
+    const auto mapped = world::sectionPosition(plane, {marker.horizontal, 1 - marker.vertical});
+    compare(world::computeVectorLength(world::subtractVectors(mapped, selection.positionMeters)), 0,
+            "S01 section marker m", 128 * epsilon * camera.depthMeters);
+    return picked;
+}
+
+void checkSurfaceZoom(const Source& source, View view, const Selection& hit) {
+    view.selection = hit;
+    view.section = checked(makeSection(source, view, 0.75));
+    const auto full = checked(project(source, view, aspectRatio));
+    require(full.section && full.marker && full.marker->vertical < 0.25,
+            "zoom control needs a selected surface near the edge of the full cut");
+    for (double zoom : {2., maximumZoom, 4., 1.}) {
+        const auto previous = view;
+        view.section->zoom = zoom;
+        adjustSectionZoom(source, previous, view);
+        const auto cut = checked(project(source, view, aspectRatio));
+        require(cut.section && !cut.section->patches.empty() && cut.marker &&
+                    view.selection->positionMeters == hit.positionMeters,
+                std::format("lost the surface selection at section zoom {}", zoom));
+        compare(cut.camera.widthMeters * zoom, full.camera.widthMeters, "unscaled section width m");
+        compare(cut.camera.heightMeters * zoom, full.camera.heightMeters, "unscaled section height m");
+        compare(cut.marker->horizontal, full.marker->horizontal, "zoomed marker horizontal", 128 * epsilon);
+        compare(cut.marker->vertical, full.marker->vertical, "zoomed marker vertical", 128 * epsilon);
+        checkMarker(source, view, cut);
+        if (zoom == 1) {
+            require(cut.camera.centerMeters == source.reference.centerOfMassMeters && cut.marker == full.marker &&
+                        cut.section->patches == full.section->patches,
+                    "returning to unit zoom changed the full cut or the surface marker");
+        }
+    }
+}
+
 void checkSection(const planetRun::Snapshot& snapshot, View view) {
     const auto source = sourceOf(snapshot);
     const auto& selection = view.selection.value();
@@ -78,7 +120,6 @@ void checkSection(const planetRun::Snapshot& snapshot, View view) {
          {Layer::iron, Layer::temperature, Layer::pressure, Layer::density, Layer::liquid, Layer::gravity}) {
         view.layer = layer;
         const auto cut = checked(project(source, view, aspectRatio));
-        const auto& camera = cut.camera;
         require(cut.fields == source.matter->fields && cut.section && cut.section->fields == cut.fields &&
                     !cut.section->patches.empty() && cut.marker && cut.valuesByPoint.size() == source.material.size() &&
                     cut.scale.layer == layer && !cut.scale.unit.empty() && cut.scale.minimum < cut.scale.maximum,
@@ -86,14 +127,7 @@ void checkSection(const planetRun::Snapshot& snapshot, View view) {
         const auto& plane = cut.section->plane;
         require(cut.section->patches == checked(world::readSection(source.matter, plane)).patches,
                 "projected cut did not use all S01 patches");
-        const auto marker = *cut.marker;
-        const auto picked = checked(pick(source, view, aspectRatio, marker.horizontal, marker.vertical));
-        const auto separation =
-            world::computeVectorLength(world::subtractVectors(picked.positionMeters, selection.positionMeters));
-        compare(separation, 0, "marker round trip m", 128 * epsilon * camera.depthMeters);
-        const auto mapped = world::sectionPosition(plane, {marker.horizontal, 1 - marker.vertical});
-        compare(world::computeVectorLength(world::subtractVectors(mapped, selection.positionMeters)), 0,
-                "S01 section marker m", 128 * epsilon * camera.depthMeters);
+        const auto picked = checkMarker(source, view, cut);
         compareReading(checked(inspect(source, picked)), directReading(snapshot, picked));
         for (std::uint32_t point = 0; point < source.material.size(); ++point) {
             const auto expected = expectedValue(source, point, layer);
@@ -141,6 +175,7 @@ void enterSection(const planetRun::Snapshot& snapshot, View& view) {
     compareReading(surface, directReading(snapshot, hit));
     require(surface.material && surface.depthMeters == 0 && surface.crossings.size() == 2,
             "expected one exposed entrance and exit on the seeded globe");
+    checkSurfaceZoom(source, view, hit);
     const auto radiusMeters = surface.signedHeightMeters + surface.reference.radiusMeters;
     const auto middle = checked(atDepth(source, hit, radiusMeters / 2));
     const auto center = checked(atDepth(source, middle, radiusMeters));
