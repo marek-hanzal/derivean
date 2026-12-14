@@ -5,6 +5,7 @@
 #include "matter-section/fn/ExactPlaneGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "motion-balance/constant/BalanceAccuracy.hpp"
 #include "refinement-flux/fn/CheckKineticFlux.hpp"
 #include "refinement-flux/fn/MeasurePointFlux.hpp"
 #include "refinement-flux/fn/ProjectContactFlux.hpp"
@@ -35,9 +36,10 @@ bool validGradients(const world::MaterialFields& fields) {
            });
 }
 
-// S09e's reciprocal-density integral is needed whenever momentum divided by density need not be affine.
-std::expected<void, std::string> measureVariableDensity(OwnerMotion& result, const world::MaterialFields& fields,
-                                                        std::uint32_t point, Gradients gradients) {
+// S09e integrates the rational kinetic density and also resolves ill-conditioned affine geometry exactly.
+std::expected<void, std::string> measureWithExactGeometry(OwnerMotion& result, const world::MaterialFields& fields,
+                                                          std::uint32_t point, Gradients gradients) {
+    result.maximumMomentumVariationKilogramMetersPerSecond = 0;
     const auto components = world::pointComponents(fields, point);
     const world::MaterialPointInput input{fields.extents[point],
                                           {components.begin(), components.end()},
@@ -80,8 +82,15 @@ std::expected<void, std::string> measureVariableDensity(OwnerMotion& result, con
     return {};
 }
 
-void measureUniformDensity(OwnerMotion& result, const world::MaterialVolume& extent, double volume,
+bool measureUniformDensity(OwnerMotion& result, const world::MaterialVolume& extent, double volume,
                            Gradients gradients) {
+    // A triple product contains six products bounded by the box volume. Reserve at most
+    // one eighth of the S09 budget for each of the determinant and the corner projection.
+    const auto bounds = world::volumeBounds(extent);
+    constexpr double cancellationLimit = relativeBalanceTolerance / (8 * storageTolerance);
+    if (world::boxVolume(bounds) > cancellationLimit * volume) {
+        return false;
+    }
     const auto gradientX = world::fieldGradient(gradients, MaterialFieldQuantity::momentumX);
     const auto gradientY = world::fieldGradient(gradients, MaterialFieldQuantity::momentumY);
     const auto gradientZ = world::fieldGradient(gradients, MaterialFieldQuantity::momentumZ);
@@ -96,13 +105,24 @@ void measureUniformDensity(OwnerMotion& result, const world::MaterialVolume& ext
         const Vector3Double variation{volume * world::computeDotProduct(gradientX, offset),
                                       volume * world::computeDotProduct(gradientY, offset),
                                       volume * world::computeDotProduct(gradientZ, offset)};
-        const auto velocity = world::scaleVector(variation, 1 / result.massKilograms);
+        const Vector3Double velocity{variation.coordinateX / result.massKilograms,
+                                     variation.coordinateY / result.massKilograms,
+                                     variation.coordinateZ / result.massKilograms};
         result.relativeKineticEnergyJoules += world::computeDotProduct(variation, velocity) / 40;
         auto& moment = result.angularMomentumAboutCentroidKilogramSquareMetersPerSecond;
         moment = world::addVectors(moment, world::scaleVector(world::computeCrossProduct(offset, variation), 1.0 / 20));
         result.maximumMomentumVariationKilogramMetersPerSecond =
             std::max(result.maximumMomentumVariationKilogramMetersPerSecond, world::computeVectorLength(variation));
     }
+    const auto width = world::subtractVectors(bounds.upperMeters, bounds.lowerMeters);
+    const auto projectionScale = [&](Vector3Double gradient) {
+        return volume * (std::abs(gradient.coordinateX) * width.coordinateX +
+                         std::abs(gradient.coordinateY) * width.coordinateY +
+                         std::abs(gradient.coordinateZ) * width.coordinateZ);
+    };
+    const double scale = std::max({projectionScale(gradientX), projectionScale(gradientY), projectionScale(gradientZ)});
+    return scale <= cancellationLimit * result.maximumMomentumVariationKilogramMetersPerSecond &&
+           (scale == 0 || result.relativeKineticEnergyJoules > 0);
 }
 } // namespace
 
@@ -132,14 +152,12 @@ std::expected<OwnerMotion, std::string> measureOwnerMotion(const world::Material
     }
 
     const auto gradients = world::pointFieldGradients(fields, point);
-    if (world::hasOnlyNonMassGradients(gradients)) {
+    if (world::hasOnlyNonMassGradients(gradients) &&
+        (gradients.empty() || measureUniformDensity(result, extent, volume, gradients))) {
         const Vector3Double velocity{momentum.coordinateX / mass, momentum.coordinateY / mass,
                                      momentum.coordinateZ / mass};
         result.bulkKineticEnergyJoules = world::computeDotProduct(world::scaleVector(momentum, 0.5), velocity);
-        if (!gradients.empty()) {
-            measureUniformDensity(result, extent, volume, gradients);
-        }
-    } else if (auto measured = measureVariableDensity(result, fields, point, gradients); !measured) {
+    } else if (auto measured = measureWithExactGeometry(result, fields, point, gradients); !measured) {
         return std::unexpected(measured.error());
     }
     if (!std::isfinite(result.bulkKineticEnergyJoules) || !std::isfinite(result.relativeKineticEnergyJoules) ||
