@@ -34,10 +34,17 @@ PhaseProbe differentPhase(const MaterialRequest& request, double otherPressurePa
     // A solid-to-solid transition leaves both liquid fractions zero. A changed set of boundaries also
     // warrants another start. Only the radial solver can establish two distinct equilibria.
     constexpr auto occupied = thermodynamics::EvaluationPurpose::occupiedVolume;
-    // shellRequest now carries the converged temperature. A probe on the same isentrope
-    // has its own temperature and can cross a transition in either direction.
+    // A caller can pass the original request, whose temperature may still be the reference.
+    double temperatureKelvin = request.temperatureKelvin;
+    if (request.specificEntropyJoulesPerKilogramKelvin) {
+        const auto current = evaluateMaterialState(request);
+        if (!current) {
+            return PhaseProbe::unavailable;
+        }
+        temperatureKelvin = current->temperatureKelvin;
+    }
     const auto sameSide = [&](double first, double second) {
-        return (request.temperatureKelvin <=> first) == (probe->temperatureKelvin <=> second);
+        return (temperatureKelvin <=> first) == (probe->temperatureKelvin <=> second);
     };
     for (const auto& law : componentLaws()) {
         if (std::ranges::find(request.components, law.component, &world::ComponentMass::component) ==
