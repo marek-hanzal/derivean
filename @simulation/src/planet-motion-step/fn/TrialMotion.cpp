@@ -64,13 +64,13 @@ std::expected<MotionStepTrial, MotionError> moveFromBoundary(const MotionStage& 
                                                              double durationSeconds, MaterialProvider material,
                                                              std::stop_token cancellation, double maximumRelativeError,
                                                              const Volumes& predictor) {
-    const auto predicted = predictMiddle(start, revision, predictor, material, cancellation);
+    const auto predicted = predictMiddle(start, revision, durationSeconds, predictor, material, cancellation);
     if (!predicted) {
         auto error = predicted.error();
         error.elapsedSeconds = 0.5 * durationSeconds;
         return shorten(std::move(error), durationSeconds);
     }
-    const auto& middle = *predicted ? **predicted : start;
+    const auto& middle = *predicted;
     const auto [middleLimit, middlePoint] = stableDuration(middle);
     if (durationSeconds > middleLimit) {
         return shorten(MotionError{"midpoint motion exceeds acoustic or deformation limit", middlePoint},
