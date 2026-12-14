@@ -57,7 +57,7 @@ its state and check its run, revision, exact clock and view against the query.
   the pole, and a run in the opposite order. Compare serialized physical state
   at the visit boundary and at subsequent confirmed boundaries. Exercise local
   terrain in Day Time and compare the result of an explicit next interval. The
-  [archive format](planet-archive.md#binary-layout-version-1) defines the byte
+  [archive format](planet-archive.md#binary-layout-version-2) defines the byte
   ranges included. Ignore only the process-local writer identity and validate
   the checksum before comparing the payload. Whole-field comparisons in memory,
   full per-coordinate region comparisons and delayed changes of occupancy belong
@@ -66,8 +66,14 @@ its state and check its run, revision, exact clock and view against the query.
 Run the short engine controls with `mise run test-engine`. The independent
 [visit replay](../@app/test/voxel-replay/VisitPlanet.cpp) compares the retained
 planet in memory and all eight texture channels and the identifier for each
-rendered voxel, including after S09a restoration. With both seed and refinement
-omitted it runs the full matrix. Add `42 2` to repeat one configuration.
+rendered voxel before and after restoring the committed v2 archive. It checks a
+split crop against its joined crop at both surface sites and compares geometric
+occupancy and component inventories against an exact S01 volume query. A delayed
+Jolt build must remain bound to its old source across both a change of partition
+and the replacement of the run during restoration. The restored Day Time path
+continues with a different worker count. With both seed and refinement omitted,
+the runner includes both seeds at every supported initial resolution and the
+standard resolution at zero mixing amplitude. Add `42 2` to repeat one configuration.
 
 ```sh
 mise -C @app exec -- xmake build -j 2 derivean-voxel-visit-tests

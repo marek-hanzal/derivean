@@ -82,6 +82,9 @@ std::expected<Reading, std::string> inspect(const Source& source, const Selectio
         (result.meanGravityMetersPerSecondSquared && !std::isfinite(*result.meanGravityMetersPerSecondSquared))) {
         return std::unexpected("gravity magnitude exceeds representable range");
     }
+    if (halfWidthsMeters.empty()) {
+        return result;
+    }
     auto neighborhoods = readNeighborhoods(source, result.positionMeters, halfWidthsMeters);
     if (!neighborhoods) {
         return std::unexpected(neighborhoods.error());

@@ -3,6 +3,7 @@
 #include "gravity/fn/Gravity.hpp"
 #include "matter/ControlVolumes.hpp"
 #include "planet-run/RunExpectations.hpp"
+#include "planet-view/fn/Neighborhoods.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
@@ -148,8 +149,14 @@ void checkNeighborhoods() {
     const auto otherColumn = materialFor(reordered);
     const Source wrongColumn{reordered, column, otherMechanics, otherReference};
     const Source wrongGravity{reordered, otherColumn, mechanics, otherReference};
-    require(!inspect(wrongColumn, {gap}, halfWidths) && !inspect(wrongGravity, {gap}, halfWidths),
+    require(!inspect(wrongColumn, {gap}, halfWidths) && !inspect(wrongGravity, {gap}, halfWidths) &&
+                !readNeighborhoods(wrongColumn, gap, halfWidths) && !readNeighborhoods(wrongGravity, gap, halfWidths),
             "equal revision numbers must not permit material or gravity from a differently ordered inventory");
+    auto movedColumn = column;
+    const auto retainedColumn = std::move(movedColumn);
+    require(!inspect({matter, movedColumn, mechanics, reference}, {gap}, halfWidths) &&
+                inspect({matter, retainedColumn, mechanics, reference}, {gap}, halfWidths),
+            "an emptied binding must fail without dereferencing a moved-from S04 column");
     checkInterface({reordered, otherColumn, otherMechanics, otherReference}, otherColumn);
 }
 } // namespace derivean::engine::test::planetChecks

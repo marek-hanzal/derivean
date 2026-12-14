@@ -10,6 +10,9 @@ the snapshot.
 
 The game and local MCP use the same storage worker. It encodes and writes
 the retained state or reads, verifies and reconstructs a candidate.
+Production slots use [archive format v2](planet-archive.md). A v1 file fails
+before reconstruction. The worker reports the format error and keeps the
+current run active. The archive and file reader share a 64 MiB ceiling.
 The [energy-transfer restart tests](../@engine/test/planet-restart) use the
 production archive and file functions directly. [`checkPlanetStorage`](../@engine/test/planet-storage/CheckPlanetStorage.cpp)
 exercises the controller and worker with a test codec.

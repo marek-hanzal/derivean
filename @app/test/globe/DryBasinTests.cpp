@@ -3,6 +3,8 @@
 #include "globe/Readback.hpp"
 #include "gravity/fn/Gravity.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
+#include "thermodynamics/fn/ComponentLaws.hpp"
+#include "thermodynamics/fn/Mixture.hpp"
 #include <cstdio>
 #include <format>
 #include <limits>
@@ -12,6 +14,7 @@ namespace derivean::application::test {
 namespace globe {
 namespace {
 using namespace engine::planetView;
+namespace materialLaw = simulation::thermodynamics;
 constexpr double radiusMeters = 10000;
 constexpr SDL_Rect viewport{13, 11, 721, 721};
 constexpr std::array horizontalMeters{0., 1200., 2400.};
@@ -26,10 +29,19 @@ double elevation(std::size_t index) {
 
 world::MatterView basin(std::vector<State>& material) {
     // At Y=0 the three probe positions have radii 8800, 10000 and 10300 m.
-    // The slope is linear across the middle probe. Temperatures and mass fractions are optical controls.
+    // The slope is linear across the middle probe. Prescribe temperature, pressure and mass fractions for the control.
+    const std::array laws{materialLaw::ironLaw(), materialLaw::forsteriteLaw()};
+    constexpr double pressurePascals = 10e9;
     simulation::test::ControlPoints points;
     const auto strip = [&](double left, double right, double first, double last, std::size_t index) {
-        const double iron = ironPercent.at(index) * 1e10;
+        const double ironFraction = ironPercent.at(index) / 100;
+        const std::array components{world::ComponentMass{materialLaw::ironComponent, ironFraction},
+                                    world::ComponentMass{materialLaw::forsteriteComponent, 1 - ironFraction}};
+        const auto specific = materialLaw::evaluateAtPressureAndTemperature(components, laws, pressurePascals,
+                                                                            temperaturesKelvin.at(index));
+        if (!specific) {
+            throw std::runtime_error(specific.error().reason);
+        }
         simulation::test::appendLayer(
             points, left, right - left,
             [](double) {
@@ -42,19 +54,21 @@ world::MatterView basin(std::vector<State>& material) {
                 for (auto& vertex : extent.cornersMeters) {
                     vertex.coordinateY = 1000 * vertex.coordinateY - 500;
                 }
-                world::MaterialPointInput point{extent,
-                                                {{simulation::thermodynamics::ironComponent, iron},
-                                                 {simulation::thermodynamics::forsteriteComponent, 1e12 - iron}},
-                                                0,
-                                                {}};
-                State state{};
-                state.temperatureKelvin = temperaturesKelvin.at(index);
-                state.volumeCubicMeters = world::materialVolumeCubicMeters(extent);
-                state.densityKilogramsPerCubicMeter = 1e12 / state.volumeCubicMeters;
-                for (const auto& component : point.components) {
-                    state.components.push_back({component.component, 0, component.kilograms, 0,
-                                                component.kilograms / state.densityKilogramsPerCubicMeter, 0});
+                const double volumeCubicMeters = world::materialVolumeCubicMeters(extent);
+                const double scale = volumeCubicMeters / specific->volumeCubicMeters;
+                auto state = *specific;
+                state.internalEnergyJoules *= scale;
+                for (auto& phases : state.components) {
+                    phases.solidMassKilograms *= scale;
+                    phases.liquidMassKilograms *= scale;
+                    phases.solidVolumeCubicMeters *= scale;
+                    phases.liquidVolumeCubicMeters *= scale;
                 }
+                world::MaterialPointInput point{extent,
+                                                {{components[0].component, components[0].kilograms * scale},
+                                                 {components[1].component, components[1].kilograms * scale}},
+                                                state.internalEnergyJoules,
+                                                {}};
                 material.push_back(std::move(state));
                 return point;
             });
@@ -64,7 +78,14 @@ world::MatterView basin(std::vector<State>& material) {
     strip(1100, 1300, elevation(1) - 40, elevation(1) + 40, 1);
     strip(1300, 1700, elevation(1) + 40, elevation(2), 1);
     strip(1700, 3000, elevation(2), elevation(2), 2);
-    return checked(world::makeMatterView(points, 1, {{{-700, -500, 7200}, {3000, 500, 11000}}, 1000, 10000}));
+    const auto matter =
+        checked(world::makeMatterView(points, 1, {{{-700, -500, 7200}, {3000, 500, 11000}}, 1000, 10000}));
+    for (std::uint32_t point = 0; point < material.size(); ++point) {
+        const auto properties = world::pointProperties(*matter->fields, point);
+        material[point].volumeCubicMeters = properties.volumeCubicMeters;
+        material[point].densityKilogramsPerCubicMeter = properties.densityKilogramsPerCubicMeter;
+    }
+    return matter;
 }
 
 void compareMeters(double actual, double expected) {

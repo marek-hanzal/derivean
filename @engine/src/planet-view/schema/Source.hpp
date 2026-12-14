@@ -18,21 +18,27 @@ struct Source {
 
     Source(world::MatterView matterView, const planetRun::MaterialColumn& column,
            const simulation::gravity::GravityMechanics& gravity, world::SurfaceReference surface)
-        : matter(std::move(matterView)), material(column), mechanics(gravity), reference(std::move(surface)),
-          materialMatchesMatter(matter && column.belongsTo(matter->fields)) {
+        : matter(std::move(matterView)),
+          material(matter && column.belongsTo(matter->fields) ? MaterialStates{column} : MaterialStates{}),
+          mechanics(gravity), reference(std::move(surface)), unboundMaterial(material.empty()) {
     }
 
     // A caller can omit S04. Raw states supplied for drawing alone carry no physical provenance.
     Source(world::MatterView matterView, MaterialStates drawingStates,
            const simulation::gravity::GravityMechanics& gravity, world::SurfaceReference surface)
-        : matter(std::move(matterView)), material(drawingStates), mechanics(gravity), reference(std::move(surface)) {
+        : matter(std::move(matterView)), material(drawingStates), mechanics(gravity), reference(std::move(surface)),
+          unboundMaterial(!drawingStates.empty()) {
     }
 
     [[nodiscard]] bool hasCurrentMaterial() const {
-        return materialMatchesMatter;
+        return !unboundMaterial && !material.empty();
+    }
+
+    [[nodiscard]] bool hasUnboundMaterial() const {
+        return unboundMaterial;
     }
 
   private:
-    bool materialMatchesMatter = false;
+    bool unboundMaterial;
 };
 } // namespace derivean::engine::planetView

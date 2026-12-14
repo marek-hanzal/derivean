@@ -148,12 +148,23 @@ bool checkSpatialPlanet() try {
     const auto& sample = *snapshot.sample;
     const auto& fields = sample.matter->fields;
     planetChecks::checkTime(sample.time, configuration.targetStep, configuration.stepCount);
-    require(status.configuration == configuration && status.targetStep == sample.time.step && fields->revision == 6 &&
-                fields->extents.size() == 800 && snapshot.material.belongsTo(fields) && snapshot.mechanics.field &&
-                snapshot.mechanics.field->fields == fields,
-            "seed 42 step 5/16 must retain revision 6 with 800 volumes and matching S04/S05 data");
-    std::printf("S09c planet | seed 42 refinement 1 volumes 800 step 5/16 revision 6 elapsed %s s age %s yr\n",
-                sample.time.elapsedSeconds.str().c_str(), planetRun::ageYears(sample.time).str().c_str());
+    require(status.configuration == configuration && status.targetStep == sample.time.step &&
+                snapshot.runIdentity == status.runIdentity && fields->revision == 6,
+            "seed 42 step 5/16 must retain the active run and matter revision 6");
+    const auto volumeCount = fields->extents.size();
+    require(snapshot.initialPointCount == 800 && volumeCount == 802,
+            std::format("seed 42 step 5/16 has {} initial and {} current volumes, expected 800 and 802",
+                        snapshot.initialPointCount, volumeCount));
+    require(snapshot.material.belongsTo(fields) && snapshot.material.size() == volumeCount &&
+                snapshot.mechanics.field && snapshot.mechanics.field->fields == fields &&
+                snapshot.mechanics.field->massesKilograms.size() == volumeCount &&
+                snapshot.mechanics.volumes.size() == volumeCount && snapshot.layerByPoint.size() == volumeCount &&
+                snapshot.reference.fields == fields,
+            "seed 42 step 5/16 must retain complete derived columns for the exact matter of revision 6");
+    std::printf(
+        "S09c planet | seed 42 refinement 1 volumes %zu initial %zu step 5/16 revision 6 elapsed %s s age %s yr\n",
+        volumeCount, snapshot.initialPointCount, sample.time.elapsedSeconds.str().c_str(),
+        planetRun::ageYears(sample.time).str().c_str());
     checkInterior(snapshot);
     checkInterfaceAndVacuum(snapshot);
     require(run.read().snapshot == status.snapshot, "reads replaced the paused planet snapshot");
