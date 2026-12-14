@@ -12,9 +12,11 @@ xmake build -P @app -j2 derivean-planet-reference-tests
 The study uses empty stores and runs 200, 800 and 3,200 initial tetrahedra
 as separate planets. Each has four radial shells, zero empty margin, 16
 configured Deep Time intervals and a four-thread queue including the caller.
-It measures the revision 1 publication at step 0, with elapsed time exactly
-zero. No mechanical step, source, flux, external force or work occurs.
-The [S07 input](initial-planet.md) is 5.0763445 × 10²⁴ kg total, 30% Fe and
+It measures revision 1 at k = 0, with elapsed time exactly zero.
+The live graph additionally runs five boundaries and measures revision 6
+at k = 5, with exact elapsed time 45,048,474,000,000,000 s. The S09e
+partition changes spatial support. No mechanical evolution, source, flux,
+external force or work occurs during these boundaries. The [S07 input](initial-planet.md) is 5.0763445 × 10²⁴ kg total, 30% Fe and
 70% Mg₂SiO₄ by mass, 2,400 K potential temperature and 0 Pa at the free face.
 The nominal [G](credits.md#physical-constants-and-blackbody-color) is fixed
 throughout. For S08 use the same physical input, seeds 42 and 43, mixing
@@ -70,7 +72,7 @@ seeds use the same Cartesian probes.
 
 ## Inventory and forces
 
-At each publication, sum occupied volume, Fe and Mg₂SiO₄ mass and internal
+At each measured publication, sum occupied volume, Fe and Mg₂SiO₄ mass and internal
 joules using compensated binary64 sums. Demand local zero momentum at
 initialization and measure total kinetic energy and the linear and angular
 momentum about the origin. Include S05 self and pair binding energy once.
@@ -106,8 +108,8 @@ the average. It introduces no thermodynamic recovery from mean temperature.
 
 ## Cost
 
-The elapsed and process CPU timings cover the initializer call, excluding
-reference construction and the measurement passes. Report S01 field and
+The elapsed and process CPU timings cover each initializer and production
+boundary call, excluding reference construction and the measurement passes. Report S01 field and
 index allocated bytes, and counted thermal and gravity payload bytes. The
 latter include material phase entries, S05 per-volume mechanics and
 gravity masses, excluding spare capacity. macOS `time -l` measures peak
@@ -165,8 +167,10 @@ The maximum summed S05 gravitational force over any single planet was
 The seed changes in pressure are distinguishable by comparing the paired
 initial states. The maximum seed-dependent resultant is 1.9%, 4.4% and
 10.3% of the maximum zero-amplitude residual respectively. These are ratios
-of maxima over a grid. A single observed local force in a seeded run
-cannot determine which contribution dominates there. Before interpreting
+of maxima over a grid. For the 800-volume zero run the maximum occurs at
+the centroid (−363708.524, −5262801.508, −2234995.530) m. Its resultant is
+(9.192 × 10²¹, −7.452 × 10²¹, 2.834 × 10²¹) N. Attribution at any one site
+requires the paired control at that site. Before interpreting
 S10 motion from these initial conditions, quantify the rest-state error
 at the affected place and scale, including convergence in both angular
 and radial resolution and a controlled seeded pair. With four shells
@@ -183,3 +187,51 @@ These elapsed times are single calls while other work ran on the machine.
 For example, the zero-amplitude 3,200-volume call took 4.135 s longer
 with seed 43 than with seed 42, while its process CPU time differed by
 0.672 s and the resulting state was identical.
+
+## Adaptive measurements
+
+Production revision `b99b6de6`, study `b87e6b86`, on the same macOS
+arm64 host and release configuration. The four live runs per resolution
+each passed through all five boundaries using the production controller's
+boundary calculation. Across both seeds and all resolutions the
+zero-amplitude inventories and probed readings at k = 5 matched k = 0.
+At amplitude 0.01 both seeds split two owners at k = 1, each into two
+children, and kept the resulting count through k = 5.
+
+| Initial volumes | Actual at k = 5 | Seed 42 / 43 k = 0 wall (s) | Seed 42 / 43 split wall (s) | Seed 42 / 43 split CPU (s) | Seed 42 / 43 fields + index at k = 5 (B) | Thermal + gravity payload at k = 5 (B) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 200 | 202 | 0.807 / 0.816 | 0.714 / 0.726 | 0.796 / 0.807 | 44,656 / 44,688 | 58,176 |
+| 800 | 802 | 3.264 / 3.454 | 3.052 / 3.079 | 3.376 / 3.406 | 177,344 / 177,312 | 230,976 |
+| 3,200 | 3,202 | 23.575 / 32.211 | 44.646 / 23.279 | 28.086 / 23.307 | 731,744 / 731,760 | 922,176 |
+
+The split time includes production remapping and rebuilding S04 and S05.
+The two 3,200-volume wall times differ by 21.37 s with a 4.78 s process
+CPU difference. These single observations share the host with other work.
+The complete study took 222.09 s and reached 37,928,960 bytes peak process
+residence. This total includes extra steps, probes and simultaneous retained
+snapshots relative to the starting measurement.
+
+| Initial volumes | k = 0 to k = 5 max Δ point field, either seed (m/s²) | k = 0 to k = 5 max Δ parent resultant, either seed (N) | Seed 42 / 43 Δ S05 binding energy (J) | Seed 43 vs 42 max Δ resultant at k = 5 (N) |
+| ---: | ---: | ---: | ---: | ---: |
+| 200 | 2.111 × 10⁻¹⁵ | 3.634 × 10¹⁷ | +4.324 × 10²² / +6.281 × 10²² | 1.767 × 10²¹ |
+| 800 | 1.273 × 10⁻¹⁵ | 1.650 × 10¹⁷ | +6.141 × 10²¹ / +2.363 × 10²⁰ | 5.407 × 10²⁰ |
+| 3,200 | 9.055 × 10⁻¹⁶ | 1.933 × 10¹⁶ | +2.227 × 10²¹ / −8.831 × 10¹⁹ | 1.623 × 10²⁰ |
+
+All compared surface ray distances and parent Fe mass fractions agreed
+exactly before and after the splits. The greatest parent pressure and
+temperature shifts were 1.37 × 10⁻⁴ Pa and 2.73 × 10⁻¹² K. Component
+mass and geometric volume met the stated budgets. The sums of internal
+and kinetic energy remained numerically equal, with zero local momentum.
+The largest binding-energy change was 3.76 × 10⁻¹⁰ relative to the
+starting magnitude. S05 evaluates a new partition of the same density
+field. The change quantifies numerical integration sensitivity to its
+partition. The tightest angular balance
+was for seed 42 on the 3,202-volume state, 1.213 × 10¹⁵ N m against a
+1.284 × 10¹⁵ N m allowance.
+
+The split preserves the physical density and phase inventory on both
+sides of the selected interface. Consequently, the global shape error,
+four-shell profile discrepancy and relative scale of the seed pressure
+signal remain those of the initial mesh. This study covers CPU
+measurements on macOS arm64. The Windows build and in-game presentation
+are outside these measurements.
