@@ -1,6 +1,7 @@
 #include "flight/CheckFlightDesktop.hpp"
 #include "camera/fn/FlightProjection.hpp"
 #include "flight/CheckFlightInput.hpp"
+#include "flight/CheckFlightMouse.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "ui/Player.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
@@ -103,6 +104,7 @@ void checkQueuedShift(const Player& player, const engine::camera::FlightView& vi
 
 void checkFlightDesktop(const Player& player) {
     checkFlightInput();
+    checkFlightMouse(player.window);
     const auto& before = player.update();
     require(before.view.selection && before.view.section, "Flight from a cut needs a selected site");
     const auto snapshot = before.status.snapshot;

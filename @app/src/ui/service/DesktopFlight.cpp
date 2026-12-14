@@ -28,6 +28,9 @@ bool DiagnosticHud::advanceFlight(std::uint64_t nowNanoseconds) {
         resetFlightInput();
         return false;
     }
+    if (flightMouse_.captured() && !flightMouse_.looking()) {
+        flightMouse_.release();
+    }
     const auto motion = input::flightMovement(flightInput_, nowNanoseconds);
     if (motion.elapsedSeconds == 0) {
         return false;
@@ -84,7 +87,9 @@ bool DiagnosticHud::handleFlightEvent(const SDL_Event& event) {
     }
     if (event.type == SDL_EVENT_MOUSE_MOTION && flightMouse_.captured()) {
         (void)advanceFlight(event.motion.timestamp);
-        applyFlightMotion(input::flightLook(event.motion, flightInput_.precise));
+        if (flightMouse_.looking()) {
+            applyFlightMotion(input::flightLook(event.motion, flightInput_.precise));
+        }
         return true;
     }
     const bool wheel = event.type == SDL_EVENT_MOUSE_WHEEL;
