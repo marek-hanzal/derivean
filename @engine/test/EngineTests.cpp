@@ -3,6 +3,7 @@
 #include "calculation-execution/CheckExecution.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "jolt/service/JoltLibrary.hpp"
+#include "thermodynamic-graph/CheckThermodynamicGraph.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include "work-queue/WorkQueueTests.hpp"
 
@@ -55,5 +56,6 @@ int main() {
     const bool activation = derivean::engine::test::checkActivation();
     const bool execution = derivean::engine::test::checkExecution();
     const bool acceptance = derivean::engine::test::checkCalculationAcceptance();
-    return camera && registration && queue && activation && execution && acceptance ? 0 : 1;
+    const bool thermodynamics = derivean::engine::test::checkThermodynamicGraph();
+    return camera && registration && queue && activation && execution && acceptance && thermodynamics ? 0 : 1;
 }

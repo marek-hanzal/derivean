@@ -7,7 +7,13 @@
 #include "matter/schema/ComponentMass.hpp"
 #include "physical-transfer/schema/TransferSettlement.hpp"
 #include "world-vector/schema/Vector3Double.hpp"
+#include <memory>
 #include <vector>
+
+namespace derivean::simulation::thermodynamics {
+struct ComponentLaw;
+struct ThermodynamicState;
+} // namespace derivean::simulation::thermodynamics
 
 namespace derivean::simulation::graph {
 // Include CalculationContext.hpp when binding the physical clock. Other graphs need no clock arithmetic.
@@ -38,6 +44,14 @@ template <Quantity quantity> consteval auto measure() {
         return Measurement<CalculationDecision>{"1", Shape::decision};
     } else if constexpr (quantity == Quantity::transferStocks) {
         return Measurement<std::vector<transfer::TransferStock>>{"kg, J, kg m/s", Shape::stocks};
+    } else if constexpr (quantity == Quantity::occupiedVolumes) {
+        return Measurement<std::vector<double>>{"m^3", Shape::occupiedVolumes};
+    } else if constexpr (quantity == Quantity::componentLaws) {
+        return Measurement<std::vector<thermodynamics::ComponentLaw>>{"1", Shape::componentLaws};
+    } else if constexpr (quantity == Quantity::thermodynamicStates) {
+        using States = std::vector<thermodynamics::ThermodynamicState>;
+        return Measurement<std::shared_ptr<const States>>{"Pa, K, kg/m^3, m^3, J, J/(kg K), kg",
+                                                          Shape::thermodynamicStates};
     } else if constexpr (quantity == Quantity::settlement) {
         return Measurement<transfer::TransferSettlement>{"kg, J, kg m/s", Shape::settlement};
     }
