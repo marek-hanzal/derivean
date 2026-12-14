@@ -66,18 +66,26 @@ template <typename Attempt> Evaluation acceptIntervals(Attempt& attempt) {
             return applied;
         }
     }
-    const auto varying = std::ranges::find_if(candidate.points, [](const auto& point) {
-        return !point.fieldGradients.empty();
-    });
-    if (varying != candidate.points.end()) {
-        return rejectValidation(attempt.groups,
-                                std::format("S03 projection contains unsupported spatial gradients at point {}",
-                                            varying - candidate.points.begin()));
+    if constexpr (!Attempt::preservesSpatialFields) {
+        const auto varying = std::ranges::find_if(candidate.points, [](const auto& point) {
+            return !point.fieldGradients.empty();
+        });
+        if (varying != candidate.points.end()) {
+            return rejectValidation(attempt.groups,
+                                    std::format("S03 projection contains unsupported spatial gradients at point {}",
+                                                varying - candidate.points.begin()));
+        }
     }
     if (auto valid =
             std::as_const(attempt.bindings).validate(std::as_const(*attempt.working), std::as_const(candidate));
         !valid) {
         return rejectValidation(attempt.groups, valid.error());
+    }
+    if constexpr (Attempt::preservesSpatialFields) {
+        if (auto result = attempt.bindings.recordProjection(attempt.working->matter, candidate.matter, attempt.counts);
+            !result) {
+            return rejectValidation(attempt.groups, result.error());
+        }
     }
     attempt.working = std::move(candidate);
     attempt.counts.acceptedIntervals += attempt.groups.size();
@@ -102,19 +110,27 @@ template <typename Attempt> Evaluation acceptIntervals(Attempt& attempt) {
 template <class Attempt> Evaluation publish(Attempt& attempt) {
     const auto& base = *attempt.lease;
     auto matter = base ? base->matter : world::MatterView{};
-    world::SpatialLayout layout;
-    if constexpr (Attempt::initializing) {
-        layout = attempt.bindings.initialLayout();
+    if constexpr (Attempt::preservesSpatialFields) {
+        auto candidate = attempt.bindings.preparePublication(matter, attempt.working->matter, attempt.counts);
+        if (!candidate) {
+            return reject(attempt.current, candidate.error());
+        }
+        matter = std::move(*candidate);
     } else {
-        layout = matter->layout;
-    }
-    if (auto result = simulation::commitMatter(matter, attempt.working->points, layout); !result) {
-        return reject(attempt.current, result.error());
-    }
-    if constexpr (Attempt::initializing) {
-        // Check the exact S01 object the reader will acquire, including its index and component ordering.
-        if (auto valid = attempt.bindings.validateInitialMatter(std::as_const(matter)); !valid) {
-            return reject(attempt.current, valid.error());
+        world::SpatialLayout layout;
+        if constexpr (Attempt::initializing) {
+            layout = attempt.bindings.initialLayout();
+        } else {
+            layout = matter->layout;
+        }
+        if (auto result = simulation::commitMatter(matter, attempt.working->points, layout); !result) {
+            return reject(attempt.current, result.error());
+        }
+        if constexpr (Attempt::initializing) {
+            // Check the exact S01 object the reader will acquire, including its index and component ordering.
+            if (auto valid = attempt.bindings.validateInitialMatter(std::as_const(matter)); !valid) {
+                return reject(attempt.current, valid.error());
+            }
         }
     }
     attempt.published = attempt.store.publish(

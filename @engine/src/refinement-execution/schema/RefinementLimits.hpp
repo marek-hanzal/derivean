@@ -13,4 +13,4 @@ struct RefinementLimits {
     std::size_t maximumRequestsPerInterval = 4096;
     std::size_t maximumFluxesPerInterval = 4096;
 };
-}
+} // namespace derivean::engine::refinement

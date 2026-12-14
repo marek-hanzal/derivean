@@ -31,7 +31,12 @@ enum class Quantity : std::uint8_t {
     gravityField,
     gravitySample,
     gravityMechanics,
-    radialIteration
+    radialIteration,
+    matterView,
+    refinementParameters,
+    refinementPlan,
+    refinementFluxBatch,
+    refinementSettlement
 };
 enum class Shape : std::uint8_t {
     mixture,
@@ -54,6 +59,11 @@ enum class Shape : std::uint8_t {
     gravityField,
     gravitySample,
     gravityMechanics,
-    radialIteration
+    radialIteration,
+    matterView,
+    refinementParameters,
+    refinementPlan,
+    refinementFluxBatch,
+    refinementSettlement
 };
 } // namespace derivean::simulation::graph
