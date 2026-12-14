@@ -123,7 +123,11 @@ Result<IsentropicVolume> solveVolume(const mixture::Composition& composition,
     double previousResidual = 0;
     bool coveredLower = false;
     bool coveredUpper = false;
+    bool triedMinimum = false;
+    bool triedMaximum = false;
     for (unsigned iteration = 0; iteration < 256; ++iteration) {
+        triedMinimum |= pressure == composition.minimumPressurePascals;
+        triedMaximum |= pressure == composition.maximumPressurePascals;
         double next;
         if (!state) {
             if (state.error().failure != unsupportedState || (coveredLower && coveredUpper)) {
@@ -162,11 +166,17 @@ Result<IsentropicVolume> solveVolume(const mixture::Composition& composition,
             }
             previousPressure = pressure;
             previousResidual = residual;
-            if (iteration % 4 == 3 || !(next > lower && next < upper)) {
+            if (iteration % 4 == 3) {
                 next = std::midpoint(lower, upper);
-                if (residual > 0 && !coveredUpper && upper == composition.maximumPressurePascals &&
-                    iteration % 4 != 3) {
+            } else if (!(next > lower && next < upper)) {
+                // Check the physical limit once before bisecting toward it.
+                // A rejected endpoint still leaves its covered side searchable.
+                if (residual < 0 && !triedMinimum && lower == composition.minimumPressurePascals) {
+                    next = lower;
+                } else if (residual > 0 && !triedMaximum && upper == composition.maximumPressurePascals) {
                     next = upper;
+                } else {
+                    next = std::midpoint(lower, upper);
                 }
             }
         }
