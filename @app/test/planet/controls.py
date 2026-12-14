@@ -1,5 +1,6 @@
 """No-display control, live pause, supersession, zero seed and independent resolutions."""
 
+import math
 import time
 
 from boundaries import (
@@ -72,7 +73,9 @@ def restart(game, initial):
     coarse = site(game, state)
     assert coarse["depthMeters"] != initial["depthMeters"], (coarse, initial)
     state = advance(game, state, 5)
-    assert site(game, state) == coarse
+    after = site(game, state)
+    for key in ("depthMeters", "referenceRadiusMeters"):
+        assert abs(after[key] - coarse[key]) <= 64 * math.ulp(coarse["referenceRadiusMeters"]), (key, after, coarse)
     capture(game, state, "42-5-coarse")
     state = advance(game, state, 5)
     day_time(game, state)

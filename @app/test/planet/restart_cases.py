@@ -4,33 +4,25 @@ import time
 from fractions import Fraction
 
 from boundaries import advance, configuration, origin, sample, start, wait_for
+from planet_interfaces import detail_position, interface_positions, read_interface
 from readings import FIRST
 from restart_archives import REJECTIONS
 from restart_storage import POLL_SECONDS, STORAGE_TOOLS, boundary, load, operation, save
 from restart_views import inspect, location_readings, match
 from session import observe
+from voxel_archives import compare, read_saved, retain
 
 STEP_COUNT = 16
-IMAGES_AT = (5, 10, 11)
-AGES = {0: "0", 5: "1427500000", 10: "2855000000", 11: "3140500000", 16: "4568000000"}
+AGES = {0: "0", 5: "1427500000", 6: "1713000000", 16: "4568000000"}
 DAY_SAVE_INTERVAL = 37
-DAY_END_INTERVAL = 128
+DAY_END_INTERVAL = 38
+DAY_SAVE_SECONDS = Fraction(DAY_SAVE_INTERVAL, 128)
 
 
 def check_deep_time(state, step):
     sample(state)
     assert state["ageYears"] == AGES[step] and state["step"] == state["targetStep"] == str(step), state
     assert state["phase"] == "paused", state
-
-
-def main_steps(game, state, first_step):
-    checkpoints = {}
-    for step in (value for value in IMAGES_AT if value >= first_step):
-        if int(state["step"]) < step:
-            state = advance(game, state, step - int(state["step"]))
-        check_deep_time(state, step)
-        checkpoints[str(step)] = inspect(game, state, f"step-{step}")
-    return state, checkpoints
 
 
 def enter_day(game, state):
@@ -67,7 +59,7 @@ def switch_running(game, seed, source, slot):
     other_refinement = 1 if source["surfaceRefinements"] == 0 else 0
     other = game.call("game_start_planet", **configuration(85 - seed, other_refinement, maximum, maximum - 1))
     running = wait_for(game, other, "running")
-    assert running["seed"] == str(85 - seed) and running["pointCount"] != source["pointCount"], running
+    assert running["seed"] == str(85 - seed) and running["initialPointCount"] != source["initialPointCount"], running
     selected = game.call("game_set_view", positionMeters=FIRST, inspectorVisible=True)
     previous_frame, _, _ = game.capture("superseded-run")
     assert selected["phase"] == previous_frame["phase"] == "running", (selected, previous_frame)
@@ -75,7 +67,7 @@ def switch_running(game, seed, source, slot):
     loaded, timing = load(game, slot, source)
     assert loaded["runIdentity"] != running["runIdentity"], (running, loaded)
     game.reject("game_advance", **origin(running), steps=1)
-    game.record(switchedVolumes=[running["pointCount"], loaded["pointCount"]])
+    game.record(switchedInitialVolumes=[running["initialPointCount"], loaded["initialPointCount"]])
     return loaded, timing
 
 
@@ -86,95 +78,117 @@ def distinct_process(writer, reader):
     assert writer.metrics["peakResidentBytes"] > 0, writer.metrics
 
 
+def deep_step(game, state, step):
+    state = advance(game, state, step - int(state["step"]))
+    check_deep_time(state, step)
+    return state
+
+
+def uninterrupted(binary, directory, archives, session_options, settings):
+    with observe(binary, directory, render=False, **session_options) as continuous:
+        zero = start(continuous, **settings)
+        check_deep_time(zero, 0)
+        expected = {"zero": retain(continuous, archives, "continuous-zero", zero)}
+        five = deep_step(continuous, zero, 5)
+        expected["five"] = retain(continuous, archives, "continuous-five", five)
+        six = deep_step(continuous, five, 6)
+        expected["six"] = retain(continuous, archives, "continuous-six", six)
+        final = deep_step(continuous, six, STEP_COUNT)
+        expected["final"] = retain(continuous, archives, "continuous-final", final)
+        day = day_steps(continuous, enter_day(continuous, final), 0, DAY_SAVE_INTERVAL)
+        expected["day"] = retain(continuous, archives, "continuous-day", day)
+        later = day_steps(continuous, day, DAY_SAVE_INTERVAL, DAY_END_INTERVAL)
+        expected["next-day"] = retain(continuous, archives, "continuous-next-day", later)
+    return expected, continuous.metrics
+
+
 def verify_pair(binary, directory, seed, refinement, archives, *, negative_cases=False, switch_grids=False):
     directory.mkdir()
     slots = archives.slots
     session_options = dict(required_tools=STORAGE_TOOLS, environment=archives.environment)
-    stages = {}
+    settings = dict(seed=seed, refinement=refinement, count=STEP_COUNT)
+    expected, continuous_metrics = uninterrupted(binary, directory / "continuous", archives, session_options, settings)
+    initial = archives.path("continuous-zero").read_bytes()
+    split = archives.path("continuous-five").read_bytes()
+    geometry = interface_positions(initial, split)
+    stages = {"continuous": continuous_metrics}
+    checkpoints = {}
     timings = {}
-    with observe(binary, directory / "continuous", **session_options) as continuous:
-        zero = start(continuous, seed=seed, refinement=refinement, count=STEP_COUNT)
-        check_deep_time(zero, 0)
-        zero_reference = location_readings(continuous, zero)
-        state, checkpoints = main_steps(continuous, zero, 10)
-        final = advance(continuous, state, STEP_COUNT - 11)
-        check_deep_time(final, STEP_COUNT)
-        final_reference = location_readings(continuous, final)
-        if switch_grids:
-            final_projection = inspect(continuous, final, "reference-step-16")
-        entered = enter_day(continuous, final)
-        day_entry_reference = location_readings(continuous, entered, Fraction(0))
-        day = day_steps(continuous, entered, 0, DAY_SAVE_INTERVAL)
-        day_reference = location_readings(continuous, day, Fraction(DAY_SAVE_INTERVAL, 128))
-        day_end = day_steps(continuous, day, DAY_SAVE_INTERVAL, DAY_END_INTERVAL)
-        day_end_reference = location_readings(continuous, day_end, Fraction(1))
-    stages["continuous"] = continuous.metrics
 
-    with observe(binary, directory / "save-at-five", **session_options) as writer:
-        zero = start(writer, seed=seed, refinement=refinement, count=STEP_COUNT)
-        match("before saving step 0", location_readings(writer, zero), zero_reference)
-        timings["saveZero"] = save(writer, slots["zero"], zero)
-        five = advance(writer, zero, 5)
-        check_deep_time(five, 5)
-        checkpoints["5"] = inspect(writer, five, "step-5")
-        timings["saveFive"] = save(writer, slots["five"], five)
+    def record_save(game, name, state):
+        timing = save(game, slots[name], state)
+        timings[f"save-{name}"] = timing
+        compare(f"writer/{name}", expected[name], read_saved(game, archives.path(name), name, state, timing))
+
+    with observe(binary, directory / "writer", **session_options) as writer:
+        zero = start(writer, **settings)
+        check_deep_time(zero, 0)
+        checkpoints["zero"] = inspect(writer, zero, "step-0")
+        record_save(writer, "zero", zero)
+        five = deep_step(writer, zero, 5)
+        near = detail_position(split, five)
+        checkpoints["interface"] = read_interface(writer, five, geometry)
+        checkpoints["five"] = inspect(writer, five, "step-5", near=near)
+        assert checkpoints["five"]["readings"]["near"]["point"] >= five["initialPointCount"], checkpoints["five"]
+        record_save(writer, "five", five)
+        final = deep_step(writer, five, STEP_COUNT)
+        checkpoints["final"] = inspect(writer, final, "step-16", near=near)
+        record_save(writer, "final", final)
+        day = day_steps(writer, enter_day(writer, final), 0, DAY_SAVE_INTERVAL)
+        checkpoints["day"] = inspect(writer, day, "day", near=near, day_seconds=DAY_SAVE_SECONDS)
+        record_save(writer, "day", day)
     stages["writer"] = writer.metrics
     if negative_cases:
         archives.damage()
 
-    with observe(binary, directory / "restart-at-five", **session_options) as resumed:
-        distinct_process(writer, resumed)
-        restored, timings["loadFive"] = load(resumed, slots["five"], five)
-        if negative_cases:
-            # Missing and malformed archives must leave the usable, previously loaded world intact.
-            for name, diagnostic in REJECTIONS.items():
-                fail_load(resumed, slots[name], restored, diagnostic)
-        state, resumed_checkpoints = main_steps(resumed, restored, 5)
-        match("continued after step 5", resumed_checkpoints, checkpoints)
-        assert state["origin"] == boundary(five), state
-        final = advance(resumed, state, STEP_COUNT - 11)
-        check_deep_time(final, STEP_COUNT)
-        match("before saving the Deep Time horizon", location_readings(resumed, final), final_reference)
-        timings["saveFinal"] = save(resumed, slots["final"], final)
-        day = day_steps(resumed, enter_day(resumed, final), 0, DAY_SAVE_INTERVAL)
-        match("before saving Day Time", location_readings(resumed, day, Fraction(DAY_SAVE_INTERVAL, 128)), day_reference)
-        timings["saveDay"] = save(resumed, slots["day"], day)
-    stages["resumed"] = resumed.metrics
+    def compare_readback(game, key, checkpoint, label, *, day_seconds=None, position=near):
+        actual = inspect(game, checkpoint, label, day_seconds=day_seconds, near=position, reverse=True)
+        match(f"restored {key}", actual, checkpoints[key])
+        compare(f"restored/{key}", expected[key], retain(game, archives, f"restored-{key}", checkpoint))
 
-    with observe(binary, directory / "restart-boundaries", **session_options) as boundaries:
-        distinct_process(resumed, boundaries)
-        restored, timings["loadZero"] = load(boundaries, slots["zero"], zero)
-        match("after loading step 0", location_readings(boundaries, restored), zero_reference)
-        first_step = advance(boundaries, restored, 1)
-        assert first_step["origin"] == boundary(zero), first_step
-        five_from_zero = advance(boundaries, first_step, 4)
-        assert five_from_zero["origin"] == boundary(zero), five_from_zero
-        five_reference = {key: checkpoints["5"][key] for key in ("sample", "readings")}
-        match("step 5 from restored step 0", location_readings(boundaries, five_from_zero), five_reference)
+    with observe(binary, directory / "reader", **session_options) as reader:
+        distinct_process(writer, reader)
+        restored, timings["load-five"] = load(reader, slots["five"], five)
+        assert "localTerrain" not in restored and "positionMeters" not in restored["view"], restored
+        compare_readback(reader, "five", restored, "step-5")
+        current = reader.call("game_get_state")
+        match("restored interface", read_interface(reader, current, geometry), checkpoints["interface"])
+        if negative_cases:
+            stable = reader.call("game_get_state")
+            for name, diagnostic in REJECTIONS.items():
+                fail_load(reader, slots[name], stable, diagnostic)
+            compare("after rejected loads", expected["five"], retain(reader, archives, "after-rejections", stable))
+        six = deep_step(reader, restored, 6)
+        assert six["origin"] == boundary(five), six
+        compare("after a resumed step", expected["six"], retain(reader, archives, "restored-six", six))
+
+        restored, timings["load-zero"] = load(reader, slots["zero"], zero)
+        compare_readback(reader, "zero", restored, "step-0", position=FIRST)
+        first = advance(reader, restored, 1)
+        five_from_zero = deep_step(reader, first, 5)
+        assert first["origin"] == five_from_zero["origin"] == boundary(zero), five_from_zero
+        compare("refinement after restored year zero", expected["five"], retain(reader, archives, "five-from-zero", five_from_zero))
+
         if switch_grids:
-            restored, timings["loadFinal"] = switch_running(boundaries, seed, final, slots["final"])
-            match("after switching grids", inspect(boundaries, restored, "replacement-step-16"), final_projection)
+            restored, timings["load-final"] = switch_running(reader, seed, final, slots["final"])
         else:
-            restored, timings["loadFinal"] = load(boundaries, slots["final"], final)
-            match("after loading the Deep Time horizon", location_readings(boundaries, restored), final_reference)
-        entered = enter_day(boundaries, restored)
+            restored, timings["load-final"] = load(reader, slots["final"], final)
+        compare_readback(reader, "final", restored, "step-16")
+        entered = enter_day(reader, restored)
         assert entered["origin"] == boundary(final), entered
-        match("on entering Day Time after a load", location_readings(boundaries, entered, Fraction(0)), day_entry_reference)
-        restored, timings["loadDay"] = load(boundaries, slots["day"], day, Fraction(DAY_SAVE_INTERVAL, 128))
-        match("after loading Day Time", location_readings(boundaries, restored, Fraction(DAY_SAVE_INTERVAL, 128)), day_reference)
-        day_end = day_steps(boundaries, restored, DAY_SAVE_INTERVAL, DAY_END_INTERVAL)
-        assert day_end["origin"] == boundary(day), day_end
-        match("after the exact Day Time second", location_readings(boundaries, day_end, Fraction(1)), day_end_reference)
-    stages["boundaries"] = boundaries.metrics
-    archive_bytes = archives.sizes(("zero", "five", "final", "day"))
-    for checkpoint, suffix in (("zero", "Zero"), ("five", "Five"), ("final", "Final"), ("day", "Day")):
-        assert timings[f"save{suffix}"]["byteCount"] == archive_bytes[checkpoint], (checkpoint, timings, archive_bytes)
+        restored, timings["load-day"] = load(reader, slots["day"], day, DAY_SAVE_SECONDS)
+        compare_readback(reader, "day", restored, "day", day_seconds=DAY_SAVE_SECONDS)
+        later = day_steps(reader, restored, DAY_SAVE_INTERVAL, DAY_END_INTERVAL)
+        assert later["origin"] == boundary(day), later
+        compare("after a resumed Day Time interval", expected["next-day"], retain(reader, archives, "restored-next-day", later))
+    stages["reader"] = reader.metrics
     return {
         "seed": seed,
-        "volumes": 200 * 4**refinement,
+        "initialVolumes": zero["initialPointCount"],
+        "volumesAtFive": five["pointCount"],
         "stages": stages,
         "timings": timings,
-        "archiveBytes": archive_bytes,
+        "archiveBytes": archives.sizes(("zero", "five", "final", "day")),
         "checkpoints": checkpoints,
     }
 
