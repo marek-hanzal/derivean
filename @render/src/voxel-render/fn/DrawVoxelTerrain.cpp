@@ -25,7 +25,7 @@ SDL_GPUGraphicsPipeline* createPipeline(const device::GraphicsDevice& graphics, 
     if (composite) {
         return createOpaquePipeline(
             graphics, {"shader/voxel-render/FlightVoxel.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1},
-            {"shader/voxel-render/CompositeFlightVoxel.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 0, 2},
+            {"shader/voxel-render/CompositeFlightVoxel.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 0, 2},
             {&layout, 1, attributes, 2}, order);
     }
     if (order == DepthOrder::nearAtOne) {
@@ -202,8 +202,8 @@ bool compositeFlightVoxels(device::GraphicsDevice& graphics, SDL_GPUCommandBuffe
                                 camera->verticalAndDepthOffset[3]};
     const SDL_GPUTextureSamplerBinding exterior{graphics.depthTexture(), resources.comparisonSampler()};
     const SDL_GPUTextureSamplerBinding boundary{resources.nextBoundary(), resources.strictComparisonSampler()};
-    const std::array comparisons{exterior, boundary};
-    SDL_BindGPUFragmentSamplers(pass, 1, comparisons.data(), 2);
+    const std::array comparisons{exterior, boundary, resources.firstInterface()};
+    SDL_BindGPUFragmentSamplers(pass, 1, comparisons.data(), comparisons.size());
     SDL_PushGPUFragmentUniformData(commands, 1, comparison.data(), sizeof(comparison));
     const auto record = [&](const std::shared_ptr<const VoxelTerrain>& geometry) {
         if (!geometry || geometry->faces.empty()) {

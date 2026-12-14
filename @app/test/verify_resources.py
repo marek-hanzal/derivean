@@ -32,5 +32,6 @@ if __name__ == "__main__":
                          "matter/OpaqueSurface.vert", "matter/OpaqueSurface.frag",
                          "voxel-render/FlightVoxel.vert", "voxel-render/FlightVoxel.frag",
                          "voxel-render/FlightSurface.vert", "voxel-render/FlightSurface.frag",
-                         "voxel-render/FlightBoundary.frag", "voxel-render/CompositeFlightVoxel.frag",
+                         "voxel-render/FlightInterface.frag", "voxel-render/FlightBoundary.frag",
+                          "voxel-render/CompositeFlightVoxel.frag",
                          "voxel-render/VoxelTerrain.vert", "voxel-render/VoxelTerrain.frag")})

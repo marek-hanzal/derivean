@@ -113,6 +113,7 @@ double checkSlope(GraphicsDevice& graphics, double temperatureKelvin, double edg
                 displaced);
     std::printf("[flight-terrain] page only %u mismatches | combined %u exterior samples | in front of S01 %u\n",
                 isolatedDifferences, fallback, advanced);
+    require(isolatedDifferences == 0 && displaced == 0, "a single inclined surface was mistaken for a second boundary");
     double worst = 0;
     for (std::size_t channel = 0; channel < 3; ++channel) {
         const double change = encode(projected[channel]) - encode(referenceLight[channel]);

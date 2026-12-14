@@ -1,4 +1,5 @@
 #include "voxel-render/fn/VoxelAtlas.hpp"
+#include "terrain-detail/constant/CoverageBudget.hpp"
 #include "voxel-render/constant/VoxelTextureLayout.hpp"
 #include <algorithm>
 #include <cmath>
@@ -45,10 +46,23 @@ bool validTexture(const VoxelMaterialTexture& texture) {
 }
 
 std::optional<std::uint32_t> assignTexture(VoxelTerrain& terrain, VoxelTextureSlots& slots,
-                                           const VoxelMaterial& material) {
+                                           const VoxelMaterial& material, std::span<const ExposedContribution> owners) {
+    static_assert(engine::terrainDetail::maximumSourcePoints <= (1U << 24));
+    // A dominant material can span several tetrahedra. Only a unique positive
+    // exposure is evidence of ownership in an overlapping pair of interfaces.
+    const auto owner = !owners.empty() && std::ranges::all_of(owners,
+                                                              [&](const auto& contribution) {
+                                                                  return contribution.areaSquareMeters == 0 ||
+                                                                         contribution.point == material.sourcePoint;
+                                                              })
+                           ? material.sourcePoint + 1U
+                           : 0U;
     const auto& [reflectanceAndRoughness, emissionAndGloss] = material.texture;
-    const auto [first, last] = slots.equal_range(material.textureIdentifier);
+    const auto [first, last] = slots.byTexture.equal_range(material.textureIdentifier ^ owner);
     for (auto match = first; match != last; ++match) {
+        if (!owners.empty() && slots.owners[match->second] != owner) {
+            continue;
+        }
         const auto firstChannel = terrain.materialTexels.begin() + match->second * channelsPerMaterial;
         if (std::equal(reflectanceAndRoughness.begin(), reflectanceAndRoughness.end(), firstChannel) &&
             std::equal(emissionAndGloss.begin(), emissionAndGloss.end(), firstChannel + ChannelsPerVoxelTexel)) {
@@ -57,13 +71,17 @@ std::optional<std::uint32_t> assignTexture(VoxelTerrain& terrain, VoxelTextureSl
     }
 
     const auto slot = terrain.materialTexels.size() / channelsPerMaterial;
-    if (slot >= MaximumVoxelMaterials) {
+    constexpr auto capacityChannels = MaximumVoxelMaterials * channelsPerMaterial;
+    if (slot >= capacityChannels / (channelsPerMaterial + !owners.empty())) {
         return std::nullopt;
     }
     terrain.materialTexels.insert(terrain.materialTexels.end(), reflectanceAndRoughness.begin(),
                                   reflectanceAndRoughness.end());
     terrain.materialTexels.insert(terrain.materialTexels.end(), emissionAndGloss.begin(), emissionAndGloss.end());
-    return slots.emplace(material.textureIdentifier, static_cast<std::uint32_t>(slot))->second;
+    if (!owners.empty()) {
+        slots.owners.push_back(owner);
+    }
+    return slots.byTexture.emplace(material.textureIdentifier ^ owner, static_cast<std::uint32_t>(slot))->second;
 }
 
 void addExposedFaces(VoxelTerrain& terrain, const Voxel& voxel, std::uint32_t textureSlot) {
@@ -75,10 +93,13 @@ void addExposedFaces(VoxelTerrain& terrain, const Voxel& voxel, std::uint32_t te
     }
 }
 
-void finishAtlas(VoxelTerrain& terrain) {
+void finishAtlas(VoxelTerrain& terrain, const VoxelTextureSlots& slots) {
     constexpr auto channelsPerRow = VoxelTextureWidth * ChannelsPerVoxelTexel;
-    terrain.materialTextureHeight =
-        static_cast<std::uint32_t>((terrain.materialTexels.size() + channelsPerRow - 1) / channelsPerRow);
+    terrain.materialTextureHeight = static_cast<std::uint32_t>(
+        (terrain.materialTexels.size() + slots.owners.size() + channelsPerRow - 1) / channelsPerRow);
     terrain.materialTexels.resize(terrain.materialTextureHeight * channelsPerRow);
+    // Keep the two optical texels unchanged. Owner words grow backward from the
+    // end of the last row, using otherwise unused padding when it fits.
+    std::ranges::copy(slots.owners, terrain.materialTexels.rbegin());
 }
 } // namespace derivean::render

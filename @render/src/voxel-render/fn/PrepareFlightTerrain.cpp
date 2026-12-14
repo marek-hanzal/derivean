@@ -55,7 +55,7 @@ std::expected<std::shared_ptr<const FlightRegion>, std::string> prepareRegion(
         if (!normal || std::abs(world::computeVectorLengthSquared(triangle.outward) - 1) > 1e-6) {
             return std::unexpected("Flight terrain requires unit outward normals");
         }
-        FlightTriangle instance{{}, *normal, material->second};
+        FlightTriangle instance{{}, *normal, material->second, triangle.point};
         for (std::size_t corner = 0; corner < 3; ++corner) {
             const auto offset =
                 coordinates(world::subtractVectors(triangle.cornersMeters[corner], region->originMeters));
@@ -93,7 +93,7 @@ std::expected<void, std::string> prepareNative(FlightTerrain& terrain, const eng
         terrain.native = previous->native;
         return {};
     }
-    auto prepared = prepareVoxelTerrain(geometries, *source.material);
+    auto prepared = prepareVoxelTerrain(geometries, *source.material, VoxelBinding::flight);
     if (!prepared) {
         return std::unexpected(prepared.error());
     }

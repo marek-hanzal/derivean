@@ -104,7 +104,7 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> pack(const Fligh
                 if (!*material || !validTexture((**material).texture)) {
                     return std::unexpected("Invalid material in a flight surface tile");
                 }
-                slot = assignTexture(*output, slots, **material);
+                slot = assignTexture(*output, slots, **material, exposures);
                 if (!slot) {
                     return std::unexpected("Flight page exceeded material atlas capacity");
                 }
@@ -116,7 +116,7 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> pack(const Fligh
             addExposedFaces(*output, Voxel{index, cell.exposedFaces}, *slot);
         }
     }
-    finishAtlas(*output);
+    finishAtlas(*output, slots);
     return output;
 }
 } // namespace
