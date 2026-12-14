@@ -103,6 +103,7 @@ void checkColumn(const initialPlanet::Initialization& initial, unsigned refineme
     const auto control = simulation::test::initialControls::prepareControl(initial.parameters, count);
     const double entropy = control.layers.front().specificEntropyJoulesPerKilogramKelvin.value();
     std::vector<simulation::hydrostatic::GeometryLayer> layers;
+    layers.reserve(count);
     for (const auto& shell : radial.shells) {
         layers.push_back({shell.components, shell.volumeCubicMeters, shell.internalEnergyJoules});
     }
