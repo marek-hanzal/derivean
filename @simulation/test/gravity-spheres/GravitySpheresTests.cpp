@@ -35,6 +35,8 @@ void checkBindingEnergy(int& failures) {
 } // namespace
 } // namespace gravitySpheres
 
+void checkGravityPartition(int& failures);
+
 int runGravitySpheresTests() {
     using namespace gravitySpheres;
     int failures = 0;
@@ -42,6 +44,8 @@ int runGravitySpheresTests() {
     checkRadialField(failures, Shape::shell, shellProbes);
     checkBindingEnergy(failures);
     checkIronPairs(failures);
+    checkGravityPartition(failures);
+
     return failures;
 }
 } // namespace derivean::simulation::test
