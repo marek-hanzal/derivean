@@ -1,9 +1,11 @@
 #include "ui/PlanetStoragePresentationTests.hpp"
+#include "desktop/fn/HandleDesktopEvents.hpp"
 #include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "ui/Player.hpp"
+#include "ui/fn/SaveBeforeQuit.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
-#include "ui/service/SaveBeforeQuit.hpp"
+#include <array>
 
 namespace derivean::application::test {
 namespace {
@@ -11,6 +13,20 @@ using engine::planetRun::Revision;
 using engine::planetStorage::Operation;
 using engine::planetStorage::OperationKind;
 using engine::planetStorage::OperationPhase;
+
+struct QueuedKeys {
+    std::array<SDL_Keycode, 2> keys;
+    std::size_t next = 0;
+
+    bool poll(SDL_Event& event) {
+        if (next == keys.size()) {
+            return false;
+        }
+        event.type = SDL_EVENT_KEY_DOWN;
+        event.key.key = keys[next++];
+        return true;
+    }
+};
 
 void present(const Player& player, const PlanetFrame& frame) {
     player.desktop.updatePlanet(frame);
@@ -122,11 +138,13 @@ void checkStorageReceipts(const Player& player) {
 void checkQuitAfterSave(const Player& player) {
     ui::SaveBeforeQuit quit;
     std::optional<Operation> operation{Operation{1, OperationKind::save, OperationPhase::pending, {}, {}}};
-    require(!ui::allowQuit(quit, operation) && !ui::allowDeferredQuit(quit, operation),
-            "quit ended the session while a save was pending");
+    require(!ui::allowQuit(quit, operation) && !ui::allowDeferredQuit(quit, operation) &&
+                !ui::needsQuitFailurePresentation(quit, operation),
+            "a pending save allowed quit or called for a save error window");
     operation->phase = OperationPhase::succeeded;
-    require(ui::allowDeferredQuit(quit, operation) && ui::holdsStorageForQuit(quit),
-            "a successful write failed to release deferred quit with its result protected");
+    require(ui::allowDeferredQuit(quit, operation) && ui::holdsStorageForQuit(quit) &&
+                !ui::needsQuitFailurePresentation(quit, operation),
+            "a successful write held quit or called for a save error window");
     quit = {};
 
     operation->number = 2;
@@ -135,12 +153,14 @@ void checkQuitAfterSave(const Player& player) {
     operation->phase = OperationPhase::failed;
     require(!ui::allowDeferredQuit(quit, operation) && !ui::allowQuit(quit, operation),
             "a failed write released quit before its error reached the window");
-    require(ui::holdsStorageForQuit(quit), "the failed save was released before the window presented it");
+    require(ui::holdsStorageForQuit(quit) && ui::needsQuitFailurePresentation(quit, operation),
+            "the failed save was released or could not ask the window to present it");
     ui::acknowledgeSaveFailure(quit, operation->number - 1);
     require(ui::holdsStorageForQuit(quit), "presenting another failure released the saved operation");
     ui::acknowledgeSaveFailure(quit, operation->number);
-    require(!ui::holdsStorageForQuit(quit) && !ui::allowDeferredQuit(quit, operation) && ui::allowQuit(quit, operation),
-            "a presented failure must require a new quit request");
+    require(!ui::holdsStorageForQuit(quit) && !ui::allowDeferredQuit(quit, operation) &&
+                !ui::needsQuitFailurePresentation(quit, operation) && ui::allowQuit(quit, operation),
+            "a presented failure must require a new quit request without raising the window again");
     operation->number = 3;
     require(!ui::allowQuit(quit, operation), "an earlier failure authorized an unseen failure");
     operation->kind = OperationKind::load;
@@ -157,9 +177,10 @@ void checkQuitAfterSave(const Player& player) {
     player.update();
     player.refocus();
     // The test controller never prepares player storage. F5 thus fails before the worker can write.
-    player.key(SDLK_F5);
-    player.key(SDLK_ESCAPE);
-    require(player.desktop.running(), "Escape closed the window after an immediate F5 refusal");
+    QueuedKeys saveThenQuit{{SDLK_F5, SDLK_ESCAPE}};
+    require(handleDesktopEvents(saveThenQuit, player.desktop) && saveThenQuit.next == 2 && player.desktop.running() &&
+                player.desktop.quitFailureNeedsPresentation(),
+            "F5 followed by Escape failed to hold quit for the save refusal");
     player.press("quit");
     require(player.desktop.running(), "Quit closed the window after an immediate F5 refusal");
     SDL_Event event{};
@@ -184,7 +205,9 @@ void checkQuitAfterSave(const Player& player) {
     require(!releasedLoad && releasedLoad.error() == "Planet storage is unavailable",
             "presenting the failure did not restore storage commands");
     require(player.desktop.running(), "presenting the refusal closed the window without a new quit request");
-    player.key(SDLK_ESCAPE);
-    require(!player.desktop.running(), "a deliberate quit failed after presenting the save refusal");
+    require(!player.desktop.quitFailureNeedsPresentation(), "a presented refusal still asked to raise the window");
+    QueuedKeys quitThenSave{{SDLK_ESCAPE, SDLK_F5}};
+    require(handleDesktopEvents(quitThenSave, player.desktop) && quitThenSave.next == 1 && !player.desktop.running(),
+            "Escape failed to quit or processed the later F5 in the same event batch");
 }
 } // namespace derivean::application::test
