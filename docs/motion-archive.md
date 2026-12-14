@@ -61,16 +61,37 @@ a single geometry proves that the entire preceding history was simulated.
 ## Controls and limits
 
 [CheckRestoredAmplitude](../@engine/test/planet-restoration/CheckRestoredAmplitude.cpp)
-moves 1/4096 of each component and the internal energy of owner 199 to
-owner 100 on a 200-owner test geometry. Both have the same composition
-and different layers of origin. The test starts at k = 0 with zero mixing
-amplitude and unchanged global stocks. It requires different pressures
-from the respective neighbors, exact S04 energies and S05 masses, and
-byte-identical recapture after normalizing the run identity. The next
-10 s interval must commit. On d60a1077 the former fixed layer check rejected
-this input because layer 2 held 1.5070552652 × 10²⁴ kg while the radial
-sampling rule predicted 1.5070397734 × 10²⁴ kg. The control tests the
-persistence contract independently of the S07 solver.
+starts with a single S07 solve for 200 owners at k = 0 and zero mixing.
+It compares the recovered pressure to `pressurePascalsByPoint` for every
+owner using the 0.05 Pa [S07 recovery budget](../@simulation/src/initial-planet/fn/VerifyEquilibrium.cpp).
+On macOS arm64 with the e1a9bf02 S07 implementation the maximum difference
+was 0.0072174072265625 Pa at point 80. The expected pressure there was
+102,527,953,521.5331 Pa and the restored pressure was 102,527,953,521.54031 Pa.
+This is the numerical inversion of S01, separate from the bit-exact replay
+of a previously evaluated S04 state. The test also requires exact S04
+internal energies and S05 source masses, and byte-identical recapture
+after normalizing the run identity.
+
+A separate input exchanges equal amounts of Fe and Mg₂SiO₄ between owners
+0 and 20 across two layers without changing either owner's mass. After
+10 s [the subdivision check](../@engine/test/planet-restoration/CheckRestoredGeometry.cpp)
+selects an edge with a common representable split among all its owners,
+applies S09e, extends the layer links and round-trips that private inventory
+at the same instant. On the 980a9e2e start this selected six incident owners,
+taking the moving inventory from 200 to 206 tetrahedra. Transferring 1/4096 of each component from owner 199
+to owner 100 in a separate subdivided control preserves both global stocks
+but violates the mass shares of layers 2 and 3. This must fail.
+
+In the same control, mutate the actual v2 bytes of the first owner's
+Fe mass, Mg₂SiO₄ mass and both masses with opposite changes that preserve
+the exact total. Two further copies set only the specific internal energy
+to ±10¹⁸ J/kg. Each edit must first fail the original CRC. After recomputing
+the CRC, the general v2 reader must recover precisely the edited values.
+Production recovery must reject the first three for incorrect component
+stocks and the last two for exceeding the S04 material domain. The test
+repeats this for zero and nonzero mixing amplitude at k = 0 and for mixed
+matter moving at k = 1 (10 s). Recapturing the retained boundary must still
+give the original bytes.
 
 [CheckRestoredPlanet](../@engine/test/planet-restoration/CheckRestoredPlanet.cpp)
 constructs a separate recovery input with two successive five-owner edge
