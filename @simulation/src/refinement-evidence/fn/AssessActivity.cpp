@@ -1,7 +1,7 @@
 #include "refinement-evidence/fn/AssessActivity.hpp"
+#include "refinement-evidence/fn/ValidActivitySource.hpp"
 #include "refinement-evidence/schema/ActivityAssessment.hpp"
 #include "refinement-evidence/schema/ActivityEvidence.hpp"
-#include "refinement-evidence/schema/ActivitySource.hpp"
 #include <cmath>
 #include <expected>
 #include <span>
@@ -9,19 +9,8 @@
 
 namespace derivean::simulation::refinement {
 namespace {
-bool validSource(ActivitySource source) {
-    switch (source) {
-    case ActivitySource::materialRange:
-    case ActivitySource::interfaceLoad:
-    case ActivitySource::incomingTransfer:
-    case ActivitySource::internalEvolution:
-        return true;
-    }
-    return false;
-}
-
 std::expected<ActivityAssessment, std::string> assessSignal(const ActivityEvidence& signal) {
-    if (!validSource(signal.source) || !std::isfinite(signal.strictThreshold) ||
+    if (!validActivitySource(signal.source) || !std::isfinite(signal.strictThreshold) ||
         (signal.maximumLower && !std::isfinite(*signal.maximumLower)) ||
         (signal.maximumUpper && !std::isfinite(*signal.maximumUpper)) ||
         (signal.maximumLower && signal.maximumUpper && *signal.maximumLower > *signal.maximumUpper)) {
