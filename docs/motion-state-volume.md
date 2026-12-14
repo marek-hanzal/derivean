@@ -25,7 +25,7 @@ range. If unsupported, try both ends and interior dyadic subdivisions through
 32 parts until a supported point is found. The first pressure increment is
 h = max(10⁴ Pa, 10⁻⁶ p) toward the requested volume. Subsequent secants
 require a decreasing volume and an estimate inside the remaining interval.
-An overshoot may test the pressure ceiling itself. Bisect at least every
+On overshoot test the corresponding pressure limit once. Bisect at least every
 fourth iteration, splitting first at the solidus intersection if crossed.
 [Brent (1971), §§2–3](credits.md#equilibrium-of-condensed-mixtures) motivates
 safeguarding the interpolation. The periodic rule follows the S04 solver.
@@ -79,6 +79,22 @@ the phase shares vary. Kₛ is exactly zero and U changes by −p ΔV. The query
 uses the section slope at its ends too. Outside the section the regular
 branches have positive stiffness.
 
+The two isolated **entropy extrema** are single vertices. The ordinary
+pressure and entropy query already resolves each one. The section calculation
+also returns its unique phase and energy. At these vertices the zero-width
+section admits no finite volume redistribution. Use the regular one-sided
+slopes for Kₛ.
+
+Just inside an extremum the two section volumes can round to the same
+binary64 number. A trace mineral can also leave the entropy endpoints
+indistinguishable. A phase choice at this precision would be arbitrary.
+When the exact section is ambiguous, evaluate the nearest representable
+pressure on each side independently. On a stable branch V decreases with p.
+Only if the target lies above both volumes or below both volumes by more
+than the full S04 volume budget (32 epsilons of V) continue on the indicated
+side, using that neighbour's actual pressure and state. Otherwise retain
+the ambiguity. No phase share or modulus is assigned to an unresolved split.
+
 ## Reproduction and error scales
 
 Run `mise run test-core --only motionMaterial`. The [volume tests](../@simulation/test/motion-material/IsentropicVolumeChecks.cpp)
@@ -109,6 +125,40 @@ to the lower-pressure state plus constant-pressure work within 64 epsilons
 of U for the two phase combinations and work arithmetic. The omitted
 curvature over the 1 Pa approach is of order V (1 Pa)²/(2 Kₛ), below
 10⁻¹⁵ J. Recover both exterior pressures within 0.01 Pa and require Kₛ > 0.
+
+### Physical pressure limits
+
+At the occupied minimum use 1 kg pure [iron](iron.md) at 298.15 K and
+1.62929603264 × 10⁻⁶⁰ Pa or 1 kg pure [Mg₂SiO₄](forsterite.md) at 1900 K
+and 10.4 Pa. Start at 1 GPa. Recover the exact endpoint and a positive
+one-sided modulus. At the same entropy compress by one part per million
+and require a pressure rise. Expansion by that amount must fail.
+
+At `c060a34a` count iterations of the pressure loop for the rejected expansion.
+The Fe case took all 256 iterations and Mg₂SiO₄ took 80. Testing each limit
+once on overshoot reduced both to three. An unsupported temperature at that
+pressure still requires a search on the covered side. Neither law permits
+the zero-pressure reference as an occupied state.
+
+### Crossing a section that collapses under rounding
+
+The [vertex checks](../@simulation/test/motion-material/IsentropicVertices.cpp)
+use 1 kg pure Mg₂SiO₄. At p* the cold and hot entropies are 297.89626084821526
+and 645.66163289935503 J/(kg K). Compare the moduli with the independent
+±2⁻²¹ work calculation above. The two estimates were 644.396 and 791.287 GPa,
+within 5.1 × 10⁻⁷ relative of the control. Move each entropy one representable
+step toward the intermediate solid. Generate V at 130 and 150 GPa in turn,
+using the opposite pressure as the hint.
+
+At `c060a34a` both crossings failed from each side. The same failure occurs
+with a condensed reference of 2397.2322053155085 K giving
+645.6616328993548 J/(kg K) and V = 0.00019445381839561655 m³ at 150 GPa.
+The corrected pressure differed by 0.00058 Pa. The extreme entropy values
+themselves passed the public inversion before the change. The direct section
+calculation had rejected both. With 1 kg Fe plus 10⁻²⁰ kg Mg₂SiO₄, even
+the extreme totals coincide. Test that the exact query stays ambiguous
+and both crossings still recover regular states. These are arithmetic
+stress cases, independent of any claim about achievable planetary pressure.
 
 ### CPU measurements on macOS arm64
 

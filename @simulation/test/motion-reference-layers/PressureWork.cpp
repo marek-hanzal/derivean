@@ -50,9 +50,12 @@ void checkUnresolvedGeometry() {
     const std::array volumes{points.front().extent, points.back().extent};
     const auto layout = checked(motion::motionLayout(volumes), "layout for unresolved pressure work");
     const auto start = checked(world::makeMatterView(points, 474, layout), "store unresolved pressure work");
-    const auto result =
-        motion::advanceMotion(start, 475, 1.e-9, motion::recoverMotionMaterial, {}, {.maximumSubsteps = 1});
-    require(!result && result.error().point == 0 && start->fields->revision == 474,
+    const auto result = motion::advanceMotion(start, 475, 1.e-9);
+    require(!result && result.error().point == 0 && !result.error().retrySeconds &&
+                result.error().elapsedSeconds == 1.e-9 && result.error().reason.contains("coordinate resolution") &&
+                start->fields->revision == 474 &&
+                start->fields->extents.front().cornersMeters == volumes.front().cornersMeters &&
+                start->fields->internalEnergyJoules.front() == points.front().internalEnergyJoules,
             "neighbour masked pressure work on a stationary tetrahedron");
 }
 } // namespace

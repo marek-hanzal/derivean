@@ -63,8 +63,12 @@ identifies the mixing algorithm and stays fixed as matter revisions advance.
 At the initial boundary the worker evaluates the forces using the
 [same motion law](motion-run.md) used for a moving planet. This binds the
 endpoint pressure and gravity accelerations to the original S08 inventory.
-At zero elapsed duration there is no interval work. The initial hydrostatic
-construction and seeded exchange finish here.
+After the last S08 batch has joined, S05 borrows the same queue for
+[bounded batches of pairs](../@simulation/src/motion-gravity/fn/EvaluateMotionGravity.cpp).
+The caller reduces the results in source order. The callback expires on
+return. A stage inside a scheduled S03 node uses the serial pair loop to
+avoid submitting work to an already active queue. At zero elapsed duration
+there is no interval work.
 
 For each following boundary the worker prepares one exact S03 transition.
 [PlanetModel](../@engine/src/planet-run/fn/PlanetModel.cpp) seeds a private
@@ -116,6 +120,25 @@ can finish. Cancellation leaves the physical arithmetic unchanged. A late
 result or error from a superseded run is discarded even if work finished
 before noticing cancellation. Destruction wakes and joins the coordinator
 before releasing the queue and model. See the [C++ thread and mutex contract](credits.md#sample-execution-and-transfers).
+
+## Initial force evaluation
+
+On the S07/S08 inventory at `7b912916`, use a release CPU build on macOS
+arm64, seed 42, four shells, 200 volumes, amplitude 0.01 and 10 s roots.
+Retain the same initial S08 matter for all four calls to
+[evaluateStage](../@simulation/src/planet-motion-stage/fn/EvaluateStage.cpp).
+Use the production material provider and alternate serial, two participants,
+two participants and serial. Time the entire instantaneous stage, excluding
+S08. The shared host gave 0.826, 0.416, 0.518 and 0.863 s wall time and
+0.373, 0.393, 0.361 and 0.365 s process CPU time, respectively.
+
+Each parallel call scheduled 19,900 pairs in five batches. Compare the
+[S05 scalar and vector representations](../@simulation/test/motion-gravity/SameGravity.hpp)
+including every corner force against the first call. All bits matched.
+Requesting cancellation after the first batch returned a failed stage.
+With the two-participant worker, reloading the initial v2 inventory and
+recomputing its serial stage preserved the published mechanics and
+accelerations. These measurements cover the initial stage only.
 
 ## CPU observations before partitioning
 

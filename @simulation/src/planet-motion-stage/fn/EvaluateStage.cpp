@@ -7,7 +7,7 @@
 
 namespace derivean::simulation::motion {
 std::expected<MotionStage, MotionError> evaluateStage(const world::MatterView& matter, MaterialProvider provider,
-                                                      std::stop_token cancellation) {
+                                                      std::stop_token cancellation, const GravityBatch& gravityBatch) {
     if (cancellation.stop_requested()) {
         return std::unexpected(MotionError{"motion cancelled"});
     }
@@ -34,7 +34,7 @@ std::expected<MotionStage, MotionError> evaluateStage(const world::MatterView& m
             return std::unexpected(MotionError{"motion requires finite nonnegative pressure and sound speed", point});
         }
     }
-    auto gravity = evaluateMotionGravity(matter->fields, cancellation);
+    auto gravity = evaluateMotionGravity(matter->fields, cancellation, gravityBatch);
     if (!gravity) {
         return std::unexpected(gravity.error());
     }

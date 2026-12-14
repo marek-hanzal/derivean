@@ -110,6 +110,44 @@ void checkTransverseMotion(int& failures) {
     }
 }
 
+void checkFreeIron(int& failures, const world::MaterialPointInput& first, world::MaterialPointInput second) {
+    for (auto& corner : second.extent.cornersMeters) {
+        corner.coordinateX -= first.extent.cornersMeters[1].coordinateX;
+    }
+    const std::array owners{first, second};
+    for (std::size_t count : {1, 2}) {
+        const auto extents = std::array{first.extent, second.extent};
+        const auto layout = motion::motionLayout(std::span(extents).first(count));
+        requireSimulationCondition(failures, layout.has_value(), "index free iron volumes");
+        if (!layout) {
+            continue;
+        }
+        const auto start = world::makeMatterView(std::span(owners).first(count), 0, *layout);
+        requireSimulationCondition(failures, start.has_value(), "store free iron volumes");
+        if (!start) {
+            continue;
+        }
+        const auto step =
+            motion::advanceMotion(*start, 1, 0.01, motion::recoverMotionMaterial, {}, {.maximumSubsteps = 1});
+        if (!step) {
+            requireSimulationCondition(failures, false, step.error().reason.c_str());
+            continue;
+        }
+        for (std::size_t point = 0; point < count; ++point) {
+            const auto& work = step->report.work.at(point);
+            requireSimulationCondition(failures,
+                                       work.pressureImpulseKilogramMetersPerSecond == Vector3Double{} &&
+                                           work.pressureWorkJoules < 0 && work.gravityWorkJoules != 0,
+                                       "free iron expands against self-gravity without a resultant pressure impulse");
+            const auto impulse = work.gravityImpulseKilogramMetersPerSecond;
+            requireSimulationCondition(failures,
+                                       count == 1 ? impulse == Vector3Double{}
+                                                  : (point == 0 ? impulse.coordinateX < 0 : impulse.coordinateX > 0),
+                                       "only the distant owner attracts the whole iron volume");
+        }
+    }
+}
+
 void checkTranslatingIron(int& failures) {
     // Freeze the S04 fixture fields at 32.7 GPa, 2700 K before changing the inertial frame.
     // The pair shares the entire face at X = 0. See docs/motion-balance.md.
@@ -135,6 +173,7 @@ void checkTranslatingIron(int& failures) {
     for (double speed : {0., 10000.}) {
         first.momentumKilogramMetersPerSecond.coordinateZ = massKilograms * speed;
         second.momentumKilogramMetersPerSecond = first.momentumKilogramMetersPerSecond;
+        checkFreeIron(failures, first, second);
         const auto start = world::makeMatterView(std::array{first, second}, 0, *layout);
         requireSimulationCondition(failures, start.has_value(), "store two comoving liquid iron volumes");
         if (!start) {

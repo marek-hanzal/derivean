@@ -57,16 +57,16 @@ PlanetControl::Result editSection(inspection::View& view, const inspection::Sour
 }
 } // namespace
 
-PlanetControl::Result editPlanetView(PlanetControl& planet, const nlohmann::json& arguments) {
+PlanetControl::Result editPlanetView(PlanetControl& planet, const nlohmann::json& arguments,
+                                     const std::shared_ptr<const engine::planetRun::Snapshot>& snapshot) {
     if (planet.localTerrainActive()) {
         return std::unexpected("Return to the globe or cut to edit that view, or use game_set_local_view.");
     }
-    const auto status = planet.read();
-    if (!status.snapshot) {
+    if (!snapshot) {
         return std::unexpected("There is no planet available for inspection.");
     }
     // Stage a complete edit on one retained sample. A failed pick, depth or cut cannot leave a partial edit.
-    const auto source = planetSource(*status.snapshot);
+    const auto source = planetSource(*snapshot);
     auto view = planet.view();
     view.longitudeRadians = arguments.value("longitudeRadians", view.longitudeRadians);
     view.latitudeRadians = arguments.value("latitudeRadians", view.latitudeRadians);
