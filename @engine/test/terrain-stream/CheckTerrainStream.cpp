@@ -10,6 +10,7 @@
 #include "voxel-stream/fn/Source.hpp"
 #include <atomic>
 #include <future>
+#include <numeric>
 #include <thread>
 
 namespace derivean::engine::test {
@@ -58,10 +59,12 @@ terrainStream::TerrainStatus settled(TerrainStream& stream) {
     }
 }
 
-// These tests control the timing and result of the LOD stage. Actual surface and void checks use S09b and Jolt.
-terrainDetail::Selection nearWindow(const Coverage&, const camera::FlightView&,
+// Fix only the selected area. Exercise the production exterior, S09b native grid and Jolt on the same commits.
+terrainDetail::Selection nearWindow(const Coverage& coverage, const camera::FlightView&,
                                     std::span<const voxelStream::RegionCoordinate>) {
-    return {{}, {{0, 0, 0}, {1, 0, 0}}, 900};
+    std::vector<std::size_t> visible(coverage.regions.size());
+    std::iota(visible.begin(), visible.end(), 0);
+    return {std::move(visible), {{0, 0, 0}, {1, 0, 0}}, 900};
 }
 
 void checkStanding() {
@@ -71,7 +74,7 @@ void checkStanding() {
             ++builds;
             require(!previous || previous->source.revision.revision + 1 == source.revision.revision,
                     "worker lost the preceding complete coverage");
-            return Coverage{source, {}};
+            return terrainDetail::buildCoverage(source, previous);
         },
         nearWindow);
     for (std::uint64_t revision = 1; revision <= 5; ++revision) {
@@ -84,6 +87,11 @@ void checkStanding() {
                     frame->coverage->source == *voxelStream::sourceFrom(snapshot) && frame->nativeFrame &&
                     frame->nativeFrame->source == frame->coverage->source && frame->nativeFrame->collision,
                 "stationary eye mixed terrain, time, source or collision");
+        const double left = revision % 2 == 0 ? 2 : 0;
+        require(frame->visibleRegions.size() == 1 && frame->coverage->regions.size() == 1 &&
+                    frame->coverage->regions.front()->bounds.lowerMeters.coordinateX == left &&
+                    frame->coverage->regions.front()->bounds.upperMeters.coordinateX == left + 1,
+                "distant geometry retained a vacated region or omitted the new one");
         for (const double location : {0.75, 2.75}) {
             const auto ray = frame->nativeFrame->collision->castRay({location, 0.5, 1.5}, {location, 0.5, 0.1});
             const bool occupied = (location < 2) == (revision % 2 == 1);
@@ -114,7 +122,7 @@ void checkReplacement() {
                 cancelled.store(stop.stop_requested());
             }
             require(source.revision.runIdentity == 517 || !previous, "new run inherited previous coverage");
-            return Coverage{source, {}};
+            return terrainDetail::buildCoverage(source, previous);
         },
         nearWindow);
     const auto first = sample(1);
@@ -153,7 +161,7 @@ void checkContinuous() {
             } else {
                 require(previous->source.revision.revision == 1, "continuous input starved the admitted frame");
             }
-            return Coverage{source, {}};
+            return terrainDetail::buildCoverage(source, previous);
         },
         nearWindow);
     const auto first = sample(1);
@@ -174,7 +182,7 @@ void checkContinuous() {
 void checkRejection() {
     TerrainStream stream(
         [](const Source& source, const Coverage* previous, std::stop_token) {
-            Coverage result{source, {}};
+            Coverage result = checked(terrainDetail::buildCoverage(source, previous));
             if (source.revision.revision == 2) {
                 result.storageBytes = terrainStream::maximumCoverageBytes + 1;
             } else if (source.revision.revision == 3) {
