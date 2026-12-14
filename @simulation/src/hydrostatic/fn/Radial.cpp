@@ -51,6 +51,14 @@ std::expected<void, RadialError> integrateVolume(RadialIteration& iteration, std
                 return std::unexpected(std::move(failure));
             }
 
+            // A constrained equilibrium can lie off the trial isobar. Both half-shell checks must
+            // use the actual material pressure, while the next trial still comes from gravity.
+            if (material->pressurePascals) {
+                if (!(*material->pressurePascals > 0) || !std::isfinite(*material->pressurePascals)) {
+                    return std::unexpected(shellError(shell, diagnostics, "Invalid occupied material pressure in Pa"));
+                }
+                shell.pressurePascals = *material->pressurePascals;
+            }
             shell.volumeCubicMeters = kilograms * material->specificVolumeCubicMetersPerKilogram;
             shell.internalEnergyJoules = kilograms * material->specificInternalEnergyJoulesPerKilogram;
             if (!(shell.volumeCubicMeters > 0) || !std::isfinite(shell.volumeCubicMeters) ||
