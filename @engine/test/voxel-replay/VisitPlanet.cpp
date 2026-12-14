@@ -1,0 +1,111 @@
+#include "VisitPlanet.hpp"
+#include "planet-restart/FieldEvidence.hpp"
+#include "planet-run/RunExpectations.hpp"
+#include "planet-view/fn/PlanetView.hpp"
+#include "voxel-collision/service/CollisionSnapshot.hpp"
+#include "voxel-control/StreamChecks.hpp"
+#include "voxel-stream/fn/RegionCoordinates.hpp"
+#include "voxel-stream/fn/Source.hpp"
+#include "voxel-view/fn/VoxelView.hpp"
+
+namespace derivean::engine::test::voxelReplay {
+namespace {
+using namespace voxelGrid;
+using planetChecks::accept;
+using planetChecks::checked;
+using planetRestart::FieldEvidence;
+
+void observeCoordinate(FieldEvidence& evidence, VoxelIndex index, const Geometry& geometry) {
+    evidence.field("voxel.X", "index", index.coordinateX);
+    evidence.field("voxel.Y", "index", index.coordinateY);
+    evidence.field("voxel.Z", "index", index.coordinateZ);
+    const auto* voxel = findVoxel(geometry, index);
+    evidence.field("voxel.occupied", "boolean", voxel != nullptr);
+    if (!voxel) {
+        return;
+    }
+    evidence.field("voxel.exposedFaces", "mask", voxel->exposedFaces);
+    const auto volume = volumeContributions(geometry, *voxel);
+    evidence.field("voxel.volumeSources", "count", volume.size());
+    for (const auto& source : volume) {
+        evidence.field("voxel.source.point", "point", source.point);
+        evidence.field("voxel.source.volume", "m³", source.occupiedCubicMeters);
+        evidence.field("voxel.source.fraction", "share", source.fractionOfPoint);
+    }
+    const auto exposed = exposedContributions(geometry, *voxel);
+    evidence.field("voxel.exposedSources", "count", exposed.size());
+    for (const auto& source : exposed) {
+        evidence.field("voxel.exposure.point", "point", source.point);
+        evidence.field("voxel.exposure.area", "m²", source.areaSquareMeters);
+    }
+}
+
+void observeFrame(FieldEvidence& evidence, const voxelStream::Frame& frame) {
+    std::vector<GeometryView> regions;
+    for (const auto& entry : frame.regions) {
+        require(entry.status == voxelStream::RegionStatus::ready && entry.product && entry.product->geometry &&
+                    entry.product->geometry->matter == frame.source.matter,
+                "a region was not ready on the same committed sample as the frame");
+        regions.push_back(entry.product->geometry);
+    }
+    std::ranges::sort(regions, {}, [](const auto& region) {
+        return region->box.lower;
+    });
+    evidence.field("regions", "count", regions.size());
+    for (const auto& region : regions) {
+        evidence.member = 0;
+        const auto [lower, upper] = region->box;
+        for (auto layer = lower.coordinateZ; layer < upper.coordinateZ; ++layer) {
+            for (auto row = lower.coordinateY; row < upper.coordinateY; ++row) {
+                for (auto column = lower.coordinateX; column < upper.coordinateX; ++column) {
+                    observeCoordinate(evidence, {column, row, layer}, *region);
+                    ++evidence.member;
+                }
+            }
+        }
+        ++evidence.region;
+    }
+}
+
+void observePick(FieldEvidence& evidence, const voxelView::Projection& projection, const voxelStream::Frame& frame) {
+    const auto ray = checked(voxelView::pixelRay(projection, 160, 160));
+    const auto pick = voxelView::pick(ray, frame.collision.get());
+    const auto& reading = pick.matter;
+    require(reading.status == voxelCollision::CollisionStatus::hit && reading.contact,
+            "the center ray missed the requested planetary terrain");
+    const auto& hit = *reading.contact;
+    evidence.field("pick.voxel.X", "index", hit.voxel.coordinateX);
+    evidence.field("pick.voxel.Y", "index", hit.voxel.coordinateY);
+    evidence.field("pick.voxel.Z", "index", hit.voxel.coordinateZ);
+    evidence.field("pick.face", "face", static_cast<int>(hit.face));
+    evidence.field("pick.distance", "m", hit.distanceMeters);
+    evidence.vector("pick.position", "m", hit.positionMeters);
+    require(!hit.hasVerifiedSupport, "the production projection asserted verified support");
+}
+} // namespace
+
+void visitPlanet(const std::filesystem::path& directory, const std::shared_ptr<const planetRun::Snapshot>& snapshot,
+                 voxelStream::RegionStream& stream, Site site, std::uint64_t selection, bool record) {
+    const planetView::Source planet{snapshot->sample->matter, snapshot->material, snapshot->mechanics,
+                                    snapshot->reference};
+    const planetView::View globe{.longitudeRadians = 0,
+                                 .latitudeRadians = site == Site::northPole ? std::numbers::pi / 2 : 0};
+    const auto globePick = checked(planetView::pick(planet, globe, 1, 0.5, 0.5));
+    auto camera = checked(voxelView::makeView(planet, globePick));
+    camera = checked(voxelView::zoom(camera, 8));
+    const auto projection = checked(voxelView::project(camera, 321, 321));
+    const auto coordinates =
+        checked(voxelStream::regionsCovering(voxelView::visibleBounds(projection), camera.surfaceMeters));
+    const auto source = voxelStream::sourceFrom(snapshot);
+    require(source.has_value(), "visit source is missing the committed S01 or S04 snapshot");
+    accept(stream.request(*source, selection, coordinates));
+    const auto frame = voxelControl::readyFrame(stream, *source, selection);
+    const auto filename = site == Site::northPole ? "north-pole.voxels" : "reference-meridian.voxels";
+    FieldEvidence evidence{directory / filename, record};
+    observeFrame(evidence, *frame);
+    observePick(evidence, projection, *frame);
+    evidence.finish();
+    stream.deactivate();
+    require(!stream.read(), "the stream still has a published frame after leaving the site");
+}
+} // namespace derivean::engine::test::voxelReplay
