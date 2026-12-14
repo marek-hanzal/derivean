@@ -6,7 +6,7 @@
 
 namespace derivean::engine::planetRun {
 [[nodiscard]] inline std::expected<std::uint64_t, std::string> restoredRunIdentity(std::uint64_t firstAvailable,
-                                                                                    std::uint64_t origin) {
+                                                                                   std::uint64_t origin) {
     if (firstAvailable != origin) {
         return firstAvailable;
     }
