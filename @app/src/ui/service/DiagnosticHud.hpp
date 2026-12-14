@@ -51,6 +51,14 @@ class DiagnosticHud final : public Rml::EventListener {
         return inspectorVisible_;
     }
 
+    [[nodiscard]] bool setupVisible() const noexcept {
+        return setupVisible_;
+    }
+
+    [[nodiscard]] bool helpVisible() const noexcept {
+        return helpVisible_;
+    }
+
     [[nodiscard]] std::uint32_t widthPixels() const noexcept {
         return viewportWidthPixels_;
     }
