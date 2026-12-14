@@ -65,13 +65,19 @@ def main():
         else:
             report["otherSeed"] = other_seed(game, player)
             restart(game, player["initial"]["readings"][0])
-            resolution(game, options.refined)
+            extra_probes = resolution(game, options.refined)
     report["visual"] = game.metrics
     if not options.window_from:
         with observe(binary, directory / "control", render=False) as control:
             no_display(control, player)
         report["control"] = control.metrics
-        compare_engine(options.engine.resolve(), directory, player["start"], player["initial"]["readings"][0])
+        # Compare all historical fixed sites with direct CPU reads on the current initialization.
+        checks = [(player["start"], reading) for reading in player["initial"]["readings"]]
+        other = report["otherSeed"]
+        checks.extend((other["start"], reading) for reading in other["readings"])
+        for identity, reading in checks + extra_probes:
+            filename = f"engine-{identity['seed']}-{identity['initialPointCount']}-{reading['point']}.json"
+            compare_engine(options.engine.resolve(), directory, identity, reading, filename=filename)
     (directory / "results.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     print("Verified", report["mode"], game.metrics, flush=True)
 
