@@ -12,6 +12,8 @@
 #include "planet-run/CheckPlanetRun.hpp"
 #include "planet-storage/CheckPlanetStorage.hpp"
 #include "seeded-planet/CheckSeededPlanet.hpp"
+#include "terrain-detail/CheckTerrainDetail.hpp"
+#include "terrain-detail/MeasureTerrainDetail.hpp"
 #include "thermodynamic-graph/CheckThermodynamicGraph.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include "voxel-control/CheckVoxelControls.hpp"
@@ -64,6 +66,9 @@ int main(int argumentCount, char* arguments[]) {
         if (options.size() == 1 && std::string_view(options.front()) == "--planet-controls") {
             return derivean::engine::test::checkPlanetControls() ? 0 : 1;
         }
+        if (options.size() == 1 && std::string_view(options.front()) == "--measure-terrain-detail") {
+            return derivean::engine::test::measureTerrainDetail() ? 0 : 1;
+        }
         const bool passed = std::string_view(options.front()).starts_with("--seeded")
                                 ? derivean::engine::test::checkSeededPlanet(options)
                                 : derivean::engine::test::checkInitialPlanet(options);
@@ -81,6 +86,7 @@ int main(int argumentCount, char* arguments[]) {
     std::printf("Worker joined, camera %s, Jolt registration and shutdown %s\n", camera ? "PASS" : "FAIL",
                 registration ? "PASS" : "FAIL");
     const bool queue = derivean::engine::test::checkWorkQueue();
+    const bool terrain = derivean::engine::test::checkTerrainDetail();
     const bool activation = derivean::engine::test::checkActivation();
     const bool execution = derivean::engine::test::checkExecution();
     const bool acceptance = derivean::engine::test::checkCalculationAcceptance();
@@ -103,5 +109,5 @@ int main(int argumentCount, char* arguments[]) {
     const bool passed = camera && registration && queue && activation && execution && acceptance && thermodynamics &&
                         gravity && hydrostatic && planet && planetArchive && planetFile && planetRestoration &&
                         planetStorage && voxelControls;
-    return passed ? 0 : 1;
+    return passed && terrain ? 0 : 1;
 }
