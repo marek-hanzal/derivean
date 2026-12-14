@@ -148,7 +148,7 @@ void checkSurfaceStream() {
         auto tile = std::make_shared<const SurfaceTile>(checked(terrainDetail::buildSurfaceTile(current, corner)));
         require(terrainStream::addSurface(initial, tile), "control tile did not fit");
     }
-    const auto previous = terrainStream::sortedSurface(std::move(initial));
+    const auto previous = terrainStream::sortedSurface(initial);
     for (const auto& tile : previous->tiles) {
         require(terrainStream::reuseSurface(*previous, tile->box.lower, current.source) == tile,
                 "stationary source failed to retain identical surface handles");

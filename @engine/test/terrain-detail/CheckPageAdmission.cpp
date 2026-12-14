@@ -10,11 +10,13 @@ using terrainStream::addSurface;
 using terrainStream::SurfaceSet;
 
 // Synthetic charges exercise exact resource boundaries without allocating the limit.
-SurfaceSet::Tile charge(std::int64_t column, std::size_t storage, std::size_t faces, std::size_t slots = 1) {
+SurfaceSet::Tile charge(std::int64_t column, std::size_t storage, std::size_t faces, std::size_t slots = 1,
+                        std::size_t extraChannels = 0) {
     auto tile = std::make_shared<terrainDetail::SurfaceTile>();
     tile->box = {{column, 0, 0}, {column + 32, 32, 32}};
     auto geometry = std::make_shared<terrainDetail::SurfaceGeometry>();
     geometry->cells.resize(slots);
+    geometry->connectedPoints.resize(extraChannels);
     geometry->exposures.resize(slots);
     tile->geometry = std::move(geometry);
     tile->faceCount = faces;
@@ -37,7 +39,7 @@ void checkPublication() {
     const auto snapshot = terrainStream::sortedSurface(set);
     require(snapshot->pages.empty() && set.pages.size() == 2 && snapshot->tiles.front() == set.tiles.back() &&
                 snapshot->tiles.back() == set.tiles.front() && snapshot->storageBytes == 700 &&
-                snapshot->faceCount == 12 && snapshot->atlasBytes == 16384 && snapshot->faceBytes == 48 &&
+                snapshot->faceCount == 12 && snapshot->atlasBytes == 8192 && snapshot->faceBytes == 48 &&
                 snapshot->requestedCount == 3 && snapshot->reusedCount == 1 && !snapshot->budgetExceeded,
             "publication lost totals or leaked the working index");
     require(addSurface(set, charge(-64, 500, 6)) && set.pages.size() == 2 && set.tiles.size() == 3 &&
@@ -60,7 +62,7 @@ void checkRollback() {
     require(addSurface(set, incoming, 1) && set.reusedCount == 1 && set.tiles.size() == 2 &&
                 set.tiles.front() == before.tiles.front() && set.tiles.back() == incoming && set.pages.size() == 2 &&
                 set.storageBytes == terrainStream::maximumSurfaceBytes && set.faceBytes == 48 &&
-                set.atlasBytes == 2 * 8192,
+                set.atlasBytes == 2 * 4096,
             "two-page replacement lost priority or charged stale storage");
 }
 
@@ -78,19 +80,40 @@ void checkRepricing() {
             "the last owner did not widen all earlier faces");
     mixed.reusedCount = 2;
     require(addSurface(mixed, charge(64, terrainStream::maximumSurfaceBytes - 1, 1), 1) &&
-                mixed.faceBytes == 2049 * 4 && mixed.atlasBytes == 73728 + 8192 && mixed.reusedCount == 1,
+                mixed.faceBytes == 2049 * 4 && mixed.atlasBytes == 73728 + 4096 && mixed.reusedCount == 1,
             "eviction did not restore compact encoding");
+}
+
+void checkExceptionCharges() {
+    SurfaceSet set;
+    require(addSurface(set, charge(0, 1000, 113, 113, 7)) && set.atlasBytes == 4096,
+            "1024 channels did not fit the narrow row");
+    require(addSurface(set, charge(32, 500, 1)) && set.atlasBytes == 8192 && addSurface(set, charge(64, 500, 1)) &&
+                set.atlasBytes == 12288,
+            "adding a neighbour failed to widen the shared atlas");
+    set.reusedCount = 3;
+    require(addSurface(set, charge(96, terrainStream::maximumSurfaceBytes - 1000, 1), 1) && set.reusedCount == 1 &&
+                set.atlasBytes == 8192,
+            "eviction retained an obsolete wide row");
+
+    SurfaceSet tall;
+    constexpr auto channels = 2048U * 2048U;
+    require(addSurface(tall, charge(0, 2 * channels, 512, 512, channels - 512 * 9)) && tall.atlasBytes == 4 * channels,
+            "maximum atlas height failed admission");
+    const auto before = tall;
+    require(!addSurface(tall, charge(32, 500, 1)), "oversized texture passed the device height limit");
+    sameContents(before, tall);
 }
 
 void checkSparsePages() {
     SurfaceSet sparse;
-    constexpr auto pages = terrainStream::maximumSurfacePageBytes / (8192 + 4);
+    constexpr auto pages = terrainStream::maximumSurfacePageBytes / (8192 + 4 * 114);
     for (std::size_t page = 0; page < pages; ++page) {
-        require(addSurface(sparse, charge(static_cast<std::int64_t>(page) * 64, 256, 1)),
+        require(addSurface(sparse, charge(static_cast<std::int64_t>(page) * 64, 256, 114, 114)),
                 "sparse atlas stopped below its permitted size");
     }
-    require(!addSurface(sparse, charge(pages * 64, 256, 1)) && sparse.tiles.size() == pages &&
-                sparse.faceBytes == pages * 4 && sparse.atlasBytes == pages * 8192,
+    require(!addSurface(sparse, charge(pages * 64, 256, 114, 114)) && sparse.tiles.size() == pages &&
+                sparse.faceBytes == pages * 4 * 114 && sparse.atlasBytes == pages * 8192,
             "sparse atlas exceeded the combined instance and texture budget");
     SurfaceSet empty;
     for (std::size_t index = 0; index < terrainStream::maximumSurfaceTiles; ++index) {
@@ -107,6 +130,7 @@ void checkPageAdmission() {
     checkPublication();
     checkRollback();
     checkRepricing();
+    checkExceptionCharges();
     checkSparsePages();
 }
 } // namespace derivean::engine::test::terrainChecks

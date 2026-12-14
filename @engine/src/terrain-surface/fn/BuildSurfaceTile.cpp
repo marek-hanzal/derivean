@@ -78,7 +78,9 @@ std::expected<SurfaceTile, std::string> buildSurfaceTile(const Coverage& coverag
     }
     tile.storageBytes = sizeof(SurfaceTile) + sizeof(SurfaceGeometry) +
                         projection->cells.capacity() * sizeof(SurfaceCell) +
-                        projection->exposures.capacity() * sizeof(voxelGrid::ExposedContribution);
+                        projection->exposures.capacity() * sizeof(voxelGrid::ExposedContribution) +
+                        projection->connectedOffsets.capacity() * sizeof(std::uint32_t) +
+                        projection->connectedPoints.capacity() * sizeof(std::uint16_t);
     return tile;
 } catch (const std::bad_alloc&) {
     return std::unexpected("Terrain surface allocation failed");
