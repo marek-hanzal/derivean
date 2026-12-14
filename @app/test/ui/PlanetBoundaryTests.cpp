@@ -1,4 +1,5 @@
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "mcp/fn/PlanetViewTools.hpp"
 #include "planet-restart/FinalIntervalControl.hpp"
 #include "planet-restart/RestartFiles.hpp"
 #include "planet-restoration/fn/PlanetRestoration.hpp"
@@ -62,7 +63,7 @@ void loadLastBoundary(PlanetControl& planet) {
     throw std::runtime_error("terminal control load timed out");
 }
 
-void checkDisplayedPick(PlanetControl& planet) {
+engine::planetView::View checkDisplayedPick(PlanetControl& planet) {
     const auto* displayed = planet.presented();
     require(displayed && displayed->status.snapshot && displayed->aspectRatio == 1440.0 / 724,
             "expected the default globe at twice desktop density");
@@ -92,6 +93,22 @@ void checkDisplayedPick(PlanetControl& planet) {
     const auto surface = checked(engine::planetView::pick(source, displayed->view, displayed->aspectRatio, 0.4, 0.2));
     const auto original = checked(engine::planetView::inspect(source, surface));
     require(original.material && original.material->point == 163, "seed 42 surface control lost owner 163");
+    // A control request stages its screen pick on a retained sample, separately from any displayed image.
+    editPlanetView(planet, {{"screen", {0.4, 0.2}}}, before).value();
+    const auto staged = checked(planet.prepare());
+    require(staged->status.snapshot == after && staged->selection &&
+                staged->selection->positionMeters == surface.positionMeters && !staged->selection->material &&
+                staged->selection->trackedMaterial && staged->selection->trackedMaterial->point == 163 &&
+                staged->selection->trackedMaterial->revision == 2 && staged->view.selection->materialOrigin &&
+                staged->view.selection->materialOrigin->revision == 1,
+            "a commit between a staged screen pick and setView replaced the picked owner");
+    editPlanetView(planet, {{"zoom", 1.25}}, after).value();
+    const auto zoomed = checked(planet.prepare());
+    require(zoomed->view.zoom == 1.25 && zoomed->view.selection->materialOrigin &&
+                zoomed->view.selection->materialOrigin->revision == 1 && zoomed->selection->trackedMaterial &&
+                zoomed->selection->trackedMaterial->point == 163,
+            "a camera-only control request discarded the displayed owner");
+    planet.setView(filled->view).value();
     planet.pick(0.4, 0.2).value();
     const auto result = checked(planet.prepare());
     const auto& origin = result->view.selection->materialOrigin;
@@ -108,6 +125,21 @@ void checkDisplayedPick(PlanetControl& planet) {
                 origin->temperatureKelvin != current->temperatureKelvin && !planet.publish(filled) &&
                 planet.presented() == displayed,
             "the fixed site must be empty at 10 s while the displayed owner remains identifiable");
+    return empty->view;
+}
+
+void checkRestoredBoundary(PlanetControl& planet, const engine::planetView::View& previousVacuum) {
+    const auto previous = planet.read().snapshot;
+    const auto previousMaterial = planet.view();
+    loadLastBoundary(planet);
+    const auto delayed = editPlanetView(planet, {{"screen", {0.4, 0.2}}}, previous);
+    require(!delayed && delayed.error().contains("run has changed") && !planet.pick(0.4, 0.2) &&
+                !planet.view().selection,
+            "a delayed selection escaped into the restored run");
+    require(!planet.setView(previousVacuum) && !planet.view().selection,
+            "a previous run's empty site suppressed tracking in the restored run");
+    require(!planet.setView(previousMaterial) && !planet.view().selection,
+            "a previous run's material bookmark crossed the restore boundary");
 }
 
 void failDayInterval(PlanetControl& planet) {
@@ -123,18 +155,23 @@ void failDayInterval(PlanetControl& planet) {
 } // namespace
 
 void verifyPlanetBoundaries(const Player& player) {
+    const std::weak_ptr<const PlanetFrame> hidden = player.submit();
+    player.planet.resizeViewport(player.desktop.widthPixels() - 1, player.desktop.heightPixels(), player.density);
+    require(player.desktop.setupVisible() && !player.planet.presented() && !hidden.expired(),
+            "a hidden submission released its frame when the preparation cache changed");
+    player.update();
     player.press("coarse");
     player.press("start");
     player.waitFor(0);
     auto& planet = player.planet;
-    checkDisplayedPick(planet);
+    const auto previousVacuum = checkDisplayedPick(planet);
     player.key(SDLK_I);
     const auto& selected = player.update();
     require(selected.inspectorVisible &&
                 ui::element(player.document, "readings").GetInnerRML().contains("Following volume 163 from revision 1"),
             "inspector lost the displayed owner in vacuum");
 
-    loadLastBoundary(planet);
+    checkRestoredBoundary(planet, previousVacuum);
     const auto terminal = planet.read();
     const auto step = terminal.configuration.stepCount;
     const auto initialSeconds = terminal.snapshot->sample->time.elapsedSeconds;

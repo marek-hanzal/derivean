@@ -66,8 +66,10 @@ in kg, volume centroid in m, volume in m³ and temperature in K. Only this
 small record is retained. A desktop click uses the last visible frame for
 both the position and the original owner. If a newer sample has committed
 in the meantime, the fixed site is already queried on that sample. A prepared
-but unsubmitted frame cannot replace the image used for the click. Selecting
-vacuum records that the site started empty. Changing a layer or zoom cannot
+but unsubmitted frame cannot replace the image used for the click. A staged
+`game_set_view` pick uses its retained snapshot for both coordinates and owner.
+Selecting vacuum records the run and the empty site. Restoration rejects old
+picks and observations from either kind of site. Changing a layer or zoom cannot
 start tracking a later occupant. A new pick can. The fixed site is queried
 afresh on each frame, including when it becomes empty or encounters a
 different owner. The
