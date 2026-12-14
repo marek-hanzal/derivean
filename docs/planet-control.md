@@ -156,12 +156,19 @@ terrain or appearance. `ready` covers the requested revision. `stale` describes 
 complete publication at an earlier `revision` while `requestedRevision` advances.
 `failed` includes an error. `selectionIdentity` identifies the local visit.
 
-A submitted frame has its own `localTerrain` and viewport. In a window, poll
-`presented.localTerrain` for the expected publication before probing the viewport.
-Match the decimal string `frameNumber` when comparing a screenshot and a local
-query on the same instance. Each submission can advance this number with the same
-physical revision. A headless CPU query uses the retained local publication
-without a submitted frame number.
+In a window, `game_query_local` waits for submission of the active local publication
+in the current run. Until then it reports `localTerrain.phase` as `pending` and
+query results as `unavailable`, with the requested revision and selection identity.
+The window can be ready in `game_get_state.localTerrain` while its query is pending.
+A failed request keeps its error.
+
+A matching submitted frame supplies its own revision, camera, viewport and
+`frameNumber`, including when the submitted publication is `stale`. Match the
+decimal string `frameNumber` when comparing a screenshot and a local query on
+the same instance. Each submission can advance this number with the same physical
+revision. A headless CPU query uses the retained local publication without a
+submitted frame number. `game_query` with `positionMeters` reads the committed
+physical sample independently of local terrain submission.
 
 - `localTerrain` reports `focusMeters`, `spanMeters`, `voxelEdgeMeters` and `daylight`,
   along with `towardLight`, `irradianceWattsPerSquareMeter` and
@@ -184,8 +191,9 @@ without a submitted frame number.
   for the selected voxel. A click into known empty space clears the selection.
 - A selected or requested voxel has `voxel.status` of `unavailable`, `empty` or `occupied`.
   It gives `coordinates` and, within a loaded region, `regionCoordinates`.
-  Occupied voxels have `exposedFaces`, `volumeContributions` and `exposedContributions`. `texture`, when present, gives the one texture `identifier`,
-  the source material and the S04 channel values used by the renderer.
+  Occupied voxels have `exposedFaces`, `volumeContributions` and `exposedContributions`.
+  `texture`, when present, gives the one texture `identifier`, the source material
+  and the S04 channel values used by the renderer.
 
 Compare the fixed XYZ reading, local projection and collision using the same
 confirmed run identity and revision. View actions leave the physical sample unchanged.
