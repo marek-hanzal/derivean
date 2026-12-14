@@ -69,12 +69,39 @@ The two coordinate rows are (V × n) / A and (n × H) / A. Dotting the first wit
 with V and n gives 0. The second similarly selects V. Apply these rows to the position
 relative to the plane origin and to the arrow displacement. Convert upward coordinates
 to downward image rows. A skew section therefore preserves the coordinates of the cut
-even when the two spans are not perpendicular. The anchor must lie on the plane within
-32 binary64 epsilons times its relative distance, allowing rounding in the normalized
-cross product and dot product for well-conditioned spans. Near-collinear spans and
-subpixel detail are outside this control. A section rejects a glyph crossing its viewport.
+even when the two spans are not perpendicular. A section rejects a glyph crossing its viewport.
+
+## Section position rounding
+
+The plane origin O and spans are the stored geometry. [`sectionPosition`](../@world/src/matter-section/fn/ReadSection.cpp)
+adds a local offset to O to obtain the absolute probe position P. That final addition can
+round by much more than the precision of the local offset. For each coordinate let sᵢ be
+the distance in metres from |Pᵢ| to the [next larger binary64 value](credits.md#gravity-probe-projection).
+Under rounding to nearest, half this spacing bounds the final rounding on that axis,
+including at powers of two where the lower gap is smaller. Project each bound onto the
+unit normal n and sum absolute contributions. Accept a finite distance in metres when
+
+```text
+|n · (P − O)| ≤ ½ Σᵢ |nᵢ| sᵢ + 32 ε |P − O|
+```
+
+The local allowance of 32 binary64 epsilons covers arithmetic in the relative position,
+normal and dot product for well-conditioned spans. The absolute term ignores tangential
+axes. This is a numerical tolerance, with no physical section thickness. Near-collinear
+spans, subpixel geometry and non-default rounding modes are outside this control.
+
+With O = (10⁶, 10⁶, 10⁶) m, H = (10, 10, 0) m, V = (0, 10, 10) m and both section
+coordinates 0.53, the stored offsets give an exact X − Y + Z residual of 2⁻³³ m.
+The normal distance is 6.72 × 10⁻¹¹ m, above the local allowance of 9.22 × 10⁻¹⁴ m
+and within the combined 1.01 × 10⁻¹⁰ m. The [regression](../@app/test/matter/GravityProjectionTests.cpp)
+rejects shifts of ±10⁻⁵ m along the normal. It also rejects a 10⁻¹¹ m vertical shift on a
+horizontal plane translated by 10⁶ m in X and Y only.
 
 ## GPU evidence
+
+The shaft, head and marker have positive signed area in viewport pixels with rows
+increasing downward. The test checks all 27 triangles in a section and after mapping
+the 3D clip positions to the viewport. This checks winding independently of face culling.
 
 The [readback](../@app/test/matter/GravityPixels.cpp) recovers the probe and arrow from
 the rendered colors. The expected oblique projection uses the explicit right (4, 3, 0) / 5

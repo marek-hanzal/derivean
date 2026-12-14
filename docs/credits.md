@@ -215,6 +215,10 @@ The [surface inventory estimate and mixture checks](thermal-limits.md) use the f
 - **Kucherenko, A., and contributors (2026).** *jscpd 5.4.2* (MIT License). https://github.com/kucherenko/jscpd
   - **Informs:** Token-based zero-clone duplication detection configured in `jscpd.json` and `mise.toml`.
 
+## Gravity probe projection
+
+- **ISO/IEC JTC 1/SC 22/WG 14 (2011).** *Programming languages — C*, ISO/IEC 9899 committee draft N1570. [§7.12.11.3, paragraphs 2–3, p. 256](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf#page=274) defines the adjacent representable value returned by `nextafter`. [Annex F.8.3, paragraph 1, p. 512](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf#page=530) gives the default IEC 60559 rounding direction assumed by the [section distance check](gravity-rendering.md#section-position-rounding).
+
 ## Thermal surface rendering
 
 - **CIE (2020).** *International Lighting Vocabulary*, CIE S 017:2020, Vienna. [17-24-005, Planck’s law](https://cie.co.at/eilvterm/17-24-005), equation and notes 2–3, gives the vacuum spectral radiance in [BlackbodyRadiation.cpp](../@simulation/src/material/fn/BlackbodyRadiation.cpp). [Directional emissivity](https://cie.co.at/eilvterm/17-24-008), [grey body](https://cie.co.at/eilvterm/17-24-012), [Lambertian surface, note 1](https://cie.co.at/eilvterm/17-24-063) and [reflectance](https://cie.co.at/eilvterm/17-24-064) define the quantities in [ThermalColor.cpp](../@render/src/section/fn/ThermalColor.cpp). **BIPM (2019).** [SI defining constants](https://www.bipm.org/en/measurement-units/si-defining-constants), table rows for the speed of light, Planck constant and Boltzmann constant.
