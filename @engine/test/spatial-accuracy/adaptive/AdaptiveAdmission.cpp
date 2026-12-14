@@ -1,6 +1,7 @@
 #include "AdaptiveExecution.hpp"
 #include "AdaptiveMatter.hpp"
 
+#include "calculation-execution/schema/ExecutionFailure.hpp"
 #include "calculation-graph/schema/CalculationContext.hpp"
 #include "material-geometry/schema/SpaceBox.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
@@ -17,8 +18,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <initializer_list>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace derivean::engine::test::spatialAccuracy::adaptive {
@@ -75,14 +78,17 @@ void verifyAdmission(const Store::Sample& initial, WorkQueue& queue, const refin
         Store store(initial);
         auto attempt = beginLaneStep(store, {proposals, flux}, 1, limits);
         const auto result = execution::executeSample(attempt, queue);
+        const std::string_view outcome =
+            result ? (*result == execution::ExecutionStatus::committed ? "committed" : "paused")
+                   : std::string_view(result.error().reason);
         require(result == execution::ExecutionStatus::committed &&
                     attempt.counts.refinementWork == publication.counts.refinementWork &&
                     attempt.counts.evaluations == publication.counts.evaluations &&
                     attempt.counts.spatialRepairs == 0 && attempt.counts.deferredRefinements == count &&
                     attempt.bindings.deferred.size() == count,
                 std::format("{} optional requests at {} work each under cap {} yielded '{}', used {} work, deferred {}",
-                            count, requestedWork, limits.budget.work, result ? "commit" : result.error().reason,
-                            attempt.counts.refinementWork, attempt.bindings.deferred.size()));
+                            count, requestedWork, limits.budget.work, outcome, attempt.counts.refinementWork,
+                            attempt.bindings.deferred.size()));
         const auto committed = store.read();
         compareMatterBits(committed->matter, reference->matter);
         require(committed->time == reference->time &&
@@ -117,9 +123,11 @@ void verifyAdmission(const Store::Sample& initial, WorkQueue& queue, const refin
     (void)replay(1, false, tooMuchWork);
     (void)replay(1, false, 1);
     (void)replay(1, false, 0);
-    const auto forward = replay(9, false, tooMuchWork);
-    const auto backward = replay(9, true, tooMuchWork);
-    require(forward == backward, "optional deferral order changed with request submission order");
+    for (const auto requestedWork : {tooMuchWork, std::uint64_t{1}}) {
+        const auto forward = replay(9, false, requestedWork);
+        const auto backward = replay(9, true, requestedWork);
+        require(forward == backward, "optional deferral order changed with request submission order");
+    }
 }
 } // namespace
 
