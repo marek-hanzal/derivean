@@ -1,34 +1,16 @@
 #include "ui/planet/fn/Inspector.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
 #include "matter/fn/MaterialFields.hpp"
-#include "thermodynamics/constant/ComponentKeys.hpp"
 #include "ui/planet/fn/Elements.hpp"
+#include "ui/planet/fn/InspectionRows.hpp"
 #include "ui/planet/fn/LocalTerrainPresentation.hpp"
+#include "ui/planet/fn/MotionReadings.hpp"
 #include "voxel-grid/constant/VoxelScale.hpp"
 #include <format>
 #include <numbers>
 
 namespace derivean::application::ui {
 namespace {
-std::string row(std::string_view name, std::string_view value) {
-    return std::format("<div class='split'><div>{}</div><div class='number'>{}</div></div>", name, value);
-}
-
-std::string group(std::string_view heading, const std::string& content) {
-    return std::format("<div class='group'><div class='caption'>{}</div>{}</div>", heading, content);
-}
-
-std::string componentName(std::uint32_t component) {
-    switch (component) {
-    case simulation::thermodynamics::ironComponent:
-        return "Iron";
-    case simulation::thermodynamics::forsteriteComponent:
-        return "Forsterite";
-    default:
-        return std::format("Component {}", component);
-    }
-}
-
 std::string massShare(double part, double total) {
     if (total <= 0) {
         return "Unavailable";
@@ -167,7 +149,11 @@ void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, 
     if (localTerrain) {
         report = localTerrainReport(*frame.localTerrain);
     } else if (frame.selection) {
-        report = positionReport(*frame.selection) + materialReport(*frame.selection);
+        report = motionReport(*frame.selection);
+        if (frame.view.selection) {
+            report += materialTravel(*frame.view.selection, *frame.selection);
+        }
+        report += positionReport(*frame.selection) + materialReport(*frame.selection);
     } else {
         report = interactive
                      ? "<div class='note'>Click the planet to inspect a fixed position. Drag to see the far side.</div>"

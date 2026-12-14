@@ -32,6 +32,7 @@
         <div id="legend">
             <div id="legendTitle" class="caption"></div>
             <div id="layerValue" class="number"></div>
+            <div id="layerVector" class="number"></div>
             <div id="colors" class="line"></div>
             <div class="split number"><div id="low"></div><div id="middle"></div><div id="high"></div></div>
         </div>
@@ -52,7 +53,14 @@
                 <div class="line layers">
                     <button id="iron">Iron</button><button id="temperature">Temperature</button>
                     <button id="pressure">Pressure</button><button id="density">Density</button>
-                    <button id="liquid">Liquid</button><button id="gravity">Gravity</button>
+                    <button id="liquid">Liquid</button><button id="gravity">Mean gravity</button>
+                </div>
+                <div class="caption">Acceleration and velocity</div>
+                <div class="line pair">
+                    <button id="pressureAcceleration">Pressure</button><button id="gravityAcceleration">Gravity</button>
+                </div>
+                <div class="line pair">
+                    <button id="resultantAcceleration">Net acceleration</button><button id="speed">Speed</button>
                 </div>
             </div>
             <div id="depthControls">
@@ -63,7 +71,7 @@
             <div id="readings"></div>
             <div class="group">
                 <div class="caption">Processes</div>
-                <div class="note">Material equilibrium and self-gravity. No cooling or flow yet.</div>
+                <div class="note">Pressure and self-gravity move the material. No cooling yet.</div>
             </div>
             <div id="runDetails"></div>
         </div>
