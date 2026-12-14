@@ -1,4 +1,5 @@
 #include "CheckProjection.hpp"
+#include "RelaxationLimit.hpp"
 #include "calculation-acceptance/Expect.hpp"
 #include "hydrostatic-geometry/constant/LayerVolumeTolerance.hpp"
 #include "initial-equilibrium/fn/Solve.hpp"
@@ -59,13 +60,15 @@ void checkLayout(const world::SpatialLayout& layout, const world::MaterialFields
     require(layout.maximumReferences == 27 * fields.extents.size(), "S07 index capacity changed");
 }
 
-void checkLoads(const simulation::hydrostatic::HydrostaticBalance& balance, std::size_t count) {
+void checkLoads(const simulation::hydrostatic::HydrostaticBalance& balance, std::size_t count, double target) {
     require(balance.pressureForcesNewtons.size() == count && balance.gravityForcesNewtons.size() == count,
             "S07 lost pressure or gravity resultants");
     double maximum = 0;
     for (std::size_t point = 0; point < count; ++point) {
         const auto gravity = balance.gravityForcesNewtons[point];
         const auto combined = addVectors(gravity, balance.pressureForcesNewtons[point]);
+        const auto kilograms = balance.mechanics.field->massesKilograms.at(point);
+        compare(computeVectorLength(combined), 0, std::format("S07 point {} residual N", point), kilograms * target);
         const double relative = computeVectorLength(combined) / computeVectorLength(gravity);
         require(std::isfinite(relative), std::format("S07 nonfinite force residual at point {}", point));
         maximum = std::max(maximum, relative);
@@ -76,7 +79,9 @@ void checkLoads(const simulation::hydrostatic::HydrostaticBalance& balance, std:
 
 void checkProjection(const initialPlanet::Initialization& initial,
                      const simulation::hydrostatic::HydrostaticGeometry& reference, unsigned refinements,
-                     double entropy) {
+                     const simulation::hydrostatic::RadialInput& input) {
+    const auto target = checkRelaxation(initial, input);
+    const auto entropy = input.layers.front().specificEntropyJoulesPerKilogramKelvin.value();
     const auto& planet = initial.planet;
     const auto& fields = *planet.sample->matter->fields;
     const auto count = planet.radial.shells.size();
@@ -93,7 +98,7 @@ void checkProjection(const initialPlanet::Initialization& initial,
                 planet.radial.diagnostics.iterations == solved->radial.diagnostics.iterations,
             "S07 projection lost uniform point fields, layer membership, pressures or iteration count");
     compareMatter(fields, **rebuilt);
-    checkLoads(planet.balance, fields.extents.size());
+    checkLoads(planet.balance, fields.extents.size(), target);
     checkLayout(planet.sample->matter->layout, fields);
     Geometry before, after;
     std::vector<LayerSum> sums(count);

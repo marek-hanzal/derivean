@@ -114,7 +114,7 @@ std::expected<MotionResult, MotionError> advanceMotion(const world::MatterView& 
                 materialLimit = failure;
                 materialLimit->retrySeconds.reset();
             }
-            if (attempt >= 24 && materialLimit && !cancellation.stop_requested()) {
+            if (attempt >= 24 && failure.retrySeconds && materialLimit && !cancellation.stop_requested()) {
                 return std::unexpected(std::move(*materialLimit));
             }
             if (cancellation.stop_requested() || attempt >= 24) {

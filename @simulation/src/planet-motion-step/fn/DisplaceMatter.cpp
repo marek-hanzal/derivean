@@ -17,7 +17,8 @@ std::expected<std::vector<world::MaterialVolume>, MotionError> displaceMatter(co
             next.cornersMeters[corner] =
                 addVectors(original.cornersMeters[corner], scaleVector(velocities[point][corner], durationSeconds));
             if (!finitePosition(next.cornersMeters[corner])) {
-                return std::unexpected(MotionError{"nonfinite motion trajectory", point});
+                return std::unexpected(
+                    MotionError{.reason = "nonfinite motion trajectory", .point = point, .shorterStepMayHelp = true});
             }
             const auto before = subtractVectors(original.cornersMeters[corner], original.cornersMeters.front());
             const auto after = subtractVectors(next.cornersMeters[corner], next.cornersMeters.front());
@@ -29,7 +30,8 @@ std::expected<std::vector<world::MaterialVolume>, MotionError> displaceMatter(co
         const auto nextVolume = materialVolumeCubicMeters(next);
         if (!(relativeDeformation < 3 * initialVolume) || !(nextVolume > 0) || !std::isfinite(nextVolume) ||
             std::abs(nextVolume - initialVolume) > 0.125 * initialVolume) {
-            return std::unexpected(MotionError{"excessive swept deformation or compression", point});
+            return std::unexpected(MotionError{
+                .reason = "excessive swept deformation or compression", .point = point, .shorterStepMayHelp = true});
         }
     }
     return result;
