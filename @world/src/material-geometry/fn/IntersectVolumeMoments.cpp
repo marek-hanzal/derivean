@@ -54,10 +54,12 @@ std::optional<VolumeIntersection> roundIntersection(const ExactVolumeMoments& mo
         return std::nullopt;
     }
     for (std::size_t row = 0; row < moments.secondMomentMetersToFifth.size(); ++row) {
-        result.secondMomentMetersToFifth[row] = roundedPosition(moments.secondMomentMetersToFifth[row]);
-        if (!finitePosition(result.secondMomentMetersToFifth[row])) {
+        const auto& exactRow = moments.secondMomentMetersToFifth[row];
+        const auto roundedRow = roundedPosition(exactRow);
+        if (!finitePosition(roundedRow) || (roundedRow.*coordinateAxes[row] == 0 && exactRow[row] > 0)) {
             return std::nullopt;
         }
+        result.secondMomentMetersToFifth[row] = roundedRow;
     }
     result.vertices.reserve(vertices.size());
     for (const auto& vertex : vertices) {

@@ -16,6 +16,11 @@ namespace derivean::world {
                                                                  const ExactMaterialFieldGeometry& geometry,
                                                                  const ExactMaterialFieldVector& positionMeters);
 
+// Keep the common positive volume factor until the sample is rounded.
+[[nodiscard]] ExactMaterialFieldNumber exactMaterialFieldDensityTimesVolume(
+    double integral, Vector3Double derivativePerMeter, const ExactMaterialFieldGeometry& geometry,
+    const ExactMaterialFieldVector& positionMeters);
+
 // First moments are relative to the supplied origin. Reuse the same moments for every field.
 [[nodiscard]] ExactMaterialFieldNumber integrateExactMaterialField(
     double integral, Vector3Double derivativePerMeter, const ExactMaterialFieldGeometry& geometry,

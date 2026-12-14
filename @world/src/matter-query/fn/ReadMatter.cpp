@@ -1,10 +1,12 @@
 #include "matter-query/fn/ReadMatter.hpp"
+#include "material-geometry/fn/BoxBounds.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-field/fn/MaterialField.hpp"
 #include "matter-query/fn/IntegrateVolume.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 
 namespace derivean::world {
@@ -20,9 +22,25 @@ bool canIntegrate(const MatterView& view, SpaceBox box) {
            box.upperMeters.coordinateZ > box.lowerMeters.coordinateZ;
 }
 
+bool canEstimateSourceVolume(SpaceBox bounds, double volume) {
+    const auto dimensions = subtractVectors(bounds.upperMeters, bounds.lowerMeters);
+    // Keep every axis, pair and triple scale in the normal range with room for summation.
+    // The error bound and the allowance for normalization are derived in docs/spatial-queries.md.
+    constexpr double smallestAxisScale = 0x1p-338;
+    constexpr double largestAxisScale = 0x1p+338;
+    if (std::min({dimensions.coordinateX, dimensions.coordinateY, dimensions.coordinateZ}) < smallestAxisScale ||
+        std::max({dimensions.coordinateX, dimensions.coordinateY, dimensions.coordinateZ}) > largestAxisScale) {
+        return false;
+    }
+    const double enclosingVolume = dimensions.coordinateX * dimensions.coordinateY * dimensions.coordinateZ;
+    constexpr double errorFactor = 64 * std::numeric_limits<double>::epsilon();
+    constexpr double relativeNormalizationAllowance = 0.5e-10;
+    return enclosingVolume * errorFactor <= volume * relativeNormalizationAllowance;
+}
+
 std::expected<VolumeReading, std::string> readUniformVolume(const MatterView& view, SpaceBox box) {
     if (!validBox(box)) {
-        return std::unexpected("query volume exceeds numeric range");
+        return integrateVolume(view, box, std::nullopt);
     }
     const auto& fields = *view->fields;
     VolumeReading result;
@@ -33,11 +51,19 @@ std::expected<VolumeReading, std::string> readUniformVolume(const MatterView& vi
     std::map<std::uint32_t, CompensatedSum> masses;
     for (const auto point : candidates(*view, box)) {
         const auto& extent = fields.extents[point];
+        const auto bounds = volumeBounds(extent);
+        if (!boxesOverlap(bounds, box, false)) {
+            continue;
+        }
+        const double sourceVolume = materialVolumeCubicMeters(extent);
+        if (!canEstimateSourceVolume(bounds, sourceVolume)) {
+            return integrateVolume(view, box, std::nullopt);
+        }
         const double intersection = intersectVolume(extent, box);
         if (intersection == 0) {
             continue;
         }
-        const double fraction = intersection / materialVolumeCubicMeters(extent);
+        const double fraction = intersection / sourceVolume;
         if (!std::isfinite(fraction) || fraction <= 0) {
             return std::unexpected("unrepresentable intersection fraction");
         }
@@ -88,6 +114,13 @@ std::expected<VolumeReading, std::string> readVolume(const MatterView& view, Spa
         return std::unexpected("volume query requires a committed state, a finite positive box and a finite origin");
     }
     return integrateVolume(view, box, angularMomentumOriginMeters);
+}
+
+std::expected<VolumeReading, std::string> readAnalyticVolume(const MatterView& view, SpaceBox box) {
+    if (!canIntegrate(view, box)) {
+        return std::unexpected("volume query requires a committed state and a finite positive box");
+    }
+    return integrateVolume(view, box, std::nullopt);
 }
 
 double totalMassKilograms(const VolumeReading& reading) {

@@ -1,12 +1,11 @@
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-field/fn/MaterialField.hpp"
+#include "matter-field/fn/UniformComponentDensities.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "section/fn/ProjectThermalSurface.hpp"
 #include "section/fn/ThermalColor.hpp"
 #include "thermodynamic-graph/fn/UniformThermodynamicInput.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
-
-#include <algorithm>
 
 namespace derivean::render {
 namespace {
@@ -70,8 +69,7 @@ std::expected<std::vector<SDL_Vertex>, std::string> projectSection(const world::
     if (!section.fields || !(viewport.w > 0 && viewport.h > 0)) {
         return std::unexpected("section projection requires a committed reading and positive dimensions");
     }
-    if (std::ranges::contains(section.fields->fieldGradients, world::MaterialFieldQuantity::componentMass,
-                              &world::MaterialFieldGradient::quantity)) {
+    if (!world::hasOnlyNonMassGradients(section.fields->fieldGradients)) {
         return std::unexpected("Diagnostic section colors require uniform component densities");
     }
     std::vector<SDL_Vertex> vertices;

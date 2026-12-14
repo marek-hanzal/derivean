@@ -1,3 +1,4 @@
+// This 264-line file keeps the focused clipping controls together in their one engine suite entry.
 #include "ClipChecks.hpp"
 #include "material-geometry/fn/IntersectVolumeMoments.hpp"
 #include "material-geometry/fn/IntersectVolumeMomentsExact.hpp"
@@ -198,7 +199,7 @@ void checkInvalidInput() {
             "a box with an inverted axis must be rejected");
 }
 
-void checkUnrepresentableVolume() {
+void checkUnderflow() {
     // Each axis is finite and nonzero. Their product underflows in binary64.
     constexpr double width = 0x1p-400;
     constexpr SpaceBox tiny{{}, {width, width, width}};
@@ -207,6 +208,19 @@ void checkUnrepresentableVolume() {
             "positive 2^-1200 m^3 support must survive the exact path");
     require(!world::intersectVolumeMoments(unitTetrahedron, tiny, {}).has_value(),
             "a positive volume that rounds to zero must be unavailable in the rounded result");
+
+    // V = 2^-364 m^3 is representable, but Qxx = 2^-1084/3 m^5 rounds to zero.
+    constexpr SpaceBox thin{{}, {0x1p-360, 0.25, 0.25}};
+    const auto thinExact = world::intersectVolumeMomentsExact(unitTetrahedron, thin, {});
+    require(thinExact.has_value() && thinExact->moments.volumeCubicMeters == 0x1p-364 &&
+                thinExact->moments.secondMomentMetersToFifth[0][0] > 0,
+            "a thin box with representable volume must retain a positive exact XX moment");
+    if (const auto rounded = world::intersectVolumeMoments(unitTetrahedron, thin, {})) {
+        throw std::runtime_error(std::format("thin box returned volume {:.17g} m^3 and XX moment {:.17g} m^5, "
+                                             "expected unavailable for Qxx = 2^-1084/3 m^5",
+                                             rounded->volumeCubicMeters,
+                                             rounded->secondMomentMetersToFifth[0].coordinateX));
+    }
 }
 
 void checkRationalVertices() {
@@ -238,7 +252,7 @@ bool checkSpatialClipping() try {
     checkPartitions();
     checkClosedSupport();
     checkRationalVertices();
-    checkUnrepresentableVolume();
+    checkUnderflow();
     checkInvalidInput();
     std::puts("clipping: analytic moments, 100 slices, planetary frame, closed support, rational bounds and underflow "
               "passed");

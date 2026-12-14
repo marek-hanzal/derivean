@@ -1,6 +1,6 @@
 #include "gravity/fn/Gravity.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
-#include "matter-field/schema/MaterialFieldGradient.hpp"
+#include "matter-field/fn/UniformComponentDensities.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include <algorithm>
@@ -44,8 +44,7 @@ std::expected<GravityView, std::string> assembleGravityField(std::shared_ptr<con
     if (!fields) {
         return std::unexpected("no material fields for gravity");
     }
-    if (std::ranges::contains(fields->fieldGradients, world::MaterialFieldQuantity::componentMass,
-                              &world::MaterialFieldGradient::quantity)) {
+    if (!world::hasOnlyNonMassGradients(fields->fieldGradients)) {
         return std::unexpected("S05 gravity requires uniform mass density within every source tetrahedron");
     }
     if (!validColumns(*fields)) {
