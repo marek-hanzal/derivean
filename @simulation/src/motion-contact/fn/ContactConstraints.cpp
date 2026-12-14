@@ -81,17 +81,14 @@ std::expected<std::vector<ContactConstraint>, MotionError> contactConstraints(
     polygon.insert(polygon.begin(), support->positionMeters);
     std::vector<ContactConstraint> result;
     for (const auto& position : polygon) {
-        auto first =
-            contactLoad(extents[contact.firstPoint], trajectoryEnd[contact.firstPoint], position, *support, false);
-        auto second =
-            contactLoad(extents[contact.secondPoint], trajectoryEnd[contact.secondPoint], position, *support, true);
-        if (!first || !second) {
-            return std::unexpected(MotionError{!first ? first.error() : second.error(), contact.firstPoint});
+        auto loads = contactLoads(extents, trajectoryEnd, contact, position, *support);
+        if (!loads) {
+            return std::unexpected(loads.error());
         }
-        if (!*first || !*second) {
+        if (!*loads) {
             return std::vector<ContactConstraint>{};
         }
-        result.push_back({**first, **second});
+        result.push_back(**loads);
     }
     return result;
 }

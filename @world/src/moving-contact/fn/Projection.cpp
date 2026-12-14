@@ -13,15 +13,19 @@ DirectedSegment segment(const CornerPaths& paths, Edge edge, std::size_t time) {
 // Each coefficient is a positive combination of endpoint triple products.
 // A sign disagreement just sends the axis to the exact polynomial test.
 bool consistent(const CornerPaths& paths, ContactAxis axis, Edge offset, bool allowBoundary, int& direction) {
+    bool zeroAtEnd = false;
     for (unsigned choice : {7, 0, 1, 2, 3, 4, 5, 6}) {
         const int sign =
             orientationSign(segment(paths, axis.first, choice & 1), segment(paths, axis.second, (choice >> 1) & 1),
                             segment(paths, offset, choice >> 2));
         if (sign == 0) {
-            if (choice == 7 && !allowBoundary) {
-                return false;
+            if (choice == 7) {
+                if (!allowBoundary) {
+                    return false;
+                }
+                zeroAtEnd = true;
             }
-        } else if (direction == -sign) {
+        } else if (zeroAtEnd || direction == -sign) {
             return false;
         } else {
             direction = sign;
@@ -33,11 +37,11 @@ bool consistent(const CornerPaths& paths, ContactAxis axis, Edge offset, bool al
 bool separates(const CornerPaths& paths, ContactAxis axis, bool knownTouch) {
     int direction = 0;
     for (std::size_t from = 0; from < 4; ++from) {
-        if (axis.representative(from) != from) {
+        if (representative(axis, from) != from) {
             continue;
         }
         for (std::size_t to = 4; to < 8; ++to) {
-            if (axis.representative(to) != to) {
+            if (representative(axis, to) != to) {
                 continue;
             }
             if (knownTouch && paths[from] == paths[to]) {

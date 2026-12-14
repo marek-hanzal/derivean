@@ -18,7 +18,7 @@ Projections distances(const CornerPaths& paths) {
         current.distances.reserve(9);
         for (std::size_t from = 0; from < 4; ++from) {
             for (std::size_t to = 4; to < 8; ++to) {
-                if (axis.representative(from) == from && axis.representative(to) == to) {
+                if (representative(axis, from) == from && representative(axis, to) == to) {
                     const Edge offset{from, to};
                     current.distances.emplace_back(offset, projectedDistance(paths, axis, offset));
                 }
@@ -28,7 +28,7 @@ Projections distances(const CornerPaths& paths) {
     return result;
 }
 
-enum class Portion { start, afterStart, end, throughout };
+enum class Portion { start, afterStart, end, afterEnd, throughout };
 
 int separation(const AxisProjection& projection, Portion portion, bool strict) {
     int direction = 0;
@@ -37,6 +37,13 @@ int separation(const AxisProjection& projection, Portion portion, bool strict) {
         int sign = values.front().sign();
         if (portion == Portion::end) {
             sign = values.back().sign();
+        } else if (portion == Portion::afterEnd) {
+            // At 1 + h the first nonzero term has the sign of the last nonzero ordinate
+            // multiplied by (−1) to the power of its distance from the end.
+            sign = 0;
+            for (std::size_t order = 0; order < values.size() && sign == 0; ++order) {
+                sign = values[3 - order].sign() * (order % 2 == 0 ? 1 : -1);
+            }
         } else if (portion == Portion::afterStart || portion == Portion::throughout) {
             for (const auto& value : values) {
                 if (sign == 0) {
@@ -158,7 +165,16 @@ std::expected<std::optional<ContactInstant>, std::string> sweptContact(const Cor
     }
     const auto projections = distances(paths);
     const bool strict = separated(projections, Portion::afterStart, true);
-    return search(paths, projections, 0, 1, strict, 128);
+    auto result = search(paths, projections, 0, 1, strict, 128);
+    if (!result || *result || strict || separated(projections, Portion::afterEnd, false)) {
+        return result;
+    }
+    // A persistent edge or vertex can close into a face precisely at the end of the drift.
+    auto endpoint = paths;
+    for (auto& path : endpoint) {
+        path.front() = path.back();
+    }
+    return locate(endpoint, distances(endpoint), 1, 1);
 }
 
 std::optional<ContactInstant> touchingFeature(const MaterialVolume& first, const MaterialVolume& second) {
