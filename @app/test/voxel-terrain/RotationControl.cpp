@@ -3,19 +3,23 @@
 #include "voxel-terrain/TerrainImage.hpp"
 
 #include "matter-field/schema/MaterialFieldQuantity.hpp"
+#include "seeded-replay/SameMaterial.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "thermodynamic-graph/schema/ThermodynamicReading.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "voxel-collision/service/AcquireJoltLibrary.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
+#include "voxel-material/fn/ProjectVoxelMaterial.hpp"
 #include "voxel-render/fn/PrepareVoxelTerrain.hpp"
 #include "voxel-view/fn/VoxelView.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <format>
+#include <span>
 #include <stdexcept>
 #include <string_view>
 
@@ -32,7 +36,7 @@ constexpr double angularSpeedRadiansPerSecond = 2;
 constexpr double spanMeters = 2.5;
 constexpr double collisionToleranceMeters = 2e-6;
 
-control::ControlPoints rotationBox() {
+control::ControlPoints rotationBox(int quarterTurns) {
     // Half-scale S09d box with a uniform S04 iron state for the optical path.
     control::ControlPoints points;
     simulation::test::appendLayer(
@@ -43,23 +47,21 @@ control::ControlPoints rotationBox() {
         [](double) {
             return 0.25;
         },
-        [](world::MaterialVolume extent) {
+        [quarterTurns](world::MaterialVolume extent) {
             for (auto& corner : extent.cornersMeters) {
                 corner.coordinateY -= 0.5;
+                if (quarterTurns == 1) {
+                    corner = {-corner.coordinateY, corner.coordinateX, corner.coordinateZ};
+                }
             }
             return control::uniformMatter(extent, 0);
         });
     return assignMaterial(std::move(points));
 }
 
-world::MatterView commitRotation(control::ControlPoints points, int quarterTurns) {
+void prescribeRotation(control::ControlPoints& points) {
     // The independently prescribed rigid velocity v = ω × r is affine at this uniform density.
     for (auto& point : points) {
-        if (quarterTurns == 1) {
-            for (auto& corner : point.extent.cornersMeters) {
-                corner = {-corner.coordinateY, corner.coordinateX, corner.coordinateZ};
-            }
-        }
         const auto center = world::volumeCentroid(point.extent);
         const double mass = point.components.front().kilograms;
         const double momentumSlope =
@@ -70,7 +72,6 @@ world::MatterView commitRotation(control::ControlPoints points, int quarterTurns
         point.fieldGradients = {{Quantity::momentumX, 0, {0, -momentumSlope, 0}},
                                 {Quantity::momentumY, 0, {momentumSlope, 0, 0}}};
     }
-    return control::commit(std::move(points));
 }
 
 void checkPrescribedRotation(const world::MatterView& matter, int quarterTurns) {
@@ -102,19 +103,17 @@ void checkPrescribedRotation(const world::MatterView& matter, int quarterTurns) 
                 quarterTurns * 90, actualAngularMomentum);
 }
 
-void checkRotationPublicationLimit(const world::MatterView& rotating) {
-    try {
-        static_cast<void>(readMaterial(rotating));
-    } catch (const std::invalid_argument& rejection) {
-        require(std::string_view(rejection.what()).contains("S08 inventory requires homogeneous matter at rest"),
-                rejection.what());
-        std::printf("[voxel-terrain] prescribed moving state | publication rejected | %s\n", rejection.what());
-        return;
-    }
-    require(false, "the production material column unexpectedly admitted the moving control");
+void requireSameTerrain(const Terrain& first, const Terrain& second) {
+    require(first->origin == second->origin &&
+                std::ranges::equal(std::as_bytes(std::span(first->faces)), std::as_bytes(std::span(second->faces))),
+            "rotation changed the prepared voxel faces at fixed geometry");
+    require(first->materialTextureHeight == second->materialTextureHeight &&
+                first->materialTexels == second->materialTexels,
+            "rotation changed the voxel atlas at fixed thermodynamic state");
 }
 
-void checkReadingValidation(const control::ControlPoints& points, const thermal::ThermodynamicView& reading) {
+void checkReadingValidation(const control::ControlPoints& points, const thermal::ThermodynamicView& reading,
+                            const thermal::PointLaws& laws) {
     require(!render::prepareVoxelTerrain({}, thermal::ThermodynamicView{}),
             "empty terrain accepted a missing S04 view");
     const auto incomplete =
@@ -124,7 +123,7 @@ void checkReadingValidation(const control::ControlPoints& points, const thermal:
     const auto shortReading = std::make_shared<const thermal::ThermodynamicReading>(reading->fields, noStates);
     require(!render::prepareVoxelTerrain({}, shortReading), "empty terrain accepted a truncated S04 column");
 
-    const auto unrelated = commitRotation(points, 0);
+    const auto unrelated = control::commit(points);
     const std::array emptyRegion{checked(grid::buildGeometry(unrelated, {{16, 16, 16}, {17, 17, 17}}))};
     require(emptyRegion.front()->voxels.empty(), "expected a known empty region");
     require(!render::prepareVoxelTerrain(emptyRegion, reading),
@@ -134,15 +133,33 @@ void checkReadingValidation(const control::ControlPoints& points, const thermal:
     using Quantity = world::MaterialFieldQuantity;
     for (const auto quantity : {Quantity::componentMass, Quantity::internalEnergy}) {
         auto varied = points;
-        auto& point = varied.front();
+        auto& point = varied.back();
         const auto component = quantity == Quantity::componentMass ? point.components.front().component : 0U;
-        point.fieldGradients = {{quantity, component, {1, 0, 0}}};
+        point.fieldGradients.push_back({quantity, component, {1, 0, 0}});
         const auto matter = control::commit(std::move(varied));
-        // Negative control: relabel uniform S04 states with fields they cannot represent.
+        constexpr std::string_view reason = "uniform component and internal energy densities";
+        const auto recovered = thermal::readThermodynamics(laws, matter->fields);
+        require(!recovered && recovered.error().contains(reason), "S04 accepted a hidden thermodynamic gradient");
+
+        // Keep the integrated stocks unchanged and try to relabel the valid states with nonuniform fields.
+        try {
+            static_cast<void>(engine::planetRun::MaterialColumn(matter->fields, *reading->states.value));
+            require(false, "the production material column accepted a hidden thermodynamic gradient");
+        } catch (const std::invalid_argument& rejection) {
+            require(std::string_view(rejection.what()).contains(reason), rejection.what());
+        }
         const auto unsupported = std::make_shared<const thermal::ThermodynamicReading>(matter->fields, reading->states);
+        require(!thermal::stateAt(unsupported, matter->fields, 0), "S04 exposed a relabeled point");
         const auto result = render::prepareVoxelTerrain({}, unsupported);
-        require(!result && result.error().find("uniform component and internal energy densities") != std::string::npos,
-                "empty terrain accepted a thermodynamic gradient in its S04 source");
+        require(!result && result.error().contains(reason), "empty terrain accepted a hidden thermodynamic gradient");
+        const auto geometry = checked(grid::buildGeometry(matter, {{-8, -4, -2}, {-7, -3, -1}}));
+        require(geometry->voxels.size() == 1, "missing rotation corner voxel");
+        const auto occupied = render::prepareVoxelTerrain(std::array{geometry}, unsupported);
+        require(!occupied && occupied.error().contains(reason), "occupied terrain accepted a hidden gradient");
+        const auto projected = render::projectVoxelMaterial(*geometry, geometry->voxels.front(), unsupported);
+        require(!projected && projected.error().contains(reason), "voxel accepted a hidden thermodynamic gradient");
+        std::printf("[voxel-terrain] rotating box | rejected hidden %s density gradient\n",
+                    quantity == Quantity::componentMass ? "component mass" : "internal energy");
     }
 }
 
@@ -189,25 +206,43 @@ void checkRotatedView(const world::MatterView& matter, const collision::Collisio
 } // namespace
 
 void checkRotation(render::device::GraphicsDevice& graphics) {
-    const auto points = rotationBox();
     const auto projection = controlProjection({0, 0, 0.0625}, spanMeters);
+    const render::VoxelLighting light{600000, projection.towardCamera};
     const thermal::PointLaws laws{{simulation::thermodynamics::ironLaw()}};
+    constexpr grid::VoxelBox box{{-8, -8, -2}, {8, 8, 2}};
     for (const int quarterTurns : {0, 1}) {
-        // Commit two explicit snapshots. The camera, lighting and optical inputs are fixed.
-        const auto rotating = commitRotation(points, quarterTurns);
-        const auto reading = checked(thermal::readThermodynamics(laws, rotating->fields));
-        const std::array regions{checked(grid::buildGeometry(rotating, {{-8, -8, -2}, {8, 8, 2}}))};
-        require(regions.front()->voxels.size() == 16 * 8 * 4,
-                "aligning the rotation box to the native grid lost matter");
+        // At each prescribed orientation only momentum changes between the two snapshots.
+        auto points = rotationBox(quarterTurns);
+        const auto stationary = readMaterial(control::commit(points));
+        prescribeRotation(points);
+        const auto rotating = readMaterial(control::commit(points));
+        checkPrescribedRotation(rotating.matter, quarterTurns);
+        require(std::ranges::equal(*stationary.column, *rotating.column, engine::test::seededReplay::sameMaterial),
+                "rotation changed the recovered S04 states");
+        const std::array reference{checked(grid::buildGeometry(stationary.matter, box))};
+        const std::array regions{checked(grid::buildGeometry(rotating.matter, box))};
+        require(regions.front()->voxels.size() == 16 * 8 * 4 &&
+                    regions.front()->voxelIndices == reference.front()->voxelIndices,
+                "rotation changed native voxel occupancy at fixed geometry");
         const auto shapes = checked(collision::CollisionSnapshot::build(collision::acquireJoltLibrary(), regions, {}));
-        const auto terrain = checked(render::prepareVoxelTerrain(regions, reading));
-        const auto image = draw(graphics, terrain, projection, {600000, projection.towardCamera});
-        checkPrescribedRotation(rotating, quarterTurns);
-        checkRotatedView(rotating, *shapes, image, projection, quarterTurns);
+        const auto terrain = checked(render::prepareVoxelTerrain(regions, *rotating.column));
+        const auto baseline = checked(render::prepareVoxelTerrain(reference, *stationary.column));
+        const auto reading = checked(thermal::readThermodynamics(laws, rotating.matter->fields));
+        require(!render::prepareVoxelTerrain(regions, *stationary.column), "rotation accepted another S04 column");
+        const auto& geometry = *regions.front();
+        const auto projected = checked(render::projectVoxelMaterial(geometry, geometry.voxels.front(), reading));
+        const auto published =
+            checked(render::projectVoxelMaterial(geometry, geometry.voxels.front(), *rotating.column));
+        require(projected && published && projected->texture == published->texture,
+                "rotation corner texture differs between S04 reading and published column");
+        requireSameTerrain(terrain, baseline);
+        requireSameTerrain(terrain, checked(render::prepareVoxelTerrain(regions, reading)));
+        const auto image = draw(graphics, terrain, projection, light);
+        requireSameImage(image, draw(graphics, baseline, projection, light));
+        checkRotatedView(rotating.matter, *shapes, image, projection, quarterTurns);
         saveImage(image, quarterTurns == 0 ? "rotation-front" : "rotation-quarter-turn", graphics);
         if (quarterTurns == 0) {
-            checkRotationPublicationLimit(rotating);
-            checkReadingValidation(points, reading);
+            checkReadingValidation(points, reading, laws);
         }
     }
 }
