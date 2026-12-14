@@ -5,6 +5,7 @@
 #include "material-subdivision/fn/SubdivideMaterialVolume.hpp"
 #include "matter-field/fn/ExactMaterialField.hpp"
 #include "matter-field/fn/MaterialField.hpp"
+#include "matter-field/schema/ExactMaterialFieldGeometry.hpp"
 #include "matter-field/schema/MaterialFieldGradient.hpp"
 #include "matter-refinement/schema/MatterPartitionChange.hpp"
 #include "matter-refinement/schema/MatterRefinement.hpp"
@@ -50,6 +51,11 @@ std::expected<MatterRefinement, std::string> refineMatter(const MatterView& sour
         !finitePosition(limits.angularMomentumOriginMeters)) {
         return std::unexpected("invalid refinement tolerance or angular momentum origin");
     }
+    const auto resolution = limits.resolutionMeters;
+    if (!finitePosition(resolution) ||
+        !(resolution.coordinateX > 0 && resolution.coordinateY > 0 && resolution.coordinateZ > 0)) {
+        return std::unexpected("refinement resolution scales must be positive finite lengths");
+    }
     const auto& fields = *source->fields;
     std::vector<std::uint32_t> selected(owners.begin(), owners.end());
     std::ranges::sort(selected);
@@ -73,13 +79,17 @@ std::expected<MatterRefinement, std::string> refineMatter(const MatterView& sour
     {
         const auto tolerance = rationalCoordinate(limits.relativeTolerance);
         const auto origin = exactMaterialFieldPosition(limits.angularMomentumOriginMeters);
+        ExactMaterialFieldVector inverseSquaredResolution = exactMaterialFieldPosition(resolution);
+        for (auto& scale : inverseSquaredResolution) {
+            scale = 1 / ExactMaterialFieldNumber(scale * scale);
+        }
         std::vector<MaterialPointInput> children;
         children.reserve(2 * selected.size());
         result.changes.reserve(selected.size());
         auto nextAppendedPoint = fields.extents.size();
         for (const auto owner : selected) {
             const auto& parent = fields.extents[owner];
-            const auto subdivision = subdivideMaterialVolume(parent, pointFieldGradients(fields, owner));
+            const auto subdivision = subdivideMaterialVolume(parent, inverseSquaredResolution);
             if (!subdivision) {
                 return std::unexpected("owner " + std::to_string(owner) + ": " + subdivision.error());
             }

@@ -4,6 +4,7 @@
 #include "../SpatialReadingFixtures.hpp"
 #include "material-geometry/fn/RoundRational.hpp"
 #include "material-geometry/fn/ScaledInteger.hpp"
+#include "material-geometry/schema/SpaceBox.hpp"
 #include "matter-field/fn/ExactMaterialField.hpp"
 #include "matter-field/fn/MaterialField.hpp"
 #include "matter-field/schema/ExactMaterialFieldGeometry.hpp"
@@ -64,14 +65,17 @@ double volumeDensityError(const world::MatterView& source) {
 }
 
 double referenceVolumeDensityError(const world::MatterView& source, const ProfileLinear& reference,
-                                   double crossSectionSquareMeters) {
+                                   world::SpaceBox body) {
     const auto& fields = *source->fields;
-    const auto base = world::rationalCoordinate(reference.back().coordinateMetres) -
-                      world::rationalCoordinate(reference.front().coordinateMetres);
+    const ExactMaterialFieldNumber base = world::rationalCoordinate(reference.back().coordinateMetres) -
+                                          world::rationalCoordinate(reference.front().coordinateMetres);
     const auto peak = world::rationalCoordinate(reference[1].densityKilogramsPerCubicMetre);
-    const auto volume = world::rationalCoordinate(crossSectionSquareMeters);
+    const auto lower = world::exactMaterialFieldPosition(body.lowerMeters);
+    const auto upper = world::exactMaterialFieldPosition(body.upperMeters);
+    const ExactMaterialFieldNumber crossSection = (upper[1] - lower[1]) * (upper[2] - lower[2]);
+    const ExactMaterialFieldNumber volume = crossSection * (upper[0] - lower[0]);
     // Each ramp contributes its volume times peak density squared divided by three.
-    ExactMaterialFieldNumber error = volume * base * square(peak) / 3;
+    ExactMaterialFieldNumber error = crossSection * base * square(peak) / 3;
     for (std::size_t point = 0; point < fields.extents.size(); ++point) {
         const auto components = world::pointComponents(fields, point);
         const auto found = std::ranges::find(components, fixtures::peakComponent, &world::ComponentMass::component);

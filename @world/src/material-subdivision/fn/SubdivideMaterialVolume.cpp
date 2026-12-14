@@ -5,17 +5,16 @@
 #include "material-geometry/schema/MaterialVolume.hpp"
 #include "material-subdivision/schema/MaterialSubdivision.hpp"
 #include "matter-field/fn/ExactMaterialField.hpp"
-#include "matter-field/schema/MaterialFieldGradient.hpp"
+#include "matter-field/schema/ExactMaterialFieldGeometry.hpp"
 #include "world-vector/schema/Vector3Double.hpp"
 #include <cstddef>
 #include <expected>
-#include <span>
 #include <string>
 
 namespace derivean::world {
 std::expected<MaterialSubdivision, std::string> subdivideMaterialVolume(
-    const MaterialVolume& parent, std::span<const MaterialFieldGradient> gradients) {
-    if (const auto edgeSplit = bisectMaterialVolume(parent, gradients)) {
+    const MaterialVolume& parent, const ExactMaterialFieldVector& inverseSquaredResolution) {
+    if (const auto edgeSplit = bisectMaterialVolume(parent, inverseSquaredResolution)) {
         return MaterialSubdivision{{(*edgeSplit)[0], (*edgeSplit)[1]}, edgeSplit->size()};
     }
 
