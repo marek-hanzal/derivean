@@ -10,10 +10,18 @@ and reactions have not been simulated. Uniformly dispersed metal is a game assum
 
 | Input | Default | Interpretation |
 | --- | ---: | --- |
-| Mass M | 5.97217 × 10²⁴ kg | Present Earth mass scale from [JPL, Earth, H](credits.md#planetary-astronomy-tidal-spin-evolution--insolation). The quoted ±0.00028 × 10²⁴ kg belongs to that estimate alone. |
+| Mass M | 5.0763445 × 10²⁴ kg | The [approved scenario](https://github.com/marek-hanzal/derivean/issues/471) uses 0.85 M⊕. |
 | Fe mass fraction | 0.30 | Metal by mass. [Dou et al. (2024), §2.1](credits.md#surface-limits) use this fraction for a segregated core. |
 | Mg₂SiO₄ mass fraction | 0.70 | Dry bulk silicate by mass from the same model composition. No core geometry or phase distribution is imported. |
 | Potential temperature | 2,400 K at 0 Pa | Game choice from the two illustrative adiabats in [Nikolaou et al. (2019), Fig. 1](credits.md#surface-limits). Their Table 1 starts at 4,000 K with an atmosphere. |
+
+M denotes the mass of the body being solved. M⊕ denotes the reference
+5.97217 × 10²⁴ kg from [JPL, Earth, H](credits.md#planetary-astronomy-tidal-spin-evolution--insolation).
+The quoted uncertainty of ±0.00028 × 10²⁴ kg applies to that present-day Earth
+estimate alone. The scale factor 0.85 is a game choice. It leaves more
+pressure margin than the 0.88 M⊕ comparison at the same composition and
+potential temperature. The [original 1 M⊕ input](#coverage-of-the-original-earth-mass-input)
+remains a rejection control. The solver never adjusts mass to fit a material law.
 
 Fe and Mg₂SiO₄ are separately conserved. A kilogram of bulk Mg₂SiO₄ can occupy
 several [silicate phases](forsterite.md). No additional elemental inventory is
@@ -39,8 +47,19 @@ year-zero scenario and gives no bound on spatial accuracy.
 
 Require positive finite mass and absolute temperature and two fractions in [0, 1]
 whose binary64 sum rounds to one. Multiply each fraction by M once to form the
-inventory. The default inputs give 1.791651 × 10²⁴ kg of Fe and 4.180519 × 10²⁴ kg
-of silicate. Reject loss of a positive component to underflow. Check the combined
+inventory. These are the exact decimal products of the prescribed inputs.
+
+| Input | M (kg) | Fe (kg) | Mg₂SiO₄ (kg) |
+| --- | ---: | ---: | ---: |
+| Approved default, 0.85 M⊕ | 5.0763445 × 10²⁴ | 1.52290335 × 10²⁴ | 3.55344115 × 10²⁴ |
+| Original control, 1 M⊕ | 5.97217 × 10²⁴ | 1.791651 × 10²⁴ | 4.180519 × 10²⁴ |
+
+For binary64 replay, evaluate `0.85 * 5.97217e24` before applying either
+fraction. The resulting default inputs printed to 17 significant digits
+are `1.5229033500000001e24` kg of Fe and `3.5534411499999997e24` kg of
+Mg₂SiO₄. Do not initialize the components from the decimal table.
+
+Reject loss of a positive component to underflow. Check the combined
 mass to two binary64 epsilons relative to M. Rounding the fraction sum, both
 weighted products together and their sum costs at most three half-epsilons to
 first order for normal values. Neither amount is adjusted. S06 checks the shell
@@ -79,12 +98,12 @@ p₀ = (2π/3) G ρ₀² R₀² = 3 G M² / (8π R₀⁴)
 
 Use the [S06 shell integral](../@simulation/src/hydrostatic/fn/ShellMechanics.hpp)
 from the center to R₀ with the [shared gravitational constant](credits.md#physical-constants-and-blackbody-color).
-The default density is 3,160.485347 kg/m³ and p₀ is 82.1293553 GPa. These are
+The default density is 3,160.485347 kg/m³ and p₀ is 73.6960760 GPa. These are
 numerical starting conditions. Every shell is recomputed under its own pressure.
 
 One layer ends at q = 1. With N shells, `uniformCubeRootMass` puts face i at
 q = (i/N)³. The first pressure trial at the midpoint in mass is p₀ (1 − q^(2/3)).
-For N = 4 it ranges from 16.7080263 to 78.8957146 GPa. Use the S06 material
+For N = 4 it ranges from 14.9923980 to 70.7944748 GPa. Use the S06 material
 checks' budget of 128 sweeps and relative tolerance 10⁻¹². The pressure and
 half-shell balance tests and the independent mass checks must all pass.
 
@@ -114,9 +133,10 @@ second accretion energy accompanies the material into later evolution.
 Run [prepare](../@simulation/src/initial-planet/fn/InitialPlanet.hpp) with
 `{5.97217e24, 0.30, 0.70, 2400}` and four shells. Pass the result through
 [initializeRadial and iterateRadial](../@simulation/src/hydrostatic/fn/Radial.hpp).
-The [silicate model](forsterite.md#range-and-purpose) reaches 170 GPa. At that
-limit the mixture at s₀ gives 5,477.617 K. The next representable pressure
-above the limit returns `unsupportedState`.
+For this control p₀ is 82.1293553 GPa. The first midpoint trials span
+16.7080263 to 78.8957146 GPa. The [silicate model](forsterite.md#range-and-purpose)
+reaches 170 GPa. At that limit the mixture at s₀ gives 5,477.617 K. The
+next representable pressure above the limit returns `unsupportedState`.
 
 The fourth sweep evaluates the first shell at 169.985091 GPa and 5,477.259 K.
 Its integrated weight gives a central pressure pᶜ = 179.818122 GPa and first
@@ -131,9 +151,8 @@ from the center scales as r² and the enclosed mass as r³, by the same S06
 equations. The fourth sweep therefore places a fraction
 `q = ((pᶜ − 170 GPa)/(pᶜ − pᶠ))^(3/2) / 64` above the limit, about
 6.133 × 10²² kg. This estimates the affected mass in that trial alone.
-Extrapolating the law, changing the inputs or dropping shells would change the
-calculation. The [scenario decision](https://github.com/marek-hanzal/derivean/issues/471)
-must be explicit.
+The approved default starts from its own smaller inventory. A failed
+Earth-mass run cannot retry with the default or a coarser grid.
 
 ## Coverage depends on the selected radial grid
 
@@ -238,18 +257,40 @@ melt fractions, surface state or energy. Keep the [independent pressure
 integration](../@simulation/test/initial-reference/Profile.cpp), material
 comparisons and [3D verification](initial-graph.md) separate.
 
+### Pressure margin of the approved initial state
+
+At revision `be625505`, call `prepare({}, 4)`, `solveRadial` and `verifyCoverage`.
+For the comparison, set only `massKilograms = 0.88 * 5.97217e24` and repeat.
+The [selected 3D calculation](initial-graph.md) uses four shells, one surface
+refinement and 800 occupied volumes. The two diagnostic runs each solve only
+the radial problem. Both rows below use 30/70 and 2,400 K. All pressures are
+in GPa. The last column subtracts the last absolute change and the iteration
+allowance from the distance to the 170 GPa silicate ceiling.
+
+| Mass | Selected p(4) | Check p(8) | Check p(16) | L − p(16) | Conditional margin |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Default, 0.85 M⊕ | 155.523100 | 158.577571 | 159.732541 | 10.267459 | 9.112489 |
+| Comparison, 0.88 M⊕ | 160.474214 | 163.690708 | 164.876847 | 5.123153 | 3.937014 |
+
+For the default the changes are 3.054471 and 1.154970 GPa. Their ratio
+is 0.378124. The iteration allowance at 16 shells is 0.160 Pa. The remaining
+margin depends on the [contraction assumption](#conditional-estimate) and
+applies only to this initial pressure check. It cannot guarantee coverage
+during later compression, segregation or heating. Future states must satisfy
+the material laws at their own local composition, pressure and temperature.
+
 ### Reproducing the coverage checks
 
 For each case call `prepare`, then `solveRadial` on the selected input. Pass
-only a successful result to `verifyCoverage` with the original parameters.
+only a successful result to `verifyCoverage` with the same parameters.
 
-- With M = 5.97217 × 10²⁴ kg, 30/70, 2,500 K and N = 2, S06 gives
+- With 1 M⊕, 30/70, 2,500 K and N = 2, S06 gives
   169.909054 GPa at the center. The four-shell diagnostic fails at q = 1/128
   and 170.309796 GPa. Publication stops.
-- With 0.90 M, 31/69 and 2,400 K, N = 2, 4 and 8 all reach the rejected
+- With 0.90 M⊕, 31/69 and 2,400 K, N = 2, 4 and 8 all reach the rejected
   16-shell check above. From N = 2 the change from four to eight shells is
   3.406534 GPa, larger than the remaining 0.933117 GPa.
-- With 0.90745308 M, 30/70, 2,400 K and N = 2, the last change at 128 shells
+- With 0.90745308 M⊕, 30/70, 2,400 K and N = 2, the last change at 128 shells
   is 20.294 MPa against 6.752 MPa of margin. Report insufficient resolution
   at 169.993248 GPa and 5,477.455 K. No material failure was observed.
 - For 159 kg of pure Fe at 500 K and N = 2, the central pressure is
@@ -259,7 +300,7 @@ only a successful result to `verifyCoverage` with the original parameters.
   shells. This tests numerical resolution only. The separate 3D pressure
   check rejects this small body before publication.
 
-At revision `761cc494`, multiply M separately by 0.85 and 0.88. For each
+At revision `761cc494`, multiply M⊕ separately by 0.85 and 0.88. For each
 factor, check the [four variants](../@simulation/test/initial-planet/ControlInputs.hpp)
 at N = 2, 4, 8 and 16. All 32 checks passed. The selected shell inventories,
 temperatures and energies remained identical. On macOS arm64, release, one
@@ -267,8 +308,8 @@ timed call per variant at N = 4 took 42.8–46.3 ms for the diagnostic alone.
 
 As a separate sensitivity check, use 30/70 at 2,400 and 2,500 K and 31/69
 at 2,400 K. For each, use the test integration `fromCenter` at 170 GPa and
-resolution 512. Divide its surface mass by M. Perturb this ratio by ±0.0001
-and multiply by M for two nearby inputs. This perturbation exceeds the largest
+resolution 512. Divide its surface mass by M⊕. Perturb this ratio by ±0.0001
+and multiply by M⊕ for two nearby inputs. This perturbation exceeds the largest
 change in ratio from integration resolution 256 to 512 (1.31 × 10⁻⁸).
 For every integer N from 2 through 8 all 21 lower cases passed and all 21
 higher cases encountered an unsupported trial. The longest single check took

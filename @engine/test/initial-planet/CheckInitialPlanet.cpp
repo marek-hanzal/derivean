@@ -30,6 +30,19 @@ Initialization measure(Store& store, WorkQueue& workers, Parameters parameters, 
     const auto input = controls::prepareControl(parameters, shellCount);
     const auto& inventory = input.inventory;
     require(inventory.size() == 2, "S07 missing initial component");
+    // Independent decimal products for the approved 0.85 Earth masses at 30/70 (docs/initial-graph.md).
+    const auto checkDefault = [&](double ironKilograms, double silicateKilograms, std::string_view stage,
+                                  double relativeTolerance) {
+        if (parameters == Parameters{}) {
+            constexpr double expectedIronKilograms = 1.52290335e24;
+            constexpr double expectedSilicateKilograms = 3.55344115e24;
+            compare(ironKilograms, expectedIronKilograms, std::format("S07 default {} Fe kg", stage),
+                    relativeTolerance * expectedIronKilograms);
+            compare(silicateKilograms, expectedSilicateKilograms, std::format("S07 default {} Mg2SiO4 kg", stage),
+                    relativeTolerance * expectedSilicateKilograms);
+        }
+    };
+    checkDefault(inventory.front().kilograms, inventory.back().kilograms, "input", 2 * epsilon);
     const double entropy = input.layers.at(0).specificEntropyJoulesPerKilogramKelvin.value();
     std::printf("S07 input | %.17g kg, Fe %.17g kg, Mg2SiO4 %.17g kg, %.12g K, %.12g J/(kg K), "
                 "%zu shells, refinement %u, force limit %.12g\n",
@@ -72,11 +85,8 @@ Initialization measure(Store& store, WorkQueue& workers, Parameters parameters, 
             16 * epsilon * inventory.back().kilograms);
     compare(balance.ironMassKilograms + balance.silicateMassKilograms, parameters.massKilograms, "total kg",
             16 * epsilon * parameters.massKilograms);
-    if (parameters == controls::original) {
-        compare(balance.ironMassKilograms, 1.791651e24, "S07 table Fe kg", 16 * epsilon * 1.791651e24);
-        compare(balance.silicateMassKilograms, 4.180519e24, "S07 table Mg2SiO4 kg", 16 * epsilon * 4.180519e24);
-    }
-    inspectPoints(*result, entropy);
+    const auto [ironKilograms, silicateKilograms] = inspectPoints(*result, entropy);
+    checkDefault(ironKilograms, silicateKilograms, "committed points", 16 * epsilon);
     return std::move(*result);
 }
 
