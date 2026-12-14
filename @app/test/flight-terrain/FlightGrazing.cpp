@@ -3,6 +3,7 @@
 #include "voxel-collision/service/CollisionSnapshot.hpp"
 #include "voxel-grid/fn/UniqueVolumePoint.hpp"
 #include "voxel-stream/schema/Frame.hpp"
+#include <cmath>
 #include <cstdio>
 #include <numbers>
 
@@ -22,21 +23,21 @@ void sideMiss(GraphicsDevice& graphics, bool inside) {
     const auto coverage = checked(buildCoverage(source));
     const auto frame = nativeFrame(source, {{-1, -1, -1}, {3, 3, 5}});
     const auto view = checked(
-        engine::camera::projectFlight({{0.01, 0.06, -0.015625}, {1, 0, 0}, {0, 0, 1}, std::numbers::pi / 2, 1024},
+        engine::camera::projectFlight({{0.01, 0.06, 0.004375}, {1, 0, 0}, {0, 0, 1}, std::numbers::pi / 2, 1024},
                                       source.revision, {0, 0, 1089, 725}));
     const auto ray = checked(engine::camera::pixelRay(view, 544, 362));
     const auto physical = checked(world::readSurfaceRay(source.matter, ray.originMeters, ray.direction));
     require(physical.crossings.size() == static_cast<unsigned>(inside), "wrong number of side-miss crossings");
     if (inside) {
         require(!physical.crossings.front().entering, "expected an exit");
-        requireNear(physical.crossings.front().distanceMeters, 0.05, 1e-10, "side-miss exit (m)");
+        requireNear(physical.crossings.front().distanceMeters, 0.03, 1e-10, "side-miss exit (m)");
     }
     const auto hit = frame.collision->castRay(ray.originMeters, {0.01, 0.06, 0.5},
                                               engine::voxelCollision::CollisionSurface::matterBoundary);
     require(hit.contact && hit.contact->voxel == grid::VoxelIndex{0, 0, 1} &&
                 hit.contact->face == grid::VoxelFace::negativeZ,
             "missing lateral native silhouette");
-    requireNear(hit.contact->distanceMeters, 0.125, 1e-6, "lateral native contact (m)");
+    requireNear(hit.contact->distanceMeters, 0.105, 1e-6, "lateral native contact (m)");
     const auto& geometry = *frame.regions.front().product->geometry;
     const auto* voxel = grid::findVoxel(geometry, hit.contact->voxel);
     double occupied = 0;
@@ -57,7 +58,89 @@ void sideMiss(GraphicsDevice& graphics, bool inside) {
     requireSameColor(actual, inside ? coarse : native, 0, "side miss at the first native silhouette");
     checkSelection(frame, view, !inside, inside);
 }
+
+// Build true parallel slabs in (X,Z) with an affine shear of every tetrahedron.
+void incline(ControlPoints& points, double sine, double intersection, double minimum, double maximum, double bottom) {
+    const auto offset = points.size();
+    addBox(points, {minimum, -0.5, bottom}, {maximum, 0.5, 4});
+    for (auto& point : std::span(points).subspan(offset)) {
+        for (auto& corner : point.extent.cornersMeters) {
+            corner.coordinateX =
+                0.005 + (corner.coordinateX - (corner.coordinateZ - intersection) * sine) / std::sqrt(1 - sine * sine);
+        }
+    }
+}
+
+void grazing(GraphicsDevice& graphics, bool inside, bool foreground) {
+    ControlPoints points;
+    if (inside) {
+        addBox(points, {-0.5, -0.5, 0.5}, {0.5, 0.5, 1.025});
+        incline(points, 0.15, 1.5, 0, 0.75, 1.05);
+    } else {
+        if (foreground) {
+            incline(points, 0.12, 2.92, 0, 0.005, 2.75);
+        }
+        incline(points, 0.12, 2.92, 0.01116, 0.75, 2.25);
+    }
+    const auto source = makeSource(points, 1);
+    const auto coverage = checked(buildCoverage(source));
+    const auto frame = nativeFrame(source, {{-1, -1, 7}, {3, 3, 28}});
+    const auto view = checked(engine::camera::projectFlight(
+        {{0.005, 0.06, (inside ? 1.02 : 0.) - 0.015625}, {1, 0, 0}, {0, 0, 1}, std::numbers::pi / 2, 1024},
+        source.revision, {0, 0, 1089, 725}));
+    const auto ray = checked(engine::camera::pixelRay(view, 544, 362));
+    const auto physical = checked(world::readSurfaceRay(source.matter, ray.originMeters, ray.direction));
+    const auto& crossings = physical.crossings;
+    require(crossings.size() == (inside ? 3 : foreground ? 4 : 2), "wrong number of grazing crossings");
+    requireNear(crossings.front().distanceMeters,
+                inside       ? 0.005
+                : foreground ? 2.92
+                             : 3.013,
+                1e-10, "grazing first crossing (m)");
+    if (foreground) {
+        requireNear(crossings[1].distanceMeters, inside ? 0.48 : 2.92 + 0.005 / 0.12, 1e-10,
+                    "grazing second crossing (m)");
+    }
+    const auto hit = frame.collision->castRay(ray.originMeters, {0.005, 0.06, 3.375},
+                                              engine::voxelCollision::CollisionSurface::matterBoundary);
+    require(hit.contact && hit.contact->voxel == grid::VoxelIndex{0, 0, inside ? 9 : 20} &&
+                hit.contact->face == grid::VoxelFace::negativeZ,
+            "missing grazing native wall");
+    requireNear(hit.contact->distanceMeters, inside ? 0.105 : 2.5, 1e-6, "grazing native contact (m)");
+    const auto& geometry = *frame.regions.front().product->geometry;
+    const auto* voxel = grid::findVoxel(geometry, hit.contact->voxel);
+    double occupied = 0;
+    for (const auto& part : grid::volumeContributions(geometry, *voxel)) {
+        require(!foreground || part.point >= 6, "foreground contributed volume to the rear voxel");
+        occupied += part.occupiedCubicMeters;
+    }
+    requireNear(occupied / 0.001953125, inside ? 0.58070870 : 0.52437211, 1e-7, "grazing voxel occupancy");
+    const render::VoxelLighting illumination{200000, inside ? Vector3Double{0, 0, 1} : Vector3Double{-1, 0, 0}, 10000,
+                                             0, true};
+    const auto sample = [&](const auto& terrain) {
+        return pixel(renderImage(graphics, view, *terrain, illumination), 544, 362);
+    };
+    const auto coarse = sample(prepare(coverage));
+    const auto native = sample(checked(render::prepareFlightTerrain(coverage, {}, &frame)));
+    const auto actual = sample(prepare(coverage, &frame));
+    std::printf("[flight-terrain] grazing | inside %d foreground %d | S01 %.6f m Jolt %.6f m | owner %u | "
+                "contributions %zu | red coarse %d native %d combined %d\n",
+                inside, foreground, crossings[0].distanceMeters, hit.contact->distanceMeters, crossings[0].point,
+                voxel->volumeContributionCount, coarse[0], native[0], actual[0]);
+    require(coarse != native && native != Color{}, "indistinguishable grazing controls");
+    requireSameColor(actual, foreground ? coarse : native, 0, "wrong layer at grazing incidence");
+    checkSelection(frame, view, !foreground);
+}
 } // namespace
+
+void checkInsideSlope(GraphicsDevice& graphics) {
+    grazing(graphics, true, true);
+}
+
+void checkOutsideSlope(GraphicsDevice& graphics) {
+    grazing(graphics, false, false);
+    grazing(graphics, false, true);
+}
 
 void checkGrazing(GraphicsDevice& graphics) {
     sideMiss(graphics, false);

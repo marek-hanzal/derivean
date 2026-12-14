@@ -145,10 +145,10 @@ void diagonal(GraphicsDevice& graphics, Aperture aperture) {
     checkSelection(frame, view, visible);
 }
 
-void displacement(GraphicsDevice& graphics, bool inside) {
+void displacement(GraphicsDevice& graphics, bool inside, bool thin = false) {
     ControlPoints points;
     const double first = inside ? 0 : 1.953125;
-    const double last = inside ? 2.078125 : 3;
+    const double last = inside ? 2.078125 : thin ? 2.125 : 3;
     addBox(points, {-1, first, 6370999}, {1, last, 6371002});
     const auto source = makeSource(points, 1, 1800);
     const auto coverage = checked(buildCoverage(source));
@@ -157,7 +157,6 @@ void displacement(GraphicsDevice& graphics, bool inside) {
                                                             source.revision, {0, 0, 1089, 725}));
     const auto ray = checked(engine::camera::pixelRay(view, 544, 362));
     const auto physical = checked(world::readSurfaceRay(source.matter, ray.originMeters, ray.direction));
-    checkSelection(frame, view, true);
     const auto nativeContact = frame.collision->castRay(ray.originMeters, {0.0625, 2.25, 6371001.0625});
     require(!physical.crossings.empty() && nativeContact.contact, "missing displaced native interface");
     requireNear(nativeContact.contact->distanceMeters - physical.crossings.front().distanceMeters, 0.046875, 1e-6,
@@ -171,7 +170,15 @@ void displacement(GraphicsDevice& graphics, bool inside) {
     const auto reference = sample(checked(render::prepareFlightTerrain(coverage, {}, &frame)));
     const auto visible = sample(prepare(coverage));
     require(visible != reference, "displaced control responses must differ");
+    const auto& geometry = *frame.regions.front().product->geometry;
+    const auto* voxel = grid::findVoxel(geometry, nativeContact.contact->voxel);
+    require(!thin || voxel->volumeContributionCount == 3, "the connected control must span three tetrahedra");
+    std::printf("[flight-terrain] displaced | inside %d thin %d | owner %u | contributions %zu | red coarse %d native "
+                "%d combined %d\n",
+                inside, thin, physical.crossings.front().point, voxel->volumeContributionCount, visible[0],
+                reference[0], actual[0]);
     requireSameColor(actual, reference, 0, "valid displaced first wall must survive");
+    checkSelection(frame, view, true);
     std::printf("[flight-terrain] accepted first wall | inside %d | shift 0.046875 m | red %d\n", inside, actual[0]);
 }
 } // namespace
@@ -206,6 +213,10 @@ void checkSelection(const streaming::Frame& frame, const FlightView& view, bool 
     const auto combined = readLocalTerrainRay(local, ray);
     require(combined.collision.contact && combined.selection.contact.has_value() == visible,
             "CPU selection differs from the authored first interface");
+}
+
+void checkConnected(GraphicsDevice& graphics) {
+    displacement(graphics, false, true);
 }
 
 void checkDiagonal(GraphicsDevice& graphics) {

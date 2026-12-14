@@ -54,6 +54,9 @@ void checkOptics(GraphicsDevice& graphics);
 engine::voxelStream::Frame nativeFrame(const engine::voxelStream::Source& source, engine::voxelGrid::VoxelBox box);
 void checkSelection(const engine::voxelStream::Frame& frame, const FlightView& view, bool visible,
                     bool hasCrossing = true);
+void checkConnected(GraphicsDevice& graphics);
+void checkOutsideSlope(GraphicsDevice& graphics);
+void checkInsideSlope(GraphicsDevice& graphics);
 void checkGrazing(GraphicsDevice& graphics);
 void checkDiagonal(GraphicsDevice& graphics);
 void checkForeground(GraphicsDevice& graphics);
