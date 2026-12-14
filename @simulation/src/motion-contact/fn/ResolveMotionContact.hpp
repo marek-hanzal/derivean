@@ -5,11 +5,13 @@
 #include "spatial-index/fn/SpatialIndex.hpp"
 
 namespace derivean::simulation::motion {
-// Call at the validated impact geometry with pre-impact corner velocities. A separating contact has no impulse.
-[[nodiscard]] std::expected<void, MotionError> resolveMotionContact(const world::MatterView& atContact,
-                                                                    const MotionContact& contact,
-                                                                    const MotionMesh& mesh,
-                                                                    std::span<const double> massesKilograms,
-                                                                    std::span<CornerVectors> velocitiesMetersPerSecond,
-                                                                    std::span<MotionWork> work);
+// A positive time can use the current position only after proving the collision and its spatial resolution.
+[[nodiscard]] bool withinMotionContactResolution(const world::MatterView& start, const MotionContact& contact,
+                                                 std::span<const world::MaterialVolume> trajectoryEnd);
+
+// Supply the validated impact geometry, or the start and full predictor for an unresolved displacement.
+[[nodiscard]] std::expected<void, MotionError> resolveMotionContact(
+    const world::MatterView& atContact, const MotionContact& contact, const MotionMesh& mesh,
+    std::span<const double> massesKilograms, std::span<CornerVectors> velocitiesMetersPerSecond,
+    std::span<MotionWork> work, std::span<const world::MaterialVolume> trajectoryEnd = {});
 } // namespace derivean::simulation::motion
