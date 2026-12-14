@@ -45,7 +45,7 @@ The common weight converts these to N·m and the potential integral to J. The re
 
 Let W be the absolute centroid separation along **n** and let δ = W/(sLₐ). If the projected opposite edge crosses the other axis and both sides extend beyond W, split its share interval at that crossing. For fixed shares t,v the line carrying a B filament moves from B’s opposite-edge point at b = 0 to its long-edge midpoint at b = 1. Its transverse displacement can greatly exceed W.
 
-For each of those two lines measure the signed projected distance q from the line to A’s opposite-edge point. If either magnitude exceeds W, compute the crossing fraction q/(q−r) at both ends, where r is the signed distance from the same line to the long-edge endpoint on the other side. Otherwise use zero for both fractions. Interpolate the fractions to give a split S(b). This follows the crossing exactly while the same endpoint passes the other line. If the endpoint changes, interpolation places the sampling split between its two boundary positions. Neither construction moves the physical segments.
+For each of those two lines measure the signed projected distance q from the line to A’s opposite-edge point. If either magnitude exceeds W, compute the crossing fraction q/(q−r) at both ends, where r is the signed distance from the same line to the long-edge endpoint on the other side. Otherwise use zero for both fractions. The [length quadrature](../@simulation/src/gravity-slender/fn/LengthQuadrature.hpp) follows the resulting split S(b) on each affine branch. If the two distances q₀,q₁ have opposite signs the projected endpoint changes at b₀ = q₀/(q₀−q₁). Here S(b₀) = 0. Joining the two outer fractions directly would miss this minimum and leave a narrow transition inside a panel.
 
 For each side of the split choose e = 0 or 1. Let E be the larger of |e−S(0)| and |e−S(1)|. Skip zero extent. Map a unit node z into the fraction interval with A = asinh(E/δ), k = c²/4, P = expm1(kA).
 
@@ -53,9 +53,13 @@ For each side of the split choose e = 0 or 1. Let E be the larger of |e−S(0)| 
 - In the perpendicular limit use u = Az and du/dz = A.
 - Put f = δ sinh(u)/E. Then a = S(b) + (e−S(b))f, with partial Jacobian |e−S(b)| δ cosh(u) (du/dz)/E at fixed b.
 
-Apply the same construction to b. Each [length node](../@simulation/src/gravity-slender/schema/LengthNode.hpp) stores an affine fraction and an affine partial weight, including its one-dimensional quadrature weight. Solve a = a₀ + αb and b = b₀ + βa together. This gives a = (a₀+αb₀)/(1−αβ) and b = (b₀+βa₀)/(1−αβ). Implicit differentiation gives the full area weight as the product of the two partial weights **divided by 1−αβ**. Then apply the two volume factors (1−a)(1−b).
+When neither endpoint changes, apply the same construction to b. Each [length node](../@simulation/src/gravity-slender/schema/LengthNode.hpp) stores an affine fraction and an affine partial weight, including its one-dimensional quadrature weight. Solve a = a₀ + αb and b = b₀ + βa together. This gives a = (a₀+αb₀)/(1−αβ) and b = (b₀+βa₀)/(1−αβ). Implicit differentiation gives the full area weight as the product of the two partial weights **divided by 1−αβ**. Then apply the two volume factors (1−a)(1−b).
 
 The selector bounds the displacement of the other line by 0.08135 D and leaves at least (1−0.08135)D of endpoint clearance. Each split slope is bounded by the ratio of these two distances, below 0.089. The node slopes multiply the split slopes by 1−f, so the determinant remains positive. Each side maps monotonically to its full interval for fixed opposite coordinate. Together they cover the length square once.
+
+When an endpoint changes, call that body A and split the square into strips [0,b₀] and [b₀,1] in b. Use S at the two ends of each strip to set E. At fixed f the path a(b) = (1−f)S(b)+fe is affine within the strip. Let T(a) denote the second crossing. The slope bound above makes b−T(a(b)) strictly increasing even if T changes branch. Find its single zero using the branch at the lower end of the strip, clipping to the nearer boundary if the zero is outside. If the offset changes sign along this path, T is zero there, so any interior root precedes the sign change.
+
+Integrate b on each side of that zero with the same hyperbolic map in physical fraction distance from the zero. Split the outer f interval wherever a root enters or leaves the strip, by solving T(a(b)) = b at both boundaries for both endpoint signs. On a restricted f interval use the corresponding limits of asinh(fE/δ) for u. The area weight is |e−S(b)| df db. This follows from taking a at fixed b first, then integrating along each path at fixed f. Apply (1−a)(1−b) as before.
 
 This choice puts samples near the rapidly changing projected endpoint and retains samples along the longer intervals. When the axes approach alignment, the term 2cxy in R² makes the simultaneous variation of both lengths important. Reparametrizing the hyperbolic argument limits the growth towards the far end. The squared cosine treats reversing either edge identically. The factor ¼ gives quartic growth away from the narrow layer in the alignment limit. This is a numerical choice. Using k = 0 for all angles left six unresolved cases at 0.2 rad in the sweep below.
 
@@ -105,6 +109,20 @@ For 0 < w < L put b panels on either side of w/L with initial width h/L and doub
 - L = 32 m, w = 0.024 m, h = 0.002 m, g = 0.0002 m, masses 3.5427850167622386 kg. The order-10 reference gives (4.79689949 × 10⁻¹⁴, −4.79689949 × 10⁻¹⁴, 1.153236449 × 10⁻¹¹) N. The relative vector error is 1.12 × 10⁻⁷.
 
 The [tests](../@simulation/test/gravity/SlenderGravityTests.cpp) use both input orders through the S01 commit and graph bindings. Changing each width by factors 0.9, 1 and 1.1 and choosing g/h in {0.05,0.1,0.2} gave at most 1.28 × 10⁻⁷ relative force error against order 8 across 18 pairs. For this sweep normalize lengths by L and masses to 1 kg. Relative errors are unchanged by the common physical scale.
+
+### Change of projected endpoint
+
+For L = 1 m and two 1 kg bodies move both opposite corners of A by D = w/2 along X. Keep g = h/10. In the independent rectangle calculation use X = w(1−b)−D(1−a), p = La−X and q = La+X. The signed rectangle limits are [−p,q] and [−l,r]. For the mixed moment term use R(q,r)+R(−p,−l)−R(q,−l)−R(−p,r). An additional one-axis integration takes the moments directly about the centroids using the B sample point on the force line.
+
+In units of L, put b boundaries at 0, w(1−w)/(1−D−w²), w, 1−D/w and 1. For each b split a at the clipped 1−b/w and at |w(1−b)−D|/(1−sign(w(1−b)−D)D). From both ends of each interval double panel distances starting at h up to the midpoint. For the first row the X force at orders 4, 6 and 8 was 7.28252057, 7.28252551 and 7.28252551 × 10⁻¹³ N. Compare the public result with order 8 in both input orders. The last column gives the median of five evaluations on macOS arm64, including S01 commit and both graph bindings.
+
+| w (m) | h (m) | Reference X (N) | Computed X (N) | Relative force vector error | Largest relative moment component error | Time (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.0004373 | 1.102 × 10⁻⁶ | 7.28252551 × 10⁻¹³ | 7.28288332 × 10⁻¹³ | 4.45 × 10⁻⁸ | 1.93 × 10⁻⁵ | 55.6 |
+| 0.0001 | 10⁻⁷ | 1.96288139 × 10⁻¹³ | 1.96300012 × 10⁻¹³ | 1.46 × 10⁻⁸ | 3.00 × 10⁻⁵ | 54.6 |
+| 0.04 | 10⁻⁶ | 2.84866003 × 10⁻¹¹ | 2.84896201 × 10⁻¹¹ | 3.93 × 10⁻⁶ | 4.02 × 10⁻⁵ | 55.6 |
+
+The [regression](../@simulation/test/gravity/SlenderGravityTests.cpp) checks the first row including mutual energy, all nine components, vector errors and balances. With a single interpolated split the first two X errors were 0.880% and 0.339% in 32.4 and 31.7 ms. The widest pair exhausted the rule in 149.6 ms. For each row vary D/w over {0.35,0.45,0.5,0.55,0.65} and multiply w and g together by {0.9,1,1.1}. Across these 45 cases in both orders, differences from order 5 were at most 5.04 × 10⁻⁶ for the force vector, 2.66 × 10⁻⁴ for X, 4.31 × 10⁻⁵ per moment component and 1.67 × 10⁻⁸ for energy, all relative.
 
 ### Shallow angles
 

@@ -11,13 +11,55 @@ namespace derivean::simulation::test {
 namespace {
 using world::Vector3Double;
 
-// Independent one-axis integration, normalized by G times both masses. See docs/gravity-slender.md.
+// Independent reference integrals, normalized by G times both masses. See docs/gravity-slender.md.
 struct CrossingReference {
     double energyPerMeter;
     Vector3Double forcePerSquareMeter;
     Vector3Double firstMomentPerMeter;
     Vector3Double secondMomentPerMeter;
 };
+
+void compareInteraction(int& failures, const std::string& description, const gravity::GravityMechanics& result,
+                        std::size_t firstSlot, double massProductKilogramsSquared, double halfLengthMeters,
+                        const CrossingReference& reference, const auto& rotate) {
+    const auto& first = result.volumes.at(firstSlot);
+    const auto& second = result.volumes.at(1 - firstSlot);
+    const double scale =
+        gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared * massProductKilogramsSquared;
+    const double energyJoules = reference.energyPerMeter * scale;
+    requireSimulationNear(failures, (description + " mutual energy").c_str(),
+                          result.potentialEnergyJoules - first.selfEnergyJoules - second.selfEnergyJoules, energyJoules,
+                          -1e-4 * energyJoules, "J");
+    const double forceNewtons = computeVectorLength(reference.forcePerSquareMeter) * scale;
+    const auto compare = [&](const char* name, Vector3Double actual, Vector3Double expected, double allowance,
+                             const char* unit) {
+        const auto target = scaleVector(rotate(expected), scale);
+        requireSimulationNear(failures, std::format("{} {} vector error", description, name).c_str(),
+                              computeVectorLength(subtractVectors(actual, target)), 0, allowance, unit);
+        // All nine reference components are nonzero. Check small lateral forces and intrinsic couples
+        // independently because the overall scale could otherwise mask a lost component.
+        const auto component = [&](const char* axis, double observed, double predicted) {
+            requireSimulationNear(failures, std::format("{} {} {}", description, name, axis).c_str(), observed,
+                                  predicted, 1e-3 * std::abs(predicted), unit);
+        };
+        component("X", actual.coordinateX, target.coordinateX);
+        component("Y", actual.coordinateY, target.coordinateY);
+        component("Z", actual.coordinateZ, target.coordinateZ);
+    };
+    compare("force", first.forceNewtons, reference.forcePerSquareMeter, 1e-4 * forceNewtons, "N");
+    compare("first torque", first.torqueAboutCentroidNewtonMeters, reference.firstMomentPerMeter, 1e-4 * forceNewtons,
+            "N m");
+    compare("second torque", second.torqueAboutCentroidNewtonMeters, reference.secondMomentPerMeter,
+            1e-4 * forceNewtons * halfLengthMeters, "N m");
+    const auto angular = addVectors(
+        computeCrossProduct(subtractVectors(first.centroidMeters, second.centroidMeters), first.forceNewtons),
+        addVectors(first.torqueAboutCentroidNewtonMeters, second.torqueAboutCentroidNewtonMeters));
+    requireSimulationNear(failures, (description + " force balance").c_str(),
+                          computeVectorLength(addVectors(first.forceNewtons, second.forceNewtons)), 0,
+                          1e-14 * forceNewtons, "N");
+    requireSimulationNear(failures, (description + " moment balance").c_str(), computeVectorLength(angular), 0,
+                          1e-13 * forceNewtons, "N m");
+}
 
 void checkCrossing(int& failures, double heightMeters, double halfLengthMeters, double angleRadians,
                    Vector3Double shiftMeters, const CrossingReference& reference, bool transformed = false,
@@ -69,54 +111,19 @@ void checkCrossing(int& failures, double heightMeters, double halfLengthMeters, 
         requireSimulationCondition(failures, false, (description + " " + result.error()).c_str());
         return;
     }
-    const auto& first = result->volumes.at(transformed ? 1 : 0);
-    const auto& second = result->volumes.at(transformed ? 0 : 1);
-    const double scale = gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared *
-                         firstMassKilograms * secondMassKilograms;
-    const double energyJoules = reference.energyPerMeter * scale;
-    requireSimulationNear(failures, (description + " mutual energy").c_str(),
-                          result->potentialEnergyJoules - first.selfEnergyJoules - second.selfEnergyJoules,
-                          energyJoules, -1e-4 * energyJoules, "J");
-    const double forceNewtons = computeVectorLength(reference.forcePerSquareMeter) * scale;
-    const auto compare = [&](const char* name, Vector3Double actual, Vector3Double expected, double allowance,
-                             const char* unit) {
-        const auto target = scaleVector(rotate(expected), scale);
-        requireSimulationNear(failures, std::format("{} {} vector error", description, name).c_str(),
-                              computeVectorLength(subtractVectors(actual, target)), 0, allowance, unit);
-        // All nine reference components are nonzero. Check small lateral forces and intrinsic couples
-        // independently because the overall scale could otherwise mask a lost component.
-        const auto component = [&](const char* axis, double observed, double predicted) {
-            requireSimulationNear(failures, std::format("{} {} {}", description, name, axis).c_str(), observed,
-                                  predicted, 1e-3 * std::abs(predicted), unit);
-        };
-        component("X", actual.coordinateX, target.coordinateX);
-        component("Y", actual.coordinateY, target.coordinateY);
-        component("Z", actual.coordinateZ, target.coordinateZ);
-    };
-    compare("force", first.forceNewtons, reference.forcePerSquareMeter, 1e-4 * forceNewtons, "N");
-    compare("first torque", first.torqueAboutCentroidNewtonMeters, reference.firstMomentPerMeter, 1e-4 * forceNewtons,
-            "N m");
-    compare("second torque", second.torqueAboutCentroidNewtonMeters, reference.secondMomentPerMeter,
-            1e-4 * forceNewtons * halfLengthMeters, "N m");
-    const auto angular = addVectors(
-        computeCrossProduct(subtractVectors(first.centroidMeters, second.centroidMeters), first.forceNewtons),
-        addVectors(first.torqueAboutCentroidNewtonMeters, second.torqueAboutCentroidNewtonMeters));
-    requireSimulationNear(failures, (description + " force balance").c_str(),
-                          computeVectorLength(addVectors(first.forceNewtons, second.forceNewtons)), 0,
-                          1e-14 * forceNewtons, "N");
-    requireSimulationNear(failures, (description + " moment balance").c_str(), computeVectorLength(angular), 0,
-                          1e-13 * forceNewtons, "N m");
+    compareInteraction(failures, description, *result, transformed ? 1 : 0, firstMassKilograms * secondMassKilograms,
+                       halfLengthMeters, reference, rotate);
 }
 
 // Both off-axis vertices have the same transverse displacement, so the narrow transition
 // moves across the entire range of the other filament length (docs/gravity-slender.md).
 void checkMovingCrossing(int& failures, double halfLengthMeters, double widthMeters, double heightMeters,
-                         double massKilograms, double lateralNewtons, double verticalNewtons) {
+                         double massKilograms, const auto& compare, double shiftMeters = 0) {
     const double gapMeters = heightMeters / 10;
     const world::MaterialVolume horizontal{{Vector3Double{-halfLengthMeters, 0, 0},
                                             {halfLengthMeters, 0, 0},
-                                            {0, widthMeters, 0},
-                                            {0, widthMeters, -heightMeters}}};
+                                            {shiftMeters, widthMeters, 0},
+                                            {shiftMeters, widthMeters, -heightMeters}}};
     const world::MaterialVolume vertical{{Vector3Double{0, -halfLengthMeters, gapMeters},
                                           {0, halfLengthMeters, gapMeters},
                                           {widthMeters, 0, gapMeters},
@@ -124,8 +131,8 @@ void checkMovingCrossing(int& failures, double halfLengthMeters, double widthMet
     std::array<world::MaterialPointInput, 2> points{
         {{horizontal, {{1, massKilograms}}, 0, {}}, {vertical, {{1, massKilograms}}, 0, {}}}};
     for (std::size_t first : {0u, 1u}) {
-        const auto description = std::format("crossing half-length {} m width {} m gap {} m first slot {}",
-                                             halfLengthMeters, widthMeters, gapMeters, first);
+        const auto description = std::format("crossing half-length {} m width {} m gap {} m shift {} m first slot {}",
+                                             halfLengthMeters, widthMeters, gapMeters, shiftMeters, first);
         if (first == 1) {
             std::swap(points[0], points[1]);
         }
@@ -146,22 +153,47 @@ void checkMovingCrossing(int& failures, double halfLengthMeters, double widthMet
             requireSimulationCondition(failures, false, (description + " " + decision.value.reason).c_str());
             continue;
         }
-        const auto force = mechanics.value->volumes.at(first).forceNewtons;
-        const Vector3Double target{lateralNewtons, -lateralNewtons, verticalNewtons};
-        requireSimulationNear(failures, (description + " force vector error").c_str(),
-                              computeVectorLength(subtractVectors(force, target)), 0,
-                              1e-4 * computeVectorLength(target), "N");
-        requireSimulationNear(failures, (description + " force X").c_str(), force.coordinateX, lateralNewtons,
-                              1e-3 * lateralNewtons, "N");
-        requireSimulationNear(failures, (description + " force Y").c_str(), force.coordinateY, -lateralNewtons,
-                              1e-3 * lateralNewtons, "N");
+        compare(description, *mechanics.value, first);
     }
+}
+
+void checkMovingForce(int& failures, double halfLengthMeters, double widthMeters, double heightMeters,
+                      double massKilograms, double lateralNewtons, double verticalNewtons) {
+    checkMovingCrossing(
+        failures, halfLengthMeters, widthMeters, heightMeters, massKilograms,
+        [&](const std::string& description, const gravity::GravityMechanics& result, std::size_t first) {
+            const auto force = result.volumes.at(first).forceNewtons;
+            const Vector3Double target{lateralNewtons, -lateralNewtons, verticalNewtons};
+            requireSimulationNear(failures, (description + " force vector error").c_str(),
+                                  computeVectorLength(subtractVectors(force, target)), 0,
+                                  1e-4 * computeVectorLength(target), "N");
+            requireSimulationNear(failures, (description + " force X").c_str(), force.coordinateX, lateralNewtons,
+                                  1e-3 * lateralNewtons, "N");
+            requireSimulationNear(failures, (description + " force Y").c_str(), force.coordinateY, -lateralNewtons,
+                                  1e-3 * lateralNewtons, "N");
+        });
+}
+
+void checkEndpointSwitch(int& failures, double widthMeters, double heightMeters, const CrossingReference& reference) {
+    checkMovingCrossing(
+        failures, 1, widthMeters, heightMeters, 1,
+        [&](const std::string& description, const gravity::GravityMechanics& result, std::size_t first) {
+            compareInteraction(failures, description, result, first, 1, 1, reference, [](Vector3Double value) {
+                return value;
+            });
+        },
+        widthMeters / 2);
 }
 } // namespace
 
 void checkSlenderGravity(int& failures) {
-    checkMovingCrossing(failures, 1, 0.0004373094789373604, 1.101893707003671e-6, 1, 2.53008517e-12, 9.4244195e-10);
-    checkMovingCrossing(failures, 32, 0.024, 0.002, 3.5427850167622386, 4.79689949e-14, 1.153236449e-11);
+    checkEndpointSwitch(failures, 4.373e-4, 1.102e-6,
+                        {-4.20543320081764,
+                         {0.0109112948383, -0.03791229020934, 14.1255847795702},
+                         {0.00102874699917, -0.00257246173255, -1.34430279061e-5},
+                         {-0.00411728104362, 0.00102818939107, 1.16840213954e-5}});
+    checkMovingForce(failures, 1, 0.0004373094789373604, 1.101893707003671e-6, 1, 2.53008517e-12, 9.4244195e-10);
+    checkMovingForce(failures, 32, 0.024, 0.002, 3.5427850167622386, 4.79689949e-14, 1.153236449e-11);
     constexpr CrossingReference shallow{-7.8125579738175,
                                         {15.19492127077, -494.12180670033, 630.4128024092},
                                         {-0.00586330164352, -280.43628779971, -59.60051767858},
