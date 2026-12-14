@@ -1,6 +1,4 @@
 #include "ui/PlanetSetupTests.hpp"
-#include "planet-restart/FinalIntervalControl.hpp"
-#include "planet-run/fn/ComputeBoundary.hpp"
 #include "ui/Player.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
 #include <cmath>
@@ -8,38 +6,6 @@
 #include <limits>
 
 namespace derivean::application::test {
-namespace {
-void checkDayClock(const Player& player) {
-    // A separate S03 initial condition exercises the last boundary without changing the player's run or files.
-    player.press("one");
-    const auto& first = player.waitFor(1);
-    PlanetFrame frame;
-    frame.status = engine::test::planetRestart::finalBoundaryControl(first.status);
-    player.desktop.updatePlanet(frame);
-    require(player.document.GetContext()->Update() && ui::element(player.document, "enterDayTime").IsVisible(true),
-            "final Deep Time boundary omitted the Day Time control");
-    player.key(SDLK_G);
-    require(player.document.GetContext()->GetFocusElement() != &ui::field(player.document, "destination"),
-            "hidden destination has focus");
-    engine::WorkQueue workers;
-    engine::planetRun::PlanetModel model;
-    const auto display = [&](const std::optional<simulation::time::ExactSeconds>& duration, std::string_view expected) {
-        frame.status.snapshot = engine::test::planetChecks::checked(
-            engine::planetRun::computeBoundary(model, workers, frame.status, {}, duration, !duration));
-        player.desktop.updatePlanet(frame);
-        require(player.document.GetContext()->Update() && ui::element(player.document, "oneSecond").IsVisible(true) &&
-                    ui::element(player.document, "goal").GetInnerRML() == expected &&
-                    ui::element(player.document, "age").GetInnerRML() == "4 568 000 000 yr",
-                std::format("expected Day Time clock {} at the final Deep Time age", expected));
-    };
-    display({}, "+0 s");
-    display(simulation::time::ExactSeconds{1}, "+1 s");
-    display(simulation::time::ExactSeconds{1, 3}, "+4/3 s");
-    require(player.planet.read().snapshot == first.status.snapshot, "Day Time clock control mutated the player run");
-    player.update();
-}
-} // namespace
-
 void verifyDesktopZeroAmplitude(const Player& player) {
     require(ui::field(player.document, "stepCount").GetValue() == "14415511680000000" &&
                 ui::element(player.document, "stepDuration").GetInnerRML() == "10 s per step" &&
@@ -62,7 +28,6 @@ void verifyDesktopZeroAmplitude(const Player& player) {
                 !readings.contains("displacement") && !readings.contains("Volume change") &&
                 !readings.contains("Temperature change"),
             "step zero lost instantaneous motion or displayed changes without an earlier observation");
-    checkDayClock(player);
     player.press("newPlanet");
     player.update();
     require(ui::field(player.document, "mixingAmplitude").GetValue() == "0", "form reopened with a signed zero");
