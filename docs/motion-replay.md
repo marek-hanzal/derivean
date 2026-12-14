@@ -139,11 +139,14 @@ Run the additional 100 s case explicitly with
 ```
 
 This selects seed 42 and 200 initial tetrahedra with 1,441,551,168,000,000 intervals. Each of five
-requested 100 s advances and a sixth continuation checks the full receipt. A failure reports the
-last reached interval and its reason. The diagnostic time of a past failure is never a target.
-The earlier S07 initial condition reached the 170 GPa domain at approximately 110.842 s in the
-material study above. For a reproduction with the S03 code of `d9fb4ded`, use `c98bd63e`
-(the same production code with the test binding updated) and run
+requested 100 s advances and a sixth continuation checks the full receipt. Repeat from an independent
+start with +5 and +1 and compare all seven publications and six interval reports bit for bit.
+A failure reports the last reached interval and its reason. The diagnostic time of a past failure
+is never a target.
+With the earlier S07 initial condition a [trial at 110.842439 s](motion-run.md#rejected-material-trials)
+in the direct material study requested an unsupported point 3 state. That trial time only identifies
+a rejected evaluation on its own subdivision schedule. For a reproduction with the S03 code of
+`d9fb4ded`, use `c98bd63e` (the same production code with the test binding updated) and run
 
 ```sh
 .out/engine/derivean-engine-tests --planet-query 42 0 1441551168000000 1 0 0 0
@@ -157,12 +160,16 @@ resolve any initial force imbalance or extend S04's domain.
 
 ## Local measurements
 
-On macOS arm64, release, with the production code of `d9fb4ded`, all six 10 s intervals at seed 42
+All measurements here use macOS arm64 and a release build on a shared host. Durations are wall
+times for the stated workloads. Process memory is the maximum resident size from `/usr/bin/time -l`.
+
+### Earlier initialization
+
+With the production code of `d9fb4ded`, all six 10 s intervals at seed 42
 and 200 initial volumes used one accepted substep and retained 200 volumes. The 50 s inventory
 had 4.9029608953987622 × 10²⁸ J of resolved kinetic energy. With the 2.5 s cap the private execution
 rejected a split at 55 s after two accepted subintervals. Both the clean and retried solve accepted
-four. Timings below include test overhead and concurrent CPU load. Maximum resident sizes come from
-`/usr/bin/time -l` for each native process separately.
+four. The recorded times include test overhead for each native process separately.
 
 | Process | Wall time (s) | Maximum resident bytes |
 | --- | ---: | ---: |
@@ -170,3 +177,28 @@ four. Timings below include test overhead and concurrent CPU load. Maximum resid
 | Observed route, save, transition and rollback | 33.12 | 11,649,024 |
 | Fresh restoration and continuation | 1.93 | 5,783,552 |
 | S09j diagnostic route | 27.63 | 12,386,304 |
+
+### Revised S07 initialization
+
+With the production code of `45c33794`, seed 42, 200 initial volumes and the same 10 s schedule, all
+six advances again used one accepted substep each. The 50 s inventory gave 2.2775096918939292 × 10²⁶ J
+of resolved kinetic energy. The four-process check took 61.22 s, including the pressure control.
+The forced subdivision still rejected at 55 s after two private acceptances, kept the 50 s state and
+matched the clean replay on retry. S09j took 59.06 s with 11,681,792 peak resident bytes and
+matched the single-worker reference through 60 s and both restored continuations.
+
+The separate six single 100 s requests through 600 s took 83.61 s with 7,454,720 peak resident
+bytes. The complete `long` command, including an independent +5 then +1, took 146.41 s with
+9,814,016 peak resident bytes. All seven boundaries and all six motion reports agreed bit for bit.
+Each 100 s request took seven accepted substeps ranging from 6.57145 s to 15.58157 s.
+The pressure maximum in the table is over the 200 material owners at each committed boundary.
+It does not bound intermediate pressures. The energy residual and allowance refer to that root alone.
+
+| Boundary (s) | Maximum pressure (GPa) | Energy residual (J) | Allowance (J) |
+| ---: | ---: | ---: | ---: |
+| 100 | 151.950249 | -3.600179e+22 | 4.675160e+25 |
+| 200 | 152.543074 | -6.498897e+21 | 8.339443e+25 |
+| 300 | 153.370092 | 2.715575e+22 | 5.794361e+25 |
+| 400 | 154.716922 | 2.115456e+22 | 7.307513e+25 |
+| 500 | 155.447030 | 8.155253e+22 | 6.854647e+25 |
+| 600 | 154.566341 | 7.530995e+22 | 7.661696e+25 |

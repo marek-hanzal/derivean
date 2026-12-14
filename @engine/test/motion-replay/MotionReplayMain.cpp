@@ -4,6 +4,7 @@
 #include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "planet-run/CheckPlanetDerivation.hpp"
 #include "planet-run/CheckPlanetRefinement.hpp"
+#include <algorithm>
 #include <cstdio>
 
 namespace derivean::engine::test::motionReplay {
@@ -26,18 +27,23 @@ void verify(const path& directory, unsigned step, const Snapshot& snapshot, bool
     work.finish();
 }
 
-void reference(const path& directory) {
+PlanetHistory jumpAndContinue(Configuration options) {
     PlanetHistory history;
     planetRun::RunController<RecordedModel> run{RecordedModel{history}};
-    accept(run.start(configuration));
-    const auto initial = boundary(run, configuration, 0);
+    accept(run.start(options));
+    const auto initial = boundary(run, options, 0);
     accept(run.advance(5));
-    const auto fifth = boundary(run, configuration, 5);
+    const auto fifth = boundary(run, options, 5);
     accept(run.advance(1));
-    const auto sixth = boundary(run, configuration, 6);
+    const auto sixth = boundary(run, options, 6);
     require(history.size() == 7 && history.front() == initial.snapshot && history.at(5) == fifth.snapshot &&
                 history.back() == sixth.snapshot,
             "jump skipped an intermediate publication");
+    return history;
+}
+
+void reference(const path& directory) {
+    const auto history = jumpAndContinue(configuration);
     // No material or diagnostic reads until the unobserved route has committed the continuation.
     for (unsigned step = 0; step < history.size(); ++step) {
         if (step > 0) {
@@ -67,21 +73,34 @@ void checkLongIntervals() {
     constexpr Configuration longRoot{.seed = 42, .surfaceRefinements = 0, .stepCount = totalSeconds / 100};
     planetRun::PlanetRun run;
     accept(run.start(longRoot));
-    auto previous = boundary(run, longRoot, 0);
+    PlanetHistory singles{boundary(run, longRoot, 0).snapshot};
     for (unsigned step = 1; step <= 6; ++step) {
         accept(run.advance(1));
-        auto current = boundary(run, longRoot, step);
-        checkInterval(*previous.snapshot, *current.snapshot);
-        const auto& report = *current.snapshot->motion;
+        const auto current = boundary(run, longRoot, step).snapshot;
+        checkInterval(*singles.back(), *current);
+        singles.push_back(current);
+        const auto& report = *current->motion;
         require(report.substeps > 1, "100 s did not exercise the stability limit");
-        std::puts(
-            std::format("S10 | seed 42, 200 initial owners, step {} at {} s | {} substeps, {} to {} s | residual {} J",
-                        step, 100 * step, report.substeps, report.shortestSubstepSeconds, report.longestSubstepSeconds,
-                        report.balance.energyResidualJoules)
-                .c_str());
+        double peakPressure = 0;
+        for (const auto& state : current->material) {
+            peakPressure = std::max(peakPressure, state.pressurePascals);
+        }
+        std::puts(std::format("S10 | seed 42, {} owners, step {} at {} s | {} substeps, {} to {} s | peak {} Pa | "
+                              "residual {} J vs {} J",
+                              current->material.size(), step, 100 * step, report.substeps,
+                              report.shortestSubstepSeconds, report.longestSubstepSeconds, peakPressure,
+                              report.balance.energyResidualJoules, report.balance.energyAllowanceJoules)
+                      .c_str());
         std::fflush(stdout);
-        previous = std::move(current);
     }
+    const auto jumped = jumpAndContinue(longRoot);
+    for (unsigned step = 0; step < singles.size(); ++step) {
+        if (step > 0) {
+            checkInterval(*jumped.at(step - 1), *jumped.at(step));
+        }
+        compareBoundary(*singles.at(step), *jumped.at(step), std::format("100 s root, step {}", step));
+    }
+    std::puts("S10 | seed 42, 200 initial owners, +5 and continued +1 vs single 100 s commands to 600 s PASS");
 }
 
 void resume(const path& directory) {
