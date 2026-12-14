@@ -150,6 +150,12 @@ within 5.1 × 10⁻⁷ relative of the control. Move each entropy one representa
 step toward the intermediate solid. Generate V at 130 and 150 GPa in turn,
 using the opposite pressure as the hint.
 
+Repeat with 0.30 kg Fe and 0.70 kg Mg₂SiO₄. The endpoint entropies are
+821.7960558613955 and 1065.2318162971933 J/(kg K). For both compositions
+at p* and the hot vertex volume, one entropy step below the hot endpoint
+makes both section volumes round together on macOS arm64. Require
+`ambiguousState` there and a regular solution on each crossing.
+
 At `c060a34a` both crossings failed from each side. The same failure occurs
 with a condensed reference of 2397.2322053155085 K giving
 645.6616328993548 J/(kg K) and V = 0.00019445381839561655 m³ at 150 GPa.

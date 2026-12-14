@@ -32,6 +32,55 @@ void checkCrossing(int& failures, std::span<const world::ComponentMass> componen
     }
 }
 
+void checkEndpoints(int& failures, std::span<const world::ComponentMass> components, std::span<const ComponentLaw> laws,
+                    double pressure, double temperature) {
+    const auto composition = mixture::bindComposition(components, laws).value();
+    const auto phases =
+        mixture::evaluateComponents(composition, pressure, temperature, EvaluationPurpose::occupiedVolume).value();
+    const auto cold = mixture::sumContributions(composition, phases).value();
+    const auto hot = mixture::sumContributions(composition, phases, true).value();
+    for (const auto* endpoint : {&cold, &hot}) {
+        const double entropy = endpoint->entropyJoulesPerKelvin / composition.kilograms;
+        const double volume = endpoint->volumeCubicMeters;
+        const auto label = std::format("Unique vertex at {} J/(kg K), {} m³ and {} Pa", entropy, volume, pressure);
+        const auto vertex = isentropic::entropySection(composition, pressure, entropy, volume);
+        requireSimulationCondition(failures,
+                                   vertex && vertex->volumeCubicMeters == volume &&
+                                       vertex->internalEnergyJoules == endpoint->internalEnergyJoules,
+                                   label.c_str());
+        const auto solution = recoverIsentrope(components, volume, entropy, pressure);
+        requireSimulationCondition(
+            failures, solution && solution->pressurePascals == pressure && solution->bulkModulusPascals > 0,
+            label.c_str());
+        if (vertex && solution) {
+            double stiffest = 0.;
+            for (double strain : {-0x1p-21, 0x1p-21}) {
+                const auto perturbed = adiabatic::displace(components, laws, *vertex, strain);
+                if (!perturbed) {
+                    requireSimulationCondition(failures, false, (label + " " + perturbed.error().reason).c_str());
+                    continue;
+                }
+                const double modulus = (pressure - perturbed->pressurePascals) / strain;
+                requireSimulationCondition(failures, modulus > 0, label.c_str());
+                stiffest = std::max(stiffest, modulus);
+            }
+            requireSimulationNear(failures, label.c_str(), solution->bulkModulusPascals, stiffest, 1.e-5 * stiffest,
+                                  "Pa");
+        }
+        const double other = (endpoint == &cold ? hot : cold).entropyJoulesPerKelvin / composition.kilograms;
+        const double inside = std::nextafter(entropy, other);
+        checkCrossing(failures, components, laws, inside);
+        if (endpoint == &hot) {
+            // Just below the hot vertex both section volumes round together.
+            // Test this ambiguity separately from each regular crossing.
+            const auto unresolved = recoverIsentrope(components, volume, inside, pressure);
+            requireSimulationCondition(
+                failures, !unresolved && unresolved.error().failure == ThermodynamicFailure::ambiguousState,
+                std::format("Unresolved section at {} J/(kg K) and {} m³ stays ambiguous", inside, volume).c_str());
+        }
+    }
+}
+
 void checkMinimum(int& failures, const ComponentLaw& law, double temperature) {
     const std::array components{world::ComponentMass{law.component, 1.}};
     const double pressure = law.minimumPressurePascals;
@@ -61,7 +110,6 @@ void checkMinimum(int& failures, const ComponentLaw& law, double temperature) {
 void checkIsentropicVertices(int& failures) {
     constexpr std::array mineral{world::ComponentMass{forsteriteComponent, 1.}};
     const std::array laws{ironLaw(), forsteriteLaw()};
-    const auto composition = mixture::bindComposition(mineral, laws).value();
     const double pressure = laws.back().solidusIntersectionPascals.value();
     constexpr auto occupied = EvaluationPurpose::occupiedVolume;
     const auto range = laws.back().temperatureRange(pressure, occupied).value();
@@ -88,41 +136,10 @@ void checkIsentropicVertices(int& failures) {
                                        unresolved.error().failure == ThermodynamicFailure::ambiguousState,
                                    "Unresolved trace mineral at the intersection must not receive an arbitrary phase");
         checkCrossing(failures, trace, laws, lower.entropyJoulesPerKelvin);
-        const auto& cold = limits.lower;
-        const auto& hot = *limits.upper;
-        for (const auto* phase : {&cold, &hot}) {
-            const double entropy = phase->specificEntropyJoulesPerKilogramKelvin;
-            const double volume = phase->solidVolumeCubicMetersPerKilogram + phase->liquidVolumeCubicMetersPerKilogram;
-            const auto label = std::format("Unique vertex at {} J/(kg K), {} m³ and {} Pa", entropy, volume, pressure);
-            const auto vertex = isentropic::entropySection(composition, pressure, entropy, volume);
-            requireSimulationCondition(failures,
-                                       vertex && vertex->volumeCubicMeters == volume &&
-                                           vertex->internalEnergyJoules ==
-                                               phase->specificInternalEnergyJoulesPerKilogram,
-                                       label.c_str());
-            const auto solution = recoverIsentrope(mineral, volume, entropy, pressure);
-            requireSimulationCondition(
-                failures, solution && solution->pressurePascals == pressure && solution->bulkModulusPascals > 0,
-                label.c_str());
-            if (vertex && solution) {
-                double stiffest = 0.;
-                for (double strain : {-0x1p-21, 0x1p-21}) {
-                    const auto perturbed = adiabatic::displace(mineral, laws, *vertex, strain);
-                    if (!perturbed) {
-                        requireSimulationCondition(failures, false, (label + " " + perturbed.error().reason).c_str());
-                        continue;
-                    }
-                    const double modulus = (pressure - perturbed->pressurePascals) / strain;
-                    requireSimulationCondition(failures, modulus > 0, label.c_str());
-                    stiffest = std::max(stiffest, modulus);
-                }
-                requireSimulationNear(failures, label.c_str(), solution->bulkModulusPascals, stiffest, 1.e-5 * stiffest,
-                                      "Pa");
-            }
-            const double inside =
-                std::nextafter(entropy, limits.intermediateSolid->specificEntropyJoulesPerKilogramKelvin);
-            checkCrossing(failures, mineral, laws, inside);
-        }
+        constexpr std::array mixed{world::ComponentMass{ironComponent, .3},
+                                   world::ComponentMass{forsteriteComponent, .7}};
+        checkEndpoints(failures, mineral, laws, pressure, temperature);
+        checkEndpoints(failures, mixed, laws, pressure, temperature);
     }
     requireSimulationCondition(failures, found, "Silicate solidus has an intermediate solid");
     const auto reference = evaluateAtPressureAndTemperature(mineral, laws, 0., 2397.2322053155085, {},
