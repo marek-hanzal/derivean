@@ -1,8 +1,10 @@
 # The dry planet at time zero
 
-Each row shows one [initialization](initial-planet.md) in three views. Read D on the
-rim alongside the unlit view, then compare the four temperatures and phase fractions
-with the cut. The second row changes only the potential temperature by +100 K.
+The [default scenario](initial-planet.md) has 0.85 times the reference Earth mass,
+5.0763445 × 10²⁴ kg. Each row shows one initialization in three views. Read D
+on the rim alongside the unlit view, then compare the four temperatures and phase
+fractions with the cut. The second row changes only the potential temperature,
+from 2,400 to 2,500 K at 0 Pa.
 No heat transfer, seed, differentiation or desktop planet is involved.
 
 ## Reproduction
@@ -19,15 +21,24 @@ mkdir -p .out/display7
 
 The optional `--mass-factor` multiplies the [original S07 mass](../@simulation/test/initial-planet/ControlInputs.hpp)
 M = 5.97217 × 10²⁴ kg in both rows and marks the result as a diagnostic.
-These controls leave the scenario defaults and material laws untouched.
+A factor of 0.85 reproduces the default mass. A factor of 0.88 selects a
+comparison and 1 repeats the rejected original input. The factor always applies
+to M. These controls leave the scenario and material laws untouched.
 
 ```sh
-for factor in 0.85 0.88; do
-  for view in initial initial-refined; do
-    .out/app/derivean-section-tests "--$view" ".out/display7/diagnostic-${factor}M-$view.png" --mass-factor "$factor"
-  done
+for view in initial initial-refined; do
+  .out/app/derivean-section-tests "--$view" ".out/display7/diagnostic-0.85M-$view.png" --mass-factor 0.85
+  .out/app/derivean-section-tests "--$view" ".out/display7/diagnostic-0.88M-$view.png" --mass-factor 0.88
 done
+# This negative control must exit with status 1 and leave no image at the fresh destination.
+.out/app/derivean-section-tests --initial .out/display7/rejected.png --mass-factor 1
 ```
+
+At each resolution all 31 lines of readings and every pixel outside the heading
+matched the explicit 0.85 M run. The heading reads “Rok nula” for the default and
+“Diagnostika” with a mass factor for an override. The mass label shows up to
+eight significant digits from the sum of the two committed component masses.
+These digits identify the input scale and carry no claim of measurement precision.
 
 The [report](../@app/test/matter/initial-planet/Report.cpp) calls
 [`initializePlanet`](../@engine/src/initial-planet/fn/InitializePlanet.hpp) in two
@@ -51,8 +62,8 @@ the compensated sum of their volumes, checked against S06 within the relative
 shell-volume allowance. No layer receives a color from its index or phase name.
 
 - A, B and C lie on +X at 0, 44 and 74 pixels from the origin. These are 0, 2,420
-  and 4,070 km in all four diagnostic images. D follows the last occupied distance
-  along +X using the [S06 bisection](hydrostatic-rendering.md#three-different-distances).
+  and 4,070 km in both resolutions at 0.85 M and 0.88 M. D follows the last
+  occupied distance along +X using the [S06 bisection](hydrostatic-rendering.md#three-different-distances).
   The positions must select shells 0 through 3 in order.
 - Each value belongs to the containing finite volume. A reads the innermost
   tetrahedron at the origin. Its pressure differs from the central boundary estimate.
@@ -69,7 +80,7 @@ shell-volume allowance. No layer receives a color from its index or phase name.
 
 All six views use one scale. Divide the largest distance to an occupied corner in
 either row by 123.5 and round up to a multiple of 5,000 m/pixel. This gives
-55 km/pixel throughout the diagnostics. Each 265 × 265 view spans 14,575 km.
+55 km/pixel for both masses and resolutions. Each 265 × 265 view spans 14,575 km.
 The orthographic cameras look toward the origin from (−3, −4, 0) and (+1, 0, 0)
 with Z up and twice the image span in depth. The XY cut exposes material below
 Z = 0 m, with +X right, +Y up and normal +Z.
@@ -95,18 +106,17 @@ hot interior. The first diagnostic exposure at 32,000 W/(m² sr) reached 251/255
 in the central probes. With the final light and exposure, the largest sampled
 channel is 243. No display quantity feeds back into the thermal calculation.
 
-## Measured diagnostic pairs
+## Default planet and mass comparison
 
-With the original material coverage and 1 M, the 2,400 and 2,500 K runs both
-reject shell q ∈ [0, 1/64] at its mass midpoint q = 1/128. S04 lacks a silicate
-state above 170 GPa. The failing trials reached 171.636 and 170.310 GPa at
-iterations five and six. These are intermediate pressures. Neither run supplies
-a local temperature there or a committed image.
+At 1 M the 2,400 and 2,500 K runs both reject shell q ∈ [0, 1/64] at its mass
+midpoint q = 1/128. S04 lacks a silicate state above 170 GPa. The failing trials
+reached 171.636 and 170.310 GPa at iterations five and six. These are intermediate
+pressures. Neither run supplies a local temperature there or a committed image.
 
-The following smaller masses are **diagnostics only**. All rows use Fe and
-Mg₂SiO₄ mass fractions 0.30 and 0.70. Changing angular resolution keeps the
-same radial discretization. The two resolutions gave the same displayed local
-temperatures and phase fractions. Each entry under Fe or silicate refers to
+The first pair uses the default 0.85 M and the second is the 0.88 M comparison.
+All rows use Fe and Mg₂SiO₄ mass fractions 0.30 and 0.70. Angular refinement
+preserves the radial discretization. The two resolutions gave the same
+displayed temperatures and phase fractions. Each entry under Fe or silicate refers to
 the liquid fraction of that component by mass.
 
 | Mass | Potential K | A K | A GPa | A Fe % | A silicate % | D K | D GPa | D silicate % | Equivalent radius km | Unlit 8-bit RGB |
@@ -116,12 +126,16 @@ the liquid fraction of that component by mass.
 | 0.88 M | 2,400 | 5,077.9 | 153.25 | 100 | 61.39 | 3,227.4 | 28.11 | 90.74 | 6,355.86 | 170, 126, 80 |
 | 0.88 M | 2,500 | 5,044.3 | 151.82 | 100 | 83.86 | 3,328.4 | 27.82 | 93.91 | 6,372.81 | 179, 136, 89 |
 
+At the default mass the warmer input raises the temperature in A by 33.67 K
+and in D by 100.14 K. Internal energy increases by 8.13661 × 10²⁹ J. The
+equivalent radius grows by 16.88 km, only 0.31 pixel. The cut shows the resolved
+shells, while the numerical readouts carry the smaller differences. Angular
+refinement moves D at 2,400 K from 6,586.01 to 6,368.24 km, far more than the
+thermal change. Neither the facet shape nor four radial samples establish
+physical accuracy.
+
 At 0.88 M the warmer input gives **lower** local temperature at A alongside
-lower pressure and more liquid silicate. The +16.96 km change in equivalent
-radius is only 0.31 pixel. The cut shows the resolved shells, while the
-numerical readouts carry the smaller differences. Angular refinement moves D
-at 2,400 K from 6,649.07 to 6,429.21 km, far more than the thermal change.
-Neither the facet shape nor four radial samples establish physical accuracy.
+lower pressure and more liquid silicate. The equivalent radius grows by 16.96 km.
 
 ### Pixel checks
 
@@ -145,14 +159,16 @@ The [readback](../@app/test/matter/initial-planet/Pixels.cpp) inspects the final
 
 ## Cost
 
-Single macOS arm64 release runs on Metal with the original 170 GPa silicate limit. Use `/usr/bin/time -l` on each command
-after the build. Total time and peak resident memory cover both stores, SDL
-startup and image output. S01 material columns alone occupy 134,536 or 537,736
-bytes per body as reported by `materialStorageBytes`. These costs exclude gameplay.
+Single macOS arm64 release runs on Metal with the 170 GPa silicate limit.
+The 0.85 M rows use the default commands without a mass factor. Use
+`/usr/bin/time -l` on each command after the build. Total time and peak resident
+memory cover both stores, SDL startup and image output. S01 material columns
+alone occupy 134,536 or 537,736 bytes per body as reported by
+`materialStorageBytes`. These costs exclude gameplay.
 
 | Mass | Volumes per body | Worst relative force residual | Pair initialization s | Probes through PNG ms | Total s | Peak RSS MB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0.85 M | 800 | 0.161568 | 3.440 | 55 | 3.83 | 105.91 |
-| 0.88 M | 800 | 0.161641 | 3.338 | 53 | 3.48 | 106.32 |
-| 0.85 M | 3,200 | 0.082061 | 22.924 | 59 | 23.08 | 124.81 |
-| 0.88 M | 3,200 | 0.082118 | 23.268 | 61 | 23.43 | 126.84 |
+| 0.85 M | 800 | 0.161568 | 3.446 | 53 | 3.60 | 106.64 |
+| 0.88 M | 800 | 0.161641 | 3.412 | 54 | 3.56 | 107.17 |
+| 0.85 M | 3,200 | 0.082061 | 22.726 | 61 | 22.88 | 125.47 |
+| 0.88 M | 3,200 | 0.082118 | 22.636 | 60 | 22.80 | 124.65 |
