@@ -30,7 +30,7 @@ if __name__ == "__main__":
            {"shader/" + name: shaders / f"{name}.{extension}"
             for name in ("ui/InterfaceOverlay.vert", "ui/InterfaceOverlay.frag",
                          "matter/OpaqueSurface.vert", "matter/OpaqueSurface.frag",
-                         "voxel-render/FlightVoxel.vert", "voxel-render/FlightVoxel.frag",
+                         "voxel-render/FlightPage.vert", "voxel-render/FlightVoxel.vert", "voxel-render/FlightVoxel.frag",
                          "voxel-render/FlightSurface.vert", "voxel-render/FlightSurface.frag",
                          "voxel-render/FlightInterface.frag", "voxel-render/FlightBoundary.frag",
                           "voxel-render/CompositeFlightVoxel.frag",

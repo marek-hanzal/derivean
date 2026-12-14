@@ -2,6 +2,7 @@
 
 #include "device/fn/UploadDeviceResources.hpp"
 #include "voxel-render/constant/VoxelTextureLayout.hpp"
+#include "voxel-render/fn/VoxelFaceStorage.hpp"
 #include "voxel-render/schema/VoxelTerrain.hpp"
 
 namespace derivean::render {
@@ -33,15 +34,18 @@ bool VoxelBuffers::update(SDL_GPUDevice* device, const std::shared_ptr<const Vox
         return true;
     }
     clear();
-    if (!terrain || terrain->faces.empty()) {
+    if (!terrain || !faceCount(*terrain)) {
         return true;
+    }
+    if (!terrain->faces.empty() && !terrain->pageFaces.empty()) {
+        return SDL_SetError("Repeated native face storage in flight buffer");
     }
     if (!device || !terrain->materialTextureHeight || terrain->materialTextureHeight > VoxelTextureMaximumHeight) {
         return SDL_SetError("Native voxel terrain requires a GPU device and a complete material atlas");
     }
 
     owner = device;
-    faceBuffer = device::uploadVertexBuffer(device, std::as_bytes(std::span(terrain->faces)));
+    faceBuffer = device::uploadVertexBuffer(device, faceStorage(*terrain));
     if (faceBuffer) {
         materialTexture = device::uploadFourChannelFloatTexture(device, terrain->materialTexels, VoxelTextureWidth,
                                                                 terrain->materialTextureHeight);

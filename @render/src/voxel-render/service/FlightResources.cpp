@@ -1,6 +1,7 @@
 #include "voxel-render/service/FlightResources.hpp"
 #include "device/fn/UploadDeviceResources.hpp"
 #include "voxel-render/fn/ClipFlightRegion.hpp"
+#include "voxel-render/fn/VoxelFaceStorage.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
 #include "voxel-render/service/VoxelBuffers.hpp"
 #include <span>
@@ -64,11 +65,10 @@ bool FlightResources::update(SDL_GPUDevice* device, const FlightTerrain& terrain
     FlightTransfer transfer{};
     NativeBuffers nextNative;
     const auto addNative = [&](const std::shared_ptr<const VoxelTerrain>& appearance) {
-        if (!appearance || appearance->faces.empty()) {
+        if (!appearance || !faceCount(*appearance)) {
             return true;
         }
-        const auto bytes =
-            appearance->faces.size() * sizeof(VoxelFaceInstance) + appearance->materialTexels.size() * sizeof(float);
+        const auto bytes = faceStorage(*appearance).size() + appearance->materialTexels.size() * sizeof(float);
         if (bytes > budgetBytes - transfer.residentBytes || nextNative.size() == maximumBuffers ||
             nextNative.contains(appearance)) {
             return SDL_SetError("Repeated or oversized native flight page");
