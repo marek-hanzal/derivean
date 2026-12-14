@@ -4,6 +4,7 @@
 #include "CheckStepInputs.hpp"
 #include "PlanetInventory.hpp"
 #include "RecordedModel.hpp"
+#include "planet-restart/FinalIntervalControl.hpp"
 #include "planet-run/service/PlanetRun.hpp"
 #include "planet-view/ViewChecks.hpp"
 #include <cstdio>
@@ -76,6 +77,34 @@ void checkInspection(const PlanetHistory& reference) {
     compareInventory(*sixth.snapshot, *reference.at(6), configuration.surfaceRefinements, 7);
 }
 
+void checkDaySecond(const PlanetHistory& history) {
+    constexpr Configuration configuration{.surfaceRefinements = 0};
+    auto current = planetRestart::finalBoundaryControl({.runIdentity = history.at(1)->runIdentity,
+                                                        .configuration = configuration,
+                                                        .targetStep = 1,
+                                                        .phase = Phase::paused,
+                                                        .snapshot = history.at(1)});
+    WorkQueue queue{1};
+    PlanetModel model;
+    const auto count = configuration.stepCount;
+    const auto final = current.snapshot;
+    current.snapshot = checked(planetRun::computeBoundary(model, queue, current, {}, {}, true));
+    require(current.snapshot->sample->matter == final->sample->matter && !current.snapshot->lastInterval,
+            "Day Time entry moved matter or retained previous work");
+    for (unsigned tick = 1; tick <= 128; ++tick) {
+        const auto previous = current.snapshot;
+        current.snapshot = checked(planetRun::computeBoundary(model, queue, current, {}, ExactSeconds{1, 128}, false));
+        checkTime(current.snapshot->sample->time, count, count, TimeMode::DayTime, tick);
+        const auto& receipt = current.snapshot->lastInterval;
+        require(receipt && receipt->before.time == previous->sample->time &&
+                    receipt->after.time == current.snapshot->sample->time &&
+                    receipt->after.revision == count + tick + 1 && current.snapshot->motion &&
+                    current.snapshot->motion->elapsedSeconds == 1. / 128,
+                std::format("Day Time lost interval {} of 128", tick));
+    }
+    std::puts("S10 | seed 42, 200 initial owners, 128 moving Day Time intervals of 1/128 s PASS");
+}
+
 void compareYearZero(const PlanetHistory& history, Configuration configuration) {
     const auto reference = seededReference(configuration);
     compareInventory(*history.front(), reference, configuration.surfaceRefinements, 1);
@@ -117,6 +146,7 @@ bool checkPlanetHistory() try {
     runRoute({.seed = 43, .stepCount = quiet.stepCount, .mixingAmplitude = 0}, {5}, unmixed);
     const auto coarse = runRoute({.surfaceRefinements = 0, .targetStep = 2}, {1, 2});
     checkPlanetDerivation(*coarse.front());
+    checkDaySecond(coarse);
     const auto otherCoarse = runRoute({.seed = 43, .surfaceRefinements = 0, .targetStep = 5}, {});
     for (unsigned step : {2, 5}) {
         checkForeignColumns(*coarse.at(step), *otherCoarse.at(step), *coarse.at(step + 1));
