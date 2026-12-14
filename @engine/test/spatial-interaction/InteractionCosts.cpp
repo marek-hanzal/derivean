@@ -1,4 +1,4 @@
-// One workload owns the fixture, equality checks and timings on the same immutable view (309 lines).
+// One workload owns the fixture, equality checks and timings on the same immutable view (310 lines).
 
 #include "InteractionCosts.hpp"
 
@@ -167,6 +167,7 @@ bool sameContacts(const MatterContactReading& direct, const MatterContactReading
     };
     return direct.fields == searched.fields && direct.point == searched.point &&
            direct.exactCentroidsMeters == searched.exactCentroidsMeters &&
+           direct.exactPolygonsMeters == searched.exactPolygonsMeters &&
            std::ranges::equal(direct.patches, searched.patches, [&](const auto& first, const auto& second) {
                return first.oppositePoint == second.oppositePoint && first.polygonMeters == second.polygonMeters &&
                       first.areaSquareMeters == second.areaSquareMeters &&
