@@ -1,4 +1,5 @@
 #include "SimulationTestSupport.hpp"
+#include "hydrostatic-material/fn/Material.hpp"
 #include "initial-planet/ControlInputs.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
@@ -51,6 +52,31 @@ void checkInventory(int& failures, Parameters parameters) {
                           1.e-15 * std::abs(entropy), "J/(kg K)");
 }
 
+void checkPhaseProbe(int& failures) {
+    const auto input = prepareControl(original, shellCount);
+    const auto& layer = input.layers.at(0);
+    // Keep the original request. The caller has not copied the solved local temperature back into it.
+    const hydrostatic::MaterialRequest request{
+        input.inventory, 0.5, 84.e9, layer.temperatureKelvin, {}, layer.specificEntropyJoulesPerKilogramKelvin};
+    const auto response = hydrostatic::evaluateMaterial(request);
+    if (!response || !response->differentPhase || !response->temperatureKelvin) {
+        throw std::runtime_error(
+            std::format("84 GPa, 2400 K reference, 30/70 | {}",
+                        response ? "missing temperature or phase probe" : response.error().reason));
+    }
+    for (const double pressure : {84.e9, 84.001e9}) {
+        const auto result = response->differentPhase(request, pressure);
+        requireSimulationCondition(
+            failures, result == hydrostatic::PhaseProbe::unchanged,
+            std::format("30/70 at 84 GPa, reference {} K, local {} K, probe {} Pa | expected unchanged, got {}",
+                        request.temperatureKelvin, *response->temperatureKelvin, pressure,
+                        result == hydrostatic::PhaseProbe::alternative   ? "alternative"
+                        : result == hydrostatic::PhaseProbe::unavailable ? "unavailable"
+                                                                         : "unchanged")
+                .c_str());
+    }
+}
+
 void checkRejections(int& failures) {
     using enum ThermodynamicFailure;
     const auto reject = [&](Parameters parameters, ThermodynamicFailure expected, std::size_t count = shellCount) {
@@ -89,6 +115,7 @@ int runInitialInventoryTests() {
         checkInventory(failures, parameters);
     }
     checkRejections(failures);
+    checkPhaseProbe(failures);
     return failures;
 }
 } // namespace derivean::simulation::test
