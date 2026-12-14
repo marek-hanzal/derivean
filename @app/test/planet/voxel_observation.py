@@ -111,14 +111,20 @@ def inspect_local_frame(game, state, frame, presented, center_color, day_seconds
     assert all(math.isfinite(value) and value >= 0 for value in lighting.values()), lighting
     assert lighting["halfResponseWattsPerSquareMeterSteradian"] > 0, lighting
     lighting["towardLight"] = local["towardLight"]
+    # Daylight gates direct irradiance. Even in the emission-only view the direction follows the clock.
+    assert len(lighting["towardLight"]) == 3, lighting
+    assert abs(math.hypot(*lighting["towardLight"]) - 1) <= 16 * math.ulp(1.0), lighting
     if not camera["daylight"]:
         assert lighting["irradianceWattsPerSquareMeter"] == 0, lighting
+        assert "directLightOccluded" not in local and "starDistanceMeters" not in local, local
 
     # Query the exact pixel whose colour was read. The centre of an even-sized viewport is between pixels.
     screen = [(width // 2 + 0.5) / width, (height // 2 + 0.5) / height]
     observed = game.call("game_query_local", screen=screen)
     assert sample(observed, day_seconds=day_seconds) == sample(state, day_seconds=day_seconds), observed
     assert {key: observed["localTerrain"][key] for key in CAMERA_FIELDS} == camera, observed
+    for observation in (state["localTerrain"], presented["localTerrain"], observed["localTerrain"]):
+        assert {field: observation[field] for field in lighting} == lighting, (lighting, observation)
     assert observed["localTerrain"]["selectionIdentity"] == local["selectionIdentity"], observed
     if not state["headless"]:
         assert observed["frameNumber"] == frame_number, (frame, observed)
