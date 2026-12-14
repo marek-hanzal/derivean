@@ -18,7 +18,8 @@ using simulation::time::ExactSeconds;
 
 enum class Route { unvisited, meridianFirst, poleFirst };
 
-void advance(Status& status, WorkQueue& workers, std::optional<ExactSeconds> duration = {}, bool entering = false) {
+void advance(Status& status, WorkQueue& workers, const std::optional<ExactSeconds>& duration = std::nullopt,
+             bool entering = false) {
     planetRun::PlanetModel model;
     status.snapshot = checked(planetRun::computeBoundary(model, workers, status, {}, duration, entering));
     status.phase = planetRun::Phase::paused;
