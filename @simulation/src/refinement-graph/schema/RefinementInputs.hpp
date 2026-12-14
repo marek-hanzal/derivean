@@ -18,4 +18,4 @@ struct RefinementInputs {
     RefinementRequestLaw requests{};
     RefinementFluxLaw flux{};
 };
-}
+} // namespace derivean::simulation::refinement
