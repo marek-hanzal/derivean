@@ -169,8 +169,7 @@ std::expected<bool, RadialError> sweep(RadialIteration& iteration) try {
         if (iteration.phaseReference && failure &&
             failure->failure == thermodynamics::ThermodynamicFailure::unsupportedState) {
             // An auxiliary branch leaving coverage supplies no second admissible equilibrium.
-            retainPhaseReference(iteration);
-            return true;
+            return finishBranchTrial(iteration);
         }
         return std::unexpected(std::move(result.error()));
     }

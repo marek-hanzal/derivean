@@ -11,7 +11,7 @@ struct MaterialResponse {
     double specificInternalEnergyJoulesPerKilogram;
     // When a phase constraint selects a different pressure, both properties must be evaluated there.
     std::optional<double> pressurePascals{};
-    // True only for a supported distinct branch at fixed temperature and composition, with all constraints.
+    // A supported pressure worth trying at fixed temperature, composition and constraints. Only a hint.
     bool (*differentPhase)(const MaterialRequest& request, double otherPressurePascals){};
 };
 
