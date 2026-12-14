@@ -1,5 +1,6 @@
 #include "CheckDiagnosticInventory.hpp"
 #include "calculation-acceptance/Expect.hpp"
+#include "material-geometry/fn/RoundRational.hpp"
 #include "planet-diagnostics/fn/ReadPlanetInventory.hpp"
 #include <bit>
 #include <boost/multiprecision/cpp_int.hpp>
@@ -19,12 +20,12 @@ struct WeightedRange {
     void add(double value, const ExactNumber& mass) {
         minimum = std::min(minimum, value);
         maximum = std::max(maximum, value);
-        total += ExactNumber{value} * mass;
+        total += world::rationalCoordinate(value) * mass;
     }
 };
 
 void expectStock(double actual, const ExactNumber& exact, std::string_view quantity) {
-    const auto nearest = exact.convert_to<double>();
+    const auto nearest = world::roundRationalToBinary64(exact);
     // Allow four binary64 roundings in the reported weighted values. The reference sums the
     // exact representations of the source values before its single conversion to binary64.
     compare(actual, nearest, quantity, 4 * std::numeric_limits<double>::epsilon() * std::abs(nearest));
@@ -63,18 +64,18 @@ void checkInventory(const planetRun::Snapshot& snapshot) {
         for (auto component = fields.componentOffsets[owner]; component < fields.componentOffsets[owner + 1];
              ++component) {
             const auto& [key, kilograms] = fields.components[component];
-            ownerMass += ExactNumber{kilograms};
-            componentMasses[key] += ExactNumber{kilograms};
+            ownerMass += world::rationalCoordinate(kilograms);
+            componentMasses[key] += world::rationalCoordinate(kilograms);
         }
         totalMass += ownerMass;
-        internalEnergy += ExactNumber{fields.internalEnergyJoules[owner]};
+        internalEnergy += world::rationalCoordinate(fields.internalEnergyJoules[owner]);
         require(fields.momentumKilogramMetersPerSecond[owner] == world::Vector3Double{},
                 std::format("{} | owner {} has nonzero momentum in kg m/s", prefix, owner));
         const auto& thermodynamics = snapshot.material.at(owner);
         temperature.add(thermodynamics.temperatureKelvin, ownerMass);
         pressure.add(thermodynamics.pressurePascals, ownerMass);
         for (const auto& component : thermodynamics.components) {
-            liquidMass += ExactNumber{component.liquidMassKilograms};
+            liquidMass += world::rationalCoordinate(component.liquidMassKilograms);
         }
     }
 
@@ -121,7 +122,7 @@ void checkRemapBalance(const planetRun::Snapshot& before, const planetRun::Snaps
     const auto energy = [](const world::MaterialFields& fields) {
         ExactNumber total = 0;
         for (const double joules : fields.internalEnergyJoules) {
-            total += ExactNumber{joules};
+            total += world::rationalCoordinate(joules);
         }
         return total;
     };
@@ -129,7 +130,7 @@ void checkRemapBalance(const planetRun::Snapshot& before, const planetRun::Snaps
     const auto components = [](const world::MaterialFields& fields) {
         std::map<std::uint32_t, ExactNumber> amounts;
         for (const auto& [key, kilograms] : fields.components) {
-            amounts[key] += ExactNumber{kilograms};
+            amounts[key] += world::rationalCoordinate(kilograms);
         }
         return amounts;
     };
@@ -137,17 +138,32 @@ void checkRemapBalance(const planetRun::Snapshot& before, const planetRun::Snaps
     const auto closingMasses = components(closingFields);
     require(balance.components.size() == openingMasses.size() && openingMasses.size() == closingMasses.size(),
             "revision 2 remap endpoint must retain each independently summed component");
-    compare(balance.internalEnergyJoules, energyChange.convert_to<double>(), "revision 2 remap endpoint energy in J");
+    compare(balance.internalEnergyJoules, world::roundRationalToBinary64(energyChange),
+            "revision 2 remap endpoint energy in J");
     for (const auto& component : balance.components) {
         const ExactNumber difference = closingMasses.at(component.component) - openingMasses.at(component.component);
-        compare(component.kilograms, difference.convert_to<double>(),
+        compare(component.kilograms, world::roundRationalToBinary64(difference),
                 std::format("revision 2 remap endpoint component {} in kg", component.component));
     }
-    std::printf("S09j remap | revision 1 -> 2, repairs=%llu parents=%llu unresolved=%llu internal change=%.17g J\n",
-                static_cast<unsigned long long>(after.lastInterval->counts.spatialRepairs),
-                static_cast<unsigned long long>(after.lastInterval->counts.refinedParents),
-                static_cast<unsigned long long>(after.lastInterval->counts.deferredRefinements),
-                balance.internalEnergyJoules);
+    const auto& receipt = *after.lastInterval;
+    const auto openingPotential = before.mechanics.potentialEnergyJoules;
+    const auto closingPotential = after.mechanics.potentialEnergyJoules;
+    require(openingPotential != closingPotential && receipt.gravitationalRemapAllowanceJoules,
+            "revision 2 remap must expose the nonidentical S05 estimates and their remap allowance");
+    compare(receipt.gravitationalPotentialEnergyChangeJoules, closingPotential - openingPotential,
+            "revision 2 difference of stored S05 estimates in J");
+    // Numerical relative allowance from docs/planet-adaptation.md, Derived values and physical limits.
+    constexpr double relativeAllowance = 2e-4 + 1e-10 + 1024 * std::numeric_limits<double>::epsilon();
+    const auto allowanceJoules = relativeAllowance * std::abs(openingPotential);
+    compare(*receipt.gravitationalRemapAllowanceJoules, allowanceJoules, "revision 2 S05 remap allowance in J");
+    require(std::abs(receipt.gravitationalPotentialEnergyChangeJoules) <= allowanceJoules,
+            "revision 2 S05 estimate difference exceeded the published remap allowance");
+    std::printf("S09j remap | revision 1 -> 2, repairs=%llu parents=%llu unresolved=%llu internal change=%.17g J, "
+                "S05 estimate change=%.17g J, S05 remap allowance=%.17g J\n",
+                static_cast<unsigned long long>(receipt.counts.spatialRepairs),
+                static_cast<unsigned long long>(receipt.counts.refinedParents),
+                static_cast<unsigned long long>(receipt.counts.deferredRefinements), balance.internalEnergyJoules,
+                receipt.gravitationalPotentialEnergyChangeJoules, allowanceJoules);
 }
 
 void checkUnrelatedColumns(const planetRun::Snapshot& snapshot, const planetRun::Snapshot& earlier) {
