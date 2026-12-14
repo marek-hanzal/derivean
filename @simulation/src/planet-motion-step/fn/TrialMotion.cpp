@@ -82,7 +82,10 @@ std::expected<MotionStepTrial, MotionError> moveFromBoundary(const MotionStage& 
     std::vector<CornerVectors> finalVelocities(count);
     std::vector<CornerVectors> averageVelocities(count);
     std::vector<MotionWork> work(count);
-    pressureKick(start, middle, durationSeconds, finalVelocities, averageVelocities, work);
+    auto kick = pressureKick(start, middle, durationSeconds, finalVelocities, averageVelocities, work, cancellation);
+    if (!kick) {
+        return rejectTrial(std::move(kick.error()), durationSeconds);
+    }
     const auto volumes = displaceMatter(start, averageVelocities, durationSeconds);
     if (!volumes) {
         return rejectTrial(volumes.error(), durationSeconds);

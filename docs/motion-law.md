@@ -125,8 +125,7 @@ The default accuracy limit is 10⁻³ on the maximum over owners and vertices of
 
 - h |a* − (a₀ + a₁)/2| divided by max(c, max |vᵢ−vⱼ|, 1/(hH)),
 - h² H |a₁ − a₀|/12 from the missing first derivative of acceleration in displacement,
-- the [pressure error](../@simulation/src/planet-motion-stage/fn/StepResolution.cpp), including the discrepancy between the determinant change
-  and Σ V* ∇Nᵢ* · Δxᵢ relative to |ΔV| at positive pressure, the work sign, reversals and pressure quadrature.
+- the per-element [pressure work](motion-work.md) error, including the sign of heating, storage resolution, reversals and pressure quadrature.
 
 These estimate temporal discrepancies within the resolved mesh. Spatial pressure and gravity errors require their own comparisons. The [balance
 checks](motion-balance.md) are independent acceptance conditions, including the scale of actual energy exchange.

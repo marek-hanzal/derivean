@@ -45,7 +45,9 @@ gap, lever and residual bounds and the corners share a support normal.
 The conservative reflection still uses the actual incoming **velocity**
 at each iteration. A later reflection can activate an earlier support.
 The result is a reproducible frictionless continuation. Multiple impacts
-need not have a unique continuation under this idealization.
+need not have a unique continuation under this idealization. [Smith et al.,
+§3.2 and Figure 3](credits.md#moving-contact) show how the order of pairwise
+impulses can break the symmetry of an impact.
 
 ## Resting pressure
 
@@ -57,6 +59,8 @@ are `a ≥ 0`, `f ≥ 0` and `af = 0`. Use the deformable P1 inertia of
 [the motion law](motion-law.md). The response per newton is
 `z = M⁻¹Jᵀ` and the scalar inverse mass `Jz` is positive. Holding the
 other rows fixed gives the projected Gauss–Seidel update
+([Silcowitz, Niebe and Erleben, §3, equations 16–17](credits.md#moving-contact))
+with a zero lower bound on each reaction.
 
 ```
 Δf = max(−f, −a/(Jz))

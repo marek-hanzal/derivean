@@ -66,8 +66,10 @@ in kg, volume centroid in m, volume in m³ and temperature in K. Only this
 small record is retained. A desktop click uses the last visible frame for
 both the position and the original owner. If a newer sample has committed
 in the meantime, the fixed site is already queried on that sample. A prepared
-but unsubmitted frame cannot replace the image used for the click. Selecting
-vacuum records that the site started empty. Changing a layer or zoom cannot
+but unsubmitted frame cannot replace the image used for the click. A staged
+`game_set_view` pick uses its retained snapshot for both coordinates and owner.
+Selecting vacuum records the run and the empty site. Restoration rejects old
+picks and observations from either kind of site. Changing a layer or zoom cannot
 start tracking a later occupant. A new pick can. The fixed site is queried
 afresh on each frame, including when it becomes empty or encounters a
 different owner. The
@@ -77,6 +79,16 @@ The inspector reports current values and, on a later revision, the signed
 changes from selection. Centroid displacement is the difference of the
 two centroids. It describes the volume as a whole. It does not measure a
 particular corner, the exterior boundary, or the path length.
+
+In the [local view](voxel-view.md), opening the inspector changes the
+viewport and can require a different set of regions. A pending window
+without terrain has no physical reading. Once complete, the
+[replacement](../@app/src/planet/service/LocalTerrainAppearance.cpp)
+keeps the original hit and measurement only if the identical committed
+snapshot still exposes that voxel face in the loaded geometry. A different
+revision or run clears both. The [desktop check](../@app/test/ui/LocalTerrainDesktopTests.cpp)
+opens and closes the inspector at a picked face on seed 0, 200 initial
+volumes, 20 s.
 
 S10 preserves owner order during motion.
 [S09e](../@world/src/refined-inventory/fn/BuildRefinedInventory.cpp) replaces

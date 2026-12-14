@@ -191,8 +191,8 @@ std::expected<hydrostatic::HydrostaticBalance, std::string> verifyEquilibrium(
         const auto& failure = diagnostics.error();
         return std::unexpected(failure.diagnostics ? "S07 " + failure.reason : locate(failure));
     }
-    const auto corners = verifyCorners(forces->accelerationMetersPerSecondSquared,
-                                       forces->gravityMetersPerSecondSquared, *shells, maximumRelativeForceResidual);
+    auto corners = verifyCorners(forces->accelerationMetersPerSecondSquared, forces->gravityMetersPerSecondSquared,
+                                 *shells, maximumRelativeForceResidual);
     if (!corners) {
         return std::unexpected(std::move(corners.error()));
     }

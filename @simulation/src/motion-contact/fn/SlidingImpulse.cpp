@@ -1,0 +1,135 @@
+#include "motion-contact/fn/SlidingImpulse.hpp"
+#include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter-section/fn/ExactPlaneGeometry.hpp"
+#include "motion-contact/fn/ClosedContacts.hpp"
+#include "motion-contact/fn/ContactLoad.hpp"
+#include "moving-contact/fn/SweptContact.hpp"
+#include <algorithm>
+#include <limits>
+
+namespace derivean::simulation::motion {
+namespace {
+using world::Vector3Double;
+using Rows = std::vector<ContactConstraint>;
+constexpr MotionContact localPair{0, 0, 1, {}, {}};
+
+std::expected<Rows, MotionError> overlap(const SlidingSurface& surface, std::span<const world::MaterialVolume> extents,
+                                         const ContactConstraint& drift, double seconds) {
+    std::array pair{extents[surface.owners[0]], extents[surface.owners[1]]};
+    for (std::size_t side = 0; side < 2; ++side) {
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            auto& current = pair[side].cornersMeters[corner];
+            current = addVectors(current, scaleVector(drift[side][corner], seconds));
+            if (!world::finitePosition(current)) {
+                return std::unexpected(MotionError{"nonfinite sliding trajectory", surface.owners[side]});
+            }
+        }
+    }
+    const auto support = world::moving::touchingFeature(pair[0], pair[1]);
+    Rows result;
+    if (!support || support->unitNormalFromFirst != surface.normal ||
+        world::twiceContactAreaVector(support->polygonMeters) == world::ExactPosition{}) {
+        return result;
+    }
+    for (const auto& site : support->polygonMeters) {
+        auto loads = contactLoads(pair, pair, localPair, site, *support);
+        if (!loads) {
+            return std::unexpected(loads.error());
+        }
+        if (!*loads) {
+            return Rows{};
+        }
+        result.push_back(**loads);
+    }
+    return result;
+}
+
+ContactConstraint response(const SlidingSurface& surface, std::span<const double> masses,
+                           const ContactConstraint& loads) {
+    ContactConstraint result;
+    for (std::size_t side = 0; side < 2; ++side) {
+        const auto net = scaleVector(surface.normal, side == 0 ? -0.2 : 0.2);
+        // Each participating element has four private nodes. Invert m(I+11ᵀ)/20 directly.
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            result[side][corner] =
+                scaleVector(subtractVectors(loads[side][corner], net), 20 / masses[surface.owners[side]]);
+        }
+    }
+    return result;
+}
+
+double storageSpeed(const ContactConstraint& velocities, Vector3Double normal) {
+    double speed = 0;
+    for (const auto& side : velocities) {
+        for (const auto& velocity : side) {
+            speed = std::max(speed, std::abs(computeDotProduct(velocity, normal)));
+        }
+    }
+    return 4 * std::numeric_limits<double>::epsilon() * speed;
+}
+} // namespace
+
+std::expected<std::optional<Vector3Double>, MotionError> slidingImpulse(
+    const SlidingSurface& surface, std::span<const world::MaterialVolume> extents, std::span<const double> masses,
+    double durationSeconds, const ContactConstraint& drift, ContactConstraint& velocities) {
+    auto center = overlap(surface, extents, drift, 0.5 * durationSeconds);
+    auto end = overlap(surface, extents, drift, durationSeconds);
+    if (!center || !end) {
+        return std::unexpected(!center ? center.error() : end.error());
+    }
+    if (center->empty() || end->empty()) {
+        return std::nullopt;
+    }
+    // Enforce the affine terminal trace on the true overlap. The impulse acts at the
+    // halfway overlap, so both sides share its line of action in the angular balance.
+    if (std::ranges::all_of(*end, [&](const auto& row) {
+            return normalRate(localPair, row, velocities) >= 0;
+        })) {
+        return std::nullopt;
+    }
+    std::vector<double> impulses(center->size());
+    Rows responses;
+    for (const auto& row : *center) {
+        responses.push_back(response(surface, masses, row));
+    }
+    const auto outward = storageSpeed(velocities, surface.normal);
+    for (unsigned iteration = 0; iteration < 128; ++iteration) {
+        bool changed = false;
+        for (const auto& check : *end) {
+            const double speed = normalRate(localPair, check, velocities);
+            const auto effectiveness = [&](const auto& value) {
+                return normalRate(localPair, check, value);
+            };
+            const auto best = std::ranges::max_element(responses, {}, effectiveness);
+            const auto index = static_cast<std::size_t>(best - responses.begin());
+            const double inverseMass = effectiveness(*best);
+            if (!(inverseMass > 0) || !std::isfinite(inverseMass)) {
+                return std::nullopt;
+            }
+            if (speed >= outward && speed <= 2 * outward) {
+                continue;
+            }
+            const double change = std::max(-impulses[index], (1.5 * outward - speed) / inverseMass);
+            if (change == 0) {
+                return std::nullopt;
+            }
+            impulses[index] += change;
+            for (std::size_t side = 0; side < 2; ++side) {
+                for (std::size_t corner = 0; corner < 4; ++corner) {
+                    auto& velocity = velocities[side][corner];
+                    velocity = addVectors(velocity, scaleVector((*best)[side][corner], change));
+                }
+            }
+            changed = true;
+        }
+        if (!changed) {
+            double total = 0;
+            for (auto impulse : impulses) {
+                total += impulse;
+            }
+            return scaleVector(surface.normal, total);
+        }
+    }
+    return std::nullopt;
+}
+} // namespace derivean::simulation::motion

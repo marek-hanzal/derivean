@@ -113,7 +113,13 @@ std::unexpected<MotionError> refineContactTime(const MotionStage& start, std::ui
             }
             break;
         }
-        pressureKick(start, *middle, seconds, finalVelocities, averageVelocities, work);
+        auto kick = pressureKick(start, *middle, seconds, finalVelocities, averageVelocities, work, cancellation);
+        if (!kick) {
+            if (!canShorten(kick.error()) || cancellation.stop_requested()) {
+                return std::unexpected(std::move(kick.error()));
+            }
+            break;
+        }
         auto result = safeDuration(start, contact, averageVelocities, seconds, sweptSeconds, cancellation);
         if (!result) {
             return std::unexpected(result.error());

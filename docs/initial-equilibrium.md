@@ -161,8 +161,23 @@ The line search, matrix shift and iteration limits are numerical choices. They g
 convergence or uniqueness for this material or mesh. Failure to build the S01 index or evaluate
 the forces aborts the solve immediately. Index errors include allocation failures, so retrying
 with a smaller displacement could change the planet in response to memory pressure.
-No partial planet is published. The dense tangent requires quadratic storage in the number of shared coordinates.
-Each gravity evaluation integrates all pairs of occupied volumes.
+No partial planet is published. Each gravity evaluation integrates all pairs of occupied volumes.
+
+### Dense solver capacity
+
+Each shell starts with 12 vertices and 20 triangular faces. Each refinement adds one midpoint
+per edge (3/2 times the face count) and quadruples the face count. With N shells at level L,
+including the center, the shared vertex count is n = 1 + N(10 × 4ᴸ + 2).
+The gravity tangent, pressure plus gravity tangent and Cholesky workspace together need
+3(3n)² binary64 values. The [desktop presets](../@engine/src/planet-run/fn/PlanetModel.cpp)
+use four shells and n = 49, 169 or 649, so these matrices occupy 0.495, 5.883 or 86.765 MiB.
+The factorization costs O(n³). Its workspace preserves the assembled matrix for diagonal retries.
+
+The [solver limit](../@simulation/src/initial-equilibrium-tangent/constant/MaximumTangentNodeCount.hpp)
+also covers the radial study below at N = 64, L = 0. Its 769 vertices require 121.82 MiB for the
+three arrays. Reject larger meshes before the radial solve and check the actual count before
+allocating the tangent. For example, 16 shells at level 3 would require 22,795,458,264 bytes.
+This storage budget applies only to the 3D solve. The S06 radial checks use separate storage.
 
 ## Reproduction and limits
 
