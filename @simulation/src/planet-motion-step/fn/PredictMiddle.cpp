@@ -2,6 +2,7 @@
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "motion-contact/fn/ConstrainMotionAcceleration.hpp"
 #include "motion-contact/fn/ConstrainMotionDrift.hpp"
+#include "motion-contact/fn/ConstrainMotionPredictor.hpp"
 #include "planet-motion-step/fn/DisplaceMatter.hpp"
 #include <algorithm>
 
@@ -39,6 +40,17 @@ std::expected<MotionStage, MotionError> middleStage(const MotionStage& start, st
     return stage;
 }
 } // namespace
+
+std::expected<std::vector<world::MaterialVolume>, MotionError> predictorVolumes(const MotionStage& start,
+                                                                                double halfDurationSeconds,
+                                                                                std::stop_token cancellation) {
+    // Constrain the predictor geometry only. Momentum and work use the initial material velocities.
+    auto rates = start.mesh.velocities;
+    if (auto reaction = constrainMotionPredictor(start, rates, cancellation); !reaction) {
+        return std::unexpected(std::move(reaction.error()));
+    }
+    return displaceMatter(start, rates, halfDurationSeconds);
+}
 
 std::expected<MotionStage, MotionError> predictMiddle(const MotionStage& start, std::uint64_t revision,
                                                       double durationSeconds,

@@ -1,7 +1,6 @@
 #include "planet-motion-event/fn/RefineContactTime.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "moving-contact/fn/SweptContact.hpp"
-#include "planet-motion-step/fn/DisplaceMatter.hpp"
 #include "planet-motion-step/fn/PredictMiddle.hpp"
 #include "planet-motion-step/fn/PressureKick.hpp"
 #include "planet-motion/fn/CanShorten.hpp"
@@ -117,7 +116,7 @@ std::unexpected<MotionError> refineContactTime(const MotionStage& start, std::ui
     for (unsigned iteration = 0; iteration < 12; ++iteration) {
         // The midpoint load depends on the cut. Reusing the longer chord leaves a second, sometimes
         // unrepresentably short interval before impact. Freeze only the new mean velocity for this search.
-        const auto half = displaceMatter(start, start.mesh.velocities, seconds * 0.5);
+        const auto half = predictorVolumes(start, seconds * 0.5, cancellation);
         if (!half) {
             if (!canShorten(half.error()) || cancellation.stop_requested()) {
                 return std::unexpected(half.error());
