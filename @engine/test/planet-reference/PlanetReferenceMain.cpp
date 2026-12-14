@@ -5,6 +5,7 @@
 #include "initial-planet/fn/InitializePlanet.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
+#include "motion-reference/Conservation.hpp"
 #include "planet-motion/fn/AdvanceMotion.hpp"
 #include "planet-run/fn/ComputeBoundary.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
@@ -42,23 +43,6 @@ void compareTime(const hydrostatic::Store::View& sample, std::uint64_t step, std
 
 using RunStatus = planetRun::RunStatus<planetRun::Snapshot>;
 
-// A retry in S03 may report the last exhausted subdivision. Probe the same accepted input directly
-// with no adaptation to distinguish that diagnosis from a material domain failure.
-void diagnoseRejectedBoundary(const planetRun::Snapshot& snapshot, std::uint64_t stepSeconds, std::uint64_t step) {
-    const auto& matter = snapshot.sample->matter;
-    const auto duration = static_cast<double>(stepSeconds);
-    const auto outcome = simulation::motion::advanceMotion(matter, matter->fields->revision + 1, duration);
-    if (!outcome) {
-        const auto& error = outcome.error();
-        std::println("direct-rejection elapsed-s={:.14g} owner={} reason={}",
-                     duration * static_cast<double>(step - 1) + error.elapsedSeconds,
-                     error.point ? std::to_string(*error.point) : "body", error.reason);
-    } else {
-        std::println("direct-accepted duration-s={} substeps={}", duration, outcome->report.substeps);
-    }
-    std::fflush(stdout);
-}
-
 void advance(RunStatus& status, WorkQueue& workers, std::size_t initialCount, std::uint64_t step,
              bool diagnose = false) {
     planetRun::PlanetModel model;
@@ -92,14 +76,14 @@ void runResolution(unsigned refinement, const spherical::Profile& sphere, WorkQu
         return std::format("{} initial={} seed={} amplitude={}", stage, 200U << (2 * refinement), seed, amplitude);
     };
     const double limit = std::ldexp(1. / 3, -static_cast<int>(refinement));
-    const auto control = timed(label("S06/S07", 0, 0), [&] {
+    const auto control = timed(label("S07", 0, 0), [&] {
         hydrostatic::Store store;
         auto initial = initialPlanet::initializePlanet(store, {}, workers, rootIntervals, parameters, shellCount,
                                                        refinement, 0, limit);
         if (!initial) {
             throw std::runtime_error(initial.error().reason);
         }
-        require(initial->planet.sample == store.read(), "S06/S07 graph did not publish its result");
+        require(initial->planet.sample == store.read(), "S07 graph did not publish its result");
         return std::move(initial->planet);
     });
     compareTime(control.sample, 0, rootIntervals);
@@ -109,7 +93,7 @@ void runResolution(unsigned refinement, const spherical::Profile& sphere, WorkQu
     if (!shells) {
         throw std::runtime_error(shells.error().reason);
     }
-    require(matter->fields->extents.size() == (200U << (2 * refinement)), "unexpected S06/S07 initial volume count");
+    require(matter->fields->extents.size() == (200U << (2 * refinement)), "unexpected S07 initial volume count");
     describeGeometry(control.radial, *shells, sphere);
     const auto controlInventory = measureInventory(matter, control.material, mechanics);
     const auto rest = simulation::motion::advanceMotion(matter, matter->fields->revision, 0);
@@ -161,16 +145,19 @@ void runResolution(unsigned refinement, const spherical::Profile& sphere, WorkQu
         require(probe.material.has_value(), "central probe outside matter");
         const auto owner = probe.material->point;
         double energyAllowanceJoules = 0;
+        double longestSeconds = 0;
         for (std::uint64_t step = 1; step <= measuredBoundary; ++step) {
+            const auto before = status.snapshot;
             advance(status, workers, initialCount, step, selection != "all");
             const auto& motion = status.snapshot->motion;
             require(motion && motion->substeps > 0 && status.snapshot->lastInterval,
                     "missing accepted mechanics for this interval");
             compare(motion->elapsedSeconds, static_cast<double>(stepSeconds), "mechanical coverage s");
-            compare(motion->balance.energyResidualJoules, 0, "interval energy residual J",
-                    motion->balance.energyAllowanceJoules);
-            energyAllowanceJoules += motion->balance.energyAllowanceJoules +
-                                     status.snapshot->lastInterval->gravitationalRemapAllowanceJoules.value_or(0);
+            energyAllowanceJoules += motionReference::conservation::check(
+                *before->sample->matter->fields, before->mechanics.potentialEnergyJoules,
+                *status.snapshot->sample->matter->fields, status.snapshot->mechanics.potentialEnergyJoules,
+                motion->elapsedSeconds, motion.get());
+            longestSeconds = std::max(longestSeconds, motion->longestSubstepSeconds);
             if (selection == "pair") {
                 compareCorners(comparison, committed, status.snapshot->sample->matter, amplitude, step);
             }
@@ -185,7 +172,12 @@ void runResolution(unsigned refinement, const spherical::Profile& sphere, WorkQu
                          motion->substeps, motion->rejectedSubsteps, motion->shortestSubstepSeconds,
                          motion->longestSubstepSeconds, motion->balance.energyResidualJoules);
         }
-        return measureEvolution(*status.snapshot, projection, field, inventory, *shells, sphere, energyAllowanceJoules);
+        const double seconds = static_cast<double>(stepSeconds * measuredBoundary);
+        motionReference::conservation::check(
+            *committed->fields, inventory.potentialJoules, *status.snapshot->sample->matter->fields,
+            status.snapshot->mechanics.potentialEnergyJoules, seconds, nullptr, energyAllowanceJoules);
+        return measureEvolution(*status.snapshot, projection, field, inventory, *shells, sphere, committed, seconds,
+                                selection == "all" || selection == "pair" ? longestSeconds : 0);
     };
     if (selection == "pair") {
         const auto zero = runSeed(42, 0);

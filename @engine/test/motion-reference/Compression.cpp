@@ -62,7 +62,12 @@ world::MaterialFields reversedCuts(const world::MaterialFields& original) {
         alternate.extents[point + 2].cornersMeters = {inner[0], outer[3], outer[2], outer[1]};
         for (std::size_t piece = point; piece < point + 3; ++piece) {
             const double before = materialVolumeCubicMeters(original.extents[piece]);
-            compare(materialVolumeCubicMeters(alternate.extents[piece]), before, "recut volume m³", before * 1.e-12);
+            const double after = materialVolumeCubicMeters(alternate.extents[piece]);
+            require(after > 0, "degenerate alternate cut");
+            for (auto component = alternate.componentOffsets[piece]; component < alternate.componentOffsets[piece + 1];
+                 ++component) {
+                alternate.components[component].kilograms *= after / before;
+            }
         }
     }
     return alternate;
@@ -142,7 +147,10 @@ Compression compareCompression(const world::MatterView& initial, const RadialSol
         face.accelerationPerMeter = face.shellAccelerationPerMeter;
     }
     measure("uniform", uniform, averaged);
-    measure("uniform-reversed", reversedCuts(uniform), averaged);
+    const auto reversed = reversedCuts(uniform);
+    // Check conformity, sidedness and conserved layer volumes after cutting the relaxed walls.
+    (void)densitySurfaces(reversed, solution);
+    measure("uniform-reversed", reversed, averaged);
     return result;
 }
 } // namespace derivean::engine::test::motionReference

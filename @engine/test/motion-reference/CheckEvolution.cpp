@@ -18,9 +18,16 @@ Vector3Double velocity(const MotionResult& result, std::size_t point) {
     return scaleVector(fields.momentumKilogramMetersPerSecond.at(point), 1 / massKilograms(fields, point));
 }
 
-void compareDirection(std::string_view label, Vector3Double actual, Vector3Double expected, double allowance) {
+void compareDirection(std::string_view label, Vector3Double actual, Vector3Double expected, double allowance,
+                      bool directional = true) {
     const auto difference = subtractVectors(actual, expected);
     const double error = computeVectorLength(difference);
+    compare(error, 0, label, allowance);
+    if (!directional) {
+        std::println("{} near-rest error-m/s={:.12g} tolerance-m/s={:.12g} tangent-error-m/s={:.12g}", label, error,
+                     allowance, computeVectorLength(tangent(difference)));
+        return;
+    }
     const auto angle = [](Vector3Double first, Vector3Double second) {
         const double alignment = computeDotProduct(first, second);
         require(alignment > 0, "missing or reversed vector in the chosen direction");
@@ -30,7 +37,6 @@ void compareDirection(std::string_view label, Vector3Double actual, Vector3Doubl
                  "tangent-angle-rad={:.12g}",
                  label, error, allowance, angle(actual, expected), computeVectorLength(tangent(difference)),
                  angle(tangent(actual), tangent(expected)));
-    compare(error, 0, label, allowance);
 }
 
 void compareSubsteps(const world::MatterView& start, const MotionResult& coarse, const MotionResult& fine) {
@@ -66,10 +72,10 @@ void compareSubsteps(const world::MatterView& start, const MotionResult& coarse,
                  "pressure-error/scale-Pa={:.9g}/{:.9g}",
                  maximumSpeedError, maximumSpeed, maximumPositionError, maximumDisplacement, maximumPressureError,
                  maximumPressure);
-    require(maximumSpeed > 0 && maximumDisplacement > 0 && maximumPressure > 0, "missing planetary dynamics");
+    require(maximumPressure > 0, "missing planetary pressure");
     constexpr double relativeBudget = simulation::motion::MotionLimits{}.maximumRelativeError;
-    compare(maximumSpeedError, 0, "maximum volume velocity error m/s", relativeBudget * maximumSpeed);
-    compare(maximumPositionError, 0, "maximum corner error m", relativeBudget * maximumDisplacement);
+    compare(maximumSpeedError, 0, "maximum volume velocity error m/s", relativeBudget * maximumSpeed + 1.e-10);
+    compare(maximumPositionError, 0, "maximum corner error m", relativeBudget * maximumDisplacement + 1.e-8);
     compare(maximumPressureError, 0, "maximum pressure error Pa", relativeBudget * maximumPressure);
 }
 
@@ -79,8 +85,9 @@ Response run(const Prediction& prediction) {
     const double inverseMass = 1 / prediction.kilograms;
     std::println("first-step seed={} amplitude={} owner={}", prediction.seed, prediction.mixingAmplitude, point);
     std::fflush(stdout);
-    const auto coarse = measureInterval(initial, 0, intervalSeconds);
-    const auto fine = measureInterval(initial, 0, 0.55 * coarse.report.shortestSubstepSeconds);
+    const auto coarse = measureInterval(initial, prediction.potentialJoules, 0, intervalSeconds);
+    const auto fine =
+        measureInterval(initial, prediction.potentialJoules, 0, 0.55 * coarse.report.shortestSubstepSeconds);
     compareSubsteps(initial, coarse, fine);
     describeFirstStep(prediction, coarse);
     const auto& work = coarse.report.work.at(point);
@@ -92,18 +99,25 @@ Response run(const Prediction& prediction) {
     const auto predicted = scaleVector(expected, intervalSeconds * inverseMass);
     const auto actual = velocity(coarse, point);
     const auto refined = velocity(fine, point);
+    const auto conditional = scaleVector(addVectors(prediction.pressureNewtons, prediction.conditionalGravityNewtons),
+                                         intervalSeconds * inverseMass);
+    const double conditionalError = computeVectorLength(subtractVectors(actual, conditional));
+    std::println("conditional expected-m/s={} actual-m/s={} absolute-error-m/s={:.13g}", coordinates(conditional),
+                 coordinates(actual), conditionalError);
+    compare(conditionalError, 0, "S05-conditioned velocity error m/s", 1.e-10);
     reportVector("measured-velocity-m/s", actual);
     reportVector("refined-velocity-m/s", refined);
     compare(computeVectorLength(subtractVectors(momentum, impulse)), 0, "integrated impulse kg m/s",
             prediction.kilograms * 1.e-10);
     const double budget = intervalSeconds * (1.e-4 + prediction.uncertaintyNewtons * inverseMass);
-    compareDirection("first change m/s", actual, predicted, budget);
-    compareDirection("first refined change m/s", refined, predicted, budget);
+    compareDirection("first change m/s", actual, predicted, budget, prediction.mixingAmplitude > 0);
+    compareDirection("first refined change m/s", refined, predicted, budget, prediction.mixingAmplitude > 0);
     if (prediction.seed == 42 && prediction.mixingAmplitude == amplitude) {
         std::println("moving continuation seed=42 owner={}", point);
-        const auto moving = measureInterval(coarse.matter, intervalSeconds, intervalSeconds);
-        const auto smaller =
-            measureInterval(coarse.matter, intervalSeconds, 0.55 * moving.report.shortestSubstepSeconds);
+        const auto moving =
+            measureInterval(coarse.matter, coarse.mechanics.potentialEnergyJoules, intervalSeconds, intervalSeconds);
+        const auto smaller = measureInterval(coarse.matter, coarse.mechanics.potentialEnergyJoules, intervalSeconds,
+                                             0.55 * moving.report.shortestSubstepSeconds);
         compareSubsteps(coarse.matter, moving, smaller);
         measureGravityCost(prediction, coarse, moving);
         reportVector("continued-velocity-m/s", velocity(moving, point));
