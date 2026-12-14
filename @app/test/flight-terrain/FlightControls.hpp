@@ -49,6 +49,7 @@ inline Image renderImage(GraphicsDevice& graphics, const FlightView& view, const
 
 void comparePacking(GraphicsDevice& graphics, const Coverage& coverage, const engine::voxelStream::Frame& frame,
                     const render::FlightTile& tile, const FlightView& view, const render::VoxelLighting& lighting);
+void checkForeground(GraphicsDevice& graphics);
 void checkPageCorner(GraphicsDevice& graphics);
 void checkSurfaceTiles(GraphicsDevice& graphics);
 void checkFlightSky(GraphicsDevice& graphics, const Coverage& coverage,
