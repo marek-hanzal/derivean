@@ -7,7 +7,10 @@
 int main(int argumentCount, char* arguments[]) try {
     using namespace derivean::engine::test::planetRestart;
     const std::string_view scenario = argumentCount > 1 ? arguments[1] : "";
-    if (scenario == "planet" && argumentCount == 7) {
+    if (scenario == "clock-oracle" && argumentCount == 2) {
+        checkSkippedPlanetStep();
+        std::puts("S09a skipped-step control | step 11 rejected when step 10 was expected PASS");
+    } else if (scenario == "planet" && argumentCount == 7) {
         runPlanet(arguments[2], arguments[3], static_cast<unsigned>(std::stoul(arguments[4])),
                   std::stoull(arguments[5]), arguments[6]);
     } else if (scenario == "event" && argumentCount == 6) {

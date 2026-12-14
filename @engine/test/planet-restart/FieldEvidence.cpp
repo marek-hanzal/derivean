@@ -26,9 +26,10 @@ void FieldEvidence::difference(std::string_view name, std::string_view unit, std
 }
 
 void FieldEvidence::vector(std::string_view name, std::string_view unit, world::Vector3Double value) {
-    field(name, unit, value.coordinateX, ".X");
-    field(name, unit, value.coordinateY, ".Y");
-    field(name, unit, value.coordinateZ, ".Z");
+    const auto& [coordinateX, coordinateY, coordinateZ] = value;
+    field(name, unit, coordinateX, ".X");
+    field(name, unit, coordinateY, ".Y");
+    field(name, unit, coordinateZ, ".Z");
 }
 
 void FieldEvidence::seconds(std::string_view name, const simulation::time::ExactSeconds& actual) {
@@ -62,20 +63,23 @@ void observeMatter(FieldEvidence& evidence, const world::MatterSnapshot& matter)
     const auto& [fields, layout, entries] = matter;
     const auto& [revision, extents, componentOffsets, components, internalEnergy, momentumByPoint] = *fields;
     evidence.field("matter.revision", "revision", revision);
-    evidence.vector("spatial.coverage.lower", "m", layout.coverage.lowerMeters);
-    evidence.vector("spatial.coverage.upper", "m", layout.coverage.upperMeters);
-    evidence.field("spatial.cellWidth", "m", layout.cellWidthMeters);
-    evidence.field("spatial.maximumReferences", "entries", layout.maximumReferences);
+    const auto& [coverage, cellWidth, maximumReferences] = layout;
+    const auto& [lower, upper] = coverage;
+    evidence.vector("spatial.coverage.lower", "m", lower);
+    evidence.vector("spatial.coverage.upper", "m", upper);
+    evidence.field("spatial.cellWidth", "m", cellWidth);
+    evidence.field("spatial.maximumReferences", "entries", maximumReferences);
     evidence.field("spatial.entries.size", "entries", entries.size());
     for (std::size_t entry = 0; entry < entries.size(); ++entry) {
-        const auto& value = entries[entry];
-        evidence.region = value.point;
-        for (std::size_t axis = 0; axis < value.cell.size(); ++axis) {
-            evidence.member = entry * value.cell.size() + axis;
-            evidence.field("spatial.cell", "index", value.cell[axis]);
+        const auto& [cell, point] = entries[entry];
+        evidence.region = point;
+        for (std::size_t axis = 0; axis < cell.size(); ++axis) {
+            evidence.member = entry * cell.size() + axis;
+            evidence.field("spatial.cell", "index", cell[axis]);
         }
-        evidence.field("spatial.point", "index", value.point);
+        evidence.field("spatial.point", "index", point);
     }
+    evidence.region = evidence.member = 0;
     evidence.field("matter.extents.size", "regions", extents.size());
     evidence.field("matter.components.size", "entries", components.size());
     evidence.field("matter.componentOffsets.size", "entries", componentOffsets.size());
@@ -89,17 +93,17 @@ void observeMatter(FieldEvidence& evidence, const world::MatterSnapshot& matter)
     std::array<world::CompensatedSum, 3> momentumTotal;
     for (std::size_t region = 0; region < extents.size(); ++region) {
         evidence.region = region;
-        const auto& extent = extents[region];
-        for (std::size_t corner = 0; corner < extent.cornersMeters.size(); ++corner) {
+        const auto& [corners] = extents[region];
+        for (std::size_t corner = 0; corner < corners.size(); ++corner) {
             evidence.member = corner;
-            evidence.vector("matter.corner", "m", extent.cornersMeters[corner]);
+            evidence.vector("matter.corner", "m", corners[corner]);
         }
         evidence.member = 0;
         evidence.field("matter.componentOffset", "index", componentOffsets[region]);
-        for (const auto& component : world::pointComponents(*fields, region)) {
-            evidence.field("matter.component", "key", component.component);
-            evidence.field("matter.componentMass", "kg", component.kilograms);
-            world::accumulate(componentTotals[component.component], component.kilograms);
+        for (const auto& [component, kilograms] : world::pointComponents(*fields, region)) {
+            evidence.field("matter.component", "key", component);
+            evidence.field("matter.componentMass", "kg", kilograms);
+            world::accumulate(componentTotals[component], kilograms);
             ++evidence.member;
         }
         evidence.member = 0;
@@ -111,6 +115,7 @@ void observeMatter(FieldEvidence& evidence, const world::MatterSnapshot& matter)
         world::accumulate(momentumTotal[1], momentum.coordinateY);
         world::accumulate(momentumTotal[2], momentum.coordinateZ);
     }
+    evidence.region = evidence.member = 0;
     evidence.field("matter.finalComponentOffset", "index", componentOffsets.back());
     for (const auto& [component, amount] : componentTotals) {
         evidence.member = component;

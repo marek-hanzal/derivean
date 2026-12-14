@@ -1,6 +1,7 @@
 #include "EventPersistence.hpp"
 #include "RestartFiles.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
+#include <cmath>
 #include <iomanip>
 #include <limits>
 #include <locale>
@@ -37,7 +38,11 @@ EventContinuation decodeContinuation(std::span<const std::byte> bytes) {
                 stream.peek() == std::char_traits<char>::eof(),
             "control continuation does not match its graph schema");
     origin = simulation::time::ExactSeconds{originText};
-    require(origin >= 0 && pulse >= 0 && received >= 0 && pending >= 0 && independentIntegral >= 0 && alert >= 0,
+    const auto validAmount = [](double amount) {
+        return std::isfinite(amount) && amount >= 0;
+    };
+    require(origin >= 0 &&
+                std::ranges::all_of(std::array{pulse, received, pending, independentIntegral, alert}, validAmount),
             "invalid physical inputs in control continuation");
     return continuation;
 }

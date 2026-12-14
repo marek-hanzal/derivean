@@ -49,6 +49,7 @@ def main() -> None:
     parser.add_argument("--refinement", type=int, choices=(0, 1, 2), action="append")
     arguments = parser.parse_args()
     binary = arguments.binary.resolve(strict=True)
+    subprocess.run([str(binary), "clock-oracle"], check=True, timeout=600)
     with TemporaryDirectory(prefix="planet-restart-", dir=binary.parent) as output:
         directory = Path(output)
         verify_events(binary, directory)
