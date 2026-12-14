@@ -34,6 +34,22 @@ std::string coordinates(world::Vector3Double value) {
     return std::format("[{},{},{}]", number(value.coordinateX), number(value.coordinateY), number(value.coordinateZ));
 }
 
+std::string motion(const planetView::Reading& reading) {
+    const auto& acceleration = reading.acceleration;
+    const auto& resultant = reading.resultantMetersPerSecondSquared;
+    const auto& velocity = reading.velocityMetersPerSecond;
+    const auto& volume = reading.material;
+    return std::format(
+        R"("pressureAccelerationMetersPerSecondSquared":{},"gravityAccelerationMetersPerSecondSquared":{},)"
+        R"("resultantAccelerationMetersPerSecondSquared":{},"velocityMetersPerSecond":{},)"
+        R"("meanVelocityMetersPerSecond":{},"linearMomentumKilogramMetersPerSecond":{})",
+        acceleration ? coordinates(acceleration->pressureMetersPerSecondSquared) : "null",
+        acceleration ? coordinates(acceleration->gravityMetersPerSecondSquared) : "null",
+        resultant ? coordinates(*resultant) : "null", velocity ? coordinates(*velocity) : "null",
+        volume ? coordinates(volume->velocityMetersPerSecond) : "null",
+        volume ? coordinates(reading.reference.fields->momentumKilogramMetersPerSecond.at(volume->point)) : "null");
+}
+
 std::string measurement(const planetView::Reading& reading) {
     const auto& state = reading.state;
     const auto& material = reading.material;
@@ -42,7 +58,7 @@ std::string measurement(const planetView::Reading& reading) {
         R"("referenceRadiusMeters":{},"centerOfMassMeters":{},"gravityMetersPerSecondSquared":{},)"
         R"("accelerationMetersPerSecondSquared":{},"potentialJoulesPerKilogram":{},)"
         R"("temperatureKelvin":{},"pressurePascals":{},"densityKilogramsPerCubicMeter":{},)"
-        R"("ironMassPercent":{},"liquidMassPercent":{},"massKilograms":{},"volumeCubicMeters":{},"internalEnergyJoules":{})",
+        R"("ironMassPercent":{},"liquidMassPercent":{},"massKilograms":{},"volumeCubicMeters":{},"internalEnergyJoules":{},{})",
         coordinates(reading.positionMeters), material.has_value(), material ? std::to_string(material->point) : "null",
         number(reading.signedHeightMeters), reading.depthMeters ? number(*reading.depthMeters) : "null",
         number(reading.reference.radiusMeters), coordinates(reading.reference.centerOfMassMeters),
@@ -52,7 +68,8 @@ std::string measurement(const planetView::Reading& reading) {
         material ? number(material->densityKilogramsPerCubicMeter) : "null",
         state ? number(reading.ironMassPercent.value()) : "null",
         state ? number(reading.liquidMassPercent.value()) : "null", material ? number(material->massKilograms) : "null",
-        material ? number(material->volumeCubicMeters) : "null", state ? number(state->internalEnergyJoules) : "null");
+        material ? number(material->volumeCubicMeters) : "null", state ? number(state->internalEnergyJoules) : "null",
+        motion(reading));
 }
 
 std::string components(const planetView::NeighborhoodReading& reading) {
