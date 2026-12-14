@@ -8,6 +8,8 @@ All three readers retain the immutable `MaterialFields` of the supplied committe
 
 Each patch carries the polygon vertices in outward winding, its area in m², area centroid in metres, outward unit normal and the one-sided state of the owner at the exact centroid. An occupied neighbour contributes a second state and its owner index. Vacuum on the other side has neither an owner nor a material state. A shared patch describes adjacency of support. Both sides can have the same continuous trace, as in a numerical partition, or the represented fields can differ. The query supplies states for subsequent physical laws. Traction and material failure belong to their owning laws.
 
+Use `readMatterContactsWithExactCentroids` when a calculation needs a small moment arm relative to a distant planet coordinate. It retains the same rational centroids used for the traces, in patch order. See the [refinement flux control](refinement-flux.md#contact-centroid-at-planetary-coordinates).
+
 A face intersects only an exactly coplanar opposite face. Clip the source triangle to the crop and intersect it with each opposite triangle. Subtract the union of those overlaps from the source, so a partially covered face reports shared and exposed area without duplication. A query from the other owner gives the same shared area and centroid, exchanged states, and the opposite outward normal. The shared area describes one patch and is counted once when accumulating over both owners. A positive gap, including one representable spacing, leaves the two faces exposed.
 
 ## Section and ray traces
