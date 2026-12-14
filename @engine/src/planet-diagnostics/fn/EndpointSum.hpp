@@ -19,10 +19,12 @@ inline void accumulate(EndpointSum& sum, double amount) {
     constexpr std::uint64_t exponentMask = (std::uint64_t{1} << exponentBits) - 1;
     const auto bits = std::bit_cast<std::uint64_t>(amount);
     const auto exponent = (bits >> fractionBits) & exponentMask;
-    EndpointSum::Integer contribution = bits & (implicitBit - 1);
+    const auto fraction = bits & (implicitBit - 1);
+    EndpointSum::Integer contribution = fraction;
     if (exponent != 0) {
-        contribution += implicitBit;
-        contribution <<= exponent - 1;
+        contribution = 0;
+        boost::multiprecision::bit_set(contribution, static_cast<unsigned>(exponent - 1));
+        contribution *= implicitBit + fraction;
     }
     if (std::signbit(amount)) {
         sum.units -= contribution;
