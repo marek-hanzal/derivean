@@ -3,15 +3,15 @@
 #include <stop_token>
 
 namespace derivean::engine::planetRun {
-struct InitializationQueue {
+struct PlanetQueue {
     WorkQueue& workers;
     std::stop_token cancellation;
 
-    // Abandon an obsolete radial pass or material batch without releasing any of its partial results.
+    // Abandon an obsolete physical batch without releasing any of its partial results.
     void runBatch(std::size_t count, auto&& evaluate) const {
         workers.runBatch(count, [&](std::size_t index) {
             if (cancellation.stop_requested()) {
-                throw std::runtime_error("Planet initialization cancelled");
+                throw std::runtime_error("Planet calculation cancelled");
             }
             evaluate(index);
         });
