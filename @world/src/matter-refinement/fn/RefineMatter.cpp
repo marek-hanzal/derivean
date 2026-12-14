@@ -5,10 +5,12 @@
 #include "material-subdivision/fn/SubdivideMaterialVolume.hpp"
 #include "matter-field/fn/ExactMaterialField.hpp"
 #include "matter-field/fn/MaterialField.hpp"
+#include "matter-field/schema/MaterialFieldGradient.hpp"
 #include "matter-refinement/schema/MatterPartitionChange.hpp"
 #include "matter-refinement/schema/MatterRefinement.hpp"
 #include "matter-refinement/schema/MatterRefinementLimits.hpp"
 #include "matter/fn/MaterialFields.hpp"
+#include "matter/schema/ComponentMass.hpp"
 #include "matter/schema/MaterialPointInput.hpp"
 #include "refined-inventory/fn/BuildRefinedInventory.hpp"
 #include "spatial-index/fn/SpatialIndex.hpp"
@@ -27,6 +29,17 @@
 #include <vector>
 
 namespace derivean::world {
+namespace {
+std::size_t childInputBytes(const std::vector<MaterialPointInput>& children) {
+    auto bytes = children.capacity() * sizeof(MaterialPointInput);
+    for (const auto& child : children) {
+        bytes += child.components.capacity() * sizeof(ComponentMass);
+        bytes += child.fieldGradients.capacity() * sizeof(MaterialFieldGradient);
+    }
+    return bytes;
+}
+} // namespace
+
 std::expected<MatterRefinement, std::string> refineMatter(const MatterView& source,
                                                           std::span<const std::uint32_t> owners,
                                                           MatterRefinementLimits limits) try {
@@ -56,6 +69,7 @@ std::expected<MatterRefinement, std::string> refineMatter(const MatterView& sour
 
     auto snapshot = std::make_shared<MatterSnapshot>();
     snapshot->layout = source->layout;
+    auto retainedStageBytes = indexStorageBytes(*snapshot) + selected.capacity() * sizeof(std::uint32_t);
     {
         const auto tolerance = rationalCoordinate(limits.relativeTolerance);
         const auto origin = exactMaterialFieldPosition(limits.angularMomentumOriginMeters);
@@ -104,6 +118,11 @@ std::expected<MatterRefinement, std::string> refineMatter(const MatterView& sour
         }
         snapshot->fields = buildRefinedInventory(fields, result.changes, **validated);
         result.work.childrenValidated = children.size();
+        result.work.candidateFieldBytes = materialStorageBytes(*snapshot->fields);
+        result.work.partitionChangeBytes = result.changes.capacity() * sizeof(MatterPartitionChange);
+        retainedStageBytes += result.work.candidateFieldBytes + result.work.partitionChangeBytes;
+        result.work.peakCandidateBytes =
+            retainedStageBytes + childInputBytes(children) + materialStorageBytes(**validated);
     }
     // Both exact partitions keep every new support inside its already validated parent.
     // Rebuild the derived index using that proof, without rerunning pairwise overlap tests on unrelated owners.
@@ -116,9 +135,9 @@ std::expected<MatterRefinement, std::string> refineMatter(const MatterView& sour
     result.work.parentsSplit = selected.size();
     result.work.indexReferencesBuilt = result.matter->entries.size();
     result.work.copiedFieldBytes = fieldPayloadBytes(fields);
-    result.work.candidateFieldBytes = materialStorageBytes(*result.matter->fields);
     result.work.candidateIndexBytes = indexStorageBytes(*result.matter);
-    result.work.partitionChangeBytes = result.changes.capacity() * sizeof(MatterPartitionChange);
+    result.work.peakCandidateBytes =
+        std::max(result.work.peakCandidateBytes, retainedStageBytes + result.work.candidateIndexBytes);
     return result;
 } catch (const std::bad_alloc&) {
     return std::unexpected("refinement allocation failed");
