@@ -176,7 +176,7 @@ socket transport and evolution.
 
 ### Historical pressure limit control
 
-At `588e5bbf`, the [standalone motion control](motion-state.md#historical-s07-and-s08-planet-measurements)
+At `588e5bbf`, the [standalone motion control](motion-state.md#historical-s07-and-s08-measurements)
 used seed 42, 200 initial volumes, mixing amplitude 0.01 and 100 s per call.
 The first call covered 100 s in seven substeps. The second failed at point 3
 near 110.842 s at the S04 pressure limit of 170 GPa. This time belongs to

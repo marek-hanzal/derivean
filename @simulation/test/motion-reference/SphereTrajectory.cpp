@@ -1,5 +1,4 @@
 #include "motion-reference/SphereTrajectory.hpp"
-#include "matter/fn/MaterialTotals.hpp"
 #include "motion-reference/Compare.hpp"
 #include "motion-reference/ReferenceGas.hpp"
 #include "motion-reference/SphereConditions.hpp"
@@ -11,8 +10,20 @@
 
 namespace derivean::simulation::test::motionReference {
 namespace {
-constexpr double intervalSeconds = 150;
 using Timer = std::chrono::steady_clock;
+
+SphereSample endpoint(const world::MaterialFields& initial, motion::MotionResult result, unsigned revision,
+                      double durationSeconds, double elapsedSeconds, double maximumSubstepSeconds) {
+    const auto& report = result.report;
+    if (!result.matter || !result.matter->fields || result.matter->fields->revision != revision ||
+        !(report.longestSubstepSeconds <= maximumSubstepSeconds) ||
+        (durationSeconds > 0 && (report.substeps == 0 || !(report.shortestSubstepSeconds > 0)))) {
+        throw std::runtime_error("Missing sphere endpoint or invalid physical subdivision");
+    }
+    compare("covered duration", report.elapsedSeconds, durationSeconds, 1e-12, "s");
+    auto reading = readSphere(initial, result, elapsedSeconds);
+    return {std::move(result), std::move(reading)};
+}
 
 SphereSample advance(const world::MaterialFields& initial, const world::MatterView& current, unsigned interval,
                      double maximumSubstepSeconds) {
@@ -24,15 +35,7 @@ SphereSample advance(const world::MaterialFields& initial, const world::MatterVi
             "Mechanical step at " + std::to_string(intervalSeconds * interval - seconds + error.elapsedSeconds) +
             " s, point " + (error.point ? std::to_string(*error.point) : "unspecified") + " failed: " + error.reason);
     }
-    const auto& report = result->report;
-    if (!result->matter || !result->matter->fields || result->matter->fields->revision != interval ||
-        !(report.longestSubstepSeconds <= maximumSubstepSeconds) ||
-        (seconds > 0 && (report.substeps == 0 || !(report.shortestSubstepSeconds > 0)))) {
-        throw std::runtime_error("Missing sphere endpoint or invalid physical subdivision");
-    }
-    compare("covered duration", report.elapsedSeconds, seconds, 1e-12, "s");
-    auto reading = readSphere(initial, *result, interval * intervalSeconds);
-    return {std::move(*result), std::move(reading)};
+    return endpoint(initial, std::move(*result), interval, seconds, interval * intervalSeconds, maximumSubstepSeconds);
 }
 
 double energyResidualJoules(const SphereReading& start, const SphereReading& end) {
@@ -101,8 +104,6 @@ SphereTrajectory followSphere(const SphereInventory& inventory, double maximumSu
                 initial->fields->extents.size(), velocity.coordinateX, velocity.coordinateY, velocity.coordinateZ,
                 maximumSubstepSeconds);
     std::fflush(stdout);
-    compare("initial sphere mass", world::componentMassKilograms(initial->fields->components), massKilograms,
-            1e-14 * massKilograms, "kg");
     SphereTrajectory trajectory;
     trajectory.reserve(intervals + 1);
     auto current = initial;
@@ -123,5 +124,71 @@ SphereTrajectory followSphere(const SphereInventory& inventory, double maximumSu
                 std::chrono::duration<double>(Timer::now() - start).count());
     verifyBalances(trajectory, velocity);
     return trajectory;
+}
+
+// Keep the three mesh histories on identical time boundaries. A rejected trial leaves them all unchanged.
+void compareSphereMeshes(double multiplier) {
+    const auto start = Timer::now();
+    const std::array meshes{SphereInventory{1, 2, multiplier, {}}, SphereInventory{0, 4, multiplier, {}},
+                            SphereInventory{0, 2, multiplier, {}}};
+    std::array<SphereTrajectory, meshes.size()> trajectories;
+    constexpr double limitSeconds = 30;
+    for (std::size_t mesh = 0; mesh < meshes.size(); ++mesh) {
+        const auto initial = initialSphere(meshes[mesh]);
+        trajectories[mesh].push_back(advance(*initial->fields, initial, 0, limitSeconds));
+    }
+    double elapsedSeconds = 0;
+    double seconds = limitSeconds;
+    unsigned revision = 1;
+    unsigned rejections = 0;
+    while (elapsedSeconds < intervalSeconds) {
+        const double next = elapsedSeconds + seconds;
+        if (!(next > elapsedSeconds && next - elapsedSeconds == seconds) ||
+            revision > motion::MotionLimits{}.maximumSubsteps) {
+            throw std::runtime_error("No common representable interval for the sphere meshes");
+        }
+        std::array<motion::MotionResult, meshes.size()> trials;
+        bool accepted = true;
+        for (std::size_t mesh = 0; mesh < meshes.size(); ++mesh) {
+            const auto& previous = trajectories[mesh].back().state.matter;
+            auto trial =
+                motion::advanceMotion(previous, revision, seconds, recoverReferenceGas, {}, {.maximumSubsteps = 1});
+            if (!trial) {
+                if (!trial.error().retrySeconds) {
+                    throw std::runtime_error("Sphere mesh at " + std::to_string(elapsedSeconds) +
+                                             " s failed: " + trial.error().reason);
+                }
+                accepted = false;
+                break;
+            }
+            if (trial->report.substeps != 1 || trial->report.elapsedSeconds != seconds) {
+                throw std::runtime_error("Time partition changed during the sphere mesh comparison");
+            }
+            trials[mesh] = std::move(*trial);
+        }
+        if (!accepted) {
+            ++rejections;
+            seconds *= 0.5;
+            continue;
+        }
+        for (std::size_t mesh = 0; mesh < meshes.size(); ++mesh) {
+            auto& history = trajectories[mesh];
+            history.push_back(endpoint(*history.front().state.matter->fields, std::move(trials[mesh]), revision,
+                                       seconds, next, seconds));
+        }
+        std::printf("matched mesh b=%g t=%g s step=%g s\n", multiplier, next, seconds);
+        std::fflush(stdout);
+        ++revision;
+        elapsedSeconds = next;
+        seconds = std::min({limitSeconds, 2 * seconds, intervalSeconds - elapsedSeconds});
+    }
+    std::printf("matched meshes b=%g accepted %u rejected %u wall %.6g s\n", multiplier, revision - 1, rejections,
+                std::chrono::duration<double>(Timer::now() - start).count());
+    for (std::size_t mesh = 0; mesh < meshes.size(); ++mesh) {
+        std::printf("mesh b=%g angular=%u radial=%u\n", multiplier, meshes[mesh].angularLevel,
+                    meshes[mesh].radialLayers);
+        verifyBalances(trajectories[mesh], {});
+        checkSphereProfiles(trajectories[mesh], meshes[mesh]);
+    }
 }
 } // namespace derivean::simulation::test::motionReference

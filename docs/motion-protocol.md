@@ -48,7 +48,7 @@ The player can specify another `N` to change the duration per main step.
 The [earlier S07/S08 control at `588e5bbf`](https://github.com/marek-hanzal/derivean/issues/474#issuecomment-7716701674)
 used seed 42, four layers, 200 initial volumes and 100 s per main step
 (`N = 1441551168000000`). In the second step the [recorded trial at
-110.842439 s](motion-state.md#historical-s07-and-s08-planet-measurements)
+110.842439 s](motion-state.md#historical-s07-and-s08-measurements)
 had no joint S04 solution at point 3 within the [170 GPa pressure limit](forsterite.md#range-and-purpose).
 That timestamp identifies a rejected trial. The last accepted boundary was
 100 s. Zero mixing also encountered the limit. These observations belong to
