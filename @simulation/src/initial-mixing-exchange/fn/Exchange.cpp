@@ -117,15 +117,19 @@ std::expected<Allocation, std::string> project(const Inventory& source, const Po
         const double total = iron + silicate;
         iron = rounded(units(iron) + settlement.ironChange, scale);
         silicate = rounded(units(silicate) - settlement.ironChange, scale);
-        if (iron + silicate != total) {
+        // Fixing the sum must neither manufacture a lost transfer nor reverse either component.
+        const auto represented = [&] {
+            return settlement.ironChange > 0 ? iron > source.ironKilograms && silicate < source.silicateKilograms
+                                             : iron < source.ironKilograms && silicate > source.silicateKilograms;
+        };
+        if (represented() && iron + silicate != total) {
             if (iron < silicate) {
                 preserveMass(total, iron, silicate);
             } else {
                 preserveMass(total, silicate, iron);
             }
         }
-        if (iron < 0 || silicate < 0 || iron + silicate != total ||
-            (iron == source.ironKilograms && silicate == source.silicateKilograms)) {
+        if (!represented() || iron < 0 || silicate < 0 || iron + silicate != total) {
             return std::unexpected(std::format("Point {} cannot represent Fe change {} kg from {} kg Fe, {} kg "
                                                "silicate at fixed {} kg",
                                                point, rounded(settlement.ironChange, scale), source.ironKilograms,
