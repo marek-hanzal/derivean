@@ -13,6 +13,13 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
     if (event.repeat && (!inField || enter || key == SDLK_ESCAPE || key == SDLK_TAB)) {
         return;
     }
+    const auto switchView = [&](const char* action) {
+        // Release outside every control before changing modes. Never dispatch another release from a click callback.
+        context_->ProcessMouseMove(-1, -1, 0);
+        context_->ProcessMouseButtonUp(0, 0);
+        context_->ProcessMouseLeave();
+        activate(action);
+    };
     if (key == SDLK_ESCAPE) {
         if (inField) {
             document_->Focus();
@@ -21,7 +28,7 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
         } else if (setupVisible_ && displayedRun_) {
             showSetup(false);
         } else if (planet_ && (planet_->localTerrainActive() || planet_->mapActive())) {
-            activate("localTerrain");
+            switchView("localTerrain");
         } else {
             requestQuit();
         }
@@ -30,11 +37,7 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
             element(*document_, "closeHelp").Focus(true);
         } else if (!inField && !setupVisible_ && planet_ && (planet_->localTerrainActive() || planet_->mapActive()) &&
                    !(event.mod & (SDL_KMOD_SHIFT | SDL_KMOD_CTRL | SDL_KMOD_GUI | SDL_KMOD_ALT))) {
-            // Cancel a pressed control without sending a click into the other view.
-            context_->ProcessMouseMove(-1, -1, 0);
-            context_->ProcessMouseButtonUp(0, 0);
-            context_->ProcessMouseLeave();
-            activate("toggleMap");
+            switchView("toggleMap");
         } else {
             context_->ProcessKeyDown(Rml::Input::KI_TAB, input::modifiers(event.mod));
         }
@@ -108,7 +111,7 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
             break;
         }
         case SDLK_V:
-            activate("localTerrain");
+            switchView("localTerrain");
             break;
         case SDLK_S:
             if (!localTerrain) {

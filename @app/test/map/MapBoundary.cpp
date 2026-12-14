@@ -99,9 +99,12 @@ void verifyMapBoundary() {
     control.advance(1, comparison.runIdentity, comparison.snapshot->sample->matter->fields->revision).value();
     require(archive::encode(paused(planet, 2)).value() == archive::encode(paused(control, 2)).value(),
             "map changed the physical continuation");
+    planet.toggleMap().value();
+    require(planet.toggleMap().has_value(), "immediate map reopen rejected without a local submission");
+    planet.toggleMap().value();
     planet.start(configuration).value();
-    require(!planet.mapActive() && !planet.localTerrainActive() && !planet.presented() && !planet.view().selection &&
-                !validateMapSurfaceTarget(target, paused(planet, 0)),
+    require(!planet.toggleMap() && !planet.mapActive() && !planet.localTerrainActive() && !planet.presented() &&
+                !planet.view().selection && !validateMapSurfaceTarget(target, paused(planet, 0)),
             "replacement retained an observer, site, frame or move request");
 }
 } // namespace derivean::application::test

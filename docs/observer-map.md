@@ -16,7 +16,10 @@ the map and local camera. The two view transitions issue no run commands.
 local camera or its map. In setup and text inputs it continues focus traversal.
 Help retains focus. Escape closes an editor or dialog first. On the map,
 Escape, V and the return button all resume the original camera. The desktop
-cancels the active drag before the next view receives input. An ordinary
+cancels the active drag and releases a held control outside the interface
+before a keyboard transition. Until the next submission, a second Tab
+can reuse the returning observer in the same visit. Starting a new visit
+or replacing the run clears this pending observer. An ordinary
 globe without a local observer already provides the map controls.
 
 ## Position and heading

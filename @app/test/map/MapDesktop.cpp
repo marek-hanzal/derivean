@@ -6,12 +6,12 @@
 
 namespace derivean::application::test {
 namespace {
-void dispatchTab(const Player& player) {
+void dispatchKey(const Player& player, SDL_Keycode key = SDLK_TAB) {
     SDL_Event event{};
     event.type = SDL_EVENT_KEY_DOWN;
     event.key.windowID = player.window;
-    event.key.scancode = SDL_SCANCODE_TAB;
-    event.key.key = SDLK_TAB;
+    event.key.scancode = SDL_GetScancodeFromKey(key, nullptr);
+    event.key.key = key;
     event.key.down = true;
     player.dispatch(event);
     event.type = SDL_EVENT_KEY_UP;
@@ -46,24 +46,71 @@ void endDrag(const Player& player) {
     player.dispatch(event);
 }
 
+void verifyHeldControl(const Player& player, const char* identifier, SDL_Keycode key, bool drawBeforeRelease) {
+    auto& button = ui::element(player.document, identifier);
+    const auto offset = button.GetAbsoluteOffset(Rml::BoxArea::Border);
+    SDL_Event event{};
+    event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    event.button.windowID = player.window;
+    event.button.button = SDL_BUTTON_LEFT;
+    event.button.clicks = 1;
+    event.button.down = true;
+    event.button.x = (offset.x + button.GetOffsetWidth() / 2) / player.density;
+    event.button.y = (offset.y + button.GetOffsetHeight() / 2) / player.density;
+    player.dispatch(event);
+    dispatchKey(player, key);
+    const auto returned = player.planet.localTerrain();
+    require(returned != nullptr, "keyboard did not close the map while a control was held");
+    if (drawBeforeRelease) {
+        player.update();
+    }
+    event.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    event.button.down = false;
+    player.dispatch(event);
+    const auto& frame = player.update();
+    require(frame.localTerrain && frame.localTerrain->spanMeters == returned->spanMeters &&
+                frame.localTerrain->projection == returned->projection,
+            std::format("release on {} after {} (intermediate draw {}) escaped the map", identifier,
+                        SDL_GetKeyName(key), drawBeforeRelease));
+    dispatchKey(player);
+    require(player.update().mapObserver.has_value(), "map did not reopen after a held control");
+}
+
+void verifyTransitions(const Player& player, const engine::planetView::Ray& observer) {
+    for (const auto key : {SDLK_ESCAPE, SDLK_V, SDLK_TAB}) {
+        for (const auto* identifier : {"localTerrain", "zoomIn", "zoomOut"}) {
+            for (const bool draw : {false, true}) {
+                verifyHeldControl(player, identifier, key, draw);
+            }
+        }
+    }
+    dispatchKey(player);
+    dispatchKey(player);
+    const auto& reopened = player.update();
+    require(reopened.mapObserver && reopened.mapObserver->originMeters == observer.originMeters &&
+                reopened.mapObserver->direction == observer.direction &&
+                !ui::element(player.document, "feedback").IsVisible(true),
+            "two distinct Tab events before draw did not reopen the map on the same observer");
+}
+
 void checkFocus(const Player& player) {
     player.edit("destination", "7");
     auto* context = player.document.GetContext();
     auto& destination = ui::field(player.document, "destination");
     require(context->GetFocusElement() == &destination, "destination did not receive focus");
-    dispatchTab(player);
+    dispatchKey(player);
     require(context->GetFocusElement() != &destination && destination.GetValue() == "7" && !player.planet.mapActive(),
             "Tab did not leave the editor or opened the map while editing");
     player.key(SDLK_F1);
     player.update();
-    dispatchTab(player);
+    dispatchKey(player);
     require(!player.planet.mapActive() && context->GetFocusElement() == &ui::element(player.document, "closeHelp"),
             "map stole Tab from Help");
     player.key(SDLK_ESCAPE);
     player.update();
     player.key(SDLK_N);
     player.update();
-    dispatchTab(player);
+    dispatchKey(player);
     require(player.desktop.setupVisible() && !player.planet.mapActive(), "map stole Tab from planet setup");
     player.key(SDLK_ESCAPE);
     player.update();
@@ -76,7 +123,7 @@ void verifyMapReturn(const Player& player) {
     const auto before = player.update();
     const auto observer = engine::voxelView::cameraRay(*before.localTerrain->projection, 0.5, 0.5).value();
     beginDrag(player, before.viewport);
-    dispatchTab(player);
+    dispatchKey(player);
     const auto map = player.update();
     require(player.planet.mapActive() && !map.localTerrain && map.projection && !map.view.section &&
                 map.status.snapshot == before.status.snapshot,
@@ -98,6 +145,7 @@ void verifyMapReturn(const Player& player) {
                 std::abs(location.x + marker.GetOffsetWidth() / 2 - map.viewport.w / 2.0) <= 1 &&
                 std::abs(location.y + marker.GetOffsetHeight() / 2 - map.viewport.y - map.viewport.h / 2.0) <= 1,
             "observer ring is not centered on the submitted viewport");
+    verifyTransitions(player, *map.mapObserver);
     beginDrag(player, map.viewport);
     endDrag(player);
     const auto turned = player.update();
@@ -113,13 +161,13 @@ void verifyMapReturn(const Player& player) {
     require(cut.view.section && !marker.IsVisible(true) && !requestMapSurfaceTarget(cut, player.planet.read()),
             "a section created a target or included the globe marker");
     player.edit("depth", "13");
-    dispatchTab(player);
+    dispatchKey(player);
     require(player.planet.mapActive() && ui::field(player.document, "depth").GetValue() == "13" &&
                 player.document.GetContext()->GetFocusElement() != &ui::field(player.document, "depth") &&
                 player.planet.view().selection->positionMeters == cut.selection->positionMeters,
             "Tab in a map editor applied a depth or closed the map");
     beginDrag(player, cut.viewport);
-    dispatchTab(player);
+    dispatchKey(player);
     endDrag(player);
     const auto returned = player.update();
     require(returned.localTerrain && returned.localTerrain->projection == before.localTerrain->projection &&
@@ -129,7 +177,7 @@ void verifyMapReturn(const Player& player) {
                 returned.inspectorVisible == before.inspectorVisible &&
                 !ui::element(player.document, "mapOverlay").IsVisible(true),
             "Tab changed the camera, frame, inspector or sample");
-    dispatchTab(player);
+    dispatchKey(player);
     const auto again = player.update();
     require(again.view.section && again.view.section->zoom == cut.view.section->zoom &&
                 again.view.section->right == cut.view.section->right && again.view.layer == cut.view.layer &&

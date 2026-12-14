@@ -25,8 +25,8 @@ bool PlanetControl::mapActive() const {
 }
 
 PlanetControl::Result PlanetControl::toggleMap() {
-    if (mapActive()) {
-        map_.observer.reset();
+    if (mapActive() || (map_.returningObserver && localTerrainActive())) {
+        map_.observer.swap(map_.returningObserver);
     } else {
         const auto* frame = presented();
         if (!frame || !frame->status.snapshot || !frame->localCamera || !frame->localTerrain ||

@@ -168,8 +168,8 @@ void verifyLocalTerrainDesktop(const Player& player) {
     require(zoomed.spanMeters < terrain.spanMeters && zoomed.spanMeters <= 0.25,
             "zoom did not reach the native voxel scale");
 
-    verifyMapBoundary();
     verifyMapReturn(resized);
+    verifyMapBoundary();
     resized.key(SDLK_ESCAPE);
     const auto restored = resized.update();
     require(!restored.localTerrain && restored.view.section && restored.view.selection &&
