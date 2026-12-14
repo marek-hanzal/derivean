@@ -13,16 +13,17 @@ PlanetControl::Result PlanetControl::enterLocalTerrain(std::optional<world::Vect
         return std::unexpected("No planet available.");
     }
 
-    auto selection = view_.selection;
-    if (positionMeters) {
-        selection = engine::planetView::Selection{
-            .positionMeters = *positionMeters,
-            .centerDirection = world::subtractVectors(*positionMeters, status.snapshot->reference.centerOfMassMeters)};
-    }
-    if (!selection) {
+    if (!positionMeters && !view_.selection) {
         return std::unexpected("Select a location on the planet first.");
     }
-    const auto camera = localView::makeView(planetSource(*status.snapshot), *selection);
+    const auto camera = [&] {
+        if (!positionMeters) {
+            return localView::makeView(planetSource(*status.snapshot), *view_.selection);
+        }
+        const auto radial = world::subtractVectors(*positionMeters, status.snapshot->reference.centerOfMassMeters);
+        return localView::makeView(*positionMeters, radial == world::Vector3Double{} ? world::Vector3Double{0, 0, 1}
+                                                                                   : radial);
+    }();
     if (!camera) {
         return std::unexpected(camera.error());
     }
