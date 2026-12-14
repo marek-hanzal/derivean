@@ -1,4 +1,4 @@
-// 369 lines. The contact checks share one inventory fixture, observation helpers, and balance tolerance.
+// 406 lines. The contact checks share one inventory fixture, observation helpers, and balance tolerance.
 #include "TransferChecks.hpp"
 #include "interval/fn/Intervals.hpp"
 #include "material-geometry/schema/MaterialVolume.hpp"
@@ -187,6 +187,13 @@ void checkZeroRateBoundaries() {
         throw std::runtime_error("zero-rate declarations did not enforce the same local half-step balance");
     }
 
+    auto covered = impulse;
+    covered.secondInterval = secondHalf;
+    covered.contact->region.upperMeters.coordinateX = translationMeters.coordinateX + 0.25;
+    const std::array withCoveredImpulse{impulse, covered};
+    const auto coveredResult = transfer::resolveRefinementFluxes(before, root, sample, withCoveredImpulse, work);
+    require(!coveredResult && coveredResult.error() == single.error(), "a covered nonzero crop lost its time boundary");
+
     const std::array onlyZero{zero, secondZero};
     const std::array noWork{transfer::RefinementEnergyExchange{0, 0}};
     require(checked(transfer::resolveRefinementFluxes(before, root, sample, onlyZero, noWork),
@@ -199,6 +206,15 @@ void checkZeroRateBoundaries() {
     conflicting[1].contact->region.lowerMeters.coordinateX -= 0.25;
     const auto overlap = transfer::resolveRefinementFluxes(before, root, sample, conflicting, work);
     require(!overlap && overlap.error().contains("conflicting rates"), "a zero rate masked a conflicting impulse");
+
+    conflicting[1].contact.reset();
+    const auto legacy = transfer::resolveRefinementFluxes(before, root, sample, conflicting, work);
+    require(!legacy && legacy.error().contains("without an explicit contact selection"),
+            "legacy full-face overlap with an explicit crop was accepted");
+    auto inverted = zero;
+    inverted.contact->region.upperMeters.coordinateX = inverted.contact->region.lowerMeters.coordinateX - 1;
+    const auto invalid = transfer::resolveRefinementFluxes(before, root, sample, std::span(&inverted, 1));
+    require(!invalid && invalid.error().contains("finite ordered crop"), "an inverted contact crop was accepted");
 
     const auto separated = makePair(0, 0.015625);
     auto gapProposals = withRepeatedZero;
@@ -335,21 +351,42 @@ void checkPartiallyOverlappingFootprints() {
     const auto middle = checked(interval::subinterval(root, {1, 4}, {3, 4}), "middle partial overlap");
     const PhysicalInterval sample{29, 4};
     for (const double slope : {0.0, 1.0}) {
-        const auto before = makePair(0, 0, slope);
-        const auto left = planetRegion({{0, 0, -1}, {0.5, 1, 2}});
-        const auto middleCrop = planetRegion({{0.25, 0, -1}, {1, 1, 2}});
+        const auto before = makePair(4, 0, slope);
+        const auto rectangle = planetRegion({{0, 0, -1}, {1, 0.5, 2}});
+        const auto largerTriangle = planetRegion({{0.25, 0.125, -1}, {1.75, 0.875, 2}});
         const std::array proposals{
-            transfer::RefinementFlux{0, 1, root, root, {}, 32, 0, {}, {{before, left}}},
-            transfer::RefinementFlux{1, 0, middle, root, {}, -32, 0, {}, {{before, middleCrop}}}};
+            transfer::RefinementFlux{0, 1, root, root, {{7, 1}}, 32, 8, {0, 0, 4}, {{before, rectangle}}},
+            transfer::RefinementFlux{1, 0, middle, root, {{7, -1}}, -32, -8, {0, 0, -4}, {{before, largerTriangle}}}};
         const auto result = checked(transfer::resolveRefinementFluxes(before, root, sample, proposals),
                                     "settle two overlapping patches with exposed remnants");
         require(result.size() == 2, "partial overlap must update both owners");
-        // Area projected onto XY is 7/16 m² for 4 s plus 5/16 m² for 2 s. Tilt scales true area by √(1+slope²).
-        const double heatJoules = 76 * std::hypot(1, slope);
-        compare(result[0].material.internalEnergyJoules - 256, -heatJoules, heatJoules,
-                "partial crop donor energy (J)");
-        compare(result[1].material.internalEnergyJoules - 256, heatJoules, heatJoules,
-                "partial crop receiver energy (J)");
+        // The larger crop leaves two strips of the rectangle uncovered. In the XY projection the two crops
+        // have areas 1/2 and 9/16 m², and their intersection has area 9/32 m². Integrate the rectangle for
+        // 4 s and the triangle minus the intersection for 2 s. The projected first moments are 191/128 m³ s
+        // in X and 191/256 m³ s in Y. Tilt scales the true area and both moments by √(1+slope²).
+        const double areaScale = std::hypot(1, slope);
+        const double massKilograms = (41.0 / 16) * areaScale;
+        const double heatJoules = 32 * massKilograms;
+        const double normalImpulse = 4 * massKilograms;
+        const double angularChangeX = (191.0 / 64) * areaScale;
+        const double angularChangeY = (191.0 / 32) * areaScale;
+        for (const auto& owner : result) {
+            const double direction = owner.point == 0 ? -1 : 1;
+            const auto body = checked(world::makeMatterView(std::span(&owner.material, 1), 19, before->layout),
+                                      "isolate one settled owner for its moment balance");
+            const auto reading = checked(world::readVolume(body, planetRegion(localBounds), translationMeters),
+                                         "read subtracted patch moment balance");
+            const auto& angular = reading.angularMomentum.value().kilogramMetersSquaredPerSecond;
+            compare(reading.components.at(0).kilograms - 60, direction * massKilograms, massKilograms,
+                    "partial crop component (kg)");
+            compare(reading.internalEnergyJoules - 256, direction * heatJoules, heatJoules, "partial crop energy (J)");
+            compare(reading.momentumKilogramMetersPerSecond.coordinateZ - 400, direction * normalImpulse, normalImpulse,
+                    "partial crop impulse (N s)");
+            compare(angular.coordinateX - 100, direction * angularChangeX, angularChangeX,
+                    "partial crop angular change X (kg m²/s)");
+            compare(angular.coordinateY + 200, -direction * angularChangeY, angularChangeY,
+                    "partial crop angular change Y (kg m²/s)");
+        }
     }
 }
 } // namespace
