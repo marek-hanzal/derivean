@@ -6,6 +6,7 @@
 #include "gravity/fn/Gravity.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
 #include <format>
+#include <optional>
 
 namespace derivean::simulation::test::gravitySpheres {
 using gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared;
@@ -34,11 +35,30 @@ inline void checkSample(int& failures, const std::string& inputs, gravity::Gravi
                 expected.accelerationMetersPerSecondSquared, accelerationTolerance, "m/s^2");
 }
 
+inline std::optional<double> directionErrorRadians(world::Vector3Double actual, world::Vector3Double expected) {
+    const double actualLength = computeVectorLength(actual);
+    const double expectedLength = computeVectorLength(expected);
+    if (!(actualLength > 0) || !(expectedLength > 0) || !std::isfinite(actualLength) ||
+        !std::isfinite(expectedLength)) {
+        return std::nullopt;
+    }
+    const auto first = scaleVector(actual, 1 / actualLength);
+    const auto second = scaleVector(expected, 1 / expectedLength);
+    return std::atan2(computeVectorLength(computeCrossProduct(first, second)), computeDotProduct(first, second));
+}
+
 inline void checkDirection(int& failures, const std::string& inputs, world::Vector3Double actual,
                            world::Vector3Double expected, double angleTolerance) {
-    const double angle =
-        std::atan2(computeVectorLength(computeCrossProduct(actual, expected)), computeDotProduct(actual, expected));
-    requireSimulationNear(failures, inputs.c_str(), angle, 0, angleTolerance, "rad");
+    const auto angle = directionErrorRadians(actual, expected);
+    if (!angle) {
+        requireSimulationCondition(
+            failures, false,
+            std::format("{} | direction requires two nonzero finite accelerations, actual {} m/s^2, expected {} m/s^2",
+                        inputs, computeVectorLength(actual), computeVectorLength(expected))
+                .c_str());
+        return;
+    }
+    requireSimulationNear(failures, inputs.c_str(), *angle, 0, angleTolerance, "rad");
 }
 
 inline void checkShape(int& failures, const std::string& inputs, Surface surface, double densityKilogramsPerCubicMeter,
