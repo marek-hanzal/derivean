@@ -7,14 +7,15 @@
 #include "voxel-material/fn/SelectVoxelMaterial.hpp"
 #include <array>
 #include <cmath>
+#include <limits>
 
 namespace derivean::engine::test::voxelReplay {
 namespace {
 using namespace simulation::thermodynamics;
+using voxelGrid::ExposedContribution;
+constexpr double faceAreaSquareMeters = voxelGrid::VoxelEdgeMeters * voxelGrid::VoxelEdgeMeters;
 
 void checkRecoveredSubdivision() {
-    using voxelGrid::ExposedContribution;
-    constexpr double faceAreaSquareMeters = voxelGrid::VoxelEdgeMeters * voxelGrid::VoxelEdgeMeters;
     constexpr double pressurePascals = 10e9;
     const std::array laws{ironLaw()};
     const auto recover = [&](double temperatureKelvin, double share) {
@@ -46,8 +47,6 @@ void checkRecoveredSubdivision() {
 }
 
 void checkRecoveredTextureBoundary() {
-    using voxelGrid::ExposedContribution;
-    constexpr double faceAreaSquareMeters = voxelGrid::VoxelEdgeMeters * voxelGrid::VoxelEdgeMeters;
     constexpr double pressurePascals = 1e9;
     constexpr double boundaryTemperatureKelvin = 2450.0000225440563;
     const std::array laws{ironLaw()};
@@ -78,28 +77,74 @@ void checkRecoveredTextureBoundary() {
                         first->temperatureKelvin, second->temperatureKelvin, (*selected)->temperatureKelvin));
 }
 
-void checkFixedRepresentative() {
-    using voxelGrid::ExposedContribution;
-    constexpr double faceAreaSquareMeters = voxelGrid::VoxelEdgeMeters * voxelGrid::VoxelEdgeMeters;
+void checkPartiallyMoltenMixture() {
+    constexpr double pressurePascals = 10e9;
+    const std::array laws{ironLaw(), forsteriteLaw()};
+    const std::array fullMass{world::ComponentMass{ironComponent, 0.3}, world::ComponentMass{forsteriteComponent, 0.7}};
+    const std::array halfMass{world::ComponentMass{ironComponent, 0.15},
+                              world::ComponentMass{forsteriteComponent, 0.35}};
+    const auto range = laws.back().temperatureRange(pressurePascals, EvaluationPurpose::occupiedVolume);
+    require(range && range->transitionTemperaturesKelvin.size() == 1,
+            "missing forsterite melting transition at 10 GPa");
+    const std::array phase{LiquidMassFraction{forsteriteComponent, 0.5}};
+    const auto hot = evaluateAtPressureAndTemperature(
+        fullMass, laws, pressurePascals, range->transitionTemperaturesKelvin.front(), PhaseConstraints{phase});
+    const auto cool = evaluateAtPressureAndTemperature(fullMass, laws, pressurePascals, 1500);
+    require(hot.has_value() && cool.has_value(), "cannot prepare the 30/70 S04 mixture control");
+    const double halfVolume = hot->volumeCubicMeters / 2;
+    const double halfEnergy = hot->internalEnergyJoules / 2;
+    const auto first = recoverFromVolumeAndEnergy(halfMass, laws, halfVolume, halfEnergy);
+    const auto second = recoverFromVolumeAndEnergy(halfMass, laws, std::nextafter(halfVolume, 1), halfEnergy);
+    require(first.has_value() && second.has_value(), "cannot recover the 30/70 S04 children");
+    const std::array patches{ExposedContribution{0, 0.375 * faceAreaSquareMeters},
+                             ExposedContribution{1, 0.5 * faceAreaSquareMeters},
+                             ExposedContribution{2, 0.375 * faceAreaSquareMeters}};
+    const std::array states{*first, *cool, *second};
+    const auto selected = render::selectVoxelMaterial(patches, states);
+    require(selected && *selected && (*selected)->component == forsteriteComponent && (*selected)->sourcePoint != 1,
+            "the 1500 K patch won after independently recovering a half-molten 30/70 mixture");
+    const auto& source = states[(*selected)->sourcePoint];
+    const auto expected =
+        render::selectVoxelMaterial(std::array{ExposedContribution{0, faceAreaSquareMeters}}, std::array{source});
+    require(expected && *expected && (*selected)->texture == (*expected)->texture &&
+                (*selected)->textureIdentifier == (*expected)->textureIdentifier,
+            "mixture appearance did not use the selected child's exact texture");
+}
+
+void checkBoundedSupport() {
     ThermodynamicState solid{};
     solid.purpose = EvaluationPurpose::occupiedVolume;
     solid.volumeCubicMeters = 1;
     solid.temperatureKelvin = 2048;
     solid.components = {{ironComponent, 1, 0, 1, 0, 0}};
-    const double temperatureSpacing = std::nextafter(solid.temperatureKelvin, 4096) - solid.temperatureKelvin;
+    constexpr double inputResolution = std::numeric_limits<float>::epsilon();
+    const double resolutionKelvin = solid.temperatureKelvin * inputResolution;
     auto intermediate = solid;
-    intermediate.temperatureKelvin += 192 * temperatureSpacing;
+    intermediate.temperatureKelvin += 0.75 * resolutionKelvin;
     auto hotter = solid;
-    hotter.temperatureKelvin += 384 * temperatureSpacing;
+    hotter.temperatureKelvin += 1.5 * resolutionKelvin;
+    auto cool = solid;
+    cool.temperatureKelvin = 1900;
 
-    // Consecutive differences are inside the display allowance. The endpoints are separated by 384 ULP.
-    const std::array chain{ExposedContribution{1, 0.25 * faceAreaSquareMeters},
-                           ExposedContribution{2, 0.125 * faceAreaSquareMeters},
-                           ExposedContribution{0, 0.5 * faceAreaSquareMeters}};
-    const auto separated = render::selectVoxelMaterial(chain, std::array{hotter, solid, intermediate});
-    require(separated && *separated && (*separated)->sourcePoint == 0 &&
-                (*separated)->temperatureKelvin == hotter.temperatureKelvin,
+    // The cool patch outweighs any bounded window of the chain, while the combined chain would win.
+    const std::array chain{
+        ExposedContribution{1, 0.25 * faceAreaSquareMeters}, ExposedContribution{2, 0.125 * faceAreaSquareMeters},
+        ExposedContribution{0, 0.5 * faceAreaSquareMeters}, ExposedContribution{3, 0.65625 * faceAreaSquareMeters}};
+    const auto separated = render::selectVoxelMaterial(chain, std::array{hotter, solid, intermediate, cool});
+    require(separated && *separated && (*separated)->sourcePoint == 3,
             "an intermediate temperature bridged two distinct appearance groups");
+
+    // A small colder patch meets only the lower child. The children have the greatest joint support.
+    auto firstChild = solid;
+    firstChild.temperatureKelvin += resolutionKelvin;
+    auto secondChild = firstChild;
+    secondChild.temperatureKelvin = std::nextafter(firstChild.temperatureKelvin, 4096);
+    const std::array bounded{
+        ExposedContribution{0, 0.2 * faceAreaSquareMeters}, ExposedContribution{1, 0.3 * faceAreaSquareMeters},
+        ExposedContribution{2, 0.25 * faceAreaSquareMeters}, ExposedContribution{3, 0.03125 * faceAreaSquareMeters}};
+    const auto strongest = render::selectVoxelMaterial(bounded, std::array{firstChild, cool, secondChild, solid});
+    require(strongest && *strongest && (*strongest)->sourcePoint == 2,
+            "a small window-edge patch stole a child or the winning window lost its largest real source");
 
     auto liquid = solid;
     liquid.components = {{ironComponent, 0, 1, 0, 1, 0}};
@@ -109,16 +154,26 @@ void checkFixedRepresentative() {
     const auto phase = render::selectVoxelMaterial(phases, std::array{solid, liquid, intermediate});
     require(phase && *phase && (*phase)->sourcePoint == 0 && (*phase)->liquidVolumeFraction == 0,
             "an intervening liquid state split numerically equivalent solid states");
+
+    auto halfMolten = solid;
+    halfMolten.components = {{ironComponent, 0.5, 0.5, 0.5, 0.5, 0}};
+    auto colder = halfMolten;
+    colder.components.front().solidVolumeCubicMeters -= 0.75 * inputResolution;
+    colder.components.front().liquidVolumeCubicMeters += 0.75 * inputResolution;
+    halfMolten.temperatureKelvin += 0.75 * resolutionKelvin;
+    const auto crossed = render::selectVoxelMaterial(phases, std::array{colder, liquid, halfMolten});
+    require(crossed && *crossed && (*crossed)->sourcePoint == 0 &&
+                (*crossed)->liquidVolumeFraction == colder.components.front().liquidVolumeCubicMeters,
+            "a window missed its two lower bounds on different sources or rounded its representative");
 }
 } // namespace
 
 void checkMaterialSubdivision() {
     checkRecoveredSubdivision();
     checkRecoveredTextureBoundary();
-    checkFixedRepresentative();
+    checkPartiallyMoltenMixture();
+    checkBoundedSupport();
     using namespace simulation::thermodynamics;
-    using voxelGrid::ExposedContribution;
-    constexpr double faceAreaSquareMeters = voxelGrid::VoxelEdgeMeters * voxelGrid::VoxelEdgeMeters;
     ThermodynamicState cool{};
     cool.purpose = EvaluationPurpose::occupiedVolume;
     cool.temperatureKelvin = 2200;
@@ -172,5 +227,12 @@ void checkMaterialSubdivision() {
                 (*originalTie)->texture == (*splitTie)->texture,
             std::format("one ULP of area changed the {} K tied texture to {} K, for areas {:a} and {:a} m²",
                         (*originalTie)->temperatureKelvin, (*splitTie)->temperatureKelvin, tiedArea, roundedArea));
+
+    auto silicate = warm;
+    silicate.components.front().component = forsteriteComponent;
+    const std::array componentTie{ExposedContribution{0, roundedArea}, ExposedContribution{1, tiedArea}};
+    const auto component = render::selectVoxelMaterial(componentTie, std::array{silicate, cool});
+    require(component && *component && (*component)->component == ironComponent && (*component)->sourcePoint == 1,
+            "one ULP of projected area displaced the lower component key in a tie");
 }
 } // namespace derivean::engine::test::voxelReplay

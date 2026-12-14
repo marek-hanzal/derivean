@@ -19,33 +19,34 @@ exposed points. The largest estimated area wins. Areas within 32 binary64 epsilo
 the largest, relative to that area, tie by the smaller stable S04 component key. This
 roundoff allowance is below the resolution of the projected area.
 
-For the winning component, visit the distinct pairs of S04 temperature and
-component liquid volume fraction *Vliquid / (Vsolid + Vliquid)* in ascending
-temperature, then fraction. Compare each pair with the existing group
-representatives in that order. Assign the area to the first representative
-within 256 binary64 epsilons times its temperature and 64 binary64 epsilons
-of absolute liquid volume fraction. An unmatched pair starts a new group
-and remains its fixed representative. Comparing directly with that source
-keeps an intermediate pair from joining groups across a wider interval.
-At an identical pair, use the point with the largest contribution to that
-pair, preferring the lower point index for this diagnostic. Use the existing
-area roundoff allowance and the same temperature and fraction order for ties
-between groups. Project and hash the winning representative's actual S04 values.
+For the winning component, compare the exposed area in bounded windows of
+S04 temperature and component liquid volume fraction
+*Vliquid / (Vsolid + Vliquid)*. A window spans at most one [binary32 input
+epsilon](../@render/src/voxel-material/constant/AppearancePrecision.hpp)
+times its lowest temperature and one binary32 epsilon of the full liquid
+fraction, about 2.92 × 10⁻⁴ K at 2450 K and 1.19 × 10⁻⁷ in fraction.
+The relative temperature scale and the unit phase scale give the two
+inputs display precision before conversion to the binary32 texels.
 
-The temperature allowance is 1.39 × 10⁻¹⁰ K at 2450 K. Even at 1000 K it
-covers twice the largest temperature discrepancy in the [S04 recovery
-sweep](mixture.md#numerical-scope). The fraction allowance is 1.42 × 10⁻¹⁴
-of the full fraction, over ten times the largest difference measured among
-the independently recovered children of the initial planets in the voxel
-replay (9.99 × 10⁻¹⁶). The allowance also covers the sum and division
-of the phase volumes. These are display allowances for numerical equivalence
-in the checked states. S04 retains and reports its own values. Near a rounding
-boundary a representative's texture can change by a final binary32 rounding
-bit. In the 2450.0000225440563 K iron control at 1 GPa, independently recovered
-half masses straddle a red channel boundary. Their joint area still outweighs
-the 2200 K patch. If a hotter point has no true exposed contribution, it
-supplies neither a color nor emission. A thin minority layer can disappear
-in the voxel image while remaining in the S01 query and cut.
+The two lower bounds come from points in the window and can come from
+different points. Count each patch once in a candidate window and choose
+the largest combined area. Windows may overlap. Their bounded extent keeps
+a chain of similar readings from joining states across a wider interval.
+Choose the actual point with the largest projected component area in the
+winning window. Apply the existing area allowance to ties between windows
+and candidate points. The tie order is lower temperature, then smaller
+liquid volume fraction, then lower point index for identical readings.
+
+Project and hash the representative's full S04 values. Rounding in the
+nonlinear temperature conversion can move individual channels across a
+texel boundary. On macOS arm64, independently recovered half masses at
+2450.0000225440563 K and 1 GPa gave red channel values of 5223.45703125 and
+5223.45654296875 W/(m² sr). Their joint area still outweighs the 2200 K patch.
+The [phase-change regression](../@app/test/voxel-replay/MaterialSubdivision.cpp)
+also recovers 30% iron and 70% forsterite by mass near half melt at 10 GPa.
+The S04 values remain available at their original precision. A point with no
+true exposed contribution supplies neither color nor emission. A thin minority
+layer can disappear in the voxel image while remaining in the S01 query and cut.
 
 The result contains the source point, component key, temperature and liquid volume
 fraction for display diagnostics. The texture has two linear four-channel binary32
