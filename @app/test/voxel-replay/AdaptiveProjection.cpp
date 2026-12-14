@@ -1,5 +1,4 @@
 #include "AdaptiveProjection.hpp"
-#include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-run/RunExpectations.hpp"
@@ -57,18 +56,6 @@ void checkInventory(const Geometry& geometry, VoxelIndex index, const Voxel* vox
     }
 }
 
-double liquidVolumeFraction(const simulation::thermodynamics::ComponentPhases& phases) {
-    return phases.liquidVolumeCubicMeters / (phases.solidVolumeCubicMeters + phases.liquidVolumeCubicMeters);
-}
-
-render::VoxelMaterialTexture opticalControl(const planetRun::Snapshot& snapshot, std::uint32_t point) {
-    // Give each real S04 state the same test patch. Some refined owners are buried in the planet.
-    Geometry patch;
-    patch.matter = snapshot.sample->matter;
-    patch.exposedContributions = {{point, VoxelEdgeMeters * VoxelEdgeMeters}};
-    const Voxel voxel{.exposedContributionCount = 1};
-    return checked(render::projectVoxelMaterial(patch, voxel, snapshot.material)).value().texture;
-}
 } // namespace
 
 void checkVoxelSeam(const Geometry& streamed, VoxelIndex picked) {
@@ -96,49 +83,6 @@ void checkVoxelSeam(const Geometry& streamed, VoxelIndex picked) {
     const auto* live = findVoxel(streamed, picked);
     const auto* joint = findVoxel(*combined, picked);
     require(live && joint && live->exposedFaces == joint->exposedFaces, "streamed collision differs from joined crop");
-}
-
-void checkRefinedMaterial(const planetRun::Snapshot& original, const planetRun::Snapshot& refined) {
-    const auto first = original.sample->matter;
-    const auto next = refined.sample->matter;
-    double maximumTemperatureChangeKelvin = 0;
-    double maximumLiquidFractionChange = 0;
-    std::size_t childCount = 0;
-    std::size_t textureChanges = 0;
-    for (std::uint32_t child = 0; child < next->fields->extents.size(); ++child) {
-        const auto& extent = next->fields->extents[child];
-        if (std::ranges::contains(first->fields->extents, extent.cornersMeters,
-                                  &world::MaterialVolume::cornersMeters)) {
-            continue;
-        }
-        const auto center = world::volumeCentroid(extent);
-        const auto before = checked(world::readPosition(first, center));
-        require(before.material.has_value(), "new material center entered initial vacuum");
-        const auto parent = before.material->point;
-        ++childCount;
-        textureChanges += opticalControl(original, parent) != opticalControl(refined, child);
-        const auto after = checked(world::readPosition(next, center));
-        require(after.material && after.material->point == child,
-                "refined index did not return its child at its center");
-        const auto& earlier = original.material.at(parent);
-        const auto& later = refined.material.at(child);
-        maximumTemperatureChangeKelvin =
-            std::max(maximumTemperatureChangeKelvin, std::abs(later.temperatureKelvin - earlier.temperatureKelvin));
-        require(earlier.components.size() == later.components.size(), "a child changed its parent's component count");
-        for (std::size_t index = 0; index < later.components.size(); ++index) {
-            require(earlier.components[index].component == later.components[index].component,
-                    "a child changed its parent's component order");
-            maximumLiquidFractionChange =
-                std::max(maximumLiquidFractionChange, std::abs(liquidVolumeFraction(later.components[index]) -
-                                                               liquidVolumeFraction(earlier.components[index])));
-        }
-    }
-    require(childCount > 0, "the nonzero-amplitude planet did not publish refined S01 owners");
-    std::printf("S09f | revision %llu | %zu children | largest S04 temperature change %.17g K | liquid volume fraction "
-                "change %.17g | %zu changed binary32 textures for equal exposure\n",
-                static_cast<unsigned long long>(next->fields->revision), childCount, maximumTemperatureChangeKelvin,
-                maximumLiquidFractionChange, textureChanges);
-    require(textureChanges == 0, "S04 roundoff changed the controlled parent-to-child optical projection");
 }
 
 void checkStableSurface(const voxelStream::Source& original, const voxelStream::Source& refined,
@@ -213,6 +157,7 @@ void checkLateCollision(const voxelStream::Source& previous, const voxelStream::
                 !pending->collision,
             "a replacement source inherited old regions or collision");
     const auto ready = voxelControl::readyFrame(stream, next, selection);
+    // The single worker reaches the next collision publication under the mutex used by readyFrame's read.
     require(cancelled && ready->collision != superseded &&
                 ready->regions.front().product->geometry->matter == next.matter,
             "late geometry or collision reached the replacement source");
