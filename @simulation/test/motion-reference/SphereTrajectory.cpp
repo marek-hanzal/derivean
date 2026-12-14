@@ -1,8 +1,8 @@
 #include "motion-reference/SphereTrajectory.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "motion-reference/Compare.hpp"
-#include "motion-reference/ExactMotion.hpp"
 #include "motion-reference/ReferenceGas.hpp"
+#include "motion-reference/SphereConditions.hpp"
 #include "planet-motion/fn/AdvanceMotion.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
