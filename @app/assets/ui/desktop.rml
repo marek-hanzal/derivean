@@ -6,8 +6,11 @@
 <body>
     <div id="header" class="strip">
         <div class="line"><div id="mark"></div><div id="brand">DeRivean</div><div id="identity" class="number wide"></div></div>
+        <div id="storageNotice"></div>
         <div id="actions" class="line">
             <button id="newPlanet" class="quiet">New planet</button>
+            <button id="savePlanet" class="quiet single">Save planet</button>
+            <button id="loadPlanet" class="quiet single">Load planet</button>
             <button id="help" class="quiet">Help</button>
             <button id="inspect">Inspector   [I]</button>
             <button id="quit" class="quiet">Quit</button>
@@ -151,6 +154,9 @@
         <div class="group">
             <div class="split"><div>Inspector</div><span>I</span></div>
             <div class="split"><div>New planet</div><span>N</span></div>
+            <div class="split"><div>Save planet</div><span>F5</span></div>
+            <div class="split"><div>Load planet</div><span>F9</span></div>
+            <div class="note">Saving replaces the previous save. Loading opens it paused from the main screen or during play.</div>
             <div class="split"><div>Select a place</div><span>Click</span></div>
             <div class="split"><div>Rotate</div><span>Drag / Arrows</span></div>
             <div class="split"><div>Zoom</div><span>Wheel / + −</span></div>

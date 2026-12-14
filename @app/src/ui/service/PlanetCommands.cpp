@@ -121,6 +121,9 @@ void DiagnosticHud::activate(const std::string& action) {
         showInspector(!inspectorVisible());
     } else if (action == "newPlanet" || action == "cancel") {
         showSetup(action == "newPlanet");
+    } else if (action == "savePlanet" || action == "loadPlanet") {
+        using engine::planetStorage::OperationKind;
+        requestStorage(action == "savePlanet" ? OperationKind::save : OperationKind::load);
     } else if (setupVisible_) {
         if (action == "coarse" || action == "standard" || action == "fine") {
             chooseResolution(*document_, action == "coarse" ? 0 : action == "standard" ? 1 : 2);
