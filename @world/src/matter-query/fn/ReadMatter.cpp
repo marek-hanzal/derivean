@@ -78,7 +78,7 @@ std::expected<VolumeReading, std::string> readUniformVolume(const MatterView& vi
         for (const auto& component : pointComponents(fields, point)) {
             const double amount = component.kilograms * fraction;
             if (component.kilograms > 0 && amount == 0) {
-                return std::unexpected("component contribution underflow");
+                return integrateVolume(view, box, std::nullopt);
             }
             accumulate(masses[component.component], amount);
         }
