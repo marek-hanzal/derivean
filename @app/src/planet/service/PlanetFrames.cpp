@@ -1,5 +1,7 @@
+#include "planet-view/fn/Neighborhoods.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "ui/planet/fn/PlanetViewport.hpp"
+#include <array>
 
 namespace derivean::application {
 namespace {
@@ -16,9 +18,32 @@ bool sameOperation(const std::optional<engine::planetStorage::Operation>& previo
                                : !previous && !current;
 }
 
+void readInspectorNeighborhoods(PlanetFrame& frame, const PlanetFrame* previous) {
+    if (!frame.inspectorVisible || !frame.status.snapshot || !frame.selection) {
+        return;
+    }
+    auto& selection = *frame.selection;
+    // Rotating the view or changing its layer preserves the sampled cube around a fixed position.
+    if (previous && previous->status.snapshot == frame.status.snapshot && previous->selection &&
+        previous->selection->positionMeters == selection.positionMeters &&
+        (!previous->selection->neighborhoods.empty() || previous->neighborhoodError)) {
+        selection.neighborhoods = previous->selection->neighborhoods;
+        frame.neighborhoodError = previous->neighborhoodError;
+        return;
+    }
+    constexpr std::array halfWidthsMeters{100'000.0, 500'000.0};
+    const auto source = planetSource(*frame.status.snapshot);
+    auto neighborhoods = engine::planetView::readNeighborhoods(source, selection.positionMeters, halfWidthsMeters);
+    if (neighborhoods) {
+        selection.neighborhoods = std::move(*neighborhoods);
+    } else {
+        frame.neighborhoodError = std::move(neighborhoods.error());
+    }
+}
+
 std::expected<PlanetControl::Frame, std::string> buildFrame(
     PlanetControl::StorageStatus status, const engine::planetView::View& view, SDL_Rect viewport, bool inspectorVisible,
-    std::shared_ptr<const LocalTerrainFrame> localTerrain = {}) {
+    const PlanetFrame* previous, std::shared_ptr<const LocalTerrainFrame> localTerrain = {}) {
     if (viewport.w <= 0 || viewport.h <= 0) {
         return std::unexpected("The planet viewport must have a positive finite aspect ratio.");
     }
@@ -47,6 +72,7 @@ std::expected<PlanetControl::Frame, std::string> buildFrame(
             frame->selection = std::move(*reading);
         }
     }
+    readInspectorNeighborhoods(*frame, previous);
     return frame;
 }
 } // namespace
@@ -91,7 +117,8 @@ PlanetControl::Result PlanetControl::setView(engine::planetView::View view) {
         view.section = *section;
     }
     engine::planetView::adjustSectionZoom(source, view_, view);
-    auto frame = buildFrame(std::move(status), view, viewport(), inspectorVisible_ && !helpVisible_);
+    const auto* previous = prepared_ ? prepared_.get() : submitted_.get();
+    auto frame = buildFrame(std::move(status), view, viewport(), inspectorVisible_ && !helpVisible_, previous);
     if (!frame) {
         return std::unexpected(frame.error());
     }
@@ -125,7 +152,9 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare() {
         sameOperation(prepared_->storageOperation, status.operation)) {
         return prepared_;
     }
-    auto frame = buildFrame(std::move(status), view_, viewport(), inspectorVisible_ && !helpVisible_, std::move(local));
+    const auto* previous = prepared_ ? prepared_.get() : submitted_.get();
+    auto frame = buildFrame(std::move(status), view_, viewport(), inspectorVisible_ && !helpVisible_, previous,
+                            std::move(local));
     if (frame) {
         prepared_ = *frame;
     }

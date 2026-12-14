@@ -76,8 +76,9 @@ json definitions() {
     json selection{{"positionMeters", position}, {"screen", screen}};
     add("game_query",
         "Inspect planet XYZ in meters, normalized screen XY from top left, or the current selection. "
+        "Set halfWidthMeters to also integrate over the surrounding cube. "
         "Signed height is relative to the equal-volume sphere. Depth zero is the material surface.",
-        selection, true);
+        selection, true)["properties"]["halfWidthMeters"] = {{"type", "number"}, {"exclusiveMinimum", 0}};
     selection.update({{"longitudeRadians", number},
                       {"latitudeRadians", number},
                       {"zoom", number},

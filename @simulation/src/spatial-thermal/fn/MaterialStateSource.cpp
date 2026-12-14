@@ -29,7 +29,7 @@ std::expected<void, std::string> validateThermalState(const world::MaterialField
     const auto components = world::pointComponents(fields, point);
     const double volume = world::materialVolumeCubicMeters(fields.extents[point]);
     if (state.purpose != thermodynamics::EvaluationPurpose::occupiedVolume ||
-        !(state.temperatureKelvin > 0 && std::isfinite(state.temperatureKelvin) && state.pressurePascals > 0 &&
+        !(state.temperatureKelvin > 0 && std::isfinite(state.temperatureKelvin) && state.pressurePascals >= 0 &&
           std::isfinite(state.pressurePascals) && state.densityKilogramsPerCubicMeter > 0 &&
           std::isfinite(state.densityKilogramsPerCubicMeter)) ||
         state.volumeCubicMeters != volume || state.internalEnergyJoules != fields.internalEnergyJoules[point] ||

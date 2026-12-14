@@ -11,7 +11,8 @@ import time
 
 from mcp_client import connected, discover, game_process
 from mcp_bridge import connect, select_instance
-from verify_planet_control import MAXIMUM, NATIVE_TOOLS, START, verify_captures, verify_precision
+from verify_planet_capture import verify_captures
+from verify_planet_control import MAXIMUM, NATIVE_TOOLS, START, verify_precision
 from window_count import window_count
 
 TOOLS = Path(__file__).resolve().parents[2] / "tools"

@@ -1,5 +1,6 @@
 #pragma once
 #include "gravity-spheres/SphereChecks.hpp"
+#include "matter-refinement/fn/RefineMatter.hpp"
 
 namespace derivean::simulation::test::gravitySpheres {
 inline constexpr double massKilograms = 1e22;
@@ -83,6 +84,14 @@ inline void checkRadialField(int& failures, Shape shape, std::span<const Probe> 
     const auto displaced = checked(world::makeMatterView(shifted, 2, expanded), name + " shifted");
     const auto shiftedField = checked(gravity::assembleGravityField(displaced->fields), name + " shifted");
     const auto central = checked(gravityAt(field, {}), name + " center");
+    gravity::GravityView refinedField;
+    if (!hollow) {
+        const auto refined = checked(world::refineMatter(matter, std::array<std::uint32_t, 3>{0, 37, 79}),
+                                     name + " local S09e partition");
+        requireSimulationCondition(failures, refined.matter->fields->extents.size() > points.size(),
+                                   "sphere S09e partition increases the material count");
+        refinedField = checked(gravity::assembleGravityField(refined.matter->fields), name + " refined");
+    }
     for (const auto& probe : probes) {
         const auto inputs = std::format("{} r/R={}", name, probe.fraction);
         const auto position = scaleVector(direction, probe.fraction * sphereRadiusMeters());
@@ -105,6 +114,12 @@ inline void checkRadialField(int& failures, Shape shape, std::span<const Probe> 
                                   central.potentialJoulesPerKilogram, 2, "J/kg");
         }
         checkShape(failures, inputs, surface, densityKilogramsPerCubicMeter, position, sample);
+        if (refinedField) {
+            const auto refined = checked(gravityAt(refinedField, position), inputs + " refined");
+            checkSample(failures, inputs + " unchanged support and density after S09e", refined, sample, 1e-8, 1e-13);
+            checkSample(failures, inputs + " refined vs smooth", refined, ideal, probe.potentialTolerance,
+                        probe.accelerationTolerance);
+        }
         const auto wider = checked(gravityAt(rebuiltField, position), inputs + " larger margin");
         requireSimulationCondition(failures,
                                    wider.potentialJoulesPerKilogram == sample.potentialJoulesPerKilogram &&

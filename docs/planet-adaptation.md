@@ -1,0 +1,102 @@
+# Resolution at a seeded composition interface
+
+At Deep Time step zero the committed material and clock come directly from
+[S08](seeded-graph.md). S08 supplies one homogeneous composition, mass density,
+internal energy density and momentum density per tetrahedron. Shell labels
+name the original radial groups. The mixed iron fraction and internal energy
+may vary between owners of the same shell. A shell label supplies neither
+an equilibrium guess nor an additional source of matter.
+
+## Measuring and partitioning the two supports
+
+The [production request](../@engine/src/planet-run/fn/CompositionRefinement.cpp)
+uses the two iron mass-fraction traces `mᵢᵣₒₙ / mₜₒₜₐₗ` across each shared
+triangular face in the original conforming grid. It compares owners of the
+same shell so the measure resolves lateral S08 variation without ranking
+prescribed radial interfaces. The cutoff is 64 binary64 epsilons in mass
+fraction. Each trace uses rounded allocation, summation and division, and
+the difference of the two ratios stays on the unit scale. The cutoff is a
+rounding allowance. Zero mixing amplitude leaves lateral differences below it.
+
+Choose the strongest represented jump and keep the first shared face in
+committed owner and corner order on a tie. The precision target at that
+interface is an individual owner volume at most 75% of the original
+one-sided support. Ask for both incident supports to meet it. Refining only
+one side would retain the full original response volume on the opposite
+trace. The target requires a substantial reduction and leaves room for
+binary64 geometry. S09e uses a longest eligible edge midpoint or a proved
+interior subdivision. The actual children must meet the volume target.
+
+Each incident tetrahedron has a small interior box that addresses it through
+the S09e owner search. The declared read footprint covers the whole inventory
+used to rank interfaces. The executive admits a complete pair when the fixed
+point limit can hold up to three additional owners per parent. It retains
+that limit for every interval. A split consumes at least two slots and leaves
+insufficient room to reserve another two parents at their worst-case size.
+This bounds storage and work over the life of the resting production planet.
+The calculation uses the same criteria at every boundary. Observation
+never runs it. No generator, clock target or seed re-enters it.
+
+The [exact conservative remap](material-refinement.md) proves the same occupied
+support and checks constituent mass, internal energy, linear and angular
+momentum, resolved kinetic energy and the gravitational source before accepting
+the candidate. The integration of a constant density is its value times the
+occupied volume. Its integral adds over an exact partition, as in equations
+3.2 and 3.3 of [Powell and Abel](credits.md#geometry-and-numerical-methods).
+The two independently resolved material traces survive. The split creates
+smaller independently addressable domains and gives the S05 source-average
+acceleration a finer approximation space. There is no inferred subvolume
+composition, newly resolved moving material or change to the planetary shape.
+
+## Derived values and physical limits
+
+Check the inherited shell of each child against its unique parent in the
+previous immutable matter. Recover S04 from the child's own component masses,
+volume and internal energy. For a homogeneous source, rescaling all extensive
+inputs by the same positive factor preserves the intensive equilibrium,
+including phase fractions, within the inversion and storage tolerances.
+Across an interface, use the masses of phases evaluated separately in the
+two occupied supports. The volume-weighted mean pressure and temperature
+and the integrated phase masses come from their own accumulations. See
+[mixture recovery](mixture.md#recovering-pressure-and-temperature).
+
+S05 uses uniform tetrahedral sources. The Newtonian point field is additive
+across a partition of unchanged density. The per-owner mean acceleration
+`ḡᵢ = ∫ g dm / mᵢ` represents a different quantity. For exact averages on a
+parent and its children, the reduction in the integrated squared error of
+representing `g` by one mean per support is
+
+```text
+Σᵢ mᵢ |ḡᵢ − ḡparent|²
+```
+
+This follows by expanding the square on each child and integrating the
+zero-mean residual. The native check samples the unchanged analytic point
+field at child centroids and compares both representations at the same
+positions. That sample measures local improvement in the reported mean-load
+approximation. It does not bound the continuous approximation error or imply
+an improvement in S05's analytic point kernel. The approximate S05 total
+binding energy must remain within twice the existing 10⁻⁴ interaction
+criterion plus the S09e source allowance of 10⁻¹⁰ and binary64 reduction
+rounding of 1024 epsilons. This is a numerical consistency check on two
+integrations. S09e's exact partition and source-density bound carry the
+physical energy argument. No force or torque changes momentum at this step.
+
+With no change, the graph projects the ordered source through a clock
+boundary and rebinds the shared S04 values and verified S05 results.
+Publication replaces the matter, index, shell map, material, gravity and
+surface reference together. A failed refinement or integration retains the
+previous boundary. The reader must keep the new sample handle even if an old
+selection's point number still exists. [Run ownership](planet-run.md) ·
+[Gravity source averages](gravity.md#mechanical-results)
+
+## Restoration
+
+The archive stores the committed tetrahedron order, coefficients, layer
+labels and exact clock, plus the locked initial configuration. Rebuild S04
+and S05 from those inputs. The immutable initial count comes from the
+original surface refinement and is independent of actual count. The current
+partition already accounts for the consumed point capacity. Contacts and
+query indices follow from the stored geometry. The production graph has
+no pending physical law or extra continuation record for this step.
+[Planet archive](planet-archive.md)
