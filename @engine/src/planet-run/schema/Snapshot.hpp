@@ -1,4 +1,5 @@
 #pragma once
+#include "planet-interval/schema/CommittedInterval.hpp"
 #include "planet-run/service/MaterialColumn.hpp"
 #include "seeded-planet/schema/Initialization.hpp"
 #include "surface-height/schema/SurfaceReference.hpp"
@@ -15,6 +16,7 @@ struct Snapshot {
     world::SurfaceReference reference;
     std::uint32_t version;
     std::size_t initialPointCount;
+    std::optional<planetInterval::CommittedInterval> lastInterval;
 
     Snapshot(std::uint64_t identity, seededPlanet::Store::View committed, MaterialColumn::States states,
              simulation::gravity::GravityMechanics gravity, std::vector<std::size_t> layers,
