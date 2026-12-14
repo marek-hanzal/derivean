@@ -9,7 +9,7 @@ from argparse import ArgumentParser
 from pathlib import Path
 
 from boundaries import advance, origin, sample, start, wait_for
-from flight_window import capture, check_fullscreen, observe_distance
+from flight_window import capture, check_fullscreen, check_stale, observe_distance
 from restart_archives import Archives
 from restart_storage import load, save
 from session import observe
@@ -195,6 +195,7 @@ def check_running_flight(game):
     turned = game.call("game_set_local_view", lookRadians=[0.1, 0.1])
     moved = game.call("game_set_local_view", flySeconds=[0, 0, 0.125])
     assert running["phase"] == turned["phase"] == moved["phase"] == "running", (running, turned, moved)
+    check_stale(game, replaced["headless"])
     stopped = wait_for(game, game.call("game_pause"))
     final = ready(game, stopped)
     assert stopped["revision"] != replaced["revision"] and final["forward"] != before["forward"], stopped

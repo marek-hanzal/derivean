@@ -50,6 +50,26 @@ def resized(game, original, fullscreen):
     raise TimeoutError(("flight viewport", current))
 
 
+def check_stale(game, headless):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        reply = game.call("game_query_local")
+        local = reply["localTerrain"]
+        assert reply["phase"] == "running", reply
+        if local["phase"] != "stale" or local["revision"] == local["requestedRevision"]:
+            time.sleep(0.01)
+            continue
+        assert int(local["revision"]) < int(local["requestedRevision"]), reply
+        assert local["runIdentity"] == reply["runIdentity"] and local["revision"] == reply["revision"], reply
+        assert headless or int(reply["frameNumber"]) > 0, reply
+        assert math.dist(local["camera"]["forward"], reply["ray"]["direction"]) < 1e-14, reply
+        assert int(reply["step"]) + 1 == int(reply["revision"]), reply
+        game.record(staleRevision=reply["revision"], requestedRevision=local["requestedRevision"],
+                    frameNumber=reply.get("frameNumber"), elapsedSeconds=reply["elapsedSeconds"])
+        return
+    raise TimeoutError(("No retained image during the active run", reply))
+
+
 def capture(game, name, camera, *, horizon=False):
     frame, color, _ = game.capture(name)
     local = frame["localTerrain"]
