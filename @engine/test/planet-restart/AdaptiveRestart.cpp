@@ -45,8 +45,13 @@ void runInterval(AffineStore& store, OrderedBatches& queue, bool nextInterval, b
     const auto base = store.read();
     const auto root = simulation::interval::rootInterval(base->matter->fields->revision);
     const auto prepared = clock::prepareDayTimeSample(base->time, 1).value();
-    auto attempt = engine::refinement::beginRefinementSample(store, base, prepared, root,
-                                                             affineInputs(nextInterval, reverse, base->continuation));
+    engine::refinement::RefinementLimits limits;
+    if (nextInterval) {
+        // A coarser normal scale makes the receiver split the shared face along its longest in-plane edge.
+        limits.matter.resolutionMeters = {1, 1, 2};
+    }
+    auto attempt = engine::refinement::beginRefinementSample(
+        store, base, prepared, root, affineInputs(nextInterval, reverse, base->continuation), limits);
     const auto outcome = execution::executeSample(attempt, queue);
     if (!outcome) {
         throw std::runtime_error(outcome.error().reason);
@@ -54,7 +59,7 @@ void runInterval(AffineStore& store, OrderedBatches& queue, bool nextInterval, b
     require(*outcome == execution::ExecutionStatus::committed && store.read() == attempt.published,
             "affine interval did not commit its validated result");
     const auto& result = *store.read();
-    const auto expectedParents = nextInterval ? 1U : 2U;
+    constexpr unsigned expectedParents = 2;
     require(attempt.counts.refinedParents == expectedParents &&
                 result.matter->fields->extents.size() == base->matter->fields->extents.size() + expectedParents &&
                 result.matter->fields->revision == base->matter->fields->revision + 1 &&
@@ -91,6 +96,6 @@ void runAdaptive(std::string_view action, const std::filesystem::path& directory
     runInterval(store, queue, true, reading);
     require(queue.largestBatch > 1, "affine continuation did not exercise graph evaluation order");
     observe(directory / "affine-after", *store.read(), reference, reading, true);
-    std::puts("S09g affine | 3 -> 5 -> 6 regions, 0.5 J transferred from restored contact traces");
+    std::puts("S09g affine | 3 -> 5 -> 7 regions, 0.5 J transferred from restored contact traces");
 }
 } // namespace derivean::engine::test::planetRestart
