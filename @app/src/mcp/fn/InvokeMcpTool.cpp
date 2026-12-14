@@ -1,6 +1,7 @@
 #include "mcp/fn/InvokeMcpTool.hpp"
 #include "mcp/fn/DescribePlanet.hpp"
 #include "mcp/fn/ListMcpTools.hpp"
+#include "mcp/fn/LocalTerrainTools.hpp"
 #include "mcp/fn/ParseMcpArguments.hpp"
 #include "mcp/fn/PlanetViewTools.hpp"
 #include <algorithm>
@@ -104,12 +105,17 @@ nlohmann::json invokeMcpTool(const nlohmann::json& parameters, const McpTools& t
         }
         return success(std::move(data));
     }
+    if (name == "game_query_local") {
+        return success(queryLocalTerrain(tools.planet, tools.headless, *arguments));
+    }
     if (name == "game_query") {
         auto data = queryPlanet(tools.planet, *arguments);
         return data ? success(std::move(*data)) : error(data.error());
     }
     if (name != "game_get_state") {
-        if (auto result = command(tools.planet, name, *arguments); !result) {
+        auto result = name == "game_set_local_view" ? editLocalTerrain(tools.planet, tools.headless, *arguments)
+                                                    : command(tools.planet, name, *arguments);
+        if (!result) {
             return error(result.error());
         }
     }

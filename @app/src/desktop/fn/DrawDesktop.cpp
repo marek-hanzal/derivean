@@ -2,6 +2,8 @@
 
 #include "desktop/schema/DesktopScene.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
+#include "voxel-render/fn/DrawVoxelTerrain.hpp"
+#include <chrono>
 
 namespace derivean::application {
 namespace {
@@ -29,11 +31,23 @@ bool prepareScene(DesktopScene& scene, ui::DiagnosticHud& desktop) {
         scene.surface = std::move(*surface);
     } else {
         scene.surface.reset();
-        scene.cache = {};
+        if (!frame.localTerrain) {
+            scene.cache = {};
+        }
     }
     scene.prepared = std::move(*candidate);
     desktop.updatePlanet(frame);
     return true;
+}
+
+bool drawPlanet(render::device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* commands, SDL_GPUTexture* screen,
+                std::uint32_t width, std::uint32_t height, const DesktopScene& scene) {
+    if (const auto& local = scene.prepared->localTerrain) {
+        return !local->appearance ||
+               render::drawVoxelTerrain(graphics, commands, screen, width, height, scene.prepared->viewport,
+                                        local->appearance, *local->projection, local->lighting);
+    }
+    return !scene.surface || render::drawGlobe(graphics, commands, screen, width, height, *scene.surface);
 }
 
 bool clearTarget(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* screen) {
@@ -71,6 +85,7 @@ DesktopFrameResult presentWindow(SDL_Window* window, SDL_GPUCommandBuffer* comma
 
 DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, ui::DiagnosticHud& desktop,
                                PresentedFrame* capture, DesktopScene* scene) {
+    const auto frameStarted = std::chrono::steady_clock::now();
     auto* window = graphicsDevice.windowHandle();
     if (window) {
         const auto viewport = input::readDesktopViewport(window);
@@ -82,6 +97,9 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
     }
     if (scene && !prepareScene(*scene, desktop)) {
         return DesktopFrameResult::Failed;
+    }
+    if (scene && (!scene->prepared->localTerrain || !scene->prepared->localTerrain->appearance)) {
+        graphicsDevice.voxelTerrainResources().clear();
     }
 
     // Only attach the swapchain after both the planet and the interface have recorded successfully.
@@ -103,8 +121,7 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
         return DesktopFrameResult::Failed;
     }
     const bool visible = !desktop.setupVisible();
-    const bool planetDrawn = !visible || !scene || !scene->surface ||
-                             render::drawGlobe(graphicsDevice, commands, screen, width, height, *scene->surface);
+    const bool planetDrawn = !visible || !scene || drawPlanet(graphicsDevice, commands, screen, width, height, *scene);
     const bool drawn = planetDrawn && desktop.renderOverlay(commands, screen);
     auto outcome = drawn ? DesktopFrameResult::Complete : DesktopFrameResult::Retry;
     if (drawn && window) {
@@ -112,6 +129,7 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
     }
     // A command buffer with a swapchain attachment must be submitted even on a resize race.
     const bool submitted = SDL_SubmitGPUCommandBuffer(commands);
+    const auto frameSubmitted = std::chrono::steady_clock::now();
     desktop.finishFrameSubmission(submitted);
     if (!submitted) {
         return DesktopFrameResult::Failed;
@@ -119,10 +137,14 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
     if (outcome == DesktopFrameResult::Complete) {
         FrameIdentity identity{desktop.inspectorVisible()};
         if (scene) {
-            scene->planet.publish(scene->prepared, visible);
-            if (visible) {
+            identity.frameNumber = scene->planet.publish(scene->prepared, visible);
+            if (visible && identity.frameNumber) {
                 identity.planet = scene->prepared;
-                if (scene->surface) {
+                if (scene->prepared->localTerrain) {
+                    identity.viewport = scene->prepared->viewport;
+                    identity.frameMilliseconds =
+                        std::chrono::duration<double, std::milli>(frameSubmitted - frameStarted).count();
+                } else if (scene->surface) {
                     identity.viewport = scene->surface->viewport;
                 }
             }

@@ -16,9 +16,9 @@ bool sameOperation(const std::optional<engine::planetStorage::Operation>& previo
                                : !previous && !current;
 }
 
-std::expected<PlanetControl::Frame, std::string> buildFrame(PlanetControl::StorageStatus status,
-                                                            const engine::planetView::View& view, SDL_Rect viewport,
-                                                            bool inspectorVisible) {
+std::expected<PlanetControl::Frame, std::string> buildFrame(
+    PlanetControl::StorageStatus status, const engine::planetView::View& view, SDL_Rect viewport, bool inspectorVisible,
+    std::shared_ptr<const LocalTerrainFrame> localTerrain = {}) {
     if (viewport.w <= 0 || viewport.h <= 0) {
         return std::unexpected("The planet viewport must have a positive finite aspect ratio.");
     }
@@ -29,7 +29,10 @@ std::expected<PlanetControl::Frame, std::string> buildFrame(PlanetControl::Stora
     frame->viewport = viewport;
     frame->aspectRatio = static_cast<double>(viewport.w) / viewport.h;
     frame->inspectorVisible = inspectorVisible;
-    if (frame->status.snapshot) {
+    frame->localTerrain = std::move(localTerrain);
+    if (frame->localTerrain) {
+        frame->selection = frame->localTerrain->reading;
+    } else if (frame->status.snapshot) {
         const auto source = planetSource(*frame->status.snapshot);
         auto projection = engine::planetView::project(source, view, frame->aspectRatio);
         if (!projection) {
@@ -70,6 +73,9 @@ double PlanetControl::aspectRatio() const {
 }
 
 PlanetControl::Result PlanetControl::setView(engine::planetView::View view) {
+    if (localTerrainActive()) {
+        return std::unexpected("Return to the globe or cut to edit that view.");
+    }
     auto status = readWithStorage();
     if (!status.run.snapshot) {
         return std::unexpected("No planet available.");
@@ -98,33 +104,48 @@ bool PlanetControl::needsRedraw() const {
     if (!submitted_ || prepared_ != submitted_) {
         return true;
     }
-    const auto status = readWithStorage();
-    // The setup form hides the globe but reports storage progress and errors.
+    auto status = readWithStorage();
+    const auto local = localTerrain();
+    if (local) {
+        status.run.snapshot = local->snapshot;
+    }
+    // The setup form hides the planet but reports storage progress and errors.
     return !sameOperation(submitted_->storageOperation, status.operation) ||
-           (planetVisible_ && !sameStatus(submitted_->status, status.run));
+           (planetVisible_ && (submitted_->localTerrain != local || !sameStatus(submitted_->status, status.run)));
 }
 
 std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare() {
     auto status = readWithStorage();
-    if (prepared_ && sameStatus(prepared_->status, status.run) &&
+    updateLocalTerrain(status.run.snapshot);
+    auto local = localTerrain();
+    if (local) {
+        status.run.snapshot = local->snapshot;
+    }
+    if (prepared_ && prepared_->localTerrain == local && sameStatus(prepared_->status, status.run) &&
         sameOperation(prepared_->storageOperation, status.operation)) {
         return prepared_;
     }
-    auto frame = buildFrame(std::move(status), view_, viewport(), inspectorVisible_ && !helpVisible_);
+    auto frame = buildFrame(std::move(status), view_, viewport(), inspectorVisible_ && !helpVisible_, std::move(local));
     if (frame) {
         prepared_ = *frame;
     }
     return frame;
 }
 
-void PlanetControl::publish(Frame frame, bool visible) {
-    if (frame && frame == prepared_) {
-        submitted_ = std::move(frame);
-        planetVisible_ = visible;
+std::optional<std::uint64_t> PlanetControl::publish(Frame frame, bool visible) {
+    if (!frame || frame != prepared_) {
+        return std::nullopt;
     }
+    submitted_ = std::move(frame);
+    planetVisible_ = visible;
+    return ++submittedFrameNumber_;
 }
 
 const PlanetFrame* PlanetControl::presented() const {
     return planetVisible_ ? submitted_.get() : nullptr;
+}
+
+std::optional<std::uint64_t> PlanetControl::presentedFrameNumber() const {
+    return presented() ? std::optional{submittedFrameNumber_} : std::nullopt;
 }
 } // namespace derivean::application

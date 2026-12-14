@@ -1,6 +1,7 @@
 #include "planet/service/PlanetControl.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/planet/fn/Inspector.hpp"
+#include "ui/planet/fn/LocalTerrainPresentation.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include <format>
@@ -73,6 +74,7 @@ void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame) {
     element(document, "runTo").SetClass("inactive", !canAdvance && !failed);
     label(document, "hint",
           !time                ? "Preparing the first complete state"
+          : frame.localTerrain ? "Click a voxel   /   Shift + drag to pan"
           : frame.view.section ? "Click to sample   /   L  Layer   /   S  Surface"
                                : "Drag to rotate   /   Scroll to zoom   /   Click to inspect");
 }
@@ -111,6 +113,7 @@ void DiagnosticHud::updateLayout() {
     show(document, "stage", !setupVisible_);
     show(document, "waiting", !globeAvailable_);
     show(document, "navigation", globeAvailable_ && interactive_);
+    show(document, "localTerrainStatus", localTerrainVisible_);
     show(document, "timeline", !setupVisible_ && displayedRun_);
     show(document, "transport", interactive_);
     show(document, "details", inspectorVisible() && !setupVisible_);
@@ -179,9 +182,14 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
     const bool available = status.snapshot != nullptr;
     // The form and guide cover the inspector without changing its requested state.
     const bool requested = planet_ ? planet_->inspectorVisible() : frame.inspectorVisible;
-    if (inspectorVisible_ != requested || globeAvailable_ != available) {
+    const bool localTerrain = available && frame.localTerrain != nullptr;
+    if (localTerrainVisible_ != localTerrain || runChanged) {
+        dragOrigin_.reset();
+    }
+    if (inspectorVisible_ != requested || globeAvailable_ != available || localTerrainVisible_ != localTerrain) {
         inspectorVisible_ = requested;
         globeAvailable_ = available;
+        localTerrainVisible_ = localTerrain;
         updateLayout();
     }
     updateStorage(frame, runChanged);
@@ -205,9 +213,11 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         label(document, "reason", "No committed planet yet.");
         return;
     }
-    const bool section = frame.projection && frame.projection->section;
+    const bool section = !localTerrain && frame.projection && frame.projection->section;
+    displayLocalTerrain(document, frame);
+    show(document, "resetView", !localTerrain);
     show(document, "daylight", !section);
-    element(document, "daylight").SetClass("chosen", frame.view.daylight);
+    element(document, "daylight").SetClass("chosen", localTerrain ? frame.localTerrain->daylight : frame.view.daylight);
     show(document, "legend", section);
     if (section) {
         displayScale(document, *frame.projection, frame.selection);

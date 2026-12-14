@@ -6,8 +6,9 @@ The same native tools are available through either bridge, in a window and with
 `content[0].text`. Tool errors have `isError: true`, an explanation and no readings.
 Read `tools/list` on the selected instance. Unsupported keys are errors.
 
-Use unsigned decimal strings without leading zeros for 64-bit inputs. Integer JSON numbers from 0 through
-9007199254740991 are also accepted. All 64-bit outputs are decimal strings.
+Use unsigned decimal strings without leading zeros for 64-bit seeds, identities and time controls.
+Integer JSON numbers from 0 through 9007199254740991 are also accepted for these arguments.
+Local voxel coordinates use signed integers as described below. All 64-bit identifiers are decimal strings.
 Times are exact reduced rational strings such as `"0"`, `"2855000000"` or `"1/128"`.
 Ages are in Julian years. Vectors are arrays in planet X, Y, Z order.
 
@@ -27,6 +28,8 @@ Ages are in Julian years. Vectors are arrays in planet X, Y, Z order.
 | `game_enter_day_time` | none | Enter Day Time explicitly at the final main step. |
 | `game_advance_day_time` | `runIdentity`, `revision`, `numerator`, `denominator` | Request one positive rational interval in seconds. |
 | `game_set_view` | one or more view properties below | Edit the shared player view. |
+| `game_set_local_view` | one local view action below | Enter, leave or edit the native terrain view. |
+| `game_query_local` | optional `screen` or `voxelCoordinates` | Inspect native terrain without editing the view. |
 | `game_query` | `positionMeters: [x,y,z]`, `screen: [x,y]` or neither for the current selection | Read a single committed sample without changing the selection. |
 
 Successful commands return a state observation. Poll `game_get_state` until the requested
@@ -119,3 +122,78 @@ Compare both axes and this offset when matching views across screenshots, states
 and queries. The angle alone cannot identify the plane. Reapplying the current
 angle keeps both axes, including after an off-center pick. Unit zoom restores
 the centered view with offset `[0,0]`.
+
+## Local terrain view
+
+Use `game_set_view` to select a site on the globe or cut. Call
+`game_set_local_view` with exactly one action.
+
+| Argument | Action |
+| --- | --- |
+| `enabled` | `true` enters at the retained site. `false` restores the previous globe or cut. |
+| `positionMeters` | Enter at a fixed planet XYZ position in meters. |
+| `orbitRadians` | Rotate by `[horizontal, vertical]` radians around the local focus. |
+| `zoomFactor` | Magnify the orthographic view by a positive factor. Values above one show a smaller span. |
+| `panMeters` | Move the local focus by `[right, up]` meters in the camera plane. |
+| `daylight` | Enable or disable direct sunlight for the local view. |
+| `screen` | Select the native voxel at normalized viewport coordinates. |
+
+Use `game_query_local` with `screen: [x,y]` measured from the top left of the planet
+viewport. Omit the arguments to use the center `[0.5, 0.5]`. The screen ray reports
+the native voxel selection and the Jolt collision separately. Use `voxelCoordinates: [x,y,z]`
+instead to inspect an index in the loaded native grid. A ray and a fixed index are
+mutually exclusive. Coordinates are signed decimal strings without leading zeros.
+Safe integer JSON numbers from −9007199254740991 through 9007199254740991 also work.
+Output indices are signed decimal strings. The index identifies the same 0.125 m
+planet-aligned cube across camera movements and local render origin changes.
+
+While the local mode is open, use `game_query` with `positionMeters` for a physical
+point reading, or `game_query_local` for a viewport ray. Leave the local mode to
+edit the retained globe or cut with `game_set_view`.
+
+`game_get_state.localTerrain` describes the active request. A `pending` request awaits
+terrain or appearance. `ready` covers the requested revision. `stale` describes a
+complete publication at an earlier `revision` while `requestedRevision` advances.
+`failed` includes an error. `selectionIdentity` identifies the local visit.
+
+In a window, `game_query_local` waits for submission of the active local publication
+in the current run. Until then it reports `localTerrain.phase` as `pending` and
+query results as `unavailable`, with the requested revision and selection identity.
+The window can be ready in `game_get_state.localTerrain` while its query is pending.
+A failed request keeps its error.
+
+A matching submitted frame supplies its own revision, camera, viewport and
+`frameNumber`, including when the submitted publication is `stale`. Match the
+decimal string `frameNumber` when comparing a screenshot and a local query on
+the same instance. Each submission can advance this number with the same physical
+revision. A headless CPU query uses the retained local publication without a
+submitted frame number. `game_query` with `positionMeters` reads the committed
+physical sample independently of local terrain submission.
+
+- `localTerrain` reports `focusMeters`, `spanMeters`, `voxelEdgeMeters` and `daylight`,
+  along with `towardLight`, `irradianceWattsPerSquareMeter` and
+  `halfResponseWattsPerSquareMeterSteradian` from the renderer's settings.
+  `camera` describes the orthographic origin, relative center, basis, width, height,
+  depth, pixel dimensions and `metersPerPixel` of the available projection.
+- `localTerrain.regions` contains the stream's `selection` identity, `regionCount`,
+  `readyRegionCount`, `reusedRegionCount` and `surfaceFaceCount`, with `geometryMilliseconds`,
+  `collisionMilliseconds`, `firstReadyMilliseconds` and `completeMilliseconds` where available.
+  `localTerrain.appearanceMilliseconds` measures the worker's appearance preparation.
+  A local screenshot adds `localTerrain.frameMilliseconds`, the CPU wall time from
+  drawing entry through GPU command submission. GPU execution, PNG encoding and IPC
+  are outside this interval.
+- A screen query gives the ray with `originMeters`, `direction` and `maximumDistanceMeters`.
+  `selection`, `collision`, `support` and `matter` report `status` independently.
+  Statuses include `unavailable`, `miss` and `hit`. A collision or support hit carries
+  `voxelCoordinates`, `face`, `positionMeters`, `distanceMeters` and `hasVerifiedSupport`.
+  The physical ray hit gives `reading` with the S01 position, material, height and depth.
+  A click stores `localTerrain.selection` and its inspection `localTerrain.reading`
+  for the selected voxel. A click into known empty space clears the selection.
+- A selected or requested voxel has `voxel.status` of `unavailable`, `empty` or `occupied`.
+  It gives `coordinates` and, within a loaded region, `regionCoordinates`.
+  Occupied voxels have `exposedFaces`, `volumeContributions` and `exposedContributions`.
+  `texture`, when present, gives the one texture `identifier`, the source material
+  and the S04 channel values used by the renderer.
+
+Compare the fixed XYZ reading, local projection and collision using the same
+confirmed run identity and revision. View actions leave the physical sample unchanged.

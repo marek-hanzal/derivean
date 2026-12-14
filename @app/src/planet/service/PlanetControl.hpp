@@ -3,6 +3,7 @@
 #include "planet/fn/PlanetSource.hpp"
 #include "planet/schema/PlanetFrame.hpp"
 #include "planet/schema/PlanetSlotDirectories.hpp"
+#include "planet/service/LocalTerrainControl.hpp"
 #include <string_view>
 
 namespace derivean::application {
@@ -46,6 +47,18 @@ class PlanetControl final {
     [[nodiscard]] Result setDepth(double depthMeters);
     [[nodiscard]] Result pick(double horizontal, double vertical);
     [[nodiscard]] Result pickPixel(double horizontal, double vertical);
+    [[nodiscard]] Result enterLocalTerrain(std::optional<world::Vector3Double> positionMeters = std::nullopt);
+    void leaveLocalTerrain();
+    [[nodiscard]] bool localTerrainActive() const;
+    [[nodiscard]] Result orbitLocalTerrain(double horizontalRadians, double verticalRadians);
+    [[nodiscard]] Result zoomLocalTerrain(double factor);
+    [[nodiscard]] Result panLocalTerrain(double horizontalMeters, double verticalMeters);
+    [[nodiscard]] Result setLocalTerrainDaylight(bool daylight);
+    // Headless callers pick against the same CPU publication that feeds the renderer.
+    [[nodiscard]] Result pickLocalTerrain(double horizontal, double vertical);
+    void pumpLocalTerrain();
+    [[nodiscard]] std::shared_ptr<const LocalTerrainFrame> localTerrain() const;
+
     void showInspector(bool visible);
     [[nodiscard]] bool inspectorVisible() const;
 
@@ -56,16 +69,24 @@ class PlanetControl final {
     // prepare has no publication side effects. Submit exactly this handle after successful rendering.
     [[nodiscard]] bool needsRedraw() const;
     [[nodiscard]] std::expected<Frame, std::string> prepare();
-    void publish(Frame frame, bool visible = true);
+    std::optional<std::uint64_t> publish(Frame frame, bool visible = true);
     [[nodiscard]] const PlanetFrame* presented() const;
+    [[nodiscard]] std::optional<std::uint64_t> presentedFrameNumber() const;
 
   private:
     [[nodiscard]] SDL_Rect viewport() const;
     [[nodiscard]] Result requestStorage(engine::planetStorage::OperationKind kind,
                                         std::optional<std::string_view> slot);
     void resetView(std::uint64_t runIdentity);
+    [[nodiscard]] Result editLocalTerrainCamera(const std::expected<engine::voxelView::View, std::string>& camera);
+    void updateLocalTerrain(const std::shared_ptr<const engine::planetRun::Snapshot>& snapshot);
+    [[nodiscard]] Result pickLocalTerrainFrame(const std::shared_ptr<const LocalTerrainFrame>& frame, double horizontal,
+                                               double vertical);
+    [[nodiscard]] Result pickLocalTerrainRay(const std::shared_ptr<const LocalTerrainFrame>& frame,
+                                             const std::expected<engine::voxelView::Ray, std::string>& ray);
     engine::planetRun::PlanetRun run_;
     engine::planetStorage::PlanetStorage storage_;
+    LocalTerrainControl localTerrain_;
     std::expected<PlanetSlotDirectories, std::string> directories_ = std::unexpected("Planet storage is unavailable");
     std::uint64_t viewRunIdentity_ = 0;
     engine::planetView::View view_;
@@ -75,6 +96,7 @@ class PlanetControl final {
     float pixelDensity_ = 1;
     Frame prepared_;
     Frame submitted_;
+    std::uint64_t submittedFrameNumber_ = 0;
     bool planetVisible_ = false;
     bool storageHeldForQuit_ = false;
     bool helpVisible_ = false;
