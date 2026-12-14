@@ -1,44 +1,44 @@
 #pragma once
 #include "initial-planet/fn/InitializePlanet.hpp"
-#include "seeded-planet/fn/RecoverMaterial.hpp"
 #include "seeded-planet/fn/Redistribute.hpp"
 #include "seeded-planet/fn/VerifyGravity.hpp"
 #include "seeded-planet/schema/Initialization.hpp"
 
 namespace derivean::engine::seededPlanet {
-// The original radial graph reads the original S07 input. Only its converged projection is extended.
+// The dry graph verifies the private equilibrium before any region can propose a transfer.
 template <class Queue> struct InitializationBindings {
-    using State = hydrostatic::InitializationBindings::State;
+    using State = typename initialPlanet::InitializationBindings<Queue>::State;
 
     InitializationBindings(simulation::hydrostatic::RadialInput input, Queue& workers, Initialization& output,
                            std::stop_token cancellation = {})
-        : radial{std::move(input), output.surfaceRefinements, output.emptyMarginMeters,
-                 output.maximumRelativeForceResidual},
-          queue(workers), destination(output) {
-        radial.cancellation = std::move(cancellation);
+        : dry{std::move(input),         workers,
+              output.parameters,        output.surfaceRefinements,
+              output.emptyMarginMeters, output.maximumRelativeForceResidual,
+              std::move(cancellation)},
+          destination(output) {
     }
 
     auto read(std::type_identity<hydrostatic::binding::Initial> input, const State& state,
               const execution::Occurrence& occurrence) const {
-        return radial.read(input, state, occurrence);
+        return dry.read(input, state, occurrence);
     }
 
     auto apply(const hydrostatic::binding::Convergence& convergence, State& state,
                const execution::Occurrence& occurrence) const {
-        return radial.apply(convergence, state, occurrence);
+        return dry.apply(convergence, state, occurrence);
     }
 
     auto validate(const State& before, const State& candidate) const {
-        return radial.validate(before, candidate);
+        return dry.validate(before, candidate);
     }
 
     world::SpatialLayout initialLayout() const {
-        return radial.initialLayout();
+        return dry.initialLayout();
     }
 
     std::expected<void, std::string> apply(const hydrostatic::binding::Next& next, State& state,
                                            const execution::Occurrence& occurrence) const {
-        if (auto projected = radial.apply(next, state, occurrence); !projected) {
+        if (auto projected = dry.apply(next, state, occurrence); !projected) {
             return projected;
         }
         // Unpublished source columns have no S01 successor number. Only S03 commits and indexes the final points.
@@ -46,20 +46,10 @@ template <class Queue> struct InitializationBindings {
         if (!source) {
             return std::unexpected(std::move(source.error()));
         }
-        const auto& result = radial.result;
-        auto material = recoverMaterial(**source, result.layerByPoint, queue);
-        if (!material) {
-            return std::unexpected("Before exchange. " + material.error());
-        }
-        if (auto valid = radial.validateProjection(*source, *material); !valid) {
+        if (auto valid = dry.verifySource(*source); !valid) {
             return valid;
         }
-        auto scenario = initialPlanet::verifyScenario(destination.parameters, **source, radial.input.inventory,
-                                                      result.radial, result.balance.mechanics.potentialEnergyJoules);
-        if (!scenario) {
-            return std::unexpected(std::move(scenario.error()));
-        }
-        if (auto settled = redistribute(state.points, **source, *material, destination.settings); !settled) {
+        if (auto settled = redistribute(state.points, **source, dry.result.material, destination.settings); !settled) {
             return settled;
         }
         original = std::move(*source);
@@ -67,7 +57,7 @@ template <class Queue> struct InitializationBindings {
     }
 
     std::expected<void, std::string> validateInitialMatter(const world::MatterView& matter) {
-        auto& result = radial.result;
+        auto& result = dry.result;
         auto& source = result.balance.mechanics;
         if (!original || !source.field || source.field->fields != original ||
             source.volumes.size() != original->extents.size()) {
@@ -76,7 +66,7 @@ template <class Queue> struct InitializationBindings {
         if (auto valid = simulation::initialMixing::verify(*original, *matter->fields); !valid) {
             return valid;
         }
-        auto material = recoverMaterial(*matter->fields, result.layerByPoint, queue);
+        auto material = initialPlanet::recoverMaterial(*matter->fields, result.layerByPoint, dry.queue);
         if (!material) {
             return std::unexpected("After exchange. " + material.error());
         }
@@ -94,9 +84,7 @@ template <class Queue> struct InitializationBindings {
     }
 
   private:
-    // Only the validated radial solve in this attempt can supply the mechanics. Never accept them from a caller.
-    hydrostatic::InitializationBindings radial;
-    Queue& queue;
+    initialPlanet::InitializationBindings<Queue> dry;
     Initialization& destination;
     mutable std::shared_ptr<const world::MaterialFields> original;
 };

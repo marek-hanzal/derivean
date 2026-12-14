@@ -77,7 +77,7 @@ rounded point mass, and both compensated reductions. It is a numerical rejection
 criterion for these finite inventories. No residual is distributed to a point.
 
 The [graph](../@engine/src/seeded-planet/schema/InitializationBindings.hpp)
-then [inverts S04](../@engine/src/seeded-planet/fn/RecoverMaterial.hpp) using
+then [inverts S04](../@engine/src/initial-planet/fn/RecoverMaterial.hpp) using
 the candidate's actual kilograms, volume and internal energy at each point.
 Each worker calls the same inverse as
 [serial recovery](../@simulation/src/hydrostatic-material/fn/Material.cpp).
