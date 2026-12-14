@@ -1,5 +1,7 @@
 # Finite material volumes and spatial reads
 
+The [spatial accuracy contract](spatial-accuracy.md) specifies how common reads distinguish the precision of represented matter, physical evaluation and projection.
+
 ## Committed inventory
 
 The simulation owner calls `commitMatter` with explicit inputs in planet coordinates. A successful handoff replaces the owner's `MatterView` with an immutable snapshot. The single writer publishes between steps. Parallel readers take their own copy at that boundary. Concurrent mutation of the same shared pointer variable is unsupported. Rejected inputs return a reason and leave the last view intact. The [seeded planet](initial-planet.md) publishes its first inventory when initialization succeeds.
