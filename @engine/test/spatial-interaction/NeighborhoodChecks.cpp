@@ -1,4 +1,4 @@
-// The 288-line neighborhood suite keeps its fixtures and common exact-contact checks together.
+// The 289-line neighborhood suite keeps its fixtures and common exact-contact checks together.
 
 #include "NeighborhoodChecks.hpp"
 #include "../spatial-accuracy/SpatialReadingFixtures.hpp"
@@ -106,6 +106,7 @@ bool sameTrace(const world::MaterialFieldSample& sample, const world::MaterialFi
 void compareContacts(const world::MatterContactReading& actual, const world::MatterContactReading& reference) {
     require(actual.fields == reference.fields && actual.point == reference.point &&
                 actual.exactCentroidsMeters == reference.exactCentroidsMeters &&
+                actual.exactPolygonsMeters == reference.exactPolygonsMeters &&
                 actual.patches.size() == reference.patches.size(),
             "search envelope changed exact patch geometry");
     for (std::size_t patchIndex = 0; patchIndex < actual.patches.size(); ++patchIndex) {
