@@ -1,0 +1,177 @@
+#include "moving-contact/fn/SweptContact.hpp"
+#include "moving-contact/constant/ContactAxes.hpp"
+#include "moving-contact/fn/ContactLocation.hpp"
+#include <algorithm>
+#include <numeric>
+#include <vector>
+
+namespace derivean::world::moving {
+namespace {
+using Projections = std::vector<AxisProjection>;
+using SearchResult = std::expected<std::optional<ContactInstant>, std::string>;
+
+Projections distances(const CornerPaths& paths) {
+    Projections result;
+    result.reserve(contactAxes.size());
+    for (auto axis : contactAxes) {
+        auto& current = result.emplace_back(axis, decltype(AxisProjection::distances){});
+        current.distances.reserve(9);
+        for (std::size_t from = 0; from < 4; ++from) {
+            for (std::size_t to = 4; to < 8; ++to) {
+                if (axis.representative(from) == from && axis.representative(to) == to) {
+                    const Edge offset{from, to};
+                    current.distances.emplace_back(offset, projectedDistance(paths, axis, offset));
+                }
+            }
+        }
+    }
+    return result;
+}
+
+enum class Portion { start, afterStart, end, throughout };
+
+int separation(const AxisProjection& projection, Portion portion, bool strict) {
+    int direction = 0;
+    for (const auto& entry : projection.distances) {
+        const auto& values = entry.second;
+        int sign = values.front().sign();
+        if (portion == Portion::end) {
+            sign = values.back().sign();
+        } else if (portion == Portion::afterStart || portion == Portion::throughout) {
+            for (const auto& value : values) {
+                if (sign == 0) {
+                    sign = value.sign();
+                }
+                if (portion == Portion::afterStart && sign != 0) {
+                    break;
+                }
+                if (sign != 0 && value.sign() == -sign) {
+                    return 0;
+                }
+            }
+            if (portion == Portion::throughout && strict && values.back() == 0) {
+                return 0;
+            }
+        }
+        if (sign == 0) {
+            if (strict) {
+                return 0;
+            }
+        } else if (direction == -sign) {
+            return 0;
+        } else {
+            direction = sign;
+        }
+    }
+    return direction;
+}
+
+bool separated(const Projections& projections, Portion portion, bool strict) {
+    return std::ranges::any_of(projections, [&](const AxisProjection& projection) {
+        return separation(projection, portion, strict) != 0;
+    });
+}
+
+SearchResult locate(const CornerPaths& paths, const Projections& projections, double lower, double upper) {
+    const bool separatedAtStart = separated(projections, Portion::start, true);
+    for (const auto& projection : projections) {
+        const int direction = separation(projection, Portion::start, separatedAtStart);
+        if (direction != 0) {
+            if (auto contact = contactLocation(paths, projection, direction, lower, upper)) {
+                return contact;
+            }
+        }
+    }
+    return std::unexpected("could not resolve a common contact feature");
+}
+
+Projections subdivide(const Projections& projections, bool right) {
+    Projections child;
+    child.reserve(projections.size());
+    for (const auto& projection : projections) {
+        // Two opposite strict signs rule out this axis throughout the open interval.
+        int direction = 0;
+        bool impossible = false;
+        for (const auto& entry : projection.distances) {
+            const auto& values = entry.second;
+            if (values.front() == 0 || values.back() == 0) {
+                continue;
+            }
+            const int sign = values.front().sign();
+            if (std::ranges::none_of(values, [&](const Integer& value) {
+                    return value.sign() == -sign;
+                })) {
+                if (direction == -sign) {
+                    impossible = true;
+                    break;
+                }
+                direction = sign;
+            }
+        }
+        if (impossible) {
+            continue;
+        }
+        auto& part = child.emplace_back(projection.axis, decltype(AxisProjection::distances){});
+        part.distances.reserve(projection.distances.size());
+        for (const auto& [edge, values] : projection.distances) {
+            part.distances.emplace_back(edge, halfInterval(values, right));
+        }
+    }
+    return child;
+}
+
+SearchResult search(const CornerPaths& paths, const Projections& projections, double lower, double upper, bool strict,
+                    unsigned depth) {
+    if (separated(projections, Portion::throughout, strict)) {
+        return std::nullopt;
+    }
+    if (!separated(projections, Portion::afterStart, false)) {
+        return locate(paths, projections, lower, lower);
+    }
+    const double middle = std::midpoint(lower, upper);
+    if (middle == lower || middle == upper) {
+        if (separated(projections, Portion::end, strict)) {
+            return std::unexpected("contact chronology unresolved within one binary64 spacing");
+        }
+        return locate(paths, projections, lower, upper);
+    }
+    if (depth == 0) {
+        return std::unexpected("contact fraction exceeds subdivision precision");
+    }
+    auto left = search(paths, subdivide(projections, false), lower, middle, strict, depth - 1);
+    if (!left || left->has_value()) {
+        return left;
+    }
+    return search(paths, subdivide(projections, true), middle, upper, strict, depth - 1);
+}
+} // namespace
+
+std::expected<std::optional<ContactInstant>, std::string> sweptContact(const CornerPaths& paths, bool commonComponent) {
+    bool knownTouch = false;
+    if (commonComponent) {
+        for (std::size_t index = 0; index < 4; ++index) {
+            knownTouch |= std::find(paths.begin() + 4, paths.end(), paths[index]) != paths.end();
+        }
+    }
+    if (separatedThroughout(paths, knownTouch)) {
+        return std::nullopt;
+    }
+    const auto projections = distances(paths);
+    const bool strict = separated(projections, Portion::afterStart, true);
+    return search(paths, projections, 0, 1, strict, 128);
+}
+
+std::optional<ContactInstant> touchingFeature(const MaterialVolume& first, const MaterialVolume& second) {
+    CornerPaths paths;
+    for (std::size_t corner = 0; corner < 4; ++corner) {
+        paths[corner].fill(first.cornersMeters[corner]);
+        paths[corner + 4].fill(second.cornersMeters[corner]);
+    }
+    const auto projections = distances(paths);
+    if (separated(projections, Portion::start, true)) {
+        return std::nullopt;
+    }
+    auto result = locate(paths, projections, 0, 0);
+    return result ? std::move(*result) : std::nullopt;
+}
+} // namespace derivean::world::moving

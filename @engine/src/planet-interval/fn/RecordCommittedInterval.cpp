@@ -8,12 +8,11 @@
 namespace derivean::engine::planetInterval {
 namespace {
 std::optional<CornerDisplacement> maximumDisplacement(const world::MaterialFields& before,
-                                                      const world::MaterialFields& after,
-                                                      const execution::ExecutionCounts& counts) {
+                                                      const world::MaterialFields& after) {
     // S10 preserves material and corner order during motion. Refinement can replace an owner
     // and reuse its index. Without a retained correspondence its displacement is unknown.
-    if (counts.refinedParents || counts.spatialRepairs || before.extents.size() != after.extents.size() ||
-        before.componentOffsets != after.componentOffsets || before.components != after.components) {
+    if (before.extents.size() != after.extents.size() || before.componentOffsets != after.componentOffsets ||
+        before.components != after.components) {
         return std::nullopt;
     }
     std::optional<CornerDisplacement> maximum;
@@ -37,15 +36,20 @@ std::optional<CornerDisplacement> maximumDisplacement(const world::MaterialField
 } // namespace
 
 void recordCommittedInterval(const planetRun::Snapshot& before, planetRun::Snapshot& after,
-                             const execution::ExecutionCounts& counts,
-                             std::optional<double> remapAllowanceJoules) noexcept try {
+                             const execution::ExecutionCounts& counts, std::optional<double> remapAllowanceJoules,
+                             const world::MaterialFields* motionStart) noexcept try {
     const auto& original = *before.sample->matter->fields;
     const auto& candidate = *after.sample->matter->fields;
     auto& interval = after.lastInterval.emplace(
         planetRun::describeRevision(before), planetRun::describeRevision(after), counts, original.extents.size(),
         candidate.extents.size(), compareMaterialEndpoints(original, candidate),
         after.mechanics.potentialEnergyJoules - before.mechanics.potentialEnergyJoules, remapAllowanceJoules);
-    interval.maximumCornerDisplacement = maximumDisplacement(original, candidate, counts);
+    if (counts.refinedParents == 0 && counts.spatialRepairs == 0) {
+        motionStart = &original;
+    }
+    if (motionStart && motionStart->revision == original.revision) {
+        interval.maximumCornerDisplacement = maximumDisplacement(*motionStart, candidate);
+    }
     if (before.reference.fields == before.sample->matter->fields &&
         after.reference.fields == after.sample->matter->fields) {
         const auto shift =
