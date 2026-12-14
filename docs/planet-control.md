@@ -217,7 +217,7 @@ python3 @app/test/planet/verify_spatial_interaction.py \
 
 ## View properties
 
-Use `longitudeRadians`, `latitudeRadians`, `zoom`, `inspectorVisible`, `daylight` (initially false),
+Use `longitudeRadians`, `latitudeRadians`, `zoom`, `inspectorVisible`, `daylight` (initially true),
 `section` (boolean), `sectionAngleRadians`, `sectionZoom` and `layer` (`iron`, `temperature`, `pressure`,
 `density`, `liquid` or `gravity`). Pick with `screen: [x,y]` normalized from the top left
 of the planet viewport, or select `positionMeters: [x,y,z]` in the fixed planet frame.
@@ -286,7 +286,12 @@ physical sample independently of local terrain submission.
 
 - `localTerrain` reports `focusMeters`, `spanMeters`, `voxelEdgeMeters` and `daylight`,
   along with `towardLight`, `irradianceWattsPerSquareMeter` and
-  `halfResponseWattsPerSquareMeterSteradian` from the renderer's settings.
+  `halfResponseWattsPerSquareMeterSteradian` from the displayed frame.
+  With [daylight](planetary-light.md) and a valid stellar sample, the frame includes
+  `starDistanceMeters` and `directLightOccluded` for direct reflection at the
+  representative surface, independent of how much of the disc the eye sees.
+  `irradianceWattsPerSquareMeter` is the unattenuated normal flux even when
+  occluded, or zero with daylight disabled, when both extra fields are absent.
   `camera` describes the orthographic origin, relative center, basis, width, height,
   depth, pixel dimensions and `metersPerPixel` of the available projection.
 - `localTerrain.regions` contains the stream's `selection` identity, `regionCount`,

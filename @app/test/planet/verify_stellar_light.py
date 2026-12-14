@@ -13,11 +13,12 @@ from restart_archives import Archives
 from restart_storage import load
 from session import observe
 from voxel_archives import compare, retain
-from voxel_route import CENTER, leave, pixel, ready_frame
+from voxel_route import CENTER, leave, pixel, same_view
 from voxel_sites import capture_projection
 
 # Independent Cartesian reference at 5/16. See @engine/test/planetary-light/ReferenceLight.cpp.
 DIRECTION = (0.03790083149418011, -0.9312261432627316, 0.36246571848392556)
+DISTANCE = 153_412_881_058.4659
 FLUX = 1015.0211987620887
 LONGITUDE = math.atan2(DIRECTION[1], DIRECTION[0])
 LATITUDE = math.asin(DIRECTION[2])
@@ -45,6 +46,72 @@ def globe(game, label, longitude, latitude, daylight):
     return state, projection["centralColors"][0]
 
 
+def ready_frame(game, state, label, action):
+    same_view(state, game.call("game_set_local_view", **action), None, label)
+    deadline = time.monotonic() + 30
+    while True:
+        current = game.call("game_get_state")
+        same_view(state, current, None, label)
+        local = current["localTerrain"]
+        presented = current.get("presented", {}).get("localTerrain")
+        if local["phase"] == "ready" and (current["headless"] or presented == local):
+            break
+        if time.monotonic() >= deadline:
+            raise TimeoutError((label, local))
+        time.sleep(0.02)
+    # A subsequent query may already see another desktop redraw. Use light and pixels from one submission.
+    frame, color, _ = game.capture(label)
+    same_view(state, frame, None, label)
+    visible = frame["localTerrain"]
+    for field in ("runIdentity", "revision", "selectionIdentity", "camera", "daylight", "focusMeters"):
+        assert visible[field] == local[field], (field, label)
+    assert visible["revision"] == state["revision"] and visible["runIdentity"] == state["runIdentity"]
+    game.metrics.setdefault("localRoute", {})[label] = {"frameMilliseconds": visible["frameMilliseconds"]}
+    return {**visible, "centralColor": pixel(frame, color, CENTER)}
+
+
+def local_star(game, state, name, focus, sign):
+    # Both cameras look toward the star from vacuum outside the four-metre voxel range.
+    position = [value + sign * 5 * component for value, component in zip(focus, DIRECTION)]
+    ready_frame(game, state, name + "-above", {"positionMeters": position})
+    sky = ready_frame(game, state, name + "-sky", {"orbitRadians": [0, -sign * math.pi]})
+    assert math.dist(DIRECTION, [-value for value in sky["camera"]["towardCamera"]]) < 1e-10
+    expected = (255, 255, 255) if sign > 0 else (12, 16, 21)
+    assert sky["centralColor"] == expected, (name, sky)
+    leave(game, state, name, None)
+    return sky["centralColor"]
+
+
+def expected_pixel(emission, reflection):
+    # The chosen day and night probes all lie above the sRGB linear segment.
+    exposed = [thermal + 256 * reflected for thermal, reflected in zip(emission, reflection)]
+    return [round(255 * (1.055 * (value / (100000 + max(exposed))) ** (1 / 2.4) - 0.055)) for value in exposed]
+
+
+def check_day(game, state, entry, globe_day, globe_dark):
+    camera = entry["camera"]
+    width, height = camera["widthPixels"], camera["heightPixels"]
+    screen = [(width // 2 + 0.5) / width, (height // 2 + 0.5) / height]
+    observed = game.call("game_query_local", screen=screen)
+    same_view(state, observed, None, "sunward face")
+    assert observed["localTerrain"]["camera"] == camera and observed["collision"]["face"] == "negativeY"
+    texture = observed["voxel"]["texture"]
+    emission = texture["emissionAndGloss"][:3]
+    gloss = texture["emissionAndGloss"][3]
+    reflectance = texture["reflectanceAndRoughness"]
+    # Independent double-precision evaluation on the actual -Y voxel, docs/voxel-render.md.
+    eye = camera["towardCamera"]
+    alignment = max(0, 2 * DIRECTION[1] * eye[1] - math.fsum(a * b for a, b in zip(DIRECTION, eye)))
+    power = 1 + 127 * (1 - reflectance[3]) ** 2
+    highlight = gloss * (power + 2) * alignment ** power / 2
+    reflection = [(highlight + (1 - gloss) * value) * (-DIRECTION[1]) * FLUX / math.pi for value in reflectance[:3]]
+    # S08 grey globe. At the substellar point the triangle and a normal grey face agree to one code.
+    for actual, expected in ((entry["centralColor"], expected_pixel(emission, reflection)),
+                             (globe_day, expected_pixel(emission, [FLUX / (2 * math.pi)] * 3)),
+                             (globe_dark, expected_pixel(emission, [0] * 3))):
+        assert max(abs(first - second) for first, second in zip(actual, expected)) <= 1, (actual, expected)
+
+
 def check_route(game, state, label, baseline):
     result = {}
     for site, longitude, latitude in (("lit", LONGITUDE, LATITUDE), ("night", LONGITUDE + math.pi, -LATITUDE),
@@ -53,18 +120,27 @@ def check_route(game, state, label, baseline):
         _, unlit = globe(game, name + "-emission", longitude, latitude, False)
         globe_state, lit = globe(game, name, longitude, latitude, True)
         assert sample(globe_state) == sample(state)
-        entry = ready_frame(game, globe_state, name + "-local", None, {"enabled": True})
+        entry = ready_frame(game, globe_state, name + "-local", {"enabled": True})
         if not baseline:
             assert math.dist(DIRECTION, entry["towardLight"]) <= 2e-12, entry
             assert abs(FLUX - entry["irradianceWattsPerSquareMeter"]) <= 5e-10, entry
-        dark = ready_frame(game, globe_state, name + "-diagnostic", None, {"daylight": False})
+            assert abs(DISTANCE - entry["starDistanceMeters"]) <= 0.02, entry
+            assert entry["directLightOccluded"] == (site == "night"), entry
+            if site == "lit":
+                check_day(game, globe_state, entry, lit, unlit)
+        dark = ready_frame(game, globe_state, name + "-diagnostic", {"daylight": False})
         assert dark["irradianceWattsPerSquareMeter"] == 0
+        assert "directLightOccluded" not in dark and "starDistanceMeters" not in dark, dark
         if not baseline and site == "night":
             assert lit == unlit and entry["centralColor"] == dark["centralColor"], (lit, unlit, entry, dark)
         leave(game, globe_state, name, None)
         result[site] = {"globe": lit, "globeEmission": unlit, "voxel": entry["centralColor"],
                         "voxelEmission": dark["centralColor"], "positionMeters": entry["focusMeters"],
                         "direction": entry["towardLight"], "flux": entry["irradianceWattsPerSquareMeter"]}
+        if not baseline:
+            result[site].update(distance=entry["starDistanceMeters"], occluded=entry["directLightOccluded"])
+        if site != "north" and not baseline:
+            result[site]["sky"] = local_star(game, globe_state, name, entry["focusMeters"], 1 if site == "lit" else -1)
     return result
 
 
@@ -106,6 +182,7 @@ def run(arguments):
             result = check_route(game, state, label, arguments.baseline)
             if not arguments.baseline:
                 observe_star(game, label)
+            game.metrics[label + "-dimensions"] = game.metrics["dimensions"]
             game.metrics[label] = result
             print(label, game.metrics["dimensions"], json.dumps(result), flush=True)
         compare("visit", before, retain(game, archives, "after", state))
