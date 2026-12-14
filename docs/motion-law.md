@@ -67,8 +67,8 @@ reaction. Those reactions sum to zero at that vertex and have zero net power and
 Sharing the full velocity can also make this low-order mesh too stiff near incompressibility and sensitive to internal diagonals.
 
 [SolveInertia](../@simulation/src/planet-motion-force/fn/SolveInertia.cpp) uses the diagonal D of mass row sums only as a preconditioner. Each element
-contributes m/4 per vertex to D. The normalized element eigenvalues are 1/5 and 1, so assembly preserves the bounds on the Rayleigh quotient. Starting from
-a = δ = 0, iterate
+contributes m/4 per vertex to D. The normalized element eigenvalues are 1/5 and 1, so assembly preserves the bounds on the Rayleigh quotient. Apply
+[Polyak’s two-step iteration, equation 9 and Theorem 9(3)](credits.md#planetary-motion) from a = δ = 0.
 
     r = (√5 − 1)/(√5 + 1)
     δ ← r² δ + (1 + r)² D⁻¹ (F − M a)
@@ -101,8 +101,8 @@ displacement. It differs from V₁ − V₀ by order h³ for smooth motion. The 
 [S05](motion-gravity.md) are evaluated for the start, predicted middle and end. If the predictor leaves all positions identical, its thermodynamic and
 gravity inputs are unchanged. S03 can retain an evaluated stage for exactly the same immutable input.
 
-With constant M, the kinetic increment is h v̄ᵀ M a*. It equals Σ(Wg − Wₚ) up to solve and storage errors. By symmetry of M the angular increment is the
-moment of the impulse about x₀ + h v₀/2, exactly the force geometry. Pressure is invariant under rigid rotations. For self-gravity the same displacement
+Without contact reactions, h v̄ᵀ M a* equals Σ(Wg − Wₚ) up to solve and storage errors. By symmetry of M the angular increment is the moment of the
+impulse about x₀ + h v₀/2, exactly the force geometry. Pressure is invariant under rigid rotations. For self-gravity the same displacement
 transports ρ dV, so the first variation of binding energy is −Σ Fgᵢ · δxᵢ. The factor ½ in the pair energy cancels the two appearances of a moving mass. See
 [Mullen, Hanawa and Gammie, equations 1–11 and 57–59](credits.md#isolated-gravitational-field). Their fixed-grid flux identity motivates the common mass
 displacement. Here the remainder ΣWg + ΔΦ is measured directly against the two S05 energies. No numerical damping or heat correction is applied. Drift in
@@ -139,12 +139,13 @@ drift. The search returns an exact end hit or stops at adjacent binary64 times. 
 estimate requests a shorter trial. The local estimate never authorizes an impulse or a move. The new trial checks all owners and all forces again. An
 unresolved initial sweep can request a smaller physical interval. A zero-time acceleration conflict has no positive root to bracket.
 
-For a closed sliding patch with zero normal speed, the admissible gap and the compressive normal reaction are nonnegative and complementary ([Sinou, Chiello
-and Charroyer §2.1, equation 1](credits.md#moving-contact)). At zero gap and gap rate use [Baraff §3](credits.md#moving-contact). For smooth motion the leading gap term is h² times
-its second derivative divided by two. Include the normal reaction at the acceleration stage, both in the reported pressure acceleration and in the
-trajectory used for pressure work. Slip changes which material coordinates overlap. The midpoint acceleration must also satisfy the original contact
-patch because the accepted chord starts there. The second projection enforces that constraint. Separate tests of energy and angular momentum bound the
-discrepancy between the two force geometries. An inward normal velocity requires an impact.
+At a closed sliding patch the gap and compressive normal reaction are nonnegative and complementary ([Sinou, Chiello and Charroyer §2.1, equation 1
+and Baraff §3, equations 1–4](credits.md#moving-contact)). At zero normal speed the first possible gap term is h² times the normal acceleration divided
+by two. Apply this unilateral constraint to the reported pressure acceleration and the acceleration driving the work. Slip can reduce the overlap at the
+midpoint. The drift must also respect the initial contact patch. A rotating face can still close later in the chord. In both the trial and event search,
+[PredictMiddle](../@simulation/src/planet-motion-step/fn/PredictMiddle.cpp) applies the finite drift constraint for that duration to a private midpoint,
+even from rest. The final sweep still checks all pairs. Any spurious work h v̄ᵀ F_contact appears in the kinetic balance. An angular residual tests the
+effect of applying reactions at different force geometries. An inward normal velocity requires an impact.
 
 At an incoming closed contact or a certified unresolved normal gap, apply an elastic impulse before continuing. For the latter the complete predictor must
 witness the event for every pair at the earliest time. An endpoint hit changes its outgoing velocity. No pressure work accrues during a zero-duration impulse. Its
@@ -157,9 +158,8 @@ endpoint. The actual limit may lie between the last admissible state and that sa
 unresolved material diagnosis. No pressure is clipped. A step too small to represent the energy exchange can fail even with perfectly regular geometry. Zero
 duration only derives instantaneous readings and keeps the original matter pointer.
 
-The direct driver keeps an exact rational remainder and rounds each accepted duration once. It partitions the remaining duration under the current physical bound, allowing 5% headroom when subdividing, with a default ceiling of 4096
-substeps and 24 retry cuts per attempt. S03 owns its own budget and clock and calls the single-attempt interface. The full candidate must cover its interval
-and pass a cumulative balance before publication. No time passes on refusal.
+The direct driver keeps an exact rational remainder, reserving 5% of the physical bound when subdividing. Defaults allow 4096 substeps and 24 retries.
+S03 owns its own budget and clock. Publication requires full interval coverage and a cumulative balance. No time passes on refusal.
 
 ## Checks and reproduction
 
@@ -173,26 +173,27 @@ and `pressureKick` reproduced those means within 10⁻¹⁴ m/s² and work withi
 momentum (−0.5,0.5,0) kg·m/s and the two nonzero momentum-density derivatives −12 and +12 kg/(m³·s). The transfer reproduced both derivatives and the ±2 m/s
 corner velocities exactly.
 
-At `9b9f5be6`, a 10⁻¹¹ m/s separating velocity in Z yielded eight nodes for common translations of 0, 1 and 1000 m/s in X. At `e18f9eee` the last
-translation had spuriously joined the two faces, giving five nodes. The [layer reference](motion-layers.md) exercises the whole transfer, including a
-refined mesh, tangential motion, rotation, impact and reopening. For the accelerating 5/6 contact, multiplying the original duration by the hit fraction
-once left a new interval about 2.4 × 10⁻¹⁶ s long. Rounding storage of the pressure work alone exceeded the exchange allowance. With event refinement and
-relative contact resolution at `638babdf`, the interval of 1/4096 s finished in six substeps with a residual of −8.64 × 10⁻¹⁵ J. The minimum separation grew
-from about 130.34 μm to 256.75 μm in the following 1/8192 s.
+For the [resting partial face and vertex](../@simulation/test/motion-reference-layers/SlidingContact.cpp), use 1 J of reference gas per owner.
+With zero gravity, free vertical accelerations at the origin are ±40/3 m/s². For each owner M⁻¹ = 20 I − 4 11ᵀ in kg⁻¹. Equating normal accelerations
+at the three contact sites gives 8R + S = 20/3 and 2R + 19S = 20/3 for the forces R at the origin and S at each outer site in N. The lower reaction
+is −(R + 2S) = −4/3 N. For just the origin it is −(80/3)/32 = −5/6 N. At `eea04714` the initial loads from `constrainMotionAcceleration` differed
+by 5.02 × 10⁻¹⁴ and 1.11 × 10⁻¹⁶ N respectively. Zero initial closing acceleration alone does not ensure a clear drift as the lower face tilts.
 
-For an exact endpoint check place the same triangular faces at Z = 1025 m and 1025 + 2⁻¹⁴ m with tips at 1024 and 1026 m. Use 65536 kg and 65536 J on each
-side, velocities ±2 m/s in Z, and a test material provider with zero pressure. At `638babdf` the full 2⁻¹⁶ s reached impact in one attempt with −98304 N·s
-on the lower body in Z and total residual −1.33 × 10⁻¹⁰ J. The same small geometry based at 1 m with 1 kg and 1 J per side failed the exchange test. The
-step could not resolve the weak gravitational work at those speeds. This illustrates the lower arithmetic limit on a substep.
+At `9b9f5be6`, separation at 10⁻¹¹ m/s in Z gave eight nodes with common speeds 0, 1 and 1000 m/s in X. At `e18f9eee` the last gave five.
+For [layers](motion-layers.md) 5/6, a single cut by the hit fraction left about 2.4 × 10⁻¹⁶ s until contact, too short to store the pressure work.
+At `638babdf` event refinement and relative contact resolution completed 1/4096 s in six substeps with residual −8.64 × 10⁻¹⁵ J. The minimum gap
+grew from 130.34 μm to 256.75 μm in the next 1/8192 s.
+
+For an exact endpoint check place the mirror faces at Z = 1025 m and 1025 + 2⁻¹⁴ m with tips at 1024 and 1026 m. Use 65536 kg and 65536 J per side,
+velocities ±2 m/s in Z and zero test pressure. At `638babdf` one 2⁻¹⁶ s trial gave −98304 N·s on the lower body and total residual −1.33 × 10⁻¹⁰ J.
+The same geometry based at 1 m with 1 kg and 1 J per side failed because the step could not resolve the weak gravitational work.
 
 ### Planet measurement at `980a9e2e`
 
-Build the release simulation library and run a local CPU driver. Prepare four shells with `initialPlanet::prepare({}, 4)`, then call
-`initialEquilibrium::solve({}, 4, 0, 0)`. Use all 200 tetrahedra, 49 shared nodes, no margin and a fixed partition in space. Make the S01 view of the
-projected inventory. Check `recoverMotionMaterial` and `verifyEquilibrium` with a relative limit of 1/3. Keep the unmixed control unchanged. For each seeded
-run use S08 `inventories`, `propose`, `exchange` and `verify` to replace the iron and silicate masses and internal energy of each owner. Evaluate the
-initial stage and call `advanceMotion` successively on the returned inventory with default limits, incrementing the requested revision. Use zero-based
-indices throughout. The [game uses the same law through S03](motion-run.md) with its own time and space controls.
+In a release CPU driver call `initialPlanet::prepare({}, 4)` and `initialEquilibrium::solve({}, 4, 0, 0)`. Use the 200 S01 tetrahedra, 49 nodes,
+zero margin and a fixed partition. Check `recoverMotionMaterial` and `verifyEquilibrium` with relative limit 1/3. Keep the unmixed control unchanged.
+For seeded runs apply S08 `inventories`, `propose`, `exchange` and `verify`. Evaluate the initial stage, then call `advanceMotion` successively on the
+returned inventory with default limits, incrementing the revision. Indices start at zero. [S03 runs the same law](motion-run.md).
 
 For an independent check of force assembly, perturb each vertex coordinate by ±100 m and form centered differences of the absolute determinant divided by
 six. Volume is linear in one coordinate at fixed orientation. Multiply these derivatives by the owner's pressure. Assemble a second mass matrix by
