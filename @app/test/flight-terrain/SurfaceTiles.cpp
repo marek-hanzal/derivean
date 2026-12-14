@@ -50,7 +50,13 @@ void compareTile(GraphicsDevice& graphics, const Coverage& coverage, const rende
     const auto expected = readGpuImage(graphics, actual->w, actual->h, {0, 0, 0, 1}, [&](auto* commands, auto* target) {
         return render::drawFlightVoxels(graphics, commands, target, actual->w, actual->h, view, reference, fromAbove);
     });
-    const auto fallback = renderImage(graphics, view, *prepare(coverage), fromAbove);
+    const auto exterior = prepare(coverage);
+    const auto fallback = renderImage(graphics, view, *exterior, fromAbove);
+    // Hold coverage, pose and S04 fixed. With reflection disabled every covered sample on this
+    // homogeneous tetrahedron must encode precisely the same emission at both resolutions.
+    const render::VoxelLighting dark{0, {0, 0, 1}, 10000};
+    const auto emitted = renderImage(graphics, view, *exterior, dark);
+    requireSameImage(emitted, renderImage(graphics, view, *terrain, dark));
     int matched = 0;
     int changed = 0;
     int worst = 0;
