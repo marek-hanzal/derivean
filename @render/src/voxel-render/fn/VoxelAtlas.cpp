@@ -1,4 +1,5 @@
 #include "voxel-render/fn/VoxelAtlas.hpp"
+#include "terrain-detail/constant/CoverageBudget.hpp"
 #include "voxel-render/constant/VoxelTextureLayout.hpp"
 #include <algorithm>
 #include <cmath>
@@ -45,10 +46,18 @@ bool validTexture(const VoxelMaterialTexture& texture) {
 }
 
 std::optional<std::uint32_t> assignTexture(VoxelTerrain& terrain, VoxelTextureSlots& slots,
-                                           const VoxelMaterial& material) {
+                                           const VoxelMaterial& material,
+                                           std::optional<std::uint32_t> volumePointPlusOne) {
+    static_assert(engine::terrainDetail::maximumSourcePoints <= (1U << 24));
+    // The projected texture may come from an adjacent empty cell. Keep a witness
+    // only if its point owns all the positive physical volume in this voxel.
+    const auto owner = volumePointPlusOne == material.sourcePoint + 1U ? *volumePointPlusOne : 0U;
     const auto& [reflectanceAndRoughness, emissionAndGloss] = material.texture;
-    const auto [first, last] = slots.equal_range(material.textureIdentifier);
+    const auto [first, last] = slots.byTexture.equal_range(material.textureIdentifier ^ owner);
     for (auto match = first; match != last; ++match) {
+        if (volumePointPlusOne.has_value() && slots.owners[match->second] != owner) {
+            continue;
+        }
         const auto firstChannel = terrain.materialTexels.begin() + match->second * channelsPerMaterial;
         if (std::equal(reflectanceAndRoughness.begin(), reflectanceAndRoughness.end(), firstChannel) &&
             std::equal(emissionAndGloss.begin(), emissionAndGloss.end(), firstChannel + ChannelsPerVoxelTexel)) {
@@ -57,13 +66,17 @@ std::optional<std::uint32_t> assignTexture(VoxelTerrain& terrain, VoxelTextureSl
     }
 
     const auto slot = terrain.materialTexels.size() / channelsPerMaterial;
-    if (slot >= MaximumVoxelMaterials) {
+    constexpr auto capacityChannels = MaximumVoxelMaterials * channelsPerMaterial;
+    if (slot >= capacityChannels / (channelsPerMaterial + volumePointPlusOne.has_value())) {
         return std::nullopt;
     }
     terrain.materialTexels.insert(terrain.materialTexels.end(), reflectanceAndRoughness.begin(),
                                   reflectanceAndRoughness.end());
     terrain.materialTexels.insert(terrain.materialTexels.end(), emissionAndGloss.begin(), emissionAndGloss.end());
-    return slots.emplace(material.textureIdentifier, static_cast<std::uint32_t>(slot))->second;
+    if (volumePointPlusOne.has_value()) {
+        slots.owners.push_back(owner);
+    }
+    return slots.byTexture.emplace(material.textureIdentifier ^ owner, static_cast<std::uint32_t>(slot))->second;
 }
 
 void addExposedFaces(VoxelTerrain& terrain, const Voxel& voxel, std::uint32_t textureSlot) {
@@ -75,10 +88,13 @@ void addExposedFaces(VoxelTerrain& terrain, const Voxel& voxel, std::uint32_t te
     }
 }
 
-void finishAtlas(VoxelTerrain& terrain) {
+void finishAtlas(VoxelTerrain& terrain, const VoxelTextureSlots& slots) {
     constexpr auto channelsPerRow = VoxelTextureWidth * ChannelsPerVoxelTexel;
-    terrain.materialTextureHeight =
-        static_cast<std::uint32_t>((terrain.materialTexels.size() + channelsPerRow - 1) / channelsPerRow);
+    terrain.materialTextureHeight = static_cast<std::uint32_t>(
+        (terrain.materialTexels.size() + slots.owners.size() + channelsPerRow - 1) / channelsPerRow);
     terrain.materialTexels.resize(terrain.materialTextureHeight * channelsPerRow);
+    // Keep the two optical texels unchanged. Owner words grow backward from the
+    // end of the last row, using otherwise unused padding when it fits.
+    std::ranges::copy(slots.owners, terrain.materialTexels.rbegin());
 }
 } // namespace derivean::render

@@ -2,6 +2,7 @@
 #include "terrain-surface/fn/BuildSurfaceTile.hpp"
 #include "voxel-render/fn/DrawFlightVoxels.hpp"
 #include "voxel-render/fn/PrepareVoxelTerrain.hpp"
+#include "voxel-render/fn/VoxelFaceStorage.hpp"
 #include <cstdio>
 
 namespace derivean::application::test::flightTerrain {
@@ -17,7 +18,7 @@ void checkPageCorner(GraphicsDevice& graphics) {
     const grid::VoxelIndex lower{32, 32, 32};
     const auto tile = std::make_shared<const detail::SurfaceTile>(checked(detail::buildSurfaceTile(coverage, lower)));
     const auto terrain = checked(render::prepareFlightTerrain(coverage, {}, nullptr, nullptr, std::array{tile}));
-    require(terrain->pages.front().appearance->faces.size() == 6, "missing native page corner");
+    require(render::faceCount(*terrain->pages.front().appearance) == 6, "missing native page corner");
     const auto geometry = checked(grid::buildGeometry(coverage.source.matter, {{63, 63, 63}, {64, 64, 64}}));
     const auto reference = checked(render::prepareVoxelTerrain(std::array{geometry}, *coverage.source.material));
     auto view = side(coverage, {8.008818148612976, 8.008818148612976, 8.0176348695755});

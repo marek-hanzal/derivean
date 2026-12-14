@@ -5,6 +5,7 @@
 #include "voxel-collision/service/CollisionSnapshot.hpp"
 #include "voxel-render/fn/DrawFlightVoxels.hpp"
 #include "voxel-render/fn/PrepareVoxelTerrain.hpp"
+#include "voxel-render/fn/VoxelFaceStorage.hpp"
 #include "voxel-stream/schema/Frame.hpp"
 #include <numbers>
 
@@ -41,7 +42,7 @@ void compareTile(GraphicsDevice& graphics, const Coverage& coverage, const rende
     const auto again =
         checked(render::prepareFlightTerrain(coverage, selection.visibleRegions, nullptr, terrain.get(), tiles));
     require(terrain->pages.size() == 1 && terrain->pages[0].appearance == again->pages[0].appearance &&
-                terrain->pages[0].appearance->faces.size() == reference->faces.size(),
+                render::faceCount(*terrain->pages[0].appearance) == reference->faces.size(),
             "tile did not retain the S09b face set");
     const auto actual = renderImage(graphics, view, *terrain, fromAbove);
     requireSameImage(actual, renderImage(graphics, view, *again, fromAbove));
@@ -164,7 +165,8 @@ void checkSurfaceTiles(GraphicsDevice& graphics) {
     const auto freshView = checked(render::prepareFlightTerrain(coverage, {}, &frame, overlap.get(), std::array{tile}));
     require(freshView->native == overlap->native && freshView->pages[0].appearance == overlap->pages[0].appearance,
             "a camera change rebuilt identical native geometry and exposure");
-    require(overlap->native->faces.size() == reference->faces.size() && overlap->pages[0].appearance->faces.empty(),
+    require(overlap->native->faces.size() == reference->faces.size() &&
+                (render::faceCount(*overlap->pages[0].appearance) == 0),
             "a tile and a collision region submitted the same native faces twice");
     const auto view = overhead(coverage);
     const auto native = renderImage(graphics, view, *overlap, fromAbove);
@@ -180,8 +182,9 @@ void checkSurfaceTiles(GraphicsDevice& graphics) {
     const std::array partialRegions{partialProduct->geometry};
     frame.collision = checked(collision::CollisionSnapshot::build(collision::acquireJoltLibrary(), partialRegions, {}));
     const auto split = checked(render::prepareFlightTerrain(coverage, {}, &frame, freshView.get(), std::array{tile}));
-    require(!split->native->faces.empty() && !split->pages.front().appearance->faces.empty() &&
-                split->native->faces.size() + split->pages.front().appearance->faces.size() == reference->faces.size(),
+    require(!split->native->faces.empty() && render::faceCount(*split->pages.front().appearance) != 0 &&
+                split->native->faces.size() + render::faceCount(*split->pages.front().appearance) ==
+                    reference->faces.size(),
             "partial overlap duplicated or dropped a face");
     requireSameImage(native, renderImage(graphics, view, *split, fromAbove));
     auto exposed = fromAbove;
@@ -204,7 +207,7 @@ void checkSurfaceTiles(GraphicsDevice& graphics) {
                      renderImage(graphics, view, *exterior, exposed));
     std::printf("[flight-terrain] native overlap | full %zu + 0 faces | half %zu + %zu | same image\n",
                 overlap->native->faces.size(), split->native->faces.size(),
-                split->pages.front().appearance->faces.size());
+                render::faceCount(*split->pages.front().appearance));
     comparePacking(graphics, coverage, frame, tile, view, fromAbove);
     checkRebinding(graphics, coverage, tile);
 }

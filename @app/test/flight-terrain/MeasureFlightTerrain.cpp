@@ -61,10 +61,11 @@ void measure(GraphicsDevice& graphics, TerrainStream& stream, const TerrainStrea
             costs.worstRecording = std::max(costs.worstRecording, recording);
             costs.uploaded += resources.transfer().uploadedBytes;
             const bool native = resources.transfer().uploadedPages || resources.transfer().reusedPages;
-            require(native == (resources.nativeDepth() != nullptr) && native == (resources.nextBoundary() != nullptr),
+            require(native == (resources.nativeDepth() != nullptr) && native == (resources.nextBoundary() != nullptr) &&
+                        native == (resources.firstInterface().texture != nullptr),
                     "both flight depth attachments must follow native payload lifetime");
             if (native) {
-                const auto bytes = 2 * sizeof(float) * view.viewport.widthPixels * view.viewport.heightPixels;
+                const auto bytes = 3 * sizeof(float) * view.viewport.widthPixels * view.viewport.heightPixels;
                 require(resources.transfer().residentBytes >= bytes, "unaccounted native depth");
             }
             costs.peak = std::max(costs.peak, resources.transfer().residentBytes);
@@ -104,6 +105,15 @@ void route(GraphicsDevice& graphics, const TerrainStream::Snapshot& snapshot, co
     const auto center =
         world::scaleVector(world::addVectors(world::addVectors(vertices[0], vertices[1]), vertices[2]), 1. / 3.);
     const auto right = world::normalizeVector(world::subtractVectors(vertices[1], vertices[0]));
+    if (viewport.heightPixels == 2168) {
+        const auto eye = world::addVectors(center, world::scaleVector(patch.outward, 1.5));
+        for (const auto area : {engine::camera::FlightViewport{0, 0, 2880, 1800}, viewport,
+                                engine::camera::FlightViewport{0, 0, 3456, 2234}}) {
+            compareSurfaceLimit(
+                graphics, snapshot,
+                checked(engine::camera::projectFlight({eye, right, patch.outward, 0}, coverage.source.revision, area)));
+        }
+    }
     const auto visit = [&](double altitude, double pitch, double translation, double zoom) {
         const auto displacement =
             world::addVectors(world::scaleVector(patch.outward, altitude), world::scaleVector(right, translation));
@@ -122,22 +132,15 @@ void route(GraphicsDevice& graphics, const TerrainStream::Snapshot& snapshot, co
     visit(16'000'000, -std::numbers::pi / 2, 0, 1);
     const auto& resources = graphics.voxelTerrainResources().flight();
     const auto& released = resources.transfer();
-    require(!released.reusedPages && !resources.nativeDepth() && !resources.nextBoundary(),
+    require(!released.reusedPages && !resources.nativeDepth() && !resources.nextBoundary() &&
+                !resources.firstInterface().texture,
             "orbit retained native device storage");
-    if (viewport.heightPixels == 2168) {
-        const auto eye = world::addVectors(center, world::scaleVector(patch.outward, 1.5));
-        for (const auto area : {engine::camera::FlightViewport{0, 0, 2880, 1800}, viewport,
-                                engine::camera::FlightViewport{0, 0, 3456, 2234}}) {
-            compareSurfaceLimit(
-                graphics, snapshot,
-                checked(engine::camera::projectFlight({eye, right, patch.outward, 0}, coverage.source.revision, area)));
-        }
-    }
 }
 } // namespace
 } // namespace flightTerrain
 
 bool measureFlightTerrain(render::device::GraphicsDevice& graphics) try {
+    flightTerrain::compareInclinedLimit(graphics);
     engine::WorkQueue workers(2);
     const auto snapshot =
         voxelTerrain::checked(engine::planetRun::PlanetModel::initialize({42, 1, 8, 0}, 517, {}, workers));

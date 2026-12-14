@@ -1,3 +1,4 @@
+#include "CheckFlightMapReturn.hpp"
 #include "camera/fn/FlightProjection.hpp"
 #include "gravity/fn/Gravity.hpp"
 #include "mcp/fn/DescribeLocalTerrain.hpp"
@@ -163,6 +164,7 @@ void clearHiddenSelection() {
 
 int main() {
     try {
+        derivean::application::test::checkFlightMapReturn();
         derivean::application::test::checkDistantSelection();
         derivean::application::test::clearHiddenSelection();
         for (const double sign : {1., -1.}) {

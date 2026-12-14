@@ -1,5 +1,6 @@
 #pragma once
 #include "terrain-surface/fn/BuildSurfaceTile.hpp"
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -18,15 +19,33 @@ static_assert(surfacePageEdgeVoxels == 64);
     return {anchor(index.coordinateX), anchor(index.coordinateY), anchor(index.coordinateZ)};
 }
 
-// A nonempty subspan of a singleton always has the same S04 input. Otherwise
-// every exposed cell can choose its own material. Exclusions can only lower this bound.
+// Sharing the optical source is insufficient. A borrowed exposure or a mixed
+// occupied volume can have the same appearance but a different geometric owner.
+[[nodiscard]] inline bool canShareSurfaceSlot(const SurfaceGeometry& geometry) {
+    if (geometry.exposures.size() != 1 || geometry.cells.empty()) {
+        return false;
+    }
+    const auto owner = geometry.cells.front().volumePointPlusOne;
+    return std::ranges::all_of(geometry.cells, [owner](const SurfaceCell& cell) {
+        return cell.volumePointPlusOne == owner;
+    });
+}
+
 [[nodiscard]] inline std::size_t surfaceTextureBound(const SurfaceGeometry& geometry) {
-    return !geometry.cells.empty() && geometry.exposures.size() == 1 ? 1 : geometry.cells.size();
+    return canShareSurfaceSlot(geometry) ? 1 : geometry.cells.size();
 }
 
 // Sum the tile bounds first. A new neighbour can change the stride of every face on the page.
 [[nodiscard]] constexpr std::size_t surfaceFaceStrideBytes(std::size_t pageTextureBound) {
     return pageTextureBound <= maximumSurfacePageTextures ? sizeof(std::uint32_t) : 16;
+}
+
+// A 512-wide RGBA32F row holds 2048 channels. Each slot needs eight optical
+// channels and one independent source point. Round only after summing the page.
+[[nodiscard]] constexpr std::size_t surfaceAtlasBytes(std::size_t pageTextureBound) {
+    constexpr std::size_t channelsPerRow = 2048;
+    const auto rows = (pageTextureBound * 9 + channelsPerRow - 1) / channelsPerRow;
+    return rows * channelsPerRow * sizeof(float);
 }
 
 // Low to high bits: three unsigned 6-bit cell offsets, the S09b face ordinal

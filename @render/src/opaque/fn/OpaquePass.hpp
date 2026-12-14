@@ -8,7 +8,7 @@ class GraphicsDevice;
 
 namespace derivean::render {
 enum class DepthOrder { nearAtZero, nearAtOne };
-enum class OpaqueOutput { colorAndDepth, depthOnly };
+enum class OpaqueOutput { colorAndDepth, colorWithOwner, depthOnly };
 
 [[nodiscard]] SDL_GPUGraphicsPipeline* createOpaquePipeline(const device::GraphicsDevice& graphics,
                                                             const device::ShaderLoadSpecification& vertexShader,
@@ -19,7 +19,8 @@ enum class OpaqueOutput { colorAndDepth, depthOnly };
 
 [[nodiscard]] SDL_GPURenderPass* beginOpaquePass(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* image,
                                                  SDL_GPUTexture* depthTarget,
-                                                 DepthOrder depthOrder = DepthOrder::nearAtZero);
+                                                 DepthOrder depthOrder = DepthOrder::nearAtZero,
+                                                 SDL_GPUTexture* owner = nullptr);
 
 void setOpaqueViewport(SDL_GPURenderPass* pass, SDL_Rect rectangle);
 } // namespace derivean::render

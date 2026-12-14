@@ -4,6 +4,7 @@
 #include "desktop/schema/DesktopScene.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "terrain-stream/CheckFlightLight.hpp"
+#include "terrain-stream/CheckSurfaceTransfers.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
 #include "voxel-stream/fn/Source.hpp"
 #include <cstdio>
@@ -78,6 +79,7 @@ std::vector<std::uint8_t> centerPatch(const PresentedFrame& capture) {
 void checkFlightSubmission() {
     render::device::GraphicsDevice graphics;
     require(graphics.initialize(nullptr), "offscreen flight device");
+    checkSurfaceTransfers(graphics);
     DesktopScene scene;
     ui::DiagnosticHud desktop;
     require(desktop.initialize(graphics, 1440, 900, 1, false, true), "offscreen flight interface");
