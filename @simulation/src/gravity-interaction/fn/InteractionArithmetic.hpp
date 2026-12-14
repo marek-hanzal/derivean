@@ -43,9 +43,6 @@ inline double interactionDifference(GravityInteraction coarse, const GravityInte
                                     const GravityBody& second, const GravityInteraction& scale) {
     accumulateInteraction(coarse, fine, -1.0);
     const double energyChange = std::abs(coarse.energyJoules / scale.energyJoules);
-    if (&first == &second) {
-        return energyChange;
-    }
     // Squaring a valid force or residual can overflow or underflow before the ratio is formed.
     const auto magnitude = [](world::Vector3Double vector) {
         return std::hypot(vector.coordinateX, vector.coordinateY, vector.coordinateZ);

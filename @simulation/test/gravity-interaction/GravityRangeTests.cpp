@@ -1,7 +1,9 @@
 #include "SimulationTestSupport.hpp"
 #include "gravity-graph/fn/GravityGraph.hpp"
 #include "spatial-index/fn/SpatialIndex.hpp"
+#include <algorithm>
 #include <format>
+#include <numbers>
 #include <stdexcept>
 
 namespace derivean::simulation::test::gravityInteraction {
@@ -47,6 +49,57 @@ void checkDistantForce(int& failures, double distanceMeters, double massKilogram
                               direction * acceleration, 1e-12 * acceleration, "m/s^2");
     }
 }
+
+void checkSelfEnergy(int& failures) {
+    // DirectGravity inverse-distance quadrature at orders 64 through 512. See docs/gravity-interaction.md.
+    constexpr std::array heights{1.5, 1.51505, 1.51506};
+    constexpr std::array referenceJoules{-6.55733395556375e-5, -6.54646047987168e-5, -6.54645325670074e-5};
+    std::array order{0, 1, 2, 3};
+    do {
+        std::array<double, 3> energies{};
+        const auto description =
+            std::format("1000 kg skew tetrahedron, order {}{}{}{}", order[0], order[1], order[2], order[3]);
+        for (std::size_t sample = 0; sample < heights.size(); ++sample) {
+            const world::MaterialVolume source{
+                {world::Vector3Double{}, {1, 0, 0}, {0, 1, 0}, {-2, -1.875, heights[sample]}}};
+            world::MaterialVolume volume{};
+            for (std::size_t corner = 0; corner < 4; ++corner) {
+                volume.cornersMeters[corner] = source.cornersMeters[order[corner]];
+            }
+            const auto system = integrate({{volume, {{1, 1000}}, 0, {}}}, 4);
+            const auto& result = system->volumes.front();
+            energies[sample] = system->potentialEnergyJoules;
+            const auto inputs = std::format("{}, height {} m", description, heights[sample]);
+            requireSimulationNear(failures, inputs.c_str(), energies[sample], referenceJoules[sample], 1e-16, "J");
+            requireSimulationCondition(failures,
+                                       result.selfEnergyJoules == energies[sample] &&
+                                           result.forceNewtons == world::Vector3Double{} &&
+                                           result.torqueAboutCentroidNewtonMeters == world::Vector3Double{},
+                                       (inputs + ", isolated self energy and zero force and torque").c_str());
+        }
+        requireSimulationNear(failures, (description + ", height 1.51505 to 1.51506 m").c_str(),
+                              energies[2] - energies[1], referenceJoules[2] - referenceJoules[1], 2e-16, "J");
+    } while (std::ranges::next_permutation(order).found);
+}
+
+void checkThinWedge(int& failures) {
+    constexpr double height = 0x1p-40;
+    world::MaterialVolume wedge{{world::Vector3Double{}, {1, 0, 0}, {1, 1, 0}, {1, 1, height}}};
+    // Projected density 6 y on 0 < y < x < 1. See the thin-limit bound in docs/gravity-interaction.md.
+    const double diagonal = std::sqrt(2.0);
+    const double limit = -0.15 * 6.67430e-11 * (2 * (diagonal - 1) + (10 + 5 * diagonal) * std::asinh(1.0));
+    const double tolerance = 6.67430e-11 * (6 * std::numbers::pi * height + 1e-13);
+    const auto original = integrate({{wedge, {{1, 1}}, 0, {}}}, 4);
+    requireSimulationNear(failures, "1 kg wedge, height 2^-40 m, planar limit", original->potentialEnergyJoules, limit,
+                          tolerance, "J");
+    for (auto& vertex : wedge.cornersMeters) {
+        const auto [first, second, third] = vertex;
+        vertex = {first + 2 * second + 2 * third, 2 * first + second - 2 * third, -2 * first + 2 * second - third};
+    }
+    const auto turned = integrate({{wedge, {{1, 1}}, 0, {}}}, 4);
+    requireSimulationNear(failures, "1 kg wedge, rotated and tripled, planar limit", turned->potentialEnergyJoules,
+                          limit / 3, tolerance / 3, "J");
+}
 } // namespace
 
 void checkGravityRange(int& failures) {
@@ -55,5 +108,7 @@ void checkGravityRange(int& failures) {
     checkDistantForce(failures, 0x1p42, massKilograms);
     checkDistantForce(failures, 0x1p42, 0.75 * massKilograms);
     checkDistantForce(failures, 0x1p43, 2 * massKilograms);
+    checkSelfEnergy(failures);
+    checkThinWedge(failures);
 }
 } // namespace derivean::simulation::test::gravityInteraction
