@@ -56,17 +56,18 @@ void checkStorageWithoutPlanet(const Player& player) {
             "failed load hid the setup form, valid retry, or escaped error");
 
     using namespace engine::planetRun;
-    const Configuration configuration{43, 0, 8, 0, 0.125};
+    const Configuration configuration{43, 0, 8, 0, 0};
     engine::WorkQueue workers;
     const auto snapshot = PlanetModel::initialize(configuration, 7, {}, workers).value();
     const auto archive = engine::planetRestoration::encode({7, configuration, 0, Phase::paused, {}, snapshot}).value();
     frame.status = engine::planetRestoration::decode(archive, 1).value();
     frame.storageOperation = Operation{2, OperationKind::load, OperationPhase::succeeded, frame.status.origin, {}};
     ui::field(player.document, "seed").SetValue("123");
-    ui::field(player.document, "mixingAmplitude").SetValue("0");
+    ui::field(player.document, "mixingAmplitude").SetValue("0.025");
     present(player, frame);
     require(!player.desktop.setupVisible() && ui::readForm(player.document) == configuration &&
                 ui::element(player.document, "identity").GetInnerRML().contains("Seed 43") &&
+                ui::element(player.document, "identity").GetInnerRML().contains("200 active volumes") &&
                 ui::element(player.document, "phase").GetInnerRML() == "Paused" &&
                 notice.GetInnerRML().starts_with("Loaded step 0 / 8 · Deep Time · Revision "),
             "successful startup load left the opening form active or displayed an incorrect loaded state");
@@ -111,7 +112,7 @@ void checkStorageReceipts(const Player& player) {
     player.update();
     ui::field(player.document, "depth").SetValue("3000");
     ui::field(player.document, "seed").SetValue("123");
-    ui::field(player.document, "mixingAmplitude").SetValue("0");
+    ui::field(player.document, "mixingAmplitude").SetValue("0.025");
     frame.status.runIdentity += 1;
     frame.status.configuration = {43, 0, 8, 3, 0.125};
     const Revision loaded{9, 17, frame.status.snapshot->sample->time};
@@ -125,6 +126,7 @@ void checkStorageReceipts(const Player& player) {
 
     require(!player.desktop.setupVisible() && ui::readForm(player.document) == frame.status.configuration &&
                 ui::element(player.document, "identity").GetInnerRML().contains("Seed 43") &&
+                ui::element(player.document, "identity").GetInnerRML().contains("200 active volumes") &&
                 ui::field(player.document, "depth").GetValue().empty() &&
                 ui::element(player.document, "readings").GetInnerRML().contains("Click the planet") &&
                 ui::element(player.document, "runDetails").GetInnerRML().contains("Run 9 · Revision 17") &&

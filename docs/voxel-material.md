@@ -21,8 +21,8 @@ roundoff allowance is below the resolution of the projected area.
 
 For the winning component, add the areas of patches with identical S04 temperature and
 component liquid volume fraction *Vliquid / (Vsolid + Vliquid)*. Choose the optical state
-with the largest total area using the same roundoff allowance. Ties prefer lower
-temperature, then smaller liquid volume fraction. Report the point that contributes
+with the largest total area. Equal areas prefer lower temperature, then smaller
+liquid volume fraction. Report the point that contributes
 the largest share to that state, with ties going to the lower point index. Dividing a
 point into equivalent parts preserves its total weight toward the chosen appearance.
 Sum patches from one point before weighing its components and visit points in index
