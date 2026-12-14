@@ -23,8 +23,11 @@ inspector through the physical step to check the presented revision, and reject
 a second command against the consumed revision. Zoom the cut while keeping the
 same selection. Require the point and both box integrals to remain exact, and
 compare the globe ray crossings and sampled depths at steps 0 and 5. Record the
-signed height of the vacuum gap along A and verify zero mass and undefined
-intensive values in a cube farther out.
+signed height of a vacuum point beyond the actual surface along A. Use the
+gap midpoint when the equal-volume sphere lies outside that surface and
+otherwise sample 50 km beyond the surface. The 800-volume reference keeps
+its negative signed height. Verify zero mass and undefined intensive values
+in a cube farther out.
 
 The test reads the corners in the committed archives at step 0 and step 5.
 For a mixed planet it locates the common face of the two partitioned parents
