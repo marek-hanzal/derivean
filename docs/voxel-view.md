@@ -76,9 +76,13 @@ simulation worker leave these controls available. Changing focus, opening
 a modal or editing text releases relative mode and clears held movement.
 Key repeat cannot restart it. Tab opens the [observer map](observer-map.md)
 at the last submitted eye and direction. Returning keeps the displayed
-position, heading, pitch and speed even if a later move was waiting for
-coverage. Inspecting the map never moves that eye. Replacing
-the run or restoring an archive also discards the flight. A newer revision of the same run keeps the
+position, heading, pitch and speed. Even if a later move has already been
+prepared, the [map return](../@app/src/planet/service/PlanetMap.cpp)
+retains the submitted snapshot, coverage, native geometry and inspector
+together. If the planet advances during the map, the first stale image
+can still use that publication until the newer revision covers this eye.
+Inspecting the map never moves that eye. Replacing the run or restoring
+an archive discards the flight. A newer revision of the same run keeps the
 requested eye in planet XYZ. These actions have no physical inputs.
 See [SDL input and GPU conventions](credits.md#third-party-libraries--fonts).
 
@@ -179,8 +183,16 @@ In flight the first S01 crossing, the native collision face and the visible
 selection are independent results. The [shared ray query](../@app/src/planet/fn/LocalTerrainRay.cpp)
 applies the composite pass's reversed D32 comparisons. A face behind the
 first physical boundary may be displaced by at most one [voxel diagonal](voxel-grid.md#geometric-error).
-It must be strictly closer than the second boundary, including when the
-ray starts in matter. Equal stored depth at the second boundary fails.
+It must be strictly closer than the next boundary of opposite polarity,
+including when the ray starts in matter. Equal stored depth there fails.
+When that next boundary is also within a diagonal of the native face,
+the face must enter or leave matter in the same direction as the first
+crossing. Its projected material and every positive volume contribution
+to the occupied voxel must identify that first S01 point. A texture can
+come from a discarded neighbor and a mixed voxel can contain detached
+layers. Neither case proves ownership by itself. Without that proof the
+first S01 surface stays visible. Outside this overlap, adjacent tetrahedra
+can still supply ordinary steps and silhouettes.
 An occluded native contact remains a collision measurement. It supplies
 no selection or voxel readback for the screen pick. The full physical ray
 still reports the first surface and its reading.
@@ -198,6 +210,9 @@ A build drawing only the native window will fail that visibility check.
 For a separate window pass, `python3 @app/test/planet/verify_flight_orbit.py`
 starts from the same paused globe and records startup, motion acknowledgement,
 time to presentation and screenshot readback for the two heights and return.
+Use `--fullscreen` for the same route at full drawable size, `--inspector`
+to compare a second pick on the narrower stage with S01, and `--daylight`
+for a final look along the tangent under the current stellar light.
 
 The control process takes the same physical steps without visiting the
 planet. Compare the archived physical bytes at step 5 of 16 and again at

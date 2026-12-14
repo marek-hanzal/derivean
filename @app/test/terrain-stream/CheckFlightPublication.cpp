@@ -8,6 +8,7 @@
 #include "terrain-stream/CheckFlightRecovery.hpp"
 #include "terrain-stream/CheckFlightReturn.hpp"
 #include "voxel-control/IronMatter.hpp"
+#include "voxel-render/fn/VoxelFaceStorage.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
 #include <chrono>
 #include <cstdio>
@@ -173,7 +174,7 @@ void checkFlightPublication() {
     require(!near->flightTerrain->pages.empty() && near->terrain &&
                 std::ranges::any_of(near->flightTerrain->pages,
                                     [](const auto& page) {
-                                        return page.appearance && !page.appearance->faces.empty() &&
+                                        return page.appearance && render::faceCount(*page.appearance) > 0 &&
                                                !page.excluded.empty();
                                     }),
             "visible 8 metre box has no compact walls with the native window excluded");

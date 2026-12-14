@@ -141,11 +141,12 @@ target("derivean-flight-selection-tests")
     set_kind("binary")
     set_default(false)
     set_warnings("all", "extra")
-    add_files("test/flight-selection/**.cpp", "src/planet/fn/LocalTerrain*.cpp", "src/planet/service/LocalTerrain*.cpp",
+    add_files("test/flight-selection/**.cpp", "src/planet/fn/LocalTerrain*.cpp", "src/planet/service/**.cpp",
+        "src/planet/fn/PlanetSlot.cpp", "src/ui/service/PlanetViewport.cpp",
         "src/mcp/fn/DescribeLocalTerrain*.cpp", "src/mcp/fn/DescribeReading.cpp", "src/mcp/fn/DescribeVoxel.cpp")
     add_includedirs("src", "../@simulation/test", "../@engine/test")
     add_deps("derivean-engine", "derivean-simulation", "derivean-world", "derivean-render")
-    add_packages("libsdl3", "nlohmann_json")
+    add_packages("libsdl3", "rmlui", "nlohmann_json")
     set_targetdir("../.out/app")
 
 target("derivean-voxel-visit-tests")

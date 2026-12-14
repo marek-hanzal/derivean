@@ -1,4 +1,3 @@
-#include "camera/fn/FlightMotion.hpp"
 #include "camera/fn/FlightProjection.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "planet/service/PlanetControl.hpp"
@@ -29,7 +28,7 @@ std::optional<MapState::Camera> submittedCamera(const PlanetFrame* frame, std::u
     const auto& local = *frame->localTerrain;
     if (local.flight && local.flightTerrain && local.snapshot == frame->status.snapshot &&
         local.flight->revision == engine::planetRun::describeRevision(*local.snapshot)) {
-        return engine::camera::flightState(*local.flight);
+        return frame->localTerrain;
     }
     if (frame->localCamera && local.projection) {
         return MapCamera{*frame->localCamera, local.projection};
@@ -52,9 +51,16 @@ PlanetControl::Result PlanetControl::toggleMap() {
             return std::unexpected("Wait for the local camera to appear.");
         }
         // A move and Tab can share a batch. Resume the submitted camera, including heading at either pitch limit.
-        if (const auto* flight = std::get_if<engine::camera::FlightState>(&*camera)) {
-            flight_ = *flight;
-            map_.observer = engine::planetView::Ray{flight->eyeMeters, engine::camera::flightForward(*flight)};
+        if (const auto* submitted = std::get_if<LocalTerrainControl::Frame>(&*camera)) {
+            if (auto restored = localTerrain_.restoreFlight(*submitted); !restored) {
+                return restored;
+            }
+            const auto& flight = *(*submitted)->flight;
+            flight_ = engine::camera::flightState(flight);
+            // Redirect the stream while the flight is still active. The map can finish a delayed
+            // appearance, but a physical commit during the map must never revive the abandoned eye.
+            updateLocalTerrain(read().snapshot);
+            map_.observer = engine::planetView::Ray{flight.eyeMeters, flight.forward};
         } else {
             const auto& local = std::get<MapCamera>(*camera);
             const auto ray = engine::voxelView::cameraRay(*local.projection, 0.5, 0.5);
@@ -83,7 +89,7 @@ PlanetControl::Result PlanetControl::toggleMap() {
         pumpLocalTerrain();
         map_.returningCamera.reset();
         if (flight_) {
-            map_.returningCamera = *flight_;
+            map_.returningCamera = localTerrain_.frame();
         } else if (const auto local = localTerrain_.frame(); local && local->projection) {
             map_.returningCamera = MapCamera{*localTerrain_.camera(), local->projection};
         }

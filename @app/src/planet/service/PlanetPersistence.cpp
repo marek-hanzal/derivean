@@ -1,10 +1,15 @@
 #include "planet/fn/PlanetSlot.hpp"
 #include "planet/service/PlanetControl.hpp"
+#include <utility>
 
 namespace derivean::application {
 using engine::planetStorage::OperationKind;
 
-PlanetControl::PlanetControl() : storage_(run_, engine::planetStorage::planetCodec()) {
+PlanetControl::PlanetControl() : PlanetControl(render::prepareFlightTerrain) {
+}
+
+PlanetControl::PlanetControl(LocalTerrainControl::FlightBuilder build)
+    : storage_(run_, engine::planetStorage::planetCodec()), localTerrain_(std::move(build)) {
 }
 
 void PlanetControl::prepareStorage() {

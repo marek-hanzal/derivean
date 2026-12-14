@@ -4,6 +4,8 @@
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "voxel-collision/fn/CollisionCoordinates.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
+#include "voxel-grid/fn/UniqueVolumePoint.hpp"
+#include "voxel-material/fn/ProjectVoxelMaterial.hpp"
 #include "voxel-stream/schema/Frame.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
@@ -59,13 +61,58 @@ world::Vector3Double pointAlong(const Ray& ray, double distance) {
             std::fma(ray.direction.coordinateZ, distance, ray.originMeters.coordinateZ)};
 }
 
-bool visibleBoundary(const engine::camera::FlightView& view, const Ray& ray, double contactDistanceMeters,
+double outwardComponent(engine::voxelGrid::VoxelFace face, world::Vector3Double direction) {
+    using engine::voxelGrid::VoxelFace;
+    switch (face) {
+    case VoxelFace::negativeX:
+        return -direction.coordinateX;
+    case VoxelFace::positiveX:
+        return direction.coordinateX;
+    case VoxelFace::negativeY:
+        return -direction.coordinateY;
+    case VoxelFace::positiveY:
+        return direction.coordinateY;
+    case VoxelFace::negativeZ:
+        return -direction.coordinateZ;
+    case VoxelFace::positiveZ:
+        return direction.coordinateZ;
+    }
+    return 0;
+}
+
+bool ownsBoundary(const engine::voxelStream::Frame& terrain, const collision::CollisionContact& contact,
+                  std::uint32_t point) {
+    using namespace engine::voxelGrid;
+    if (!terrain.source.material) {
+        return false;
+    }
+    for (const auto& region : terrain.regions) {
+        if (!region.product || !region.product->geometry) {
+            continue;
+        }
+        const auto& geometry = *region.product->geometry;
+        const auto* voxel = findVoxel(geometry, contact.voxel);
+        if (!voxel) {
+            continue;
+        }
+        if (!hasFace(*voxel, contact.face) || uniqueVolumePoint(volumeContributions(geometry, *voxel)) != point) {
+            return false;
+        }
+        // A connected neighbor can supply the texture. Match both witnesses used by VoxelAtlas.
+        const auto material = render::projectVoxelMaterial(geometry, *voxel, *terrain.source.material);
+        return material && *material && (**material).sourcePoint == point;
+    }
+    return false;
+}
+
+bool visibleBoundary(const LocalTerrainFrame& frame, const Ray& ray, const collision::CollisionContact& contact,
                      std::span<const world::SurfaceCrossing> crossings) {
     if (crossings.empty() || crossings.front().distanceMeters > ray.maximumDistanceMeters) {
         return true;
     }
     // Use the same reversed D32 comparison as CompositeFlightVoxel.frag.slang. In particular,
     // a contact rounded just in front of the second surface still fails at equal stored depth.
+    const auto& view = *frame.flight;
     const double forward = world::computeDotProduct(ray.direction, view.forward);
     const auto depth = [&](double distance) {
         const double eyeDepth = view.nearMeters + std::max(0., distance) * forward;
@@ -73,9 +120,26 @@ bool visibleBoundary(const engine::camera::FlightView& view, const Ray& ray, dou
                                   ((view.farMeters - eyeDepth) / (view.farMeters - view.nearMeters)));
     };
     constexpr double diagonalMeters = std::numbers::sqrt3 * engine::voxelGrid::VoxelEdgeMeters;
-    return depth(contactDistanceMeters - diagonalMeters) >= depth(crossings.front().distanceMeters) &&
-           (crossings.size() == 1 || crossings[1].distanceMeters > ray.maximumDistanceMeters ||
-            depth(contactDistanceMeters) > depth(crossings[1].distanceMeters));
+    const double distance = contact.distanceMeters;
+    if (depth(distance - diagonalMeters) < depth(crossings.front().distanceMeters)) {
+        return false;
+    }
+    const auto& first = crossings.front();
+    const auto opposite = std::ranges::find(crossings, !first.entering, &world::SurfaceCrossing::entering);
+    if (opposite == crossings.end() || opposite->distanceMeters > ray.maximumDistanceMeters) {
+        return true;
+    }
+    const auto second = depth(opposite->distanceMeters);
+    if (depth(distance) <= second) {
+        return false;
+    }
+    // A majority-filled cell may advance the rear entry into a narrow gap. Within reach of
+    // both boundaries, the native wall must enter or leave matter just like the first crossing.
+    if (depth(distance + diagonalMeters) <= second) {
+        const double component = outwardComponent(contact.face, ray.direction);
+        return (first.entering ? component < 0 : component > 0) && ownsBoundary(*frame.terrain, contact, first.point);
+    }
+    return true;
 }
 } // namespace
 
@@ -109,8 +173,7 @@ LocalTerrainRayReading readLocalTerrainRay(const LocalTerrainFrame& frame, const
     result.collision = cast(collision::CollisionSurface::matterBoundary);
     result.support = cast(collision::CollisionSurface::verifiedSupport);
     if (!frame.flight || !result.collision.contact ||
-        (result.matter &&
-         visibleBoundary(*frame.flight, ray, result.collision.contact->distanceMeters, result.matter->crossings))) {
+        (result.matter && visibleBoundary(frame, ray, *result.collision.contact, result.matter->crossings))) {
         result.selection = result.collision;
     }
     return result;
