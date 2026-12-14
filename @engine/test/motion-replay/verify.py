@@ -1,4 +1,4 @@
-"""Replay a production file in fresh processes and check the isolated pressure boundary."""
+"""Verify replay, restoration, the isolated pressure limit and six 100 s intervals."""
 
 from pathlib import Path
 import struct
@@ -10,7 +10,7 @@ from time import perf_counter
 
 def verify(binary: Path) -> None:
     with TemporaryDirectory(prefix="motion-replay-", dir=binary.parent) as folder:
-        for action in ("reference", "save", "resume", "limit"):
+        for action in ("reference", "save", "resume", "limit", "long"):
             started = perf_counter()
             subprocess.run([binary, action, folder], check=True, timeout=1800)
             if action == "save":
