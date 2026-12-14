@@ -1,7 +1,11 @@
 #include "refinement-flux/fn/ReadContactFluxes.hpp"
+#include "interaction-transfer/fn/ContactFootprint.hpp"
+#include "interaction-transfer/fn/PartitionContactFluxes.hpp"
+#include "interaction-transfer/schema/SelectedContactFlux.hpp"
 #include "interval/fn/Intervals.hpp"
 #include "interval/schema/Interval.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "material-geometry/schema/SpaceBox.hpp"
 #include "matter-contact/fn/ReadMatterContacts.hpp"
 #include "matter-contact/schema/MatterContactPatch.hpp"
 #include "matter-contact/schema/MatterContactReading.hpp"
@@ -11,6 +15,7 @@
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "sample-time/schema/ExactSeconds.hpp"
 #include "sample-time/schema/PhysicalInterval.hpp"
+#include "spatial-dependency/fn/ClosedSpatialRegion.hpp"
 #include "spatial-index/fn/SpatialIndex.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
@@ -18,7 +23,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <iterator>
 #include <map>
 #include <span>
 #include <string>
@@ -36,6 +40,36 @@ bool finiteRates(const RefinementFlux& flux) {
                return std::isfinite(component.kilogramsPerSquareMeterSecond);
            });
 }
+
+auto contactReadKey(std::uint32_t point, const world::SpaceBox& region) {
+    const auto& lower = region.lowerMeters;
+    const auto& upper = region.upperMeters;
+    return std::tuple{point,
+                      lower.coordinateX,
+                      lower.coordinateY,
+                      lower.coordinateZ,
+                      upper.coordinateX,
+                      upper.coordinateY,
+                      upper.coordinateZ};
+}
+
+using ContactReadings = std::map<decltype(contactReadKey(0, {})), world::MatterContactReading>;
+
+std::expected<const world::MatterContactReading*, std::string> contactReading(ContactReadings& readings,
+                                                                              const world::MatterView& source,
+                                                                              std::uint32_t owner,
+                                                                              const world::SpaceBox& region) {
+    const auto key = contactReadKey(owner, region);
+    auto entry = readings.lower_bound(key);
+    if (entry == readings.end() || entry->first != key) {
+        auto reading = world::readMatterContactsWithExactCentroids(source, owner, region);
+        if (!reading) {
+            return std::unexpected(std::move(reading.error()));
+        }
+        entry = readings.emplace_hint(entry, key, std::move(*reading));
+    }
+    return &entry->second;
+}
 } // namespace
 
 std::expected<std::vector<ContactFluxTransfer>, std::string> readContactFluxes(const world::MatterView& base,
@@ -44,12 +78,17 @@ std::expected<std::vector<ContactFluxTransfer>, std::string> readContactFluxes(c
                                                                                const time::PhysicalInterval& active,
                                                                                std::span<const RefinementFlux> fluxes) {
     const auto activeEnd = active.beginSeconds + active.durationSeconds;
-    std::vector<ContactFluxTransfer> transfers;
-    std::map<std::uint32_t, world::MatterContactReading> contacts;
+    std::vector<SelectedContactFlux> selected;
+    ContactReadings readings;
     for (const auto& flux : fluxes) {
         if (flux.firstPoint == flux.secondPoint || flux.firstPoint >= base->fields->extents.size() ||
             flux.secondPoint >= base->fields->extents.size() || !finiteRates(flux)) {
             return std::unexpected("invalid refinement flux endpoints or density");
+        }
+        if (flux.contact &&
+            (flux.contact->source != base || !refinement::validClosedSpatialRegion(flux.contact->region))) {
+            return std::unexpected(
+                "refinement flux contact requires the current matter view and a finite ordered crop");
         }
         const auto firstBounds = interval::intervalBounds(flux.firstInterval);
         const auto secondBounds = interval::intervalBounds(flux.secondInterval);
@@ -74,43 +113,33 @@ std::expected<std::vector<ContactFluxTransfer>, std::string> readContactFluxes(c
             continue;
         }
         const auto [first, second] = std::minmax(flux.firstPoint, flux.secondPoint);
-        auto contact = contacts.find(first);
-        if (contact == contacts.end()) {
-            auto reading = world::readMatterContactsWithExactCentroids(
-                base, first, world::volumeBounds(base->fields->extents[first]));
-            if (!reading) {
-                return std::unexpected(std::move(reading.error()));
-            }
-            contact = contacts.emplace(first, std::move(*reading)).first;
-        }
-        const auto& patches = contact->second.patches;
-        const auto patch = std::ranges::find(patches, second, &world::MatterContactPatch::oppositePoint);
-        if (patch == patches.end()) {
-            continue;
+        const auto region = flux.contact ? flux.contact->region : world::volumeBounds(base->fields->extents[first]);
+        const auto reading = contactReading(readings, base, first, region);
+        if (!reading) {
+            return std::unexpected(reading.error());
         }
         const double orientation = first == flux.firstPoint ? 1 : -1;
+        std::erase_if(components, [](const auto& component) {
+            return component.kilogramsPerSquareMeterSecond == 0;
+        });
         for (auto& component : components) {
             component.kilogramsPerSquareMeterSecond *= orientation;
         }
-        transfers.push_back(
-            {first, second, begin, end, patch->areaSquareMeters,
-             contact->second.exactCentroidsMeters[static_cast<std::size_t>(std::distance(patches.begin(), patch))],
-             std::move(components), orientation * flux.internalEnergyJoulesPerSquareMeterSecond,
-             orientation * flux.kineticEnergyJoulesPerSquareMeterSecond,
-             world::scaleVector(flux.momentumKilogramMetersPerSecondPerSquareMeterSecond, orientation)});
-    }
-    const auto transferOrder = [](const ContactFluxTransfer& transfer) {
-        return std::tie(transfer.firstPoint, transfer.secondPoint, transfer.beginSeconds, transfer.endSeconds);
-    };
-    std::ranges::sort(transfers, {}, transferOrder);
-    for (std::size_t index = 1; index < transfers.size(); ++index) {
-        const auto& previous = transfers[index - 1];
-        const auto& current = transfers[index];
-        if (previous.firstPoint == current.firstPoint && previous.secondPoint == current.secondPoint &&
-            previous.endSeconds > current.beginSeconds) {
-            return std::unexpected("overlapping refinement flux proposals on one contact");
+        for (std::size_t patch = 0; patch < (*reading)->patches.size(); ++patch) {
+            const auto& contact = (*reading)->patches[patch];
+            if (contact.oppositePoint != second) {
+                continue;
+            }
+            selected.push_back(
+                {{first, second, begin, end, contact.areaSquareMeters, (*reading)->exactCentroidsMeters[patch],
+                  components, orientation * flux.internalEnergyJoulesPerSquareMeterSecond,
+                  orientation * flux.kineticEnergyJoulesPerSquareMeterSecond,
+                  world::scaleVector(flux.momentumKilogramMetersPerSecondPerSquareMeterSecond, orientation)},
+                 exactContactBounds((*reading)->exactPolygonsMeters[patch]),
+                 (*reading)->exactPolygonsMeters[patch],
+                 flux.contact.has_value()});
         }
     }
-    return transfers;
+    return partitionContactFluxes(std::move(selected));
 }
 } // namespace derivean::simulation::transfer::detail
