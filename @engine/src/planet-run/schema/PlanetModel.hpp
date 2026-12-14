@@ -1,0 +1,18 @@
+#pragma once
+#include "planet-run/schema/Configuration.hpp"
+#include "planet-run/schema/Snapshot.hpp"
+#include "sample-time/schema/PreparedSample.hpp"
+#include "work-queue/service/WorkQueue.hpp"
+#include <stop_token>
+
+namespace derivean::engine::planetRun {
+struct PlanetModel {
+    using Snapshot = planetRun::Snapshot;
+    using Result = std::expected<std::shared_ptr<const Snapshot>, std::string>;
+
+    static Result initialize(Configuration configuration, std::uint64_t runIdentity, std::stop_token cancellation,
+                             WorkQueue& queue);
+    static Result advance(const Snapshot& base, const simulation::time::PreparedSample& prepared, WorkQueue& queue);
+};
+
+} // namespace derivean::engine::planetRun
