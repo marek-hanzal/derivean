@@ -118,7 +118,12 @@ void writeSphereCuts(std::ostream& page) {
                              decimal(geometryAreaSquareMeters, 5), decimal(referenceAreaSquareMeters, 5),
                              decimal(geometryAreaSquareMeters - referenceAreaSquareMeters, 5), volumeDifference),
                  cut == 0);
-        page << "<template data-section>";
+        page << "<template data-section";
+        if (referenceRadiusMeters > 0) {
+            // Focus on the upper edge of the reference disk. The browser only changes the viewport.
+            page << std::format(R"( data-detail-viewbox="-0.06 {} 0.12 0.04")", -referenceRadiusMeters - 0.02);
+        }
+        page << '>';
         beginPlot(page, plane, "Plocha řezu z produkčních polygonů a přesná kružnice jednotkové koule");
         writePatches(page, reading, "matter");
         writeReference(page, referenceRadiusMeters);

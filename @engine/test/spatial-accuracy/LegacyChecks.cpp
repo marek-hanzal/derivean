@@ -166,7 +166,7 @@ void checkArchiveAndPublication(const MatterView& uniform, const MatterView& var
     const planetRun::Status status{runIdentity, configuration, 0, planetRun::Phase::paused, {}, changed};
     rejected(planetRestoration::encode(status), "cannot preserve spatial material gradients", "planet save");
     rejected(planetView::project({varying, changed->material, mechanics, reference}, {}, 1),
-             "requires homogeneous material fields", "legacy planet projection");
+             "homogeneous material fields", "legacy planet projection");
 }
 
 void checkConsumers(const thermal::PointLaws& laws) {

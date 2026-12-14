@@ -47,7 +47,8 @@ void checkValue(const char* quantity, double actual, double expected) {
 }
 
 world::Vector3Double placementMeters(std::size_t cube) {
-    return {2.0 * (cube % 4), 2.0 * ((cube / 4) % 4), 2.0 * (cube / 16)};
+    const std::size_t layer = cube / 16;
+    return {2.0 * (cube % 4), 2.0 * ((cube / 4) % 4), 2.0 * layer};
 }
 
 world::MatterView assembleHomogeneousInventory() {

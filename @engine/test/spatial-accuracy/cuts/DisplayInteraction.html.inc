@@ -2,6 +2,7 @@ R"CUTS(<script>
   const element = (identifier) => document.getElementById(identifier);
   const fixture = element('fixture');
   const position = element('position');
+  const detail = element('detail');
   const descriptions = {
     inclined: 'Přerušovaná svislice vyznačuje hranici buněk indexu na X = 1 m. Vrstva má ve směru Z tloušťku 0,05 m na obou stranách. Uvnitř tělesa je průřez podél Y stejný.',
     gap: 'Mezi vrstvami je ve směru Z mezera 0,50 m (od Z = 0,25 do 0,75 m). Tmavá plocha uvnitř obdélníku je změřené prázdno.',
@@ -22,7 +23,17 @@ R"CUTS(<script>
     element('offset').value = data.offset;
     element('plane').textContent = data.plane;
     element('snapshot').textContent = data.snapshot;
-    display(element('section-plot'), content.querySelector('[data-section]'));
+    const section = content.querySelector('[data-section]');
+    const plot = element('section-plot');
+    const detailViewBox = section.dataset.detailViewbox;
+    detail.disabled = !detailViewBox;
+    display(plot, section);
+    if (detail.checked && detailViewBox) {
+      const image = plot.querySelector('svg');
+      image.classList.add('detail');
+      image.setAttribute('viewBox', detailViewBox);
+      image.setAttribute('aria-label', 'Detail 12 × 4 cm u horního okraje, čísla pod grafem platí pro celý řez');
+    }
     element('section-measurements').textContent = data.measurement;
     if (sphere) {
       const density = element('density').querySelector(':checked').value;
@@ -42,11 +53,13 @@ R"CUTS(<script>
     element('thin-legend').hidden = key !== 'inclined';
     element('reference-legend').hidden = !sphere;
     element('sampling').hidden = !sphere;
+    element('detail-control').hidden = !sphere;
     element('charts').classList.toggle('single', !sphere);
     paint();
   }
   fixture.addEventListener('change', selectFixture);
   position.addEventListener('input', paint);
+  detail.addEventListener('change', paint);
   element('density').addEventListener('change', paint);
   selectFixture();
 </script>
