@@ -1,6 +1,7 @@
 #include "LegacyChecks.hpp"
 
 #include "LegacyExecution.hpp"
+#include "PlanetVolumeChecks.hpp"
 #include "gravity-graph/fn/GravityGraph.hpp"
 #include "gravity/fn/Gravity.hpp"
 #include "initial-mixing-material/fn/Material.hpp"
@@ -138,6 +139,8 @@ void checkPublication(const MatterView& varying, const clock::SampleTime& time,
     const auto expected = -2 / (6 * varying->fields->components.front().kilograms);
     compare(reading.velocityMetersPerSecond->coordinateZ, expected, "S01 affine Z velocity in m/s",
             4 * std::numeric_limits<double>::epsilon() * std::abs(expected));
+    const auto local = preparePlanetVolume(varying, {{0, 0, 0}, {0.25, 0.25, 0.25}}, "affine");
+    checkPlanetVolume(varying, local, {{0.0625, 0.0625, 0.0625}, {0.1875, 0.1875, 0.1875}}, 0.125, {0}, "affine");
     planetView::View view{.layer = planetView::Layer::speed, .selection = planetView::Selection{probe}};
     view.section = checked(planetView::makeSection(source, view, 0));
     const auto cut = checked(planetView::project(source, view, 1));
