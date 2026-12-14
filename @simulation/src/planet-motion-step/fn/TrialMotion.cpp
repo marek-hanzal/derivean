@@ -21,6 +21,16 @@ std::unexpected<MotionError> shorten(MotionError error, double durationSeconds) 
     return std::unexpected(std::move(error));
 }
 
+void includeImpact(std::span<MotionWork> accumulated, std::span<const MotionWork> impulses) {
+    for (std::size_t point = 0; point < impulses.size(); ++point) {
+        auto& total = accumulated[point];
+        const auto& addition = impulses[point];
+        total.pressureWorkJoules += addition.pressureWorkJoules;
+        total.pressureImpulseKilogramMetersPerSecond =
+            addVectors(total.pressureImpulseKilogramMetersPerSecond, addition.pressureImpulseKilogramMetersPerSecond);
+    }
+}
+
 std::expected<MotionStage, MotionError> impact(const MotionStage& current, std::uint64_t revision,
                                                const MotionContact& contact, std::span<MotionWork> accumulated,
                                                MaterialProvider material, std::stop_token cancellation,
@@ -45,10 +55,7 @@ std::expected<MotionStage, MotionError> impact(const MotionStage& current, std::
     if (!checked) {
         return std::unexpected(checked.error());
     }
-    for (std::size_t point = 0; point < impulses.size(); ++point) {
-        auto& impulse = accumulated[point].pressureImpulseKilogramMetersPerSecond;
-        impulse = addVectors(impulse, impulses[point].pressureImpulseKilogramMetersPerSecond);
-    }
+    includeImpact(accumulated, impulses);
     return updated;
 }
 
@@ -144,10 +151,7 @@ std::expected<MotionStepTrial, MotionError> trialMotion(const MotionStage& start
             if (!result || !afterImpact) {
                 return result;
             }
-            for (std::size_t point = 0; point < impulses.size(); ++point) {
-                auto& impulse = result->work[point].pressureImpulseKilogramMetersPerSecond;
-                impulse = addVectors(impulse, impulses[point].pressureImpulseKilogramMetersPerSecond);
-            }
+            includeImpact(result->work, impulses);
             auto balance = checkMotionBalance(start.gravity.mechanics, result->end.gravity.mechanics, durationSeconds,
                                               result->work);
             if (!balance) {
