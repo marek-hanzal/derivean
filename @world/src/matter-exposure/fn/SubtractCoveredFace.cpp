@@ -70,8 +70,8 @@ Polygon projectedTriangle(const BoundaryPlane& face, Vector3Double origin, std::
     const auto up = coordinateAxes[(heightAxis + 2) % coordinateAxes.size()];
     Polygon triangle;
     for (auto corner : face.cornersMeters) {
-        triangle.push_back(
-            {Rational(corner.*across) - Rational(origin.*across), Rational(corner.*up) - Rational(origin.*up)});
+        triangle.push_back({rationalCoordinate(corner.*across) - rationalCoordinate(origin.*across),
+                            rationalCoordinate(corner.*up) - rationalCoordinate(origin.*up)});
     }
     return triangle;
 }
@@ -81,9 +81,11 @@ HalfPlane faceHeight(const Polygon& triangle, const BoundaryPlane& face, Vector3
     const auto& first = triangle[0];
     const auto& second = triangle[1];
     const auto& third = triangle[2];
-    const Rational firstHeight = Rational(face.cornersMeters[0].*height) - Rational(origin.*height);
-    const Rational secondHeight = Rational(face.cornersMeters[1].*height) - Rational(face.cornersMeters[0].*height);
-    const Rational thirdHeight = Rational(face.cornersMeters[2].*height) - Rational(face.cornersMeters[0].*height);
+    const Rational firstHeight = rationalCoordinate(face.cornersMeters[0].*height) - rationalCoordinate(origin.*height);
+    const Rational secondHeight =
+        rationalCoordinate(face.cornersMeters[1].*height) - rationalCoordinate(face.cornersMeters[0].*height);
+    const Rational thirdHeight =
+        rationalCoordinate(face.cornersMeters[2].*height) - rationalCoordinate(face.cornersMeters[0].*height);
     const Rational determinant = twiceArea(first, second, third);
     const Rational across = (secondHeight * (third[1] - first[1]) - thirdHeight * (second[1] - first[1])) / determinant;
     const Rational up = ((second[0] - first[0]) * thirdHeight - (third[0] - first[0]) * secondHeight) / determinant;
@@ -94,7 +96,7 @@ Polygon cropToBox(Polygon polygon, const HalfPlane& height, SpaceBox box, Vector
                   std::size_t heightAxis) {
     const auto relative = [&](Vector3Double position, std::size_t axis) -> Rational {
         const auto coordinate = coordinateAxes[axis % coordinateAxes.size()];
-        return Rational(position.*coordinate) - Rational(origin.*coordinate);
+        return rationalCoordinate(position.*coordinate) - rationalCoordinate(origin.*coordinate);
     };
     const auto& lower = box.lowerMeters;
     const auto& upper = box.upperMeters;
@@ -199,12 +201,15 @@ double preciseExposedArea(const ExposedMatterSurface& surface, SpaceBox box) {
         const auto atCorner = [&](bool maximum) {
             const auto acrossBound = (exact.height.across > 0) == maximum ? box.upperMeters : box.lowerMeters;
             const auto upBound = (exact.height.up > 0) == maximum ? box.upperMeters : box.lowerMeters;
-            return valueAt(exact.height, {Rational(acrossBound.*across) - Rational(exact.originMeters.*across),
-                                          Rational(upBound.*up) - Rational(exact.originMeters.*up)});
+            return valueAt(exact.height,
+                           {rationalCoordinate(acrossBound.*across) - rationalCoordinate(exact.originMeters.*across),
+                            rationalCoordinate(upBound.*up) - rationalCoordinate(exact.originMeters.*up)});
         };
         // At an oblique extremum the box and plane can share only a point or an edge.
-        if (atCorner(true) <= Rational(box.lowerMeters.*height) - Rational(exact.originMeters.*height) ||
-            atCorner(false) >= Rational(box.upperMeters.*height) - Rational(exact.originMeters.*height)) {
+        if (atCorner(true) <=
+                rationalCoordinate(box.lowerMeters.*height) - rationalCoordinate(exact.originMeters.*height) ||
+            atCorner(false) >=
+                rationalCoordinate(box.upperMeters.*height) - rationalCoordinate(exact.originMeters.*height)) {
             return 0;
         }
     }

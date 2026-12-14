@@ -91,24 +91,11 @@ Scalar clippedVolume(const Tetrahedron<Scalar>& volume, std::span<const BoxPlane
 
 constexpr std::array coordinates{&Vector3Double::coordinateX, &Vector3Double::coordinateY, &Vector3Double::coordinateZ};
 
-// Represent the input as its exact binary64 significand and a power of two.
-// Build the scale directly, including for subnormals.
 template <typename Scalar> Scalar coordinateValue(double value) {
     if constexpr (std::is_same_v<Scalar, double>) {
         return value;
     } else {
-        if (value == 0) {
-            return 0;
-        }
-        int exponent = 0;
-        const double fraction = std::frexp(value, &exponent);
-        constexpr int digits = std::numeric_limits<double>::digits;
-        const auto significand = static_cast<std::int64_t>(std::ldexp(fraction, digits));
-        const auto scale = powerOfTwo(std::abs(exponent - digits));
-        if (exponent >= digits) {
-            return Scalar(significand * scale);
-        }
-        return Scalar(significand, scale);
+        return rationalCoordinate(value);
     }
 }
 
