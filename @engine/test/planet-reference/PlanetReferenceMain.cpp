@@ -1,15 +1,13 @@
 #include "CornerComparison.hpp"
 #include "Evolution.hpp"
 #include "Projection.hpp"
+#include "Refinement.hpp"
 #include "hydrostatic-balance/fn/PressureForces.hpp"
 #include "initial-planet/fn/InitializePlanet.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
 #include "motion-reference/Conservation.hpp"
 #include "planet-motion/fn/AdvanceMotion.hpp"
-#include "planet-run/fn/ComputeBoundary.hpp"
-#include "planet-run/schema/PlanetModel.hpp"
-#include "sample-time/fn/SampleTimeOperations.hpp"
 #include <chrono>
 #include <cstdio>
 #include <ctime>
@@ -33,40 +31,6 @@ template <class Initialize> auto timed(std::string_view label, Initialize&& init
                  std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(),
                  double(std::clock() - processStart) / CLOCKS_PER_SEC);
     return result;
-}
-
-void compareTime(const hydrostatic::Store::View& sample, std::uint64_t step, std::uint64_t rootIntervals) {
-    const auto expected = simulation::time::deepTimeBoundary(step, rootIntervals);
-    require(expected && sample->time == *expected && sample->matter->fields->revision == step + 1,
-            "publication differs from the exact expected physical boundary");
-}
-
-using RunStatus = planetRun::RunStatus<planetRun::Snapshot>;
-
-void advance(RunStatus& status, WorkQueue& workers, std::size_t initialCount, std::uint64_t step,
-             bool diagnose = false) {
-    planetRun::PlanetModel model;
-    const auto before = status.snapshot ? status.snapshot->sample->matter->fields->extents.size() : 0;
-    const auto start = std::chrono::steady_clock::now();
-    const auto processStart = std::clock();
-    auto next = planetRun::computeBoundary(model, workers, status, {}, {}, false);
-    if (!next && diagnose && status.snapshot) {
-        diagnoseRejectedBoundary(*status.snapshot, deepTimeSeconds / status.configuration.stepCount, step);
-    }
-    status.snapshot = checked(std::move(next));
-    const auto wallSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    const auto cpuSeconds = double(std::clock() - processStart) / CLOCKS_PER_SEC;
-    const auto& snapshot = *status.snapshot;
-    compareTime(snapshot.sample, step, status.configuration.stepCount);
-    const auto& fields = snapshot.sample->matter->fields;
-    require(snapshot.initialPointCount == initialCount && snapshot.material.belongsTo(fields) &&
-                snapshot.reference.fields == fields && snapshot.mechanics.field->fields == fields,
-            "production graph returned a mismatched initial count or derived data from a different revision");
-    std::println("boundary initial={} seed={} amplitude={} k={} revision={} before={} current={} elapsed-s={} "
-                 "wall-s={:.9g} cpu-s={:.9g}",
-                 initialCount, status.configuration.seed, status.configuration.mixingAmplitude, step, fields->revision,
-                 before, fields->extents.size(), snapshot.sample->time.elapsedSeconds.str(), wallSeconds, cpuSeconds);
-    std::fflush(stdout);
 }
 
 void runResolution(unsigned refinement, const spherical::Profile& sphere, WorkQueue& workers, std::uint64_t stepSeconds,
@@ -145,7 +109,7 @@ void runResolution(unsigned refinement, const spherical::Profile& sphere, WorkQu
         require(probe.material.has_value(), "central probe outside matter");
         const auto owner = probe.material->point;
         double energyAllowanceJoules = 0;
-        double longestSeconds = 0;
+        double shortestSeconds = static_cast<double>(stepSeconds);
         for (std::uint64_t step = 1; step <= measuredBoundary; ++step) {
             const auto before = status.snapshot;
             advance(status, workers, initialCount, step, selection != "all");
@@ -157,7 +121,7 @@ void runResolution(unsigned refinement, const spherical::Profile& sphere, WorkQu
                 *before->sample->matter->fields, before->mechanics.potentialEnergyJoules,
                 *status.snapshot->sample->matter->fields, status.snapshot->mechanics.potentialEnergyJoules,
                 motion->elapsedSeconds, motion.get());
-            longestSeconds = std::max(longestSeconds, motion->longestSubstepSeconds);
+            shortestSeconds = std::min(shortestSeconds, motion->shortestSubstepSeconds);
             if (selection == "pair") {
                 compareCorners(comparison, committed, status.snapshot->sample->matter, amplitude, step);
             }
@@ -176,12 +140,15 @@ void runResolution(unsigned refinement, const spherical::Profile& sphere, WorkQu
         motionReference::conservation::check(
             *committed->fields, inventory.potentialJoules, *status.snapshot->sample->matter->fields,
             status.snapshot->mechanics.potentialEnergyJoules, seconds, nullptr, energyAllowanceJoules);
-        return measureEvolution(*status.snapshot, projection, field, inventory, *shells, sphere, committed, seconds,
-                                selection == "all" || selection == "pair" ? longestSeconds : 0);
+        std::shared_ptr<const planetRun::Snapshot> refined;
+        if (selection == "all" || selection == "pair") {
+            refined = refineBoundaries(status, *initial, workers, stepSeconds, shortestSeconds);
+        }
+        return measureEvolution(*status.snapshot, projection, field, inventory, *shells, sphere, refined.get());
     };
     if (selection == "pair") {
         const auto zero = runSeed(42, 0);
-        compareEvolution("42-zero", runSeed(42, simulation::initialMixing::Settings{42}.amplitude), zero, false);
+        compareEvolution("42-zero", runSeed(42, simulation::initialMixing::Settings{42}.amplitude), zero, zero);
         return;
     }
     if (selection != "all") {
@@ -190,12 +157,19 @@ void runResolution(unsigned refinement, const spherical::Profile& sphere, WorkQu
         return;
     }
     const auto zero = runSeed(42, 0);
-    compareEvolution("zero43-zero42", runSeed(43, 0), zero, true);
+    compareEvolution("zero43-zero42", runSeed(43, 0), zero, zero, true);
     const auto first = runSeed(42, simulation::initialMixing::Settings{42}.amplitude);
     const auto second = runSeed(43, simulation::initialMixing::Settings{43}.amplitude);
-    compareEvolution("42-zero", first, zero, false);
-    compareEvolution("43-zero", second, zero, false);
-    compareEvolution("43-42", second, first, false);
+    compareEvolution("42-zero", first, zero, zero);
+    compareEvolution("43-zero", second, zero, zero);
+    compareEvolution("43-42", second, first, zero);
+    const auto weakerFirst = runSeed(42, simulation::initialMixing::Settings{42}.amplitude / 2);
+    const auto weakerSecond = runSeed(43, simulation::initialMixing::Settings{43}.amplitude / 2);
+    compareEvolution("half42-zero", weakerFirst, zero, zero);
+    compareEvolution("half43-zero", weakerSecond, zero, zero);
+    compareEvolution("half43-half42", weakerSecond, weakerFirst, zero);
+    compareEvolution("42-half42", first, weakerFirst, zero);
+    compareEvolution("43-half43", second, weakerSecond, zero);
 }
 } // namespace
 
