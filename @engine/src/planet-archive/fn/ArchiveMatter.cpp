@@ -1,6 +1,5 @@
 #include "planet-archive/fn/ArchiveMatter.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
-#include "matter-field/fn/MaterialField.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "planet-archive/fn/ArchiveNumbers.hpp"
 #include <algorithm>
@@ -43,7 +42,7 @@ std::expected<MaterialCounts, std::string> validateArchiveMatter(const Archive& 
     }
     const auto& [revision, extents, componentOffsets, components, energy, momentum, gradientRanges, gradients] =
         *archive.matter;
-    if (world::hasMaterialFieldGradients(*archive.matter)) {
+    if (!gradientRanges.empty() || !gradients.empty()) {
         return std::unexpected("Planet archive version 1 cannot preserve spatial material gradients");
     }
     const auto points = extents.size();
@@ -72,7 +71,7 @@ std::expected<void, std::string> appendArchiveMatter(std::vector<std::byte>& byt
                                                      std::span<const std::size_t> layerByPoint) {
     // Decomposition makes an added authoritative member require an explicit persistence decision.
     const auto& [revision, extents, componentOffsets, components, energy, momentum, gradientRanges, gradients] = matter;
-    if (world::hasMaterialFieldGradients(matter)) {
+    if (!gradientRanges.empty() || !gradients.empty()) {
         return std::unexpected("Planet archive version 1 cannot preserve spatial material gradients");
     }
     for (std::size_t point = 0; point < extents.size(); ++point) {
@@ -107,7 +106,7 @@ std::expected<void, std::string> takeArchiveMatter(std::span<const std::byte>& b
         if (componentCount == 0 || componentCount > componentBytes.size() / componentRecordBytes) {
             return std::unexpected("Invalid component range at point " + std::to_string(point));
         }
-        auto& [extent, components, energy, momentum] = points.emplace_back();
+        auto& [extent, components, energy, momentum, gradients] = points.emplace_back();
         for (auto& corner : extent.cornersMeters) {
             corner = takeVector(pointsBytes);
         }
