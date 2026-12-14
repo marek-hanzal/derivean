@@ -50,13 +50,17 @@ PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::ui
                      std::move(initial->material),
                      std::move(initial->mechanics),
                      std::move(initial->layerByPoint),
-                     {}});
+                     {},
+                     initial->version});
 }
 
 PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation::time::PreparedSample& prepared,
                                          WorkQueue& queue) {
     if (!base.sample || !base.sample->matter || !base.sample->matter->fields) {
         return std::unexpected("Planet step requires a committed sample");
+    }
+    if (!base.material.belongsTo(base.sample->matter->fields)) {
+        return std::unexpected("S04 material does not belong to this planet inventory");
     }
     // S03 publishes privately until the derived columns have been rebound and verified.
     seededPlanet::Store store{*base.sample};
@@ -82,6 +86,7 @@ PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation:
     }
     auto next = base;
     next.sample = std::move(attempt.published);
+    next.material.source = next.sample->matter->fields;
     next.mechanics.field = std::move(*field);
     return describe(std::move(next));
 }

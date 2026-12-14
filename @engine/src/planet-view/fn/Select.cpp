@@ -22,13 +22,13 @@ std::expected<Selection, std::string> firstBoundary(const Source& source, const 
 }
 
 std::expected<Selection, std::string> depthOrigin(const Source& source, const Selection& selection) {
-    if (selection.surfaceRay) {
+    if (selection.surfaceRay && selection.surfaceAnchorMeters) {
         const auto& ray = *selection.surfaceRay;
         const auto reading = world::readSurfaceRay(source.matter, ray.originMeters, ray.direction);
         if (!reading) {
             return std::unexpected(reading.error());
         }
-        const auto anchor = selection.surfaceAnchorMeters.value_or(selection.positionMeters);
+        const auto anchor = *selection.surfaceAnchorMeters;
         if (std::ranges::find(reading->crossings, anchor, &world::SurfaceCrossing::positionMeters) !=
             reading->crossings.end()) {
             return Selection{anchor, ray, selection.centerDirection, anchor};

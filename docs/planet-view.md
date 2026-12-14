@@ -51,14 +51,21 @@ physical spans W and H in metres, the point on the image plane is
   On polygon edges, numerical clipping and raster edge ownership can differ
   from an exact point query. Compare interior pixel centers. Very thin polygons
   can collapse at display precision.
-- Use `makeSection` to open or redirect a cut. With a selection, the radial
-  line through it forms the vertical axis. At C the retained outward direction
+- Use `makeSection` to open or redirect a cut. On opening a cut through
+  a selection, its radial line forms the vertical axis. At C the retained outward direction
   supplies this axis. Angle zero uses screen right projected onto the tangent
   plane, falling back to projected screen up when the first projection loses
   more than half its squared length. With no selection, angle zero follows
-  the globe image plane. Positive angles rotate screen right about the
-  vertical axis. Picking in a cut leaves its axes and zoom intact. Resetting
-  `View.section` restores the globe camera.
+  the globe image plane. Picking within the cut preserves its axes and zoom.
+  A subsequent turn rotates both axes about the selected radius, keeping
+  its projection fixed. Resolve each axis vector into its parallel part
+  and a perpendicular part v. Keep the parallel part and rotate v to
+  `cos(angle change) v + sin(angle change) (axis × v)`. The starting axes
+  and angle stay fixed for that turn, so returning to the starting angle
+  restores both axes exactly. A new point outside the plane reopens the
+  cut through that point. The dot product of the radial and normal unit
+  vectors allows 64 binary64 machine epsilons for basis roundoff.
+  Resetting `View.section` restores the globe camera.
 - A marker must lie in the viewport, on the cut or visible past the nearest
   globe surface. Its projection allows 128 binary64 machine epsilons times the
   full camera depth for round trips through the screen basis. This tolerance
@@ -69,12 +76,14 @@ physical spans W and H in metres, the point on the image plane is
 A [selection](../@engine/src/planet-view/schema/Selection.hpp) retains XYZ
 in the fixed planetary frame, in metres. A picked boundary also remembers
 its ray and original intersection. On each [inspection](../@engine/src/planet-view/fn/Inspect.cpp)
-a fresh crossing at exactly the selected XYZ supplies the material on the
-occupied side and zero depth. This gives a one-sided surface reading even if
+a fresh crossing at exactly the retained anchor supplies the material on the
+occupied side and zero depth only when the selected XYZ equals that anchor. This gives a one-sided surface reading even if
 the rounded position falls in vacuum. A direct XYZ query always follows
 [S01 point ownership](matter.md#precision-and-reproducibility). It can differ
 at a contact. If the boundary moves away, the original XYZ remains fixed
-and is read again, including when it becomes empty.
+and is read again, including when it becomes empty. After a depth change or
+a lost anchor, the reading has no crossings. The original ray remains in the
+selection for a possible return to the same exposed surface at depth zero.
 
 Signed height uses the shared equal-volume reference at any position.
 Measured depth in occupied matter follows the current connected interval

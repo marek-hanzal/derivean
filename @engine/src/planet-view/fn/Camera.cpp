@@ -51,37 +51,83 @@ double enclosingRadiusMeters(const Source& source) {
     }
     return std::sqrt(squaredRadius);
 }
+
+constexpr double basisTolerance = 64 * std::numeric_limits<double>::epsilon();
+
+bool validSection(const Section& section) {
+    return validZoom(section.zoom) && std::isfinite(section.angleRadians) &&
+           std::abs(world::computeVectorLengthSquared(section.right) - 1) <= basisTolerance &&
+           std::abs(world::computeVectorLengthSquared(section.up) - 1) <= basisTolerance &&
+           std::abs(world::computeDotProduct(section.right, section.up)) <= basisTolerance;
+}
+
+Section turnSection(const Section& section, world::Vector3Double axis, double angleRadians) {
+    if (angleRadians == section.angleRadians) {
+        return section;
+    }
+    const auto start = section.rotation && section.rotation->axis == axis
+                           ? *section.rotation
+                           : SectionRotation{axis, section.right, section.up, section.angleRadians};
+    constexpr double turn = 2 * std::numbers::pi;
+    const auto [cosine, sine] =
+        unitCircle(std::remainder(angleRadians, turn) - std::remainder(start.angleRadians, turn));
+    if (cosine == 1 && sine == 0) {
+        return {start.right, start.up, angleRadians, section.zoom, start};
+    }
+    // Rotate the component transverse to the selected radius, preserving the site's screen coordinates.
+    const auto rotate = [&](world::Vector3Double vector) {
+        const auto parallel = world::scaleVector(axis, world::computeDotProduct(axis, vector));
+        const auto transverse = world::subtractVectors(vector, parallel);
+        const auto perpendicular = world::computeCrossProduct(axis, transverse);
+        return world::addVectors(parallel, world::addVectors(world::scaleVector(transverse, cosine),
+                                                             world::scaleVector(perpendicular, sine)));
+    };
+    const auto right = world::normalizeVector(rotate(start.right));
+    const auto normal = world::normalizeVector(world::orientedAreaVector(right, rotate(start.up)));
+    return {right, world::computeCrossProduct(normal, right), angleRadians, section.zoom, start};
+}
 } // namespace
 
 std::expected<Section, std::string> makeSection(const Source& source, const View& view, double angleRadians) {
     if (auto valid = validateSource(source); !valid) {
         return std::unexpected(valid.error());
     }
-    const double zoom = view.section ? view.section->zoom : 1;
-    if (!std::isfinite(angleRadians) || !validZoom(zoom) || !validGlobe(view)) {
+    if (!std::isfinite(angleRadians) || !validGlobe(view) || (view.section && !validSection(*view.section))) {
         return std::unexpected("invalid section angle or camera");
     }
 
     auto right = globeRight(view);
-    auto up = world::computeCrossProduct(globeDirection(view), right);
-    if (view.selection) {
-        const auto radius = world::subtractVectors(view.selection->positionMeters, source.reference.centerOfMassMeters);
-        const auto radial = radius == world::Vector3Double{} ? view.selection->centerDirection : radius;
-        const auto axis = world::normalizeVector(radial);
-        if (!world::finitePosition(axis) || !(world::computeVectorLengthSquared(axis) > 0)) {
-            return std::unexpected("section requires a finite selection axis through the center");
+    const auto up = world::computeCrossProduct(globeDirection(view), right);
+    const auto radius =
+        view.selection ? world::subtractVectors(view.selection->positionMeters, source.reference.centerOfMassMeters)
+                       : world::Vector3Double{};
+    const bool atCenter = radius == world::Vector3Double{};
+    const auto outward = view.selection ? view.selection->centerDirection : up;
+    const auto axis = world::normalizeVector(atCenter ? outward : radius);
+    if (!world::finitePosition(axis) || !(world::computeVectorLengthSquared(axis) > 0)) {
+        return std::unexpected("section requires a finite selection axis through the center");
+    }
+
+    if (view.section) {
+        const auto& section = *view.section;
+        const auto normal = world::orientedAreaVector(section.right, section.up);
+        if (std::abs(world::computeDotProduct(normal, axis)) <= basisTolerance) {
+            return turnSection(section, axis, angleRadians);
         }
-        // Choose a well-conditioned tangent even when the selected radius is parallel to screen right.
+        if (atCenter) {
+            return turnSection(section, section.up, angleRadians);
+        }
+    }
+
+    // Only opening a cut or selecting a site outside its plane needs a fresh basis.
+    if (view.selection) {
         const auto tangent = world::projectOntoTangentPlane(right, axis);
         right = world::computeVectorLengthSquared(tangent) >= 0.5
                     ? world::normalizeVector(tangent)
                     : world::normalizeVector(world::projectOntoTangentPlane(up, axis));
-        up = axis;
     }
-    const auto perpendicular = world::computeCrossProduct(up, right);
-    const auto [cosine, sine] = unitCircle(angleRadians);
-    return Section{world::addVectors(world::scaleVector(right, cosine), world::scaleVector(perpendicular, sine)), up,
-                   angleRadians, zoom};
+    const double zoom = view.section ? view.section->zoom : 1;
+    return turnSection({right, axis, 0, zoom}, axis, angleRadians);
 }
 
 std::expected<Camera, std::string> makeCamera(const Source& source, const View& view, double aspectRatio) {
@@ -99,11 +145,7 @@ std::expected<Camera, std::string> makeCamera(const Source& source, const View& 
         zoom = section.zoom;
         right = section.right;
         toward = world::orientedAreaVector(right, section.up);
-        constexpr double tolerance = 64 * std::numeric_limits<double>::epsilon();
-        if (!validZoom(zoom) || !std::isfinite(section.angleRadians) ||
-            !(std::abs(world::computeVectorLengthSquared(right) - 1) <= tolerance) ||
-            !(std::abs(world::computeVectorLengthSquared(section.up) - 1) <= tolerance) ||
-            !(std::abs(world::computeDotProduct(right, section.up)) <= tolerance)) {
+        if (!validSection(section)) {
             return std::unexpected("invalid section basis, angle or zoom");
         }
     }
