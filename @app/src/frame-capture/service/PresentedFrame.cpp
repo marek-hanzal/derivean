@@ -42,13 +42,15 @@ SDL_GPUTexture* PresentedFrame::prepare(SDL_GPUDevice* device, SDL_GPUTextureFor
     return texture_;
 }
 
-void PresentedFrame::present(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* destination) const {
-    // Swapchain textures are write-only. Present the exact composited target with a 1:1 blit.
+void PresentedFrame::present(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* destination, std::uint32_t width,
+                             std::uint32_t height) const {
+    // Swapchain textures are write-only. Use a 1:1 blit unless a resize raced acquisition.
     SDL_GPUBlitInfo information{};
     information.source.texture = texture_;
     information.source.w = width_;
     information.source.h = height_;
-    information.destination = information.source;
+    information.destination.w = width;
+    information.destination.h = height;
     information.destination.texture = destination;
     information.load_op = SDL_GPU_LOADOP_DONT_CARE;
     information.filter = SDL_GPU_FILTER_NEAREST;

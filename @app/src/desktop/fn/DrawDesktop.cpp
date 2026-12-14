@@ -54,11 +54,13 @@ DesktopFrameResult presentWindow(SDL_Window* window, SDL_GPUCommandBuffer* comma
     if (!SDL_WaitAndAcquireGPUSwapchainTexture(commands, window, &swapchain, &acquiredWidth, &acquiredHeight)) {
         return DesktopFrameResult::Failed;
     }
-    if (!swapchain || width != acquiredWidth || height != acquiredHeight) {
+    if (!swapchain) {
         return DesktopFrameResult::Retry;
     }
-    frame.present(commands, swapchain);
-    return DesktopFrameResult::Complete;
+    // An acquired image must be submitted. Cover it even if the window changed size during recording.
+    frame.present(commands, swapchain, acquiredWidth, acquiredHeight);
+    return width == acquiredWidth && height == acquiredHeight ? DesktopFrameResult::Complete
+                                                              : DesktopFrameResult::Retry;
 }
 
 } // namespace
