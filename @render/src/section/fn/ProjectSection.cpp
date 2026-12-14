@@ -1,5 +1,4 @@
 #include "material-geometry/fn/VolumeGeometry.hpp"
-#include "matter-field/fn/MaterialField.hpp"
 #include "matter-field/fn/UniformComponentDensities.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "section/fn/ProjectThermalSurface.hpp"
@@ -99,8 +98,8 @@ std::expected<std::vector<SDL_Vertex>, std::string> projectFieldSection(const wo
     if (section.fields.get() != &fields || colorsByPoint.size() != fields.extents.size()) {
         return std::unexpected("field section needs one color per point of the same committed fields");
     }
-    if (world::hasMaterialFieldGradients(fields)) {
-        return std::unexpected("Legacy field section colors require homogeneous material fields");
+    if (simulation::thermal::hasThermodynamicFieldGradients(fields.fieldGradients)) {
+        return std::unexpected("Field section colors require uniform component and internal energy densities");
     }
     if (!validViewport(viewport)) {
         return std::unexpected("field section requires a finite viewport with positive dimensions");

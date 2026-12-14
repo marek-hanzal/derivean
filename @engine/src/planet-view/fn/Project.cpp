@@ -61,11 +61,14 @@ std::expected<Projection, std::string> project(const Source& source, const View&
     if (source.material.empty()) {
         return std::unexpected("planet projection needs thermodynamic measurements");
     }
-    if (view.layer < Layer::iron || view.layer > Layer::gravity) {
+    if (view.layer < Layer::iron || view.layer > Layer::speed) {
         return std::unexpected("unknown section layer");
     }
     Projection result{source.matter->fields, *camera, {}, scaleFor(view.layer), {}, {}};
     if (view.section) {
+        if (requiresAcceleration(view.layer) && !source.motion()) {
+            return std::unexpected("no endpoint acceleration for this section");
+        }
         auto section = world::readSection(source.matter, sectionPlane(*camera));
         if (!section) {
             return std::unexpected(section.error());
