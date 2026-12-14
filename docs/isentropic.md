@@ -72,13 +72,23 @@ bracket fails. The [Fe exclusion](thermodynamics.md#component-contract) prevents
 a solution inside a gap. No tolerance extends a pressure or temperature limit,
 widens a jump, or substitutes the nearest endpoint for a missing state.
 
-Recompute the entropy after selecting the phases. Allow 16 binary64 epsilons
-times the larger absolute specific entropy at the ends of the original branch
-or jump. This covers the products, compensated sums, division and endpoint
-interpolation on the tested scales, including a target near zero. Return the
-computed entropy. Precision lost by cancellation between much larger component
-origins can still cause rejection. The numerical budget supplies no experimental
-uncertainty estimate.
+Recompute the entropy after selecting the phases. The [roundoff budget](../@simulation/src/isentropic/fn/EntropyResolution.hpp)
+allows 16 binary64 epsilons for the products, compensated sums, division and
+endpoint interpolation. On a continuous branch multiply by the larger absolute
+specific entropy at its original ends. At a jump use the mass-weighted sum of
+the larger absolute endpoint entropy of each component, before cancellation.
+Only an in-range target can reach this check.
+
+Changing the reference can put the target at zero. Once two supported interior
+samples on the same branch bracket it at adjacent binary64 temperatures, the
+law can supply no intermediate temperature. Re-evaluate the nearer entropy.
+Limit the residual to half the measured entropy step and independently to
+16 epsilons times T times the original branch slope Δs/ΔT, using the higher
+adjacent T. This last scale estimates cₚ in J/(kg K) by a secant, independent
+of a constant reference shift. It limits acceptance even if an unlisted jump
+gives a large local entropy step. Never apply this resolution across an
+endpoint, a rejected sample or a phase transition. Return the computed entropy.
+The numerical budget supplies no experimental uncertainty estimate.
 
 ## Reproducible checks
 
@@ -106,6 +116,14 @@ Run `mise run test-core --only isentropic --only iron --only mixture`, then
   uses the [S04 budgets](mixture.md#numerical-scope). Check each pressure
   at offsets −2, 0 and +2 Pa. Pure Fe inputs spanning the excluded temperatures
   must fail for entropy, enthalpy, shell queries and inventory recovery.
+- [The zero-reference control](../@simulation/test/isentropic/Resolution.cpp)
+  subtracts each component's 0 Pa, 2400 K entropy from all of its phases.
+  For 1 kg of the 30/70 mixture sweep 19.130 to 19.280 GPa in 1 MPa steps.
+  At 19.157 GPa the entropy changes from −3.332 × 10⁻¹² to +1.410 × 10⁻¹²
+  J/(kg K) across one binary64 temperature step near 2987.653469 K.
+  Compare against the unshifted result with the same direct isentrope
+  tolerances as the Fe intersection test. The additional 10⁻¹³ kg phase
+  budget covers the change of melt partition over these temperature steps.
 - [Production probes](../@simulation/test/isentropic/Coverage.cpp) check
   the low-pressure vapor limits to 1 Pa, the common pressure ceiling and the
   160 GPa jump. Subtract the entire Fe entropy before solving for the silicate

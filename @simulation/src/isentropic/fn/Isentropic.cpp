@@ -1,11 +1,10 @@
 #include "isentropic/fn/Isentropic.hpp"
-#include "isentropic/schema/EntropySample.hpp"
+#include "isentropic/fn/EntropyResolution.hpp"
 #include "mixture/fn/BracketTrial.hpp"
 #include "mixture/fn/ComponentStates.hpp"
 #include <algorithm>
 #include <cmath>
 #include <format>
-#include <limits>
 
 namespace derivean::simulation::thermodynamics {
 namespace isentropic {
@@ -94,10 +93,6 @@ Result<void> resolveTransition(const Composition& composition, EntropySample& po
     return {};
 }
 
-double entropyTolerance(double lower, double upper) {
-    return 16 * std::numeric_limits<double>::epsilon() * std::max(std::abs(lower), std::abs(upper));
-}
-
 Result<ThermodynamicState> report(const Composition& composition, double pressurePascals, const EntropySample& point,
                                   double target, double tolerance) {
     const auto balance = mixture::sumContributions(composition, point.equilibria);
@@ -105,7 +100,7 @@ Result<ThermodynamicState> report(const Composition& composition, double pressur
         return std::unexpected(balance.error());
     }
     const double actual = balance->entropyJoulesPerKelvin / composition.kilograms;
-    if (std::abs(actual - target) > tolerance) {
+    if (!std::isfinite(tolerance) || std::abs(actual - target) > tolerance) {
         return std::unexpected(ThermodynamicError{
             numericalFailure, std::format("Computed {} J/(kg K) at {} K exceeds residual budget {} J/(kg K)", actual,
                                           point.temperatureKelvin, tolerance)});
@@ -149,6 +144,17 @@ Result<ThermodynamicState> solveBranch(const Composition& composition, double pr
             upper = entropy;
         }
     }
+    const double resolution = adjacentTolerance(colder, hotter, minimumKelvin, maximumKelvin, lower, upper);
+    const double lowerDistance = target - lower;
+    const double upperDistance = upper - target;
+    if (resolution > 0 && std::min(lowerDistance, upperDistance) <= resolution) {
+        const auto nearest =
+            sample(composition, pressurePascals, lowerDistance < upperDistance ? minimumKelvin : maximumKelvin);
+        if (!nearest) {
+            return std::unexpected(nearest.error());
+        }
+        return report(composition, pressurePascals, *nearest, target, resolution);
+    }
     return std::unexpected(ThermodynamicError{
         numericalFailure, std::format("No resolved entropy root between {} and {} K, bracket [{}, {}] J/(kg K)",
                                       minimumKelvin, maximumKelvin, lower, upper)});
@@ -180,10 +186,11 @@ Result<ThermodynamicState> solve(const Composition& composition, double pressure
                 std::format("Non-increasing entropy between {} and {} K", previous->temperatureKelvin, temperature)});
         }
         if (target >= lower && target <= upper) {
+            const double tolerance = transitionTolerance(composition, *point);
             if (auto resolved = resolveTransition(composition, *point, target); !resolved) {
                 return std::unexpected(std::move(resolved.error()));
             }
-            auto state = report(composition, pressurePascals, *point, target, entropyTolerance(lower, upper));
+            auto state = report(composition, pressurePascals, *point, target, tolerance);
             if (!state) {
                 return state;
             }
