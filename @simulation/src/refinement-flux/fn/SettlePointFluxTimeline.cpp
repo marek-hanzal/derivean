@@ -31,11 +31,11 @@ std::expected<world::MaterialPointInput, std::string> settlePointFluxTimeline(co
                                                                               const PointFluxTimeline& timeline) {
     const auto components = world::pointComponents(fields, point);
     const auto gradients = world::pointFieldGradients(fields, point);
-    const world::MaterialPointInput initial{fields.extents[point],
-                                            {components.begin(), components.end()},
-                                            fields.internalEnergyJoules[point],
-                                            fields.momentumKilogramMetersPerSecond[point],
-                                            {gradients.begin(), gradients.end()}};
+    world::MaterialPointInput initial{fields.extents[point],
+                                      {components.begin(), components.end()},
+                                      fields.internalEnergyJoules[point],
+                                      fields.momentumKilogramMetersPerSecond[point],
+                                      {gradients.begin(), gradients.end()}};
     if (timeline.rateBoundaries.empty()) {
         return initial;
     }
