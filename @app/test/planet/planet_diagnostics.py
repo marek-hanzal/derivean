@@ -2,6 +2,7 @@
 
 import math
 import statistics
+import sys
 import time
 
 from diagnostic_archives import close_inventory
@@ -68,7 +69,7 @@ class Diagnostic:
             assert result["instant"][field] == state[field], (field, result, state)
         self.current = result
 
-    def interval(self, result, state, previous=None):
+    def interval(self, result, state, previous=None, previous_report=None):
         interval = result["lastInterval"]
         if previous is None:
             unavailable(interval)
@@ -84,16 +85,37 @@ class Diagnostic:
         counts = {field: checked_unsigned(value) for field, value in execution.items() if field not in ("scope", "availability")}
         assert counts["acceptedIntervals"] > 0, counts
         assert counts["refinedParents"] == state["pointCount"] - previous["pointCount"], counts
+        assert counts["spatialRepairs"] == int(counts["refinedParents"] > 0), counts
         for field, reason in (
             ("contactTransfers", "mechanismInactive"),
             ("externalWork", "mechanismInactive"),
-            ("gravitationalPotentialEnergyChange", "outsideEndpointBalance"),
             ("subintervalBalances", "evidenceNotRetained"),
             ("spatialPrecision", "errorEstimateNotRetained"),
         ):
             assert interval[field] == {"availability": "unavailable", "reason": reason}, (field, interval)
+        start_estimate = None
+        if previous_report and previous_report["cursor"] == cursor(previous):
+            start_estimate = potential_estimate(previous_report)
+        self.check_potential_change(result, start_estimate, counts["refinedParents"])
+
+    def check_potential_change(self, result, start, refined_parents):
+        change = result["lastInterval"]["gravitationalPotentialEnergyChange"]
+        assert change["availability"] == "available" and change["valueKind"] == "numericalEstimateDifference", change
+        joules = change["joules"]
+        allowance = change["remapAllowanceJoules"]
+        if refined_parents:
+            assert 0 < abs(joules) <= allowance < math.inf, change
+            if start is not None:
+                # The independently stated bound in docs/planet-adaptation.md applies to the start estimate.
+                expected_allowance = (2e-4 + 1e-10 + 1024 * sys.float_info.epsilon) * abs(start)
+                close_inventory("S05 remap", "allowance J", allowance, expected_allowance)
+        else:
+            assert joules == 0 and allowance is None, change
+        if start is not None:
+            assert joules == potential_estimate(result) - start, (change, start, potential_estimate(result))
 
     def boundary(self, game, state, previous=None):
+        previous_report = self.current
         result = self.read(game, None if previous is None else cursor(previous))
         self.check_instant(result, state)
         if previous is None:
@@ -107,7 +129,7 @@ class Diagnostic:
             assert result["lastInterval"]["reason"] == "dayTimeBoundary", result
         else:
             assert result["continuity"]["status"] == "adjacent", result
-            self.interval(result, state, previous)
+            self.interval(result, state, previous, previous_report)
         repeated = self.read(game, result["cursor"])
         assert repeated == {**result, "continuity": {"status": "unchanged"}}, (result, repeated)
 
@@ -171,10 +193,16 @@ class Diagnostic:
             assert group[field] == reference[field], (name, field, group[field], reference[field])
         close_inventory(name, "resolved kinetic J", motion["kineticEnergyJoules"], reference["kineticEnergyJoules"])
         check_thermodynamics(observed["thermodynamics"], reference["massKilograms"])
-        gravity = observed["gravitationalPotentialEnergy"]
-        assert gravity["availability"] == "available" and math.isfinite(gravity["joules"]) and gravity["joules"] < 0
+        potential_estimate(self.current)
         if previous is not None and self.current["lastInterval"]["availability"] == "available":
             compare_delta(name, self.current["lastInterval"]["endpointBalance"], reference, previous)
+
+
+def potential_estimate(result):
+    gravity = result["instant"]["inventory"]["gravitationalPotentialEnergy"]
+    assert gravity["availability"] == "available" and gravity["valueKind"] == "numericalEstimate", gravity
+    assert math.isfinite(gravity["joules"]) and gravity["joules"] < 0, gravity
+    return gravity["joules"]
 
 
 def component_masses(records):
@@ -187,6 +215,7 @@ def component_masses(records):
 def check_thermodynamics(thermodynamics, total_mass):
     assert thermodynamics["availability"] == "available", thermodynamics
     assert thermodynamics["scope"] == "committedOccupiedVolumeEstimates", thermodynamics
+    assert thermodynamics["valueKind"] == "modelEstimate", thermodynamics
     assert thermodynamics["measurementOrExtrapolation"] == {"availability": "unavailable", "reason": "provenanceNotRetained"}
     close_inventory("thermodynamics", "coveredMassKilograms", thermodynamics["coveredMassKilograms"], total_mass)
     for variable in ("temperatureKelvin", "pressurePascals"):
