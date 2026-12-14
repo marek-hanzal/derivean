@@ -74,7 +74,7 @@ std::string labelsForPair(const std::array<Panel, 2>& panels, double metersPerPi
     text(document, 40, 16, "accent", "DeRivean   /   S07     " + title);
     text(document, 38, 42, "title", "Žhavá kamenná planeta");
     text(document, 536, 20, "number",
-         decimal(std::format("{:.6g} × 10²⁴ kg   {:.0f} % Fe   {:.0f} % Mg₂SiO₄", mass / 1e24,
+         decimal(std::format("{:.8g} × 10²⁴ kg   {:.0f} % Fe   {:.0f} % Mg₂SiO₄", mass / 1e24,
                              100 * balance.ironMassKilograms / mass, 100 * balance.silicateMassKilograms / mass)));
     text(document, 536, 59, "number",
          std::format("{} čtyřstěnů     čas 0 s", reference.matter->fields->extents.size()));
