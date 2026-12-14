@@ -1,3 +1,4 @@
+#include "material-geometry/fn/BoxBounds.hpp"
 #include "material-geometry/fn/Orientation.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include <algorithm>
@@ -80,5 +81,50 @@ bool interiorsIntersect(const MaterialVolume& first, const MaterialVolume& secon
         }
     }
     return true;
+}
+
+bool separatedByBoxEdge(const MaterialVolume& volume, SpaceBox box) {
+    for (const auto& edge : edges(volume)) {
+        for (std::size_t axis = 0; axis < coordinateAxes.size(); ++axis) {
+            const auto across = coordinateAxes[(axis + 1) % coordinateAxes.size()];
+            const auto up = coordinateAxes[(axis + 2) % coordinateAxes.size()];
+            const auto& [start, end] = edge;
+            // Box direction crossed with the material edge has normal components
+            // (-edgeUp, edgeAcross) in this cyclic basis. Coordinate axes were tested by the bounds.
+            if (start.*across == end.*across || start.*up == end.*up) {
+                continue;
+            }
+            const auto coordinate = coordinateAxes[axis];
+            Vector3Double unitDirection{};
+            unitDirection.*coordinate = 1;
+            auto projectedEdge = edge;
+            projectedEdge[0].*coordinate = projectedEdge[1].*coordinate = 0;
+            auto minimum = box.lowerMeters;
+            auto maximum = box.upperMeters;
+            if (end.*up > start.*up) {
+                std::swap(minimum.*across, maximum.*across);
+            }
+            if (end.*across < start.*across) {
+                std::swap(minimum.*up, maximum.*up);
+            }
+            bool below = true;
+            bool above = true;
+            for (auto corner : volume.cornersMeters) {
+                // The eliminated coordinate has no influence on the determinant or its scale.
+                minimum.*coordinate = maximum.*coordinate = corner.*coordinate;
+                below =
+                    below && orientationSign({Vector3Double{}, unitDirection}, projectedEdge, {minimum, corner}) <= 0;
+                above =
+                    above && orientationSign({Vector3Double{}, unitDirection}, projectedEdge, {maximum, corner}) >= 0;
+                if (!below && !above) {
+                    break;
+                }
+            }
+            if (below || above) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 } // namespace derivean::world
