@@ -11,6 +11,8 @@
 #include <limits>
 
 namespace derivean::simulation::test {
+void checkRepeatedMotionWork(int& failures, const world::MatterView& start);
+
 namespace {
 using namespace motionFixtures;
 constexpr double lighterKilograms = 0x1p73;
@@ -104,6 +106,18 @@ void checkParallelIron(int& failures) {
         if (!start) {
             return;
         }
+        if (speed == 8192.) {
+            checkRepeatedMotionWork(failures, *start);
+        }
+        // At 20 microseconds the binding energy discrepancy exceeds the actual exchange
+        // limit at rest. Opposing translational powers must not mask that loss.
+        const auto shortStep =
+            motion::advanceMotion(*start, 1, 20.e-6, motion::recoverMotionMaterial, {}, {.maximumSubsteps = 1});
+        requireSimulationCondition(
+            failures,
+            !shortStep && (shortStep.error().reason.contains("potential energy") ||
+                           shortStep.error().reason.contains("kinetic energy")),
+            std::format("unresolved iron work at {} m/s normal to interface over 20 microseconds", speed).c_str());
         const auto step = motion::advanceMotion(*start, 1, durationSeconds, motion::recoverMotionMaterial, {},
                                                 {.maximumSubsteps = 1});
         const auto label = std::format("iron, mass ratio 1:2, speed {} m/s normal to interface over 1/128 s", speed);
