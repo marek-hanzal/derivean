@@ -29,7 +29,7 @@ void waitForLocalTerrain(const Player& player) {
     throw std::runtime_error("local terrain did not become ready");
 }
 
-void verifySilhouettePick(const Player& player) {
+bool verifySilhouettePick(const Player& player) {
     namespace voxelView = engine::voxelView;
     using engine::voxelCollision::CollisionStatus;
     waitForLocalTerrain(player);
@@ -54,7 +54,8 @@ void verifySilhouettePick(const Player& player) {
             const auto corner =
                 voxelView::pick(voxelView::cameraRay(projection, horizontal, vertical).value(), collision);
             if (corner.matter.status != CollisionStatus::clear) {
-                continue;
+                // Only the first covered pixel of each column can witness this upper outline.
+                break;
             }
 
             player.click(static_cast<float>(frame.viewport.x) + column, static_cast<float>(frame.viewport.y) + row);
@@ -67,10 +68,10 @@ void verifySilhouettePick(const Player& player) {
             require(!currentRay && !presentedRay && currentRay.error() == "No visible voxel at that location." &&
                         presentedRay.error() == currentRay.error(),
                     "a continuous local pick at the empty pixel corner did not miss");
-            return;
+            return true;
         }
     }
-    throw std::runtime_error("side-view fixture has no pixel with a covered center and empty corner");
+    return false;
 }
 
 void verifyHelpBlocksLocalTerrain(const Player& player) {
@@ -158,17 +159,18 @@ void verifyLocalTerrainDesktop(const Player& player) {
         world::subtractVectors(terrain.focusMeters, entry.status.snapshot->reference.centerOfMassMeters));
     require(std::abs(world::computeDotProduct(sideTerrain.projection->towardCamera, outward)) < 1e-8,
             "four downward arrow steps from the initial orbit did not reach a side view");
-    // Looking along Z at this moving equatorial site fills the central strip with matter.
-    // Turn the side view by 30° in azimuth, keeping the focus, scale and elevation fixed.
-    resized.key(SDLK_RIGHT);
-    resized.key(SDLK_RIGHT);
-    const auto oblique = resized.update();
-    const auto& outline = localFrame(oblique);
-    require(outline.focusMeters == sideTerrain.focusMeters && outline.spanMeters == sideTerrain.spanMeters &&
-                std::abs(world::computeDotProduct(outline.projection->towardCamera, outward)) < 1e-8 &&
-                outline.projection->towardCamera != sideTerrain.projection->towardCamera,
-            "turning to the silhouette changed the focus, scale or side elevation");
-    verifySilhouettePick(resized);
+    if (!verifySilhouettePick(resized)) {
+        // This strip can be completely filled along Z. Turn in azimuth only, keeping the same location and scale.
+        resized.key(SDLK_RIGHT);
+        resized.key(SDLK_RIGHT);
+        const auto oblique = resized.update();
+        const auto& outline = localFrame(oblique);
+        require(outline.focusMeters == sideTerrain.focusMeters && outline.spanMeters == sideTerrain.spanMeters &&
+                    std::abs(world::computeDotProduct(outline.projection->towardCamera, outward)) < 1e-8 &&
+                    outline.projection->towardCamera != sideTerrain.projection->towardCamera,
+                "turning to the silhouette changed the focus, scale or side elevation");
+        require(verifySilhouettePick(resized), "neither side view has a pixel with covered center and empty corner");
+    }
 
     resized.key(SDLK_RIGHT, false, SDL_KMOD_SHIFT);
     const auto panned = resized.update();
