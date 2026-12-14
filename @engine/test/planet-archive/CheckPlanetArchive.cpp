@@ -167,6 +167,7 @@ void checkRejection(const std::vector<std::byte>& original) {
     }
     auto legacy = original;
     writeUnsigned(legacy, 8, 1, 4);
+    writeUnsigned(legacy, 20, 1, 4);
     seal(legacy);
     const auto result = decodeArchive(legacy);
     require(!result && result.error() == "Unsupported planet archive version",
