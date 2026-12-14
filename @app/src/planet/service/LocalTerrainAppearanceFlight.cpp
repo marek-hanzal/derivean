@@ -1,23 +1,20 @@
 #include "planet/service/LocalTerrainControl.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include "voxel-render/fn/PrepareFlightTerrain.hpp"
+#include <algorithm>
 #include <chrono>
+#include <stdexcept>
 
 namespace derivean::application {
-namespace {
-using FlightFrame = engine::terrainStream::TerrainFrame;
-using Terrain = std::shared_ptr<const render::FlightTerrain>;
-
-std::expected<Terrain, std::string> prepareTerrain(const FlightFrame& frame, const Terrain& previous) {
-    engine::threading::applyCurrentThreadQualityOfService(engine::threading::ThreadQualityOfService::EfficiencyCore);
-    // Page exclusions and native walls must come from the same complete window, including on a cache hit.
-    return render::prepareFlightTerrain(*frame.coverage, frame.visibleRegions, frame.nativeFrame.get(), previous.get(),
-                                        frame.surface->tiles);
+LocalTerrainControl::LocalTerrainControl(FlightBuilder build) : buildFlight_(std::move(build)) {
+    if (!buildFlight_) {
+        throw std::invalid_argument("Flight terrain requires an appearance builder.");
+    }
 }
-} // namespace
 
 void LocalTerrainControl::prepareFlightAppearance(const FlightFrame& frame) {
-    if (!frame || frame == completeFlightSource_ || preparingFlight_.valid() || frame == preparingFlightSource_) {
+    if (!frame || frame == completeFlightSource_ || preparingFlight_.valid() || frame == preparingFlightSource_ ||
+        retainFlightOver(frame)) {
         return;
     }
     const bool sameWindow = completeFlightSource_ && completeFlightSource_->coverage == frame->coverage &&
@@ -31,9 +28,14 @@ void LocalTerrainControl::prepareFlightAppearance(const FlightFrame& frame) {
     preparingFlightSource_ = frame;
     flightStarted_ = std::chrono::steady_clock::now();
     try {
-        preparingFlight_ = std::async(std::launch::async, [frame, previous = completeFlightTerrain_] {
-            return prepareTerrain(*frame, previous);
-        });
+        preparingFlight_ =
+            std::async(std::launch::async, [frame, previous = completeFlightTerrain_, build = buildFlight_] {
+                engine::threading::applyCurrentThreadQualityOfService(
+                    engine::threading::ThreadQualityOfService::EfficiencyCore);
+                // Page exclusions and native walls must come from the same complete window, including on a cache hit.
+                return build(*frame->coverage, frame->visibleRegions, frame->nativeFrame.get(), previous.get(),
+                             frame->surface->tiles);
+            });
     } catch (const std::exception& failure) {
         requestError_ = failure.what();
     }
@@ -50,10 +52,18 @@ void LocalTerrainControl::finishFlightAppearance() {
         if (!preparingFlightSource_) {
             return;
         }
+        if (retainFlightOver(preparingFlightSource_)) {
+            preparingFlightSource_.reset();
+            return;
+        }
         if (!prepared) {
             requestError_ = std::move(prepared.error());
             return;
         }
+        const bool sameSelectionWindow =
+            completeFlightSource_ && completeSnapshot_ == preparingFlightSource_->snapshot && complete_ &&
+            preparingFlightSource_->nativeFrame &&
+            std::ranges::is_permutation(completeFlightSource_->nativeRegions, preparingFlightSource_->nativeRegions);
         completeFlightSource_ = std::move(preparingFlightSource_);
         completeFlightTerrain_ = std::move(*prepared);
         complete_ = completeFlightSource_->nativeFrame;
@@ -61,7 +71,9 @@ void LocalTerrainControl::finishFlightAppearance() {
         completeAppearance_ = {completeFlightTerrain_->native,
                                duration<double, std::milli>(steady_clock::now() - flightStarted_).count()};
         requestError_.clear();
-        clearSelection();
+        if (!sameSelectionWindow) {
+            clearSelection();
+        }
     } catch (const std::exception& failure) {
         if (preparingFlightSource_) {
             requestError_ = failure.what();

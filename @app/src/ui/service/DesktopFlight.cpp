@@ -28,6 +28,9 @@ bool DiagnosticHud::advanceFlight(std::uint64_t nowNanoseconds) {
         resetFlightInput();
         return false;
     }
+    if (flightMouse_.captured() && !flightMouse_.looking()) {
+        flightMouse_.release();
+    }
     const auto motion = input::flightMovement(flightInput_, nowNanoseconds);
     if (motion.elapsedSeconds == 0) {
         return false;
@@ -45,6 +48,10 @@ bool DiagnosticHud::handleFlightEvent(const SDL_Event& event) {
     }
     if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED) {
         flightFocused_ = true;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) {
+        // SDL_GetModState already reflects the end of the queued batch, including any later Shift release.
+        flightInput_.precise = flightFocused_ && (event.key.mod & SDL_KMOD_SHIFT);
     }
     if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F && !event.key.repeat &&
         !(event.key.mod & (SDL_KMOD_GUI | SDL_KMOD_CTRL | SDL_KMOD_ALT)) && flightFocused_ && planet_ &&
@@ -80,7 +87,9 @@ bool DiagnosticHud::handleFlightEvent(const SDL_Event& event) {
     }
     if (event.type == SDL_EVENT_MOUSE_MOTION && flightMouse_.captured()) {
         (void)advanceFlight(event.motion.timestamp);
-        applyFlightMotion(input::flightLook(event.motion, SDL_GetModState() & SDL_KMOD_SHIFT));
+        if (flightMouse_.looking()) {
+            applyFlightMotion(input::flightLook(event.motion, flightInput_.precise));
+        }
         return true;
     }
     const bool wheel = event.type == SDL_EVENT_MOUSE_WHEEL;

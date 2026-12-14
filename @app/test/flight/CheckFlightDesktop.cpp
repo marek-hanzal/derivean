@@ -1,9 +1,11 @@
 #include "flight/CheckFlightDesktop.hpp"
 #include "camera/fn/FlightProjection.hpp"
 #include "flight/CheckFlightInput.hpp"
+#include "flight/CheckFlightMouse.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "ui/Player.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
+#include <numbers>
 
 namespace derivean::application::test {
 namespace {
@@ -41,7 +43,7 @@ void forward(const Player& player, std::uint64_t timeNanoseconds, bool repeat = 
     player.desktop.handleEvent(event);
 }
 
-void pointer(const Player& player, const engine::camera::FlightView& view) {
+void capturePointer(const Player& player, const engine::camera::FlightView& view) {
     SDL_Event event{};
     event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
     event.button.windowID = player.window;
@@ -49,26 +51,60 @@ void pointer(const Player& player, const engine::camera::FlightView& view) {
     event.button.x = (view.viewport.leftPixels + view.viewport.widthPixels / 2.f) / player.density;
     event.button.y = (view.viewport.topPixels + view.viewport.heightPixels / 2.f) / player.density;
     player.desktop.handleEvent(event);
-    auto* window = SDL_GetWindowFromID(player.window);
-    require(SDL_GetWindowRelativeMouseMode(window), "Right button did not capture the flight pointer");
-    event = {};
+    require(SDL_GetWindowRelativeMouseMode(SDL_GetWindowFromID(player.window)),
+            "Right button did not capture the flight pointer");
+}
+
+void shift(const Player& player, bool down) {
+    SDL_Event event{};
+    event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+    event.key.windowID = player.window;
+    event.key.key = SDLK_LSHIFT;
+    event.key.scancode = SDL_SCANCODE_LSHIFT;
+    event.key.mod = down ? SDL_KMOD_LSHIFT : SDL_KMOD_NONE;
+    event.key.down = down;
+    player.desktop.handleEvent(event);
+}
+
+void relativeLook(const Player& player) {
+    SDL_Event event{};
     event.type = SDL_EVENT_MOUSE_MOTION;
     event.motion.windowID = player.window;
     event.motion.xrel = 120;
-    event.motion.yrel = -30;
     player.desktop.handleEvent(event);
-    const auto turned = flightView(player);
-    require(view.forward != turned.forward && view.eyeMeters == turned.eyeMeters,
-            "Relative look did not turn in place");
+}
+
+double yawDegrees(const engine::camera::FlightView& first, const engine::camera::FlightView& last) {
+    return std::acos(world::computeDotProduct(first.right, last.right)) * 180 / std::numbers::pi;
+}
+
+void checkQueuedShift(const Player& player, const engine::camera::FlightView& view) {
+    capturePointer(player, view);
+    // All three events arrive before the next update. SDL's global modifier state has already advanced.
+    shift(player, true);
+    relativeLook(player);
+    shift(player, false);
+    const auto precise = flightView(player);
+    const auto angle = yawDegrees(view, precise);
+    require(std::abs(angle - 4.5) < 1e-10 && precise.eyeMeters == view.eyeMeters,
+            std::format("Queued Shift and 120 relative units turned {} degrees, expected 4.5", angle));
+    shift(player, true);
     player.refocus();
-    require(!SDL_GetWindowRelativeMouseMode(window), "Focus loss retained relative mode");
-    player.desktop.handleEvent(event);
-    require(turned == flightView(player), "First pointer event after focus transfer changed the camera");
+    require(!SDL_GetWindowRelativeMouseMode(SDL_GetWindowFromID(player.window)), "Focus loss retained relative mode");
+    relativeLook(player);
+    require(precise == flightView(player), "First pointer event after focus transfer changed the camera");
+    capturePointer(player, precise);
+    relativeLook(player);
+    const auto normal = yawDegrees(precise, flightView(player));
+    require(std::abs(normal - 18) < 1e-10,
+            std::format("Shift after focus loss turned {} degrees, expected 18", normal));
+    player.refocus();
 }
 } // namespace
 
 void checkFlightDesktop(const Player& player) {
     checkFlightInput();
+    checkFlightMouse(player.window);
     const auto& before = player.update();
     require(before.view.selection && before.view.section, "Flight from a cut needs a selected site");
     const auto snapshot = before.status.snapshot;
@@ -106,7 +142,7 @@ void checkFlightDesktop(const Player& player) {
             "Changing scale moved the camera or retained a stale viewport");
     resized.size(1440, 900, 2);
     require(flightView(resized) == moved, "Returning to the original drawable changed the camera");
-    pointer(player, moved);
+    checkQueuedShift(player, moved);
     player.key(SDLK_ESCAPE);
     const auto& restored = player.update();
     require(!restored.localTerrain && restored.status.snapshot == snapshot && restored.view.selection &&

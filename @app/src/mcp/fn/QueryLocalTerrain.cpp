@@ -4,7 +4,6 @@
 #include "mcp/fn/DescribeReading.hpp"
 #include "mcp/fn/DescribeVoxel.hpp"
 #include "mcp/fn/LocalTerrainTools.hpp"
-#include "planet-run/fn/DescribeRevision.hpp"
 #include "planet/fn/LocalTerrainRay.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
@@ -74,10 +73,8 @@ void addRayQuery(json& data, const LocalTerrainFrame* local, const json& argumen
     data["matter"] = {{"status", "unavailable"}};
     data["collision"] = describeCollision({}, "nativeVoxelFaces");
     data["support"] = describeCollision({}, "verifiedSupport");
-    if (!local || !local->snapshot || !local->appearance || (!local->flight && !local->projection)) {
-        return;
-    }
-    if (local->flight && local->flight->revision != engine::planetRun::describeRevision(*local->snapshot)) {
+    if (!local || !local->snapshot ||
+        (local->flight ? !hasFlightImage(*local) : !local->appearance || !local->projection)) {
         return;
     }
     const auto ray = local->flight ? engine::camera::cameraRay(*local->flight, horizontal, vertical)
