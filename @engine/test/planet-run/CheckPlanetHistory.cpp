@@ -3,9 +3,14 @@
 #include "CheckStepInputs.hpp"
 #include "PlanetInventory.hpp"
 #include "RunExpectations.hpp"
+#include "interval/fn/Intervals.hpp"
+#include "planet-run/fn/CompositionRefinement.hpp"
+#include "planet-run/fn/PlanetDerivation.hpp"
 #include "planet-run/service/PlanetRun.hpp"
 #include "planet-view/ViewChecks.hpp"
+#include <array>
 #include <cstdio>
+#include <utility>
 
 namespace derivean::engine::test {
 namespace planetChecks {
@@ -13,6 +18,14 @@ namespace {
 using planetRun::PlanetModel;
 using planetRun::Snapshot;
 using PlanetHistory = std::vector<std::shared_ptr<const Snapshot>>;
+
+template <class Base>
+concept AcceptsPlanetDerivation =
+    requires(Base&& base) { planetRun::planetDerivation(std::forward<Base>(base), std::size_t{}, std::stop_token{}); };
+
+static_assert(AcceptsPlanetDerivation<const Snapshot&>);
+static_assert(!AcceptsPlanetDerivation<Snapshot>);
+static_assert(!AcceptsPlanetDerivation<const Snapshot>);
 
 // Only the worker appends. Read the log after settling a command under the controller lock.
 struct RecordedModel {
@@ -147,6 +160,22 @@ void checkFinalBoundary(const PlanetHistory& reference) {
     checkDayTime(run, final);
 }
 
+void checkInvalidRefinementViews(const Snapshot& snapshot) {
+    const auto& matter = snapshot.sample->matter;
+    const auto pointLimit = snapshot.initialPointCount + planetRun::maximumAddedCompositionPoints;
+    const auto interval = simulation::time::prepareDeepTimeSample(snapshot.sample->time).value();
+    const auto root = simulation::interval::rootInterval(matter->fields->revision);
+    const simulation::graph::CalculationContext context{1, root, interval.physical, 0};
+
+    const auto request = planetRun::compositionRefinement(matter, snapshot.layerByPoint, pointLimit);
+    const std::array<world::MatterView, 2> invalidViews{nullptr, std::make_shared<const world::MatterSnapshot>()};
+    for (const auto& invalid : invalidViews) {
+        require(!request(invalid, context), "refinement accepted a candidate without matter fields");
+        const auto invalidSource = planetRun::compositionRefinement(invalid, snapshot.layerByPoint, pointLimit);
+        require(!invalidSource(matter, context), "refinement accepted a source without matter fields");
+    }
+}
+
 void compareYearZero(const PlanetHistory& history, Configuration configuration) {
     const auto reference = seededReference(configuration);
     compareInventory(*history.front(), reference, configuration.surfaceRefinements, 1);
@@ -161,6 +190,7 @@ bool checkPlanetHistory() try {
     constexpr Configuration direct{.targetStep = 5};
     const auto reference = runRoute(direct, {});
     compareYearZero(reference, direct);
+    checkInvalidRefinementViews(*reference.front());
     checkPlanetRefinement(*reference.front(), *reference.at(1));
     const auto prepared = simulation::time::prepareDeepTimeSample(reference.front()->sample->time).value();
     WorkQueue oneWorker{1};
