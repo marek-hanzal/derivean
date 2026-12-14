@@ -95,7 +95,7 @@ template <class Model> void StorageController<Model>::work() {
         changed.wait(lock, [this] {
             return closing || request.has_value();
         });
-        if (closing && !request) {
+        if (closing && (!request || !request->saved)) {
             return;
         }
         auto accepted = std::move(*request);
