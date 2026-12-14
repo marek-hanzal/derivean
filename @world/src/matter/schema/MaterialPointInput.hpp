@@ -1,5 +1,6 @@
 #pragma once
 #include "material-geometry/schema/MaterialVolume.hpp"
+#include "matter-field/schema/MaterialFieldGradient.hpp"
 #include "matter/schema/ComponentMass.hpp"
 #include <vector>
 
@@ -9,5 +10,6 @@ struct MaterialPointInput {
     std::vector<ComponentMass> components;
     double internalEnergyJoules;
     Vector3Double momentumKilogramMetersPerSecond;
+    std::vector<MaterialFieldGradient> fieldGradients{};
 };
 } // namespace derivean::world
