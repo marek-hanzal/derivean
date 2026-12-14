@@ -1,0 +1,143 @@
+#include "camera/fn/FlightMotion.hpp"
+#include "material-geometry/fn/VolumeGeometry.hpp"
+#include "voxel-view/fn/VoxelView.hpp"
+#include <algorithm>
+#include <limits>
+#include <numbers>
+
+namespace derivean::engine::camera {
+namespace {
+constexpr double quarterTurn = std::numbers::pi / 2;
+constexpr double basisTolerance = 64 * std::numeric_limits<double>::epsilon();
+
+bool validMotion(const FlightMotion& motion) {
+    return std::isfinite(motion.turnRightRadians) && std::isfinite(motion.lookUpRadians) &&
+           std::isfinite(motion.speedDoublings) && std::abs(motion.forward) <= 1 && std::abs(motion.right) <= 1 &&
+           std::abs(motion.outward) <= 1 && std::isfinite(motion.elapsedSeconds) && motion.elapsedSeconds >= 0;
+}
+
+double horizontalFraction(double pitchRadians) {
+    return std::abs(pitchRadians) == quarterTurn ? 0 : std::cos(pitchRadians);
+}
+
+world::Vector3Double heading(const FlightState& state) {
+    return world::computeCrossProduct(state.outward, state.right);
+}
+
+void turn(FlightState& state, const FlightMotion& motion) {
+    if (motion.turnRightRadians != 0) {
+        const auto side = world::scaleVector(state.right, std::cos(motion.turnRightRadians));
+        const auto front = world::scaleVector(heading(state), std::sin(motion.turnRightRadians));
+        state.right = world::normalizeVector(world::subtractVectors(side, front));
+    }
+    state.pitchRadians = std::clamp(state.pitchRadians + motion.lookUpRadians, -quarterTurn, quarterTurn);
+    if (motion.speedDoublings != 0) {
+        const double exponent =
+            std::clamp(std::log2(state.speedMetersPerSecond) + motion.speedDoublings,
+                       std::log2(minimumFlightSpeedMetersPerSecond), std::log2(maximumFlightSpeedMetersPerSecond));
+        state.speedMetersPerSecond = std::exp2(exponent);
+    }
+}
+
+// In the plane of travel, rotate both the radius and the component of right along the arc.
+// The component perpendicular to that plane stays fixed. No longitude or polar branch is needed.
+void followArc(FlightState& state, world::Vector3Double tangent, double angleRadians) {
+    const double cosine = std::cos(angleRadians);
+    const double sine = std::sin(angleRadians);
+    const auto rotated =
+        world::addVectors(world::scaleVector(state.outward, cosine), world::scaleVector(tangent, sine));
+    const auto change =
+        world::subtractVectors(world::scaleVector(tangent, cosine - 1), world::scaleVector(state.outward, sine));
+    const auto right =
+        world::addVectors(state.right, world::scaleVector(change, world::computeDotProduct(state.right, tangent)));
+    state.outward = world::normalizeVector(rotated);
+    state.right = world::normalizeVector(world::projectOntoTangentPlane(right, state.outward));
+}
+} // namespace
+
+bool validFlight(const FlightState& state) {
+    return world::finitePosition(state.eyeMeters) &&
+           std::abs(world::computeVectorLengthSquared(state.outward) - 1) <= basisTolerance &&
+           std::abs(world::computeVectorLengthSquared(state.right) - 1) <= basisTolerance &&
+           std::abs(world::computeDotProduct(state.outward, state.right)) <= basisTolerance &&
+           std::abs(state.pitchRadians) <= quarterTurn &&
+           state.speedMetersPerSecond >= minimumFlightSpeedMetersPerSecond &&
+           state.speedMetersPerSecond <= maximumFlightSpeedMetersPerSecond;
+}
+
+world::Vector3Double flightForward(const FlightState& state) {
+    return world::addVectors(world::scaleVector(heading(state), horizontalFraction(state.pitchRadians)),
+                             world::scaleVector(state.outward, std::sin(state.pitchRadians)));
+}
+
+std::expected<FlightState, std::string> beginFlight(const voxelView::View& site,
+                                                    world::Vector3Double centerOfMassMeters) {
+    const auto basis = voxelView::project(site, 1, 1);
+    if (!basis) {
+        return std::unexpected(basis.error());
+    }
+    constexpr double cameraDistanceMeters = 1.5;
+    const auto eye =
+        world::addVectors(site.surfaceMeters, world::scaleVector(basis->towardCamera, cameraDistanceMeters));
+    auto started =
+        moveFlight({eye, basis->right, site.outwardDirection, -site.elevationRadians}, centerOfMassMeters, {});
+    if (started) {
+        const auto forward = world::scaleVector(basis->towardCamera, -1);
+        started->pitchRadians = std::atan2(world::computeDotProduct(forward, started->outward),
+                                           world::computeDotProduct(forward, heading(*started)));
+        if (!validFlight(*started)) {
+            return std::unexpected("The selected view has no horizontal heading at the flight origin.");
+        }
+    }
+    return started;
+}
+
+std::expected<FlightState, std::string> moveFlight(const FlightState& state, world::Vector3Double centerOfMassMeters,
+                                                   const FlightMotion& motion) {
+    if (!validFlight(state) || !validMotion(motion)) {
+        return std::unexpected("Flight requires a valid camera, finite controls and nonnegative time.");
+    }
+    const auto radial = world::subtractVectors(state.eyeMeters, centerOfMassMeters);
+    const double radiusMeters = world::computeVectorLength(radial);
+    if (!std::isfinite(radiusMeters) || radiusMeters <= 0) {
+        return std::unexpected("The camera needs a radial direction from the planet's center of mass.");
+    }
+    auto moved = state;
+    const auto outward = world::normalizeVector(radial);
+    if (world::computeVectorLength(world::subtractVectors(outward, state.outward)) > basisTolerance) {
+        moved.outward = outward;
+        moved.right = world::normalizeVector(world::projectOntoTangentPlane(state.right, outward));
+        if (!validFlight(moved)) {
+            return std::unexpected("The changed center of mass leaves no horizontal camera axis.");
+        }
+    }
+    turn(moved, motion);
+    const auto tangent =
+        world::addVectors(world::scaleVector(heading(moved), motion.forward * horizontalFraction(moved.pitchRadians)),
+                          world::scaleVector(moved.right, motion.right));
+    const double horizontal = world::computeVectorLength(tangent);
+    const double vertical = motion.outward + motion.forward * std::sin(moved.pitchRadians);
+    const double distanceMeters =
+        moved.speedMetersPerSecond * motion.elapsedSeconds / std::max(1., std::hypot(horizontal, vertical));
+    if (distanceMeters == 0 || (horizontal == 0 && vertical == 0)) {
+        return moved;
+    }
+    const double riseMeters = distanceMeters * vertical;
+    const double finalRadiusMeters = radiusMeters + riseMeters;
+    if (!std::isfinite(finalRadiusMeters) || finalRadiusMeters <= 0) {
+        return std::unexpected("The requested flight crosses the planet's center or exceeds coordinate range.");
+    }
+    if (horizontal > 0) {
+        // Integrate horizontal speed / radius exactly for a constant climb rate.
+        const double riseFraction = riseMeters / radiusMeters;
+        const double arc = horizontal * (distanceMeters / radiusMeters) *
+                           (riseFraction == 0 ? 1 : std::log1p(riseFraction) / riseFraction);
+        followArc(moved, world::scaleVector(tangent, 1 / horizontal), arc);
+    }
+    moved.eyeMeters = world::addVectors(centerOfMassMeters, world::scaleVector(moved.outward, finalRadiusMeters));
+    if (!validFlight(moved)) {
+        return std::unexpected("The requested flight exceeds coordinate range.");
+    }
+    return moved;
+}
+} // namespace derivean::engine::camera
