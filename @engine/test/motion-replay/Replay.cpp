@@ -29,6 +29,7 @@ void observeReport(planetRestart::FieldEvidence& evidence, const simulation::mot
         evidence.field("motion.gravityWork", "J", work.gravityWorkJoules);
         evidence.vector("motion.pressureImpulse", "kg m/s", work.pressureImpulseKilogramMetersPerSecond);
         evidence.vector("motion.gravityImpulse", "kg m/s", work.gravityImpulseKilogramMetersPerSecond);
+        evidence.vector("motion.gravityLoadImpulse", "kg m/s", work.gravityLoadImpulseKilogramMetersPerSecond);
         ++evidence.region;
     }
     evidence.region = 0;
