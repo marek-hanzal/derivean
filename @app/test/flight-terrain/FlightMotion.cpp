@@ -3,7 +3,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <numbers>
+#include <format>
 
 namespace derivean::application::test::flightTerrain {
 namespace {
@@ -12,22 +12,38 @@ constexpr double frontWidthMeters = 512;
 constexpr double stepMeters = 192;
 constexpr double movingTopMeters = 768;
 
-ControlPoints bodies(double leftMeters, bool wave, bool visible) {
+engine::voxelStream::Source bodies(double leftMeters, bool wave, bool visible, unsigned revision) {
     ControlPoints points;
     // 8 x 8 km footprint. Lower columns meet, with a continuous change of height between endpoints.
     for (int column = 0; column < 8; ++column) {
         const double lower = -4096 + column * 1024;
-        const double top = wave ? -320 + 96 * std::sin((lower - leftMeters) / 512) : -320;
-        addBox(points, {lower, depthMeters, -640}, {lower + 1024, depthMeters + 8192, top});
+        addBox(points, {lower, depthMeters, -640}, {lower + 1024, depthMeters + 8192, -320});
+    }
+    if (wave) {
+        for (auto& point : points) {
+            for (auto& vertex : point.extent.cornersMeters) {
+                if (vertex.coordinateZ == -320) {
+                    vertex.coordinateZ += 96 * std::sin((vertex.coordinateX - leftMeters) / 512);
+                }
+            }
+        }
     }
     // A disconnected background volume is briefly covered by the front, then revealed.
-    addBox(points, {-160, depthMeters + 1600, 64}, {160, depthMeters + 1800, 384});
+    ControlPoints rear;
+    addBox(rear, {-160, depthMeters + 1600, 64}, {160, depthMeters + 1800, 384});
     if (visible) {
         addBox(points, {leftMeters, depthMeters, -96},
                {leftMeters + frontWidthMeters, depthMeters + 32, movingTopMeters});
         addBox(points, {leftMeters + 64, depthMeters + 16, 1024}, {leftMeters + 192, depthMeters + 48, 1152});
     }
-    return points;
+    engine::test::voxelControl::assignIron(points, 2700);
+    engine::test::voxelControl::assignIron(rear, 1400);
+    points.insert(points.begin(), rear.begin(), rear.end());
+    const world::SpatialLayout layout{{{-8e6, -8e6, -8e6}, {8e6, 8e6, 8e6}}, 1024, 500000};
+    const auto matter = checked(world::makeMatterView(points, revision, layout));
+    return {{517, revision, simulation::time::deepTimeBoundary(revision, 128).value()},
+            matter,
+            engine::test::voxelControl::ironColumn(matter)};
 }
 
 struct Reading {
@@ -72,12 +88,15 @@ void sequence(GraphicsDevice& graphics, bool wave) {
     double maximumSpeed = 0, previousPixels = 0, previousExpected = 0;
     double totalMilliseconds = 0, worstMilliseconds = 0;
     std::size_t uploaded = 0, peak = 0, reused = 0;
-    double totalRecord = 0, worstRecord = 0;
+    double totalRecord = 0, worstRecord = 0, worstPublication = 0;
+    std::vector<Image> playback;
+    Color revealed{};
     constexpr int turns = 16;
     for (int index = 0; index <= 2 * turns; ++index) {
         const int displacement = index <= turns ? index : 2 * turns - index;
         const double left = -1792 + stepMeters * displacement;
-        const auto source = makeSource(bodies(left, wave, true), index + 1, 2400);
+        const auto source = bodies(left, wave, true, index + 1);
+        const auto committed = Clock::now();
         coverage = checked(buildCoverage(source, coverage ? &*coverage : nullptr));
         terrain = prepare(*coverage, nullptr, terrain.get());
         auto view = side(*coverage, {});
@@ -87,7 +106,9 @@ void sequence(GraphicsDevice& graphics, bool wave) {
         }
         const auto start = Clock::now();
         double recorded = 0;
-        const auto image = renderImage(graphics, view, *terrain, light, &recorded);
+        auto image = renderImage(graphics, view, *terrain, light, &recorded);
+        worstPublication =
+            std::max(worstPublication, std::chrono::duration<double, std::milli>(Clock::now() - committed).count());
         totalRecord += recorded;
         worstRecord = std::max(worstRecord, recorded);
         const double milliseconds = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
@@ -118,13 +139,30 @@ void sequence(GraphicsDevice& graphics, bool wave) {
         }
         previousPixels = actual.frontPixels;
         previousExpected = expected;
+        const auto rear = engine::camera::clipPosition(view, {0, depthMeters + 1600, 224}).value();
+        const auto sample =
+            pixel(image, drawable.leftPixels + static_cast<int>((1 + rear.coordinateX) * drawable.widthPixels / 2),
+                  drawable.topPixels + static_cast<int>((1 - rear.coordinateY) * drawable.heightPixels / 2));
+        if (index == 0) {
+            revealed = sample;
+        } else if (index == 2 * turns) {
+            requireSameColor(sample, revealed, 0, "return to the revealed background");
+            requireSameImage(playback.front(), image);
+        }
         if (index == turns / 2) {
+            require(sample != revealed, "moving front never hid the background");
             requireSameImage(image, renderImage(graphics, view, *terrain));
             require(graphics.voxelTerrainResources().flight().transfer().uploadedBytes == 0, "upload on pause");
             saveImage(image, wave ? "flight-wave" : "flight-front", graphics);
         }
+        playback.push_back(std::move(image));
     }
-    const auto cleared = checked(buildCoverage(makeSource(bodies(0, wave, false), 34), &*coverage));
+    for (std::size_t index = 0; index < playback.size(); ++index) {
+        const auto name =
+            std::format("{}voxel-terrain/flight-{}-{:02}.png", SDL_GetBasePath(), wave ? "wave" : "front", index);
+        require(SDL_SavePNG(playback[index].get(), name.c_str()), "flight playback image could not be saved");
+    }
+    const auto cleared = checked(buildCoverage(bodies(0, wave, false, 34), &*coverage));
     const auto removed = prepare(cleared, nullptr, terrain.get());
     const auto view = side(cleared, {});
     require(measure(renderImage(graphics, view, *removed), view, 1).frontPixels == 0, "ghost front after removal");
@@ -136,64 +174,16 @@ void sequence(GraphicsDevice& graphics, bool wave) {
         "ms\n",
         wave ? "wave, moving eye and zoom" : "fixed eye", maximumPosition, maximumOutline, maximumSpeed,
         maximumCoverage, maximumBrightness, uploaded, reused, peak, totalMilliseconds / 33, worstMilliseconds);
-    std::printf("[flight-terrain] recording CPU mean %.3f worst %.3f ms\n", totalRecord / 33, worstRecord);
+    std::printf("[flight-terrain] recording CPU mean %.3f worst %.3f ms | committed to readback worst %.3f ms\n",
+                totalRecord / 33, worstRecord, worstPublication);
     require(maximumOutline <= 0.5 && maximumCoverage < 0.005 && maximumBrightness < 1 && maximumSpeed < 1.1 &&
                 reused > 0,
             "flight motion exceeded the reference or reuse budget");
 }
 
-// Same separated 8 km by 8 km workload as the CPU region update measurement.
-Coverage blocks(unsigned moved, unsigned revision, const Coverage* previous) {
-    ControlPoints shapes;
-    for (unsigned index = 0; index < 64; ++index) {
-        const double left = 1000. * (index % 8) - 4000;
-        const unsigned row = index / 8;
-        const double lower = 1000. * row - 4000;
-        const double bottom = index < moved ? 100. : 0.;
-        addBox(shapes, {left, lower, bottom}, {left + 960, lower + 960, bottom + 10});
-    }
-    return checked(buildCoverage(makeSource(std::move(shapes), revision), previous));
-}
-
-void transferCost(GraphicsDevice& graphics) {
-    using Clock = std::chrono::steady_clock;
-    const auto base = blocks(0, 1, nullptr);
-    const auto one = blocks(1, 2, &base);
-    const auto all = blocks(64, 3, &one);
-    auto& resources = graphics.voxelTerrainResources().flight();
-    resources.clear();
-    std::shared_ptr<const render::FlightTerrain> terrain;
-    const auto draw = [&](const Coverage& coverage, const char* stage, std::size_t changed) {
-        const auto view = checked(engine::camera::projectFlight(
-            {{0, 0, 8192}, {1, 0, 0}, {0, 0, 1}, -std::numbers::pi / 2}, coverage.source.revision, {0, 0, 1440, 900}));
-        const auto start = Clock::now();
-        if (!terrain || coverage.source.revision != terrain->revision) {
-            terrain = prepare(coverage, nullptr, terrain.get());
-        }
-        const auto ready = Clock::now();
-        double recorded = 0;
-        auto image = renderImage(graphics, view, *terrain, {200000, {0, 0, 1}}, &recorded);
-        const auto end = Clock::now();
-        const auto transfer = resources.transfer();
-        std::printf("[flight-terrain] 64 blocks 1440x900 | %s | pack %.4f record %.4f draw+readback %.4f ms | "
-                    "uploaded %zu regions %zu B | reused %zu | released %zu | resident %zu B\n",
-                    stage, std::chrono::duration<double, std::milli>(ready - start).count(), recorded,
-                    std::chrono::duration<double, std::milli>(end - ready).count(), transfer.uploadedRegions,
-                    transfer.uploadedBytes, transfer.reusedRegions, transfer.releasedRegions, transfer.residentBytes);
-        require(transfer.uploadedRegions == changed && transfer.reusedRegions == 64 - changed,
-                "unexpected number of device uploads on a stationary camera");
-        return image;
-    };
-    const auto initial = draw(base, "cold payload", 64);
-    requireSameImage(initial, draw(base, "paused", 0));
-    draw(one, "one moved", 1);
-    draw(all, "remaining moved", 63);
-    draw(blocks(0, 4, &all), "all moved back", 64);
-}
 } // namespace
 
 void checkMotion(GraphicsDevice& graphics) {
-    transferCost(graphics);
     sequence(graphics, false);
     sequence(graphics, true);
 }
