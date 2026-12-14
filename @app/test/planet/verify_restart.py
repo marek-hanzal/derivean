@@ -42,30 +42,32 @@ def main():
     print(directory, flush=True)
     write_report(directory, "build.json", report)
     report["pairs"] = {}
+    seeds = tuple(dict.fromkeys(options.seed or (42, 43)))
+    grids = tuple(dict.fromkeys(options.volumes or REFINEMENTS))
     with tempfile.TemporaryDirectory(prefix="profiles-", dir=directory) as home:
         profiles = Path(home)
-        for seed_index, seed in enumerate(dict.fromkeys(options.seed or (42, 43))):
-            for volumes in dict.fromkeys(options.volumes or REFINEMENTS):
+        for seed in seeds:
+            for volumes in grids:
                 label = f"{seed}-{volumes}"
                 archives = Archives(profiles / label)
                 first_pair = not report["pairs"]
+                refinement = REFINEMENTS[volumes]
                 result = verify_pair(
-                    binary,
-                    directory / label,
-                    seed,
-                    REFINEMENTS[volumes],
-                    archives,
+                    binary, directory / label, seed, refinement, archives,
                     negative_cases=first_pair,
-                    switch_grids=first_pair or (seed_index == 0 and volumes in (200, 800)),
+                    switch_grids=first_pair or volumes in (200, 800),
                 )
                 report["pairs"][label] = result
                 write_report(directory / label, "results.json", result)
                 print(f"Verified seed {seed}, {volumes} volumes", flush=True)
-        if options.measure:
-            archives = Archives(profiles / "measurement")
-            measurement = directory / "measurement"
-            measurement.mkdir()
-            report["measurement"] = compare_save_cost(binary, measurement, archives)
+                if options.measure:
+                    measurement = directory / label / "measurement"
+                    measurement.mkdir()
+                    separate_slots = Archives(profiles / (label + "-measurement"))
+                    cost = compare_save_cost(binary, measurement, separate_slots, seed, refinement)
+                    result["measurement"] = cost
+                    write_report(measurement, "results.json", cost)
+                    print(f"Measured seed {seed}, {volumes} volumes", flush=True)
     write_report(directory, "results.json", report)
 
 
