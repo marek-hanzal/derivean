@@ -73,9 +73,15 @@ the camera fixed. An explicit depth traversal keeps its new site in view.
   `cos(angle change) v + sin(angle change) (axis × v)`. The starting axes
   and angle stay fixed for that turn, so returning to the starting angle
   restores both axes exactly. A new point outside the plane reopens the
-  cut through that point. The dot product of the radial and normal unit
-  vectors allows 64 binary64 machine epsilons for basis roundoff.
-  Resetting `View.section` restores the globe camera.
+  cut through that point. A pick near C can cancel the offset of a
+  magnified cut. Test the distance to the plane in metres, allowing
+  64 binary64 machine epsilons times the largest of B, the distance of C
+  from the origin and the distance of the site from C. This bounds roundoff
+  in the camera coordinates even when the remaining radius is tiny.
+  Within that distance of C, an existing cut turns about the retained
+  outward direction if it lies in the plane, otherwise about screen up.
+  These tolerances affect camera orientation only. Inspection keeps the
+  exact picked XYZ. Resetting `View.section` restores the globe camera.
 - A marker must lie in the viewport, on the cut or visible past the nearest
   globe surface. Its projection allows 128 binary64 machine epsilons times the
   full camera depth for round trips through the screen basis. This tolerance

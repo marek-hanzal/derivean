@@ -102,21 +102,30 @@ std::expected<Section, std::string> makeSection(const Source& source, const View
     const auto radius =
         view.selection ? world::subtractVectors(view.selection->positionMeters, source.reference.centerOfMassMeters)
                        : world::Vector3Double{};
-    const bool atCenter = radius == world::Vector3Double{};
+    // A pick near C can cancel a large camera offset. Test the plane in meters before
+    // normalizing the radius, which would magnify that roundoff into an arbitrary angle.
+    const double radiusMeters = world::computeVectorLength(radius);
+    const double toleranceMeters =
+        view.section ? basisTolerance * std::max({radiusMeters, enclosingRadiusMeters(source),
+                                                  world::computeVectorLength(source.reference.centerOfMassMeters)})
+                     : 0;
+    const bool atCenter = radiusMeters <= toleranceMeters;
     const auto outward = view.selection ? view.selection->centerDirection : up;
     const auto axis = world::normalizeVector(atCenter ? outward : radius);
-    if (!world::finitePosition(axis) || !(world::computeVectorLengthSquared(axis) > 0)) {
+    if (!std::isfinite(radiusMeters) || !world::finitePosition(axis) ||
+        !(world::computeVectorLengthSquared(axis) > 0)) {
         return std::unexpected("section requires a finite selection axis through the center");
     }
 
     if (view.section) {
         const auto& section = *view.section;
         const auto normal = world::orientedAreaVector(section.right, section.up);
-        if (std::abs(world::computeDotProduct(normal, axis)) <= basisTolerance) {
-            return turnSection(section, axis, angleRadians);
-        }
         if (atCenter) {
-            return turnSection(section, section.up, angleRadians);
+            const auto pivot = std::abs(world::computeDotProduct(normal, axis)) <= basisTolerance ? axis : section.up;
+            return turnSection(section, pivot, angleRadians);
+        }
+        if (std::abs(world::computeDotProduct(normal, radius)) <= toleranceMeters) {
+            return turnSection(section, axis, angleRadians);
         }
     }
 
@@ -128,7 +137,7 @@ std::expected<Section, std::string> makeSection(const Source& source, const View
                     : world::normalizeVector(world::projectOntoTangentPlane(up, axis));
     }
     const double zoom = view.section ? view.section->zoom : 1;
-    const double offsetMeters = zoom > 1 ? world::computeVectorLength(radius) * (1 - 1 / zoom) : 0;
+    const double offsetMeters = zoom > 1 ? radiusMeters * (1 - 1 / zoom) : 0;
     return turnSection({right, axis, 0, zoom, {}, {0, offsetMeters}}, axis, angleRadians);
 }
 
