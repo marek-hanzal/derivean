@@ -16,10 +16,9 @@ bool sameOperation(const std::optional<engine::planetStorage::Operation>& previo
                                : !previous && !current;
 }
 
-std::expected<PlanetControl::Frame, std::string> buildFrame(PlanetControl::StorageStatus status,
-                                                            const engine::planetView::View& view, SDL_Rect viewport,
-                                                            bool inspectorVisible,
-                                                            std::shared_ptr<const LocalTerrainFrame> localTerrain = {}) {
+std::expected<PlanetControl::Frame, std::string> buildFrame(
+    PlanetControl::StorageStatus status, const engine::planetView::View& view, SDL_Rect viewport, bool inspectorVisible,
+    std::shared_ptr<const LocalTerrainFrame> localTerrain = {}) {
     if (viewport.w <= 0 || viewport.h <= 0) {
         return std::unexpected("The planet viewport must have a positive finite aspect ratio.");
     }
@@ -133,14 +132,20 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare() {
     return frame;
 }
 
-void PlanetControl::publish(Frame frame, bool visible) {
-    if (frame && frame == prepared_) {
-        submitted_ = std::move(frame);
-        planetVisible_ = visible;
+std::optional<std::uint64_t> PlanetControl::publish(Frame frame, bool visible) {
+    if (!frame || frame != prepared_) {
+        return std::nullopt;
     }
+    submitted_ = std::move(frame);
+    planetVisible_ = visible;
+    return ++submittedFrameNumber_;
 }
 
 const PlanetFrame* PlanetControl::presented() const {
     return planetVisible_ ? submitted_.get() : nullptr;
+}
+
+std::optional<std::uint64_t> PlanetControl::presentedFrameNumber() const {
+    return presented() ? std::optional{submittedFrameNumber_} : std::nullopt;
 }
 } // namespace derivean::application

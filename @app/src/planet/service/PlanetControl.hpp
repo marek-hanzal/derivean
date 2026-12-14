@@ -69,8 +69,9 @@ class PlanetControl final {
     // prepare has no publication side effects. Submit exactly this handle after successful rendering.
     [[nodiscard]] bool needsRedraw() const;
     [[nodiscard]] std::expected<Frame, std::string> prepare();
-    void publish(Frame frame, bool visible = true);
+    std::optional<std::uint64_t> publish(Frame frame, bool visible = true);
     [[nodiscard]] const PlanetFrame* presented() const;
+    [[nodiscard]] std::optional<std::uint64_t> presentedFrameNumber() const;
 
   private:
     [[nodiscard]] SDL_Rect viewport() const;
@@ -79,8 +80,8 @@ class PlanetControl final {
     void resetView(std::uint64_t runIdentity);
     [[nodiscard]] Result editLocalTerrainCamera(const std::expected<engine::voxelView::View, std::string>& camera);
     void updateLocalTerrain(const std::shared_ptr<const engine::planetRun::Snapshot>& snapshot);
-    [[nodiscard]] Result pickLocalTerrainFrame(const std::shared_ptr<const LocalTerrainFrame>& frame,
-                                               double horizontal, double vertical);
+    [[nodiscard]] Result pickLocalTerrainFrame(const std::shared_ptr<const LocalTerrainFrame>& frame, double horizontal,
+                                               double vertical);
     engine::planetRun::PlanetRun run_;
     engine::planetStorage::PlanetStorage storage_;
     LocalTerrainControl localTerrain_;
@@ -93,6 +94,7 @@ class PlanetControl final {
     float pixelDensity_ = 1;
     Frame prepared_;
     Frame submitted_;
+    std::uint64_t submittedFrameNumber_ = 0;
     bool planetVisible_ = false;
     bool storageHeldForQuit_ = false;
     bool helpVisible_ = false;

@@ -58,6 +58,9 @@ nlohmann::json describeLocalTerrain(const LocalTerrainFrame& local) {
               {"focusMeters", coordinates(local.focusMeters)},
               {"spanMeters", local.spanMeters},
               {"daylight", local.daylight},
+              {"towardLight", coordinates(local.lighting.towardLight)},
+              {"irradianceWattsPerSquareMeter", local.lighting.irradianceWattsPerSquareMeter},
+              {"halfResponseWattsPerSquareMeterSteradian", local.lighting.halfResponseWattsPerSquareMeterSteradian},
               {"voxelEdgeMeters", engine::voxelGrid::VoxelEdgeMeters}};
     if (local.snapshot) {
         const auto boundary = engine::planetRun::describeRevision(*local.snapshot);
@@ -69,6 +72,9 @@ nlohmann::json describeLocalTerrain(const LocalTerrainFrame& local) {
     }
     if (local.terrain) {
         data["regions"] = describeRegions(*local.terrain);
+    }
+    if (local.appearance) {
+        data["appearanceMilliseconds"] = local.appearanceMilliseconds;
     }
     if (local.selection) {
         data["selection"] = describeVoxelContact(*local.selection);
