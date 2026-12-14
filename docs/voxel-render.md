@@ -4,11 +4,18 @@
 draws the complete, disjoint [voxel regions](voxel-grid.md) from a presented
 revision. Every set face bit becomes one quad with the voxel's outward axis
 normal. Both triangles cover its full 0.125 m side. The renderer consumes the
-engine's actual exposure mask, including at region boundaries. Regions that
-are still pending contribute no faces and the viewport clips existing
-geometry without adding caps. A depth buffer resolves overlapping surfaces
-and shows floors, ceilings and the underside of overhangs. The local view
-always draws native voxels.
+engine's actual exposure mask, including at region boundaries. The desktop
+publishes terrain only after every requested region has geometry and the
+regions share one completed collision snapshot. The viewport clips existing
+geometry without adding caps.
+
+The depth pass draws an exposed boundary from either direction. A finite
+orthographic pick starts on the near plane, which can lie inside matter when
+viewing a slope or overhang from the side. The nearest interface along that
+ray can be the exit face of the foreground matter. [Jolt picking](voxel-collision.md)
+accepts this back-facing hit, and the renderer retains the same boundary in
+the depth test. Its outward normal and S04 appearance remain those of the
+actual exposed face. The local view always draws native voxels.
 
 The prepared mesh uses one integer origin, the componentwise minimum lower
 corner of all its regions. Signed global voxel identities and the two
@@ -35,8 +42,9 @@ within a frame. The atlas address is local to the frame. The material
 identifier remains stable and independent of atlas packing and camera order.
 
 The incident light uses the globe's white directional irradiance and camera
-response. For unit outward normal **n**, unit light direction **l**, and unit
-camera direction **v**, let `c = max(0, n · l)`, `k` be the material gloss,
+response. Rescale the light direction by its largest absolute component
+before forming a unit vector. For unit outward normal **n**, unit light
+direction **l**, and unit camera direction **v**, let `c = max(0, n · l)`, `k` be the material gloss,
 `D` be its base reflectance and `r` be its roughness. The normalized modified
 Phong terms from the [optical credits](credits.md#native-voxel-materials) are
 `(1−k) D / π` and `k (e+2)/(2π) max(0, reflect(−l, n) · v)^e`. The latter
