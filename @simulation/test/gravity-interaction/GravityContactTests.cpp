@@ -14,6 +14,15 @@ gravity::GravityInteraction integratePair(std::vector<world::MaterialPointInput>
     if (reverse) {
         std::swap(points[0], points[1]);
     }
+    if (rotate) {
+        for (auto& point : points) {
+            for (auto& vertex : point.extent.cornersMeters) {
+                const auto [first, second, third] = vertex;
+                vertex = {(first + 2 * second + 2 * third) / 3, (2 * first + second - 2 * third) / 3,
+                          (-2 * first + 2 * second - third) / 3};
+            }
+        }
+    }
     const auto inventory = world::makeMatterView(points, 9, {{{-200, -200, -200}, {200, 200, 200}}, 100, 512});
     if (!inventory) {
         throw std::runtime_error(inventory.error());
@@ -48,44 +57,38 @@ gravity::GravityInteraction integratePair(std::vector<world::MaterialPointInput>
 gravity::GravityInteraction measure(const ContactGeometry& geometry, bool reverse, bool rotate) {
     const auto [lowerHeight, upperHeight, shift, skew, side, gap, bevelSlope] = geometry;
     const auto volume = [&](double offset, double face, double height) {
-        world::MaterialVolume result{{Vector3Double{1 + offset, 0, face},
+        return world::MaterialVolume{{Vector3Double{1 + offset, 0, face},
                                       {2 + offset, 0, face},
                                       {1 + offset + skew, side, face},
                                       {1 + offset + bevelSlope * std::abs(height), 0, face + height}}};
-        if (rotate) {
-            for (auto& vertex : result.cornersMeters) {
-                const auto [first, second, third] = vertex;
-                vertex = {(first + 2 * second + 2 * third) / 3, (2 * first + second - 2 * third) / 3,
-                          (-2 * first + 2 * second - third) / 3};
-            }
-        }
-        return result;
     };
     std::vector<world::MaterialPointInput> points{{volume(0, -gap / 2, -lowerHeight), {{1, 2}}, 0, {}},
                                                   {volume(shift, gap / 2, upperHeight), {{1, 3}}, 0, {}}};
     return integratePair(std::move(points), reverse, rotate);
 }
 
-void checkDifferentSizes(int& failures) {
+void checkDifferentSizes(int& failures, double side, const gravity::GravityInteraction& expected,
+                         double largerAllowance, double smallerAllowance) {
     // Independent integration of the large plate's columns, see docs/gravity-contact.md.
     const world::MaterialVolume lower{
         {Vector3Double{1, 0, -0.0025}, {101, 0, -0.0025}, {1, 100, -0.0025}, {1, 0, -1.0025}}};
     const world::MaterialVolume upper{
-        {Vector3Double{1, 0, 0.0025}, {1.01, 0, 0.0025}, {1, 0.01, 0.0025}, {1, 0, 0.0026}}};
-    for (bool reverse : {false, true}) {
-        const auto result = integratePair({{lower, {{1, 2}}, 0, {}}, {upper, {{1, 3}}, 0, {}}}, reverse, false);
-        const auto inputs = std::format("2 and 3 kg, 100 m and 0.01 m sides, 5 mm gap, exchanged {}", reverse);
-        requireSimulationNear(failures, inputs.c_str(), result.energyJoules, -1.47986825368e-11, 1.5e-17, "J");
-        const auto compare = [&](const char* quantity, Vector3Double value, Vector3Double expected, double tolerance,
+        {Vector3Double{1, 0, 0.0025}, {1 + side, 0, 0.0025}, {1, side, 0.0025}, {1, 0, 0.0025 + side / 100}}};
+    for (const auto& [reverse, rotate] : {std::pair{false, false}, std::pair{true, false}, std::pair{false, true}}) {
+        const auto result = integratePair({{lower, {{1, 2}}, 0, {}}, {upper, {{1, 3}}, 0, {}}}, reverse, rotate);
+        const auto inputs =
+            std::format("2 and 3 kg, 100 m and {} m sides, 5 mm gap, exchanged {}, rotated {}", side, reverse, rotate);
+        requireSimulationNear(failures, inputs.c_str(), result.energyJoules, expected.energyJoules, 1.5e-17, "J");
+        const auto compare = [&](const char* quantity, Vector3Double value, Vector3Double reference, double tolerance,
                                  const char* unit) {
             requireSimulationNear(failures, std::format("{} {} vector difference", inputs, quantity).c_str(),
-                                  computeVectorLength(subtractVectors(value, expected)), 0, tolerance, unit);
+                                  computeVectorLength(subtractVectors(value, reference)), 0, tolerance, unit);
         };
-        compare("force", result.forceOnFirstNewtons, {-9.7474553885e-13, -9.7474553885e-13, 3.641591273e-13}, 1.5e-18,
-                "N");
-        compare("larger torque", result.firstTorqueNewtonMeters, {-8.854480103e-12, 8.854480103e-12, 0}, 1.3e-17,
+        compare("force", result.forceOnFirstNewtons, expected.forceOnFirstNewtons, 1.5e-18, "N");
+        compare("larger torque", result.firstTorqueNewtonMeters, expected.firstTorqueNewtonMeters, largerAllowance,
                 "N m");
-        compare("smaller torque", result.secondTorqueNewtonMeters, {-3.20041742e-18, 3.20041742e-18, 0}, 5e-23, "N m");
+        compare("smaller torque", result.secondTorqueNewtonMeters, expected.secondTorqueNewtonMeters, smallerAllowance,
+                "N m");
     }
 }
 
@@ -133,6 +136,29 @@ void checkGravityContact(int& failures) {
     checkContact(failures, {.002, .002, 0, 0, 1, .0002});
     checkContact(failures, {.001, .0015, .12, .25, .8, .0002});
     checkContact(failures, {.002, .002, 0, 0, 1, .0002, 1});
-    checkDifferentSizes(failures);
+    checkDifferentSizes(failures, 0.01,
+                        {-1.47986825368e-11,
+                         {-9.7474553885e-13, -9.7474553885e-13, 3.641591273e-13},
+                         {-8.854480103e-12, 8.854480103e-12, 0},
+                         {-3.20041742e-18, 3.20041742e-18, 0}},
+                        1.3e-17, 5e-23);
+    checkDifferentSizes(failures, 1,
+                        {-1.5271086101e-11,
+                         {-1.0047000141e-12, -1.0047000141e-12, 6.643836099e-13},
+                         {-1.6173941184e-11, 1.6173941184e-11, 0},
+                         {-1.084290728e-14, 1.084290728e-14, 0}},
+                        5e-17, 2e-19);
+    checkDifferentSizes(failures, 0.8,
+                        {-1.5178276901e-11,
+                         {-1.0070489098e-12, -1.0070489098e-12, 6.242401598e-13},
+                         {-1.5214522165e-11, 1.5214522165e-11, 0},
+                         {-7.82222890e-15, 7.82222890e-15, 0}},
+                        5e-17, 2e-19);
+    checkDifferentSizes(failures, 1.2,
+                        {-1.5362366398e-11,
+                         {-1.0010450252e-12, -1.0010450252e-12, 6.996461591e-13},
+                         {-1.7008976466e-11, 1.7008976466e-11, 0},
+                         {-1.401404703e-14, 1.401404703e-14, 0}},
+                        5e-17, 2e-19);
 }
 } // namespace derivean::simulation::test::gravityInteraction

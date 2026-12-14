@@ -2,7 +2,9 @@
 #include "gravity-contact/fn/ContactPatches.hpp"
 #include "gravity-interaction/fn/InteractionArithmetic.hpp"
 #include "gravity/fn/TetrahedronGravity.hpp"
+#include <algorithm>
 #include <boost/math/quadrature/gauss.hpp>
+#include <cmath>
 #include <span>
 
 namespace derivean::simulation::gravity {
@@ -50,13 +52,37 @@ std::expected<GravityInteraction, std::string> integratePatch(const GravityBody&
                                                               const ContactPatch& patch, Rule surface, Rule depth) {
     GravityInteraction result{};
     const auto offset = subtractVectors(target.centroidMeters, source.centroidMeters);
-    const auto& vertices = patch.vertices;
+    const auto rimPoint = [&](double left, double right) {
+        return addVectors(scaleVector(patch.rim[0], left), scaleVector(patch.rim[1], right));
+    };
+    // Balance relative resolution at the ends of each edge. Normalizing these
+    // weighted barycentric coordinates changes area by product / sum³ (docs/gravity-contact.md).
+    const auto midpoint = scaleVector(addVectors(patch.depth[0], patch.depth[1]), 0.5);
+    auto vertices = patch.vertices;
+    double product = 1;
+    for (auto& vertex : vertices) {
+        const auto [thickness, left, right] = vertex;
+        const auto center = addVectors(rimPoint(left, right), scaleVector(midpoint, thickness));
+        const auto displacement = addVectors(center, offset);
+        const double distance =
+            std::hypot(displacement.coordinateX, displacement.coordinateY, displacement.coordinateZ);
+        const double weight = std::sqrt(source.radiusMeters / std::max(distance, source.radiusMeters));
+        vertex = scaleVector(vertex, weight);
+        product *= weight;
+    }
+    if (!std::isnormal(product)) {
+        return std::unexpected("Unrepresentable gravity projection across thin volumes");
+    }
     for (const auto& [along, firstWeight] : surface) {
         const auto rim = interpolate(vertices[1], vertices[2], along);
         for (const auto& [inward, secondWeight] : surface) {
-            const auto [thickness, left, right] = interpolate(rim, vertices[0], inward);
-            const auto base = addVectors(scaleVector(patch.rim[0], left), scaleVector(patch.rim[1], right));
-            const double fraction = 6 * patch.fraction * thickness * (1 - inward) * firstWeight * secondWeight;
+            const auto mapped = interpolate(rim, vertices[0], inward);
+            const double sum = mapped.coordinateX + mapped.coordinateY + mapped.coordinateZ;
+            const double jacobian = product / (sum * sum * sum);
+            const auto [thickness, left, right] = scaleVector(mapped, 1 / sum);
+            const auto base = rimPoint(left, right);
+            const double fraction =
+                6 * patch.fraction * jacobian * thickness * (1 - inward) * firstWeight * secondWeight;
             for (const auto& [level, weight] : depth) {
                 const auto point = interpolate(patch.depth[0], patch.depth[1], level);
                 const auto arm = addVectors(base, scaleVector(point, thickness));
