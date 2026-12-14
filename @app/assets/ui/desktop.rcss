@@ -198,3 +198,4 @@ scrollbarvertical sliderbar:hover { background-color: #8addca; }
 .narrow #navigation { max-width: 89%; }
 .narrow #zoomOut, .narrow #zoomIn { width: 26dp; }
 .compact #navigation button { height: 28dp; line-height: 26dp; }
+#inspection #navigation { position: static; max-width: 100%; margin-top: 8dp; }

@@ -218,6 +218,11 @@ bool verifyPlanetDesktop(render::device::GraphicsDevice& graphics) {
         player.size(1440, 900, 2);
         checkInputs(player);
         const bool stable = checkSection(player);
+        player.size(480, 380, 2);
+        require(ui::element(player.document, "navigation").GetParentNode() ==
+                    &ui::element(player.document, "inspection"),
+                "camera controls cover the selection on the minimum desktop");
+        player.size(1440, 900, 2);
         checkTime(player);
         return stable;
     } catch (const std::exception& failure) {
