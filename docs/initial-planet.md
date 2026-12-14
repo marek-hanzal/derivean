@@ -29,11 +29,18 @@ values and an explicit shell count. Keep the validated parameter tuple for ident
 including both fractions. Equality compares each value exactly. Keep numerical
 resolution and code revision alongside it for replay. There is no random input.
 
-Require positive finite mass and absolute temperature, a positive shell count
-addressable by [S06](hydrostatic.md), and two fractions in [0, 1] whose binary64
-sum rounds to one. Multiply each fraction by M once to form the inventory. This
-gives 1.791651 × 10²⁴ kg of Fe and 4.180519 × 10²⁴ kg of silicate at the default
-settings. Reject loss of a positive component to underflow. Check the combined
+S07 requires at least two shells to sample a radial temperature profile at
+distinct enclosed masses. Each shell supplies one material sample. The central
+pressure check and the free face add no occupied samples. Angular subdivision
+only distributes the same shell state over more volumes. Reject fewer than two
+shells or a count beyond the [S06](hydrostatic.md) address range as `invalidInput`.
+Pass every accepted count through unchanged. This minimum applies only to the
+year-zero scenario and gives no bound on spatial accuracy.
+
+Require positive finite mass and absolute temperature and two fractions in [0, 1]
+whose binary64 sum rounds to one. Multiply each fraction by M once to form the
+inventory. The default inputs give 1.791651 × 10²⁴ kg of Fe and 4.180519 × 10²⁴ kg
+of silicate. Reject loss of a positive component to underflow. Check the combined
 mass to two binary64 epsilons relative to M. Rounding the fraction sum, both
 weighted products together and their sum costs at most three half-epsilons to
 first order for normal values. Neither amount is adjusted. S06 checks the shell
@@ -127,3 +134,24 @@ equations. The fourth sweep therefore places a fraction
 Extrapolating the law, changing the inputs or dropping shells would change the
 calculation. The [scenario decision](https://github.com/marek-hanzal/derivean/issues/471)
 must be explicit.
+
+## Coverage depends on the selected radial grid
+
+For a diagnostic, repeat the same radial calculation with
+`{0.90 * 5.97217e24, 0.31, 0.69, 2400}`. Change only the shell count. Each run
+solves on the requested grid. A successful solve checks the occupied samples and
+interior faces of that grid. The iteration tolerance bounds the discrete balance
+residuals. It gives no guarantee that a finer grid or the continuous profile
+remains inside the material domain.
+
+| Shells | Radial result | Pressure checked |
+| ---: | --- | --- |
+| 4 | Accepted | 165.660349 GPa at the center |
+| 8 | Accepted | 169.066883 GPa at the center |
+| 16 | Rejected | 170.297806 GPa at the center, despite 169.817203 GPa at the first midpoint |
+| 32 | Rejected | 170.325985 GPa at the first midpoint, q = 1/65536, on sweep 6 |
+
+Neither rejected run returns an equilibrium. The 170 GPa silicate ceiling applies
+at every resolution. Report the chosen shell count with each outcome.
+The failed refinements rule out claiming resolution-independent coverage for
+this composition. A failed run cannot fall back to a coarser successful one.

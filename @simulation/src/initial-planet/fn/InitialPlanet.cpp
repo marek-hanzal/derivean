@@ -19,8 +19,13 @@ using thermodynamics::ThermodynamicFailure;
 
 std::expected<hydrostatic::RadialInput, ThermodynamicError> prepare(Parameters parameters, std::size_t shellCount) try {
     using enum ThermodynamicFailure;
-    if (shellCount == 0 || shellCount > std::numeric_limits<std::uint32_t>::max()) {
-        return std::unexpected(ThermodynamicError{invalidInput, "Require a positive addressable shell count"});
+    if (shellCount < 2) {
+        return std::unexpected(ThermodynamicError{
+            invalidInput,
+            std::format("Year-zero temperature profile requires at least two shells, got {}", shellCount)});
+    }
+    if (shellCount > std::numeric_limits<std::uint32_t>::max()) {
+        return std::unexpected(ThermodynamicError{invalidInput, "More shells than addressable material points"});
     }
     const auto [massKilograms, ironMassFraction, silicateMassFraction, potentialTemperatureKelvin] = parameters;
     if (!(massKilograms > 0 && std::isfinite(massKilograms))) {
