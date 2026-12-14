@@ -1,10 +1,8 @@
 #include "refinement-graph/fn/RefinementGraph.hpp"
 
-#include "calculation-graph/schema/CalculationContext.hpp"
 #include "calculation-graph/schema/CalculationDecision.hpp"
 #include "interval/fn/Intervals.hpp"
 #include "interval/schema/IntervalPosition.hpp"
-#include "interval/schema/LocalCoordinate.hpp"
 #include "material-geometry/schema/SpaceBox.hpp"
 #include "refinement-budget/fn/SelectRefinements.hpp"
 #include "refinement-budget/schema/RefinementCandidate.hpp"
@@ -32,6 +30,11 @@ auto supportKey(world::SpaceBox region) {
 }
 
 Planned select(const MatterInput& matter, const IntervalInput& frame, const ParametersInput& parameters) {
+    const auto frameStart = interval::positionIdentity({frame.value.interval, {0, 1}});
+    const auto frameEnd = interval::positionIdentity({frame.value.interval, {1, 1}});
+    if (!frameStart || !frameEnd) {
+        return std::unexpected("invalid active refinement interval");
+    }
     std::vector<RefinementCandidate> candidates;
     if (parameters.value->laws->requests) {
         auto supplied = parameters.value->laws->requests(matter.value, frame.value);
@@ -54,9 +57,11 @@ Planned select(const MatterInput& matter, const IntervalInput& frame, const Para
         auto& selectedOwners = owners.emplace_back();
         auto& futureStart = futureStarts.emplace_back();
         const auto& request = candidate.request;
-        const auto start = interval::transferPosition({request.interval, {0, 1}}, frame.value.interval);
-        const auto end = interval::transferPosition({request.interval, {1, 1}}, frame.value.interval);
-        if (!start || !end) {
+        const interval::IntervalPosition requestStart{request.interval, {0, 1}};
+        const auto start = interval::positionIdentity(requestStart);
+        const auto end = interval::positionIdentity({request.interval, {1, 1}});
+        if (!start || !end || start->rootIdentity != frameStart->rootIdentity || *start < *frameStart ||
+            *end > *frameEnd) {
             return std::unexpected("refinement request interval is outside the active interval");
         }
         if (!validRefinementRegion(request.region)) {
@@ -65,8 +70,8 @@ Planned select(const MatterInput& matter, const IntervalInput& frame, const Para
         if (request.change.axis != RefinementAxis::space || !request.evidence.refinementAvailable) {
             continue;
         }
-        if (start->coordinate != interval::LocalCoordinate{0, 1}) {
-            futureStart = *start;
+        if (*start != *frameStart) {
+            futureStart = requestStart;
             continue;
         }
         auto found = ownersBySupport.try_emplace(supportKey(request.region.accuracy));
@@ -92,7 +97,7 @@ Planned select(const MatterInput& matter, const IntervalInput& frame, const Para
                        std::move(futureStarts), parameters.value->remaining.work - remaining.work});
 }
 
-graph::CalculationDecision selectCut(const RefinementPlan& plan, const graph::CalculationContext& frame) {
+graph::CalculationDecision selectCut(const RefinementPlan& plan) {
     using Action = graph::CalculationAction;
     const auto& selected = plan.selection.selected;
     if (selected.empty()) {
@@ -109,12 +114,8 @@ graph::CalculationDecision selectCut(const RefinementPlan& plan, const graph::Ca
             continue;
         }
         const auto& boundary = change.axis == RefinementAxis::time ? *change.cut : *plan.futureStarts[index];
-        const auto local = interval::transferPosition(boundary, frame.interval);
-        if (!local) {
-            return {Action::reject, {}, "refinement cut cannot be mapped to the active interval"};
-        }
-        if (!earliest || local->coordinate < earliest->coordinate) {
-            earliest = *local;
+        if (!earliest || *interval::positionIdentity(boundary) < *interval::positionIdentity(*earliest)) {
+            earliest = boundary;
         }
     }
     return {Action::split, earliest};
@@ -124,7 +125,7 @@ graph::CalculationDecision selectCut(const RefinementPlan& plan, const graph::Ca
 std::tuple<PlanOutput, TimeDecision> planRefinement(const MatterInput& matter, const IntervalInput& frame,
                                                     const ParametersInput& parameters) {
     auto planned = select(matter, frame, parameters);
-    auto decision = planned ? selectCut(**planned, frame.value)
+    auto decision = planned ? selectCut(**planned)
                             : graph::CalculationDecision{graph::CalculationAction::reject, {}, planned.error()};
     return {PlanOutput{std::move(planned)}, TimeDecision{std::move(decision)}};
 }
