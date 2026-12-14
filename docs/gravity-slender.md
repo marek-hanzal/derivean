@@ -43,17 +43,25 @@ The common weight converts these to N·m and the potential integral to J. The re
 
 [FilamentQuadrature](../@simulation/src/gravity-slender/fn/FilamentQuadrature.hpp) uses [Gauss–Legendre nodes](credits.md#crossing-slender-volumes) on each unit interval. The following construction for A uses the distance along **m** from the second axis. Exchange bodies and use **j** for B.
 
-Let W be the absolute centroid separation along **n** and let δ = W/(sLₐ). If a projected endpoint of the opposite edge lies farther than W from the second axis, find the fraction a₀ where one filament endpoint passes the second axis in projection. For a base point at signed distance q and the long-edge endpoint on the other side at signed distance r, a₀ = q/(q−r). Otherwise use a₀ = 0. If the opposite edge crosses the projection and both sides extend beyond W, split the t interval at that crossing too. Both choices cover the full integration domain.
+Let W be the absolute centroid separation along **n** and let δ = W/(sLₐ). If the projected opposite edge crosses the other axis and both sides extend beyond W, split its share interval at that crossing. For fixed shares t,v the line carrying a B filament moves from B’s opposite-edge point at b = 0 to its long-edge midpoint at b = 1. Its transverse displacement can greatly exceed W.
 
-For each side of a₀ with signed extent E, map a unit node z into the fraction interval. Set A = asinh(|E|/δ), k = c²/4, P = expm1(kA).
+For each of those two lines measure the signed projected distance q from the line to A’s opposite-edge point. If either magnitude exceeds W, compute the crossing fraction q/(q−r) at both ends, where r is the signed distance from the same line to the long-edge endpoint on the other side. Otherwise use zero for both fractions. Interpolate the fractions to give a split S(b). This follows the crossing exactly while the same endpoint passes the other line. If the endpoint changes, interpolation places the sampling split between its two boundary positions. Neither construction moves the physical segments.
+
+For each side of the split choose e = 0 or 1. Let E be the larger of |e−S(0)| and |e−S(1)|. Skip zero extent. Map a unit node z into the fraction interval with A = asinh(E/δ), k = c²/4, P = expm1(kA).
 
 - For k > 0 use u = log1p(Pz)/k and du/dz = P/(k(1+Pz)).
 - In the perpendicular limit use u = Az and du/dz = A.
-- Then a = a₀ + sign(E) δ sinh(u), with absolute Jacobian δ cosh(u) du/dz.
+- Put f = δ sinh(u)/E. Then a = S(b) + (e−S(b))f, with partial Jacobian |e−S(b)| δ cosh(u) (du/dz)/E at fixed b.
+
+Apply the same construction to b. Each [length node](../@simulation/src/gravity-slender/schema/LengthNode.hpp) stores an affine fraction and an affine partial weight, including its one-dimensional quadrature weight. Solve a = a₀ + αb and b = b₀ + βa together. This gives a = (a₀+αb₀)/(1−αβ) and b = (b₀+βa₀)/(1−αβ). Implicit differentiation gives the full area weight as the product of the two partial weights **divided by 1−αβ**. Then apply the two volume factors (1−a)(1−b).
+
+The selector bounds the displacement of the other line by 0.08135 D and leaves at least (1−0.08135)D of endpoint clearance. Each split slope is bounded by the ratio of these two distances, below 0.089. The node slopes multiply the split slopes by 1−f, so the determinant remains positive. Each side maps monotonically to its full interval for fixed opposite coordinate. Together they cover the length square once.
 
 This choice puts samples near the rapidly changing projected endpoint and retains samples along the longer intervals. When the axes approach alignment, the term 2cxy in R² makes the simultaneous variation of both lengths important. Reparametrizing the hyperbolic argument limits the growth towards the far end. The squared cosine treats reversing either edge identically. The factor ¼ gives quartic growth away from the narrow layer in the alignment limit. This is a numerical choice. Using k = 0 for all angles left six unresolved cases at 0.2 rad in the sweep below.
 
-The successive (length, opposite-edge) orders are (10,5), (15,7), (20,10), (30,15) for each body. Evaluate the full product with [compensated component sums](credits.md#geometry-and-numerical-methods). Compare successive complete results using the [pair scales](gravity-interaction.md#quadrature-and-rejection) of the finer result. Require the largest scaled change in energy, force or either moment to be at most 10⁻⁴. At most four panels per body give at most 1,800 filaments per body at the last order. Only the two lists and running sums are needed. A nonrepresentable scale, failed allocation or unresolved final comparison rejects the pair. Agreement is an error indicator. Still narrower or more nearly parallel configurations may be unresolved.
+The ordinary successive (length, opposite-edge) orders are (10,5), (15,7), (20,10), (30,15) for each body. In R² = (x+cy)² + (sy)² + h², small s can concentrate variation around x = −cy. If s is below the central spacing of the ordinary 30-point length rule on [0,1] (about 0.05147), use (25,3), (40,4), (50,5), (64,7). This reallocates samples towards the lengths and still refines both shares. The largest product per panel per body changes from 450 to 448. This numerical resolution criterion leaves the physical integrals and acceptance tolerance unchanged.
+
+Evaluate the full product with [compensated component sums](credits.md#geometry-and-numerical-methods). Compare successive complete results using the [pair scales](gravity-interaction.md#quadrature-and-rejection) of the finer result. Require the largest scaled change in energy, force or either moment to be at most 10⁻⁴. Only two lists of up to twice the current length order and running sums are needed per share pair. A nonrepresentable scale, failed allocation or unresolved final comparison rejects the pair. Agreement is an error indicator. Still narrower or more nearly parallel configurations may be unresolved.
 
 ## Independent checks
 
@@ -69,18 +77,39 @@ At a fixed B position let Y′ = yᵦ−yₐ, Z′ = zᵦ−zₐ, d = √(Y′²
 
 For the comparison, use [Gauss–Legendre integration](credits.md#gravity-across-a-prescribed-displacement) in all five remaining variables. Split u at zero. In each half place panels around −Y/sin θ clipped to that half. For a place panels around |X−Y cot θ|/Lₐ. On each side start with width h/sin θ for u and h/(Lₐ sin θ) for a, double the distance to each next boundary and clip at the domain ends. Use a single panel in t,v,w. The [rectangle integral](gravity.md#crossing-volumes) independently checks the perpendicular vertical force.
 
-The table reports energy in m⁻¹ and vertical force in m⁻² after division by Gmₐmᵦ. The final column is the median of three public evaluations on macOS arm64, including S01 commit, assembly and mechanics for two 1 kg bodies. The translated row uses X = 0.1 m and Y = 0.2 m.
+The table reports energy in m⁻¹ and vertical force in m⁻² after division by Gmₐmᵦ. The final column is the median of five public evaluations on macOS arm64, including S01 commit, assembly and mechanics for two 1 kg bodies. The translated row uses X = 0.1 m and Y = 0.2 m.
 
 | h (m) | Lᵦ (m) | θ (rad) | Reference energy | Reference vertical force | Computed vertical force | Time (ms) |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0.0001 | 1 | π/2 | −4.20437029671 | 14.1088785622 | 14.1088797874 | 2.75 |
-| 0.0001 | 1.000000000001 | π/2 | −4.20437029670 | 14.1088785622 | 14.1088797874 | 2.81 |
-| 0.000001 | 1.000000000001 | π/2 | −4.20544198931 | 14.1367293327 | 14.1367293325 | 8.55 |
-| 0.000001 | 1.01 | π/2 | −4.18454784586 | 13.9967636944 | 13.9967636961 | 8.70 |
-| 0.0015 | 1.01 | π/2 | −4.16866324462 | 13.7131824523 | 13.7131721332 | 2.72 |
-| 0.0015 | 1.01 | 1.05 translated | −3.68749447484 | 9.31461446837 | 9.31461689271 | 8.79 |
-| 0.000001 | 1.01 | 0.2 | −6.87398908202 | 70.4449731384 | 70.4449778981 | 30.69 |
+| 0.0001 | 1 | π/2 | −4.20437029671 | 14.1088785622 | 14.1088785715 | 5.61 |
+| 0.0001 | 1.000000000001 | π/2 | −4.20437029670 | 14.1088785622 | 14.1088785715 | 5.59 |
+| 0.000001 | 1.000000000001 | π/2 | −4.20544198931 | 14.1367293327 | 14.1367293328 | 18.97 |
+| 0.000001 | 1.01 | π/2 | −4.18454784586 | 13.9967636944 | 13.9967636963 | 18.81 |
+| 0.0015 | 1.01 | π/2 | −4.16866324462 | 13.7131824523 | 13.7131824514 | 5.45 |
+| 0.0015 | 1.01 | 1.05 translated | −3.68749447484 | 9.31461446837 | 9.31461449617 | 9.41 |
+| 0.000001 | 1.01 | 0.2 | −6.87398908202 | 70.4449731384 | 70.4449736031 | 28.64 |
 
 At θ = 0.2 rad the one-axis result for vertical force at orders 12, 16 and 20 was 70.44497119, 70.44497314 and 70.44497320 m⁻². The change from 16 to 20 in the smaller X component was 1.86 × 10⁻⁸ m⁻² on 7.50 × 10⁻⁴ m⁻². The controls compare vector norms at the 10⁻⁴ force and moment scales, using each half-length as the moment arm. They also require each nonzero component within 10⁻³ relative so that losing a small component cannot pass. This extra regression allowance covers reference resolution and the measured component differences on these shapes. Roundoff allowances for total force and total moment are 10⁻¹⁴ times force and 10⁻¹³ times force multiplied by 1 m.
 
-For a separate sensitivity sweep keep Lᵦ = 1.01 m, use h in {10⁻⁶,10⁻⁴,0.0015,0.01,0.03,0.06} m, g/h in {0.001,0.1,1}, θ in {π/2,1.05,0.5,0.2} and X = Y in {0,0.1} m. Of 144 configurations, 21 lay outside the selector. The other 123 converged. The largest scaled difference against (32,16) was 3.79 × 10⁻⁵ or less. This sweep shares the production axial reduction. The six cases at 0.2 rad and h = 1 μm also returned complete public results in 7.6–30.7 ms. These are numerical checks of uniform volumes. They provide no experimental validation of material density or shape.
+For a separate sensitivity sweep keep Lᵦ = 1.01 m, use h in {10⁻⁶,10⁻⁴,0.0015,0.01,0.03,0.06} m, g/h in {0.001,0.1,1}, θ in {π/2,1.05,0.5,0.2} and X = Y in {0,0.1} m. Of 144 configurations, 21 lay outside the selector. The other 123 converged. The largest scaled difference against (32,16) was 2.38 × 10⁻⁵ or less. This sweep shares the production axial reduction. The six cases at 0.2 rad and h = 1 μm also returned complete public results in 12.8–32.7 ms. These are numerical checks of uniform volumes. They provide no experimental validation of material density or shape.
+
+### Moving projected crossings
+
+Keep the long axes perpendicular with equal half-length L. Use corners (0,w,0), (0,w,−h) opposite A’s long edge and (w,0,g), (w,0,g+h) opposite B’s. The projected crossings occur at a = (w/L)(1−b) and b = (w/L)(1−a). A split at a fixed axis can miss the lateral force even when consecutive estimates agree.
+
+For an independent comparison put p = La−w(1−b), q = La+w(1−b), r = Lb−w(1−a), l = Lb+w(1−a), d = g+h((1−a)t+(1−b)v). Use the [rectangle angles](gravity.md#crossing-volumes) for the vertical force. Integrate the lateral kernel along X first to get the difference between the two edge integrals. Define J(x) = asinh(r/√(x²+d²)) + asinh(l/√(x²+d²)). The X component uses J(p)−J(q), the Y component its negative by symmetry. Integrate over a,b,t,v with weight 9Gmₐmᵦ(1−a)(1−b)/L².
+
+For 0 < w < L put b panels on either side of w/L with initial width h/L and double the distance to each next boundary. At each b split a at 1−Lb/w clipped to [0,1]. Within each resulting interval use the same growing panels around w(1−b)/L clipped to that interval. Use a single panel for each of t,v. These nested intervals are independent of the simultaneous affine map.
+
+- L = 1 m, w = 0.0004373094789373604 m, h = 1.101893707003671 × 10⁻⁶ m, g = h/10, masses 1 kg. Orders 6, 8 and 10 give X forces 2.53008481, 2.53008511 and 2.53008516 × 10⁻¹² N. The mechanical result is 2.53006541 × 10⁻¹² N. The relative vector error is 3.6 × 10⁻⁸ against order 10.
+- L = 32 m, w = 0.024 m, h = 0.002 m, g = 0.0002 m, masses 3.5427850167622386 kg. The order-10 reference gives (4.79689949 × 10⁻¹⁴, −4.79689949 × 10⁻¹⁴, 1.153236449 × 10⁻¹¹) N. The relative vector error is 1.12 × 10⁻⁷.
+
+The [tests](../@simulation/test/gravity/SlenderGravityTests.cpp) use both input orders through the S01 commit and graph bindings. Changing each width by factors 0.9, 1 and 1.1 and choosing g/h in {0.05,0.1,0.2} gave at most 1.28 × 10⁻⁷ relative force error against order 8 across 18 pairs. For this sweep normalize lengths by L and masses to 1 kg. Relative errors are unchanged by the common physical scale.
+
+### Shallow angles
+
+For the one-axis comparison take Lₐ = 1 m, Lᵦ = 1.000000000001 m, h = 0.0001 m, g = 0.00005 m, X = 0.45 m and Y = 0. At small θ the narrow range in a follows the actual B sample. Centre the a panels at |xᵦ|/Lₐ clipped to [0,1] with initial width √(yᵦ²+zᵦ²)/Lₐ. Split u at zero and wherever X+u cos θ equals −Lₐ, 0 or Lₐ. From either end of each subinterval use the same doubling towards the midpoint, starting at h/sin θ at zero and √(h²+(u sin θ)²) elsewhere.
+
+At θ = 0.006 rad, orders 8, 10 and 12 give X components 15.194921270759, 15.194921270770 and 15.194921270770 m⁻² after division by Gmₐmᵦ. The order-12 force is (15.19492127, −494.12180670, 630.41280241) m⁻². The axial rule gives (15.19453787, −494.12386307, 630.41290023) m⁻². Relative errors are 2.61 × 10⁻⁶ for the vector and 2.52 × 10⁻⁵ for X. The controls include rotation, exchange, unequal masses and a second angle of 0.007 rad.
+
+With X in {0.4,0.425,0.45,0.475,0.5} m and θ in {0.004,0.005,0.006,0.007,0.008,0.01,0.02} rad the maximum relative vector and X differences against order 6 were 1.87 × 10⁻⁵ and 3.82 × 10⁻⁴. Repeating at {0.025,0.03,0.04,0.05,0.051,0.052,0.055,0.06,0.08,0.1} rad straddled the rule selection boundary. The corresponding maxima were 4.36 × 10⁻⁵ and 4.35 × 10⁻⁴. These are sample comparisons, with no bound on unresolved features at other angles or aspect ratios.
