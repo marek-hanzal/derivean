@@ -35,6 +35,34 @@ Reject unresolved contributions, nonnegative potential from a positive finite so
 
 Check field identity, cardinality, centroids, finite mechanical outputs and energy signs before returning the complete result. The [volume integration contract](gravity-interaction.md) defines refinement, tolerances and rejection. Integration failure has no partial output. This calculation neither applies forces nor updates the geometry, momentum, clock or temperature.
 
+## Adaptive interaction error
+
+For each [adaptive face or volume integral](gravity-interaction.md#quadrature-and-rejection), let wᵢ be region i’s fraction of the original area or volume. Each region retains both quadrature estimates. Write Δ for their difference before weighting. Form the total energy U and force **F** of this integral by summing the current finer estimates with weights wᵢ. Use the same weights for the two torques. With enclosing radii Rₐ and Rᵦ, the dimensionless stopping indicator is
+
+**Σᵢ wᵢ max( |ΔUᵢ| / |U|, |ΔFᵢ| / |F|, |Δτᵢₐ| / (Rₐ |F|), |Δτᵢᵦ| / (Rᵦ |F|) ).**
+
+Vector magnitudes are Euclidean. The torque allowance remains meaningful near zero torque. Each [bisection](../@simulation/src/gravity-interaction/fn/IntegrateRegion.hpp) replaces its parent with the first child and appends the second. Rebuild the totals from the live partition so that removing a large obsolete estimate cannot erase a small contribution. Recompute **every** term against these totals, including regions left untouched by the split. Choose the largest weighted term for the next split, keeping the earliest slot on a rounded priority tie. Only the unrounded sum can establish convergence at 10⁻⁴. A non-normal force magnitude, an unrepresentable result or a remaining excess at 512 regions rejects the pair. The indicator measures observed changes. Both rules can still miss the same feature.
+
+With n final regions the solver evaluates n(n+1)/2 regional indicators, including the initial check. The scans reuse the sampled estimates. Only new children require further field evaluations.
+
+### Crossing volumes
+
+The [regression](../@simulation/test/gravity/GravityRefinementTests.cpp) uses two disjoint 1 kg tetrahedra. In metres their corners are
+
+- A at (±Lₐ,0,0), (0,h,0), (0,0,−h).
+- B at (0,±Lᵦ,g), (h,0,g), (0,0,g+h).
+
+A coarse sampling of the long axes can put excessive weight on the crossing. Check the vertical force independently by integrating along both axes exactly in the [Newtonian law](#point-query). For a,b,s,t in [0,1] take
+
+- xₐ ∈ [−Lₐa,Lₐa], yₐ = h(1−a)s, zₐ = −h(1−a)(1−s).
+- yᵦ ∈ [−Lᵦb,Lᵦb], xᵦ = h(1−b)t, zᵦ = g+h(1−b)(1−t).
+
+Set d = zᵦ − zₐ > 0. The mixed derivative in p,q of atan2(pq, d√(p²+q²+d²)) equals d/(p²+q²+d²)³ᐟ². The rectangle integral is the sum of that angle at the four combinations p = Lₐa ± xᵦ and q = Lᵦb ± yₐ by oddness in each argument. The transverse Jacobian in A is h²(1−a) and its volume is Lₐh²/3, with corresponding factors for B. Integrate the sum of angles times 9(1−a)(1−b)/(LₐLᵦ) over a,b,s,t to obtain Fₐ,z/(Gmₐmᵦ) in m⁻².
+
+Use [Gauss–Legendre quadrature](credits.md#gravity-of-one-uniform-tetrahedron) on [0,1] for s,t. For a,b start with [0,h/L] for the corresponding half-length L, then double the upper endpoint of each successive panel up to 1. At Lₐ = 1 m, Lᵦ = 1.01 m, h = 1.5 mm and g = 0.15 mm, orders 8, 12 and 16 per panel give 13.713182452378, 13.713182452344 and 13.7131824523438 m⁻². The test requires the vertical force within 10⁻⁴ relative of 9.15258936417 × 10⁻¹⁰ N or explicit rejection of this pair at the refinement limit. The current budget rejects it.
+
+The slower checks keep Lₐ = 1 m. With Lᵦ = 1 m, h = 0.1 mm and g = 0.01 mm the reference is 14.1088785622165 m⁻² at both orders 12 and 16. Increasing Lᵦ by 10⁻¹² m gives 14.1088785622024 m⁻² at order 16. Both cases exhaust the budget. A more extreme check with Lᵦ = 1.000000000001 m, h = 1 μm and g = 0.1 μm gives 14.1367293327003 m⁻² at order 10, within 10⁻¹² m⁻² of order 6. This slower case also exhausts the budget.
+
 ## Independent cube control
 
 Run `mise run test-core --only gravityField` and `.out/simulation/simulation-tests --only gravityField --verbose`. The [control](../@simulation/test/gravity/GravityFieldTests.cpp) fills a cube of side L = 1 m with six tetrahedra of 1,000 kg each. Density is 6,000 kg/m³. The analytical comparison uses the whole rectangular volume. This shape has no approximation error from representing a curved boundary.
