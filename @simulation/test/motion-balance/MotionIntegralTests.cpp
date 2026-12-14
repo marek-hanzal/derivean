@@ -101,6 +101,10 @@ void checkRepartition(int& failures) {
                                loss && loss->kineticEnergyJoules == -20 &&
                                    loss->angularMomentumKilogramSquareMetersPerSecond == Vector3Double{10, 0, -10},
                                "reversed endpoints give equal opposite changes");
+    auto tiny = simplex();
+    rotate(tiny, 0x1p-650);
+    requireSimulationCondition(failures, !motion::integrateMotion(*inventory(std::array{tiny})),
+                               "unrepresentable affine kinetic energy must not become a zero-energy reading");
     auto malformed = *closing;
     malformed.fieldGradientRanges = {{0, 1, 2}};
     requireSimulationCondition(failures, !motion::integrateMotion(malformed), "reject out-of-range field gradients");

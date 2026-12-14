@@ -84,6 +84,15 @@ void checkLocalChanges(int& failures) {
     const auto owners = std::array{simplex({-2, 0, 0}), simplex({2, 0, 0})};
     const auto start = endpoint(owners);
     const std::array<MotionWork, 2> noWork{};
+    auto displaced = owners;
+    for (auto& corner : displaced[0].extent.cornersMeters) {
+        corner.coordinateX += 0.125;
+    }
+    for (auto& corner : displaced[1].extent.cornersMeters) {
+        corner.coordinateX -= 0.125;
+    }
+    requireSimulationCondition(failures, !checkMotionBalance(start, endpoint(displaced), 0, noWork),
+                               "zero-time impact cannot teleport two volumes while preserving their common center");
     auto modified = owners;
     modified[0].components[0].kilograms -= 1;
     modified[0].components[1].kilograms += 1;
