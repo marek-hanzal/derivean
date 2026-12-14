@@ -54,27 +54,27 @@ The common corner is `(6,371,000.5, 128, 6,371,000.5)` m. Two homogeneous tetrah
 
 Each path uses the same immutable view, physical crop, explicit `RefinementContactSelection`, contact accuracy and time interval. `directCandidates` is a test-only search proxy that looks up four face bounds and sorts and deduplicates their union before the production contact reader’s owner-bounds filter. Its time includes the union needed to count distinct owners. Sphere candidates have passed the conservative box overlap. The sphere search time includes classification by tetrahedron distance. Counts exclude the lower owner. Contact-read time includes exact polygons and centroids and one-sided traces. Whole-transfer time includes reading, proposal allocation, S09e geometry and time resolution, and all settlement checks through the validated replacements. It covers the numerical transfer kernel inside the interval. The graph, publication and display have separate coverage. A cold index rebuild uses the same fields and layout, with the old view retained. Byte counts distinguish material and index allocation from the process peak resident memory, which includes both methods, previous cases and any other suites executed earlier in the process. Timings are serial medians of five batches of eight operations after one warm-up per operation, with allocation and destruction included.
 
-### Earlier cost run
+### Measured cost with a common crop
 
-These historical timings used whole-footprint settlement for direct reads and explicit-crop settlement for sphere-assisted reads. The timings are baselines for their respective workloads. The release target at `8d16bd35` passed all seven groups in 7.23 s on an Apple M3 Max, macOS arm64, Apple Clang 21.0.0. All rows use the same snapshot within each comparison. The exact contact area and prescribed energy transfer had zero observed error in all three fixtures. Opening the gap produced zero occupied contact patches even though the other bank remained inside the search sphere.
+The release target at `9c5ac263` passed all seven groups in 6.89 s on an Apple M3 Max, macOS arm64, Apple Clang 21.0.0. These tables supersede the measurements at `8d16bd35`, which used whole-footprint settlement for direct reads and explicit-crop settlement for sphere-assisted reads. The exact contact area and prescribed energy transfer had zero observed error in all three fixtures. Opening the gap produced zero occupied contact patches even though the other bank remained inside the search sphere.
 
 | Fixture | Owners | Direct / sphere candidates | Sphere hits | Occupied patches | Shared area (m²) | Energy moved (J) | Material / index (bytes) | Process peak at checkpoint (bytes) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Homogeneous contact | 2 | 1 / 1 | 1 | 1 | 0.5 | 2 | 488 / 1,064 | 6,029,312 |
-| Locally refined contact | 65 | 64 / 64 | 64 | 16 | 0.5 | 2 | 10,064 / 2,696 | 6,422,528 |
-| Open gap | 2 | 1 / 1 | 1 | 0 | 0 | 0 | 488 / 1,128 | 6,422,528 |
+| Homogeneous contact | 2 | 1 / 1 | 1 | 1 | 0.5 | 2 | 488 / 1,064 | 5,963,776 |
+| Locally refined contact | 65 | 64 / 64 | 64 | 16 | 0.5 | 2 | 10,064 / 2,696 | 6,356,992 |
+| Open gap | 2 | 1 / 1 | 1 | 0 | 0 | 0 | 488 / 1,128 | 6,356,992 |
 
-| Fixture | Rebuild index (µs) | Direct search / read / transfer (µs) | Sphere search / read / transfer (µs) |
+| Fixture | Rebuild index (µs) | Direct search proxy / read / transfer (µs) | Sphere search / read / transfer (µs) |
 | --- | ---: | ---: | ---: |
-| Homogeneous contact | 0.604 | 1.219 / 57.448 / 161.068 | 0.849 / 58.161 / 163.490 |
-| Locally refined contact | 3.260 | 4.771 / 1,283.802 / 3,120.365 | 14.432 / 1,289.177 / 3,132.844 |
-| Open gap | 0.688 | 1.203 / 31.922 / 30.386 | 0.880 / 31.463 / 32.005 |
+| Homogeneous contact | 0.589 | 1.161 / 56.094 / 160.516 | 0.802 / 54.823 / 163.021 |
+| Locally refined contact | 3.250 | 4.635 / 1,221.589 / 3,019.417 | 13.766 / 1,255.062 / 3,012.198 |
+| Open gap | 0.656 | 1.177 / 29.891 / 31.745 | 0.901 / 29.677 / 31.568 |
 
-Six partition changes took 1,185.667 µs together, with 34,800 bytes of peak candidate state from the refinement counter. The peak reported by the shell for the complete test program was 13,991,936 bytes. Separately timed stages and paths have scheduling noise. Refinement increased the contact read from about 57 µs to 1.28 ms and the full direct transfer from about 0.16 to 3.12 ms.
+Six partition changes took 1,111.417 µs together, with 34,800 bytes of peak candidate state from the refinement counter. The peak reported by the shell for the complete test program was 13,975,552 bytes. Separately timed stages and paths have scheduling noise. Refinement increased the direct contact read from about 56 µs to 1.22 ms and the full direct transfer from about 0.16 to 3.02 ms. The full-transfer measurements give no demonstrated advantage from sphere search when the physical contact is already known.
 
 The contact reader at `f49303f2` reuses the exact overlap area vector and skips polygon subtraction when the overlap covers the crop. Against `8d16bd35`, the neighborhood fixture from `78e936ba` on M3 Max took 32.66 → 23.00 µs of median thread CPU time for one exact patch (−30%) and 133.95 → 131.62 µs for four (−1.7%). Each run passed 512 comparisons with identical exact polygons and centroids and bitwise-identical rounded values and traces. These timings cover the contact read in the neighborhood fixture.
 
-The native read-only planet check in the same run used seed 42, 800 initial owners, step 5 of 16, revision 6, and time 45,048,474,000,000,000 s. At `(-2269132.8125, 1872000, 2340000)` m and radius 0.0625 m, the confirmed and private refined views had 9 and 11 sphere candidates and two positive-volume hits each. Sphere reads took 52.273 and 66.118 µs. A separate direct contact query used a cube of half-width 0.0625 m at the same center, took 335.888 and 333.755 µs, and found the same 0.0137863833297129 m² shared area in both views. The sphere and cube were independent queries. The combined neighborhood API would require a sphere reaching at least the cube corners, about 0.10825 m from the center. Index rebuild took 60.857 and 59.410 µs over 802 and 805 owners. These are geometry measurements at one site. The transfer measurements are prescribed controls. Windows x64 timing and a whole-planet moving workload remain unmeasured.
+The native read-only planet check in the same run used seed 42, 800 initial owners, step 5 of 16, revision 6, and time 45,048,474,000,000,000 s. At `(-2269132.8125, 1872000, 2340000)` m and radius 0.0625 m, the confirmed and private refined views had 9 and 11 sphere candidates and two positive-volume hits each. Sphere reads took 52.781 and 65.923 µs. A separate direct contact query used a cube of half-width 0.0625 m at the same center, took 193.609 and 193.624 µs, and found the same 0.0137863833297129 m² shared area in both views. The sphere and cube were independent queries. The combined neighborhood API would require a sphere reaching at least the cube corners, about 0.10825 m from the center. Index rebuild took 58.923 and 58.615 µs over 802 and 805 owners. These are geometry measurements at one site. The transfer measurements are prescribed controls. Windows x64 timing and a whole-planet moving workload remain unmeasured.
 
 ## Downstream contracts
 
