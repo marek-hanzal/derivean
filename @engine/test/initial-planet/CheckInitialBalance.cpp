@@ -8,7 +8,9 @@
 #include "planet-motion-force/fn/MotionForces.hpp"
 #include "planet-motion-mesh/fn/ConnectMotion.hpp"
 #include "planet-motion/fn/EvaluateMotionGravity.hpp"
+#include "thermodynamics/fn/ComponentLaws.hpp"
 #include <cstdio>
+#include <limits>
 
 namespace derivean::engine::test {
 namespace {
@@ -26,6 +28,25 @@ void checkInitialForces(WorkQueue& workers) {
         throw std::runtime_error(initial.error().reason);
     }
     const auto& planet = initial->planet;
+    const auto input = controls::prepareControl(initial->parameters, 2);
+    auto profile = planet.radial;
+    const auto center = std::nextafter(simulation::thermodynamics::forsteriteLaw().maximumPressurePascals,
+                                       std::numeric_limits<double>::infinity());
+    profile.centralPressurePascals = profile.shells.front().innerPressurePascals = center;
+    require(!simulation::initialPlanet::verifyProfileCoverage(input, profile),
+            "S07 accepted its own center above the silicate pressure ceiling");
+    profile = planet.radial;
+    profile.shells.back().temperatureKelvin += 1;
+    require(!simulation::initialPlanet::verifyProfileCoverage(input, profile),
+            "S07 accepted an altered half-mass temperature");
+    require(initial->occupied.size() == 2, "S07 lost its occupied shell totals");
+    const auto rebuilt = motion::motionLayout(planet.sample->matter->fields->extents);
+    const auto& layout = planet.sample->matter->layout;
+    require(rebuilt && layout.coverage.lowerMeters == rebuilt->coverage.lowerMeters &&
+                layout.coverage.upperMeters == rebuilt->coverage.upperMeters &&
+                layout.cellWidthMeters == rebuilt->cellWidthMeters &&
+                layout.maximumReferences == rebuilt->maximumReferences,
+            "S07 changed the zero-margin motion index");
     const auto& balance = planet.balance;
     const auto& fields = planet.sample->matter->fields;
     const auto count = fields->extents.size();
@@ -178,7 +199,7 @@ void checkInitialBalance(hydrostatic::Store& store, WorkQueue& workers, const hy
     const auto& fields = *initial.sample->matter->fields;
     const auto gravity = initial.balance.mechanics.potentialEnergyJoules;
     const auto verify = [&](const world::MaterialFields& candidate) {
-        return initialPlanet::verifyBalance(candidate, input.inventory, initial.radial, gravity);
+        return initialPlanet::verifyBalance(candidate, input.inventory, initial.radial.shells, gravity);
     };
     const auto balance = verify(fields);
     require(balance.has_value() && balance->silicateMassKilograms == 0 && balance->gravitationalEnergyJoules == gravity,
@@ -200,7 +221,7 @@ void checkInitialBalance(hydrostatic::Store& store, WorkQueue& workers, const hy
         auto different = inventory.front();
         different.kilograms *= 2;
         auto checked =
-            initialPlanet::verifyBalance(candidate, std::span(&different, 1), radial, gravitationalEnergyJoules);
+            initialPlanet::verifyBalance(candidate, std::span(&different, 1), radial.shells, gravitationalEnergyJoules);
         require(!checked && checked.error().contains("kg"), "S07 accepted the wrong prescribed mass");
         return std::unexpected(checked.error());
     };
