@@ -69,8 +69,8 @@ class DiagnosticHud final : public Rml::EventListener {
         return setupVisible_;
     }
 
-    [[nodiscard]] bool helpVisible() const noexcept {
-        return helpVisible_;
+    [[nodiscard]] bool helpVisible(std::optional<std::uint64_t> runIdentity = {}) const noexcept {
+        return helpVisible_ && (!runIdentity || *runIdentity == displayedRun_);
     }
 
     [[nodiscard]] float displayDensityScale() const noexcept {
@@ -126,6 +126,8 @@ class DiagnosticHud final : public Rml::EventListener {
     std::optional<std::pair<std::uint64_t, engine::planetStorage::OperationPhase>> displayedStorageState_;
     std::optional<std::uint64_t> saveFailureInNotice_;
     SaveBeforeQuit saveBeforeQuit_;
+    std::string inactiveDepth_;
+    std::optional<std::uint64_t> depthVisit_;
     std::string feedback_;
     std::string calculationError_;
 
