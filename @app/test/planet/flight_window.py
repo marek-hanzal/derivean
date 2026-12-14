@@ -10,26 +10,29 @@ from voxel_observation import BACKGROUND_COLOR, night_pixels
 def set_fullscreen(game, enabled):
     # The observer discovered this exact process on its own socket. Never act on the frontmost window.
     script = """
-    ObjC.import('Foundation')
-    ObjC.import('ApplicationServices')
-    if (!$.AXIsProcessTrusted()) throw Error("Fullscreen verification needs Accessibility access")
-    const application = $.AXUIElementCreateApplication(%d)
-    const window = Ref()
-    function checked(result) {
-        if (result !== 0) throw Error("Window accessibility error " + result)
+    import ApplicationServices
+    import Foundation
+
+    func checked(_ result: AXError) {
+        guard result == .success else { print("Accessibility error", result.rawValue); exit(1) }
     }
-    checked($.AXUIElementCopyAttributeValue(application, $("AXMainWindow"), window))
-    const wanted = %s
-    checked($.AXUIElementSetAttributeValue(window[0], $("AXFullScreen"), wanted ? $.kCFBooleanTrue : $.kCFBooleanFalse))
-    const actual = Ref()
-    const deadline = Date.now() + 5000
-    do {
-        $.NSThread.sleepForTimeInterval(0.1)
-        checked($.AXUIElementCopyAttributeValue(window[0], $("AXFullScreen"), actual))
-    } while (Boolean($.CFBooleanGetValue(actual[0])) !== wanted && Date.now() < deadline)
-    if (Boolean($.CFBooleanGetValue(actual[0])) !== wanted) throw Error("Fullscreen transition timed out")
+    guard AXIsProcessTrusted() else { print("Fullscreen needs Accessibility access"); exit(1) }
+    let application = AXUIElementCreateApplication(%d)
+    var value: CFTypeRef?
+    checked(AXUIElementCopyAttributeValue(application, kAXMainWindowAttribute as CFString, &value))
+    let window = value as! AXUIElement
+    let attribute = "AXFullScreen" as CFString
+    let wanted = %s
+    checked(AXUIElementSetAttributeValue(window, attribute, wanted ? kCFBooleanTrue : kCFBooleanFalse))
+    for _ in 0..<50 {
+        Thread.sleep(forTimeInterval: 0.1)
+        checked(AXUIElementCopyAttributeValue(window, attribute, &value))
+        if (value as? Bool) == wanted { exit(0) }
+    }
+    print("Fullscreen transition timed out")
+    exit(1)
     """ % (game.metrics["processIdentifier"], "true" if enabled else "false")
-    subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", "-e", script], check=True, timeout=10)
+    subprocess.run(["/usr/bin/swift", "-"], input=script, text=True, check=True, timeout=30)
     game.record(fullscreen=enabled)
 
 
