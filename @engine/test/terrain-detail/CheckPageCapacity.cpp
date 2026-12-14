@@ -21,7 +21,7 @@ void checkPageCapacity(const terrainStream::TerrainFrame& frame, const terrainDe
     PageAllocationCounter counter;
     for (const auto& [page, origins] : groups) {
         std::vector<terrainStream::SurfaceSet::Tile> members;
-        std::size_t pageFaces = 0, textureBound = 0;
+        std::size_t pageFaces = 0, textureBound = 0, extraChannels = 0;
         require(origins.size() <= 8, "overlapping page owners");
         for (const auto lower : origins) {
             auto tile = terrainStream::reuseSurface(*frame.surface, lower, frame.coverage->source);
@@ -33,6 +33,7 @@ void checkPageCapacity(const terrainStream::TerrainFrame& frame, const terrainDe
             storage += tile->storageBytes;
             pageFaces += tile->faceCount;
             textureBound += terrainDetail::surfaceTextureBound(*tile->geometry);
+            extraChannels += terrainDetail::surfaceExtraChannels(*tile->geometry);
             if (tile->singlePlane && !tile->geometry->cells.empty()) {
                 require(tile->geometry->exposures.size() == 1, "isolated plane lost its material owner");
             }
@@ -55,7 +56,7 @@ void checkPageCapacity(const terrainStream::TerrainFrame& frame, const terrainDe
             ++activePages;
             faces += pageFaces;
             compactFaces += compact ? pageFaces : 0;
-            atlasBytes += terrainDetail::surfaceAtlasBytes(textureBound);
+            atlasBytes += terrainDetail::surfaceAtlasBytes(textureBound, extraChannels);
         }
     }
     require(counter.balanced(compactPages, reservedBytes), "expected one balanced allocation per compact page");
