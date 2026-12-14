@@ -2,7 +2,7 @@
 
 The archive stores the committed [S01 inventory](matter.md), its [S03 clock and continuation](intervals.md#physical-time-of-a-sample), and its initial configuration. Geometry, layer references, integrated matter and local field coefficients follow the actual S01 point order. The initial resolution remains provenance independently of the current number of points.
 
-The engine selects the graph when it opens an archive. Gameplay uses identity `0x54454E414C505244` and physics version 2. Its continuation is `std::monostate`, encoded with length zero. Other graph owners pass their own identity and version and supply the codec and validation for their continuation, including any independently stored physical connections or process state. The gameplay reader requires the exact gameplay identity and version. The reader reports an unsupported archive version for the version 1 signature and version pair.
+The engine selects the graph when it opens an archive. Gameplay uses identity `0x54454E414C505244` and physics version 3. Motion changes the laws and derived fields while retaining the v2 binary layout. The reader rejects other physics versions before decoding the body. Its continuation is `std::monostate`, encoded with length zero. Other graph owners pass their own identity and version and supply the codec and validation for their continuation, including any independently stored physical connections or process state. The gameplay reader requires the exact gameplay identity and version.
 
 ## Binary layout version 2
 
