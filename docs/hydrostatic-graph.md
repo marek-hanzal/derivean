@@ -2,7 +2,7 @@
 
 ## One initialization request
 
-Use [`initializePlanet`](../@engine/src/hydrostatic/fn/InitializePlanet.hpp) in `derivean::engine::hydrostatic`. Pass the store, its retained base from `read()`, a work queue, the requested Deep Time step count, a [radial input](hydrostatic.md#mass-profile-and-controls), surface refinement count, empty index margin in metres and the maximum permitted relative force residual. The material callback for S04 is [`evaluateMaterial`](../@simulation/src/hydrostatic-material/fn/Material.hpp). The caller chooses all physical and numerical inputs. The desktop has no initial scenario yet.
+Use [`initializePlanet`](../@engine/src/hydrostatic/fn/InitializePlanet.hpp) in `derivean::engine::hydrostatic`. Pass the store, its retained base from `read()`, a work queue, the requested Deep Time step count, a [radial input](hydrostatic.md#mass-profile-and-controls), surface refinement count, empty index margin in metres and the maximum permitted relative force residual. The material callback for S04 is [`evaluateMaterial`](../@simulation/src/hydrostatic-material/fn/Material.hpp). The caller chooses all physical and numerical inputs. The desktop starts without an active planet.
 
 A default-constructed `Store` returns an empty handle. It has no clock, layout or material fields. An explicit new initialization may also replace a retained sample. The old sample supplies only its identity for concurrency checks and its revision for the next S01 number. Its matter, time and continuation never enter the calculation.
 
@@ -22,6 +22,8 @@ A default-constructed `Store` returns an empty handle. It has no clock, layout o
 ## Numerical checks
 
 For S04 recovery use the [mixture regression](mixture.md) allowances of 0.05 Pa and 10⁻⁶ K. Compare each component's solid and liquid masses separately, normalized by that component's total mass. Compare both phase volumes the same way using its total volume. The 10⁻¹⁰ fraction allowance uses the S04 numerical phase check for both partitions. Normalizing by the component total keeps the comparison defined at a vanishing phase. These are numerical consistency requirements. The [material evidence](hydrostatic-evidence.md) and spatial force errors have separate limits.
+
+For [isentropic layers](hydrostatic.md#isentropic-layers), repeat the entropy inversion at the actual shell pressure and require the identical local temperature, volume and energy after the same unit conversions. Compare the entropy recovered independently for each occupied point against the prescribed value within 10⁻⁹ J/(kg K), the [S04 mixture recovery allowance](../@simulation/test/thermal-limits/CheckMixtureSample.hpp). Keep all pressure, temperature and phase checks. No entropy field enters S01 or later time steps.
 
 Run `mise run test-engine` from the repository root. [The control](../@engine/test/hydrostatic-graph/CheckHydrostaticGraph.cpp) uses 10²² kg of Fe at 1,500 K, four shells equally spaced in the cube root of enclosed mass fraction, a 4 GPa pressure estimate, 10⁻¹² relative radial tolerance, 128 sweeps at most and 20 triangular surface faces. The 200 tetrahedra use a force limit of 1/3. Eight graph evaluations, seven repeats and 32 shell calls give one sample at zero seconds. A one-worker replay with a wider empty margin gives identical inventory and geometry. On this coarse mesh the largest force residual relative to local weight is about 0.319. Requiring 1/6 on that same mesh rejects the replacement.
 
