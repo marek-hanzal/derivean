@@ -106,7 +106,7 @@ target("derivean-engine-tests")
     set_languages("cxx23")
     add_files("test/**.cpp")
     remove_files("test/planet-restart/**.cpp", "test/planet-file-writer/**.cpp", "test/spatial-accuracy/**.cpp",
-        "test/planet-reference/**.cpp")
+        "test/planet-reference/**.cpp", "test/spatial-interaction/**.cpp")
     if is_plat("macosx") then
         add_deps("derivean-planet-file-writer", {inherit = false})
     end
@@ -141,6 +141,17 @@ target("derivean-planet-reference-tests")
     set_languages("cxx23")
     add_files("test/planet-reference/**.cpp", "../@simulation/test/initial-reference/Isentrope.cpp",
         "../@simulation/test/initial-reference/Profile.cpp")
+    add_includedirs("test", "../@simulation/test")
+    add_deps("derivean-engine", "derivean-simulation", "derivean-world")
+    set_targetdir("../.out/engine")
+
+
+target("derivean-spatial-interaction-tests")
+    set_kind("binary")
+    set_default(false)
+    set_warnings("all", "extra")
+    set_languages("cxx23")
+    add_files("test/spatial-interaction/**.cpp")
     add_includedirs("test", "../@simulation/test")
     add_deps("derivean-engine", "derivean-simulation", "derivean-world")
     set_targetdir("../.out/engine")
