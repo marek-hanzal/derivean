@@ -44,7 +44,7 @@ def verify_local_terrain(client):
     for arguments in ({}, {"enabled": True, "zoomFactor": 2}, {"zoomFactor": 0}, {"zoomFactor": True},
                       {"orbitRadians": [0]}, {"screen": [1.01, 0]}, {"panMeters": [0, None]}):
         client.call("game_set_local_view", arguments, expect_error=True)
-    for coordinate in (2**53, -(2**53), str(2**63), str(-(2**63) - 1), "-0", "-01", "+1", True, 0.25):
+    for coordinate in (2**53, -(2**53), 2**64 - 1, str(2**63), str(-(2**63) - 1), "-0", "-01", "+1", True, 0.25):
         client.call("game_query_local", {"voxelCoordinates": [coordinate, 0, 0]}, expect_error=True)
     client.call("game_query_local", {"screen": [0.5, 0.5], "voxelCoordinates": BORDER}, expect_error=True)
     assert client.call("game_get_state") == initial

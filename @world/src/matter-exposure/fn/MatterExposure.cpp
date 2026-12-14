@@ -139,6 +139,15 @@ double clippedExposure(const ExposedMatterSurface& surface, SpaceBox planetBox, 
         }
         area += sectionPolygonArea(clipped);
     }
+    const double coordinateScale = std::max({upper.coordinateX, upper.coordinateY, upper.coordinateZ});
+    const double boxScale = std::max({upper.coordinateX - lower.coordinateX, upper.coordinateY - lower.coordinateY,
+                                      upper.coordinateZ - lower.coordinateZ});
+    const double smallArea = 64 * std::numeric_limits<double>::epsilon() * coordinateScale * boxScale;
+    // Near a box edge or corner, binary64 projection can both invent and erase a tiny fragment.
+    // The threshold selects the arithmetic and does not remove a positive area.
+    if (area <= smallArea) {
+        return preciseExposedArea(surface, planetBox);
+    }
     return area * surface.areaScale;
 }
 } // namespace derivean::world
