@@ -1,17 +1,36 @@
+#include "ClipChecks.hpp"
+#include "ContactChecks.hpp"
+#include "FieldValidation.hpp"
+#include "HomogeneousReadingCost.hpp"
+#include "LegacyChecks.hpp"
+#include "PeakReading.hpp"
 #include "PlanetChecks.hpp"
 #include "ProfileChecks.hpp"
+#include "RotationReading.hpp"
 #include "ShapeChecks.hpp"
+#include "ShapeDetail.hpp"
+#include "SpatialDisplay.hpp"
 
+#include <array>
+#include <cstddef>
 #include <cstdio>
 #include <exception>
 
 int main() try {
     using namespace derivean::engine::test::spatialAccuracy;
-    const bool profilePassed = checkSpatialProfile();
-    const bool shapePassed = checkSpatialShape();
-    const bool planetPassed = checkSpatialPlanet();
-    return profilePassed && shapePassed && planetPassed ? 0 : 1;
+    constexpr std::array checks{checkSpatialProfile,         checkSpatialShape,           checkSpatialPlanet,
+                                checkFieldValidation,        checkSpatialClipping,        checkSpatialPeakReading,
+                                checkSpatialRotationReading, checkSpatialContacts,        checkSpatialShapeDetail,
+                                checkSpatialLegacy,          checkHomogeneousReadingCost, checkSpatialDisplay};
+    std::size_t passed = 0;
+    for (const auto check : checks) {
+        if (check()) {
+            ++passed;
+        }
+    }
+    std::printf("spatial accuracy | %zu/%zu groups passed\n", passed, checks.size());
+    return passed == checks.size() ? 0 : 1;
 } catch (const std::exception& failure) {
-    std::fprintf(stderr, "S09c spatial accuracy failed | %s\n", failure.what());
+    std::fprintf(stderr, "spatial accuracy failed | %s\n", failure.what());
     return 1;
 }

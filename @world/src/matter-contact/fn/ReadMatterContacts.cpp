@@ -3,7 +3,9 @@
 #include "material-geometry/fn/Orientation.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-contact/fn/ContactPolygon.hpp"
-#include "matter-contact/fn/RoundFaceRoot.hpp"
+#include "matter-field/fn/ExactMaterialField.hpp"
+#include "matter-section/fn/ExactPlaneGeometry.hpp"
+#include "matter-section/fn/RoundFaceRoot.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
 #include <array>
@@ -49,6 +51,9 @@ std::optional<FaceCorners> oppositeFace(const FaceCorners& face, int outward, co
             return std::nullopt;
         }
         if (side == 0) {
+            if (count == corners.size()) {
+                return std::nullopt;
+            }
             corners[count++] = position;
         }
     }
@@ -59,40 +64,59 @@ std::optional<FaceCorners> oppositeFace(const FaceCorners& face, int outward, co
 }
 
 ContactTriangle exactTriangle(const FaceCorners& corners) {
-    return {exactFacePosition(corners[0]), exactFacePosition(corners[1]), exactFacePosition(corners[2])};
+    return {exactPlanePosition(corners[0]), exactPlanePosition(corners[1]), exactPlanePosition(corners[2])};
 }
 
-bool appendPatch(MatterContactReading& reading, const ContactPolygon& polygon, std::optional<std::uint32_t> opposite,
-                 Vector3Double outwardNormal, int outward) {
+std::expected<void, std::string> appendPatch(MatterContactReading& reading, const ContactPolygon& polygon,
+                                             std::optional<std::uint32_t> opposite, Vector3Double outwardNormal,
+                                             int outward) {
     const auto twiceArea = twiceContactAreaVector(polygon);
     const double area = roundFaceRoot(faceDotProduct(twiceArea, twiceArea) / 4);
     if (!(area > 0) || !std::isfinite(area)) {
-        return false;
+        return std::unexpected("unrepresentable positive contact area");
     }
     const auto center = contactCentroid(polygon, twiceArea);
-    MatterContactPatch patch{opposite, {}, roundFacePosition(center), outwardNormal, area};
+    auto ownerState = sampleExactMaterialField(*reading.fields, reading.point, center);
+    if (!ownerState) {
+        return std::unexpected("contact owner trace: " + ownerState.error());
+    }
+    std::optional<MaterialFieldSample> oppositeState;
+    if (opposite) {
+        auto state = sampleExactMaterialField(*reading.fields, *opposite, center);
+        if (!state) {
+            return std::unexpected("contact opposite trace: " + state.error());
+        }
+        oppositeState = std::move(*state);
+    }
+    MatterContactPatch patch{opposite,
+                             {},
+                             roundExactPosition(center),
+                             outwardNormal,
+                             area,
+                             std::move(*ownerState),
+                             std::move(oppositeState)};
     patch.polygonMeters.reserve(polygon.size());
     for (const auto& corner : polygon) {
-        patch.polygonMeters.push_back(roundFacePosition(corner));
+        patch.polygonMeters.push_back(roundExactPosition(corner));
     }
     if (outward < 0) {
         std::ranges::reverse(patch.polygonMeters);
     }
     reading.patches.push_back(std::move(patch));
-    return true;
+    return {};
 }
 
-bool appendFace(MatterContactReading& reading, const MatterSnapshot& snapshot, const FaceCorners& face,
-                Vector3Double inside, SpaceBox region) {
+std::expected<void, std::string> appendFace(MatterContactReading& reading, const MatterSnapshot& snapshot,
+                                            const FaceCorners& face, Vector3Double inside, SpaceBox region) {
     const SpaceBox bounds = cropFaceBounds(face, region);
     if (!validCrop(bounds)) {
-        return true;
+        return {};
     }
     const auto triangle = exactTriangle(face);
     const auto cropped = cropContactPolygon(triangle, bounds);
     const auto croppedArea = twiceContactAreaVector(cropped);
-    if (croppedArea == FacePosition{}) {
-        return true;
+    if (croppedArea == ExactPosition{}) {
+        return {};
     }
     const int outward = -faceSide(face, inside);
     const auto normal = scaleVector(unitFaceNormal(croppedArea), static_cast<double>(outward));
@@ -111,11 +135,11 @@ bool appendFace(MatterContactReading& reading, const MatterSnapshot& snapshot, c
         }
         const auto cover = exactTriangle(*opposite);
         const auto overlap = intersectContactPolygon(cropped, cover);
-        if (twiceContactAreaVector(overlap) == FacePosition{}) {
+        if (twiceContactAreaVector(overlap) == ExactPosition{}) {
             continue;
         }
-        if (!appendPatch(reading, overlap, other, normal, outward)) {
-            return false;
+        if (auto appended = appendPatch(reading, overlap, other, normal, outward); !appended) {
+            return appended;
         }
         std::vector<ContactPolygon> remainder;
         for (const auto& piece : exposed) {
@@ -123,9 +147,12 @@ bool appendFace(MatterContactReading& reading, const MatterSnapshot& snapshot, c
         }
         exposed = std::move(remainder);
     }
-    return std::ranges::all_of(exposed, [&](const ContactPolygon& piece) {
-        return appendPatch(reading, piece, std::nullopt, normal, outward);
-    });
+    for (const auto& piece : exposed) {
+        if (auto appended = appendPatch(reading, piece, std::nullopt, normal, outward); !appended) {
+            return appended;
+        }
+    }
+    return {};
 }
 } // namespace
 
@@ -139,8 +166,8 @@ std::expected<MatterContactReading, std::string> readMatterContacts(const Matter
     for (std::size_t index = 0; index < corners.size(); ++index) {
         const FaceCorners face{corners[(index + 1) % corners.size()], corners[(index + 2) % corners.size()],
                                corners[(index + 3) % corners.size()]};
-        if (!appendFace(reading, *view, face, corners[index], region)) {
-            return std::unexpected("unrepresentable positive contact area");
+        if (auto appended = appendFace(reading, *view, face, corners[index], region); !appended) {
+            return std::unexpected(std::move(appended.error()));
         }
     }
     return reading;

@@ -1,7 +1,11 @@
 #include "matter-field/fn/ExactMaterialField.hpp"
 #include "material-geometry/fn/ExactVector.hpp"
 #include "material-geometry/fn/ScaledInteger.hpp"
+#include "material-geometry/schema/MaterialVolume.hpp"
+#include "matter-field/schema/ExactMaterialFieldGeometry.hpp"
+#include "world-vector/schema/Vector3Double.hpp"
 #include <array>
+#include <boost/multiprecision/cpp_int.hpp>
 #include <cstddef>
 #include <limits>
 

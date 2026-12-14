@@ -1,6 +1,8 @@
 #include "matter-section/fn/ReadSection.hpp"
 #include "material-geometry/fn/Orientation.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter-field/fn/MaterialField.hpp"
+#include "matter-section/fn/ReadExactSection.hpp"
 #include "matter-section/fn/ResolveContacts.hpp"
 #include "matter-section/fn/SectionClipping.hpp"
 #include "matter-section/fn/SectionPassages.hpp"
@@ -111,6 +113,9 @@ SectionContact projectContact(const Constraints& constraints, std::uint32_t poin
 } // namespace
 
 std::expected<SectionReading, std::string> readSection(const MatterView& view, SectionPlane plane) {
+    if (view && view->fields && hasMaterialFieldGradients(*view->fields)) {
+        return readExactSection(view, plane);
+    }
     const auto normal = orientedAreaVector(plane.horizontalSpanMeters, plane.verticalSpanMeters);
     const double area = computeVectorLength(normal);
     if (!view || !std::isfinite(area) || !(area > 0)) {

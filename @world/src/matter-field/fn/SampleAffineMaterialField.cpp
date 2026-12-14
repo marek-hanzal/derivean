@@ -2,11 +2,20 @@
 #include "material-geometry/fn/RoundRational.hpp"
 #include "matter-field/fn/ExactMaterialField.hpp"
 #include "matter-field/fn/MaterialField.hpp"
+#include "matter-field/schema/ExactMaterialFieldGeometry.hpp"
+#include "matter-field/schema/MaterialFieldGradient.hpp"
 #include "matter-field/schema/MaterialFieldQuantity.hpp"
+#include "matter-field/schema/MaterialFieldSample.hpp"
 #include "matter/fn/MaterialFields.hpp"
+#include "matter/schema/MaterialFields.hpp"
 #include "world-vector/schema/Vector3Double.hpp"
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <span>
+#include <string>
 
 namespace derivean::world {
 namespace {
@@ -49,9 +58,11 @@ std::expected<MaterialFieldSample, std::string> sampleAffineMaterialField(
     }
     result.densityKilogramsPerCubicMeter = roundRationalToBinary64(density);
     result.internalEnergyJoulesPerCubicMeter = roundRationalToBinary64(energy);
-    if (!representable(density, result.densityKilogramsPerCubicMeter) ||
-        !representable(energy, result.internalEnergyJoulesPerCubicMeter)) {
-        return std::unexpected("unrepresentable affine mass or energy density");
+    if (!representable(density, result.densityKilogramsPerCubicMeter)) {
+        return std::unexpected("unrepresentable total mass density");
+    }
+    if (!representable(energy, result.internalEnergyJoulesPerCubicMeter)) {
+        return std::unexpected("unrepresentable internal energy density");
     }
     Vector3Double velocity{};
     const std::array axes{&Vector3Double::coordinateX, &Vector3Double::coordinateY, &Vector3Double::coordinateZ};

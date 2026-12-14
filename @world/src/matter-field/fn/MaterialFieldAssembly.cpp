@@ -2,11 +2,18 @@
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-field/fn/ExactMaterialField.hpp"
 #include "matter-field/fn/SampleAffineMaterialField.hpp"
+#include "matter-field/schema/MaterialFieldGradient.hpp"
 #include "matter-field/schema/MaterialFieldQuantity.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/schema/ComponentMass.hpp"
+#include "matter/schema/MaterialFields.hpp"
 #include "world-vector/schema/Vector3Double.hpp"
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <span>
+#include <string>
 #include <utility>
 #include <vector>
 

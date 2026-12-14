@@ -2,11 +2,19 @@
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-field/fn/ExactMaterialField.hpp"
 #include "matter-field/fn/SampleAffineMaterialField.hpp"
+#include "matter-field/fn/SampleUniformMaterialField.hpp"
+#include "matter-field/schema/ExactMaterialFieldGeometry.hpp"
+#include "matter-field/schema/MaterialFieldGradient.hpp"
 #include "matter-field/schema/MaterialFieldGradientRange.hpp"
-#include "matter/fn/MaterialFields.hpp"
-#include "world-vector/fn/Vector3DoubleOperations.hpp"
+#include "matter-field/schema/MaterialFieldQuantity.hpp"
+#include "matter-field/schema/MaterialFieldSample.hpp"
+#include "matter/schema/MaterialFields.hpp"
+#include "world-vector/schema/Vector3Double.hpp"
 #include <algorithm>
-#include <cmath>
+#include <cstdint>
+#include <expected>
+#include <span>
+#include <string>
 #include <utility>
 
 namespace derivean::world {
@@ -34,55 +42,19 @@ Vector3Double fieldGradient(std::span<const MaterialFieldGradient> gradients, Ma
                                                                         : Vector3Double{};
 }
 
-Vector3Double materialFieldCentroidOffsetMeters(const MaterialVolume& extent) {
-    const auto& corners = extent.cornersMeters;
-    Vector3Double offset{};
-    for (const auto& corner : corners) {
-        offset = addVectors(offset, scaleVector(subtractVectors(corner, corners.front()), 0.25));
-    }
-    return offset;
-}
-
-Vector3Double materialFieldOffsetMeters(const MaterialVolume& extent, Vector3Double positionMeters) {
-    return subtractVectors(subtractVectors(positionMeters, extent.cornersMeters.front()),
-                           materialFieldCentroidOffsetMeters(extent));
-}
-
-namespace {
-std::expected<MaterialFieldSample, std::string> sampleUniformField(const MaterialFields& fields, std::uint32_t point) {
-    const auto properties = pointProperties(fields, point);
-    const double volume = properties.volumeCubicMeters;
-    const auto momentum = fields.momentumKilogramMetersPerSecond[point];
-    MaterialFieldSample result{
-        .components = {},
-        .densityKilogramsPerCubicMeter = properties.densityKilogramsPerCubicMeter,
-        .internalEnergyJoulesPerCubicMeter = fields.internalEnergyJoules[point] / volume,
-        .momentumKilogramMetersPerSecondPerCubicMeter = {momentum.coordinateX / volume, momentum.coordinateY / volume,
-                                                         momentum.coordinateZ / volume},
-        .velocityMetersPerSecond = properties.velocityMetersPerSecond,
-    };
-    if (!std::isfinite(result.internalEnergyJoulesPerCubicMeter) ||
-        !finitePosition(result.momentumKilogramMetersPerSecondPerCubicMeter)) {
-        return std::unexpected("unrepresentable uniform energy or momentum density");
-    }
-    const auto components = pointComponents(fields, point);
-    result.components.reserve(components.size());
-    for (const auto& component : components) {
-        result.components.push_back({component.component, component.kilograms / volume});
-    }
-    return result;
-}
-} // namespace
-
 std::expected<MaterialFieldSample, std::string> sampleMaterialField(const MaterialFields& fields, std::uint32_t point,
                                                                     Vector3Double positionMeters) {
     if (point >= fields.extents.size() || !finitePosition(positionMeters)) {
         return std::unexpected("material field sample requires a known owner and a finite position");
     }
-    if (pointFieldGradients(fields, point).empty()) {
-        return sampleUniformField(fields, point);
+    const auto gradients = pointFieldGradients(fields, point);
+    if (gradients.empty()) {
+        if (auto sample = sampleUniformMaterialField(fields, point)) {
+            return std::move(*sample);
+        }
     }
-    return sampleExactMaterialField(fields, point, exactMaterialFieldPosition(positionMeters));
+    const auto geometry = exactMaterialFieldGeometry(fields.extents[point]);
+    return sampleAffineMaterialField(fields, point, gradients, geometry, exactMaterialFieldPosition(positionMeters));
 }
 
 std::expected<MaterialFieldSample, std::string> sampleExactMaterialField(
@@ -92,7 +64,9 @@ std::expected<MaterialFieldSample, std::string> sampleExactMaterialField(
     }
     const auto gradients = pointFieldGradients(fields, point);
     if (gradients.empty()) {
-        return sampleUniformField(fields, point);
+        if (auto sample = sampleUniformMaterialField(fields, point)) {
+            return std::move(*sample);
+        }
     }
     const auto geometry = exactMaterialFieldGeometry(fields.extents[point]);
     return sampleAffineMaterialField(fields, point, gradients, geometry, positionMeters);
