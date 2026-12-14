@@ -1,4 +1,5 @@
 #include "MeasureTerrainDetail.hpp"
+#include "CheckFaceBudget.hpp"
 #include "TerrainControls.hpp"
 #include "camera/fn/FlightMotion.hpp"
 #include "camera/fn/FlightProjection.hpp"
@@ -72,18 +73,22 @@ void measureProjection(const Coverage& coverage, const camera::FlightView& view)
                 "repeated selection changed");
     });
     const auto start = Clock::now();
-    std::size_t planes = 0, bytes = 0, walls = 0;
+    std::size_t planes = 0, bytes = 0, walls = 0, prefix = 0;
     for (const auto lower : selection.surfaceTiles) {
         const auto tile = checked(terrainDetail::buildSurfaceTile(coverage, lower));
         planes += tile.singlePlane;
         bytes += tile.storageBytes;
         walls += tile.faceCount;
+        prefix += walls <= 3 * 1024 * 1024;
     }
     const auto projectionTime = elapsed(start);
     std::printf("flight %ux%u | %.4f ms select | %zu visible regions | %zu tiles/%zu planes | %.3f ms build | "
                 "%zu faces | %zu bytes, %zu instance bytes\n",
                 view.viewport.widthPixels, view.viewport.heightPixels, selectionTime, selection.visibleRegions.size(),
                 selection.surfaceTiles.size(), planes, projectionTime, walls, bytes, 16 * walls);
+    if (prefix < selection.surfaceTiles.size()) {
+        checkFaceBudget(coverage, view, selection.surfaceTiles[prefix], prefix);
+    }
     if (!selection.surfaceTiles.empty()) {
         const auto found = std::ranges::find_if(selection.surfaceTiles, [&](auto lower) {
             return checked(terrainDetail::buildSurfaceTile(coverage, lower)).faceCount > 0;
