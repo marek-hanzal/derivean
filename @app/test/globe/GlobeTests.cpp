@@ -1,6 +1,7 @@
 #include "../../../@simulation/test/matter/ControlVolumes.hpp"
 #include "GpuContractTests.hpp"
 #include "globe/Readback.hpp"
+#include "globe/StellarTests.hpp"
 #include <algorithm>
 #include <cstdio>
 
@@ -8,7 +9,7 @@ namespace derivean::application::test {
 namespace globe {
 namespace {
 using namespace engine::planetView;
-constexpr engine::planetaryLight::PlanetaryLight lamp{{-1, 0, 0}, 149'597'870'700., 600000};
+constexpr engine::planetaryLight::PlanetaryLight lamp{{-1, 0, 0}, 149'597'870'700., 1361};
 
 void checkSurface(Graphics& graphics, const Source& source, std::vector<State>& material) {
     render::GlobeCache cache;
@@ -42,7 +43,7 @@ void checkSurface(Graphics& graphics, const Source& source, std::vector<State>& 
     const auto lit = draw(graphics, prepare(true));
     comparePixel(dark, centerColumn, centerRow - 35, emission);
     comparePixel(lit, centerColumn, centerRow, {});
-    require(pixel(lit, centerColumn, centerRow - 35)[2] > 170, "missing reflection from the −X face");
+    require(pixel(lit, centerColumn, centerRow - 35)[2] > 140, "missing reflection from the −X face");
     compareImages(dark, draw(graphics, prepare()));
 
     // Zoom into the gap, switch inventory at the same revision, then invalidate the optical state.
@@ -112,6 +113,7 @@ bool verifyGlobe(render::device::GraphicsDevice& graphics) try {
     const engine::planetView::Source source{matter, material, mechanics, {{}, 1, matter->fields}};
     checkSurface(graphics, source, material);
     checkSection(graphics, source);
+    checkStellarSky(graphics, source);
     return true;
 } catch (const std::exception& failure) {
     std::fprintf(stderr, "[globe] %s\n", failure.what());

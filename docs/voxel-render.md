@@ -47,8 +47,9 @@ uniform component and internal energy densities before using the same mesh
 and atlas path. A momentum gradient can coexist with these optical inputs.
 The live planet uses the validated publication column.
 
-The incident light uses the globe's white directional irradiance and camera
-response. Rescale the light direction by its largest absolute component
+The incident light uses the globe's [stellar source and camera
+response](planetary-light.md). The displayed sample also supplies the
+horizon at the selected site and the sky behind the native terrain. Rescale the light direction by its largest absolute component
 before forming a unit vector. For unit outward normal **n**, unit light
 direction **l**, and unit camera direction **v**, let `c = max(0, n · l)`, `k` be the material gloss,
 `D` be its base reflectance and `r` be its roughness. The normalized modified
@@ -59,8 +60,9 @@ sets the width of the highlight. Coefficients stay inside the model's
 unit reflectance budget. The surface approximation uses one directional
 light, with no transport between faces.
 
-The shader multiplies the reflected term by irradiance and `c` and adds the
-signed emitted radiance from S04. Irradiance zero leaves the emission intact
+The shader multiplies the reflected term by visible irradiance and `c`.
+The camera exposes that radiance and the signed S04 emission separately,
+then combines them for display. Irradiance zero leaves the emission intact
 on every outward face. The same [thermal display
 response](thermal-rendering.md#emissivity-illumination-and-exposure) clips
 negative channels after the addition, maps positive radiance using the

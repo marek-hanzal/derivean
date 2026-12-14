@@ -45,7 +45,7 @@ dissipation. Use the existing −40 to +20 Myr window around the solstice,
 holding the nearest ellipse and tilt outside it while phase advances.
 The constant tropical period, the prescribed smooth tidal history and
 the mapping of a solstice to the reference epoch are scenario choices.
-Farhat et al. (2022), Fig. 2, find resonant evolution. The early rotation
+Farhat et al. (2022), Fig. 3, find resonant evolution. The early rotation
 and the longitude of any ancient day cannot be reconstructed this way.
 
 The reference flux follows the existing secular Gough approximation,
@@ -76,3 +76,83 @@ budget allows twice this relative error in inverse-square dilution plus
 roundoff. Identical physical instants require identical numerical light
 values across observations and restoration. These numerical tolerances
 do not describe astronomical uncertainty.
+
+## From the source to the image
+
+The ordinary view has daylight enabled. Switching daylight off removes
+the disc and the reflected term. Sections keep their own scale and palette.
+Neither display mode changes the underlying source or any material state.
+
+The [sky projection](../@render/src/sky/fn/ProjectStar.cpp) uses the camera's
+right, up and forward axes. A parallel projection alone maps every celestial
+direction except directly forward to infinity. For the sky only, put a
+pinhole at the center of the near plane and use the focus plane as the
+image plane. The focal length is half the camera depth. For a stellar
+direction **s** with positive forward component, the disc center in
+drawable pixels relative to the viewport center is
+
+`f (s · right, −s · up) / (s · forward)`, where
+`f = viewport height × depth / (2 × height in metres)`.
+
+For the disc use the IAU B3 nominal photosphere radius of 695,700,000 m,
+held fixed throughout the scenario. Tangency to a sphere gives an angular
+radius of `asin(radius / distance)`. Project the cone as the intersection
+of 128 tangent half-planes, clipping at the viewport. The circumscribed
+polygon increases tangent radius by at most `sec(π/128) − 1 < 0.00031`.
+The photosphere is a saturated neutral emitter. There is no model of limb
+darkening, weather, scattering or an atmosphere. Directions and flux are
+parallel across the entire scene, neglecting the parallax of a few
+planetary radii at about one astronomical unit.
+
+The globe's actual exposed triangles hide the background disc in the
+depth pass. Near and far clips enclose all matter. In the local view the
+voxel pass only covers four metres. Subtract the observer's angular view
+of every exposed S01 triangle from the disc first. Rays through a
+triangle are positive combinations of its three eye-to-vertex vectors.
+Each pair bounds an inward half-space containing the third. The same
+polygon difference used for exposed matter clips the disc at those
+half-spaces. The native voxel pass then covers its own foreground.
+The sky and the parallel foreground differ geometrically off axis,
+especially near the edges of a wide field. Neither the equal-volume
+radius nor a fixed tangent plane decides visibility.
+
+For direct reflection in the metre-scale local view, trace the central
+beam from the selected site with the exact S01 surface query. Any exit
+beyond one voxel edge blocks the beam. This suppresses illumination
+through the planet, including on outward-facing voxel steps. The first
+12.5 cm accommodate a rounded surface pick inside the material. This
+site test can miss an obstruction within that span or a change of shadow
+within the patch. The eye and the surface can see different parts of a
+rising disc. Use per-receiver visibility for a larger terrain view. The
+globe uses incidence on exposed triangles, without cast shadows.
+Neither path integrates absorbed energy.
+
+## Camera response
+
+At 3206.33 K and grey emissivity 0.5 the S04 observer channels of the
+emitted radiance are approximately (63928, 33039, 12488) W/(m² sr).
+At step 5 of 16 the normal flux is 1015.0212 W/m². A normal grey face
+reflects 161.55 W/(m² sr) per neutral channel. With a single exposure,
+both the lit and unlit colors round to (168, 124, 78) in the 8-bit target.
+This hides even normal incidence.
+
+Keep the S08 emission exposure. For display, expose direct reflection
+eight stops longer so that the normal reflected signal and the emitted
+signal have comparable magnitudes. Apply this choice to both globe and
+native voxel reflection after the surface calculation. Compute
+`image = emitted + 2⁸ × reflected`, then use the existing peak response
+with half-response 100,000 and sRGB encoding. Six, seven and eight
+additional stops give (175, 137, 101), (180, 147, 118) and (190, 162, 140)
+respectively on that face. This is a fixed dual exposure for legibility.
+The combined display value has no physical use. The normal flux,
+radiances, shadow decision and emission-only diagnostic stay independent
+of both exposures.
+
+The GPU `globe` suite checks the projected star, opposite directions,
+emission and daylight pixels, plus partial and complete occultation by
+layers beyond the local camera range. For a production comparison run
+`python3 -B @app/test/planet/verify_stellar_light.py .out/app/derivean .out/stellar-window --fullscreen`
+on macOS with a fresh output directory. The test addresses its own
+window and isolated archive slots. It compares retained physical bytes
+before and after visits, restoration, the next boundary and a no-video
+run with a split jump. Use `--headless` for offscreen captures.

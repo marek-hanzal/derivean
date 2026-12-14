@@ -11,6 +11,9 @@
 #include "planetary-light/ReferenceLight.hpp"
 #include "planetary-light/fn/Evaluate.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
+#include <algorithm>
+#include <array>
+#include <chrono>
 #include <cstdio>
 
 namespace derivean::engine::test {
@@ -64,6 +67,22 @@ Sample jump(bool split, bool visit) {
     return result;
 }
 
+void checkRepeatCost(const Sample& sample) {
+    constexpr int repetitions = 128;
+    std::array<double, 7> readings{};
+    for (double& reading : readings) {
+        const auto start = std::chrono::steady_clock::now();
+        for (int frame = 0; frame < repetitions; ++frame) {
+            require(checked(planetaryLight::evaluate(sample.revision)) == sample, "repeated evaluation changed light");
+        }
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        reading = std::chrono::duration<double, std::micro>(elapsed).count() / repetitions;
+    }
+    std::ranges::sort(readings);
+    std::printf("S10e | 5/16 source and identity check, 7 x %d reads, median %.3f microseconds/read\n", repetitions,
+                readings[readings.size() / 2]);
+}
+
 void checkRestoration(const Sample& sample) {
     auto geometry = productionControlGeometry();
     const auto fields = checked(world::assembleMaterialFields(geometry.points, sample.revision.revision));
@@ -105,6 +124,7 @@ void checkHandoff() {
 
 void checkPlanetaryLight() {
     const auto baseline = jump(false, false);
+    checkRepeatCost(baseline);
     require(jump(false, true) == baseline && jump(true, true) == baseline,
             "paused observation or different jump grouping changed planetary light");
     verifyReference(

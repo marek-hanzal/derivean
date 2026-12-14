@@ -2,6 +2,7 @@
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include "planetary-light/fn/Evaluate.hpp"
+#include "sky/constant/ReflectionExposure.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "voxel-grid/constant/VoxelScale.hpp"
 #include <algorithm>
@@ -16,6 +17,7 @@ std::expected<render::VoxelLighting, std::string> localTerrainLighting(const eng
     const auto& light = sample->light;
     render::VoxelLighting lighting{daylight ? light.irradianceWattsPerSquareMeter : 0, light.towardStar};
     lighting.distanceMeters = light.distanceMeters;
+    lighting.reflectionExposure = render::stellarReflectionExposure;
     if (daylight) {
         const auto ray = world::readSurfaceRay(snapshot.sample->matter, siteMeters, light.towardStar);
         if (!ray) {

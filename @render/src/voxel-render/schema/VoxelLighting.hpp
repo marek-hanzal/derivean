@@ -8,5 +8,6 @@ struct VoxelLighting {
     double halfResponseWattsPerSquareMeterSteradian = 100000;
     double distanceMeters = 0;
     bool occluded = false;
+    double reflectionExposure = 1;
 };
 } // namespace derivean::render

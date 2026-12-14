@@ -4,6 +4,7 @@
 #include "planet-view/schema/Source.hpp"
 #include "section/fn/ProjectThermalSurface.hpp"
 #include "section/fn/ThermalColor.hpp"
+#include "sky/constant/ReflectionExposure.hpp"
 #include "sky/fn/ProjectStar.hpp"
 #include <algorithm>
 #include <cmath>
@@ -60,7 +61,8 @@ std::expected<OpaqueSurface, std::string> projectGlobe(const Source& source, con
     }
     // S08 camera response and grey surface assumption, docs/seeded-display.md.
     const ThermalLighting lighting{0.5, daylight ? daylight->irradianceWattsPerSquareMeter : 0,
-                                   daylight ? daylight->towardStar : camera.towardCamera, 100000};
+                                   daylight ? daylight->towardStar : camera.towardCamera, 100000,
+                                   stellarReflectionExposure};
     const OrthographicView view{camera.centerMeters, camera.towardCamera, camera.up, camera.heightMeters,
                                 camera.depthMeters};
     auto surface = projectThermalSurface(cache.projection, lighting, view, viewport, &cache.boundary);
