@@ -65,9 +65,6 @@ std::expected<PointReading, std::string> readTrace(const MatterView& view, Vecto
             break;
         }
         result.sample = std::move(*sample);
-        if (pointFieldGradients(fields, point).empty()) {
-            result.quality = QueryNumericalQuality::estimated;
-        }
         break;
     }
     return result;

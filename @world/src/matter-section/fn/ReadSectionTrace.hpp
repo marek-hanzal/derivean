@@ -7,7 +7,7 @@
 #include <string>
 
 namespace derivean::world {
-// Evaluate the selected patch's known owner at exact section parameters.
+// Follow the section's declared geometry. An affine trace requires an exact section.
 [[nodiscard]] std::expected<MaterialFieldSample, std::string> readSectionTrace(const SectionReading& section,
                                                                                std::size_t patchIndex,
                                                                                SectionCoordinate coordinate);

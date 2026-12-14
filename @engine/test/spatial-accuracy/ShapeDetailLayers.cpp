@@ -3,6 +3,7 @@
 
 #include "material-geometry/schema/SpaceBox.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
+#include "matter-section/fn/ReadExactSection.hpp"
 #include "matter-section/fn/ReadSection.hpp"
 #include "matter-section/schema/SectionPlane.hpp"
 #include "matter-section/schema/SectionReading.hpp"
@@ -67,7 +68,7 @@ double layerInterfaceError(const world::MatterView& view, world::Vector3Double t
 
 double layerArea(const world::MatterView& view, world::SectionPlane plane, world::Vector3Double translation,
                  double roundingTolerance) {
-    const auto cut = shapeReading(world::readSection(view, plane), "S01 inclined layer section");
+    const auto cut = shapeReading(world::readExactSection(view, plane), "S01 inclined layer section");
     requireShapeCondition(cut.fields == view->fields, "inclined section source identity");
     double area = 0;
     for (const auto& patch : cut.patches) {
@@ -85,7 +86,35 @@ double layerArea(const world::MatterView& view, world::SectionPlane plane, world
     return area;
 }
 
+void checkInclinedInterfaces(const world::MatterView& view, world::Vector3Double translation,
+                             double roundingTolerance) {
+    for (const bool upper : {false, true}) {
+        const double offsetMeters = upper ? verticalSeparationMeters : 0;
+        // Use the two stored endpoint heights of the first metre. Translation can round each endpoint.
+        const double startMeters = translation.coordinateZ + (layerBottomMeters + offsetMeters);
+        const double endMeters = translation.coordinateZ + (layerBottomMeters + layerSlope + offsetMeters);
+        for (const bool positiveSide : {false, true}) {
+            const world::SectionPlane plane{{translation.coordinateX, translation.coordinateY, startMeters},
+                                            {1, 0, endMeters - startMeters},
+                                            {0, 1, 0},
+                                            positiveSide};
+            const auto cut = shapeReading(world::readExactSection(view, plane), "coincident inclined interface");
+            const unsigned component = upper != positiveSide ? 1U : 0U;
+            requireShapeCondition(cut.fields == view->fields, "inclined interface source identity");
+            double area = 0;
+            for (const auto& patch : cut.patches) {
+                requireShapeCondition(isOnlyComponent(*cut.fields, patch.point, component),
+                                      "coincident inclined interface retains the selected side");
+                area += patch.areaSquareMeters;
+            }
+            requireShapeNear(area, std::hypot(1, endMeters - startMeters), roundingTolerance,
+                             "full area of either side of the inclined interface", "m^2");
+        }
+    }
+}
+
 void checkInclinedLayer(const world::MatterView& view, world::Vector3Double translation, double roundingTolerance) {
+    checkInclinedInterfaces(view, translation, roundingTolerance);
     const double positionError = layerInterfaceError(view, translation);
     const double fullArea =
         layerArea(view, frontCut(translation, 0.5, 0, layerLengthMeters), translation, roundingTolerance);
@@ -134,7 +163,7 @@ void checkGap(const world::MatterView& view, world::Vector3Double translation, d
     const auto gapPlane = frontCut(translation, 0.625, 0, 1, 0.375, 0.625);
     const auto point = shapeReading(world::readPosition(view, position), "known vacuum in gap");
     const auto volume = shapeReading(world::readVolume(view, gapBox), "known vacuum box in gap");
-    const auto section = shapeReading(world::readSection(view, gapPlane), "known vacuum section in gap");
+    const auto section = shapeReading(world::readExactSection(view, gapPlane), "known vacuum section in gap");
     const auto beyondCoverageMeters = world::addVectors(view->layout.coverage.upperMeters, {1, 0, 0});
     const auto beyondCoverage =
         shapeReading(world::readPosition(view, beyondCoverageMeters), "known vacuum beyond the complete inventory");
@@ -146,11 +175,11 @@ void checkGap(const world::MatterView& view, world::Vector3Double translation, d
                           "known gap answers are vacuum from the retained source");
     requireShapeNear(volume.queryCubicMeters, 0.25, roundingTolerance, "full gap query volume", "m^3");
     requireShapeCondition(!world::readPosition({}, position) && !world::readVolume({}, gapBox) &&
-                              !world::readSection({}, gapPlane),
+                              !world::readExactSection({}, gapPlane),
                           "unavailable source returns errors for the same point, volume and section");
 
     const auto full =
-        shapeReading(world::readSection(view, frontCut(translation, 0.625, 0, 1)), "two layers and gap section");
+        shapeReading(world::readExactSection(view, frontCut(translation, 0.625, 0, 1)), "two layers and gap section");
     std::array<double, 2> layerAreas{};
     for (const auto& patch : full.patches) {
         requireShapeCondition(!patch.polygon.empty(), "gap slab section returns a polygon");

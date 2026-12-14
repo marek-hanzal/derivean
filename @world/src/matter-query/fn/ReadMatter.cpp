@@ -15,13 +15,6 @@ SpaceBox planetBox(SpaceBox localBox, Vector3Double localOriginMeters) {
 }
 
 namespace {
-bool canIntegrate(const MatterView& view, SpaceBox box) {
-    return view && view->fields && finitePosition(box.lowerMeters) && finitePosition(box.upperMeters) &&
-           box.upperMeters.coordinateX > box.lowerMeters.coordinateX &&
-           box.upperMeters.coordinateY > box.lowerMeters.coordinateY &&
-           box.upperMeters.coordinateZ > box.lowerMeters.coordinateZ;
-}
-
 bool canEstimateSourceVolume(SpaceBox bounds, double volume) {
     const auto dimensions = subtractVectors(bounds.upperMeters, bounds.lowerMeters);
     // Keep every axis, pair and triple scale in the normal range with room for summation.
@@ -36,6 +29,12 @@ bool canEstimateSourceVolume(SpaceBox bounds, double volume) {
     constexpr double errorFactor = 64 * std::numeric_limits<double>::epsilon();
     constexpr double relativeNormalizationAllowance = 0.5e-10;
     return enclosingVolume * errorFactor <= volume * relativeNormalizationAllowance;
+}
+
+bool losesNonzeroComponent(Vector3Double original, Vector3Double scaled) {
+    return (original.coordinateX != 0 && scaled.coordinateX == 0) ||
+           (original.coordinateY != 0 && scaled.coordinateY == 0) ||
+           (original.coordinateZ != 0 && scaled.coordinateZ == 0);
 }
 
 std::expected<VolumeReading, std::string> readUniformVolume(const MatterView& view, SpaceBox box) {
@@ -67,17 +66,23 @@ std::expected<VolumeReading, std::string> readUniformVolume(const MatterView& vi
         if (!std::isfinite(fraction) || fraction <= 0) {
             return std::unexpected("unrepresentable intersection fraction");
         }
+        const auto sourceEnergy = fields.internalEnergyJoules[point];
+        const auto sourceMomentum = fields.momentumKilogramMetersPerSecond[point];
+        const auto energyContribution = sourceEnergy * fraction;
+        const auto momentum = scaleVector(sourceMomentum, fraction);
+        if ((sourceEnergy != 0 && energyContribution == 0) || losesNonzeroComponent(sourceMomentum, momentum)) {
+            return integrateVolume(view, box, std::nullopt);
+        }
         result.contributions.push_back({point, intersection, fraction});
         accumulate(volume, intersection);
         for (const auto& component : pointComponents(fields, point)) {
             const double amount = component.kilograms * fraction;
             if (component.kilograms > 0 && amount == 0) {
-                return std::unexpected("component contribution underflow");
+                return integrateVolume(view, box, std::nullopt);
             }
             accumulate(masses[component.component], amount);
         }
-        accumulate(energy, fields.internalEnergyJoules[point] * fraction);
-        const auto momentum = scaleVector(fields.momentumKilogramMetersPerSecond[point], fraction);
+        accumulate(energy, energyContribution);
         accumulate(horizontalMomentum, momentum.coordinateX);
         accumulate(lateralMomentum, momentum.coordinateY);
         accumulate(verticalMomentum, momentum.coordinateZ);
@@ -99,27 +104,21 @@ std::expected<VolumeReading, std::string> readUniformVolume(const MatterView& vi
 } // namespace
 
 std::expected<VolumeReading, std::string> readVolume(const MatterView& view, SpaceBox box) {
-    if (!canIntegrate(view, box)) {
-        return std::unexpected("volume query requires a committed state and a finite positive box");
+    if (view && view->fields && !hasMaterialFieldGradients(*view->fields)) {
+        if (const auto error = volumeQueryError(view, box); !error.empty()) {
+            return std::unexpected(std::string(error));
+        }
+        return readUniformVolume(view, box);
     }
-    if (hasMaterialFieldGradients(*view->fields)) {
-        return integrateVolume(view, box, std::nullopt);
-    }
-    return readUniformVolume(view, box);
+    return integrateVolume(view, box, std::nullopt);
 }
 
 std::expected<VolumeReading, std::string> readVolume(const MatterView& view, SpaceBox box,
                                                      Vector3Double angularMomentumOriginMeters) {
-    if (!canIntegrate(view, box) || !finitePosition(angularMomentumOriginMeters)) {
-        return std::unexpected("volume query requires a committed state, a finite positive box and a finite origin");
-    }
     return integrateVolume(view, box, angularMomentumOriginMeters);
 }
 
 std::expected<VolumeReading, std::string> readAnalyticVolume(const MatterView& view, SpaceBox box) {
-    if (!canIntegrate(view, box)) {
-        return std::unexpected("volume query requires a committed state and a finite positive box");
-    }
     return integrateVolume(view, box, std::nullopt);
 }
 
@@ -159,9 +158,7 @@ std::optional<Vector3Double> bulkVelocityMetersPerSecond(const VolumeReading& re
     }
     const auto momentum = reading.momentumKilogramMetersPerSecond;
     const Vector3Double velocity{momentum.coordinateX / mass, momentum.coordinateY / mass, momentum.coordinateZ / mass};
-    if (!finitePosition(velocity) || (momentum.coordinateX != 0 && velocity.coordinateX == 0) ||
-        (momentum.coordinateY != 0 && velocity.coordinateY == 0) ||
-        (momentum.coordinateZ != 0 && velocity.coordinateZ == 0)) {
+    if (!finitePosition(velocity) || losesNonzeroComponent(momentum, velocity)) {
         return std::nullopt;
     }
     return velocity;
