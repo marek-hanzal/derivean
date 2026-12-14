@@ -25,11 +25,12 @@ int runGravityNearTests();
 int runGravityReferenceTests();
 int runGravitySpheresTests();
 int runGravityTreeTests();
-int runHydrostaticReferenceTests();
 int runHydrostaticAnalyticalTests();
-int runHydrostaticVolumeTests();
 int runHydrostaticMaterialTests();
+int runHydrostaticReferenceTests();
 int runHydrostaticRejectionTests();
+int runHydrostaticThermalTests();
+int runHydrostaticVolumeTests();
 int runInsolationTests();
 int runIntervalTests();
 int runIronTests();
@@ -86,11 +87,12 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "gravityReference", .integration = runGravityReferenceTests},
     {.name = "gravitySpheres", .integration = runGravitySpheresTests},
     {.name = "gravityTree", .integration = runGravityTreeTests},
-    {.name = "hydrostaticReference", .core = runHydrostaticReferenceTests},
     {.name = "hydrostaticAnalytical", .core = runHydrostaticAnalyticalTests},
-    {.name = "hydrostaticVolume", .integration = runHydrostaticVolumeTests},
     {.name = "hydrostaticMaterial", .core = runHydrostaticMaterialTests},
+    {.name = "hydrostaticReference", .core = runHydrostaticReferenceTests},
     {.name = "hydrostaticRejection", .integration = runHydrostaticRejectionTests},
+    {.name = "hydrostaticThermal", .integration = runHydrostaticThermalTests},
+    {.name = "hydrostaticVolume", .integration = runHydrostaticVolumeTests},
     {.name = "insolation", .core = runInsolationTests},
     {.name = "intervals", .core = runIntervalTests},
     {.name = "iron", .core = runIronTests},
