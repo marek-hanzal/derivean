@@ -1,8 +1,10 @@
 #pragma once
+#include "planet/schema/LocalTerrainAppearance.hpp"
 #include "planet/schema/LocalTerrainFrame.hpp"
 #include "voxel-stream/service/RegionStream.hpp"
 #include "voxel-view/schema/View.hpp"
 #include <SDL3/SDL_rect.h>
+#include <future>
 
 namespace derivean::application {
 // Owns the local camera and the lifetime of the read-only region stream.
@@ -19,12 +21,14 @@ class LocalTerrainControl final {
     void setDaylight(bool daylight);
     [[nodiscard]] Result pick(const Frame& frame, double horizontal, double vertical);
     void update(const Snapshot& snapshot, SDL_Rect viewport);
+    void finishAppearance();
     void leave();
     void reset();
 
   private:
     using Regions = std::vector<engine::voxelStream::RegionCoordinate>;
     void observeRequest();
+    void startAppearance();
     void clearRequest();
     void clearSelection();
     void request(const Snapshot& snapshot);
@@ -44,7 +48,10 @@ class LocalTerrainControl final {
     Snapshot completeSnapshot_;
     Regions completeRegions_;
     engine::voxelStream::RegionStream::FrameHandle complete_;
+    LocalTerrainAppearance completeAppearance_{};
     Frame frame_;
+    engine::voxelStream::RegionStream::FrameHandle appearanceSource_;
+    std::future<std::expected<LocalTerrainAppearance, std::string>> preparingAppearance_;
     std::optional<engine::voxelCollision::CollisionContact> selection_;
     std::optional<engine::planetView::Reading> reading_;
     bool selectionChanged_ = false;
