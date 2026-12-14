@@ -7,14 +7,14 @@ namespace derivean::simulation::test {
 namespace {
 using namespace thermodynamics;
 
-template <auto law>
+template <auto law, int referenceKelvin = 2400>
 std::expected<ComponentEquilibrium, ThermodynamicError> relativeEntropy(double pressure, double temperature,
                                                                         EvaluationPurpose purpose) {
     auto state = law().evaluate(pressure, temperature, purpose);
     if (!state) {
         return state;
     }
-    const auto reference = law().evaluate(0, 2400, EvaluationPurpose::condensedReference);
+    const auto reference = law().evaluate(0, referenceKelvin, EvaluationPurpose::condensedReference);
     if (!reference) {
         return std::unexpected(reference.error());
     }
@@ -24,6 +24,52 @@ std::expected<ComponentEquilibrium, ThermodynamicError> relativeEntropy(double p
         state->upper->specificEntropyJoulesPerKilogramKelvin -= offset;
     }
     return state;
+}
+
+template <int referenceKelvin> void checkLiquidusNeighbour(int& failures, double pressure) {
+    const std::array laws{ironLaw(), forsteriteLaw()};
+    const world::ComponentMass masses[]{{laws[0].component, 0.3}, {laws[1].component, 0.7}};
+    auto shifted = laws;
+    shifted[0].evaluate = relativeEntropy<ironLaw, referenceKelvin>;
+    shifted[1].evaluate = relativeEntropy<forsteriteLaw, referenceKelvin>;
+    const auto range = laws[1].temperatureRange(pressure, EvaluationPurpose::occupiedVolume);
+    if (!range || range->transitionTemperaturesKelvin.empty()) {
+        requireSimulationCondition(failures, false, "Silicate liquidus available near 13.16 GPa");
+        return;
+    }
+    const double liquidus = range->transitionTemperaturesKelvin.back();
+    for (const auto& model : {laws, shifted}) {
+        const auto details =
+            std::format("30/70, 1 kg, {} K reference, {} Pa, liquidus {} K, {} entropy", referenceKelvin, pressure,
+                        liquidus, model[0].evaluate == laws[0].evaluate ? "original" : "shifted");
+        const auto reference = evaluateAtPressureAndTemperature(masses, model, 0, referenceKelvin, {},
+                                                                EvaluationPurpose::condensedReference);
+        const auto edge = evaluateAtPressureAndTemperature(masses, model, pressure, liquidus);
+        if (!mixture::accepted(failures, reference, details.c_str()) ||
+            !mixture::accepted(failures, edge, details.c_str())) {
+            continue;
+        }
+        const double target = reference->specificEntropyJoulesPerKilogramKelvin;
+        const auto actual = evaluateAtPressureAndEntropy(masses, model, pressure, target);
+        if (!mixture::accepted(failures, actual, details.c_str())) {
+            continue;
+        }
+        const double difference = target - edge->specificEntropyJoulesPerKilogramKelvin;
+        requireSimulationCondition(failures,
+                                   difference == 0 ? actual->temperatureKelvin == liquidus
+                                                   : difference * (actual->temperatureKelvin - liquidus) > 0,
+                                   details.c_str());
+        requireSimulationNear(failures, details.c_str(), actual->temperatureKelvin, liquidus, 1e-9, "K");
+        requireSimulationNear(failures, details.c_str(), actual->specificEntropyJoulesPerKilogramKelvin, target, 1e-11,
+                              "J/(kg K)");
+        const auto direct = evaluateAtPressureAndTemperature(masses, model, pressure, actual->temperatureKelvin);
+        if (mixture::accepted(failures, direct, details.c_str())) {
+            requireSimulationCondition(failures,
+                                       direct->specificEntropyJoulesPerKilogramKelvin ==
+                                           actual->specificEntropyJoulesPerKilogramKelvin,
+                                       details.c_str());
+        }
+    }
 }
 
 constexpr double energyReferencePressurePascals = 19.157e9;
@@ -131,6 +177,8 @@ void checkCloseTransitions(int& failures) {
 
 void checkEntropyResolution(int& failures) {
     checkCloseTransitions(failures);
+    checkLiquidusNeighbour<2352>(failures, 13152097900.123831);
+    checkLiquidusNeighbour<2353>(failures, 13179826554.598827);
     checkEnergyOrigin(failures);
     const std::array laws{ironLaw(), forsteriteLaw()};
     const world::ComponentMass masses[]{{laws[0].component, 0.3}, {laws[1].component, 0.7}};
