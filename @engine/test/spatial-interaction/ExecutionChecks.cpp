@@ -5,6 +5,7 @@
 #include "calculation-acceptance/CompletionOrder.hpp"
 #include "interaction-execution/fn/MakeInteractionFluxLaw.hpp"
 #include "interval/fn/Intervals.hpp"
+#include "material-geometry/fn/RoundRational.hpp"
 #include "refinement-evidence/schema/ActivitySource.hpp"
 #include "refinement-execution/fn/BeginRefinementSample.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
@@ -42,7 +43,7 @@ std::vector<physics::RefinementCandidate> splitRoot(const world::MatterView&,
         return {};
     }
     const auto cut = checked(interval::bindPosition(occurrence.interval, {1, 2}), "bind the midpoint");
-    const auto durationSeconds = occurrence.physicalInterval.durationSeconds.convert_to<double>();
+    const auto durationSeconds = world::roundRationalToBinary64(occurrence.physicalInterval.durationSeconds);
     return {{{
                  "spatial interaction replay midpoint",
                  occurrence.area,
@@ -60,7 +61,7 @@ std::vector<physics::RefinementCandidate> splitRoot(const world::MatterView&,
 auto prescribeEnergy(auto& neighborhoodQueue, const clock::PreparedSample& prepared, bool reverse,
                      std::vector<ReadObservation>& observations) {
     // The full face is 1 m². Transfer 2 J over the root duration at a uniform areal rate.
-    const auto rate = 2 / prepared.physical.durationSeconds.convert_to<double>();
+    const auto rate = world::roundRationalToBinary64(2 / prepared.physical.durationSeconds);
     return planning::makeInteractionFluxLaw(
         neighborhoodQueue, neighborhoodQueries.size(),
         [reverse](const world::MatterView&, const simulation::graph::CalculationContext&)
@@ -73,7 +74,8 @@ auto prescribeEnergy(auto& neighborhoodQueue, const clock::PreparedSample& prepa
         },
         [&observations, rate, reverse](const world::MatterView& source,
                                        const simulation::graph::CalculationContext& occurrence,
-                                       std::span<const simulation::InteractionNeighborhood> neighborhoods) {
+                                       std::span<const simulation::InteractionNeighborhood> neighborhoods)
+            -> std::expected<physics::RefinementFluxBatch, std::string> {
             observations.push_back({source, occurrence.interval, occurrence.physicalInterval});
             require(neighborhoods.size() == 3,
                     std::format("expected three exact queries for five requests, got {}", neighborhoods.size()));
