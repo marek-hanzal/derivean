@@ -140,6 +140,9 @@ def check_rotation(first, second):
     # Allow binary64 normalization and dot-product roundoff, well below a pixel of movement.
     assert abs(ratio - 1.125) <= 64 * math.ulp(1.0), ratio
     assert abs(cosine - math.cos(0.36)) <= 64 * math.ulp(1.0), cosine
+    # At the viewport center a positive turn tilts east toward north, whose Z component is cos(latitude).
+    vertical = second[2] / math.hypot(*second)
+    assert abs(vertical - math.sin(0.36) * math.cos(0.2)) <= 64 * math.ulp(1.0), vertical
 
 
 def far_side(game, state):
@@ -151,12 +154,26 @@ def far_side(game, state):
     assert reading == query(game, back, screen=[0.5, 0.5]), reading
     below = edit(game, back, depthMeters=1_000_000)
     # docs/planet-view.md. The same horizontal offset rotates around the chosen radius and scales as 1/zoom.
-    original = edit(game, below, section=True, sectionAngleRadians=0, sectionZoom=1.125, layer="pressure")
-    before = horizontal_span(game, original)
-    section = edit(game, original, sectionAngleRadians=0.36, sectionZoom=1)
+    cut = edit(game, below, section=True, sectionAngleRadians=0, sectionZoom=1, layer="pressure")
+    selected = query(game, cut)
+    assert abs(selected["depthMeters"] - 1_000_000) < 1e-6, selected
+    enlarged = edit(game, cut, sectionZoom=1.125)
+    frame, color, _ = capture(game, enlarged, "42-2-zoom")
+    check_pixels(game, frame, color, "pressure")
+    before = horizontal_span(game, enlarged)
+    anchored = query(game, enlarged, screen=frame["marker"])
+    restored = edit(game, enlarged, sectionZoom=1)
+    assert restored["view"] == cut["view"], (restored["view"], cut["view"])
+    assert restored["view"]["sectionOffsetMeters"] == [0, 0], restored["view"]
+    centered = query(game, restored, screen=frame["marker"])
+    section = edit(game, restored, sectionAngleRadians=0.36)
     check_rotation(before, horizontal_span(game, section))
-    first = query(game, section)
-    assert abs(first["depthMeters"] - 1_000_000) < 1e-6, first
+    assert frame["reading"] == selected == query(game, section)
+    # Back-project one marker through zoom and rotation. Allow roundoff of basis and camera arithmetic.
+    for hit in anchored, centered, query(game, section, screen=frame["marker"]):
+        distance = math.dist(hit["positionMeters"], selected["positionMeters"])
+        assert distance <= 64 * math.ulp(selected["referenceRadiusMeters"]), (distance, frame["marker"])
+        assert hit["point"] == selected["point"] and hit["pressurePascals"] == selected["pressurePascals"], hit
     return section
 
 

@@ -17,6 +17,8 @@ def sample(state, *, day_seconds=None):
         assert step == count
         elapsed += day_seconds
     expected = {
+        # The S08 table in docs/seeded-checks.md specifies mixing version 1.
+        "initializationVersion": 1,
         "timeMode": "deepTime" if day_seconds is None else "dayTime",
         "step": str(step),
         "stepCount": str(count),
@@ -66,7 +68,16 @@ def begin(game, request):
     if accepted["worldAvailable"]:
         sample(accepted)
     else:
-        unavailable = {"step", "revision", "elapsedSeconds", "ageYears", "pointCount", "reading", "presented"}
+        unavailable = {
+            "step",
+            "revision",
+            "elapsedSeconds",
+            "ageYears",
+            "pointCount",
+            "reading",
+            "presented",
+            "initializationVersion",
+        }
         assert unavailable.isdisjoint(accepted), accepted
     return accepted
 
