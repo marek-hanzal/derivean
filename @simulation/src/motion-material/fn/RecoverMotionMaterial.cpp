@@ -57,7 +57,10 @@ std::expected<MotionMaterial, MotionError> recoverMotionMaterial(const world::Ma
             for (const auto& component : components) {
                 reason += std::format(", component {} {} kg", component.component, component.kilograms);
             }
-            return std::unexpected(MotionError{reason + " — " + failure.reason, point});
+            return std::unexpected(MotionError{
+                .reason = reason + " — " + failure.reason,
+                .point = point,
+                .materialLimit = failure.failure == thermodynamics::ThermodynamicFailure::unsupportedState});
         };
         if (!composition) {
             return reject(composition.error());
