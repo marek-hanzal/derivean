@@ -15,9 +15,7 @@ class McpSession {
   public:
     [[nodiscard]] bool open();
 
-    [[nodiscard]] nlohmann::json capture(const PresentedFrame& frame) {
-        return archive.save(frame, socket.privateDirectory());
-    }
+    [[nodiscard]] nlohmann::json capture(const PresentedFrame& frame);
 
     void poll(const McpTools& tools);
 

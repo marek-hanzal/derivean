@@ -4,6 +4,7 @@
 #include "planet-view/fn/PointValues.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include <algorithm>
+#include <limits>
 
 namespace derivean::engine::planetView {
 namespace {
@@ -16,8 +17,7 @@ std::expected<Selection, std::string> firstBoundary(const Source& source, const 
         return std::unexpected("ray misses occupied matter");
     }
     const auto position = reading->crossings.front().positionMeters;
-    const auto direction =
-        world::normalizeVector(world::subtractVectors(position, source.reference.centerOfMassMeters));
+    const auto direction = world::subtractVectors(position, source.reference.centerOfMassMeters);
     return Selection{position, ray, direction, position};
 }
 
@@ -81,13 +81,19 @@ std::expected<Selection, std::string> atDepth(const Source& source, const Select
     }
     const auto center = source.reference.centerOfMassMeters;
     const auto radial = world::subtractVectors(origin->positionMeters, center);
-    const double radiusMeters = world::computeVectorLength(radial);
-    if (!std::isfinite(radiusMeters) || !(radiusMeters > 0) || depthMeters > radiusMeters) {
+    const double radiusMeters = std::hypot(radial.coordinateX, radial.coordinateY, radial.coordinateZ);
+    // A ray from the center through a rounded boundary can end at a neighboring representable radius.
+    // Accept roundoff of both radial lengths only at this control endpoint. Do not shift S01 measurements.
+    const double remainingMeters = radiusMeters - depthMeters;
+    const double endpointToleranceMeters = 8 * std::numeric_limits<double>::epsilon() * radiusMeters;
+    if (!std::isfinite(radiusMeters) || !(radiusMeters > 0) || remainingMeters < -endpointToleranceMeters) {
         return std::unexpected("requested depth exceeds the distance to the center of mass");
     }
-    origin->centerDirection = world::normalizeVector(radial);
+    origin->centerDirection = radial;
     origin->positionMeters =
-        world::addVectors(center, world::scaleVector(radial, (radiusMeters - depthMeters) / radiusMeters));
+        remainingMeters <= endpointToleranceMeters
+            ? center
+            : world::addVectors(center, world::scaleVector(radial, remainingMeters / radiusMeters));
     return origin;
 }
 } // namespace derivean::engine::planetView

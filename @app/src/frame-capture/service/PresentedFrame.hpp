@@ -5,6 +5,7 @@
 #include <SDL3/SDL.h>
 #include <memory>
 #include <optional>
+#include <utility>
 
 namespace derivean::application {
 
@@ -22,7 +23,7 @@ class PresentedFrame {
     void present(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* destination) const;
 
     void publish(FrameIdentity identity) {
-        identity_ = identity;
+        identity_ = std::move(identity);
     }
 
     [[nodiscard]] const std::optional<FrameIdentity>& identity() const {

@@ -96,7 +96,7 @@ std::expected<GravityMechanics, GravityMechanicsError> integrateVolumes(const Gr
     GravityMechanics result{field, std::vector<VolumeGravity>(bodies.size()), 0};
     tree::GravityTotals totals{bodies, result, statistics, std::vector<tree::VectorSum>(bodies.size()),
                                std::vector<tree::VectorSum>(bodies.size())};
-    totals.cancellation = cancellation;
+    totals.cancellation = std::move(cancellation);
     constexpr std::size_t directLimit = 64;
     RepeatedGeometry geometry{};
     const bool hierarchy = method == GravityMethod::Automatic && bodies.size() > directLimit;

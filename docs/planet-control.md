@@ -6,7 +6,7 @@ The same native tools are available through either bridge, in a window and with
 `content[0].text`. Tool errors have `isError: true`, an explanation and no readings.
 Read `tools/list` on the selected instance. Unsupported keys are errors.
 
-Use unsigned decimal strings for 64-bit inputs. Integer JSON numbers from 0 through
+Use unsigned decimal strings without leading zeros for 64-bit inputs. Integer JSON numbers from 0 through
 9007199254740991 are also accepted. All 64-bit outputs are decimal strings.
 Times are exact reduced rational strings such as `"0"`, `"2855000000"` or `"1/128"`.
 Ages are in Julian years. Vectors are arrays in planet X, Y, Z order.
@@ -47,8 +47,11 @@ Compare them on the same instance before comparing readings.
   `elapsedSeconds` and `ageYears` identify the committed sample.
 - `worldAvailable` is true. `pointCount` counts actual material volumes.
   `view` describes the camera and selection. `targetStep` is the requested boundary.
+  The state also totals `massKilograms` and `internalEnergyJoules` over the entire inventory.
 - A state may contain `presented` for the last submitted frame of this run.
-  A screenshot describes only its own frame. Open its PNG before inspecting state.
+  A screenshot describes only its own frame. It includes the planet `viewport` as
+  `{x,y,width,height}` in image pixels, `aspectRatio`, the section `scale` when applicable
+  and a normalized `marker` for a visible selection. Open its PNG before inspecting state.
 - Queries put measurements in `reading`. A selected site on a rendered frame also
   has a `reading`. Each reading includes `positionMeters`, `occupied`, `signedHeightMeters`,
   `referenceRadiusMeters`, `centerOfMassMeters`, `depthMeters`, `crossings` and
@@ -58,12 +61,21 @@ Compare them on the same instance before comparing readings.
 - Occupied readings provide `point`, `volumeCubicMeters`, `massKilograms`,
   `internalEnergyJoules`, `temperatureKelvin`, `pressurePascals`, `densityKilogramsPerCubicMeter`,
   `ironMassPercent`, `liquidMassPercent` and `components` for the containing volume.
+  `cornersMeters` gives the four corners. A component's `massFraction` divides its
+  mass by the volume's total mass. Solid and liquid amounts are in kg. The gravity
+  layer uses `meanGravityMetersPerSecondSquared`, the norm of the volume mean acceleration.
+  The local probe reports the vector `accelerationMetersPerSecondSquared` and its norm.
+  A surface pick includes all ray crossings in distance order with the occupied-side
+  point index. A fixed XYZ query uses position ownership, including on rounded boundaries.
 
 ## View properties
 
-Use `longitudeRadians`, `latitudeRadians`, `zoom`, `inspectorVisible`, `section` (boolean),
+Use `longitudeRadians`, `latitudeRadians`, `zoom`, `inspectorVisible`, `daylight` (initially false),
+`section` (boolean),
 `sectionAngleRadians`, `sectionZoom` and `layer` (`iron`, `temperature`, `pressure`,
 `density`, `liquid` or `gravity`). Pick with `screen: [x,y]` normalized from the top left
 of the planet viewport, or select `positionMeters: [x,y,z]` in the fixed planet frame.
 Use `depthMeters` to move inward from a selected surface. The two coordinate systems are
-mutually exclusive. Returning to the globe with `section: false` keeps the globe camera.
+mutually exclusive. In one edit, pick with the updated globe camera in the existing
+viewport and current projection mode, then apply depth, section and inspector changes.
+Both zoom controls range from 0.25 to 32. Returning to the globe with `section: false` keeps the globe camera.

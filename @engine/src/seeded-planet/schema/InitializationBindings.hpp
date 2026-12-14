@@ -15,7 +15,7 @@ template <class Queue> struct InitializationBindings {
         : radial{std::move(input), output.surfaceRefinements, output.emptyMarginMeters,
                  output.maximumRelativeForceResidual},
           queue(workers), destination(output) {
-        radial.cancellation = cancellation;
+        radial.cancellation = std::move(cancellation);
     }
 
     auto read(std::type_identity<hydrostatic::binding::Initial> input, const State& state,

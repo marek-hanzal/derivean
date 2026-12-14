@@ -50,6 +50,9 @@ bool checkJolt() {
 int main(int argumentCount, char* arguments[]) {
     if (argumentCount > 1) {
         const std::span options(arguments + 1, static_cast<std::size_t>(argumentCount - 1));
+        if (std::string_view(options.front()) == "--planet-query") {
+            return derivean::engine::test::queryPlanet(options) ? 0 : 1;
+        }
         if (options.size() == 1 && std::string_view(options.front()) == "--planet-controls") {
             return derivean::engine::test::checkPlanetControls() ? 0 : 1;
         }

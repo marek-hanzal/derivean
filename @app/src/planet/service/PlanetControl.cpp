@@ -1,0 +1,138 @@
+#include "planet/service/PlanetControl.hpp"
+
+namespace derivean::application {
+namespace {
+bool paused(const engine::planetRun::Status& status) {
+    return status.phase == engine::planetRun::Phase::paused && status.snapshot;
+}
+
+// Only the desktop thread issues commands. After this one locked observation the worker cannot
+// leave a paused boundary on its own, even if an earlier jump completed during command parsing.
+bool matchesBoundary(const engine::planetRun::Status& status, std::uint64_t runIdentity, std::uint64_t revision) {
+    return paused(status) && status.runIdentity == runIdentity &&
+           status.snapshot->sample->matter->fields->revision == revision;
+}
+
+bool matchesScreen(const PlanetFrame* frame, const engine::planetRun::Status& status) {
+    return frame && paused(frame->status) && paused(status) && frame->status.runIdentity == status.runIdentity &&
+           frame->status.snapshot == status.snapshot;
+}
+} // namespace
+
+PlanetControl::Result PlanetControl::start(engine::planetRun::Configuration configuration) {
+    auto result = run_.start(configuration);
+    if (result) {
+        view_ = {};
+        prepared_.reset();
+        presented_.reset();
+    }
+    return result;
+}
+
+PlanetControl::Result PlanetControl::advance(std::uint64_t steps) {
+    if (!matchesScreen(presented(), read())) {
+        return std::unexpected("Wait for a paused planet on screen.");
+    }
+    return run_.advance(steps);
+}
+
+PlanetControl::Result PlanetControl::advance(std::uint64_t steps, std::uint64_t runIdentity, std::uint64_t revision) {
+    if (!matchesBoundary(read(), runIdentity, revision)) {
+        return std::unexpected("The requested planet boundary is no longer paused. Read the current step.");
+    }
+    return run_.advance(steps);
+}
+
+PlanetControl::Result PlanetControl::runTo(std::uint64_t targetStep) {
+    return run_.runTo(targetStep);
+}
+
+PlanetControl::Result PlanetControl::pause() {
+    return run_.pause();
+}
+
+PlanetControl::Result PlanetControl::resume() {
+    return run_.resume();
+}
+
+PlanetControl::Result PlanetControl::enterDayTime() {
+    return run_.enterDayTime();
+}
+
+PlanetControl::Result PlanetControl::advanceDayTime(simulation::time::ExactSeconds durationSeconds) {
+    if (!matchesScreen(presented(), read())) {
+        return std::unexpected("Wait for a paused planet on screen.");
+    }
+    return run_.advanceDayTime(std::move(durationSeconds));
+}
+
+PlanetControl::Result PlanetControl::advanceDayTime(simulation::time::ExactSeconds durationSeconds,
+                                                    std::uint64_t runIdentity, std::uint64_t revision) {
+    if (!matchesBoundary(read(), runIdentity, revision)) {
+        return std::unexpected("The requested planet boundary is no longer paused. Read the current step.");
+    }
+    return run_.advanceDayTime(std::move(durationSeconds));
+}
+
+engine::planetRun::Status PlanetControl::read() const {
+    return run_.read();
+}
+
+engine::planetView::View PlanetControl::view() const {
+    return view_;
+}
+
+void PlanetControl::showInspector(bool visible) {
+    if (inspectorVisible_ != visible) {
+        inspectorVisible_ = visible;
+        prepared_.reset();
+    }
+}
+
+bool PlanetControl::inspectorVisible() const {
+    return inspectorVisible_;
+}
+
+PlanetControl::Result PlanetControl::setSection(double angleRadians) {
+    const auto status = read();
+    if (!status.snapshot) {
+        return std::unexpected("No planet available.");
+    }
+    auto section = engine::planetView::makeSection(planetSource(*status.snapshot), view_, angleRadians);
+    if (!section) {
+        return std::unexpected(section.error());
+    }
+    auto next = view_;
+    next.section = *section;
+    return setView(next);
+}
+
+PlanetControl::Result PlanetControl::setDepth(double depthMeters) {
+    const auto status = read();
+    if (!status.snapshot || !view_.selection) {
+        return std::unexpected("Select a location on the planet first.");
+    }
+    auto selection = engine::planetView::atDepth(planetSource(*status.snapshot), *view_.selection, depthMeters);
+    if (!selection) {
+        return std::unexpected(selection.error());
+    }
+    auto next = view_;
+    next.selection = *selection;
+    return setView(next);
+}
+
+PlanetControl::Result PlanetControl::pick(double horizontal, double vertical) {
+    // Map a click against the image the player saw. Carry only the fixed location into the next sample.
+    if (!presented_ || !presented_->status.snapshot) {
+        return std::unexpected("No planet on screen.");
+    }
+    auto selection = engine::planetView::pick(planetSource(*presented_->status.snapshot), presented_->view,
+                                              presented_->aspectRatio, horizontal, vertical);
+    if (!selection) {
+        return std::unexpected(selection.error());
+    }
+    auto next = view_;
+    next.selection = *selection;
+    return setView(next);
+}
+} // namespace derivean::application
