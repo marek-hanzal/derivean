@@ -7,7 +7,7 @@ from motion_material import GRAVITY, MEAN, MOMENTUM, PRESSURE, RESULTANT, VELOCI
 from neighborhoods import read_neighborhoods
 from readings import FIRST, SECOND, check_height, site
 from views import capture, check_pixels, edit, section_color
-from voxel_observation import night_pixels
+from surface_color import display_color, globe_emission
 from voxel_route import CENTER, leave, pixel, ready_frame
 from voxel_sites import CAMERAS, capture_projection
 from voxel_surface import VOXEL_EDGE_METERS, coordinate_tolerance, difference, exterior_plane
@@ -47,8 +47,10 @@ def surface_probe(game, state, label):
     # Forsterite has the same 0.5 emissivity as the unlit globe (docs/voxel-material.md and docs/globe-render.md).
     assert texture["component"] == next(item["component"] for item in inside["components"] if item["name"] == "forsterite")
     actual = projection["centralColors"][0]
-    expected = night_pixels(texture, 100_000)
-    assert all(abs(channel - reference) <= 1 for channel, reference in zip(actual, expected)), (actual, expected)
+    expected = display_color(globe_emission(surface["temperatureKelvin"]))
+    projected = display_color(texture["emissionAndGloss"][:3])
+    for measured in (actual, projected):
+        assert all(abs(value - reference) <= 1 for value, reference in zip(measured, expected)), (measured, expected)
     leave(game, globe, label, None)
     return globe, {"globe": projection, "radiusMeters": radius, "inside": inside, "outside": outside, "local": local}
 

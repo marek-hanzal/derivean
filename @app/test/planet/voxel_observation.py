@@ -4,6 +4,7 @@ import math
 
 from boundaries import sample
 from readings import check_height
+from surface_color import display_color
 from voxel_surface import REGION_VOXELS_PER_EDGE, VOXEL_EDGE_METERS, check_surface_ray, coordinate_tolerance, point_on_ray
 
 CAMERA_FIELDS = ("focusMeters", "spanMeters", "voxelEdgeMeters", "daylight", "camera")
@@ -55,17 +56,6 @@ def check_camera_ray(camera, screen, ray):
     assert math.dist(ray["originMeters"], origin) <= coordinate_tolerance(origin), (ray, origin, camera)
     assert ray["direction"] == [-value for value in camera["towardCamera"]], (ray, camera)
     assert ray["maximumDistanceMeters"] == camera["depthMeters"], (ray, camera)
-
-
-def night_pixels(texture, half_response):
-    # The display transform in VoxelTerrain.frag.slang uses peak response and sRGB.
-    radiance = [max(0, channel) for channel in texture["emissionAndGloss"][:3]]
-    peak = max(radiance)
-    linear = [channel / (half_response + peak) for channel in radiance]
-    return tuple(
-        round(255 * (12.92 * value if value <= 0.0031308 else 1.055 * value ** (1 / 2.4) - 0.055))
-        for value in linear
-    )
 
 
 def inspect_local_frame(game, state, frame, presented, center_color, day_seconds, *, initial_probe, surface):
@@ -135,7 +125,8 @@ def inspect_local_frame(game, state, frame, presented, center_color, day_seconds
     if probe["collision"]["status"] == "hit":
         assert face_count > 0, regions
         if lighting["irradianceWattsPerSquareMeter"] == 0:
-            expected = night_pixels(probe["voxel"]["texture"], lighting["halfResponseWattsPerSquareMeterSteradian"])
+            emission = probe["voxel"]["texture"]["emissionAndGloss"][:3]
+            expected = display_color(emission, half_response=lighting["halfResponseWattsPerSquareMeterSteradian"])
             assert any(expected) and all(abs(pixel - reference) <= 1 for pixel, reference in zip(center_color, expected)), (
                 "night pixel", center_color, expected, probe["voxel"]
             )

@@ -5,6 +5,7 @@ import time
 
 from boundaries import advance, complete, query, sample, start
 from readings import FIRST, check_height, probes, vacuum
+from surface_color import display_color, globe_emission
 
 LONGITUDE = math.atan2(-4, -3)
 
@@ -87,8 +88,8 @@ def check_pixels(game, frame, color, layer, *, day_seconds=None):
             assert entry["entering"] and not exit_crossing["entering"], reading
             assert entry["distanceMeters"] < exit_crossing["distanceMeters"], reading
             assert entry["positionMeters"] == reading["positionMeters"] and entry["point"] == reading["point"], reading
-            # docs/seeded-display.md, Metal emission-only readback for the unlit S08 exterior at fixed exposure.
-            expected = (168, 124, 78) if frame["step"] == "0" else None
+            assert not frame["view"]["daylight"], frame["view"]
+            expected = display_color(globe_emission(reading["temperatureKelvin"]))
         else:
             assert reading["depthMeters"] > 0, reading
             expected = (
@@ -98,11 +99,7 @@ def check_pixels(game, frame, color, layer, *, day_seconds=None):
             )
         actual = color(*pixel)
         game.record(pixel=pixel, point=reading["point"], actual=actual, expected=expected)
-        if expected is not None:
-            assert all(abs(first - second) <= 1 for first, second in zip(actual, expected)), (pixel, actual, expected)
-        else:
-            # At later times compare with the exposed owner's actual emission in motion_views.surface_probe.
-            assert reading["temperatureKelvin"] > 0 and actual != (12, 16, 21), (pixel, actual, reading)
+        assert all(abs(first - second) <= 1 for first, second in zip(actual, expected)), (pixel, actual, expected)
         colors.append(actual)
     return colors
 
