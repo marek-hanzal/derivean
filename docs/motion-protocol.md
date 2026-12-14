@@ -58,9 +58,14 @@ Select the central globe ray at `[0.5, 0.5]` on revision 2 and open a section.
 Compare the point reading with the same owner's centroid computed from its four
 corners. The integrated momentum, mean velocity, accelerations and interval work
 must agree. Point velocity may vary within the tetrahedron. Each reported
-maximum of mean speed or acceleration supplies its own centroid for a second
-query. Check the three acceleration layers and speed against their submitted
-frames. Repeating the diagnostic read after these observations must leave the
+maximum of mean speed, corner speed or acceleration supplies its own centroid
+for a second query. Use the owner's ordered corners to identify the fastest
+corner. A query exactly on a shared vertex may select its neighbor. Compare the
+reported magnitudes with the norms of the vectors and the largest reported
+corner displacement with the distance between its endpoints. Allow four
+binary64 epsilons relative to each norm for rounding the products, sums and
+square root, as in the [layer checks](planet-checks.md#ownership-and-inspection).
+Check the three acceleration layers and speed against their submitted frames. Repeating the diagnostic read after these observations must leave the
 inventory and interval unchanged.
 
 A maximum-size jump checks the capped target at acceptance. The suite interrupts
