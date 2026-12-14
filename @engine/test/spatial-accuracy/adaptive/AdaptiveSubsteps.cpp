@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <format>
 #include <optional>
 #include <stdexcept>
@@ -185,5 +186,8 @@ void checkSubstepStateBudget() {
             std::format("second substep needs at least {} B, peak reported {} B, cap {} B returned '{}'", minimumBytes,
                         unrestricted.counts.peakCandidateBytes, limits.budget.stateBytes,
                         outcome ? "commit" : outcome.error().reason));
+    std::printf("S09e substeps | simultaneous lower bound %zu B, accounted peak %llu B, rejected cap %llu B\n",
+                minimumBytes, static_cast<unsigned long long>(unrestricted.counts.peakCandidateBytes),
+                static_cast<unsigned long long>(limits.budget.stateBytes));
 }
 } // namespace derivean::engine::test::spatialAccuracy::adaptive
