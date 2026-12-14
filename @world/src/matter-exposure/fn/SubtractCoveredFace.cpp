@@ -193,6 +193,14 @@ bool hasSharedFaceArea(const BoundaryPlane& first, const BoundaryPlane& second, 
     return hasArea(contact);
 }
 
+double preciseHeightAbove(const ExposedMatterSurface& surface, double heightMeters) {
+    const auto& exact = *surface.exact;
+    const auto coordinate = coordinateAxes[surface.heightAxis];
+    // Subtract the query height while the coefficients still have their exact scale.
+    return roundRationalToBinary64(exact.height.offset + rationalCoordinate(exact.originMeters.*coordinate) -
+                                   rationalCoordinate(heightMeters));
+}
+
 double preciseExposedArea(const ExposedMatterSurface& surface, SpaceBox box) {
     const auto& exact = *surface.exact;
     if (exact.height.across != 0 || exact.height.up != 0) {
