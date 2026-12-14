@@ -12,10 +12,8 @@ using InteractionResult = std::expected<GravityInteraction, std::string>;
 
 template <std::size_t nodeCount>
 GravityInteraction productRule(const GravityBody& first, const GravityBody& second,
-                               const std::array<QuadratureNode<4>, nodeCount>& nodes) {
+                               const std::array<QuadratureNode<4>, nodeCount>& nodes, double strength) {
     const auto offset = subtractVectors(second.centroidMeters, first.centroidMeters);
-    const double strength =
-        newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared * first.massKilograms * second.massKilograms;
     std::array<Vector3Double, nodeCount> secondPositions{};
     for (std::size_t index = 0; index < nodes.size(); ++index) {
         secondPositions[index] = quadraturePosition(second.centeredVolume.cornersMeters, nodes[index]);
@@ -38,6 +36,20 @@ GravityInteraction productRule(const GravityBody& first, const GravityBody& seco
         }
     }
     return total;
+}
+
+// Match both mass exponents to the distance so the weighted G m1 m2 / r³ coefficients
+// retain precision. Restore physical units only after summing each entire rule.
+GravityInteraction restoreScale(GravityInteraction result, int exponent) {
+    const auto restore = [exponent](Vector3Double vector) {
+        return Vector3Double{std::ldexp(vector.coordinateX, exponent), std::ldexp(vector.coordinateY, exponent),
+                             std::ldexp(vector.coordinateZ, exponent)};
+    };
+    result.energyJoules = std::ldexp(result.energyJoules, exponent);
+    result.forceOnFirstNewtons = restore(result.forceOnFirstNewtons);
+    result.firstTorqueNewtonMeters = restore(result.firstTorqueNewtonMeters);
+    result.secondTorqueNewtonMeters = restore(result.secondTorqueNewtonMeters);
+    return result;
 }
 
 template <std::size_t cornerCount>
@@ -150,9 +162,19 @@ InteractionResult bodyInteraction(const GravityBody& first, const GravityBody& s
         return average(first, second, *pair, radialIntegral(first, second, right, left));
     }
     const auto separation = subtractVectors(second.centroidMeters, first.centroidMeters);
-    if (computeVectorLength(separation) > first.radiusMeters + second.radiusMeters) {
-        const auto coarse = productRule(first, second, volumeDegreeFive);
-        const auto fine = productRule(first, second, volumeDegreeSix);
+    const double distance = computeVectorLength(separation);
+    if (std::isfinite(distance) && distance > first.radiusMeters + second.radiusMeters) {
+        int firstExponent = 0;
+        int secondExponent = 0;
+        const double firstFraction = std::frexp(first.massKilograms, &firstExponent);
+        const double secondFraction = std::frexp(second.massKilograms, &secondExponent);
+        const int distancePower = 2 * std::ilogb(distance);
+        const int exponent = firstExponent + secondExponent - distancePower;
+        const double strength = std::ldexp(newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared *
+                                               firstFraction * secondFraction,
+                                           distancePower);
+        const auto coarse = restoreScale(productRule(first, second, volumeDegreeFive, strength), exponent);
+        const auto fine = restoreScale(productRule(first, second, volumeDegreeSix, strength), exponent);
         if (resolvedNumbers(coarse) && resolvedNumbers(fine) &&
             interactionDifference(coarse, fine, first, second, fine) <= integrationTolerance) {
             return fine;
