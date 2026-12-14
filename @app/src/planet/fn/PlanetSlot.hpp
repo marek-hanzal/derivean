@@ -1,14 +1,11 @@
 #pragma once
-#include <expected>
-#include <filesystem>
+#include "planet/schema/PlanetSlotDirectories.hpp"
 #include <optional>
-#include <string>
 #include <string_view>
 
 namespace derivean::application {
-[[nodiscard]] std::expected<std::filesystem::path, std::string> planetSlot(std::optional<std::string_view> name);
-
-// Resolve a validated slot on the storage worker. SDL can create the preference directory here.
-[[nodiscard]] std::expected<std::filesystem::path, std::string> resolvePlanetSlot(const std::filesystem::path& slot,
-                                                                                  bool saving);
+// Prepare the per-user folders during startup, before accepting commands or presenting frames.
+[[nodiscard]] std::expected<PlanetSlotDirectories, std::string> preparePlanetSlotDirectories();
+[[nodiscard]] std::expected<std::filesystem::path, std::string> planetSlot(const PlanetSlotDirectories& directories,
+                                                                           std::optional<std::string_view> name);
 } // namespace derivean::application

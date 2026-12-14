@@ -46,6 +46,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
     }
 
     DesktopScene scene;
+    scene.planet.prepareStorage();
     scene.planet.showInspector(inspect);
     scene.planet.resizeViewport(viewport->pixelWidth, viewport->pixelHeight,
                                 input::computeWindowPixelDensity(*viewport));

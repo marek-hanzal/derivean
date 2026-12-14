@@ -2,6 +2,7 @@
 #include "planet-storage/service/PlanetStorage.hpp"
 #include "planet/fn/PlanetSource.hpp"
 #include "planet/schema/PlanetFrame.hpp"
+#include "planet/schema/PlanetSlotDirectories.hpp"
 #include <string_view>
 
 namespace derivean::application {
@@ -13,6 +14,7 @@ class PlanetControl final {
     using StorageStatus = engine::planetStorage::StorageStatus<engine::planetRun::Snapshot>;
 
     PlanetControl();
+    void prepareStorage();
 
     [[nodiscard]] Result start(engine::planetRun::Configuration configuration);
     // Window actions require a visible paused sample. A remote caller supplies its observed boundary.
@@ -62,6 +64,7 @@ class PlanetControl final {
     void resetView(std::uint64_t runIdentity);
     engine::planetRun::PlanetRun run_;
     engine::planetStorage::PlanetStorage storage_;
+    std::expected<PlanetSlotDirectories, std::string> directories_ = std::unexpected("Planet storage is unavailable");
     std::uint64_t viewRunIdentity_ = 0;
     engine::planetView::View view_;
     bool inspectorVisible_ = false;
