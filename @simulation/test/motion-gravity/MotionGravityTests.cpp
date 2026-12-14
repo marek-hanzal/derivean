@@ -1,0 +1,174 @@
+#include "SimulationTestSupport.hpp"
+#include "gravity-spheres/SphereChecks.hpp"
+#include "matter/fn/MaterialFields.hpp"
+#include "motion-gravity-interaction/constant/CloseQuadrature.hpp"
+#include "planet-motion/fn/EvaluateMotionGravity.hpp"
+#include <format>
+
+namespace derivean::simulation::test {
+namespace {
+using gravitySpheres::checkVector;
+using world::MaterialPointInput;
+using world::Vector3Double;
+constexpr world::MaterialVolume lower{{Vector3Double{}, {1, 0, 0}, {0, 1, 0}, {0, 0, -1}}};
+constexpr double gravitation = gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared;
+
+auto assemble(std::span<const MaterialPointInput> points) {
+    return gravitySpheres::checked(world::assembleMaterialFields(points, 1), "motion gravity fixture");
+}
+
+auto pairAt(double gapMeters, double apexOffsetMeters = 0.0) {
+    auto first = lower;
+    first.cornersMeters[3].coordinateZ += apexOffsetMeters;
+    auto second = lower;
+    for (auto& corner : second.cornersMeters) {
+        corner.coordinateZ = gapMeters - corner.coordinateZ;
+    }
+    return assemble(
+        std::array{MaterialPointInput{first, {{1, 1000}}, 40, {}}, MaterialPointInput{second, {{1, 3000}}, 80, {}}});
+}
+
+auto solve(std::shared_ptr<const world::MaterialFields> fields) {
+    auto result = motion::evaluateMotionGravity(std::move(fields));
+    if (!result) {
+        throw std::runtime_error(result.error().reason);
+    }
+    return std::move(*result);
+}
+
+void checkPair(int& failures, double gapMeters) {
+    const auto inputs = std::format("1000/3000 kg reflected unit tetrahedra, gap {} m", gapMeters);
+    const auto fields = pairAt(gapMeters);
+    const auto motionResult = solve(fields);
+    const auto& mechanics = motionResult.mechanics;
+    requireSimulationCondition(failures, mechanics.field->fields == fields,
+                               "Motion gravity retains exact immutable fields");
+    const auto reference = gravitySpheres::checked(gravity::gravityMechanics(mechanics.field), inputs);
+    const double scale = gravitation * 3e6;
+    requireSimulationNear(failures, inputs.c_str(), mechanics.potentialEnergyJoules, reference.potentialEnergyJoules,
+                          5e-6 * scale, "J");
+    Vector3Double resultant{};
+    Vector3Double torque{};
+    double dilation = 0;
+    for (std::size_t point = 0; point < 2; ++point) {
+        const auto& volume = mechanics.volumes[point];
+        const auto& expected = reference.volumes[point];
+        const double magnitude = computeVectorLength(expected.forceNewtons);
+        checkVector(failures, inputs, volume.forceNewtons, expected.forceNewtons, 2e-4 * magnitude, "N");
+        checkVector(failures, inputs, volume.torqueAboutCentroidNewtonMeters, expected.torqueAboutCentroidNewtonMeters,
+                    1e-4 * magnitude, "N m");
+        requireSimulationNear(failures, inputs.c_str(), volume.selfEnergyJoules, expected.selfEnergyJoules,
+                              2e-14 * scale, "J");
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            const auto force = motionResult.cornerForcesNewtons[point][corner];
+            const auto position = fields->extents[point].cornersMeters[corner];
+            resultant = addVectors(resultant, force);
+            torque = addVectors(torque, computeCrossProduct(position, force));
+            dilation += computeDotProduct(position, force);
+        }
+    }
+    checkVector(failures, inputs, resultant, {}, 1e-13 * scale, "N");
+    checkVector(failures, inputs, torque, {}, 1e-13 * scale, "N m");
+    requireSimulationNear(failures, inputs.c_str(), dilation, mechanics.potentialEnergyJoules, 1e-13 * scale, "J");
+
+    // Change one corner, including in the rule transition regions. No bulk translation can check this derivative.
+    const auto derivative = [&](double spacingMeters) {
+        const auto left = solve(pairAt(gapMeters, -spacingMeters));
+        const auto right = solve(pairAt(gapMeters, spacingMeters));
+        return (left.mechanics.potentialEnergyJoules - right.mechanics.potentialEnergyJoules) / (2 * spacingMeters);
+    };
+    const double fine = derivative(0x1p-15);
+    requireSimulationNear(failures, inputs.c_str(), derivative(0x1p-14), fine, 5e-9 * scale, "N");
+    requireSimulationNear(failures, inputs.c_str(), motionResult.cornerForcesNewtons[0][3].coordinateZ, fine,
+                          5e-9 * scale, "N");
+}
+
+void checkIsolated(int& failures) {
+    const std::array points{MaterialPointInput{lower, {{1, 1000}}, 40, {}}};
+    const auto original = solve(assemble(points));
+    const auto& volume = original.mechanics.volumes.front();
+    requireSimulationCondition(
+        failures, volume.forceNewtons == Vector3Double{} && volume.torqueAboutCentroidNewtonMeters == Vector3Double{},
+        "A single tetrahedron has exactly zero force and torque");
+    const auto originalEnergy = original.mechanics.potentialEnergyJoules;
+    requireSimulationCondition(failures, originalEnergy == volume.selfEnergyJoules && originalEnergy < 0,
+                               "Self energy enters the total exactly once");
+    const auto independentEnergy = [&](double offsetMeters) {
+        auto shifted = points;
+        shifted.front().extent.cornersMeters[2].coordinateX += offsetMeters;
+        const auto field =
+            gravitySpheres::checked(gravity::assembleGravityField(assemble(shifted)), "unit tetrahedron shear");
+        return gravitySpheres::checked(gravity::gravityMechanics(field), "unit tetrahedron shear")
+            .potentialEnergyJoules;
+    };
+    constexpr double spacing = 0x1p-15;
+    const double expected = (independentEnergy(-spacing) - independentEnergy(spacing)) / (2 * spacing);
+    requireSimulationNear(failures, "unit tetrahedron shear at 1000 kg", original.cornerForcesNewtons[0][2].coordinateX,
+                          expected, 1e-9 * std::abs(originalEnergy), "N");
+    auto affine = points;
+    affine.front().fieldGradients = {{world::MaterialFieldQuantity::momentumX, 0, {1, 2, 3}},
+                                     {world::MaterialFieldQuantity::internalEnergy, 0, {2, 0, 0}}};
+    const auto changed = assemble(affine);
+    const auto result = solve(changed);
+    requireSimulationCondition(failures,
+                               result.mechanics.field->fields == changed &&
+                                   result.mechanics.field != original.mechanics.field &&
+                                   result.mechanics.potentialEnergyJoules == originalEnergy &&
+                                   result.cornerForcesNewtons == original.cornerForcesNewtons,
+                               "Independent affine momentum and energy preserve gravity with a fresh source");
+    affine.front().fieldGradients.push_back({world::MaterialFieldQuantity::componentMass, 1, {1, 0, 0}});
+    requireSimulationCondition(failures, !motion::evaluateMotionGravity(assemble(affine)),
+                               "A mass gradient cannot silently become uniform");
+    std::stop_source cancellation;
+    cancellation.request_stop();
+    requireSimulationCondition(failures, !motion::evaluateMotionGravity(changed, cancellation.get_token()),
+                               "A cancelled integration returns no partial result");
+    requireSimulationCondition(failures, !motion::evaluateMotionGravity({}), "A missing candidate has no gravity");
+}
+
+void checkCloseRule(int& failures) {
+    // All degree-14 barycentric moments imply the lower orders by the partition of unity.
+    double maximumRelativeError = 0;
+    for (unsigned first = 0; first <= 14; ++first) {
+        for (unsigned second = 0; second + first <= 14; ++second) {
+            for (unsigned third = 0; third + second + first <= 14; ++third) {
+                const std::array powers{first, second, third, 14 - first - second - third};
+                double expected = 6;
+                for (auto power : powers) {
+                    expected *= std::tgamma(power + 1.0);
+                }
+                expected /= std::tgamma(18.0);
+                double measured = 0;
+                for (const auto& node : gravity::affine::closeQuadrature) {
+                    double term = node.weight;
+                    for (std::size_t index = 0; index < 4; ++index) {
+                        for (unsigned factor = 0; factor < powers[index]; ++factor) {
+                            term *= node.coordinates[index];
+                        }
+                    }
+                    measured += term;
+                }
+                maximumRelativeError = std::max(maximumRelativeError, std::abs(measured / expected - 1));
+            }
+        }
+    }
+    requireSimulationNear(failures, "236-node volume rule, normalized degree 14 moments", maximumRelativeError, 0,
+                          1e-13, "relative");
+}
+} // namespace
+
+int runMotionGravityTests() {
+    int failures = 0;
+    checkCloseRule(failures);
+    checkIsolated(failures);
+    for (double gapMeters : {0.0, 0.5, 1.0, 1.875, 4.0}) {
+        checkPair(failures, gapMeters);
+    }
+    constexpr double separationMeters = 1e10 + 0.5;
+    const auto distant = solve(pairAt(1e10));
+    const double attraction = gravitation * 3e6 / (separationMeters * separationMeters);
+    requireSimulationNear(failures, "1000/3000 kg tetrahedra at 10^10 m gap, resolved mutual attraction",
+                          distant.mechanics.volumes[0].forceNewtons.coordinateZ, attraction, 1e-13 * attraction, "N");
+    return failures;
+}
+} // namespace derivean::simulation::test

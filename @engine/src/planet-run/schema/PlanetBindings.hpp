@@ -48,6 +48,11 @@ struct PlanetBindings {
         return motion::MotionCancellation{derivation.cancellation};
     }
 
+    [[nodiscard]] const world::MaterialFields* motionStart() const {
+        const auto& field = derivation.mechanics.field;
+        return field ? field->fields.get() : nullptr;
+    }
+
     std::expected<void, std::string> validateBase(const world::MatterView& base) const;
 
     std::expected<void, std::string> validateFrame(const simulation::time::PhysicalInterval& interval,

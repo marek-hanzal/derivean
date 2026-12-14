@@ -2,11 +2,12 @@
 
 import math
 import statistics
-import sys
 import time
 
-from diagnostic_archives import check_momentum, close_inventory
+from diagnostic_archives import check_momentum, check_thermodynamics, close_inventory, compare_delta, component_masses
+from motion_diagnostics import check_motion_interval
 from restart_storage import boundary
+from voxel_archives import PRODUCTION_GRAPH_VERSION
 
 TOOL = "game_get_planet_diagnostics"
 CURSOR_FIELDS = ("runIdentity", "revision", "timeMode")
@@ -62,6 +63,7 @@ class Diagnostic:
 
     def check_instant(self, result, state):
         assert result["worldAvailable"] is True and result["cursor"] == cursor(state), (result, state)
+        assert result["configuration"]["simulationVersion"] == PRODUCTION_GRAPH_VERSION, result
         for field in CONFIGURATION_FIELDS:
             assert result["configuration"][field] == state[field], (field, result, state)
         assert result["configuration"]["initialPointCount"] == str(state["initialPointCount"]), (result, state)
@@ -84,10 +86,13 @@ class Diagnostic:
         assert execution["availability"] == "available" and execution["scope"] == "committedRootExecution", execution
         counts = {field: checked_unsigned(value) for field, value in execution.items() if field not in ("scope", "availability")}
         assert counts["acceptedIntervals"] > 0, counts
-        assert counts["refinedParents"] == state["pointCount"] - previous["pointCount"], counts
-        assert counts["spatialRepairs"] == int(counts["refinedParents"] > 0), counts
+        added = state["pointCount"] - previous["pointCount"]
+        assert counts["refinedParents"] <= added <= 3 * counts["refinedParents"], counts
+        check_motion_interval(interval, counts)
+        assert 0 <= counts["spatialRepairs"] <= counts["refinedParents"], counts
+        assert bool(counts["spatialRepairs"]) == bool(counts["refinedParents"]), counts
         for field, reason in (
-            ("contactTransfers", "mechanismInactive"),
+            ("contactTransfers", "evidenceNotRetained"),
             ("externalWork", "mechanismInactive"),
             ("subintervalBalances", "evidenceNotRetained"),
             ("spatialPrecision", "errorEstimateNotRetained"),
@@ -104,14 +109,15 @@ class Diagnostic:
         assert change["scope"] == "wholePlanetS05SourceEndpoints" and change["quantityKind"] == "endMinusStart", change
         joules = change["joules"]
         allowance = change["remapAllowanceJoules"]
+        drift = result["lastInterval"]["motion"]["balance"]["potentialEnergyChangeJoules"]
         if refined_parents:
-            assert 0 < allowance < math.inf and abs(joules) <= allowance, change
+            assert 0 < allowance < math.inf and abs(joules - drift) <= allowance, change
             if start is not None:
                 # The independently stated bound in docs/planet-adaptation.md applies to the start estimate.
-                expected_allowance = (2e-4 + 1e-10 + 1024 * sys.float_info.epsilon) * abs(start)
+                expected_allowance = (2e-4 + 1e-10 + 1024 * math.ulp(1.0)) * abs(start)
                 close_inventory("S05 remap", "allowance J", allowance, expected_allowance)
         else:
-            assert joules == 0 and allowance is None, change
+            assert joules == drift and allowance is None, change
         if start is not None:
             assert joules == potential_estimate(result) - start, (change, start, potential_estimate(result))
 
@@ -185,7 +191,12 @@ class Diagnostic:
         for key, expected_mass in reference["componentMasses"].items():
             close_inventory(name, f"component {key} kg", actual_components[key], expected_mass)
 
-        motion = observed["homogeneousMotion"]
+        motion = observed["resolvedMotion"]
+        assert motion["scope"] == "wholePlanetMaterial", motion
+        if reference["gradientCount"]:
+            unavailable(observed["homogeneousMotion"])
+        else:
+            assert observed["homogeneousMotion"] == {**motion, "scope": "wholePlanetHomogeneousMaterial"}
         assert motion["availability"] == "available" and motion["angularMomentumOriginMeters"] == [0, 0, 0], motion
         check_momentum(name, material, motion, reference)
         close_inventory(name, "resolved kinetic J", motion["kineticEnergyJoules"], reference["kineticEnergyJoules"])
@@ -200,41 +211,3 @@ def potential_estimate(result):
     assert gravity["availability"] == "available" and gravity["valueKind"] == "numericalEstimate", gravity
     assert math.isfinite(gravity["joules"]) and gravity["joules"] < 0, gravity
     return gravity["joules"]
-
-
-def component_masses(records):
-    keys = [record["component"] for record in records]
-    assert all(type(key) is int and 0 <= key < 2**32 for key in keys), records
-    assert keys == sorted(set(keys)), records
-    return dict(zip(keys, (record["massKilograms"] for record in records)))
-
-
-def check_thermodynamics(thermodynamics, total_mass):
-    assert thermodynamics["availability"] == "available", thermodynamics
-    assert thermodynamics["scope"] == "committedOccupiedVolumeEstimates", thermodynamics
-    assert thermodynamics["valueKind"] == "modelEstimate", thermodynamics
-    assert thermodynamics["measurementOrExtrapolation"] == {"availability": "unavailable", "reason": "provenanceNotRetained"}
-    close_inventory("thermodynamics", "coveredMassKilograms", thermodynamics["coveredMassKilograms"], total_mass)
-    for variable in ("temperatureKelvin", "pressurePascals"):
-        reported = thermodynamics[variable]
-        assert 0 < reported["minimum"] <= reported["massWeightedMean"] <= reported["maximum"], reported
-    fraction = thermodynamics["liquidMassFraction"]
-    assert 0 <= fraction <= 1, thermodynamics
-    close_inventory("thermodynamics", "liquidMassFraction", fraction,
-                    thermodynamics["liquidMassKilograms"] / thermodynamics["coveredMassKilograms"])
-
-
-def compare_delta(name, balance, current, previous):
-    assert balance["availability"] == "available", (name, balance)
-    assert balance["scope"] == "wholePlanetHomogeneousMaterialEndpoints" and balance["quantityKind"] == "endMinusStart"
-    assert balance["angularMomentumOriginMeters"] == [0, 0, 0], balance
-    components = component_masses(balance["componentMassChanges"])
-    assert components.keys() == current["componentMasses"].keys() == previous["componentMasses"].keys(), balance
-    for component, actual in components.items():
-        end, start = current["componentMasses"][component], previous["componentMasses"][component]
-        close_inventory(name, f"component {component} delta kg", actual, end - start, scale=abs(end) + abs(start))
-    for field in ("internalEnergyJoules", "kineticEnergyJoules"):
-        end, start = current[field], previous[field]
-        wire_field = "resolvedKineticEnergyJoules" if field == "kineticEnergyJoules" else field
-        close_inventory(name, wire_field, balance[wire_field], end - start, scale=abs(end) + abs(start))
-    check_momentum(name, balance, balance, current, previous)

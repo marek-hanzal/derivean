@@ -1,6 +1,8 @@
 #include "planet-restoration/fn/ArchivedLayout.hpp"
+#include "planet-motion/fn/MotionLayout.hpp"
 #include "planet-restoration/fn/PartitionedSupports.hpp"
 #include "planet-restoration/fn/RestoreInventory.hpp"
+#include "planet-run/fn/PlanetDerivation.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
 #include <array>
@@ -57,7 +59,6 @@ std::expected<void, std::string> checkOrigin(std::span<const world::MaterialVolu
     if (!rings) {
         return std::unexpected(rings.error());
     }
-    std::array<std::size_t, layerCount> counts{};
     for (std::size_t owner = 0; owner < supports.size(); ++owner) {
         std::array<double, 4> corners{};
         std::ranges::transform(supports[owner].cornersMeters, corners.begin(), radius);
@@ -70,14 +71,6 @@ std::expected<void, std::string> checkOrigin(std::span<const world::MaterialVolu
             return std::unexpected(
                 std::format("S09 layer {} reference at point {} disagrees with its S08 support", layer, owner));
         }
-        ++counts[layer];
-    }
-
-    // The S06 generator assigns one central tetrahedron and three per outer layer to each face.
-    // Validate the inventory size of each composition group without prescribing point or corner order.
-    const std::size_t faceCount = supports.size() / (1 + 3 * (layerCount - 1));
-    if (counts != std::array{faceCount, 3 * faceCount, 3 * faceCount, 3 * faceCount}) {
-        return std::unexpected("S08 support counts disagree with the recorded initial resolution");
     }
     return {};
 }
@@ -85,8 +78,9 @@ std::expected<void, std::string> checkOrigin(std::span<const world::MaterialVolu
 
 std::expected<world::SpatialLayout, std::string> archivedLayout(const world::MaterialFields& fields,
                                                                 std::span<const std::size_t> layers,
-                                                                std::size_t initialPointCount, bool refinementAllowed) {
-    if (fields.extents.empty() || layers.size() != fields.extents.size()) {
+                                                                std::size_t initialPointCount) {
+    if (initialPointCount < 1 + 3 * (layerCount - 1) || fields.extents.empty() ||
+        layers.size() != fields.extents.size()) {
         return std::unexpected("Incomplete S01 points or layer references");
     }
     for (std::size_t owner = 0; owner < layers.size(); ++owner) {
@@ -94,17 +88,35 @@ std::expected<world::SpatialLayout, std::string> archivedLayout(const world::Mat
             return std::unexpected(std::format("Invalid S09 layer {} reference at point {}", layers[owner], owner));
         }
     }
-    if (!refinementAllowed && fields.extents.size() != initialPointCount) {
-        return std::unexpected("The saved boundary or mixing amplitude requires the declared initial point count");
+    const auto maximumPoints = planetRun::planetRefinementLimits(initialPointCount).matter.maximumResultPoints;
+    if (fields.extents.size() < initialPointCount || fields.extents.size() > maximumPoints ||
+        (fields.revision == 1 && fields.extents.size() != initialPointCount)) {
+        return std::unexpected(std::format("Planet has {} actual tetrahedra for {} initial supports",
+                                           fields.extents.size(), initialPointCount));
     }
-    const auto supports = recoverSupports(fields, layers, initialPointCount);
-    if (!supports) {
-        return std::unexpected(supports.error());
+    // S06 emits one central tetrahedron and three per outer shell for each face. S09e retains
+    // the first child at the original index. These labels survive motion even across radial bands.
+    const std::size_t faceCount = initialPointCount / (1 + 3 * (layerCount - 1));
+    for (std::size_t owner = 0; owner < initialPointCount; ++owner) {
+        const auto expected = (owner / faceCount + 2) / 3;
+        if (layers[owner] != expected) {
+            return std::unexpected(
+                std::format("S09 layer {} reference at point {} disagrees with its S08 support", layers[owner], owner));
+        }
     }
-    if (auto valid = checkOrigin(*supports, layers); !valid) {
+    if (fields.revision == 1) {
+        if (auto valid = checkOrigin(fields.extents, layers); !valid) {
+            return std::unexpected(std::move(valid.error()));
+        }
+        return restoreLayout(fields.extents);
+    }
+    if (auto valid = checkPartition(fields, layers, initialPointCount); !valid) {
         return std::unexpected(std::move(valid.error()));
     }
-    // The executive uses the original index capacity when it assigns a refinement work budget.
-    return restoreLayout(*supports);
+    auto layout = simulation::motion::motionLayout(fields.extents);
+    if (!layout) {
+        return std::unexpected(std::move(layout.error().reason));
+    }
+    return *layout;
 }
 } // namespace derivean::engine::planetRestoration

@@ -105,6 +105,8 @@ def read_saved(game, path, name, state, timing):
     ), (name, state, tables)
     assert tables["pointCount"] == state["pointCount"] and tables["componentCount"] == 2 * state["pointCount"], tables
     assert tables["continuationBytes"] == 0, tables
+    # S10 retains uniform composition and internal energy density, with up to three momentum rows.
+    assert 0 <= tables["gradientCount"] <= 3 * tables["pointCount"], tables
     if step == 0:
         assert tables["gradientCount"] == 0, tables
     game.record(checkpoint=name, archive=timing, tables=tables, physicalArchiveSha256=hashlib.sha256(physical).hexdigest())

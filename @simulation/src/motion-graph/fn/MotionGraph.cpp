@@ -1,5 +1,5 @@
 #include "motion-graph/fn/MotionGraph.hpp"
-#include "interval/fn/Intervals.hpp"
+#include "motion-graph/fn/MotionBoundary.hpp"
 #include "planet-motion/fn/AdvanceMotion.hpp"
 #include <cmath>
 #include <format>
@@ -19,17 +19,11 @@ Result resolveFailure(const graph::CalculationContext& context, const MotionErro
         return reject(reason);
     }
     const auto retry = *error.retrySeconds;
-    if (!(retry > 0 && retry < seconds)) {
-        return reject(std::format("{} Invalid retry duration {} s for {} s", reason, retry, seconds));
+    const auto boundary = motionBoundary(context, retry);
+    if (!boundary) {
+        return reject(std::format("{} Requested {} of {} s. {}", reason, retry, seconds, boundary.error()));
     }
-
-    // Exact bisection keeps both children representable and preserves a balanced pending stack.
-    // Every child asks the law again from its own start. A suggested duration never advances the clock.
-    const auto middle = interval::bindPosition(context.interval, {1, 2});
-    if (!middle) {
-        return reject(reason + " No representable midpoint for the coupled interval");
-    }
-    return {MotionOutput{}, MotionDecision{{graph::CalculationAction::split, *middle, reason}}};
+    return {MotionOutput{}, MotionDecision{{graph::CalculationAction::split, *boundary, reason}}};
 }
 } // namespace
 
@@ -46,7 +40,7 @@ std::tuple<MotionOutput, MotionDecision> advanceMotionInterval(const refinement:
     }
     const auto& source = (*settled.value)->source;
     const auto& physical = frame.value.physicalInterval;
-    const double seconds = physical.durationSeconds.convert_to<double>();
+    const double seconds = motionDuration(physical.durationSeconds);
     if (!(seconds > 0 && std::isfinite(seconds))) {
         return reject("Physical duration cannot be resolved in seconds");
     }

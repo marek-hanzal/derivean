@@ -41,7 +41,7 @@ void readInspectorNeighborhoods(PlanetFrame& frame, const PlanetFrame* previous)
     }
 }
 
-std::expected<PlanetControl::Frame, std::string> buildFrame(
+std::expected<std::shared_ptr<PlanetFrame>, std::string> buildFrame(
     PlanetControl::StorageStatus status, const engine::planetView::View& view, SDL_Rect viewport, bool inspectorVisible,
     const PlanetFrame* previous, std::shared_ptr<const LocalTerrainFrame> localTerrain = {}) {
     if (viewport.w <= 0 || viewport.h <= 0) {
@@ -123,13 +123,14 @@ PlanetControl::Result PlanetControl::setView(engine::planetView::View view) {
         return std::unexpected(frame.error());
     }
     // Only an accepted edit can start following a volume. Passive frames retain the original bookmark.
-    if (view.selection && (*frame)->selection) {
-        auto& origin = view.selection->materialOrigin;
-        if (!origin || origin->siteMeters != view.selection->positionMeters) {
+    auto& selection = (*frame)->view.selection;
+    if (selection && (*frame)->selection) {
+        auto& origin = selection->materialOrigin;
+        if (!origin || origin->siteMeters != selection->positionMeters) {
             origin = (*frame)->selection->trackedMaterial;
         }
     }
-    view_ = std::move(view);
+    view_ = (*frame)->view;
     prepared_ = std::move(*frame);
     return {};
 }
