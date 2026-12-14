@@ -168,7 +168,8 @@ std::size_t indexStorageBytes(const MatterSnapshot& snapshot) {
     return sizeof(snapshot) + snapshot.entries.capacity() * sizeof(SpatialEntry);
 }
 
-std::vector<std::uint32_t> candidates(const MatterSnapshot& snapshot, SpaceBox bounds) {
+namespace {
+std::vector<std::uint32_t> collectCandidates(const MatterSnapshot& snapshot, SpaceBox bounds, bool closed) {
     const auto& layout = snapshot.layout;
     for (auto component : {&Vector3Double::coordinateX, &Vector3Double::coordinateY, &Vector3Double::coordinateZ}) {
         bounds.lowerMeters.*component = std::max(bounds.lowerMeters.*component, layout.coverage.lowerMeters.*component);
@@ -177,15 +178,17 @@ std::vector<std::uint32_t> candidates(const MatterSnapshot& snapshot, SpaceBox b
             return {};
         }
     }
-    // A flat query on a cell wall must also reach the owner on its negative side.
+    // A closed query can touch an owner stored up through the last cell at its interior upper bound.
+    // Use that same preceding coordinate at the query's lower bound, even for an inexact cell width.
     auto first = bounds.lowerMeters;
     for (auto component : {&Vector3Double::coordinateX, &Vector3Double::coordinateY, &Vector3Double::coordinateZ}) {
-        if (first.*component == bounds.upperMeters.*component) {
+        if (closed || first.*component == bounds.upperMeters.*component) {
             first.*component = std::nextafter(first.*component, layout.coverage.lowerMeters.*component);
         }
     }
     const auto lower = cellAt(first, layout.cellWidthMeters);
-    const auto upper = lastInteriorCell(bounds, layout.cellWidthMeters);
+    const auto upper =
+        closed ? cellAt(bounds.upperMeters, layout.cellWidthMeters) : lastInteriorCell(bounds, layout.cellWidthMeters);
     const auto start = std::ranges::lower_bound(snapshot.entries, lower, {}, &SpatialEntry::cell);
     std::vector<std::uint32_t> points;
     for (auto entry = start; entry != snapshot.entries.end() && entry->cell <= upper; ++entry) {
@@ -200,5 +203,14 @@ std::vector<std::uint32_t> candidates(const MatterSnapshot& snapshot, SpaceBox b
     std::ranges::sort(points);
     points.erase(std::unique(points.begin(), points.end()), points.end());
     return points;
+}
+} // namespace
+
+std::vector<std::uint32_t> candidates(const MatterSnapshot& snapshot, SpaceBox bounds) {
+    return collectCandidates(snapshot, bounds, false);
+}
+
+std::vector<std::uint32_t> closedCandidates(const MatterSnapshot& snapshot, SpaceBox bounds) {
+    return collectCandidates(snapshot, bounds, true);
 }
 } // namespace derivean::world

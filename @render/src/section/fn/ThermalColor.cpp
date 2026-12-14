@@ -1,5 +1,6 @@
 #include "section/fn/ThermalColor.hpp"
 #include "material/fn/BlackbodyRadiation.hpp"
+#include "thermodynamic-graph/fn/UniformThermodynamicInput.hpp"
 #include "thermodynamic-graph/schema/ThermodynamicReading.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
@@ -20,6 +21,9 @@ std::expected<ThermalProjection, std::string> projectTemperatures(
     std::span<const simulation::thermodynamics::ThermodynamicState> states) {
     if (!fields || states.size() != fields->extents.size()) {
         return std::unexpected("thermal projection needs one committed result per point");
+    }
+    if (simulation::thermal::hasThermodynamicFieldGradients(fields->fieldGradients)) {
+        return std::unexpected("Thermal projection requires uniform component and internal energy densities");
     }
     ThermalProjection projection{fields, {}};
     projection.blackbodyRadiances.reserve(fields->extents.size());

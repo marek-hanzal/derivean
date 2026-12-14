@@ -10,7 +10,8 @@
 namespace derivean::world {
 [[nodiscard]] std::expected<PointReading, std::string> readPosition(const MatterView& view,
                                                                     Vector3Double positionMeters);
-[[nodiscard]] std::expected<PointReading, std::string> readPosition(const MatterView& view, Vector3Double positionMeters,
+[[nodiscard]] std::expected<PointReading, std::string> readPosition(const MatterView& view,
+                                                                    Vector3Double positionMeters,
                                                                     Vector3Double towardDirection);
 [[nodiscard]] std::expected<VolumeReading, std::string> readVolume(const MatterView& view, SpaceBox box);
 [[nodiscard]] std::expected<VolumeReading, std::string> readVolume(const MatterView& view, SpaceBox box,

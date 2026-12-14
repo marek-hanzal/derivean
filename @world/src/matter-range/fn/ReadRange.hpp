@@ -7,5 +7,5 @@
 namespace derivean::world {
 // Bounds all incident material traces on the closed query box. Zero-width axes are allowed.
 [[nodiscard]] std::expected<RangeReading, std::string> readRange(const MatterView& view, SpaceBox box,
-                                                               RangeRequest request = {});
+                                                                 RangeRequest request = {});
 } // namespace derivean::world

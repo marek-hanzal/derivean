@@ -11,8 +11,9 @@ constexpr std::size_t pointRecordBytes = 136;
 constexpr std::size_t componentRecordBytes = 12;
 
 [[nodiscard]] std::expected<MaterialCounts, std::string> validateArchiveMatter(const Archive& archive);
-void appendArchiveMatter(std::vector<std::byte>& bytes, const world::MaterialFields& matter,
-                         std::span<const std::size_t> layerByPoint);
+[[nodiscard]] std::expected<void, std::string> appendArchiveMatter(std::vector<std::byte>& bytes,
+                                                                   const world::MaterialFields& matter,
+                                                                   std::span<const std::size_t> layerByPoint);
 // The caller has verified the full length of both tables against the declared counts.
 [[nodiscard]] std::expected<void, std::string> takeArchiveMatter(std::span<const std::byte>& bytes,
                                                                  std::uint64_t revision, MaterialCounts counts,

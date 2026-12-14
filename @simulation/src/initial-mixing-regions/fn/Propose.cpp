@@ -2,6 +2,7 @@
 #include "initial-mixing-regions/fn/Regions.hpp"
 #include "initial-mixing-regions/schema/Offer.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter-field/fn/MaterialField.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include <algorithm>
 #include <array>
@@ -15,6 +16,9 @@ namespace derivean::simulation::initialMixing {
 namespace {
 std::expected<double, std::string> measureBody(const world::MaterialFields& fields,
                                                std::span<const Inventory> inventories) {
+    if (world::hasMaterialFieldGradients(fields)) {
+        return std::unexpected("S08 mixing regions require homogeneous matter at rest within every tetrahedron");
+    }
     if (fields.extents.empty() || inventories.size() != fields.extents.size()) {
         return std::unexpected("mixing requires a nonempty volume and inventory for every S01 point");
     }
