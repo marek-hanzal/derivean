@@ -24,6 +24,7 @@ template <auto verify> bool runDeviceContract(const GpuContractContext& context)
 constexpr GpuContractSuite suites[]{
     {"hud-upload-retry", "hudUploadRecovery", runDeviceContract<verifyHudUploadRecovery>},
     {"desktop", "desktop", runDeviceContract<verifyDesktop>},
+    {"globe", "globe", runDeviceContract<verifyGlobe>},
 };
 
 } // namespace
