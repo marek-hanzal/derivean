@@ -66,7 +66,9 @@ function costRows(local, uniform, tolerance) {
     table.append(row);
   }
   const note = document.querySelector("#cost-note");
-  note.textContent = "Oba řezy splnily toleranci " + number(tolerance) + " kg/m³. " +
+  const [, coordinateY, coordinateZ] = display.traceStart;
+  note.textContent = "Řez podél osy X vede v Y = " + number(coordinateY) + " m a Z = " + number(coordinateZ) + " m. " +
+    "Obě čtení splnila toleranci " + number(tolerance) + " kg/m³. " +
     "V rovnoměrném řezu jsou všechny úseky stejně široké jako nejjemnější místní úseky.";
 }
 
@@ -104,9 +106,17 @@ function update() {
   casePanel("unknown", "Pouze vzorky", position.observations, [],
     display.unknownEvidence[toleranceIndex], [], tolerance);
   costRows(result.local, result.uniform, tolerance);
-  document.querySelector("#partition-results").replaceChildren(
-    formatPartition("Místní dělení hmoty", result.localPartition, result.changedFootprints),
-    formatPartition("Celoplošné dělení hmoty", result.uniformPartition));
+  const volume = position.volume;
+  const densityError = partition => "Chyba po dělení " + number(partition.error, 4) + " kg/m³";
+  document.querySelector("#volume-error").textContent =
+    "Těleso " + volume.dimensionsMeters.map(value => number(value)).join(" × ") + " m má hmotnost " +
+    number(volume.massKilograms) + " kg. Při použití jednoho průměru hustoty na objem vychází chyba " +
+    number(volume.originalError, 4) + " kg/m³. Cíl pro 3D dělení je " + number(volume.target) + " kg/m³.";
+  const local = formatPartition("Místní dělení hmoty", volume.local.cost, volume.changedFootprints);
+  const uniform = formatPartition("Celoplošné dělení hmoty", volume.uniform.cost);
+  local.append(element("p", densityError(volume.local), "evidence"));
+  uniform.append(element("p", densityError(volume.uniform), "evidence"));
+  document.querySelector("#partition-results").replaceChildren(local, uniform);
 }
 
 function componentText(vector, unit) {
@@ -136,7 +146,7 @@ function showForce() {
   document.querySelector("#load-results").append(list);
   document.querySelector("#retention-results").replaceChildren(
     formatPartition("Před zatížením", data.idle),
-    formatPartition("Při zatížení", data.loaded),
+    formatPartition("Při zatížení", data.loaded, data.loadedFootprints),
     formatPartition("Po skončení zatížení", data.released));
 }
 

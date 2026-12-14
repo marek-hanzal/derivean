@@ -5,6 +5,7 @@
 #include "spatial-index/fn/SpatialIndex.hpp"
 #include "world-vector/schema/Vector3Double.hpp"
 #include <array>
+#include <vector>
 
 namespace derivean::engine::test::spatialAccuracy::refinementView {
 struct PrescribedLoad {
@@ -22,6 +23,7 @@ struct LoadExperiment {
     PartitionMeasurement idle;
     PartitionMeasurement loaded;
     PartitionMeasurement released;
+    std::vector<std::array<double, 2>> loadedFootprints;
 };
 
 [[nodiscard]] LoadExperiment measureLoad(const world::MatterView& source);
