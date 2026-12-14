@@ -9,6 +9,6 @@ struct RepeatedPair {
     world::Vector3Double separationMeters;
     double firstRadiusMeters{};
     double secondRadiusMeters{};
-    GravityInteraction interaction;
+    GravityInteraction unitInteraction;
 };
 } // namespace derivean::simulation::gravity
