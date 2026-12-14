@@ -1,4 +1,5 @@
 #include "planet-motion-event/fn/RefineContactTime.hpp"
+#include "material-geometry/fn/VolumeGeometry.hpp"
 #include "moving-contact/fn/SweptContact.hpp"
 #include "planet-motion-step/fn/DisplaceMatter.hpp"
 #include "planet-motion-step/fn/PredictMiddle.hpp"
@@ -11,6 +12,16 @@
 
 namespace derivean::simulation::motion {
 namespace {
+bool overlapAtEnd(const world::moving::CornerPaths& paths) {
+    world::MaterialVolume first{};
+    world::MaterialVolume second{};
+    for (std::size_t corner = 0; corner < 4; ++corner) {
+        first.cornersMeters[corner] = paths[corner].back();
+        second.cornersMeters[corner] = paths[corner + 4].back();
+    }
+    return interiorsIntersect(first, second);
+}
+
 // Find adjacent representable durations on either side of the first impact of this pair.
 // Only the proposed cut uses this local search. Acceptance rechecks the full moving mesh.
 std::expected<std::optional<double>, MotionError> safeDuration(const MotionStage& start, const MotionContact& contact,
@@ -25,6 +36,7 @@ std::expected<std::optional<double>, MotionError> safeDuration(const MotionStage
     double upper = sweptSeconds;
     double probe = seconds;
     bool bracketed = false;
+    constexpr unsigned estimateAttempts = 4;
     for (unsigned iteration = 0; iteration < 80; ++iteration) {
         if (cancellation.stop_requested()) {
             return std::unexpected(MotionError{"motion cancelled", first});
@@ -37,35 +49,41 @@ std::expected<std::optional<double>, MotionError> safeDuration(const MotionStage
                 paths[corner + (point == first ? 0 : 4)] = {position, addVectors(position, shift)};
             }
         }
-        auto event = world::moving::sweptContact(paths, connected);
-        if (!event) {
-            return std::unexpected(MotionError{event.error(), first});
-        }
-        if (*event) {
-            const double fraction = (*event)->timeFraction;
-            if (fraction == 1) {
-                return probe;
-            }
+        // Strict overlap proves a hit before the endpoint. Disjoint endpoints still need a full sweep.
+        if (iteration >= estimateAttempts && overlapAtEnd(paths)) {
             upper = probe;
             bracketed = true;
-            if (iteration < 4 && fraction > 0) {
-                // Step just across the root to bracket it quickly. This is not a contact tolerance.
-                const double estimate = probe * (2 * fraction - 1);
-                if (estimate > lower && estimate < upper) {
-                    probe = estimate;
+        } else {
+            auto event = world::moving::sweptContact(paths, connected);
+            if (!event) {
+                return std::unexpected(MotionError{event.error(), first});
+            }
+            if (*event) {
+                const double fraction = (*event)->timeFraction;
+                if (fraction == 1) {
+                    return probe;
+                }
+                upper = probe;
+                bracketed = true;
+                if (iteration < estimateAttempts && fraction > 0) {
+                    // Step just across the root to bracket it quickly. This is not a contact tolerance.
+                    const double estimate = probe * (2 * fraction - 1);
+                    if (estimate > lower && estimate < upper) {
+                        probe = estimate;
+                        continue;
+                    }
+                }
+            } else {
+                lower = probe;
+                if (probe == sweptSeconds) {
+                    return std::nullopt;
+                }
+                if (!bracketed) {
+                    // A cut just before impact can be many orders shorter than the full interval.
+                    // Keep the bracket local so subdivision resolves the exponent of the event time.
+                    probe = iteration == 0 ? std::min(upper, 2 * probe) : upper;
                     continue;
                 }
-            }
-        } else {
-            lower = probe;
-            if (probe == sweptSeconds) {
-                return std::nullopt;
-            }
-            if (!bracketed) {
-                // A cut just before impact can be many orders shorter than the full interval.
-                // Keep the bracket local so subdivision resolves the exponent of the event time.
-                probe = iteration == 0 ? std::min(upper, 2 * probe) : upper;
-                continue;
             }
         }
         probe = std::midpoint(lower, upper);
