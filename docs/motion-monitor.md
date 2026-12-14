@@ -88,14 +88,21 @@ small endpoint changes in large inventories. It cannot recover precision lost
 before the reduction.
 
 `lastInterval.motion.balance` describes motion from the repaired partition.
-The [published endpoint comparison](motion-balance.md#spatial-integrals) also spans any remap. A remap allowance
-applies to the partition change alone. The following fields come from the
-[accepted balance](../@simulation/src/motion-balance/fn/CheckMotionBalance.cpp).
+The [published endpoint comparison](motion-balance.md#spatial-integrals) also spans any remap.
+Its remap allowance applies to the partition change alone.
+
+The [exchange scale](../@simulation/src/motion-balance/fn/CheckEnergy.cpp) in joules is
+`max(Σ|Wp|, min(Σ|Wg|, Σ|Wg − Vcm · Iload|))`. Each sum runs over owners.
+Wp and Wg are their integrated pressure and gravity work. [Vcm](../@simulation/src/motion-balance/fn/CheckMotionBalance.cpp)
+is the opening total momentum divided by total mass, rounded once per component to binary64 in m/s.
+[Iload](../@simulation/src/planet-motion/schema/MotionWork.hpp) integrates the owner's S05 force in kg·m/s before shared vertex reactions.
+Removing common translation can tighten the allowance. Signed work, kinetic energy and residuals
+stay in the planet frame.
 
 | Fields | Meaning |
 | --- | --- |
 | `internalEnergyChangeJoules`, `kineticEnergyChangeJoules`, `potentialEnergyChangeJoules` | Signed changes over the motion interval. |
-| `energyResidualJoules`, `energyExchangeJoules`, `energyAllowanceJoules` | Combined energy change, the larger of the two absolute work sums, and the solver's numerical allowance. The residual is formed before rounding the separate changes. |
+| `energyResidualJoules`, `energyExchangeJoules`, `energyAllowanceJoules` | Combined energy change before rounding the separate changes, the exchange scale above and its [numerical allowance](planet-control.md#reading-confirmed-diagnostics). |
 | `momentumResidualKilogramMetersPerSecond`, `angularMomentumResidualKilogramSquareMetersPerSecond` | Changes in total linear and angular momentum about the fixed origin. |
 | `centerOfMassResidualMeters` | Center displacement after removing translation at the initial total momentum divided by total mass. |
 

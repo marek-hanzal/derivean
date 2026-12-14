@@ -129,6 +129,18 @@ seconds) and `substeps` with `execution.acceptedIntervals`. It also reports
 | `work` | Signed `pressureWorkJoules` and `gravityWorkJoules`, vector `pressureImpulseKilogramMetersPerSecond` and `gravityImpulseKilogramMetersPerSecond`. The sums `absolutePressureWorkJoules` and `absoluteGravityWorkJoules` take the magnitude of each owner's integrated work before summing. |
 | `balance` | Changes in internal, kinetic and potential energy, total energy residual, exchange scale and allowance, linear and angular momentum residuals and center-of-mass residual from the accepted motion calculation. |
 
+Let P and G be `work.absolutePressureWorkJoules` and `work.absoluteGravityWorkJoules`.
+The [exchange scale](motion-monitor.md#work-and-balance) E in `balance.energyExchangeJoules`
+satisfies `P ≤ E ≤ max(P, G)`. Removing common translation can reduce gravity's contribution.
+MCP omits each owner's S05 load impulse. The reported `gravityImpulseKilogramMetersPerSecond`
+includes the effects of shared vertices and cannot substitute for that load.
+
+When P or G is positive, `balance.energyAllowanceJoules` equals `0.001 × E` exactly
+in binary64. The factor is the [default work tolerance](../@simulation/src/planet-motion/schema/MotionLimits.hpp),
+independent of the observed `maximumRelativeError`. When both sums vanish, the allowance
+covers endpoint storage rounding. In either case the magnitude of `balance.energyResidualJoules`
+must stay within that allowance.
+
 Separate contact transfers and individual subinterval balances are unavailable
 with `evidenceNotRetained`. The external work mechanism is inactive. The report
 has no attained spatial error estimate. Unavailable groups omit numeric fields.
