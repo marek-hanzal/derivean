@@ -149,7 +149,7 @@ std::expected<MotionStepTrial, MotionError> trialMotion(const MotionStage& start
     for (std::size_t events = 0; events <= 4 * start.mesh.nodes.size(); ++events) {
         const auto& active = afterImpact ? *afterImpact : start;
         const double half = durationSeconds * 0.5;
-        auto predictor = displaceMatter(active, active.mesh.velocities, half);
+        auto predictor = predictorVolumes(active, half, cancellation);
         if (!predictor) {
             return rejectTrial(predictor.error(), durationSeconds);
         }
