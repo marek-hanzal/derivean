@@ -10,7 +10,7 @@
 namespace derivean::engine::test::interaction {
 struct PressureRun {
     const char* name;
-    double direction = 1;
+    int direction = 1;
     bool substeps = false;
     bool unilateralSearch = false;
     bool reverseProposal = false;
