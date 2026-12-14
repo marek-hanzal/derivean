@@ -4,6 +4,7 @@
 #include "input/service/DesktopEventQueue.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
+#include "ui/PlanetDesktopTests.hpp"
 #include <array>
 #include <cstdio>
 
@@ -114,13 +115,15 @@ bool verifyDesktop(render::device::GraphicsDevice& graphics) {
     input::DesktopEventQueue events;
     auto* window = graphics.windowHandle();
     const bool ordered = events.initialize(window) && checkEventOrder(window, events);
+    const bool planet = verifyPlanetDesktop(graphics);
+    std::printf("Planet form, frame controls, section and fixed position %d\n", planet);
     const bool controls = checkControls(graphics);
     const bool depth = checkDepthResize(graphics);
     std::printf("Resize queue %d, inspector click, key repeat and Escape %d, depth recovery %d\n", ordered, controls,
                 depth);
     const bool recovered = verifyCaptureRecovery();
     std::printf("Allocation and upload failures, byte-identical capture retry %d\n", recovered);
-    return ordered && controls && depth && recovered;
+    return ordered && controls && depth && recovered && planet;
 }
 
 } // namespace derivean::application::test
