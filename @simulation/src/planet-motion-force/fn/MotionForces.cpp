@@ -60,7 +60,9 @@ std::expected<MotionForces, MotionError> motionForces(const MotionMesh& mesh, co
         return std::unexpected(gravitational.error());
     }
     for (std::size_t point = 0; point < count; ++point) {
-        if (std::ranges::any_of(mesh.neighbors[point], [](const auto& neighbor) { return neighbor.has_value(); })) {
+        if (std::ranges::any_of(mesh.neighbors[point], [](const auto& neighbor) {
+                return neighbor.has_value();
+            })) {
             result.averages[point] = {mean((*pressure)[point]), mean((*gravitational)[point])};
         } else {
             // No shared nodes. Summing the four mass rows analytically cancels internal pressure

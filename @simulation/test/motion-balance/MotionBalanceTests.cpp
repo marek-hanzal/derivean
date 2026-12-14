@@ -164,6 +164,21 @@ void checkPressureResolution(int& failures) {
                                "opposite quarter-spacing pressure works lost on both owners cannot cancel");
     requireSimulationCondition(failures, !transfer(249.75) && transfer(250.25),
                                "opposite quarter-spacing errors straddle the per-thousand limit at 250 spacings");
+
+    const auto combinedOwners = std::array{owners[0], owners[1], simplex({5, 0, 0}), simplex({8, 0, 0})};
+    const auto combinedStart = endpoint(combinedOwners);
+    const auto mixed = [&](double spacings) {
+        auto updated = combinedOwners;
+        std::array<MotionWork, 4> work{};
+        const std::array transfers{0.25, -0.25, spacings, -spacings};
+        for (std::size_t point = 0; point < updated.size(); ++point) {
+            work[point].pressureWorkJoules = transfers[point] * spacingJoules;
+            updated[point].internalEnergyJoules += work[point].pressureWorkJoules;
+        }
+        return checkMotionBalance(combinedStart, endpoint(updated), 1, work);
+    };
+    requireSimulationCondition(failures, !mixed(249) && mixed(250),
+                               "two unresolved quarter spacings must fit the measured work of all four owners");
 }
 
 // Manufactured accounting boundary, with independent signed changes of all three energies.
