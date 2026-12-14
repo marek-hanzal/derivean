@@ -104,6 +104,8 @@ void checkFlightPublication() {
     const auto restored = settle(terrain, replacement, camera);
     require(restored->flightTerrain->regions.front() != distant->flightTerrain->regions.front(),
             "old run survived restoration at the same revision");
+    terrain.update(snapshot, viewport, camera);
+    require(terrain.frame() == restored, "obsolete run request displaced the restored image");
     terrain.reset();
     require(!terrain.frame(), "reset retained an earlier flight frame");
 }
