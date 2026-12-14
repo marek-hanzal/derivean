@@ -1,6 +1,7 @@
 #include "planet-view/fn/Neighborhoods.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "planet-view/fn/PointValues.hpp"
 #include "spatial-thermal/fn/ReadThermalVolume.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <cmath>
@@ -47,6 +48,9 @@ std::expected<NeighborhoodReading, std::string> readNeighborhood(const Source& s
 
 std::expected<std::vector<NeighborhoodReading>, std::string> readNeighborhoods(
     const Source& source, world::Vector3Double positionMeters, std::span<const double> halfWidthsMeters) {
+    if (auto valid = validateSource(source); !valid) {
+        return std::unexpected(std::move(valid.error()));
+    }
     std::vector<NeighborhoodReading> result;
     result.reserve(halfWidthsMeters.size());
     for (const double halfWidth : halfWidthsMeters) {
