@@ -72,7 +72,10 @@ S03 store with the previous sample. Both time modes use the same
 [production graph](../@engine/src/planet-run/fn/PlanetGraph.hpp).
 [Spatial accuracy](../@simulation/src/motion-accuracy/fn/MotionAccuracy.cpp)
 depends on the motion at material contacts. S09e checks each requested
-partition and rebuilds the index. The [motion node](motion-run.md) requests
+partition and rebuilds the index. The settlement node requires an empty
+selection before the motion node can run. S03 handles any earlier S09e
+time cut first. Only the node responsible for the cut charges it to its
+budget. The [motion node](motion-run.md) requests
 shorter intervals as needed. S03 keeps every intermediate result private
 until the entire physical interval and its balances pass. A request outside
 the numerical or material limits fails at its last published boundary.
@@ -81,12 +84,19 @@ the numerical or material limits fails at its last published boundary.
 a shared immutable vector and the exact S01 fields it describes.
 [Source verification](../@simulation/src/spatial-thermal/fn/MaterialStateSource.cpp)
 compares occupied volume, density, internal energy, ordered components and phase
-masses against those fields. Momentum may vary across a material volume.
+masses against those fields and rejects a nonfinite component energy in
+joules. Momentum may vary across a material volume.
 The single recovered thermal state requires uniform component and internal
 energy densities. A copied column from another inventory is rejected before the
 next attempt, even at the same seed and revision. A fresh gravity field must
 match every ordered mass and vertex bit for bit before retaining the accepted
 endpoint mechanics on the successor revision.
+
+[Snapshot](../@engine/src/planet-run/schema/Snapshot.hpp) binds its motion
+report and S01 fields at publication. Two weak references check both object
+identities on a copy without retaining an older state. A clock-only transition
+keeps the instantaneous acceleration and establishes a new binding without
+carrying work across the boundary.
 
 [The surface reference](surface-height.md) is measured once for each new
 inventory. The sample, S04 states, S05 mechanics, motion report, original shell
