@@ -70,27 +70,33 @@ void checkContact(int& failures, const ContactGeometry& geometry) {
     const double scale = 6.67430e-11 * 2 * 3;
     const double force = computeVectorLength(reference.forceOnFirstNewtons) * scale;
     const auto check = [&](const char* label, const gravity::GravityInteraction& actual, double multiplier,
-                           double allowance) {
+                           const gravity::GravityInteraction& target, double targetScale, double allowance) {
         const auto inputs = std::format("{} {}", description, label);
         requireSimulationNear(failures, inputs.c_str(), actual.energyJoules * multiplier,
-                              reference.energyJoules * scale, -allowance * reference.energyJoules * scale, "J");
+                              target.energyJoules * targetScale, -allowance * target.energyJoules * targetScale, "J");
         const auto compare = [&](const char* quantity, Vector3Double value, Vector3Double expected, const char* unit) {
             const auto component = [&](const char* axis, double observed, double wanted) {
                 requireSimulationNear(failures, std::format("{} {} {}", inputs, quantity, axis).c_str(),
-                                      observed * multiplier, wanted * scale, allowance * force, unit);
+                                      observed * multiplier, wanted * targetScale, allowance * force, unit);
             };
             component("X", value.coordinateX, expected.coordinateX);
             component("Y", value.coordinateY, expected.coordinateY);
             component("Z", value.coordinateZ, expected.coordinateZ);
         };
-        compare("force", actual.forceOnFirstNewtons, reference.forceOnFirstNewtons, "N");
-        compare("first torque", actual.firstTorqueNewtonMeters, reference.firstTorqueNewtonMeters, "N m");
-        compare("second torque", actual.secondTorqueNewtonMeters, reference.secondTorqueNewtonMeters, "N m");
+        compare("force", actual.forceOnFirstNewtons, target.forceOnFirstNewtons, "N");
+        compare("first torque", actual.firstTorqueNewtonMeters, target.firstTorqueNewtonMeters, "N m");
+        compare("second torque", actual.secondTorqueNewtonMeters, target.secondTorqueNewtonMeters, "N m");
     };
-    check("reference orders 10 and 12", coarse, scale, 2e-5);
-    check("direct", measure(geometry, false, false), 1, 1e-4);
-    check("exchanged", measure(geometry, true, false), 1, 1e-4);
-    check("oblique", measure(geometry, false, true), 1, 1e-4);
+    check("reference orders 10 and 12", coarse, scale, reference, scale, 2e-5);
+    const auto direct = measure(geometry, false, false);
+    check("direct", direct, 1, reference, scale, 1e-4);
+    check("exchanged", measure(geometry, true, false), 1, direct, 1, 1e-13);
+    check("oblique", measure(geometry, false, true), 1, direct, 1, 1e-11);
+    const Vector3Double offset{geometry.shift, 0, geometry.gap + (geometry.lowerHeight + geometry.upperHeight) / 4};
+    const auto couples = addVectors(direct.firstTorqueNewtonMeters, direct.secondTorqueNewtonMeters);
+    const auto orbital = computeCrossProduct(offset, direct.forceOnFirstNewtons);
+    requireSimulationNear(failures, (description + " total torque").c_str(),
+                          computeVectorLength(subtractVectors(couples, orbital)), 0, 1e-13 * force, "N m");
 }
 } // namespace
 
