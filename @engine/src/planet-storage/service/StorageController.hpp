@@ -1,5 +1,6 @@
 #pragma once
 #include "planet-run/service/RunController.hpp"
+#include "planet-storage/schema/PreparedLoad.hpp"
 #include "planet-storage/schema/StorageCodec.hpp"
 #include "planet-storage/schema/StorageRequest.hpp"
 #include "planet-storage/schema/StorageStatus.hpp"
@@ -19,6 +20,8 @@ template <class Model> class StorageController final {
 
     [[nodiscard]] Receipt savePlanet(std::filesystem::path path);
     [[nodiscard]] Receipt loadPlanet(std::filesystem::path path);
+    // The caller publishes completed loads between commands and frame preparation.
+    void pump();
     [[nodiscard]] StorageStatus<State> read() const;
 
   private:
@@ -34,6 +37,7 @@ template <class Model> class StorageController final {
     std::condition_variable changed;
     std::optional<Operation> operation;
     std::optional<StorageRequest<State>> request;
+    std::optional<PreparedLoad<State>> prepared;
     bool closing = false;
     std::jthread worker;
 };

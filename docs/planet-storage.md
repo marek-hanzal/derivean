@@ -34,3 +34,12 @@ When it equals the archive's origin identity, the decoder skips it using
 `planetRun::restoredRunIdentity(firstAvailable, originRunIdentity)`. It
 constructs the snapshot under the resulting local identity. The separate
 `origin` record retains the identity that originally committed the file.
+
+The desktop calls `pump()` between command dispatch and frame preparation
+to publish a completed load. The pump exchanges status and cancellation handles
+under the run lock. The storage worker retires the superseded state and requests
+cooperative cancellation after publication. This keeps reconstruction and
+destruction of the previous snapshot outside desktop locks. A prepared load
+keeps its operation pending until the pump either installs or rejects it.
+The completed operation includes the byte count on success. On shutdown
+the worker finishes an accepted save and discards any unpublished load.

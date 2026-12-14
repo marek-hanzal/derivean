@@ -1,5 +1,6 @@
 #pragma once
 #include "planet-run/schema/Revision.hpp"
+#include <cstddef>
 #include <optional>
 #include <string>
 
@@ -13,5 +14,6 @@ struct Operation {
     OperationPhase phase;
     std::optional<planetRun::Revision> revision;
     std::string error;
+    std::optional<std::size_t> byteCount = {};
 };
 } // namespace derivean::engine::planetStorage
