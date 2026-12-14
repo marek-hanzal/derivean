@@ -1,4 +1,6 @@
 #include "flight-terrain/FlightControls.hpp"
+#include "planet/fn/LocalTerrainRay.hpp"
+#include "planet/schema/LocalTerrainFrame.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "voxel-collision/service/AcquireJoltLibrary.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
@@ -22,6 +24,27 @@ streaming::Frame nativeFrame(const streaming::Source& source, double sign) {
     frame.collision = checked(
         collision::CollisionSnapshot::build(collision::acquireJoltLibrary(), std::array{product->geometry}, box.lower));
     return frame;
+}
+
+void checkSelection(const streaming::Frame& frame, const FlightView& view, bool visible) {
+    const auto& source = frame.source;
+    using Sample = engine::seededPlanet::Store::Sample;
+    LocalTerrainFrame local{};
+    local.snapshot = std::make_shared<const engine::planetRun::Snapshot>(
+        view.revision.runIdentity, std::make_shared<const Sample>(Sample{source.matter, view.revision.time, {}}),
+        engine::planetRun::MaterialColumn::States(source.material->begin(), source.material->end()),
+        simulation::gravity::GravityMechanics{}, std::vector<std::size_t>(source.material->size()),
+        world::SurfaceReference{});
+    local.flight = view;
+    const auto ray = checked(engine::camera::pixelRay(view, 544, 362));
+    const auto coarse = readLocalTerrainRay(local, ray);
+    require(coarse.matter && !coarse.matter->crossings.empty() && !coarse.selection.contact &&
+                coarse.selection.status == collision::CollisionStatus::unavailable,
+            "coarse exterior supplied a native pick");
+    local.terrain = std::make_shared<const streaming::Frame>(frame);
+    const auto combined = readLocalTerrainRay(local, ray);
+    require(combined.collision.contact && combined.selection.contact.has_value() == visible,
+            "CPU selection differs from the authored first interface");
 }
 
 void behind(GraphicsDevice& graphics, double foreground, double sign, bool inside = false) {
@@ -56,6 +79,7 @@ void behind(GraphicsDevice& graphics, double foreground, double sign, bool insid
     }
 
     const auto frame = nativeFrame(source, sign);
+    checkSelection(frame, view, false);
     const auto contact = frame.collision->castRay(ray.originMeters, {0.0625, sign * 2.25, 6371001.0625});
     require(contact.contact && contact.contact->voxel.coordinateY == (sign > 0 ? 16 : -17),
             "expected the rear native wall");
@@ -87,6 +111,7 @@ void displacement(GraphicsDevice& graphics, bool inside) {
                                                             source.revision, {0, 0, 1089, 725}));
     const auto ray = checked(engine::camera::pixelRay(view, 544, 362));
     const auto physical = checked(world::readSurfaceRay(source.matter, ray.originMeters, ray.direction));
+    checkSelection(frame, view, true);
     const auto nativeContact = frame.collision->castRay(ray.originMeters, {0.0625, 2.25, 6371001.0625});
     require(!physical.crossings.empty() && nativeContact.contact, "missing displaced native interface");
     requireNear(nativeContact.contact->distanceMeters - physical.crossings.front().distanceMeters, 0.046875, 1e-6,
