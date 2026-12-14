@@ -18,5 +18,5 @@ namespace derivean::simulation::hydrostatic {
 [[nodiscard]] std::expected<bool, RadialError> checkPhaseBranches(RadialIteration& iteration,
                                                                   std::span<const ShellTrial> trials);
 
-void retainPhaseReference(RadialIteration& iteration);
+[[nodiscard]] std::expected<bool, RadialError> finishBranchTrial(RadialIteration& iteration);
 } // namespace derivean::simulation::hydrostatic
