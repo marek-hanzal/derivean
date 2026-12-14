@@ -3,11 +3,14 @@
 #include "thermodynamics/schema/ThermodynamicError.hpp"
 #include <expected>
 #include <functional>
+#include <optional>
 
 namespace derivean::simulation::hydrostatic {
 struct MaterialResponse {
     double specificVolumeCubicMetersPerKilogram;
     double specificInternalEnergyJoulesPerKilogram;
+    // When a phase constraint selects a different pressure, both properties must be evaluated there.
+    std::optional<double> pressurePascals{};
 };
 
 using MaterialLaw =
