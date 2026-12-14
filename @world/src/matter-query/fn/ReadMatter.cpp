@@ -8,19 +8,6 @@ SpaceBox planetBox(SpaceBox localBox, Vector3Double localOriginMeters) {
     return {addVectors(localOriginMeters, localBox.lowerMeters), addVectors(localOriginMeters, localBox.upperMeters)};
 }
 
-std::expected<PointReading, std::string> readPosition(const MatterView& view, Vector3Double positionMeters) {
-    if (!view || !finitePosition(positionMeters)) {
-        return std::unexpected("position query requires a committed state and finite coordinates");
-    }
-    const auto& fields = *view->fields;
-    for (const auto point : candidates(*view, {positionMeters, positionMeters})) {
-        if (containsPosition(fields.extents[point], positionMeters)) {
-            return PointReading{view->fields, pointProperties(fields, point)};
-        }
-    }
-    return PointReading{view->fields, std::nullopt};
-}
-
 std::expected<VolumeReading, std::string> readVolume(const MatterView& view, SpaceBox box) {
     if (!view || !validBox(box)) {
         return std::unexpected("volume query requires a committed state and a finite positive box");

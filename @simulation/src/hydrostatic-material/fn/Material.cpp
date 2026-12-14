@@ -4,6 +4,7 @@
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "thermodynamic-graph/fn/UniformThermodynamicInput.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/Mixture.hpp"
 #include <algorithm>
@@ -124,6 +125,12 @@ std::expected<MaterialResponse, ThermodynamicError> evaluateMaterial(const Mater
 
 std::expected<std::vector<ThermodynamicState>, MaterialRecoveryError> recoverMaterialStates(
     const world::MaterialFields& fields) try {
+    if (thermal::hasThermodynamicFieldGradients(fields.fieldGradients)) {
+        return std::unexpected(MaterialRecoveryError{
+            {},
+            {ThermodynamicFailure::invalidInput,
+             "Hydrostatic material recovery requires uniform component and internal energy densities"}});
+    }
     const auto count = fields.extents.size();
     const auto& offsets = fields.componentOffsets;
     if (count == 0 || fields.internalEnergyJoules.size() != count || offsets.size() != count + 1 ||

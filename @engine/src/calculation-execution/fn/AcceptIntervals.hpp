@@ -2,6 +2,8 @@
 #include "calculation-execution/fn/RefineInterval.hpp"
 #include "calculation-execution/fn/RejectValidation.hpp"
 #include "matter/fn/CommitMatter.hpp"
+#include <algorithm>
+#include <format>
 
 namespace derivean::engine::execution::detail {
 // Activation survives the accepted boundary. Trial wakes never touch a later interval.
@@ -63,6 +65,14 @@ template <typename Attempt> Evaluation acceptIntervals(Attempt& attempt) {
         if (auto applied = project(group, attempt, candidate); !applied) {
             return applied;
         }
+    }
+    const auto varying = std::ranges::find_if(candidate.points, [](const auto& point) {
+        return !point.fieldGradients.empty();
+    });
+    if (varying != candidate.points.end()) {
+        return rejectValidation(attempt.groups,
+                                std::format("S03 projection contains unsupported spatial gradients at point {}",
+                                            varying - candidate.points.begin()));
     }
     if (auto valid =
             std::as_const(attempt.bindings).validate(std::as_const(*attempt.working), std::as_const(candidate));

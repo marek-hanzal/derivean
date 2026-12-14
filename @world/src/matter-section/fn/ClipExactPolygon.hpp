@@ -12,7 +12,8 @@ using FaceRational = boost::multiprecision::cpp_rational;
 // See Sutherland and Hodgman in docs/credits.md.
 template <std::size_t dimensions, typename Evaluate>
 [[nodiscard]] std::vector<std::array<FaceRational, dimensions>> clipExactPolygon(
-    const std::vector<std::array<FaceRational, dimensions>>& polygon, const Evaluate& evaluate, bool keepInside = true) {
+    const std::vector<std::array<FaceRational, dimensions>>& polygon, const Evaluate& evaluate,
+    bool keepInside = true) {
     std::vector<std::array<FaceRational, dimensions>> clipped;
     if (polygon.empty()) {
         return clipped;
