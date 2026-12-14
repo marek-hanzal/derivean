@@ -12,7 +12,8 @@ double volumeResidual(const PressureTrial& trial, Inventory inventory) {
 }
 
 bool balanced(const PressureTrial& trial, Inventory inventory, double pressurePascals) {
-    return !trial.outsideTemperatureRange && withinResidualBudgets(trial, inventory, pressurePascals);
+    return !trial.outsideTemperatureRange && !trial.outsideIntersectionEnergyRange &&
+           withinResidualBudgets(trial, inventory, pressurePascals);
 }
 
 Result<ThermodynamicState> recoverState(const Composition& composition, Inventory inventory, double pressurePascals,
