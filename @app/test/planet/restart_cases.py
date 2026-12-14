@@ -47,7 +47,7 @@ def fail_load(game, slot, before, diagnostic=None):
     expected_readings = location_readings(game, before)
     _, afterward, _ = operation(game, "load", slot, expected_phase="failed")
     error = afterward["storage"]["error"].strip()
-    assert error and (diagnostic is None or diagnostic in error.lower()), afterward
+    assert error and (diagnostic is None or diagnostic in error.lower()), (slot, error, diagnostic)
     assert boundary(afterward) == boundary(before), afterward
     assert afterward["phase"] == before["phase"] and afterward["view"] == before["view"], afterward
     match(slot, location_readings(game, afterward), expected_readings)
