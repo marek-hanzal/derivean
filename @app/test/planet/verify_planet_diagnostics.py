@@ -159,7 +159,7 @@ def slow_reader(binary, directory, archives, checkpoints, states, diagnostic, co
         last_buffered = json.loads(replies[-1])["result"]["structuredContent"]
         assert last_buffered["cursor"]["runIdentity"] == zero["runIdentity"], last_buffered
         buffered_step = int(last_buffered["instant"]["step"])
-        assert buffered_step < STEP_COUNT, ("Jump already finished when the socket filled", last_buffered)
+        assert buffered_step == 0, ("The socket queue must fill before the first physical step", last_buffered)
         with reconnect(game) as (disconnected_at, reconnected_at):
             final = game.call("game_get_state")
             unread_seconds = disconnected_at - unread_since
