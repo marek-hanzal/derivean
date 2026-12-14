@@ -45,14 +45,15 @@ bool losesNonzeroComponent(Vector3Double original, Vector3Double scaled) {
 }
 
 std::expected<VolumeReading, std::string> readUniformVolume(const MatterView& view, SpaceBox box) {
-    if (!validBox(box)) {
+    const double queryVolume = boxVolume(box);
+    if (!std::isfinite(queryVolume) || queryVolume <= smallestNormal) {
         return integrateVolume(view, box, std::nullopt);
     }
     const auto& fields = *view->fields;
     VolumeReading result;
     result.fields = view->fields;
     result.box = box;
-    result.queryCubicMeters = boxVolume(box);
+    result.queryCubicMeters = queryVolume;
     CompensatedSum volume, energy, horizontalMomentum, lateralMomentum, verticalMomentum;
     std::map<std::uint32_t, CompensatedSum> masses;
     for (const auto point : candidates(*view, box)) {
@@ -66,8 +67,11 @@ std::expected<VolumeReading, std::string> readUniformVolume(const MatterView& vi
             return integrateVolume(view, box, std::nullopt);
         }
         const double intersection = intersectVolume(extent, box);
-        if (intersection == 0) {
-            continue;
+        if (intersection <= smallestNormal) {
+            if (intersection == 0) {
+                continue;
+            }
+            return integrateVolume(view, box, std::nullopt);
         }
         const double fraction = intersection / sourceVolume;
         if (!std::isfinite(fraction) || fraction <= smallestNormal) {
