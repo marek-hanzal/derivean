@@ -107,6 +107,10 @@ midpoint position predictor is unchanged. For a single kick from rest of length 
 the independent prediction within t times 10⁻⁴ m/s² plus t times the last gravity quadrature change. Check the recorded impulse sum against momentum to 10⁻¹⁰ m/s per unit mass. Use
 absolute vector errors near rest and report total and tangential angles for the mixed cases.
 
+Require a single kick from rest at 1 s and for the unmixed 10 s step. A mixed 10 s root can subdivide. Its accumulated impulse samples evolving forces.
+For this case retain the comparison to the initial derivative over 10 s and the same refinement and signal checks. Include the distance between measured displacement
+and the conditional constant-load estimate in place of its 10⁻⁸ m roundoff floor whenever larger. The 10⁻¹⁰ m/s conditional equality applies to a single kick.
+
 For each pair require the velocity differences on both steps to agree with the predicted difference within 1% of its tangential magnitude. For each run let e be the norm of the
 independent prediction error plus t times the last quadrature change. For speed sum each e and each time refinement change in m/s. For displacement sum t e / 2, the measured time
 refinement change in m and 10⁻⁸ m per run for differencing stored coordinates of order 10⁷ m twice. Add the larger observed unmixed norm from 10 s and 5 + 5 s in each quantity, even for
@@ -140,6 +144,10 @@ corner storage, centroid formation and compensated reduction of both mass moment
 study](planet-reference.md#inventory-and-forces) also checks each root and the entire history with the same sums.
 
 ## Equilibrated 200-volume result
+
+Require the five Fe mass fractions at the chosen site to differ pairwise by more than 64 binary64 epsilons. This allows for the two-component sum, division and
+differencing at the same precision used for the inventory checks. On 200 volumes the unmixed value was 0.3. Seed 42 and 43 changed it by −0.000367670 and
++0.000151276 at 0.01, and −0.000183835 and +0.000075638 at 0.005. This is a numerical resolution check on the prescribed initial exchange.
 
 With `bc537d63`, the chosen owner 100 held 3.54676026 × 10²² kg in 6.57167748 × 10¹⁸ m³ at 76.579510 GPa. Seed 42 at 0.01 raised this to 76.654247 GPa. Over the initial cases S04
 recovered 14.640159 to 160.863189 GPa. The highest value in the initial and measured endpoint samples was at owner 14, with 9.137 GPa remaining below the 170 GPa ceiling. This measures

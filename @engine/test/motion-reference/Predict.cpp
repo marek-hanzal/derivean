@@ -8,6 +8,7 @@
 #include "planet-motion/fn/EvaluateMotionGravity.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "seeded-planet/fn/InitializePlanet.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
 #include <cstdio>
 #include <numbers>
 
@@ -58,6 +59,27 @@ void checkStart(const hydrostatic::Store& store, const hydrostatic::Store::View&
     require(clock && sample && sample == store.read() && sample->time == *clock &&
                 sample->matter->fields->revision == 1,
             "missing S07/S08 publication at revision one and time zero");
+}
+
+void checkSiteMixing(std::span<const Prediction> predictions) {
+    std::vector<double> fractions;
+    for (const auto& prediction : predictions) {
+        const auto components = world::pointComponents(*prediction.initial->fields, prediction.point);
+        const auto iron =
+            std::ranges::find(components, simulation::thermodynamics::ironComponent, &world::ComponentMass::component);
+        require(iron != components.end(), "missing iron at the selected site");
+        const double fraction = iron->kilograms / prediction.kilograms;
+        const double source = fractions.empty() ? fraction : fractions.front();
+        std::println("site owner={} seed={} amplitude={} Fe-fraction={:.15g} change={:.12g}", prediction.point,
+                     prediction.seed, prediction.mixingAmplitude, fraction, fraction - source);
+        for (const double previous : fractions) {
+            if (!(std::abs(fraction - previous) > 64 * std::numeric_limits<double>::epsilon())) {
+                throw std::runtime_error(
+                    std::format("site Fe fractions unresolved at {:.17g} and {:.17g}", previous, fraction));
+            }
+        }
+        fractions.push_back(fraction);
+    }
 }
 
 void checkPair(const world::MaterialFields& control, const world::MaterialFields& candidate, double mixingAmplitude) {
@@ -157,6 +179,7 @@ std::vector<Prediction> predict(unsigned refinement, const Profile& reference, W
                                    start->mechanics.potentialEnergyJoules, conditional});
         }
     }
+    checkSiteMixing(predictions);
     std::fflush(stdout);
     return predictions;
 }
