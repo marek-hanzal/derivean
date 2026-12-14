@@ -1,5 +1,6 @@
 #include "CheckRestoredPlanet.hpp"
 #include "hydrostatic-geometry/fn/HydrostaticGeometry.hpp"
+#include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-refinement/fn/RefineMatter.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
@@ -100,6 +101,44 @@ void checkRestoredPlanet() {
     wrongBalanceFields->components[wrongBalanceFields->componentOffsets[200]].kilograms *= 1.01;
     wrongBalance.matter = std::move(wrongBalanceFields);
     rejects(wrongBalance, "disagree on layer, component density or internal energy density");
+
+    auto moving = archive;
+    auto movingFields = std::make_shared<world::MaterialFields>(*archive.matter);
+    constexpr std::uint32_t firstAppendedChild = 200;
+    constexpr double metersPerSecond = 1;
+    const auto kilograms = world::pointProperties(*movingFields, firstAppendedChild).massKilograms;
+    const auto momentum = world::Vector3Double{kilograms * metersPerSecond, 0, 0};
+    movingFields->momentumKilogramMetersPerSecond[firstAppendedChild] = momentum;
+    moving.matter = movingFields;
+    const auto movingBytes = checked(planetArchive::encodeArchive(moving));
+    const auto movingInventory = checked(planetArchive::decodeArchive(movingBytes));
+    require(movingInventory.matter->momentumKilogramMetersPerSecond[firstAppendedChild] == momentum,
+            "the general archive must retain nonzero momentum");
+    rejects(moving, "Production planet point 200 must be at rest");
+    movingFields = std::make_shared<world::MaterialFields>(*moving.matter);
+    constexpr std::uint32_t firstRetainedChild = 0;
+    const auto separation = world::subtractVectors(world::volumeCentroid(movingFields->extents[firstAppendedChild]),
+                                                   world::volumeCentroid(movingFields->extents[firstRetainedChild]));
+    const auto transverse = world::normalizeVector(world::computeCrossProduct(separation, {0, 0, 1}));
+    const auto impulse = world::scaleVector(transverse, kilograms * metersPerSecond);
+    require(world::computeVectorLength(world::computeCrossProduct(separation, impulse)) > 0,
+            "opposite sibling impulses must carry nonzero angular momentum");
+    movingFields->momentumKilogramMetersPerSecond[firstAppendedChild] = impulse;
+    movingFields->momentumKilogramMetersPerSecond[firstRetainedChild] = world::scaleVector(impulse, -1);
+    moving.matter = movingFields;
+    rejects(moving, "Production planet point 0 must be at rest");
+
+    auto movingStatus = status;
+    auto movingSnapshot = std::make_shared<planetRun::Snapshot>(snapshot);
+    auto movingSample = std::make_shared<seededPlanet::Store::Sample>(*snapshot.sample);
+    auto movingMatter = std::make_shared<world::MatterSnapshot>(*snapshot.sample->matter);
+    movingMatter->fields = moving.matter;
+    movingSample->matter = std::move(movingMatter);
+    movingSnapshot->sample = std::move(movingSample);
+    movingStatus.snapshot = std::move(movingSnapshot);
+    const auto rejectedCapture = planetRestoration::encode(movingStatus);
+    require(!rejectedCapture && rejectedCapture.error().contains("Production planet point 0 must be at rest"),
+            "production capture accepted opposing local impulses");
 
     auto missingChild = archive;
     auto missingChildFields = std::make_shared<world::MaterialFields>(*archive.matter);

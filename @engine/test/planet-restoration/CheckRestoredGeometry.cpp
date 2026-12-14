@@ -75,9 +75,13 @@ void checkMixedSubdivision() {
     const world::SpatialLayout layout{{{0, 0, 0}, {2, 2, 2}}, 2, 6};
     for (const auto& points : {std::array{regular, adjacent}, std::array{adjacent, regular}}) {
         const auto source = checked(world::makeMatterView(points, 1, layout));
-        const auto refined = checked(world::refineMatter(source, std::array<std::uint32_t, 2>{0, 1}));
+        const auto refined = checked(world::refineMatter(source, std::array<std::uint32_t, 2>{1, 0}));
         require(refined.work.parentsSplit == 2 && refined.work.childrenValidated == 6,
                 "control needs both an edge bisection and an interior coning");
+        require(refined.changes[0].ancestorPoint == 0 && refined.changes[0].childPoints[1] == 2 &&
+                    refined.changes[1].ancestorPoint == 1 &&
+                    refined.changes[1].childPoints[1] == 1 + refined.changes[0].childPoints.size(),
+                "S09e must append groups in ascending ancestor order even with reversed requests");
         const auto time = simulation::time::deepTimeBoundary(0, 16).value();
         const planetArchive::Archive archive{{1, 42, 1, 0}, refined.matter->fields, time, {0, 0, 0, 0, 0, 0}, {}};
         const auto bytes = checked(planetArchive::encodeArchive(archive));
