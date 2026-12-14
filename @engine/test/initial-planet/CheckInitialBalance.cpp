@@ -8,6 +8,7 @@
 #include "planet-motion-force/fn/MotionForces.hpp"
 #include "planet-motion-mesh/fn/ConnectMotion.hpp"
 #include "planet-motion/fn/EvaluateMotionGravity.hpp"
+#include "planet-motion/fn/MotionLayout.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include <cstdio>
 #include <limits>

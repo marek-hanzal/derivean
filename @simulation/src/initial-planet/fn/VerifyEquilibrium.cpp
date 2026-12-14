@@ -141,7 +141,7 @@ std::string locate(const auto& failure) {
 std::expected<hydrostatic::HydrostaticBalance, std::string> verifyEquilibrium(
     const std::shared_ptr<const world::MaterialFields>& fields, const hydrostatic::RadialInput& input,
     const initialEquilibrium::Solution& equilibrium, const motion::MotionMaterial& material,
-    double maximumRelativeForceResidual, std::stop_token cancellation) {
+    double maximumRelativeForceResidual, std::stop_token cancellation, const motion::GravityBatch& runBatch) {
     if (!fields || !(maximumRelativeForceResidual > 0 && maximumRelativeForceResidual < 1)) {
         return std::unexpected("S07 requires material and a relative force tolerance between zero and one");
     }
@@ -152,7 +152,7 @@ std::expected<hydrostatic::HydrostaticBalance, std::string> verifyEquilibrium(
     if (!mesh) {
         return std::unexpected(locate(mesh.error()));
     }
-    auto gravity = motion::evaluateMotionGravity(fields, cancellation);
+    auto gravity = motion::evaluateMotionGravity(fields, cancellation, runBatch);
     if (!gravity) {
         return std::unexpected(locate(gravity.error()));
     }
