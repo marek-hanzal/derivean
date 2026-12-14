@@ -10,6 +10,7 @@ struct ContactGeometry {
     double skew;
     double side;
     double gap;
+    double bevelSlope{};
 };
 
 gravity::GravityInteraction contactReference(const ContactGeometry& geometry, int order);

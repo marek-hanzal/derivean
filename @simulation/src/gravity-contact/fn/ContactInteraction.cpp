@@ -32,6 +32,16 @@ template <unsigned order, bool graded> auto coordinates() {
     return result;
 }
 
+// Each previous surface order becomes the next depth order. Every comparison
+// must refine both directions, including after a failed depth estimate.
+template <std::size_t level> std::pair<Rule, Rule> contactRule() {
+    constexpr std::array orders{7U, 10U, 15U, 20U, 30U};
+    static_assert(orders[level] < orders[level + 1]);
+    static const auto surface = coordinates<orders[level + 1], true>();
+    static const auto depth = coordinates<orders[level], false>();
+    return {surface, depth};
+}
+
 Vector3Double interpolate(Vector3Double first, Vector3Double second, double fraction) {
     return addVectors(first, scaleVector(subtractVectors(second, first), fraction));
 }
@@ -92,22 +102,21 @@ std::expected<GravityInteraction, std::string> estimate(const GravityBody& targe
 
 std::expected<std::optional<GravityInteraction>, std::string> contactInteraction(const GravityBody& first,
                                                                                  const GravityBody& second) {
-    const auto firstDirection = contactDirection(first);
-    const auto secondDirection = contactDirection(second);
-    if (!firstDirection || !secondDirection || std::abs(computeDotProduct(*firstDirection, *secondDirection)) < 0.9) {
+    const auto firstPlate = plateGeometry(first);
+    const auto secondPlate = plateGeometry(second);
+    if (!firstPlate || !secondPlate ||
+        std::abs(computeDotProduct(firstPlate->faceNormal, secondPlate->faceNormal)) < 0.9) {
         return std::nullopt;
     }
-    const auto forward = contactPatches(first, second, *firstDirection);
-    const auto reverse = contactPatches(second, first, *secondDirection);
-    const auto lower = coordinates<7, false>();
-    const auto middle = coordinates<10, false>();
-    const auto upper = coordinates<15, false>();
-    const auto coarse = coordinates<10, true>();
-    const auto medium = coordinates<15, true>();
-    const auto fine = coordinates<20, true>();
-    const auto finest = coordinates<30, true>();
-    const std::array<std::pair<Rule, Rule>, 4> rules{
-        {{coarse, lower}, {medium, middle}, {fine, middle}, {finest, upper}}};
+    // When the entire smaller body fits inside the larger thickness, use the
+    // existing volume integral with the larger body as the continuous source.
+    if (2 * first.radiusMeters <= secondPlate->thicknessMeters ||
+        2 * second.radiusMeters <= firstPlate->thicknessMeters) {
+        return std::nullopt;
+    }
+    const auto forward = contactPatches(first, second, firstPlate->sliceDirection);
+    const auto reverse = contactPatches(second, first, secondPlate->sliceDirection);
+    const std::array rules{contactRule<0>(), contactRule<1>(), contactRule<2>(), contactRule<3>()};
     Estimates left;
     Estimates right;
     for (const auto& [surface, depth] : rules) {

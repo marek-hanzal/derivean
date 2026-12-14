@@ -10,28 +10,11 @@ namespace derivean::simulation::test::gravityInteraction {
 namespace {
 using world::Vector3Double;
 
-gravity::GravityInteraction measure(const ContactGeometry& geometry, bool reverse, bool rotate) {
-    const auto [lowerHeight, upperHeight, shift, skew, side, gap] = geometry;
-    const auto volume = [&](double offset, double face, double height) {
-        world::MaterialVolume result{{Vector3Double{1 + offset, 0, face},
-                                      {2 + offset, 0, face},
-                                      {1 + offset + skew, side, face},
-                                      {1 + offset, 0, face + height}}};
-        if (rotate) {
-            for (auto& vertex : result.cornersMeters) {
-                const auto [first, second, third] = vertex;
-                vertex = {(first + 2 * second + 2 * third) / 3, (2 * first + second - 2 * third) / 3,
-                          (-2 * first + 2 * second - third) / 3};
-            }
-        }
-        return result;
-    };
-    std::vector<world::MaterialPointInput> points{{volume(0, -gap / 2, -lowerHeight), {{1, 2}}, 0, {}},
-                                                  {volume(shift, gap / 2, upperHeight), {{1, 3}}, 0, {}}};
+gravity::GravityInteraction integratePair(std::vector<world::MaterialPointInput> points, bool reverse, bool rotate) {
     if (reverse) {
         std::swap(points[0], points[1]);
     }
-    const auto inventory = world::makeMatterView(points, 9, {{{-4, -4, -4}, {4, 4, 4}}, 2, 512});
+    const auto inventory = world::makeMatterView(points, 9, {{{-200, -200, -200}, {200, 200, 200}}, 100, 512});
     if (!inventory) {
         throw std::runtime_error(inventory.error());
     }
@@ -62,11 +45,56 @@ gravity::GravityInteraction measure(const ContactGeometry& geometry, bool revers
             original(second.torqueAboutCentroidNewtonMeters)};
 }
 
+gravity::GravityInteraction measure(const ContactGeometry& geometry, bool reverse, bool rotate) {
+    const auto [lowerHeight, upperHeight, shift, skew, side, gap, bevelSlope] = geometry;
+    const auto volume = [&](double offset, double face, double height) {
+        world::MaterialVolume result{{Vector3Double{1 + offset, 0, face},
+                                      {2 + offset, 0, face},
+                                      {1 + offset + skew, side, face},
+                                      {1 + offset + bevelSlope * std::abs(height), 0, face + height}}};
+        if (rotate) {
+            for (auto& vertex : result.cornersMeters) {
+                const auto [first, second, third] = vertex;
+                vertex = {(first + 2 * second + 2 * third) / 3, (2 * first + second - 2 * third) / 3,
+                          (-2 * first + 2 * second - third) / 3};
+            }
+        }
+        return result;
+    };
+    std::vector<world::MaterialPointInput> points{{volume(0, -gap / 2, -lowerHeight), {{1, 2}}, 0, {}},
+                                                  {volume(shift, gap / 2, upperHeight), {{1, 3}}, 0, {}}};
+    return integratePair(std::move(points), reverse, rotate);
+}
+
+void checkDifferentSizes(int& failures) {
+    // Independent integration of the large plate's columns, see docs/gravity-contact.md.
+    const world::MaterialVolume lower{
+        {Vector3Double{1, 0, -0.0025}, {101, 0, -0.0025}, {1, 100, -0.0025}, {1, 0, -1.0025}}};
+    const world::MaterialVolume upper{
+        {Vector3Double{1, 0, 0.0025}, {1.01, 0, 0.0025}, {1, 0.01, 0.0025}, {1, 0, 0.0026}}};
+    for (bool reverse : {false, true}) {
+        const auto result = integratePair({{lower, {{1, 2}}, 0, {}}, {upper, {{1, 3}}, 0, {}}}, reverse, false);
+        const auto inputs = std::format("2 and 3 kg, 100 m and 0.01 m sides, 5 mm gap, exchanged {}", reverse);
+        requireSimulationNear(failures, inputs.c_str(), result.energyJoules, -1.47986825368e-11, 1.5e-17, "J");
+        const auto compare = [&](const char* quantity, Vector3Double value, Vector3Double expected, double tolerance,
+                                 const char* unit) {
+            requireSimulationNear(failures, std::format("{} {} vector difference", inputs, quantity).c_str(),
+                                  computeVectorLength(subtractVectors(value, expected)), 0, tolerance, unit);
+        };
+        compare("force", result.forceOnFirstNewtons, {-9.7474553885e-13, -9.7474553885e-13, 3.641591273e-13}, 1.5e-18,
+                "N");
+        compare("larger torque", result.firstTorqueNewtonMeters, {-8.854480103e-12, 8.854480103e-12, 0}, 1.3e-17,
+                "N m");
+        compare("smaller torque", result.secondTorqueNewtonMeters, {-3.20041742e-18, 3.20041742e-18, 0}, 5e-23, "N m");
+    }
+}
+
 void checkContact(int& failures, const ContactGeometry& geometry) {
     const auto coarse = contactReference(geometry, 10);
     const auto reference = contactReference(geometry, 12);
-    const auto description = std::format("2 and 3 kg, heights {} and {} m, gap {} m, shift {} m", geometry.lowerHeight,
-                                         geometry.upperHeight, geometry.gap, geometry.shift);
+    const auto description =
+        std::format("2 and 3 kg, heights {} and {} m, gap {} m, shift {} m, bevel slope {}", geometry.lowerHeight,
+                    geometry.upperHeight, geometry.gap, geometry.shift, geometry.bevelSlope);
     const double scale = 6.67430e-11 * 2 * 3;
     const double force = computeVectorLength(reference.forceOnFirstNewtons) * scale;
     const auto check = [&](const char* label, const gravity::GravityInteraction& actual, double multiplier,
@@ -92,7 +120,8 @@ void checkContact(int& failures, const ContactGeometry& geometry) {
     check("direct", direct, 1, reference, scale, 1e-4);
     check("exchanged", measure(geometry, true, false), 1, direct, 1, 1e-13);
     check("oblique", measure(geometry, false, true), 1, direct, 1, 1e-11);
-    const Vector3Double offset{geometry.shift, 0, geometry.gap + (geometry.lowerHeight + geometry.upperHeight) / 4};
+    const Vector3Double offset{geometry.shift + geometry.bevelSlope * (geometry.upperHeight - geometry.lowerHeight) / 4,
+                               0, geometry.gap + (geometry.lowerHeight + geometry.upperHeight) / 4};
     const auto couples = addVectors(direct.firstTorqueNewtonMeters, direct.secondTorqueNewtonMeters);
     const auto orbital = computeCrossProduct(offset, direct.forceOnFirstNewtons);
     requireSimulationNear(failures, (description + " total torque").c_str(),
@@ -103,5 +132,7 @@ void checkContact(int& failures, const ContactGeometry& geometry) {
 void checkGravityContact(int& failures) {
     checkContact(failures, {.002, .002, 0, 0, 1, .0002});
     checkContact(failures, {.001, .0015, .12, .25, .8, .0002});
+    checkContact(failures, {.002, .002, 0, 0, 1, .0002, 1});
+    checkDifferentSizes(failures);
 }
 } // namespace derivean::simulation::test::gravityInteraction
