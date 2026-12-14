@@ -33,6 +33,7 @@ Result<PressureTrial> solveSolidusIntersection(const Composition& composition, I
     if (!intermediate) {
         return std::unexpected(intermediate.error());
     }
+    const double minimumEnergy = std::min(trial.balance.internalEnergyJoules, intermediate->internalEnergyJoules);
     const double below = enthalpyResidual(trial.balance, inventory, pressurePascals);
     const double between = enthalpyResidual(*intermediate, inventory, pressurePascals);
     const double above = enthalpyResidual(upper, inventory, pressurePascals);
@@ -90,6 +91,12 @@ Result<PressureTrial> solveSolidusIntersection(const Composition& composition, I
     }
     const double kilograms = composition.constituents[componentIndex].kilograms;
     const double energy = inventory.internalEnergyJoules;
+    // Even a one-step miss of the energy interval rules out this pressure.
+    // Keep the signed enthalpy-section residual for the pressure bracket.
+    if (energy < minimumEnergy || energy > upper.internalEnergyJoules) {
+        trial.outsideIntersectionEnergyRange = true;
+        return trial;
+    }
     if (energy == upper.internalEnergyJoules) {
         equilibrium = {hot};
         trial.balance = upper;

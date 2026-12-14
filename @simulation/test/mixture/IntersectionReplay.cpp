@@ -1,11 +1,14 @@
 #include "mixture/Checks.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include <array>
+#include <compare>
 #include <limits>
+#include <optional>
 
 namespace derivean::simulation::test::mixture {
 namespace {
-void replay(int& failures, double ironKilograms, double silicateKilograms, double volume, double energy) {
+void replay(int& failures, double ironKilograms, double silicateKilograms, double volume, double energy,
+            std::optional<std::partial_ordering> pressureSide = {}) {
     const std::array laws{ironLaw(), forsteriteLaw()};
     const world::ComponentMass masses[]{{laws.front().component, ironKilograms},
                                         {laws.back().component, silicateKilograms}};
@@ -14,6 +17,12 @@ void replay(int& failures, double ironKilograms, double silicateKilograms, doubl
     const auto state = recoverFromVolumeAndEnergy(masses, laws, volume, energy);
     if (!accepted(failures, state, inputs.c_str())) {
         return;
+    }
+    if (pressureSide) {
+        const double crossing = laws.back().solidusIntersectionPascals.value();
+        const auto detail = std::format("{} recovered at {} Pa, expected {} {} Pa", inputs, state->pressurePascals,
+                                        *pressureSide == std::partial_ordering::less ? "below" : "above", crossing);
+        requireSimulationCondition(failures, (state->pressurePascals <=> crossing) == *pressureSide, detail.c_str());
     }
     const auto& phases = state->components.back();
     const double fraction = phases.liquidMassKilograms / silicateKilograms;
@@ -98,6 +107,13 @@ void checkSolidEnergies(int& failures) {
 void checkIntersectionReplay(int& failures) {
     replay(failures, .3, .7, .00016578229617972555, 6326006.173862718);
     replay(failures, .3, .7, .00016621052552478235, 6379124.05910442);
+    // A pressure probe at the intersection meets both residual budgets, but the
+    // energy belongs to a neighboring melting curve, above C or below B.
+    replay(failures, .3, .7, .00016621052552478235, 6379124.0591044258, std::partial_ordering::greater);
+    replay(failures, 3.1964995987360199e20, 7.5271656674540847e20, 1.7845527734465299e17, 6.8460825281425774e27,
+           std::partial_ordering::greater);
+    replay(failures, 1.652862189845427e20, 3.895332384065496e20, 89992471482905008., 3.2512180184261324e27,
+           std::partial_ordering::less);
     // Rounding the two phase volumes separately can put total enthalpy above the melt vertex.
     replay(failures, .24, .76, .00017252140704012743, 6534175.2111728154);
     replay(failures, 9.4319307756485706e19, 4.6050014963460656e20, 99803199943354976., 3.7256505072294176e27);
