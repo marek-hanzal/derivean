@@ -1,5 +1,5 @@
 #include "hydrostatic-material/fn/Material.hpp"
-#include "hydrostatic-material/fn/MeltingPressure.hpp"
+#include "hydrostatic-material/fn/TransitionPressure.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
@@ -76,12 +76,10 @@ std::expected<ThermodynamicState, ThermodynamicError> evaluateMaterialState(cons
 
 std::expected<MaterialResponse, ThermodynamicError> evaluateMaterial(const MaterialRequest& request) {
     auto state = evaluateMaterialState(request);
-    if (!state && state.error().failure == ThermodynamicFailure::invalidInput) {
-        if (const auto pressure = meltingPressurePascals(request)) {
-            auto constrained = request;
-            constrained.pressurePascals = *pressure;
-            state = evaluateMaterialState(constrained);
-        }
+    if ((request.constraints.internalEnergyJoules || !request.constraints.liquidMassFractions.empty()) &&
+        (state || state.error().failure == ThermodynamicFailure::invalidInput ||
+         state.error().failure == ThermodynamicFailure::unsupportedState)) {
+        state = constrainTransition(request, componentLaws(), std::move(state));
     }
     if (!state) {
         return std::unexpected(std::move(state.error()));
