@@ -215,6 +215,7 @@ void checkIdentity(int& failures) {
 } // namespace
 
 void checkGravityRefinement(int& failures);
+void checkSlenderGravity(int& failures);
 
 int runGravityFieldTests() {
     int failures = 0;
@@ -224,6 +225,7 @@ int runGravityFieldTests() {
     checkIdentity(failures);
     checkSuperposition(failures);
     checkGravityRefinement(failures);
+    checkSlenderGravity(failures);
     return failures;
 }
 } // namespace derivean::simulation::test

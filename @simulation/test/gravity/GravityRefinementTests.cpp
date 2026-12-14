@@ -1,42 +1,8 @@
 #include "SimulationTestSupport.hpp"
 #include "gravity-interaction/fn/IntegrateRegion.hpp"
-#include "gravity/constant/NewtonianGravitationalConstant.hpp"
-#include "gravity/fn/Gravity.hpp"
-#include "matter/fn/CommitMatter.hpp"
 
 namespace derivean::simulation::test {
 namespace {
-
-void checkCrossingVolumes(int& failures) {
-    constexpr double heightMeters = 0.0015;
-    constexpr double gapMeters = 0.00015;
-    const world::MaterialVolume horizontal{
-        {world::Vector3Double{-1, 0, 0}, {1, 0, 0}, {0, heightMeters, 0}, {0, 0, -heightMeters}}};
-    const world::MaterialVolume vertical{{world::Vector3Double{0, -1.01, gapMeters},
-                                          {0, 1.01, gapMeters},
-                                          {heightMeters, 0, gapMeters},
-                                          {0, 0, gapMeters + heightMeters}}};
-    const std::array<world::MaterialPointInput, 2> points{{{horizontal, {{1, 1}}, 0, {}}, {vertical, {{1, 1}}, 0, {}}}};
-    world::MatterView inventory;
-    const auto committed = commitMatter(inventory, points, {{{-3, -3, -3}, {3, 3, 3}}, 0.25, 10000});
-    if (!committed) {
-        requireSimulationCondition(failures, false, committed.error().c_str());
-        return;
-    }
-    const auto result = gravity::assembleGravityField(inventory->fields).and_then(gravity::gravityMechanics);
-    if (!result) {
-        requireSimulationCondition(
-            failures, result.error().contains("Gravity pair 0, 1") && result.error().contains("refinement budget"),
-            result.error().c_str());
-        return;
-    }
-    // Independent rectangular solid-angle integral, with unit masses and lengths in metres (docs/gravity.md).
-    constexpr double referenceNewtons =
-        13.7131824523438 * gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared;
-    requireSimulationNear(failures, "crossing 1 kg tetrahedra, height 1.5 mm, gap 0.15 mm, vertical force",
-                          result->volumes.at(0).forceNewtons.coordinateZ, referenceNewtons, 1e-4 * referenceNewtons,
-                          "N");
-}
 
 // Exercise the actual subdivision and stopping test with prescribed rule readings in newtons.
 constexpr std::array triangle{world::Vector3Double{-1, 0, 0}, world::Vector3Double{1, 0, 0},
@@ -93,6 +59,5 @@ void checkChangingScale(int& failures) {
 
 void checkGravityRefinement(int& failures) {
     checkChangingScale(failures);
-    checkCrossingVolumes(failures);
 }
 } // namespace derivean::simulation::test

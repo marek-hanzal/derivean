@@ -50,10 +50,16 @@ std::vector<Filament> filaments(const SlenderAxis& axis, const SlenderAxis& othe
                     return;
                 }
                 const double scale = height / reach;
-                const double end = std::asinh(extent / scale);
+                const double end = std::asinh(std::abs(extent) / scale);
+                // The cross term in squared separation couples long intervals as the axes
+                // align. Temper the outer growth of sinh towards a quartic map (gravity-slender.md).
+                const double coupling = frame.cosine * frame.cosine / 4;
+                const double stretch = std::expm1(coupling * end);
                 unitInterval<lengthOrder>([&](double root, double lengthWeight) {
-                    const double derivative = scale * end * std::cosh(end * root);
-                    const double fraction = split + scale * std::sinh(end * root);
+                    const double parameter = stretch == 0 ? end * root : std::log1p(stretch * root) / coupling;
+                    const double rate = stretch == 0 ? end : stretch / coupling / (1 + stretch * root);
+                    const double derivative = scale * rate * std::cosh(parameter);
+                    const double fraction = split + std::copysign(scale * std::sinh(parameter), extent);
                     const auto middle =
                         addVectors(scaleVector(base, 1 - fraction), scaleVector(axis.midpointMeters, fraction));
                     result.push_back({middle, fraction * axis.halfLengthMeters,
@@ -64,7 +70,8 @@ std::vector<Filament> filaments(const SlenderAxis& axis, const SlenderAxis& othe
             side(1 - split);
         });
     };
-    if (lower * upper < 0 && crossesInterior) {
+    // Give each change of side its own panel only when both sides extend beyond the separation scale.
+    if (lower * upper < 0 && std::min(std::abs(lower), std::abs(upper)) > height) {
         const double change = lower / (lower - upper);
         panel(0, change);
         panel(change, 1 - change);
