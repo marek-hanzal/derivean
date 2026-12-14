@@ -54,9 +54,14 @@ void verifyInspector(const Player& player) {
 } // namespace
 
 void verifyLocalTerrainDesktop(const Player& player) {
-    const auto before = player.update();
+    const auto& before = player.update();
     require(before.view.section && before.view.selection && before.inspectorVisible,
             "local terrain check requires a section with a selected site");
+    // A later presentation can release the frame. Retain the sample and the view fields compared on return.
+    const auto snapshotBefore = before.status.snapshot;
+    const auto sectionBefore = *before.view.section;
+    const auto positionBefore = before.view.selection->positionMeters;
+    const auto layerBefore = before.view.layer;
 
     player.key(SDLK_I);
     auto resized = player;
@@ -64,7 +69,7 @@ void verifyLocalTerrainDesktop(const Player& player) {
     resized.press("localTerrain");
     const auto entry = resized.update();
     const auto& terrain = localFrame(entry);
-    require(!entry.inspectorVisible && entry.status.snapshot == before.status.snapshot &&
+    require(!entry.inspectorVisible && entry.status.snapshot == snapshotBefore &&
                 ui::element(player.document, "localTerrainStatus").IsVisible(true) &&
                 ui::element(player.document, "localTerrain").GetInnerRML() == "Back to section [Esc]",
             "local terrain changed the sample or hid navigation with the inspector closed");
@@ -94,12 +99,11 @@ void verifyLocalTerrainDesktop(const Player& player) {
     resized.key(SDLK_ESCAPE);
     const auto restored = resized.update();
     require(!restored.localTerrain && restored.view.section && restored.view.selection &&
-                restored.view.selection->positionMeters == before.view.selection->positionMeters &&
-                restored.view.section->right == before.view.section->right &&
-                restored.view.section->up == before.view.section->up &&
-                restored.view.section->offsetMeters == before.view.section->offsetMeters &&
-                restored.view.section->zoom == before.view.section->zoom && restored.view.layer == before.view.layer &&
-                restored.status.snapshot == before.status.snapshot && !restored.inspectorVisible,
+                restored.view.selection->positionMeters == positionBefore &&
+                restored.view.section->right == sectionBefore.right && restored.view.section->up == sectionBefore.up &&
+                restored.view.section->offsetMeters == sectionBefore.offsetMeters &&
+                restored.view.section->zoom == sectionBefore.zoom && restored.view.layer == layerBefore &&
+                restored.status.snapshot == snapshotBefore && !restored.inspectorVisible,
             "Escape did not restore the same section, selection, sample and inspector preference");
 
     resized.key(SDLK_V);

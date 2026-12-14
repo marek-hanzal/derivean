@@ -53,6 +53,17 @@ its state and check its run, revision, exact clock and view against the query.
   full per-coordinate region comparisons and delayed changes of occupancy belong
   to the independent native tests.
 
+Run the short engine controls with `mise run test-engine`. The independent
+[visit replay](../@app/test/voxel-replay/VisitPlanet.cpp) compares the retained
+planet in memory and all eight texture channels and the identifier for each
+rendered voxel, including after S09a restoration. With both seed and refinement
+omitted it runs the full matrix. Add `42 2` to repeat one configuration.
+
+```sh
+mise -C @app exec -- xmake build -j 2 derivean-voxel-visit-tests
+.out/app/derivean-voxel-visit-tests .out/voxel-texture-visits
+```
+
 ## Measurements
 
 Record the build commit, binary digest, platform, seed, refinement, physical

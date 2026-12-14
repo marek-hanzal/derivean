@@ -68,7 +68,7 @@ ControlPoints assignMaterial(ControlPoints points, bool heatComponentB) {
 ControlMaterial readMaterial(world::MatterView matter) {
     auto readings = simulation::thermal::readThermodynamics(controlLaws(), matter->fields);
     if (!readings) {
-        throw std::runtime_error(std::move(readings.error()));
+        throw std::runtime_error(readings.error());
     }
     engine::planetRun::MaterialColumn::States states;
     states.reserve(matter->fields->extents.size());

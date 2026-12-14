@@ -6,7 +6,8 @@
 namespace derivean::engine::voxelGrid {
 namespace {
 // World-space binary64 must distinguish every integer endpoint of a voxel and its neighbours.
-constexpr std::int64_t ExactCornerLimit = std::int64_t{1} << std::numeric_limits<double>::digits;
+constexpr std::int64_t ExactCornerLimit =
+    static_cast<std::int64_t>(std::uint64_t{1} << static_cast<unsigned>(std::numeric_limits<double>::digits));
 
 bool validGeometryInterval(std::int64_t lower, std::int64_t upper) {
     return lower > -ExactCornerLimit && upper < ExactCornerLimit && upper > lower &&

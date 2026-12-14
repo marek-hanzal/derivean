@@ -58,14 +58,14 @@ std::expected<VoxelMaterialTexture, std::string> materialTexture(const VoxelMate
 std::expected<std::optional<VoxelMaterial>, std::string> project(
     const engine::voxelGrid::Geometry& geometry, const engine::voxelGrid::Voxel& voxel,
     std::span<const simulation::thermodynamics::ThermodynamicState> states) {
-    const auto source = selectVoxelMaterial(engine::voxelGrid::exposedContributions(geometry, voxel), states);
+    auto source = selectVoxelMaterial(engine::voxelGrid::exposedContributions(geometry, voxel), states);
     if (!source) {
         return std::unexpected(std::move(source.error()));
     }
     if (!*source) {
         return std::nullopt;
     }
-    const auto texture = materialTexture(**source);
+    auto texture = materialTexture(**source);
     if (!texture) {
         return std::unexpected(std::move(texture.error()));
     }
