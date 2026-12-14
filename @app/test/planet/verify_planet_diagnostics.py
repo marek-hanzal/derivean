@@ -13,7 +13,7 @@ import sys
 import tempfile
 import time
 
-from boundaries import advance, origin, sample, start
+from boundaries import advance, origin, sample, start, wait_for
 from diagnostic_archives import close_inventory, inventory
 from planet_diagnostics import TOOL, Diagnostic, cursor
 from restart_archives import Archives
@@ -67,7 +67,7 @@ def controlled(binary, directory, archives, route, diagnostic=None):
             began = time.monotonic()
             if diagnostic:
                 diagnostic.boundary(game, state, previous)
-            deep_durations.append(command_duration + time.monotonic() - began)
+            deep_durations.append(command_duration + (time.monotonic() - began))
             states[name] = state
             reference = checkpoint(game, archives, route, name, state, checkpoints)
             if diagnostic:
@@ -134,6 +134,11 @@ def reconnect(game):
         yield
 
 
+def queue_call(client, name, arguments):
+    client.identifier += 1
+    client.send({"id": client.identifier, "method": "tools/call", "params": {"name": name, "arguments": arguments}})
+
+
 def slow_reader(binary, directory, archives, checkpoints, states, diagnostic, hold_seconds):
     with observe(binary, directory, required_tools=(*STORAGE_TOOLS, TOOL), environment=archives.environment) as game:
         zero = start(game, count=STEP_COUNT)
@@ -141,22 +146,30 @@ def slow_reader(binary, directory, archives, checkpoints, states, diagnostic, ho
         connection = game.client.connection
         connection.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
         accepted = game.call("game_advance", **origin(zero), steps=STEP_COUNT)
-        assert accepted["phase"] == "running" and accepted["step"] == "0", accepted
+        assert accepted["runIdentity"] == zero["runIdentity"] and accepted["targetStep"] == str(STEP_COUNT), accepted
         queued_requests = 32
         for _ in range(queued_requests):
-            game.client.identifier += 1
-            game.client.send({"id": game.client.identifier, "method": "tools/call",
-                              "params": {"name": TOOL, "arguments": {"previous": cursor(zero)}}})
-        # The socket only permits one client. Leave its responses unread across the costly initial refinement.
+            queue_call(game.client, TOOL, {"previous": cursor(zero)})
+        # Leave the single client's response queue unread across the initial refinement.
+        time.sleep(0.1)
+        buffered = connection.recv(1024 * 1024, socket.MSG_PEEK)
         time.sleep(hold_seconds)
         unread = connection.recv(1024 * 1024, socket.MSG_PEEK)
-        assert 0 < unread.count(b"\n") < queued_requests, "Expected a queued and backpressured diagnostics client"
+        replies = unread.split(b"\n")[:-1]
+        assert buffered == unread and 0 < len(replies) < queued_requests, ("Expected steady backpressure", len(replies))
+        last_buffered = json.loads(replies[-1])["result"]["structuredContent"]
+        assert last_buffered["cursor"]["runIdentity"] == zero["runIdentity"], last_buffered
+        buffered_step = int(last_buffered["instant"]["step"])
+        assert buffered_step < STEP_COUNT, ("Jump already finished when the socket filled", last_buffered)
         game.record(queuedDiagnosticRequests=queued_requests, unreadBytes=len(unread),
-                    bufferedCompleteReplies=unread.count(b"\n"), holdSeconds=hold_seconds)
+                    bufferedCompleteReplies=len(replies), holdSeconds=hold_seconds, lastBufferedStep=buffered_step)
 
         with reconnect(game):
-            final = game.call("game_get_state")
-            assert final["phase"] == "paused" and final["step"] == str(STEP_COUNT), final
+            first = game.call("game_get_state")
+            game.record(firstStepAfterReconnect=int(first["step"]), lastBufferedStep=buffered_step)
+            assert int(first["step"]) > buffered_step, ("No observed progress across backpressure", first, last_buffered)
+            final = wait_for(game, accepted)
+            assert final["step"] == str(STEP_COUNT), final
             interval_start = {**states["deep-15"], "runIdentity": zero["runIdentity"]}
             diagnostic.gap(game, final, cursor(zero), "revisionsSkipped", interval_start)
             actual = {}
@@ -169,7 +182,7 @@ def slow_reader(binary, directory, archives, checkpoints, states, diagnostic, ho
             assert accepted["runIdentity"] == entered["runIdentity"], accepted
 
         with reconnect(game):
-            day = game.call("game_get_state")
+            day = wait_for(game, accepted)
             sample(day, day_seconds=Fraction(1, 128))
             assert day["phase"] == "paused", day
             diagnostic.boundary(game, day, entered)
