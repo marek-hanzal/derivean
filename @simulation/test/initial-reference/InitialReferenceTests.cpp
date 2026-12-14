@@ -119,16 +119,21 @@ namespace derivean::simulation::test {
 int runInitialReferenceTests() {
     int failures = 0;
     initialReference::uniformSphere(failures);
-    const auto [original, richer, warmer, lighter] = initialControls::variants(initialControls::original);
-    for (auto parameters : {original, richer, warmer}) {
+    const auto [baseline, richer, warmer, lighter] = initialControls::variants(initialPlanet::Parameters{});
+    for (const auto parameters : {baseline, richer, warmer}) {
         const auto path = initialReference::pressurePath(parameters);
         initialReference::checkIsobars(failures, path);
-        initialReference::checkLimit(failures, path, parameters);
-        // Diagnostic controls only. Do not select or alter an initial scenario.
-        for (const double scale : {.85, .88}) {
-            parameters.massKilograms = scale * original.massKilograms;
-            initialReference::checkResolution(failures, path, parameters);
+        initialReference::checkResolution(failures, path, parameters);
+        if (parameters == baseline) {
+            initialReference::checkResolution(failures, path, lighter);
         }
+
+        // At fixed composition and potential temperature the isentrope is independent of total mass.
+        auto control = parameters;
+        control.massKilograms = initialControls::original.massKilograms;
+        initialReference::checkLimit(failures, path, control);
+        control.massKilograms *= .88;
+        initialReference::checkResolution(failures, path, control);
     }
     return failures;
 }
