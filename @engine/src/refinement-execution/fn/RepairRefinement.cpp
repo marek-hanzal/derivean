@@ -53,12 +53,10 @@ std::expected<std::size_t, std::string> affectedReaders(const physical::Refineme
 }
 } // namespace
 
-std::expected<bool, std::string> RefinementBindings::repairPlan(const physical::RefinementPlan& plan,
-                                                                const physical::RefinementFluxBatch* flux,
-                                                                const simulation::interval::IntervalPosition* cut,
-                                                                const world::MatterView& base,
-                                                                world::MatterView& matter,
-                                                                execution::ExecutionCounts& counts) {
+std::expected<bool, std::string> RefinementBindings::repairPlan(
+    const physical::RefinementPlan& plan, const physical::RefinementFluxBatch* flux,
+    const simulation::interval::IntervalPosition* cut, const world::MatterView& base, world::MatterView& matter,
+    execution::ExecutionCounts& counts, std::vector<world::MatterPartitionChange>* changes) {
     if (plan.source != matter) {
         return std::unexpected("refinement plan came from a superseded matter view");
     }
@@ -131,6 +129,9 @@ std::expected<bool, std::string> RefinementBindings::repairPlan(const physical::
     }
     // The full coupled trial is restarted. The revised view changes the identity of every point-based result,
     // including the speculative flux proposal that may have read a wider box in another area.
+    if (changes) {
+        *changes = std::move(refined->changes);
+    }
     matter = std::move(refined->matter);
     next.remaining.work -= work;
     parameters = std::make_shared<const physical::RefinementParameters>(std::move(next));
