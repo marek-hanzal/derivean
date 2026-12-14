@@ -81,8 +81,11 @@ site at the screen coordinates it would have on the full cut.
   64 binary64 machine epsilons times the largest of B, the distance of C
   from the origin and the distance of the site from C. This bounds roundoff
   in the camera coordinates even when the remaining radius is tiny.
-  Within that distance of C, an existing cut turns about the retained
-  outward direction if it lies in the plane, otherwise about screen up.
+  Project the radial direction onto the starting plane before turning.
+  Within that distance of C, use the retained outward direction if it
+  lies in the starting plane, otherwise use screen up in that plane.
+  Keep the same pivot throughout the turn, including at a quarter turn
+  where the current plane might also contain the outward direction.
   These tolerances affect camera orientation only. Inspection keeps the
   exact picked XYZ. Resetting `View.section` restores the globe camera.
 - A marker must lie in the viewport, on the cut or visible past the nearest

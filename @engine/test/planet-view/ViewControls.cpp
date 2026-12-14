@@ -63,6 +63,48 @@ void checkSectionTargets(const planetView::Source& source, const planetView::Vie
     }
 }
 
+void checkQuarterTurn(const planetView::Source& source, planetView::View view) {
+    using namespace planetView;
+    constexpr double quarter = std::numbers::pi / 2;
+    constexpr double beyond = quarter + std::numbers::pi / 12;
+    const auto original = *view.section;
+    const auto camera = checked(makeCamera(source, view, 1));
+    const auto direct = checked(makeSection(source, view, beyond));
+    view.section = checked(makeSection(source, view, quarter));
+    const auto turned = checked(makeCamera(source, view, 1));
+    compare(world::computeDotProduct(turned.towardCamera, camera.towardCamera), 0,
+            "normal dot product after a quarter turn", 64 * std::numeric_limits<double>::epsilon());
+    const auto continued = checked(makeSection(source, view, beyond));
+    require(continued.right == direct.right && continued.up == direct.up,
+            "continuing past a quarter turn switched the section pivot");
+    for (const auto& intermediate : {*view.section, continued}) {
+        view.section = intermediate;
+        const auto restored = checked(makeSection(source, view, original.angleRadians));
+        require(restored.right == original.right && restored.up == original.up &&
+                    restored.offsetMeters == original.offsetMeters,
+                std::format("return from {} radians changed the original section", intermediate.angleRadians));
+    }
+}
+
+void checkSectionPivots(const planetView::Source& source) {
+    using namespace planetView;
+    const auto center = source.reference.centerOfMassMeters;
+    const world::Vector3Double tilted{-0.6 * std::cos(0.5), -0.8 * std::cos(0.5), std::sin(0.5)};
+    View view;
+    view.selection = Selection{world::addVectors(center, tilted)};
+    view.section = checked(makeSection(source, view, 0));
+    const auto camera = checked(makeCamera(source, view, 1));
+    // Length 65 epsilons of the enclosing radius, but only 60 perpendicular to the plane.
+    const double spacingMeters = std::numeric_limits<double>::epsilon() * camera.depthMeters / 4;
+    const auto radius = world::addVectors(world::scaleVector(camera.towardCamera, 60 * spacingMeters),
+                                          world::scaleVector(camera.right, 25 * spacingMeters));
+    view.selection = Selection{world::addVectors(center, radius)};
+    checkQuarterTurn(source, view);
+    // The default +Z at C lies in the cut only after a quarter turn.
+    view.selection = Selection{center};
+    checkQuarterTurn(source, view);
+}
+
 void checkOffsetSection(const planetView::Source& source) {
     using namespace planetView;
     constexpr double aspectRatio = 1.6;
@@ -117,6 +159,7 @@ void checkViewControls() {
     const Source source{matter, {}, mechanics, reference};
     checkDepthAnchor(source);
     checkOffsetSection(source);
+    checkSectionPivots(source);
     const View view{.latitudeRadians = std::numbers::pi / 2};
     const auto hit = checked(pick(source, view, 1, 0.5, 0.5));
     const auto surface = checked(inspect(source, hit));

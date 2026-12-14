@@ -62,19 +62,35 @@ bool validSection(const Section& section) {
            std::abs(world::computeDotProduct(section.right, section.up)) <= basisTolerance;
 }
 
-Section turnSection(const Section& section, world::Vector3Double axis, double angleRadians) {
+world::Vector3Double pivotAxis(const SectionRotation& start) {
+    // Resolve the center fallback in the original plane. A turn can bring an unrelated
+    // outward direction into the current plane without changing the selected site.
+    const auto normal = world::orientedAreaVector(start.right, start.up);
+    if (start.atCenter && std::abs(world::computeDotProduct(normal, start.direction)) > basisTolerance) {
+        return start.up;
+    }
+    // A site within the distance tolerance can still have a large angular error near C.
+    const auto across = world::scaleVector(start.right, world::computeDotProduct(start.right, start.direction));
+    const auto above = world::scaleVector(start.up, world::computeDotProduct(start.up, start.direction));
+    const auto projected = world::addVectors(across, above);
+    return world::computeVectorLengthSquared(projected) > 0 ? world::normalizeVector(projected) : start.up;
+}
+
+Section turnSection(const Section& section, world::Vector3Double direction, bool atCenter, double angleRadians) {
     if (angleRadians == section.angleRadians) {
         return section;
     }
-    const auto start = section.rotation && section.rotation->axis == axis
-                           ? *section.rotation
-                           : SectionRotation{axis, section.right, section.up, section.angleRadians};
+    const auto start =
+        section.rotation && section.rotation->direction == direction && section.rotation->atCenter == atCenter
+            ? *section.rotation
+            : SectionRotation{direction, section.right, section.up, section.angleRadians, atCenter};
     constexpr double turn = 2 * std::numbers::pi;
     const auto [cosine, sine] =
         unitCircle(std::remainder(angleRadians, turn) - std::remainder(start.angleRadians, turn));
     if (cosine == 1 && sine == 0) {
         return {start.right, start.up, angleRadians, section.zoom, start, section.offsetMeters};
     }
+    const auto axis = pivotAxis(start);
     // Rotate the component transverse to the selected radius, preserving the site's screen coordinates.
     const auto rotate = [&](world::Vector3Double vector) {
         const auto parallel = world::scaleVector(axis, world::computeDotProduct(axis, vector));
@@ -120,12 +136,8 @@ std::expected<Section, std::string> makeSection(const Source& source, const View
     if (view.section) {
         const auto& section = *view.section;
         const auto normal = world::orientedAreaVector(section.right, section.up);
-        if (atCenter) {
-            const auto pivot = std::abs(world::computeDotProduct(normal, axis)) <= basisTolerance ? axis : section.up;
-            return turnSection(section, pivot, angleRadians);
-        }
-        if (std::abs(world::computeDotProduct(normal, radius)) <= toleranceMeters) {
-            return turnSection(section, axis, angleRadians);
+        if (atCenter || std::abs(world::computeDotProduct(normal, radius)) <= toleranceMeters) {
+            return turnSection(section, axis, atCenter, angleRadians);
         }
     }
 
@@ -138,7 +150,7 @@ std::expected<Section, std::string> makeSection(const Source& source, const View
     }
     const double zoom = view.section ? view.section->zoom : 1;
     const double offsetMeters = zoom > 1 ? radiusMeters * (1 - 1 / zoom) : 0;
-    return turnSection({right, axis, 0, zoom, {}, {0, offsetMeters}}, axis, angleRadians);
+    return turnSection({right, axis, 0, zoom, {}, {0, offsetMeters}}, axis, atCenter, angleRadians);
 }
 
 std::expected<Camera, std::string> makeCamera(const Source& source, const View& view, double aspectRatio) {
