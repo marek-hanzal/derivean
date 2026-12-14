@@ -152,7 +152,7 @@ void checkPhaseBoundary(int& failures, std::span<const ComponentLaw> laws) {
                               result.soundSpeedMetersPerSecond.front(), maximum, .05, "m/s");
     }
 
-    // S08 eight-shell point 353 at the invariant silicate intersection, docs/initial-reference.md.
+    // Fixed three-state inventory from the historical S08 case in docs/motion-state.md.
     constexpr std::array stocks{world::ComponentMass{ironComponent, 1.6527180092269252e20},
                                 world::ComponentMass{forsteriteComponent, 3.8954765646839978e20}};
     const auto intersection = equilibrate(failures, parcel(stocks, 92261043008569520., 3.5326422144683074e27));

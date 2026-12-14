@@ -1,9 +1,7 @@
 #pragma once
 #include "hydrostatic/fn/InitializePlanet.hpp"
 #include "initial-planet/fn/InitialPlanet.hpp"
-#include "initial-planet/fn/VerifyBalance.hpp"
-#include "initial-planet/fn/VerifyCoverage.hpp"
-#include "initial-planet/schema/Initialization.hpp"
+#include "initial-planet/schema/InitializationBindings.hpp"
 
 namespace derivean::engine::initialPlanet {
 [[nodiscard]] inline std::expected<simulation::hydrostatic::RadialInput, execution::ExecutionFailure> prepareScenario(
@@ -21,20 +19,6 @@ namespace derivean::engine::initialPlanet {
     return std::move(*input);
 }
 
-[[nodiscard]] inline std::expected<Balance, std::string> verifyScenario(
-    simulation::initialPlanet::Parameters parameters, const world::MaterialFields& fields,
-    std::span<const world::ComponentMass> inventory, const simulation::hydrostatic::RadialSolution& radial,
-    double gravitationalEnergyJoules) {
-    auto checked = verifyBalance(fields, inventory, radial, gravitationalEnergyJoules);
-    if (!checked) {
-        return checked;
-    }
-    if (auto coverage = simulation::initialPlanet::verifyCoverage(parameters, radial); !coverage) {
-        return std::unexpected(std::move(coverage.error()));
-    }
-    return checked;
-}
-
 [[nodiscard]] inline std::expected<Initialization, execution::ExecutionFailure> initializePlanet(
     Store& store, const Store::View& base, WorkQueue& queue, std::uint64_t deepTimeStepCount,
     simulation::initialPlanet::Parameters parameters, std::size_t shellCount, unsigned surfaceRefinements,
@@ -43,22 +27,20 @@ namespace derivean::engine::initialPlanet {
     if (!input) {
         return std::unexpected(std::move(input.error()));
     }
-    Balance balance{};
-    const auto confirm = [&balance, parameters](const auto& fields, auto inventory, const auto& radial,
-                                                double gravitationalEnergyJoules) -> std::expected<void, std::string> {
-        auto checked = verifyScenario(parameters, fields, inventory, radial, gravitationalEnergyJoules);
-        if (!checked) {
-            return std::unexpected(std::move(checked.error()));
-        }
-        balance = *checked;
-        return {};
-    };
-    auto planet =
-        hydrostatic::initializePlanet(store, base, queue, deepTimeStepCount, std::move(*input), surfaceRefinements,
-                                      emptyMarginMeters, maximumRelativeForceResidual, confirm);
-    if (!planet) {
-        return std::unexpected(std::move(planet.error()));
+    const auto limit = input->maximumIterations;
+    InitializationBindings<WorkQueue> bindings{
+        std::move(*input), queue, parameters, surfaceRefinements, emptyMarginMeters, maximumRelativeForceResidual};
+    auto attempt = execution::beginInitialization<hydrostatic::binding::InitializationGraph>(
+        store, base, deepTimeStepCount, std::move(bindings), limit);
+    if (auto status = execution::executeSample(attempt, queue); !status) {
+        return std::unexpected(std::move(status.error()));
     }
-    return Initialization{std::move(*planet), parameters, balance};
+    if (!attempt.published) {
+        return std::unexpected(execution::ExecutionFailure{attempt.current, "initialization work budget exhausted"});
+    }
+    auto& planet = attempt.bindings.result;
+    planet.sample = std::move(attempt.published);
+    planet.counts = attempt.counts;
+    return Initialization{std::move(planet), parameters, attempt.bindings.balance};
 }
 } // namespace derivean::engine::initialPlanet

@@ -59,7 +59,7 @@ render or switch to Day Time has no generator or redistribution settings.
 
 ## Work ordering
 
-[Recovery](../@engine/src/seeded-planet/fn/RecoverMaterial.hpp) issues two
+[Recovery](../@engine/src/initial-planet/fn/RecoverMaterial.hpp) issues two
 synchronous batches through the caller's [work queue](architecture.md#work-queue),
 one before and one after exchange. Each task reads just one S01 point's
 component kilograms, occupied cubic metres and internal joules. It runs the

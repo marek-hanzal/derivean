@@ -31,15 +31,13 @@ pnext = p + a × 100000 Pa
 Tnext = T + b × 0.01 K
 ```
 
-This is a finite-difference Newton step. The trial starts at 80 GPa and
-4250 K, a supported hot interior point near the middle of the pressure
-domain. Both increments resolve the residual differences far above binary64
-rounding in the hot mixture. They only select another trial. An excursion
-outside the pressure interval proposes a midpoint towards the crossed bound.
-No out-of-domain property is used. Stop this search after 12 iterations,
-on an unsupported evaluation, on a nonnegative volume slope or on a singular
-or incorrectly oriented Jacobian. The determinant has the sign of
-(∂V/∂p)ₜ times positive isochoric heat capacity on a stable smooth branch.
+Start Newton iteration at 80 GPa and 4250 K inside the hot S04 domain,
+independently of the planet. The increments resolve changes above binary64
+rounding in the hot mixture. For a pressure outside the domain try a midpoint
+towards the crossed bound. Stop at 12 iterations, an unsupported evaluation,
+a nonnegative volume slope or a singular or incorrectly oriented Jacobian.
+On a stable smooth branch the determinant has the sign of (∂V/∂p)ₜ times
+positive isochoric heat capacity.
 
 If an iterate leaves the molten branches, try the exact silicate solidus at
 that pressure. Use the S04 coexistence solver only when its two endpoints
@@ -124,28 +122,31 @@ estimate differs from the fine control by less than 0.009 m/s. Allow 0.05 m/s
 for the first-order variation over two pressure increments. These numerical
 allowances have no experimental interpretation.
 
-For each of 29.8%, 30% and 30.2% Fe by mass use the 2400 K condensed reference
-entropy and 27.246, 84.013, 125.787 and 148.540 GPa. These are controlled
-perturbations around the [four-shell pressures](initial-reference.md).
+The historical four-shell case at `c6c27ce5` supplies fixed S04 test inputs.
+Use 29.8%, 30% and 30.2% Fe by mass, a condensed reference at 2400 K
+and pressures of 27.246, 84.013, 125.787 and 148.540 GPa regardless of S07.
 Use the S04 comparison allowances of 0.05 Pa, 10⁻⁶ K and 10⁻¹⁰ kg of liquid
 per kilogram. At 148.540 GPa verify the **exact** returned solidus temperature.
 At 24 GPa the 30/70 mixture gives 5224.04, 5311.57 and 5311.57 m/s at
 0.01 K below, exactly on and 0.01 K above the 3351.73781 K liquidus.
 Independent one-sided 2 kPa probes differ by under 0.003 m/s.
-At the three-state point 353 from the eight-shell S08 regression, probes
-100 and 200 kPa outwards on each side give 10489.175 m/s on the faster side.
+At the historical S08 three-state point 353 (eight shells at `c6c27ce5`),
+100 and 200 kPa probes on each side give 10489.175 m/s on the faster side.
 At the 170 GPa edge the suite perturbs V by ±2⁻³⁵ V and U by ∓p 2⁻³⁵ V.
 That strain resolves 4096 volume budgets. Expansion must lower pressure
 and compression must fail. Also check the vacuum reference, zero volume,
 gradient handling and cancellation.
 
-For a wider numerical comparison, repeat with Fe fractions 0.29, 0.30 and
-0.31, potential temperatures 2300, 2400 and 2500 K and every whole GPa
-from 1 through 170. Recover V,U by the S04 pressure and entropy solve and
-compare both inversions on those inputs. In 1530 cases on macOS arm64 the
-largest differences were 0.00847 Pa, 6.10 × 10⁻¹⁰ K and 2.03 × 10⁻¹³ kg
-silicate melt per kg. Repeating the pressure stencil using the full entropy
-solver at the generating state changed signal speed by at most 0.000082 m/s.
+At `5fd0c994` use Fe fractions 0.29, 0.30 and 0.31, potential temperatures
+2300, 2400 and 2500 K and every whole GPa from 1 to 170. Supply S04 isentropic
+V,U to both inversions. In 1530 cases on macOS arm64 the largest differences
+were 0.00847 Pa, 6.10 × 10⁻¹⁰ K and 2.03 × 10⁻¹³ kg silicate melt per kg.
+Using the full entropy solver at the generating state changed the signal
+by at most 0.000082 m/s. At `4ec9d514` repeat for 0, 1, 10, 50, 75, 99 and
+100% Fe, 2100, 2300 and 2500 K and pressures 1, 5, 15, 20, 25, 40, 50, 80,
+120, 140, 150, 160, 169 and 170 GPa. All 292 supported cases agreed within
+0.00287 Pa and 0.000089 m/s. At 1 GPa the 2500 K reference entropy for
+99% and 100% Fe exceeded the entropy at the S04 temperature limit of 2550 K.
 
 ### Material evidence withheld from calibration
 
@@ -176,19 +177,19 @@ high-pressure phase allocations or their relaxation times. In particular
 the [silicate extension](forsterite.md#range-and-purpose) above 136 GPa
 remains model-dependent.
 
-## Reproduction on a moving planet
+## Historical S07 and S08 planet measurements
 
-Use a macOS arm64 release build, four shells from `initialPlanet::prepare({}, 4)`,
-`solveRadial`, `verifyCoverage` and [S06 geometry](hydrostatic-geometry.md)
-with zero margin. Apply [S08 redistribution](seeded-region.md) once at 3000 km
-with amplitude zero for the control or 0.01 for seeds 42 and 43. Assemble S01
-at revision 1. Keep the mesh connectivity while moving all corners.
+All results below use the historical `c6c27ce5` scenario of 0.85 × 5.97217 × 10²⁴ kg,
+30% Fe, 70% Mg₂SiO₄ and 2400 K. For a macOS arm64 release build use
+`initialPlanet::prepare({}, 4)`, `solveRadial`, `verifyCoverage` and S06 geometry
+with zero margin. Apply S08 at 3000 km and amplitude 0 for the control or 0.01
+for seeds 42 and 43. Start at revision 1 with fixed mesh connectivity.
 For each element compute 1 − V(170 GPa, s)/V using its own current components
 and recovered entropy. The minimum gives the local isentropic compression
 margin. It cannot predict changes of entropy, geometry or later admissibility.
 
-Time 11 successive evaluations in point order, retaining the state vector
-and summing its pressures. The medians below exclude setup. Compare S04
+At `5fd0c994` time 11 successive evaluations in point order, retaining the
+state vector and summing pressures. Medians exclude setup. Compare S04
 `recoverFromVolumeAndEnergy`, then binding and `recoverEquilibrium`, then
 `recoverMotionMaterial` including the signal. At 200 elements the respective
 process peaks across all three inputs were 3.26, 3.15 and 3.15 MB including
@@ -201,12 +202,11 @@ and 8 bytes per speed, excluding allocator overhead.
 | Seed 42 | 27.222–148.595 | 3.686% | 112.56 | 5.35 | 10.01 |
 | Seed 43 | 27.217–148.522 | 3.697% | 112.20 | 5.08 | 9.81 |
 
-For the long interval check at 200 elements use `advanceMotion` directly
-at 100 s per call with default substep limits, starting from the previous
-successful result. At revision `588e5bbf` all three first calls took seven
-substeps with no rejection. The second calls failed at the silicate pressure
-limit. Times below include retries and vary with concurrent CPU load. Count
-failed material evaluations separately. No partial interval is published.
+At `588e5bbf` call `advanceMotion` for successive 100 s intervals on 200
+elements with default limits. Each first interval took seven substeps without
+rejection. Each second interval failed at the silicate pressure limit. Times
+include retries and vary with concurrent CPU load. S04 counts refer to
+material evaluations. No partial interval is published.
 
 | Input | Peak at 100 s (GPa) | Failure time (s) | Point | S04 failures / calls in second interval | Wall times (s) |
 | --- | ---: | ---: | ---: | ---: | ---: |

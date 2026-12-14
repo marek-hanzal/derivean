@@ -18,6 +18,15 @@ printed PNG before continuing. Measurements start only after the world is
 available. The two processes share only the private profile. Keep the
 observations, images, archives and timing reports together.
 
+For a change to the initial state, keep both completed directories.
+Run `python3 -B @app/test/planet/compare_motion.py BEFORE AFTER` with
+the two paths in that order. The reader rechecks each archive, projected
+depths, temperatures and pixels. It requires the same seed, grid, mixture,
+intervals, fixed XYZ sites and globe camera. It reports after minus before
+at 0 and 5 steps separately, plus process times, memory, voxel, texture
+and support observations. Across versions the changes are measurements.
+Within either build, replay still requires exact physical bytes.
+
 ## Physical time and controls
 
 For Deep Time the step count N divides 144 155 116 800 000 000 seconds.

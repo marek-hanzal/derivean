@@ -2,6 +2,9 @@
 #include "Projection.hpp"
 #include "hydrostatic-balance/fn/PressureForces.hpp"
 #include "initial-planet/fn/InitializePlanet.hpp"
+#include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter-query/fn/ReadMatter.hpp"
+#include "planet-motion/fn/AdvanceMotion.hpp"
 #include "planet-run/fn/ComputeBoundary.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
@@ -61,8 +64,25 @@ void advance(RunStatus& status, WorkQueue& workers, std::size_t initialCount, st
     std::fflush(stdout);
 }
 
-void runResolution(unsigned refinement, const spherical::Profile& sphere, WorkQueue& workers,
-                   std::uint64_t stepSeconds) {
+// A retry in S03 may report the last exhausted subdivision. Probe the same accepted input directly
+// with no adaptation to distinguish that diagnosis from a material domain failure.
+void diagnoseRejectedBoundary(const planetRun::Snapshot& snapshot, std::uint64_t stepSeconds, std::uint64_t step) {
+    const auto& matter = snapshot.sample->matter;
+    const auto duration = static_cast<double>(stepSeconds);
+    const auto outcome = simulation::motion::advanceMotion(matter, matter->fields->revision + 1, duration);
+    if (!outcome) {
+        const auto& error = outcome.error();
+        std::println("direct-rejection elapsed-s={:.14g} owner={} reason={}",
+                     duration * static_cast<double>(step - 1) + error.elapsedSeconds,
+                     error.point ? std::to_string(*error.point) : "body", error.reason);
+    } else {
+        std::println("direct-accepted duration-s={} substeps={}", duration, outcome->report.substeps);
+    }
+    std::fflush(stdout);
+}
+
+void runResolution(unsigned refinement, const spherical::Profile& sphere, WorkQueue& workers, std::uint64_t stepSeconds,
+                   std::string_view selection) {
     const auto rootIntervals = deepTimeSeconds / stepSeconds;
     const auto label = [=](std::string_view stage, std::uint64_t seed, double amplitude) {
         return std::format("{} initial={} seed={} amplitude={}", stage, 200U << (2 * refinement), seed, amplitude);
@@ -116,16 +136,29 @@ void runResolution(unsigned refinement, const spherical::Profile& sphere, WorkQu
         const auto projection =
             compareProjection(matter, mechanics, *shells, committed, initial->material, initial->mechanics);
         const auto field = measureField(initial->mechanics, *shells, sphere);
-        if (amplitude == 0 && !unmixed) {
-            describeDifferences("zero-S07-k0", projection, controlReading.projection, field, controlReading.field);
-            unmixed = Reading{projection, field};
+        if (!unmixed) {
+            describeDifferences(std::format("seed{}-amplitude{}-S07-k0", seed, amplitude), projection,
+                                controlReading.projection, field, controlReading.field);
+            if (amplitude == 0) {
+                unmixed = Reading{projection, field};
+            }
         } else {
             const auto pair = std::format("seed{}-amplitude{}-zero-k0", seed, amplitude);
             describeDifferences(pair, projection, unmixed.value().projection, field, unmixed.value().field);
         }
+        const auto probe = checked(world::readPosition(committed, {-959691, -366569, 0}));
+        require(probe.material.has_value(), "central probe outside matter");
+        const auto owner = probe.material->point;
         double energyAllowanceJoules = 0;
         for (std::uint64_t step = 1; step <= measuredBoundary; ++step) {
-            advance(status, workers, initialCount, step);
+            try {
+                advance(status, workers, initialCount, step);
+            } catch (const std::runtime_error&) {
+                if (selection != "all") {
+                    diagnoseRejectedBoundary(*status.snapshot, stepSeconds, step);
+                }
+                throw;
+            }
             const auto& motion = status.snapshot->motion;
             require(motion && motion->substeps > 0 && status.snapshot->lastInterval,
                     "missing accepted mechanics for this interval");
@@ -134,12 +167,24 @@ void runResolution(unsigned refinement, const spherical::Profile& sphere, WorkQu
                     motion->balance.energyAllowanceJoules);
             energyAllowanceJoules += motion->balance.energyAllowanceJoules +
                                      status.snapshot->lastInterval->gravitationalRemapAllowanceJoules.value_or(0);
+            const auto& current = status.snapshot->sample->matter->fields;
+            if (current->extents.size() == initialCount) {
+                const double ratio = materialVolumeCubicMeters(current->extents.at(owner)) /
+                                     materialVolumeCubicMeters(committed->fields->extents.at(owner));
+                std::println("central-owner={} volume-ratio={:.12g} pressure-Pa={:.13g}", owner, ratio,
+                             status.snapshot->material.at(owner).pressurePascals);
+            }
             std::println("step={} accepted={} rejected={} shortest-s={} longest-s={} residual-J={:.12g}", step,
                          motion->substeps, motion->rejectedSubsteps, motion->shortestSubstepSeconds,
                          motion->longestSubstepSeconds, motion->balance.energyResidualJoules);
         }
         return measureEvolution(*status.snapshot, projection, field, inventory, *shells, sphere, energyAllowanceJoules);
     };
+    if (selection != "all") {
+        const unsigned seed = selection == "43" ? 43 : 42;
+        runSeed(seed, selection == "zero" ? 0 : simulation::initialMixing::Settings{seed}.amplitude);
+        return;
+    }
     const auto zero = runSeed(42, 0);
     compareEvolution("zero43-zero42", runSeed(43, 0), zero, true);
     const auto first = runSeed(42, simulation::initialMixing::Settings{42}.amplitude);
@@ -150,7 +195,9 @@ void runResolution(unsigned refinement, const spherical::Profile& sphere, WorkQu
 }
 } // namespace
 
-void run(std::string_view selected, std::string_view duration) {
+void run(std::string_view selected, std::string_view duration, std::string_view selection) {
+    require(selection == "zero" || selection == "42" || selection == "43" || selection == "all",
+            "choose zero, 42, 43 or all");
     require(duration == "10" || duration == "100", "choose 10 or 100 seconds per boundary");
     const std::uint64_t stepSeconds = duration == "10" ? 10 : 100;
     require(selected == "all" || selected == "200" || selected == "800" || selected == "3200",
@@ -165,15 +212,17 @@ void run(std::string_view selected, std::string_view duration) {
                  settings.lengthMeters, simulation::initialMixing::algorithmVersion);
     for (const auto refinement : {0U, 1U, 2U}) {
         if (selected == "all" || selected == std::to_string(200U << (2 * refinement))) {
-            runResolution(refinement, sphere, workers, stepSeconds);
+            runResolution(refinement, sphere, workers, stepSeconds, selection);
         }
     }
 }
 } // namespace derivean::engine::test::planetReference
 
 int main(int count, char** arguments) try {
-    derivean::engine::test::require(count <= 3, "usage: derivean-planet-reference-tests [200|800|3200|all] [10|100]");
-    derivean::engine::test::planetReference::run(count >= 2 ? arguments[1] : "all", count == 3 ? arguments[2] : "10");
+    derivean::engine::test::require(
+        count <= 4, "usage: derivean-planet-reference-tests [200|800|3200|all] [10|100] [zero|42|43|all]");
+    derivean::engine::test::planetReference::run(count >= 2 ? arguments[1] : "all", count >= 3 ? arguments[2] : "10",
+                                                 count == 4 ? arguments[3] : "all");
     return 0;
 } catch (const std::exception& failure) {
     std::fprintf(stderr, "Planet reference failed | %s\n", failure.what());
