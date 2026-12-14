@@ -101,3 +101,29 @@ An initial redistribution must conserve the prescribed inventories and cannot
 supply heat. Radii, pressures, equilibrium phases and gravitational energy can
 respond to the changed geometry. No entropy field, imposed temperature profile or
 second accretion energy accompanies the material into later evolution.
+
+## Coverage of the original Earth-mass input
+
+Run [prepare](../@simulation/src/initial-planet/fn/InitialPlanet.hpp) with
+`{5.97217e24, 0.30, 0.70, 2400}` and four shells. Pass the result through
+[initializeRadial and iterateRadial](../@simulation/src/hydrostatic/fn/Radial.hpp).
+The [silicate model](forsterite.md#range-and-purpose) reaches 170 GPa. At that
+limit the mixture at s₀ gives 5,477.617 K. The next representable pressure
+above the limit returns `unsupportedState`.
+
+The fourth sweep evaluates the first shell at 169.985091 GPa and 5,477.259 K.
+Its integrated weight gives a central pressure pᶜ = 179.818122 GPa and first
+outer face pressure pᶠ = 166.829736 GPa. The fifth sweep requests 171.635952 GPa
+at q = 1/128. S04 rejects that input. There is no temperature at this trial
+pressure and no equilibrium to publish. With eight and sixteen shells the first
+rejected midpoint pressures are 173.204179 and 175.697255 GPa respectively.
+
+The rejected shell spans q from 0 to 1/64 at four shells and contains
+9.331515625 × 10²² kg. Within that first uniform-density shell, the pressure drop
+from the center scales as r² and the enclosed mass as r³, by the same S06
+equations. The fourth sweep therefore places a fraction
+`q = ((pᶜ − 170 GPa)/(pᶜ − pᶠ))^(3/2) / 64` above the limit, about
+6.133 × 10²² kg. This estimates the affected mass in that trial alone.
+Extrapolating the law, changing the inputs or dropping shells would change the
+calculation. The [scenario decision](https://github.com/marek-hanzal/derivean/issues/471)
+must be explicit.

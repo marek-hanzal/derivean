@@ -4,6 +4,7 @@
 #include "camera/fn/CameraOperations.hpp"
 #include "gravity-graph/CheckGravityGraph.hpp"
 #include "hydrostatic-graph/CheckHydrostaticGraph.hpp"
+#include "initial-planet/CheckInitialPlanet.hpp"
 #include "jolt/service/JoltLibrary.hpp"
 #include "thermodynamic-graph/CheckThermodynamicGraph.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
@@ -42,7 +43,13 @@ bool checkJolt() {
 }
 } // namespace
 
-int main() {
+int main(int argumentCount, char* arguments[]) {
+    if (argumentCount > 1) {
+        return derivean::engine::test::checkInitialPlanet(
+                   std::span(arguments + 1, static_cast<std::size_t>(argumentCount - 1)))
+                   ? 0
+                   : 1;
+    }
     using namespace derivean::engine::threading;
     std::jthread worker([] {
         applyCurrentThreadQualityOfService(ThreadQualityOfService::EfficiencyCore);
