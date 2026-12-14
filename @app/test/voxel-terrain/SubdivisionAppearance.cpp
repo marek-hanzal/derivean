@@ -106,6 +106,8 @@ SubdivisionScene prepareSubdivision(const world::MatterView& matter, std::span<c
                                         return face.faceAndMaterial >> render::VoxelFaceBits == 0;
                                     }),
             "exactly one texture must serve all six exposed planes");
+    require(terrain->materialTexels.size() >= render::TexelsPerVoxelMaterial * render::ChannelsPerVoxelTexel,
+            "prepared GPU atlas has too few channels for one voxel material");
     require(std::ranges::equal(appearance->texture.reflectanceAndRoughness,
                                std::span(terrain->materialTexels).first<4>()) &&
                 std::ranges::equal(appearance->texture.emissionAndGloss,
