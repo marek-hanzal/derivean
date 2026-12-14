@@ -22,7 +22,8 @@ template <class Attempt> Evaluation collect(Attempt& attempt) {
             continue;
         }
         if constexpr (Attempt::preservesSpatialFields) {
-            auto repaired = attempt.bindings.repair(group, attempt.working->matter, attempt.counts);
+            auto repaired =
+                attempt.bindings.repair(group, (**attempt.lease).matter, attempt.working->matter, attempt.counts);
             if (!repaired) {
                 return std::unexpected(repaired.error());
             }

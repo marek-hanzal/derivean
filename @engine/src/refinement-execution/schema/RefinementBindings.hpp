@@ -59,34 +59,37 @@ struct RefinementBindings {
     }
 
     template <class Output, class Continuation>
-    std::expected<void, std::string> apply(const Output& output, execution::WorkingState<Continuation>& state,
-                                           const execution::Occurrence&) const {
+    std::expected<void, std::string> apply(const Output& output, const world::MatterView& base,
+                                           execution::WorkingState<Continuation>& state,
+                                           execution::ExecutionCounts& counts) {
         if constexpr (std::same_as<Output, physical::SettlementOutput>) {
-            return applySettlement(output, state.matter);
+            return applySettlement(output, base, state.matter, counts);
         }
         return {};
     }
 
     std::expected<void, std::string> applySettlement(const physical::SettlementOutput& output,
-                                                     world::MatterView& matter) const;
+                                                     const world::MatterView& base, world::MatterView& matter,
+                                                     execution::ExecutionCounts& counts);
 
     std::expected<world::MatterView, std::string> preparePublication(const world::MatterView& base,
                                                                      const world::MatterView& candidate,
                                                                      execution::ExecutionCounts& counts) const;
 
-    std::expected<void, std::string> recordProjection(const world::MatterView& before, const world::MatterView& after,
-                                                      execution::ExecutionCounts& counts);
+    bool recordFootprint(std::uint64_t materialBytes, execution::ExecutionCounts& counts) const;
 
     std::uint64_t evaluationsRemaining(const execution::ExecutionCounts& counts) const;
 
     std::expected<bool, execution::ExecutionFailure> repair(
-        const execution::detail::ExecutionGroup<physical::RefinementGraph>& group, world::MatterView& matter,
-        execution::ExecutionCounts& counts);
+        const execution::detail::ExecutionGroup<physical::RefinementGraph>& group, const world::MatterView& base,
+        world::MatterView& matter, execution::ExecutionCounts& counts);
 
     std::expected<bool, std::string> repairPlan(const physical::RefinementPlan& plan,
-                                                const physical::RefinementFluxBatch* flux, world::MatterView& matter,
+                                                const physical::RefinementFluxBatch* flux, bool cutting,
+                                                const world::MatterView& base, world::MatterView& matter,
                                                 execution::ExecutionCounts& counts);
     std::expected<void, std::string> rememberDeferrals(const physical::RefinementPlan& plan,
+                                                       const world::MatterView& base,
                                                        execution::ExecutionCounts& counts);
 };
 } // namespace derivean::engine::refinement
