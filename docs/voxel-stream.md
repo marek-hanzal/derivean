@@ -1,0 +1,17 @@
+# Streaming local voxel regions
+
+[RegionStream](../@engine/src/voxel-stream/service/RegionStream.hpp) owns one background worker. The desktop asks for a region window in priority order, supplies the current selection number, and reads immutable frames. [The camera bounds](voxel-view.md) determine the window. `regionsCovering` intersects those half-open planet bounds with the two metre regions and prioritizes region centres by distance to the focus, then by coordinate. Each region contains 16 native voxels along every axis. Regions use the same anchored axes as the [voxel grid](voxel-grid.md), including floor division west of the origin. A rotated view with up to four metres along each view axis touches at most five regions along any planet axis, allowing up to 125 regions per request.
+
+## Publication
+
+`sourceFrom` retains a single committed planet snapshot by aliasing its material column. Every frame carries its immutable S01 matter, matching S04 material column, run identity, matter revision, and exact S03 clock including mode and elapsed seconds. A separate selection number identifies the local inspection. Test targets can provide the same source contract and substitute the geometry and collision builders to control when work finishes.
+
+A pending frame can report completed region counts and preparation timings. Consume a frame for rendering, picking and collision only once it carries its collision snapshot. The collision worker builds that snapshot from the same region geometry handles the frame publishes. A region whose build succeeded can hold known empty space. A failed geometry or collision build carries an error. When a previous complete image is retained during loading, its camera-dependent reading and exact sample still come from that complete image.
+
+## Changes and reuse
+
+An unchanged source, selection and set of coordinates retain the current request, including while orbiting within the window. If the same selection moves to a different window, an in-flight geometry build can continue when its coordinate is still requested. The collision build covers the whole window and is replaced when the window changes. Reject superseded results at the publication boundary even when their computation has already completed. Deactivation drops the request and its outstanding work. Reset also releases reusable geometry for that source.
+
+The cache keeps up to 157 region products from one immutable source, with least recently used products evicted first. A return to a cached site reuses its geometry and rebuilds the combined collision snapshot for the new window. Every geometry build reads its one-voxel halo directly from the retained matter. The availability and order of neighbouring jobs cannot change its seam. A new source invalidates the region cache, so both sides of any affected edge are built again before a complete frame can describe the new revision. Cache and request limits count stream-owned working data. A caller retaining an immutable frame also retains that frame's products.
+
+The worker measures geometry and collision build time with a monotonic wall clock. `firstReadyMilliseconds` records the first completed region in the current request. `completeMilliseconds` records a ready region window and its collision snapshot. `geometryMilliseconds` counts newly accepted grid builds and `reusedRegionCount` counts cache hits. GPU upload, visible image latency, frame times and process memory are measured separately in the [live checks](voxel-checks.md).

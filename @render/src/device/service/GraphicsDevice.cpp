@@ -82,6 +82,7 @@ void GraphicsDevice::shutdown() noexcept {
         return;
     }
     SDL_WaitForGPUIdle(gpuDevice_);
+    voxelTerrainResources_.clear();
     {
         std::scoped_lock lock(pipelineCacheMutex_);
         for (const auto& [cacheKey, graphicsPipeline] : graphicsPipelineCache_) {

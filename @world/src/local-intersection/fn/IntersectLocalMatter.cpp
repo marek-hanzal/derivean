@@ -1,0 +1,117 @@
+#include "local-intersection/fn/IntersectLocalMatter.hpp"
+#include "local-intersection/fn/ClipConvexVolume.hpp"
+#include "material-geometry/fn/BoxBounds.hpp"
+#include "material-geometry/fn/Orientation.hpp"
+#include "material-geometry/fn/VolumeGeometry.hpp"
+#include <algorithm>
+
+namespace derivean::world {
+namespace {
+LocalMatterPlane localPlane(const BoundaryPlane& boundary, Vector3Double originMeters) {
+    const auto inequality = preciseSectionInequality(boundary, originMeters, {1, 0, 0}, {0, 1, 0}, {0, 0, 1});
+    const Vector3Double inward{inequality.horizontal, inequality.vertical, inequality.changePerMeter};
+    std::size_t dominant = 0;
+    for (std::size_t axis = 1; axis < coordinateAxes.size(); ++axis) {
+        if (std::abs(inward.*coordinateAxes[axis]) > std::abs(inward.*coordinateAxes[dominant])) {
+            dominant = axis;
+        }
+    }
+    const double scale = std::abs(inward.*coordinateAxes[dominant]);
+    return {{inward.coordinateX / scale, inward.coordinateY / scale, inward.coordinateZ / scale},
+            inequality.offset / scale,
+            dominant};
+}
+
+double evaluationRoundoff(const LocalMatterPlane& plane, Vector3Double point) {
+    const auto scale = std::abs(plane.offsetMeters) + std::abs(plane.inward.coordinateX * point.coordinateX) +
+                       std::abs(plane.inward.coordinateY * point.coordinateY) +
+                       std::abs(plane.inward.coordinateZ * point.coordinateZ);
+    return 16 * std::numeric_limits<double>::epsilon() * scale;
+}
+
+using Coordinate = decltype(coordinateAxes)::value_type;
+
+std::array<Coordinate, 2> transverseCoordinates(const LocalMatterPlane& plane) {
+    return {coordinateAxes[(plane.dominantAxis + 1) % coordinateAxes.size()],
+            coordinateAxes[(plane.dominantAxis + 2) % coordinateAxes.size()]};
+}
+
+int boxCornerSide(const LocalMatterPlane& plane, const BoundaryPlane& boundary, Vector3Double localCorner,
+                  Vector3Double planetCorner) {
+    const auto transverse = transverseCoordinates(plane);
+    if (plane.inward.*transverse[0] == 0 && plane.inward.*transverse[1] == 0) {
+        const auto coordinate = coordinateAxes[plane.dominantAxis];
+        const double value =
+            plane.inward.*coordinate * (planetCorner.*coordinate - boundary.cornersMeters[0].*coordinate);
+        return (value > 0) - (value < 0);
+    }
+    const double value = evaluateLocalPlane(plane, localCorner);
+    if (std::abs(value) > evaluationRoundoff(plane, localCorner)) {
+        return value > 0 ? 1 : -1;
+    }
+    const auto& corners = boundary.cornersMeters;
+    const auto canonicalNormal =
+        orientedAreaVector(subtractVectors(corners[1], corners[0]), subtractVectors(corners[2], corners[0]));
+    const auto coordinate = coordinateAxes[plane.dominantAxis];
+    const int direction = (canonicalNormal.*coordinate > 0) == (plane.inward.*coordinate > 0) ? 1 : -1;
+    return direction * orientationSign({corners[0], corners[1]}, {corners[0], corners[2]}, {corners[0], planetCorner});
+}
+
+Vector3Double extremalCorner(const LocalMatterPlane& plane, SpaceBox box, bool maximum) {
+    auto result = box.lowerMeters;
+    for (auto coordinate : coordinateAxes) {
+        if ((plane.inward.*coordinate > 0) == maximum) {
+            result.*coordinate = box.upperMeters.*coordinate;
+        }
+    }
+    return result;
+}
+} // namespace
+
+LocalMatterVolume localMatterVolume(std::uint32_t point, const MaterialVolume& volume, SpaceBox bounds,
+                                    Vector3Double originMeters) {
+    const auto boundaries = volumePlanes(volume);
+    std::array<LocalMatterPlane, 4> localPlanes;
+    std::ranges::transform(boundaries, localPlanes.begin(), [&](const BoundaryPlane& face) {
+        return localPlane(face, originMeters);
+    });
+    return {point, bounds, materialVolumeCubicMeters(volume), boundaries, localPlanes};
+}
+
+double intersectLocalMatter(const LocalMatterVolume& prepared, const MaterialVolume& volume, SpaceBox planetBox,
+                            SpaceBox localBox) {
+    if (!boxesOverlap(planetBox, prepared.bounds, false)) {
+        return 0;
+    }
+    if (containsBox(planetBox, prepared.bounds)) {
+        return prepared.cubicMeters;
+    }
+    std::array<LocalMatterPlane, 4> cuts;
+    std::size_t count = 0;
+    for (std::size_t index = 0; index < prepared.localPlanes.size(); ++index) {
+        const auto& plane = prepared.localPlanes[index];
+        const auto& boundary = prepared.boundaries[index];
+        const auto minimum = extremalCorner(plane, localBox, false);
+        if (boxCornerSide(plane, boundary, minimum, extremalCorner(plane, planetBox, false)) >= 0) {
+            continue;
+        }
+        const auto maximum = extremalCorner(plane, localBox, true);
+        if (boxCornerSide(plane, boundary, maximum, extremalCorner(plane, planetBox, true)) <= 0) {
+            return 0;
+        }
+        cuts[count++] = plane;
+    }
+    const double queryCubicMeters = boxVolume(planetBox);
+    if (count == 0) {
+        return queryCubicMeters;
+    }
+    const double intersection = clipConvexVolume(localBox, {cuts.data(), count});
+    const double limit = std::min(queryCubicMeters, prepared.cubicMeters);
+    if (intersection > limit * (64 * std::numeric_limits<double>::epsilon()) && intersection <= limit) {
+        return intersection;
+    }
+    // A small positive fragment or a tangency may involve different supporting edges.
+    // Use S01's checked arithmetic for this case and for results outside the analytic bound.
+    return intersectVolume(volume, planetBox);
+}
+} // namespace derivean::world
