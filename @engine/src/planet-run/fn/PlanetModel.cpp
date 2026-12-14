@@ -1,18 +1,24 @@
 #include "planet-run/schema/PlanetModel.hpp"
+#include "matter-field/fn/MaterialField.hpp"
 #include "planet-run/fn/CheckConfiguration.hpp"
-#include "planet-run/schema/InitializationQueue.hpp"
-#include "planet-run/schema/PlanetBindings.hpp"
+#include "planet-run/fn/CompositionRefinement.hpp"
+#include "planet-run/fn/RefinedPlanetLayers.hpp"
+#include "planet-run/schema/PlanetQueue.hpp"
+#include "refinement-execution/fn/BeginRefinementSample.hpp"
 #include "seeded-planet/fn/InitializePlanet.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
+#include <algorithm>
 #include <cmath>
+#include <format>
+#include <limits>
 
 namespace derivean::engine::planetRun {
 namespace {
 PlanetModel::Result describe(Snapshot state) {
     const auto& matter = state.sample->matter;
     const auto count = matter->fields->extents.size();
-    if (state.material.size() != count || state.layerByPoint.size() != count ||
-        state.mechanics.volumes.size() != count || !state.mechanics.field ||
+    if (!state.material.belongsTo(matter->fields) || state.material.size() != count ||
+        state.layerByPoint.size() != count || state.mechanics.volumes.size() != count || !state.mechanics.field ||
         state.mechanics.field->fields != matter->fields) {
         return std::unexpected("Incomplete or unrelated planet columns");
     }
@@ -22,6 +28,41 @@ PlanetModel::Result describe(Snapshot state) {
     }
     state.reference = std::move(*reference);
     return std::make_shared<const Snapshot>(std::move(state));
+}
+
+PlanetModel::Result describeRefinement(const Snapshot& base, seededPlanet::Store::View sample,
+                                       simulation::gravity::GravityView field, PlanetQueue& queue) {
+    auto layers = refinedPlanetLayers(base, sample->matter);
+    if (!layers) {
+        return std::unexpected(std::move(layers.error()));
+    }
+    auto material = seededPlanet::recoverMaterial(*sample->matter->fields, *layers, queue);
+    if (!material) {
+        return std::unexpected(std::move(material.error()));
+    }
+    auto mechanics = simulation::gravity::gravityMechanicsWithDiagnostics(field, queue.cancellation);
+    if (!mechanics) {
+        return std::unexpected(std::move(mechanics.error().reason));
+    }
+    // A partition preserves the binding field. Allow two S05 integration tolerances plus the
+    // S09e restriction tolerance and reduction rounding (docs/planet-adaptation.md).
+    constexpr double relativeEnergyAllowance = 2e-4 + 1e-10 + 1024 * std::numeric_limits<double>::epsilon();
+    const double originalJoules = base.mechanics.potentialEnergyJoules;
+    const double candidateJoules = mechanics->potentialEnergyJoules;
+    const double allowedJoules = relativeEnergyAllowance * std::abs(originalJoules);
+    if (!(std::abs(candidateJoules - originalJoules) <= allowedJoules)) {
+        return std::unexpected(
+            std::format("S05 binding energy changed from {} J to {} J after subdivision (limit {} J)", originalJoules,
+                        candidateJoules, allowedJoules));
+    }
+    return describe({base.runIdentity,
+                     std::move(sample),
+                     std::move(*material),
+                     std::move(*mechanics),
+                     std::move(*layers),
+                     {},
+                     base.version,
+                     base.initialPointCount});
 }
 } // namespace
 
@@ -35,16 +76,18 @@ PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::ui
     const auto refinements = configuration.surfaceRefinements;
     const auto maximumRelativeForceResidual = std::ldexp(1. / 3, -static_cast<int>(refinements));
     seededPlanet::Store store;
-    InitializationQueue workers{queue, cancellation};
-    auto initial =
-        seededPlanet::initializePlanet(store, {}, workers, configuration.stepCount, {}, shellCount, refinements, 0,
-                                       maximumRelativeForceResidual, {configuration.seed, configuration.mixingAmplitude},
-                                       cancellation);
+    PlanetQueue workers{queue, cancellation};
+    auto initial = seededPlanet::initializePlanet(store, {}, workers, configuration.stepCount, {}, shellCount,
+                                                  refinements, 0, maximumRelativeForceResidual,
+                                                  {configuration.seed, configuration.mixingAmplitude}, cancellation);
     if (!initial) {
         return std::unexpected(std::move(initial.error().reason));
     }
     if (!initial->sample || initial->sample != store.read()) {
         return std::unexpected("Missing publication of the seeded planet");
+    }
+    if (initial->sample->matter->fields->extents.size() != initialPointCounts[refinements]) {
+        return std::unexpected("S08 published an unexpected initial planet count");
     }
     return describe({runIdentity,
                      std::move(initial->sample),
@@ -56,19 +99,37 @@ PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::ui
 }
 
 PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation::time::PreparedSample& prepared,
-                                         WorkQueue& queue) {
+                                         WorkQueue& queue, std::stop_token cancellation) {
     if (!base.sample || !base.sample->matter || !base.sample->matter->fields) {
         return std::unexpected("Planet step requires a committed sample");
     }
-    if (!base.material.belongsTo(base.sample->matter->fields)) {
-        return std::unexpected("S04 material does not belong to this planet inventory");
+    const auto& original = *base.sample->matter->fields;
+    if (!base.material.belongsTo(base.sample->matter->fields) || base.material.size() != original.extents.size() ||
+        base.layerByPoint.size() != original.extents.size() || !base.mechanics.field ||
+        base.mechanics.field->fields != base.sample->matter->fields ||
+        base.mechanics.volumes.size() != original.extents.size()) {
+        return std::unexpected("S04, S05 or layer columns do not belong to this planet inventory");
     }
-    // S03 publishes privately until the derived columns have been rebound and verified.
+    if (world::hasMaterialFieldGradients(original)) {
+        return std::unexpected("Planet steps require homogeneous material and gravity sources");
+    }
+
+    // S03 holds its candidate in a private store while S04 and S05 are checked for public binding.
     seededPlanet::Store store{*base.sample};
-    const auto root = simulation::interval::rootInterval(base.sample->matter->fields->revision);
-    auto attempt = execution::beginSample<binding::PlanetGraph>(
-        store, store.read(), prepared, binding::PlanetBindings{base, prepared.physical}, {{1, "planet", 0, root}});
-    const auto outcome = execution::executeSample(attempt, queue);
+    const auto root = simulation::interval::rootInterval(original.revision);
+    const auto pointLimit = base.initialPointCount + maximumAddedCompositionPoints;
+    const auto maximumPoints = std::max(original.extents.size(), pointLimit);
+    refinement::RefinementLimits limits;
+    limits.matter.maximumResultPoints = maximumPoints;
+    limits.maximumSpatialRepairs = 1;
+    limits.maximumRequestsPerInterval = compositionInterfaceOwners;
+    // Two owner searches can each examine the original inventory. The remap and publication can each
+    // rebuild or copy the configured maximum index. Use actual counts when the executive charges the work.
+    limits.budget.work = 3 * maximumPoints + 2 * base.sample->matter->layout.maximumReferences + 16;
+    auto attempt = refinement::beginRefinementSample(store, store.read(), prepared, root,
+                                                     {compositionRefinement(base.layerByPoint, pointLimit)}, limits);
+    PlanetQueue workers{queue, cancellation};
+    const auto outcome = execution::executeSample(attempt, workers);
     if (!outcome) {
         return std::unexpected(outcome.error().reason);
     }
@@ -76,17 +137,34 @@ PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation:
         return std::unexpected("Missing S03 publication for planet step");
     }
 
-    // S04 inputs were verified by validateProjection. Bind S05 to the new fields only after checking
-    // all ordered masses and coordinates bit for bit, as at S08 publication.
-    auto field = simulation::gravity::assembleGravityField(attempt.published->matter->fields);
+    auto sample = std::move(attempt.published);
+    const auto& candidate = *sample->matter->fields;
+    auto field = simulation::gravity::assembleGravityField(sample->matter->fields);
     if (!field) {
         return std::unexpected(std::move(field.error()));
+    }
+    if (attempt.counts.refinedParents != 0) {
+        if (attempt.counts.refinedParents != compositionInterfaceOwners ||
+            candidate.extents.size() < original.extents.size() + compositionInterfaceOwners ||
+            candidate.extents.size() > original.extents.size() + maximumAddedCompositionPoints) {
+            return std::unexpected("Planet refinement must partition both sides of one composition interface");
+        }
+        return describeRefinement(base, std::move(sample), std::move(*field), workers);
+    }
+
+    // The S09e no-flux projection copies its validated fields verbatim. Check the S04 inputs and S05 source
+    // order before sharing the previous derived state with the new revision.
+    if (candidate.componentOffsets != original.componentOffsets || candidate.components != original.components ||
+        candidate.internalEnergyJoules != original.internalEnergyJoules ||
+        candidate.momentumKilogramMetersPerSecond != original.momentumKilogramMetersPerSecond ||
+        world::hasMaterialFieldGradients(candidate)) {
+        return std::unexpected("Retained sample changed its S04 material inputs");
     }
     if (auto same = seededPlanet::verifyGravitySources(*base.mechanics.field, **field); !same) {
         return std::unexpected(std::move(same.error()));
     }
     auto next = base;
-    next.sample = std::move(attempt.published);
+    next.sample = std::move(sample);
     next.material.source = next.sample->matter->fields;
     next.mechanics.field = std::move(*field);
     return describe(std::move(next));

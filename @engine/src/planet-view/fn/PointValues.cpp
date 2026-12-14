@@ -5,38 +5,9 @@
 #include "planet-view/fn/PlanetView.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include <algorithm>
-#include <limits>
 #include <stdexcept>
 
 namespace derivean::engine::planetView {
-namespace {
-bool matchesInventory(const world::MaterialFields& fields, std::size_t point,
-                      const simulation::thermodynamics::ThermodynamicState& state) {
-    if (state.purpose != simulation::thermodynamics::EvaluationPurpose::occupiedVolume ||
-        state.internalEnergyJoules != fields.internalEnergyJoules[point] ||
-        state.volumeCubicMeters != world::materialVolumeCubicMeters(fields.extents[point]) ||
-        !std::isfinite(state.pressurePascals) || !std::isfinite(state.temperatureKelvin) ||
-        !std::isfinite(state.densityKilogramsPerCubicMeter)) {
-        return false;
-    }
-    // S04 omits zero-mass components. Allow rounding of the split and recombination in kilograms.
-    auto phase = state.components.begin();
-    for (const auto& component : world::pointComponents(fields, point)) {
-        if (component.kilograms == 0) {
-            continue;
-        }
-        if (phase == state.components.end() || phase->component != component.component ||
-            !(phase->solidMassKilograms >= 0 && phase->liquidMassKilograms >= 0) ||
-            std::abs(phase->liquidMassKilograms + phase->solidMassKilograms - component.kilograms) >
-                2 * std::numeric_limits<double>::epsilon() * component.kilograms) {
-            return false;
-        }
-        ++phase;
-    }
-    return phase == state.components.end();
-}
-} // namespace
-
 std::expected<void, std::string> validateSource(const Source& source) {
     if (!source.matter || !source.matter->fields || source.matter->fields->extents.empty()) {
         return std::unexpected("planet view requires committed matter");
@@ -54,13 +25,8 @@ std::expected<void, std::string> validateSource(const Source& source) {
     if (!mechanics.field || mechanics.field->fields != fields || mechanics.volumes.size() != count) {
         return std::unexpected("missing or unrelated gravity measurements");
     }
-    if (!source.material.empty() && source.material.size() != count) {
-        return std::unexpected("incomplete thermodynamic measurements");
-    }
-    for (std::size_t point = 0; point < source.material.size(); ++point) {
-        if (!matchesInventory(*fields, point, source.material[point])) {
-            return std::unexpected("thermodynamic state differs from inventory at point " + std::to_string(point));
-        }
+    if (!source.material.empty() && (!source.hasCurrentMaterial() || source.material.size() != count)) {
+        return std::unexpected("missing or unrelated thermodynamic measurements");
     }
     return {};
 }

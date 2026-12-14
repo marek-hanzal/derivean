@@ -200,7 +200,7 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
     calculationError_ = status.error;
     updateFeedback();
     label(document, "identity",
-          available ? std::format("Seed {}   /   {} volumes", status.configuration.seed,
+          available ? std::format("Seed {}   /   {} active volumes", status.configuration.seed,
                                   status.snapshot->sample->matter->fields->extents.size())
                     : std::format("Seed {}", status.configuration.seed));
     if (displayedTarget_ != status.targetStep) {

@@ -23,7 +23,7 @@ BoundaryResult<State> verifyPublication(BoundaryResult<State> result, std::uint6
         return std::unexpected("Missing publication of the expected run, matter revision and exact clock");
     }
     if (world::hasMaterialFieldGradients(*state->sample->matter->fields)) {
-        return std::unexpected("Planet publication cannot retain spatial gradients with S04/S05 and archive version 1");
+        return std::unexpected("Planet publication requires homogeneous S04 and S05 sources");
     }
     return result;
 }
@@ -64,8 +64,8 @@ BoundaryResult<State> computeBoundary(auto& model, WorkQueue& queue, const RunSt
     if (revision == std::numeric_limits<std::uint64_t>::max()) {
         return std::unexpected("Matter revision exhausted");
     }
-    return verifyPublication<State>(model.advance(*previous, *prepared, queue), base.runIdentity, revision + 1,
-                                    prepared->after);
+    return verifyPublication<State>(model.advance(*previous, *prepared, queue, cancellation), base.runIdentity,
+                                    revision + 1, prepared->after);
 } catch (const std::exception& failure) {
     return std::unexpected(failure.what());
 } catch (...) {
