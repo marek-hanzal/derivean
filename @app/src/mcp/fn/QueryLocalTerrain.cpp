@@ -1,8 +1,10 @@
+#include "camera/fn/FlightProjection.hpp"
 #include "mcp/fn/DescribeLocalTerrain.hpp"
 #include "mcp/fn/DescribePlanet.hpp"
 #include "mcp/fn/DescribeReading.hpp"
 #include "mcp/fn/DescribeVoxel.hpp"
 #include "mcp/fn/LocalTerrainTools.hpp"
+#include "planet-run/fn/DescribeRevision.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
 #include "voxel-stream/schema/Frame.hpp"
@@ -71,10 +73,14 @@ void addRayQuery(json& data, const LocalTerrainFrame* local, const json& argumen
     data["matter"] = {{"status", "unavailable"}};
     data["collision"] = describeCollision({}, "nativeVoxelFaces");
     data["support"] = describeCollision({}, "verifiedSupport");
-    if (!local || !local->terrain || !local->terrain->collision || !local->projection || !local->snapshot) {
+    if (!local || !local->snapshot || !local->appearance || (!local->flight && !local->projection)) {
         return;
     }
-    const auto ray = engine::voxelView::cameraRay(*local->projection, horizontal, vertical);
+    if (local->flight && local->flight->revision != engine::planetRun::describeRevision(*local->snapshot)) {
+        return;
+    }
+    const auto ray = local->flight ? engine::camera::cameraRay(*local->flight, horizontal, vertical)
+                                   : engine::voxelView::cameraRay(*local->projection, horizontal, vertical);
     if (!ray) {
         data["selection"]["error"] = ray.error();
         return;
@@ -82,6 +88,11 @@ void addRayQuery(json& data, const LocalTerrainFrame* local, const json& argumen
     data["ray"] = {{"originMeters", coordinates(ray->originMeters)},
                    {"direction", coordinates(ray->direction)},
                    {"maximumDistanceMeters", ray->maximumDistanceMeters}};
+    addMatterIntersection(data, *local->snapshot, *ray);
+    // The full perspective ray extends far beyond the local Jolt coordinate limits.
+    if (local->flight || !local->terrain || !local->terrain->collision) {
+        return;
+    }
     const auto end =
         world::addVectors(ray->originMeters, world::scaleVector(ray->direction, ray->maximumDistanceMeters));
     const auto hit = engine::voxelView::pick(*ray, local->terrain->collision.get()).matter;
@@ -94,7 +105,6 @@ void addRayQuery(json& data, const LocalTerrainFrame* local, const json& argumen
         data["selection"]["voxelCoordinates"] = describeVoxelIndex(hit.contact->voxel);
         data["voxel"] = describeVoxel(local, hit.contact->voxel);
     }
-    addMatterIntersection(data, *local->snapshot, *ray);
 }
 } // namespace
 

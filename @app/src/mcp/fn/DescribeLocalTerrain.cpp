@@ -1,4 +1,5 @@
 #include "mcp/fn/DescribeLocalTerrain.hpp"
+#include "camera/schema/FlightView.hpp"
 #include "mcp/fn/DescribeReading.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "voxel-grid/constant/VoxelScale.hpp"
@@ -37,6 +38,26 @@ json describeProjection(const engine::voxelView::Projection& projection) {
             {"heightPixels", projection.heightPixels}};
 }
 
+json describeFlight(const engine::camera::FlightView& flight) {
+    const auto& viewport = flight.viewport;
+    return {{"projection", "perspective"},
+            {"eyeMeters", coordinates(flight.eyeMeters)},
+            {"originMeters", coordinates(flight.originMeters)},
+            {"forward", coordinates(flight.forward)},
+            {"right", coordinates(flight.right)},
+            {"up", coordinates(flight.up)},
+            {"outward", coordinates(flight.outward)},
+            {"speedMetersPerSecond", flight.speedMetersPerSecond},
+            {"nearMeters", flight.nearMeters},
+            {"farMeters", flight.farMeters},
+            {"tangentHalfVertical", flight.tangentHalfVertical},
+            {"viewport",
+             {{"x", viewport.leftPixels},
+              {"y", viewport.topPixels},
+              {"width", viewport.widthPixels},
+              {"height", viewport.heightPixels}}}};
+}
+
 json describeRegions(const engine::voxelStream::Frame& terrain) {
     const auto& metrics = terrain.metrics;
     return {{"selection", std::to_string(terrain.selection)},
@@ -67,7 +88,14 @@ nlohmann::json describeLocalTerrain(const LocalTerrainFrame& local) {
         data["runIdentity"] = std::to_string(boundary.runIdentity);
         data["revision"] = std::to_string(boundary.revision);
     }
-    if (local.projection) {
+    if (local.flight) {
+        data.erase("spanMeters");
+        data.erase("focusMeters");
+        if (local.appearance && local.snapshot &&
+            local.flight->revision == engine::planetRun::describeRevision(*local.snapshot)) {
+            data["camera"] = describeFlight(*local.flight);
+        }
+    } else if (local.projection) {
         data["camera"] = describeProjection(*local.projection);
     }
     if (local.terrain) {

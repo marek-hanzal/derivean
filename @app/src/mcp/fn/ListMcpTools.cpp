@@ -109,9 +109,15 @@ json definitions() {
             "Apply one local terrain action. Use enabled to enter or return to the globe or cut, or enter at "
             "positionMeters. "
             "Orbit by horizontal and vertical radians, magnify by zoomFactor, or pan right and up in meters. "
-            "Use screen to select a native voxel, or daylight to change direct sunlight.",
+            "Use flight true to fly from the selected surface, false to return. In flight, turn right and up with "
+            "lookRadians, adjust speed by speedDoublings, or give signed forward, right and outward flySeconds. "
+            "Use screen to select a site, or daylight to change direct sunlight.",
             {{"enabled", boolean},
              {"positionMeters", position},
+             {"flight", boolean},
+             {"lookRadians", pair},
+             {"speedDoublings", number},
+             {"flySeconds", {{"type", "array"}, {"items", number}, {"minItems", 3}, {"maxItems", 3}}},
              {"orbitRadians", pair},
              {"zoomFactor", {{"type", "number"}, {"exclusiveMinimum", 0}}},
              {"panMeters", pair},
