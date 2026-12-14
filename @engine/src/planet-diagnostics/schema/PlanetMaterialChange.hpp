@@ -1,0 +1,14 @@
+#pragma once
+#include "matter/schema/ComponentMass.hpp"
+#include "planet-diagnostics/schema/HomogeneousMotion.hpp"
+#include <vector>
+
+namespace derivean::engine::planetDiagnostics {
+// Signed endpoint differences, in component-key order. No work, flux or subinterval balance is implied.
+struct PlanetMaterialChange {
+    std::vector<world::ComponentMass> componentMasses;
+    double internalEnergyJoules;
+    world::Vector3Double momentumKilogramMetersPerSecond;
+    HomogeneousMotion homogeneousMotion;
+};
+} // namespace derivean::engine::planetDiagnostics
