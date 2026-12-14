@@ -31,7 +31,7 @@ std::expected<ThermodynamicView, std::string> readThermodynamics(
 const thermodynamics::ThermodynamicState* stateAt(const ThermodynamicView& view,
                                                   const std::shared_ptr<const world::MaterialFields>& fields,
                                                   std::size_t point) {
-    if (!view || !fields || view->fields != fields || point >= view->states.value->size()) {
+    if (!view || !fields || view->fields != fields || !view->states.value || point >= view->states.value->size()) {
         return nullptr;
     }
     return &view->states.value->at(point);

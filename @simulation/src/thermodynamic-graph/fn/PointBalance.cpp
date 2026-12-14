@@ -58,6 +58,12 @@ std::tuple<PointSettlement, Decision<"transferValidity">> settlePointTransfers(c
     if (initial.value.size() != volumes.value.size()) {
         return reject("point balance requires one occupied volume per stock");
     }
+    for (std::size_t point = 0; point < initial.value.size(); ++point) {
+        const auto area = initial.value[point].area;
+        if (area != point) {
+            return reject(std::format("stock area {} does not match point {}", area, point));
+        }
+    }
     const auto minimum = [&](std::uint64_t area,
                              std::span<const world::ComponentMass> remaining) -> std::expected<double, std::string> {
         auto result = minimumEnergyJoules(laws, remaining);

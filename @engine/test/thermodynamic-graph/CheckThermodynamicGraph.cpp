@@ -2,6 +2,7 @@
 #include "ThermalCycle.hpp"
 #include "calculation-acceptance/Expect.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "thermodynamic-graph/schema/ThermodynamicReading.hpp"
 #include <chrono>
 #include <cstdio>
 
@@ -85,6 +86,8 @@ void checkIdentity(const ThermalFrame& initial, const ThermalFrame& heated, cons
     require(initial.stateAt(rebuilt->fields, 0) == &reading(initial, 0), "reindex invalidated unchanged point fields");
     const PointLaws laws{{material::ironLaw()}};
     require(!readThermodynamics(laws, {}), "missing world accepted");
+    const auto missing = std::make_shared<const ThermodynamicReading>(fields, BeforeTransfer{});
+    require(!stateAt(missing, fields, 0), "missing states supplied a temperature");
     const auto empty = world::assembleMaterialFields({}, fields->revision).value();
     const auto results = readThermodynamics(laws, empty);
     require(results && !stateAt(*results, empty, 0), "empty inventory reported a temperature");

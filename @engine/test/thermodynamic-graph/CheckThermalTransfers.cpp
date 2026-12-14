@@ -97,6 +97,23 @@ void checkTransfers(const ThermalFrame& initial) {
     const auto middle = interval::bindPosition(root, {1, 2}).value();
     const auto end = interval::bindPosition(root, {1, 1}).value();
 
+    auto swapped = stocks;
+    std::swap(swapped.value[0], swapped.value[1]);
+    const auto [misdirected, mismatch] =
+        settlePointTransfers(laws, volumes, swapped, PointTransfers{{{1, end, 0, 1, {{}, excessJoules}}}});
+    require(mismatch.value.action == CalculationAction::reject && misdirected.value.stocks.empty() &&
+                mismatch.value.reason.contains("stock area 1 does not match point 0") &&
+                !mismatch.value.reason.contains("initial point 0"),
+            "swapped stocks were used to diagnose an overdraft");
+
+    auto outside = stocks;
+    outside.value.back().area = 5;
+    const auto [invalid, unknown] =
+        settlePointTransfers(laws, volumes, outside, PointTransfers{{{1, end, transfer::externalArea, 5, {{}, 1}}}});
+    require(unknown.value.action == CalculationAction::reject && invalid.value.stocks.empty() &&
+                unknown.value.reason.contains("stock area 5 does not match point 1"),
+            "transfer accepted an area outside the point inventory");
+
     // The second request would undo the unsupported intermediate state exactly in real arithmetic.
     const PointTransfers hidden{{{1, middle, transfer::externalArea, 1, {{}, excessJoules}},
                                  {2, end, 1, transfer::externalArea, {{}, excessJoules}}}};
