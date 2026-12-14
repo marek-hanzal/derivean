@@ -56,7 +56,7 @@ void sideMiss(GraphicsDevice& graphics, bool inside) {
                 native[0], actual[0]);
     require(coarse != native && native != Color{}, "indistinguishable silhouette controls");
     requireSameColor(actual, inside ? coarse : native, 0, "side miss at the first native silhouette");
-    checkSelection(frame, view, !inside, inside);
+    checkSelection(frame, view, coverage, !inside, inside);
 }
 
 // Build true parallel slabs in (X,Z) with an affine shear of every tetrahedron.
@@ -134,7 +134,7 @@ void grazing(GraphicsDevice& graphics, bool inside, bool foreground) {
                 selected->sourcePoint, voxel->volumeContributionCount, coarse[0], native[0], actual[0]);
     require(coarse != native && native != Color{}, "indistinguishable grazing controls");
     requireSameColor(actual, foreground ? coarse : native, 0, "wrong layer at grazing incidence");
-    checkSelection(frame, view, !foreground);
+    checkSelection(frame, view, coverage, !foreground);
 }
 } // namespace
 
