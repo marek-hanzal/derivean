@@ -160,3 +160,89 @@ A separate check varied the two slopes independently over ¼, ⅞, 1, 1⅛
 and 2. Add (½−s)u to the upper X coordinates with u = −¼, −1/16, 0,
 1/16 or ¼ m. In both orders, require opposite normals with positive
 approach. Failures dropped from 94 of 250 evaluations to zero.
+
+## Two impacts under a change of frame
+
+Use opposite faces of unit right tetrahedra at Z = 1.5 ± h m, each
+approaching at 2 m/s. For step duration T, set h = 2T + 10pT²/(6m) in
+metres with the factors of unit leg length implicit. The pressure force
+at the tip is p times 1/6 m² in Z. Applying the isolated tetrahedron's
+[consistent inertia](motion-law.md#material-coordinates-and-inertia)
+to the zero-sum pressure load gives acceleration 20p/(6m) for those
+legs. This sets the initial gap close to the first step's displacement.
+The production calculation also includes self-gravity.
+
+* Gas control with T = 1/8192 s, m = 1 kg, U = 1 J, p = 4 Pa. Shift both
+  owners by (2,2,0) m. On `aaca96eb` the unshifted second step failed at
+  the subdivision limit. The full half-step predictor now finds a positive
+  fraction 1.07618196994616 × 10⁻²⁶ within the spatial resolution. The
+  same predictor shortened by 4096 gives 4.40804133796354 × 10⁻²³.
+* S04 control with T = 1 µs, m = 722.96618139221391 kg,
+  U = 2127681698.9937918 J, iron and forsterite mass fractions 0.3 and
+  0.7, nominal p = 27.246 GPa. These fixed inputs reproduce the original
+  collision. On `aaca96eb` the lower owner's corner 1 reached
+  −16.4549356867 m/s in Z after 2 µs. A common (2,2,0) m/s gave
+  −98.7366379224 m/s and (128,128,0) m/s failed the barycentric check.
+  Repeat with each boost, (64,64,0) m/s and a (2,2,0) m shift. At 64 m/s
+  the incident sites can lie inside the two edges. In the first predictor
+  used at the impact on `0828c134` the squared site displacements were
+  1.615 × 10⁻⁴⁰ and 2.197 × 10⁻⁴⁰ m², each below the squared tip
+  separation 3.812 × 10⁻⁴⁰ m². Requiring a vertex at one site missed
+  this pair. The two vertical edge velocities were −65.801988143 and
+  −65.801982283 m/s. Proving both edge incidences gave −65.8019807023
+  m/s at both corners, as without the boost. On `7b912916`, owner exchange
+  changed the X velocity after removing drift from 250.80398272558 to
+  250.77897969581 m/s. Both orders now gave 250.80398272558 m/s at
+  0 and 2 m/s common drift per horizontal component.
+
+At an interval boundary the first impact can fall at the exact end or within
+one position spacing of the next drift. Check the balances at each step.
+Compare the combined pressure impulse, final corner velocities, positions
+and internal energies after subtracting the common motion. Use the [layer checks](motion-layers.md#error-budgets-and-limits)
+arithmetic allowance 512ε on 4 m for the shifted geometry, the initial
+energy per owner, and 8 or 512 m/s for gas or S04. These powers of two
+cover the fixture's corner speeds including the imposed drift. Scale
+the impulse allowance by owner mass. Independent XY exchange symmetry
+requires equal vertical velocities at corners 1 and 2. This tests frame
+sensitivity at fixed resolution and does not establish a restitution
+coefficient for a real mixture.
+
+## Curvature at the gas step boundary
+
+Isolate the pre-impact gas law without gravity. Measure length in the initial leg L = 1 m.
+For the [ideal gas](credits.md#motion-controls) with γ = 5/3, pV = (γ−1)U and dU = −p dV
+give U/U₀ = (V/V₀)^(−2/3). Use the [pressure load and inertia](motion-law.md#pressure-and-body-forces)
+of [Dobrev et al., Eqs. 3.6–3.12 and Powell and Abel, Eq. 3.3](credits.md#planetary-motion). On a zero-sum pressure
+load the inverse mass is 20/m. Subtract the tip acceleration from each other corner.
+In the initial orthogonal leg frame the matrix A of relative edges obeys
+A″ = C (det A)^(−2/3) A⁻ᵀ (I + J), with J all ones and C = 20(γ−1)U₀/(mL²) = 40/3 s⁻².
+Permutation symmetry leaves one stretch a along (1,1,1) and a repeated transverse stretch b.
+Both start at one with zero derivative. Thus a″ = 4C a^(−5/3)b^(−4/3), b″ = C a^(−2/3)b^(−7/3).
+The half gap from uniform center translation and the relative tip position is
+h₀ − (2 m/s)t − L(a−1)/4, where h₀ uses the stored initial tip height.
+
+With u = Ct², positivity first bounds a by 1 and 1+2u, b by 1 and 1+u/2.
+Tangent lower bounds on the convex acceleration factors are 1−4u and 1−5u/2.
+Integrating twice yields a ≥ 1+2u−4u²/3 and b ≥ 1+u/2−5u²/24.
+Then 4u−6u² ≤ z = (5 log a + 4 log b)/3 ≤ 4u by x−x²/2 ≤ log(1+x) ≤ x for x ≥ 0.
+Using exp(−z) ≤ 1−z+z²/2 and integrating gives a ≤ 1+2u−4u²/3+28u³/15.
+The full gap at T lies in [2.6464420, 2.6464428] × 10⁻¹⁴ m. Bisecting the two
+polynomial bounds puts first contact 6.61072 to 6.61073 fs after T. This bounds
+the isolated gas model only. Linear collision detection sees the supplied chord.
+
+On macOS arm64 at `6b6ccc93`, use roots T+δ and T−δ and cap substeps at each
+root's duration divided by N = 1, 2, 4 or 8. At δ = 0 the coarse run stored both
+tip heights at 1.5 m. After translation the tips coincided and the first impulse
+fell at T. Without translation a positive gap remained. The tip Z speeds at T
+were −2.001628 and +2.001628 m/s, respectively. Both gave −1.997830 m/s at 2T.
+For N = 2, 4 and 8 the full gaps at T were 1.954, 2.487 and 2.576 × 10⁻¹⁴ m
+in both frames, including gravity. With δ = ±2⁻⁴⁰ s all first roots approached
+for negative δ and rebounded for positive δ. Continuing from negative δ or
+from refined δ = 0 rejected 14 of 24 trials on pressure work. At N = 4, δ = 0,
+`3b637b4d` gave ΔV = +1.02013 × 10⁻¹⁷ m³ from the exact unrounded motion of
+owner zero and −1.51033 × 10⁻¹⁷ m³ from the stored corners. The discrepancy
+arises during storage. The curved reference does not authorize an earlier impulse.
+
+For δ = ±2⁻²⁸ s all 16 continuations passed their balances. At N = 4 and negative δ,
+the translated corner 1 differed in Z velocity by 8.63 × 10⁻⁷ m/s at 2T. The squared relocation
+of one edge site was 1.0000000000000295 times the squared tip separation, excluding the corner candidate.
