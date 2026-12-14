@@ -2,37 +2,31 @@
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-field/fn/MaterialField.hpp"
 #include "matter/fn/MaterialFields.hpp"
+#include "planet-diagnostics/fn/AccumulateDifference.hpp"
 #include "planet-diagnostics/fn/SumVector.hpp"
+#include <algorithm>
 #include <cmath>
 
 namespace derivean::engine::planetDiagnostics::detail {
 namespace {
-bool accumulateMotion(const world::MaterialFields& fields, double sign, world::CompensatedSum& kineticEnergy,
-                      VectorSum& angularMomentum) {
-    for (std::size_t owner = 0; owner < fields.extents.size(); ++owner) {
-        const auto momentum = fields.momentumKilogramMetersPerSecond[owner];
-        if (momentum == world::Vector3Double{}) {
-            continue;
-        }
-        const double mass = world::componentMassKilograms(world::pointComponents(fields, owner));
-        const world::Vector3Double velocity{momentum.coordinateX / mass, momentum.coordinateY / mass,
-                                            momentum.coordinateZ / mass};
-        // The same uniform-parcel kinetic integral as Ketcheson, LeVeque and del Razo, chapter 9
-        // (docs/credits.md#sample-execution-and-transfers).
-        const double ownerEnergy = world::computeDotProduct(world::scaleVector(momentum, 0.5), velocity);
-        if (!(ownerEnergy > 0) || !std::isfinite(ownerEnergy)) {
-            return false;
-        }
-        // Constant momentum density integrates its moment at the volume centroid (docs/interaction-transfer.md).
-        const auto centroid = world::volumeCentroid(fields.extents[owner]);
-        const auto ownerAngularMomentum = world::computeCrossProduct(centroid, momentum);
-        if (!world::finitePosition(ownerAngularMomentum)) {
-            return false;
-        }
-        world::accumulate(kineticEnergy, sign * ownerEnergy);
-        accumulateVector(angularMomentum, ownerAngularMomentum, sign);
+std::expected<HomogeneousMotion, std::string_view> ownerMotion(const world::MaterialFields& fields, std::size_t owner) {
+    const auto momentum = fields.momentumKilogramMetersPerSecond[owner];
+    if (momentum == world::Vector3Double{}) {
+        return HomogeneousMotion{};
     }
-    return true;
+    const double mass = world::componentMassKilograms(world::pointComponents(fields, owner));
+    const world::Vector3Double velocity{momentum.coordinateX / mass, momentum.coordinateY / mass,
+                                        momentum.coordinateZ / mass};
+    // The same uniform-parcel kinetic integral as Ketcheson, LeVeque and del Razo, chapter 9
+    // (docs/credits.md#sample-execution-and-transfers).
+    const double ownerEnergy = world::computeDotProduct(world::scaleVector(momentum, 0.5), velocity);
+    // Constant momentum density integrates its moment at the volume centroid (docs/interaction-transfer.md).
+    const auto centroid = world::volumeCentroid(fields.extents[owner]);
+    const auto ownerAngularMomentum = world::computeCrossProduct(centroid, momentum);
+    if (!(ownerEnergy > 0) || !std::isfinite(ownerEnergy) || !world::finitePosition(ownerAngularMomentum)) {
+        return std::unexpected("An owner motion integral is outside the representable range");
+    }
+    return HomogeneousMotion{ownerEnergy, ownerAngularMomentum};
 }
 } // namespace
 
@@ -43,9 +37,17 @@ std::expected<HomogeneousMotion, std::string_view> readHomogeneousMotion(const w
     }
     world::CompensatedSum kineticEnergy;
     VectorSum angularMomentum;
-    if ((start && !accumulateMotion(*start, -1, kineticEnergy, angularMomentum)) ||
-        !accumulateMotion(end, 1, kineticEnergy, angularMomentum)) {
-        return std::unexpected("An owner motion integral is outside the representable range");
+    const auto startCount = start ? start->extents.size() : 0;
+    const auto endCount = end.extents.size();
+    for (std::size_t owner = 0; owner < std::max(startCount, endCount); ++owner) {
+        const auto opening = owner < startCount ? ownerMotion(*start, owner) : HomogeneousMotion{};
+        const auto closing = owner < endCount ? ownerMotion(end, owner) : HomogeneousMotion{};
+        if (!opening || !closing) {
+            return std::unexpected(!opening ? opening.error() : closing.error());
+        }
+        accumulateDifference(kineticEnergy, opening->kineticEnergyJoules, closing->kineticEnergyJoules);
+        accumulateVectorDifference(angularMomentum, opening->angularMomentumKilogramMetersSquaredPerSecond,
+                                   closing->angularMomentumKilogramMetersSquaredPerSecond);
     }
     const HomogeneousMotion result{world::combined(kineticEnergy), combinedVector(angularMomentum)};
     if (!std::isfinite(result.kineticEnergyJoules) ||

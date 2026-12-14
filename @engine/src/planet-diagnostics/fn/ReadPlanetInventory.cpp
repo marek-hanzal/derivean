@@ -11,6 +11,9 @@ namespace {
 std::expected<double, std::string_view> readPotentialEnergy(
     const simulation::gravity::GravityMechanics& mechanics,
     const std::shared_ptr<const world::MaterialFields>& fields) {
+    if (fields->extents.empty()) {
+        return std::unexpected("S05 gravitational potential requires occupied S01 material");
+    }
     if (!mechanics.field || mechanics.field->fields != fields || mechanics.volumes.size() != fields->extents.size() ||
         mechanics.field->massesKilograms.size() != fields->extents.size()) {
         return std::unexpected("S05 gravity column does not belong to the committed S01 inventory");
