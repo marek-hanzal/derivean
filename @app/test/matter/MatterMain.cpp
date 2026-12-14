@@ -1,6 +1,7 @@
 #include "GravityReport.hpp"
 #include "SectionReport.hpp"
 #include "ThermalViews.hpp"
+#include "hydrostatic/Report.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -20,6 +21,11 @@ int main(int count, char** arguments) {
             std::fprintf(stderr, "Expected two PNG destinations and video support. %s\n", SDL_GetError());
             return 1;
         }
+        if (std::string_view(arguments[1]) == "--hydrostatic-refined") {
+            const bool saved = saveHydrostaticReport(arguments[2], 2);
+            SDL_Quit();
+            return saved ? 0 : 1;
+        }
         checkSectionProjection();
         checkThermalProjection();
         const auto layers = buildSeparatedLayers();
@@ -29,10 +35,12 @@ int main(int count, char** arguments) {
         const auto executionPath = std::filesystem::path(arguments[1]).replace_extension("execution.png").string();
         const auto thermalPath = std::filesystem::path(arguments[1]).replace_extension("thermal.png").string();
         const auto gravityPath = std::filesystem::path(arguments[1]).replace_extension("gravity.png").string();
-        const bool passed =
-            saveSections(section, arguments[1]) && saveSections(measureSections(layers, 0), arguments[2]) &&
-            saveSections(section, graphPath.c_str(), &evidence) && saveExecutionSection(executionPath.c_str()) &&
-            saveThermalCycle(thermalPath.c_str()) && saveGravityCycle(gravityPath.c_str());
+        const auto hydrostaticPath = std::filesystem::path(arguments[1]).replace_extension("hydrostatic.png").string();
+        const bool passed = saveSections(section, arguments[1]) &&
+                            saveSections(measureSections(layers, 0), arguments[2]) &&
+                            saveSections(section, graphPath.c_str(), &evidence) &&
+                            saveExecutionSection(executionPath.c_str()) && saveThermalCycle(thermalPath.c_str()) &&
+                            saveGravityCycle(gravityPath.c_str()) && saveHydrostaticReport(hydrostaticPath.c_str(), 1);
         SDL_Quit();
         return passed ? 0 : 1;
     } catch (const std::exception& failure) {

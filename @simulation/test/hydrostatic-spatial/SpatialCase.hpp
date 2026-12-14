@@ -62,14 +62,19 @@ inline SpatialCase assemble(const hydrostatic::RadialInput& input, unsigned refi
     for (const auto& shell : radial->shells) {
         layers.push_back({shell.components, shell.volumeCubicMeters, shell.internalEnergyJoules});
     }
-    auto geometry = checked(hydrostatic::buildHydrostaticGeometry(layers, refinement, radial->radiusMeters), name);
-    if (radial->shells.empty() || geometry.points.size() != (3 * layers.size() - 2) * (20U << (2 * refinement)) ||
-        geometry.points.size() != geometry.layerByPoint.size()) {
+    auto geometry = hydrostatic::buildHydrostaticGeometry(layers, refinement, radial->radiusMeters);
+    if (!geometry) {
+        const auto& error = geometry.error();
+        const auto location = error.layer ? std::format(" layer {}", *error.layer) : "";
+        throw std::runtime_error(std::format("{}{} geometry failed: {}", name, location, error.reason));
+    }
+    if (radial->shells.empty() || geometry->points.size() != (3 * layers.size() - 2) * (20U << (2 * refinement)) ||
+        geometry->points.size() != geometry->layerByPoint.size()) {
         throw std::runtime_error(name + " inconsistent geometry size");
     }
-    auto matter = checked(world::makeMatterView(geometry.points, 1, geometry.layout), name);
+    auto matter = checked(world::makeMatterView(geometry->points, 1, geometry->layout), name);
     auto recovered = recover(*matter->fields);
-    return {name, std::move(*radial), std::move(matter), std::move(geometry.layerByPoint), std::move(recovered)};
+    return {name, std::move(*radial), std::move(matter), std::move(geometry->layerByPoint), std::move(recovered)};
 }
 
 inline std::vector<double> recoveredPressures(std::span<const thermodynamics::ThermodynamicState> recovered) {
