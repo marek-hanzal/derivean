@@ -1,0 +1,63 @@
+# Equilibrium of condensed material at one point
+
+[The point](matter.md#committed-inventory) supplies component masses in kg, occupied volume in m³ and signed internal energy in J. All present components share pressure and temperature inside that point. Each point has its own equilibrium even when a grid cell contains several points. The calculation reads no point velocity, gap volume, other point or previous phase fraction.
+
+Assume immiscible components in local mechanical and thermal equilibrium with no chemical reaction, excess volume, interface energy or entropy of mixing. This is a closure for unresolved material. It cannot describe separate component temperatures, kinetic delay, phase segregation or chemical partition between components. The component law owns any internal changes of composition within its effective phases. Use the same energy and entropy references for all states of that component. Shifting component `i` by a constant specific energy `cᵢ` requires shifting the input energy by `mᵢ cᵢ` as well. A shift applied to just one phase would change the energy of transformation.
+
+For each component, let `vᵢ, uᵢ, sᵢ` denote specific volume, internal energy and entropy. Use the [equilibrium identities](credits.md#equilibrium-of-condensed-mixtures) twice, between components and across coexistence inside a component.
+
+- `M = Σ mᵢ`, `V = Σ mᵢ vᵢ`, `U = Σ mᵢ uᵢ`, `s = (Σ mᵢ sᵢ)/M`, `ρ = M/V`.
+- At a discontinuity use the upper state's mass share to weight both endpoint inventories at the very same pressure and temperature. A branch can already contain melt. A transition inside the solid can leave the liquid mass unchanged.
+- Enthalpy is `H = U + pV`. At constant pressure `ΔU = ΔH − p ΔV`. The specific internal energies include the phase change once. On an isochore external volume work is zero and the pressure can change.
+
+## Recovering pressure and temperature
+
+The [public interface](thermodynamics.md#solving-and-publication) accepts positive masses in any order. Ignore zero entries after checking mass signs and key uniqueness. Order the rest by key and use [compensated totals](matter.md#intersections-and-balances). Compute the smaller phase mass directly and the other by subtraction. A nonzero phase or component whose volume cannot be represented fails the query.
+
+[Initialization](../@simulation/src/mixture/fn/InitializeMixture.cpp) validates supplied fractions against the complete endpoints. When they differ, the upper share is `(requested − lower)/(upper − lower)`. The remaining constraint is on total internal energy. Order the free endpoints by energy, which can differ from their order on heating. An interior target resolves one nonzero jump. Two free jumps or equal energies can leave multiple splits. A target at an extreme fixes every nonzero jump at its corresponding limit. Check any redundant energy constraint to 16 binary64 epsilons of the summed absolute contributions for multiplication, interpolation and cancellation. The explicit 0 Pa condensed reference is a separate initialization purpose. It cannot certify any occupied state.
+
+[Recovery](../@simulation/src/mixture/fn/RecoverMixture.cpp) uses only occupied domains and the two extensive inputs `V*, U*`. At each pressure the [inner solve](../@simulation/src/mixture/fn/Isobar.cpp) sets `(U − U*) + p (V − V*) = 0`. It visits the shared temperature bounds and the ordered union of transition temperatures. Between transitions it assumes positive heat capacity at constant pressure. At a jump, allocate the required enthalpy among whole component endpoints. With two simultaneous jumps, allocating first to the smallest and largest `ΔV/ΔH` gives the limiting volumes at that enthalpy. Interpolate the two allocations to match the requested volume when independent. A tie or more free shares can leave an ambiguity. The solver reports unresolved keys instead of choosing a split.
+
+The outer solve requires `V − V* = 0`. On the inner solution the first law gives `T dS = (V* − V) dp`, so at a root the slope of the volume residual is the constant-entropy volume derivative. Require stable compressible branches and a single connected solution region. Two satisfiable pressure endpoints are ambiguous. A missing law evaluation inside a covered bracket stops the search. If both pressure ends lack an enthalpy solution, probe interior subdivisions through 32 equal intervals. When the temperature bounds themselves can be evaluated, their volumes can guide subdivision even when the requested enthalpy lies outside. A limited trial can never supply the answer. A narrow or disconnected validity region can evade this bounded search. An unsuccessful search establishes no equilibrium outside the sampled domain.
+
+Use [bracketed linear interpolation](credits.md#equilibrium-of-condensed-mixtures) with bisection every fourth trial or when an interpolant would fail to advance. The work limits of 224 temperature and 256 pressure trials allow 56 and 64 forced halvings. Neither the work limit nor a small bracket suffices for acceptance. Require the volume sum within 32 binary64 epsilons of the input and the internal energy sum within 256 epsilons of the largest of the absolute input energy, summed absolute contributions and `pV*`. These allowances include compensated accumulation, pressure work and interpolation, with no fixed mass cutoff. The inner residual uses half the latter budget. For adjacent temperatures the inner calculation also allows 16 epsilons of the branch residual scale to resolve cancellation near a reference zero. The final pressure check still enforces both balances. Return the original inventory values after verification, so repeated queries cannot accumulate roundoff in the point.
+
+## Independent checks
+
+The [hand calculation](credits.md#equilibrium-of-condensed-mixtures) uses one point on a coexistence curve. At 100 MPa the specific volume increases from 300 to 350 cm³/kg. For 1 kg, expansion takes 5 kJ from 400 kJ of latent enthalpy, leaving 395 kJ of internal energy. With upper mass share 1/2, the liquid occupies 175 of 325 cm³, or 7/13, and the internal energy increase is 197.5 kJ. Reversing the sequence returns to 0 J and 300 cm³. These numbers specify no behavior away from this boundary.
+
+### Compressible analytic example
+
+Use separate invented laws solely in the [CPU tests](../@simulation/test/mixture/Compressible.cpp), spanning 0.1 MPa to 4 GPa and 1000 to 3000 K. For the algebra below use GPa, cm³/kg, K and kJ/kg, so the numerical product of pressure and specific volume is specific energy. Define `q = p − 0.25`, `θ = T − 2000`. One consistent specific Gibbs potential per branch is
+
+```
+g = u₀ + 0.25 v₀ + v₀ q − a q²/2 + b q θ + c [θ − T ln(T/2000)]
+  + x [d q − L (T − Tₘ₀)]
+```
+
+Here `x` is the liquid mass fraction, `L` is the entropy jump in kJ/(kg K), and `d` is the volume jump. The two branches have equal potential at `T = Tₘ₀ + d q / L`. Differentiation gives `v = v₀ − a q + b θ + d x`, `s = c ln(T/2000) − b q + L x`, `u = g + Ts − pv`. Expanding the last identity gives `u = u₀ + (c − 0.25 b) θ + (0.25 a − 2000 b) q + a q²/2 − b q θ + x (L Tₘ₀ − 0.25 d)`. Compressibility is positive and `cᵥ = c − T b²/a > 0` on both test branches.
+
+| Law | v₀ | a | b | c | u₀ | Tₘ₀ | d | L |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | 250 | 5 | 0.01 | 1 | 0 | 2000 | 20 | 0.2 |
+| B | 120 | 3 | 0.005 | 0.75 | −100 | 2300 | 4 | 0.16 |
+
+For 1 kg of A initially solid at 250 cm³, 0 J, 0.25 GPa and 2000 K, add 197.5 kJ at fixed volume. On coexistence `θ = 100 q`, giving `x = q/5` from volume and `1.5 q² + 160 q = 197.5` from energy. The admissible root is `q = (√26785 − 160)/3`. It predicts 1.470411827847958 GPa, 2122.041182784796 K and liquid mass fraction 0.244082365569592. These expectations come from eliminating the two unknowns directly.
+
+### Sensitivity to the additive approximation
+
+Mix 0.7 kg of A and 0.3 kg of B with A on its coexistence curve and B solid. The independent reductions are `V = 211 − 3.55 q + 14 x` cm³ and `U = −30 + 76.3875 q + 1.35 q² + 276.5 x` kJ. Starting from 214.825 cm³ and 119.13125 kJ, assign a hypothetical constant excess to the mixture at the same fixed composition. Subtract that excess from the respective target for the additive terms and solve the resulting quadratic.
+
+| Excess volume (cm³) | Excess energy (kJ) | Pressure (GPa) | Temperature (K) | Liquid mass share in A |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 0 | 0.750000000 | 2050.000000 | 0.400000000 |
+| 1 | 0 | 0.883418798 | 2063.341880 | 0.362402624 |
+| 0 | 1 | 0.743235970 | 2049.323597 | 0.398284835 |
+
+The offsets are controlled perturbations. They show that a small unmodeled volume can change pressure and phase allocation at fixed inventory. They supply no measured uncertainty for a real mixture. The analytic controls test the numerical balances separately from independent material validation in [S04](https://github.com/marek-hanzal/derivean/issues/468).
+
+## Numerical scope
+
+Run `mise run test-core --only mixture` with the common suite registration. In the 1 kg tests, tolerances of 0.002 Pa, 2 × 10⁻⁸ K and 10⁻¹⁰ in mass fraction allow propagation of the residual budgets through the analytic compliance, heat capacity and latent jumps with margin for binary64 cancellation. For example, 32 epsilons of 250 cm³ divided by 3 cm³/(kg GPa) for 1 kg gives about 0.0006 Pa. The hand calculation allows 10⁻¹² cm³ and 10⁻⁹ J for direct arithmetic. These tolerances concern numerical resolution only.
+
+A separate round-trip sweep uses B mass fractions 0, 10⁻¹², 0.3 and 1, total mass 1 kg, and 41 linearly spaced pressures including both bounds. At each pressure try 41 temperatures from 1000 to 3000 K in steps of 50 K plus the two transition temperatures. Assign liquid mass fraction 0.33333 at any active discontinuity. With the test laws above, 7052 forward and inverse pairs on macOS arm64 reached maximum absolute discrepancies of 0.000397 Pa and 2.10 × 10⁻¹¹ K (rounded up). This checks numerical consistency only. Temperature limits, latent heat and pressure dependence for real materials require separate evidence.
