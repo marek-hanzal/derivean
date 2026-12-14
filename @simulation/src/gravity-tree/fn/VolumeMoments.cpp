@@ -124,6 +124,16 @@ void prepareNode(GravityNode& node, std::span<const GravityBody> bodies) {
     }
     node.anchorMeters = anchor;
     node.centerOffsetMeters = scaleVector(resultant(offsets), 1 / combined(mass));
+    // Removing the orbital arm amplifies rounding by offset / member radius.
+    // Open before this consumes the numerical allowance in docs/gravity-tree.md.
+    constexpr double maximumArmRatio = 0x1p22;
+    for (auto index : node.members) {
+        const auto& body = bodies[index];
+        const double limit = maximumArmRatio * body.radiusMeters;
+        if (computeVectorLengthSquared(relativeCentroid(body, node)) > limit * limit) {
+            return;
+        }
+    }
     for (auto index : node.members) {
         const auto& body = bodies[index];
         const auto corners = relativeCorners(body, node);

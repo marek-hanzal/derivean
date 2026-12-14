@@ -149,9 +149,31 @@ void checkWork(int& failures, const Bodies& bodies, const CrossIntegral& result)
     requireSimulationNear(failures, "wedge 0, energy derivative about centroid Z", result.torques.front().coordinateZ,
                           torque, 5e-11, "N m");
 }
+
+void checkMomentConditioning(int& failures) {
+    auto mixed = threeVolumes(3.125);
+    for (auto& body : mixed) {
+        body.massKilograms *= 1e15;
+        body.centroidMeters = scaleVector(body.centroidMeters, 1e6);
+        body.radiusMeters *= 1e6;
+        for (auto& corner : body.centeredVolume.cornersMeters) {
+            corner = scaleVector(corner, 1e6);
+        }
+    }
+    auto& inclusion = mixed.front();
+    inclusion.centroidMeters = {1, 1, 1};
+    inclusion.massKilograms *= 1e-36;
+    inclusion.radiusMeters *= 1e-12;
+    for (auto& corner : inclusion.centeredVolume.cornersMeters) {
+        corner = scaleVector(corner, 1e-12);
+    }
+    requireSimulationCondition(failures, !mutual(mixed),
+                               "micrometre wedge in a megametre group must open before moment transfer");
+}
 } // namespace
 
 void checkGravityMultipoles(int& failures) {
+    checkMomentConditioning(failures);
     auto moved = threeVolumes(3.125);
     const auto original = mutual(moved).value();
     for (auto& body : moved) {
