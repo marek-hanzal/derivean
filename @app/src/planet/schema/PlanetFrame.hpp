@@ -1,5 +1,6 @@
 #pragma once
 #include "planet-run/service/PlanetRun.hpp"
+#include "planet-storage/schema/Operation.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include <SDL3/SDL_rect.h>
 
@@ -13,5 +14,6 @@ struct PlanetFrame {
     SDL_Rect viewport{};
     double aspectRatio = 1.6;
     bool inspectorVisible = false;
+    std::optional<engine::planetStorage::Operation> storageOperation;
 };
 } // namespace derivean::application
