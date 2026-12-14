@@ -67,7 +67,17 @@ PlanetControl::Result PlanetControl::setView(engine::planetView::View view) {
     if (!status.snapshot) {
         return std::unexpected("No planet available.");
     }
-    engine::planetView::adjustSectionZoom(planetSource(*status.snapshot), view_, view);
+    const auto source = planetSource(*status.snapshot);
+    // A queued cut or turn may already differ from the image used for a click.
+    if (view.section && view.selection &&
+        (!view_.selection || view.selection->positionMeters != view_.selection->positionMeters)) {
+        auto section = engine::planetView::makeSection(source, view, view.section->angleRadians);
+        if (!section) {
+            return std::unexpected(section.error());
+        }
+        view.section = *section;
+    }
+    engine::planetView::adjustSectionZoom(source, view_, view);
     auto frame = buildFrame(std::move(status), view, viewport(), inspectorVisible_ && !helpVisible_);
     if (!frame) {
         return std::unexpected(frame.error());

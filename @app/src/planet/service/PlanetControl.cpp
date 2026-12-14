@@ -23,6 +23,7 @@ PlanetControl::Result PlanetControl::start(engine::planetRun::Configuration conf
     auto result = run_.start(configuration);
     if (result) {
         view_ = {};
+        helpVisible_ = false;
         prepared_.reset();
         submitted_.reset();
     }
