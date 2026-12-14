@@ -125,7 +125,12 @@ std::expected<void, MotionError> resolveMotionContacts(const world::MatterView& 
         }
         return {};
     }
-    return std::unexpected(MotionError{"contact normal iterations did not converge", contacts.front().firstPoint});
+    return std::unexpected(MotionError{"contact normal iterations did not converge",
+                                       contacts.front().firstPoint,
+                                       0,
+                                       {},
+                                       false,
+                                       contacts.front().timeFraction > 0});
 } catch (const std::bad_alloc&) {
     return std::unexpected(MotionError{"insufficient storage for contact impulse"});
 } catch (const std::length_error&) {

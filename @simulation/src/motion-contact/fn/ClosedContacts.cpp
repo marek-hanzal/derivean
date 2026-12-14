@@ -93,7 +93,8 @@ std::expected<std::vector<ContactPatch>, MotionError> closedContacts(
             auto rows =
                 contactConstraints(matter, impact, trajectoryEnd, mesh.components[first] == mesh.components[second]);
             if (!rows || rows->empty()) {
-                return std::unexpected(rows ? MotionError{"contact requires a shorter drift", first} : rows.error());
+                return std::unexpected(rows ? MotionError{"contact requires a shorter drift", first, 0, {}, false, true}
+                                            : rows.error());
             }
             patches.push_back({impact, std::move(*rows), true});
         }
