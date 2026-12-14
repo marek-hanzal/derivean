@@ -7,7 +7,7 @@
 
 namespace derivean::engine::test::interaction {
 inline constexpr world::SpaceBox pressureRegion{{1, 0, -2}, {5, 3, 2}};
-inline constexpr double pressurePascals = 100;
+inline constexpr int pressurePascals = 100;
 inline constexpr double pressureFixtureGapMeters = 1.0 / 64;
 
 struct PressureBodyReference {
