@@ -18,7 +18,7 @@ int main(int argumentCount, char** argumentValues) {
     }
 
     const bool offscreenOnly = onlySuite && std::strcmp(onlySuite, "voxel-terrain") == 0;
-    if (!SDL_Init(offscreenOnly ? 0 : SDL_INIT_VIDEO)) {
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "[test-gpu] SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
