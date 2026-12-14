@@ -1,0 +1,133 @@
+#include "voxel-render/service/FlightResources.hpp"
+#include "device/fn/UploadDeviceResources.hpp"
+#include "voxel-render/fn/ClipFlightRegion.hpp"
+#include "voxel-render/schema/FlightTerrain.hpp"
+#include <span>
+
+namespace derivean::render {
+namespace {
+// Bound one visible publication including the optional second D32 attachment and native atlas.
+constexpr std::size_t budgetBytes = 256 * 1024 * 1024;
+constexpr std::size_t maximumBuffers = 16384;
+
+std::shared_ptr<SDL_GPUTexture> allocateNativeDepth(SDL_GPUDevice* device, unsigned width, unsigned height) {
+    SDL_GPUTextureCreateInfo description{};
+    description.type = SDL_GPU_TEXTURETYPE_2D;
+    description.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    description.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+    description.width = width;
+    description.height = height;
+    description.layer_count_or_depth = 1;
+    description.num_levels = 1;
+    description.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    return {SDL_CreateGPUTexture(device, &description), [device](SDL_GPUTexture* texture) {
+                if (texture) {
+                    SDL_ReleaseGPUTexture(device, texture);
+                }
+            }};
+}
+} // namespace
+
+void FlightResources::clear() noexcept {
+    buffers.clear();
+    previousView.reset();
+    depth.reset();
+    comparison.reset();
+    lastTransfer = {};
+}
+
+bool FlightResources::update(SDL_GPUDevice* device, const FlightTerrain& terrain,
+                             const engine::camera::FlightView& view, unsigned width, unsigned height) {
+    FlightTransfer transfer{};
+    const bool native = terrain.native && !terrain.native->faces.empty();
+    if (native) {
+        if (!height || !width || width > budgetBytes / sizeof(float) / height) {
+            return SDL_SetError("Native flight depth exceeds the terrain budget");
+        }
+        transfer.residentBytes = width * height * sizeof(float) +
+                                 terrain.native->faces.size() * sizeof(VoxelFaceInstance) +
+                                 terrain.native->materialTexels.size() * sizeof(float);
+    }
+    if (terrain.regions.size() > maximumBuffers || transfer.residentBytes > budgetBytes) {
+        return SDL_SetError("Flight terrain exceeds the device budget");
+    }
+    const bool sameView =
+        previousView && previousView->eyeMeters == view.eyeMeters && previousView->forward == view.forward &&
+        previousView->right == view.right && previousView->up == view.up &&
+        previousView->tangentHalfVertical == view.tangentHalfVertical && previousView->viewport == view.viewport &&
+        previousView->nearMeters == view.nearMeters && previousView->farMeters == view.farMeters;
+    // Only a complete publication replaces the resident set. No age or camera key proves material equality.
+    Buffers next;
+    next.reserve(terrain.regions.size());
+    for (const auto& region : terrain.regions) {
+        if (!region || !region->source || region->triangles.empty() || next.contains(region)) {
+            return SDL_SetError("Invalid flight terrain region");
+        }
+        const auto found = buffers.find(region);
+        const bool relative = sameView && found != buffers.end() ? found->second.eyeRelative
+                                                                 : requiresEyeCoordinates(view, *region->source);
+        const auto remaining = (budgetBytes - transfer.residentBytes) / sizeof(FlightTriangle);
+        if (found != buffers.end() && (sameView || (!relative && !found->second.eyeRelative))) {
+            if (found->second.count > remaining) {
+                return SDL_SetError("Flight terrain exceeds the device budget");
+            }
+            next.emplace(region, found->second);
+            transfer.residentBytes += found->second.count * sizeof(FlightTriangle);
+            ++transfer.reusedRegions;
+            continue;
+        }
+        const auto clipped = relative ? clipFlightRegion(view, *region) : std::vector<FlightTriangle>{};
+        const auto& triangles = relative ? clipped : region->triangles;
+        if (triangles.size() > remaining) {
+            return SDL_SetError("Flight terrain exceeds the device budget");
+        }
+        FlightBuffer buffer{{}, static_cast<std::uint32_t>(triangles.size()), relative};
+        if (!triangles.empty()) {
+            const auto bytes = std::as_bytes(std::span(triangles));
+            auto* uploaded = device::uploadVertexBuffer(device, bytes);
+            if (!uploaded) {
+                return false;
+            }
+            buffer.handle = {uploaded, [device](SDL_GPUBuffer* handle) {
+                                 SDL_ReleaseGPUBuffer(device, handle);
+                             }};
+            transfer.uploadedBytes += bytes.size();
+            transfer.residentBytes += bytes.size();
+            ++transfer.uploadedRegions;
+        }
+        next.emplace(region, std::move(buffer));
+    }
+    if (native && !comparison) {
+        SDL_GPUSamplerCreateInfo sampler{};
+        sampler.enable_compare = true;
+        sampler.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
+        sampler.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        auto* created = SDL_CreateGPUSampler(device, &sampler);
+        if (!created) {
+            return false;
+        }
+        comparison = {created, [device](SDL_GPUSampler* handle) {
+                          SDL_ReleaseGPUSampler(device, handle);
+                      }};
+    }
+    if (native && (!depth || depthWidth != width || depthHeight != height)) {
+        auto replacement = allocateNativeDepth(device, width, height);
+        if (!replacement) {
+            return false;
+        }
+        depth = std::move(replacement);
+        depthWidth = width;
+        depthHeight = height;
+    } else if (!native) {
+        depth.reset();
+    }
+    transfer.releasedRegions = buffers.size() - transfer.reusedRegions;
+    if (!sameView) {
+        previousView = std::make_shared<const engine::camera::FlightView>(view);
+    }
+    buffers.swap(next);
+    lastTransfer = transfer;
+    return true;
+}
+} // namespace derivean::render

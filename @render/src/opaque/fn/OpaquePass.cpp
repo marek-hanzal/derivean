@@ -49,7 +49,7 @@ SDL_GPURenderPass* beginOpaquePass(SDL_GPUCommandBuffer* commands, SDL_GPUTextur
     depth.texture = depthTarget;
     depth.clear_depth = depthOrder == DepthOrder::nearAtOne ? 0 : 1;
     depth.load_op = SDL_GPU_LOADOP_CLEAR;
-    depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
+    depth.store_op = depthOrder == DepthOrder::nearAtOne ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
     return SDL_BeginGPURenderPass(commands, &color, 1, &depth);
 }
 

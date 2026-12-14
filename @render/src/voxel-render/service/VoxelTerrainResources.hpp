@@ -1,5 +1,5 @@
 #pragma once
-#include <SDL3/SDL_gpu.h>
+#include "voxel-render/service/FlightResources.hpp"
 #include <memory>
 
 namespace derivean::render {
@@ -17,6 +17,12 @@ class VoxelTerrainResources {
     [[nodiscard]] bool update(SDL_GPUDevice* device, const std::shared_ptr<const VoxelTerrain>& terrain);
     void clear() noexcept;
 
+    [[nodiscard]] FlightResources& flight() noexcept {
+        return flightResources;
+    }
+
+    [[nodiscard]] bool updateNative(SDL_GPUDevice* device, const std::shared_ptr<const VoxelTerrain>& terrain);
+
     [[nodiscard]] SDL_GPUBuffer* faces() const noexcept {
         return faceBuffer;
     }
@@ -26,6 +32,8 @@ class VoxelTerrainResources {
     }
 
   private:
+    void clearNative() noexcept;
+    FlightResources flightResources;
     SDL_GPUDevice* owner = nullptr;
     SDL_GPUBuffer* faceBuffer = nullptr;
     SDL_GPUTexture* materialTexture = nullptr;
