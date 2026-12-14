@@ -26,6 +26,7 @@ constexpr GpuContractSuite suites[]{
     {"desktop", "desktop", runDeviceContract<verifyDesktop>},
     {"globe", "globe", runDeviceContract<verifyGlobe>},
     {"globe-occlusion", "globeOcclusion", runDeviceContract<verifyGlobeOcclusion>},
+    {"flight-terrain", "flightTerrain", runDeviceContract<verifyFlightTerrain>},
     {"voxel-terrain", "voxelTerrain", runDeviceContract<verifyVoxelTerrain>},
     {"dry-basin", "dryBasin", runDeviceContract<verifyDryBasin>},
 };
