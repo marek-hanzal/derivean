@@ -1,0 +1,160 @@
+# Multiple impacts and resting contact
+
+The [moving support](motion-contact.md) supplies a position, a normal and
+a time on the same straight corner paths used by the pressure step.
+The two sides retain their own materials, energies and corner velocities.
+A point or edge can block penetration without adding area or joining nodes.
+
+## One instant, several constraints
+
+Collect every owner pair with the earliest rational sample fraction.
+The representable lower time alone cannot identify simultaneous hits.
+At a validated endpoint, for a contact at the start, or when an impulse
+activates a neighbour, include every exact closed support outside shared
+mesh faces. Sort supports by the ordered corner positions of the two
+volumes. A connected conforming mesh can omit this search only with the
+[whole mesh certificate](motion-contact.md#whole-mesh-certificate)
+and identical node indices at every coincident corner.
+
+An incoming speed on one arbitrary plane through a shared vertex can be
+misleading. Check whether **all** separating planes disappear immediately.
+For vertices `x` with rates `v`, the paths `(1−s)x + s v` are a positive
+common scaling of `x + t v` with `t=s/(1−s)`. The first nonzero Bernstein
+ordinate of each projected separation fixes its right-hand sign at zero.
+This also works for accelerations by treating `t` as a positive parameter
+in s². No displacement tolerance or trial time is needed.
+
+An [unresolved displacement](motion-contact.md#impact-at-the-resolution-of-the-input-positions)
+requires a matching collision on the supplied path. Recompute it with
+the same component membership. Keep the primary site's resolution checks
+even when another site is available. Additional sites on a tilted edge
+come from intersections of the projected facing triangles. Lift both
+positions back to their own faces and check each pair independently.
+For each nonzero load, its corner must be within its own projected binary64
+spacing of its supporting plane. Otherwise clipping near an isolated tip
+could include distant edges with arbitrarily small weights. Require a
+strictly closing displacement on the path for each additional site.
+
+For two such sites the mean row is the load at the midpoint of the
+unresolved segment. For more sites use the uniform convex combination
+of distinct admissible rows. This assumes no resolved variation of the
+reaction over those sites. Keep the extremes for the opening checks.
+For a point with no resolved segment, use a paired material corner only
+when the original feature and the candidate both close, both pass the same
+gap, lever and residual bounds and the corners share a support normal.
+The conservative reflection still uses the actual incoming **velocity**
+at each iteration. A later reflection can activate an earlier support.
+The result is a reproducible frictionless continuation. Multiple impacts
+need not have a unique continuation under this idealization.
+
+## Resting pressure
+
+Use the zero-gap, zero-normal-speed conditions in
+[Baraff (1994), §3, p. 24, Eqs. 1–4](https://www.cs.cmu.edu/~baraff/papers/sig94.pdf#page=2).
+For the current support row `J`, `a = J ẍ` is the instantaneous projected
+acceleration in m/s². With compressive reaction `f` in N the requirements
+are `a ≥ 0`, `f ≥ 0` and `af = 0`. Use the deformable P1 inertia of
+[the motion law](motion-law.md). The response per newton is
+`z = M⁻¹Jᵀ` and the scalar inverse mass `Jz` is positive. Holding the
+other rows fixed gives the projected Gauss–Seidel update
+
+```
+Δf = max(−f, −a/(Jz))
+ẍ ← ẍ + z Δf
+f ← f + Δf
+```
+
+Evaluate at the extreme sites. Affine interpolation covers their convex
+hull. A nonzero normal velocity leaves this solve to free opening or the
+impact law. A tangential velocity is unconstrained. When the contact
+polygon slides, check the original material sites as well as the midpoint
+polygon. Discard reactions after each trial. The pressure receipt includes
+the change of the four-corner mean acceleration, integrated with the mass
+and duration. A unilateral reaction at zero normal speed has zero power.
+
+A negative rate always requires correction. An active reaction allows a
+remaining positive rate up to `512 ε f Jz` from the row residual of the
+inertia solve, with binary64 epsilon `ε`. An increasing reaction must
+advance by at least one representable force spacing. Reject a singular row
+or failure to settle in 128 sweeps. This budget limits work and supplies
+no relaxation of the nonpenetration test.
+
+## Rotation during a chord
+
+Even if the initial normal acceleration vanishes, a sliding tip can enter
+a rotating face. For a resting vertex-face pair with a trial overlap,
+let `e(s), b(s)` be the two edges of the incident face and `r(s)` the
+offset from their shared origin to the tip. Use the actual rounded drift
+endpoints, with `0 ≤ s ≤ 1`. The area vector has quadratic coefficients
+`A = e₀ × b₀`, `B = e₀ × b₁ + e₁ × b₀` and `C = e₁ × b₁` in the
+basis `(1−s)², s(1−s), s²`. At rest `A·r₀ = 0`. Divide the cubic
+determinant by `s`. For the unit normal `n` toward the tip the three
+signed distances in metres are
+
+```
+(A·r₁ + B·r₀)/(A·n),  (B·r₁ + C·r₀)/(B·n),  (C·r₁)/(C·n).
+```
+
+The denominators must have the same nonzero sign. A displacement
+`s d n` adds `d` to each ratio for fixed face motion. Use twice the
+negative minimum in magnitude divided by the squared step length to
+correct the acceleration through the same compressive mass response.
+Recompute the chord as the face itself responds. Use at least one
+spacing of the largest projected acceleration contribution for a
+correction below the resolution of that row. The additional compressive
+load is a finite-step approximation. The original force, work and
+kinetic energy checks still bound its error. The full continuous search
+remains mandatory for intermediate contacts, edge pairs and changes of
+support. A failure rejects the trial without changing any owner.
+
+## Reproduction on macOS arm64
+
+[EndpointContacts](../@simulation/test/motion-reference-layers/EndpointContacts.cpp)
+starts two identical pairs of 1 kg, 1 J reference gas tetrahedra at opposing
+speeds of 2 m/s. At the end of 1/8192 s both pairs opened at about
+4.003255 m/s with a pressure impulse of magnitude 0.25020345 N·s per
+owner. Exchanging pairs gave the same result. In the three-owner fixture
+the supports tilt as the corners accelerate. Each of the three pairs
+admits a separating plane with positive opening speed in either order.
+A single component of relative velocity on a fixed world axis does not
+measure this speed.
+
+A separate chain check uses three unit right tetrahedra of 1 kg each.
+A and B have identical right triangles in XY with vertices (0,0), (1,0)
+and (0,1) m. Place B at Z = 1 m with its apex 1 m above the origin of
+its triangle. Put A immediately below B with its apex 1 m below its own
+triangle. Add C at (0.5,0.375,1.125) m with three 1 m edges in the
+positive coordinate directions. C touches B on its inclined face.
+Give only A velocity (0,0,4) m/s. Resolve the incoming impulse without
+a force kick. Repeat with A's upper face at the binary64 predecessor of
+1 m and a linear predictor of 1/8192 s. In all six owner orders, with
+and without the initial gap, C received 0.09109730848861282 N·s in each
+axis and the new motion separated B from C. Before collecting resting
+neighbours alongside the swept event, the second case left C stationary.
+
+[SlidingContact](../@simulation/test/motion-reference-layers/SlidingContact.cpp)
+checks coincident triangles with relative tangential speed 0 and 4 m/s,
+using both the reference gas and the S04 mixture. It also checks two
+resting gas contacts on a unit triangle at Z = 0 m. The lower apex is
+at Z = −1 m, the upper at +1 m. Both have 1 kg and 1 J. Neglect gravity
+for the following independent instantaneous estimate. The two free tips
+accelerate toward one another at 40/3 m/s² each from `pV=2U/3` and the
+single-element mass inverse. With only the coincident tips active the
+effective inverse mass is 32/kg, giving 5/6 N. For the upper triangle of
+half the side length the lower shape rows are `e₀`, `(e₀+e₁)/2` and
+`(e₀+e₂)/2`, with `eᵢ` a unit corner row. The three equations reduce to
+
+```
+[32  2  2] [f₀]   [80/3]
+[ 2 22 −3] [f₁] = [20/3]
+[ 2 −3 22] [f₂]   [20/3]
+```
+
+The matrix has units 1/kg, the right side m/s². Forces of 4/5, 4/15
+and 4/15 N give 4/3 N in total. With gravity and the rotating chord, the
+lower downward impulse divided by 1/8192 s was 0.83333333849 N at the
+vertex and 1.33333347278 N at the partial face. Halving the time gave
+0.83333333461 and 1.33333336821 N. Both trials and six successive
+halvings of the original duration passed. At full duration the absolute
+energy residuals were 1.10×10⁻¹⁵ J and 6.89×10⁻¹⁵ J or less. These are
+discretization checks, with no measured restitution or friction data.
