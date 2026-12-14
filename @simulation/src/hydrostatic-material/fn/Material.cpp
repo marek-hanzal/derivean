@@ -23,11 +23,11 @@ const auto& componentLaws() {
     return laws;
 }
 
-bool differentPhase(const MaterialRequest& request, double otherPressurePascals) {
+PhaseProbe differentPhase(const MaterialRequest& request, double otherPressurePascals) {
     auto other = request;
     other.pressurePascals = otherPressurePascals;
-    if (!evaluateMaterialState(request) || !evaluateMaterialState(other)) {
-        return false;
+    if (!evaluateMaterialState(other)) {
+        return PhaseProbe::unavailable;
     }
     // A solid-to-solid transition leaves both liquid fractions zero. A changed set of boundaries also
     // warrants another start. Only the radial solver can establish two distinct equilibria.
@@ -42,12 +42,14 @@ bool differentPhase(const MaterialRequest& request, double otherPressurePascals)
         }
         const auto first = law.temperatureRange(request.pressurePascals, occupied);
         const auto second = law.temperatureRange(otherPressurePascals, occupied);
-        if (first && second &&
-            !std::ranges::equal(first->transitionTemperaturesKelvin, second->transitionTemperaturesKelvin, sameSide)) {
-            return true;
+        if (!first || !second) {
+            return PhaseProbe::unavailable;
+        }
+        if (!std::ranges::equal(first->transitionTemperaturesKelvin, second->transitionTemperaturesKelvin, sameSide)) {
+            return PhaseProbe::alternative;
         }
     }
-    return false;
+    return PhaseProbe::unchanged;
 }
 
 MaterialRecoveryError pointFailure(std::size_t point, std::span<const world::ComponentMass> components,
