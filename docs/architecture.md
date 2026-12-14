@@ -14,6 +14,12 @@ An invalid start preserves the run, camera and selection. An accepted start clea
 
 Relative jumps require a paused boundary. Window input must refer to the displayed snapshot. Local commands supply the run identity and matter revision they observed. One locked status read checks the phase and boundary together. Only the desktop thread can issue the next command from that pause. The clock comes from the sample, including the explicit switch to Day Time at the same physical instant.
 
+### Saving and restoring a run
+
+Player controls and [local MCP](planet-control.md#saving-and-loading) submit requests through `PlanetControl` to the [engine storage worker](planet-storage.md). The worker resolves a validated slot inside the user and application directory allocated by [SDL3](credits.md#third-party-libraries--fonts). The default slot is `planet.drvplanet` under `SDL_GetPrefPath("Marek Hanzal", "DeRivean")`. Named MCP slots use `mcp-planets/slot-<name>.drvplanet` under the same directory. Names have one to 32 ASCII lowercase letters, digits, hyphens or underscores. The default and named files share the same archive implementation.
+
+The desktop loop publishes a validated load between commands, including with no window. The recovered run starts paused and carries the archived boundary as its origin. A new run identity clears the camera, selected point, section, prepared and submitted frames, capture identity and render cache. The HUD consumes the new identity to close setup and clear the previous run's input and inspector readings. The inspector's visibility preference persists. The player can choose a site on the default globe and open its section again. Failure leaves the previous run and view available. A frame's storage operation and physical status come from a single observation, including while setup is open.
+
 ### Frame ownership
 
 - The [CPU view](planet-view.md) borrows matter, material properties, gravity and the [surface reference](surface-height.md) from one retained snapshot. A [`PlanetFrame`](../@app/src/planet/schema/PlanetFrame.hpp) adds the camera, optional section, scale, selection reading and inspector visibility to that exact run status. The selected location stays fixed in planet coordinates. A click uses the pixel rectangle and projection of the last submitted image, even if a pending panel change has already resized the next view. A later sample measures the same site again, including when it becomes empty.

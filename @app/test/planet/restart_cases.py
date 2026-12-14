@@ -68,8 +68,9 @@ def switch_running(game, seed, source, slot):
     running = wait_for(game, other, "running")
     assert running["seed"] == str(85 - seed), running
     selected = game.call("game_set_view", positionMeters=FIRST, inspectorVisible=True)
-    game.capture("superseded-run")
-    assert selected["phase"] == "running", selected
+    previous_frame, _, _ = game.capture("superseded-run")
+    assert selected["phase"] == previous_frame["phase"] == "running", (selected, previous_frame)
+    assert previous_frame["runIdentity"] == running["runIdentity"], previous_frame
     loaded, timing = load(game, slot, source)
     assert loaded["runIdentity"] != running["runIdentity"], (running, loaded)
     game.reject("game_advance", **origin(running), steps=1)
@@ -179,11 +180,12 @@ def compare_save_cost(binary, directory, archives):
                 results[name] = save(game, archives.slots["five"], five)
             else:
                 baseline = []
-                for _ in results["withSave"]["stateRoundTrips"]:
+                for observation in results["withSave"]["stateRoundTrips"]:
                     began = time.monotonic()
                     assert boundary(game.call("game_get_state")) == boundary(five)
                     baseline.append({"seconds": time.monotonic() - began})
-                    time.sleep(POLL_SECONDS)
+                    if observation["phase"] == "pending":
+                        time.sleep(POLL_SECONDS)
                 results[name] = {"stateRoundTrips": baseline}
             match(name, inspect(game, five, "after"), initial)
             results[name]["nextAdvanceSeconds"] = timed_advance(game, five)
