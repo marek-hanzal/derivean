@@ -42,6 +42,6 @@ With executive revision `48f5fdcc`, the first trip changed the owner count from 
 | Invalidated reader slots | 3 | 0 |
 | Peak accounted candidate memory | 33,408 B | 22,944 B |
 
-The quiet step took a median of 1.54 ms on the coarse snapshot and 2.92 ms with the retained partition. Both did three graph evaluations. Copied field payload rose from 4,552 to 7,912 bytes. These measurements cover the lane control on the test host.
+The quiet step took a median of 1.54 ms on the coarse snapshot and 2.92 ms with the retained partition. Both did three graph evaluations. Copied field payload rose from 4,552 to 7,912 bytes. A focused executable running the complete adaptive group finished in 0.16 s elapsed with a maximum resident set of 4,128,768 bytes measured by macOS `/usr/bin/time -lp`. The process figure includes the executable and all adaptive controls.
 
 The original executive from `10bcee3c` with settlement from `92adb629` refused publication for two equal candidates at the single-request budget of 486 work units. Revision `48f5fdcc` accepted both forms with the same work and identical committed state.
