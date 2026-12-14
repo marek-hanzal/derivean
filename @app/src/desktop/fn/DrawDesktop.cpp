@@ -16,9 +16,8 @@ namespace {
 
 bool prepareScene(DesktopScene& scene, ui::DiagnosticHud& desktop) {
     const auto density = desktop.displayDensityScale();
-    // A replacement run closes the guide when updatePlanet consumes the new identity.
-    const auto previousRun = scene.prepared ? scene.prepared->status.runIdentity : 0;
-    const bool guide = desktop.helpVisible() && scene.planet.read().runIdentity == previousRun;
+    // Changing views can discard the prepared scene without replacing the run displayed by the HUD.
+    const bool guide = desktop.helpVisible() && desktop.helpVisible(scene.planet.read().runIdentity);
     scene.planet.resizeViewport(desktop.widthPixels(), desktop.heightPixels(), density, guide);
     auto candidate = scene.planet.prepare();
     if (!candidate) {

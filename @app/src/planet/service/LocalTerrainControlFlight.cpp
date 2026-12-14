@@ -7,6 +7,10 @@
 
 namespace derivean::application {
 namespace {
+bool samePose(const engine::camera::FlightView& first, const engine::camera::FlightView& second) {
+    return first.eyeMeters == second.eyeMeters && first.forward == second.forward && first.right == second.right;
+}
+
 bool coversMotion(const engine::terrainStream::TerrainFrame& frame, const engine::camera::FlightView& requested) {
     if (frame.view == requested) {
         return true;
@@ -70,17 +74,21 @@ LocalTerrainControl::Result LocalTerrainControl::changeFlight(const Snapshot& sn
 }
 
 bool LocalTerrainControl::retainFlightOver(const FlightFrame& candidate) const {
-    if (!completeFlightSource_ || !flight_ || completeSnapshot_ != requestedSnapshot_ ||
-        candidate->snapshot != completeSnapshot_) {
+    if (!completeFlightSource_ || !flight_) {
+        return false;
+    }
+    // A physical commit cannot make an abandoned camera current again. Hold the entire previous
+    // image on return, but allow a completed step at that pose even if a newer step is pending.
+    const bool returned = coveredFlight_ && samePose(*coveredFlight_, *flight_);
+    if (returned && !samePose(candidate->view, *flight_)) {
+        return true;
+    }
+    if (completeSnapshot_ != requestedSnapshot_ || candidate->snapshot != completeSnapshot_) {
         return false;
     }
     const auto& current = *completeFlightSource_;
-    // A prior destination may finish after a reversal. The retained frustum also survives a resize
-    // because presentedFlight crops it before exposing any new rays.
-    if (candidate->view != *flight_ &&
-        (coversMotion(current, *flight_) ||
-         (coveredFlight_ && coveredFlight_->eyeMeters == flight_->eyeMeters &&
-          coveredFlight_->forward == flight_->forward && coveredFlight_->right == flight_->right))) {
+    // presentedFlight crops the retained frustum across a resize before exposing any new rays.
+    if (candidate->view != *flight_ && (returned || coversMotion(current, *flight_))) {
         return true;
     }
     // Never trade matching collision and walls for an intermediate coarse copy of the same view.

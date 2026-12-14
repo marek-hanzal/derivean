@@ -70,27 +70,43 @@ def check_stale(game, headless):
     raise TimeoutError(("No retained image during the active run", reply))
 
 
-def capture(game, name, camera, *, horizon=False):
-    frame, color, _ = game.capture(name)
-    local = frame["localTerrain"]
-    assert camera == local["camera"] and frame["viewport"] == camera["viewport"], frame
-    assert not local["daylight"] and local["frameMilliseconds"] > 0, local
-    area = frame["viewport"]
+def sample_image(game, name, camera, fractions):
+    area = camera["viewport"]
     width, height = area["width"], area["height"]
+    # Resize events can submit another frame between the PNG download and the socket query.
+    # Preserve the superseded pair in the log and retry the entire observation.
+    for attempt in range(5):
+        frame, color, _ = game.capture(name)
+        local = frame["localTerrain"]
+        assert camera == local["camera"] and frame["viewport"] == area, frame
+        assert not local["daylight"] and local["frameMilliseconds"] > 0, local
+        samples = []
+        for fraction in fractions:
+            column, row = width // 2, int(height * fraction)
+            screen = [(column + 0.5) / width, (row + 0.5) / height]
+            probe = game.call("game_query_local", screen=screen)
+            if "frameNumber" in probe and probe["frameNumber"] != frame["frameNumber"]:
+                rejected = f"{name}-superseded-{attempt}.png"
+                (game.directory / f"{name}.png").rename(game.directory / rejected)
+                game.record(superseded=rejected, imageFrame=frame["frameNumber"], queryFrame=probe["frameNumber"])
+                break
+            assert probe["localTerrain"]["camera"] == camera and probe["revision"] == frame["revision"], probe
+            pixel = color(area["x"] + column, area["y"] + row)
+            samples.append((fraction, screen, probe, pixel))
+        else:
+            return local, color, samples
+    raise AssertionError(("Image changed during every query", name))
+
+
+def capture(game, name, camera, *, horizon=False):
+    local, _, samples = sample_image(game, name, camera, (0.5, 0.1, 0.94) if horizon else (0.5,))
     observations = []
-    for fraction in (0.5, 0.1, 0.94) if horizon else (0.5,):
-        column, row = width // 2, int(height * fraction)
-        screen = [(column + 0.5) / width, (row + 0.5) / height]
-        probe = game.call("game_query_local", screen=screen)
-        assert probe["localTerrain"]["camera"] == camera and probe["revision"] == frame["revision"], probe
-        if "frameNumber" in probe:
-            assert probe["frameNumber"] == frame["frameNumber"], (probe, frame)
+    for fraction, screen, probe, pixel in samples:
         if probe["selection"]["status"] == "hit":
             expected = night_pixels(probe["voxel"]["texture"], local["halfResponseWattsPerSquareMeterSteradian"])
         else:
             assert horizon and fraction <= 0.5, (name, probe)
             expected = BACKGROUND_COLOR
-        pixel = color(area["x"] + column, area["y"] + row)
         assert math.dist(pixel, expected) <= math.sqrt(3), (name, pixel, expected, probe)
         observations.append({"screen": screen, "pixel": pixel, "expected": expected})
     if horizon:
@@ -140,20 +156,15 @@ def check_fullscreen(game, initial, check_screen):
 
 
 def observe_distance(game, name, camera):
-    frame, color, _ = game.capture(name)
-    local = frame["localTerrain"]
-    area = frame["viewport"]
-    assert camera == local["camera"] and area == camera["viewport"], frame
-    column, row = area["width"] // 2, area["height"] // 2
-    screen = [(column + 0.5) / area["width"], (row + 0.5) / area["height"]]
-    probe = game.call("game_query_local", screen=screen)
-    assert probe["localTerrain"]["camera"] == camera and probe["matter"]["status"] == "hit", probe
+    local, color, samples = sample_image(game, name, camera, (0.5,))
+    _, _, probe, pixel = samples[0]
+    assert probe["matter"]["status"] == "hit", probe
+    area = camera["viewport"]
     # Compare the central half of the 3D viewport with the empty target colour, away from the interface.
     colors = [color(area["x"] + column, area["y"] + row)
               for column in range(area["width"] // 4, area["width"] * 3 // 4, 8)
               for row in range(area["height"] // 4, area["height"] * 3 // 4, 8)]
     visible = sum(pixel != BACKGROUND_COLOR for pixel in colors)
-    pixel = color(area["x"] + column, area["y"] + row)
     game.metrics.setdefault("surfaceVisible", {})[name] = pixel != BACKGROUND_COLOR
     game.record(capture=name, centerColor=pixel, matterDistanceMeters=probe["matter"]["distanceMeters"],
                 visibleSamples=visible, samples=len(colors), frameMilliseconds=local["frameMilliseconds"])

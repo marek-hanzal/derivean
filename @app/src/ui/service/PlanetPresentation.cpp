@@ -1,4 +1,7 @@
+// 254 lines. Keep timeline, viewport and inspector updates together so a view change uses one submitted frame.
 #include "planet/service/PlanetControl.hpp"
+#include "ui/map/fn/MapPresentation.hpp"
+#include "ui/map/fn/ReleasePointer.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/planet/fn/Inspector.hpp"
 #include "ui/planet/fn/LocalTerrainPresentation.hpp"
@@ -75,8 +78,9 @@ void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame) {
     label(document, "hint",
           !time ? "Preparing the first complete state"
           : frame.localTerrain && frame.localTerrain->flight
-              ? "WASD  Fly   /   E Q  Up and down   /   Hold right button to look"
-          : frame.localTerrain   ? "Click a voxel   /   Shift + drag to pan"
+              ? "WASD  Fly   /   E Q  Rise or descend   /   Hold right to look   /   Tab  Map"
+          : frame.localTerrain   ? "Tab  Map   /   Shift + drag to pan"
+          : frame.mapObserver    ? "Tab  Return   /   Click to inspect"
           : frame.view.selection ? "F  Fly   /   V  Local terrain   /   Click to inspect"
           : frame.view.section   ? "Click to sample   /   L  Layer   /   S  Surface"
                                  : "Drag to rotate   /   Scroll to zoom   /   Click to inspect");
@@ -130,6 +134,7 @@ void DiagnosticHud::updateLayout() {
     label(document, "inspect", globeAvailable_ ? "Inspector   [I]" : "System   [I]");
     if (!globeAvailable_) {
         show(document, "legend", false);
+        show(document, "mapOverlay", false);
     }
 }
 
@@ -153,6 +158,13 @@ void DiagnosticHud::showHelp(bool visible) {
     dragOrigin_.reset();
     document_->Focus();
     helpVisible_ = visible;
+    // A guide or inspector change may precede the next map transition or pan in this input batch.
+    if (planet_ && !setupVisible_) {
+        planet_->resizeViewport(widthPixels(), heightPixels(), displayDensityScale(), helpVisible_);
+        if (!visible && planet_->localTerrainActive()) {
+            planet_->pumpLocalTerrain();
+        }
+    }
     updateLayout();
 }
 
@@ -186,7 +198,14 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
     // The form and guide cover the inspector without changing its requested state.
     const bool requested = planet_ ? planet_->inspectorVisible() : frame.inspectorVisible;
     const bool localTerrain = available && frame.localTerrain != nullptr;
+    // A new local XYZ starts a separate map visit even if the run and original section stay the same.
+    if (runChanged || (!localTerrain && !frame.mapObserver) ||
+        (localTerrain && depthVisit_ != frame.localTerrain->selectionIdentity)) {
+        inactiveDepth_.clear();
+        depthVisit_ = localTerrain ? std::optional{frame.localTerrain->selectionIdentity} : std::nullopt;
+    }
     if (localTerrainVisible_ != localTerrain || runChanged) {
+        releasePointer(*context_);
         dragOrigin_.reset();
     }
     if (inspectorVisible_ != requested || globeAvailable_ != available || localTerrainVisible_ != localTerrain) {
@@ -196,6 +215,7 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         updateLayout();
     }
     updateStorage(frame, runChanged);
+    displayMap(*document_, frame);
     if (!displayedRun_) {
         return;
     }
@@ -217,7 +237,9 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         return;
     }
     const bool section = !localTerrain && frame.projection && frame.projection->section;
-    displayLocalTerrain(document, frame);
+    if (!frame.mapObserver) {
+        displayLocalTerrain(document, frame);
+    }
     show(document, "resetView", !localTerrain);
     show(document, "daylight", !section);
     element(document, "daylight").SetClass("chosen", localTerrain ? frame.localTerrain->daylight : frame.view.daylight);

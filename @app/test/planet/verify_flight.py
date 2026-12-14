@@ -138,8 +138,6 @@ def visit(game, state, render, fullscreen):
     if render:
         assert ready(game, state) == initial
         capture(game, "entry", initial)
-    if fullscreen:
-        check_fullscreen(game, initial, check_screen)
     for invalid in ({"lookRadians": [1]}, {"flySeconds": [0, 0, 0]}, {"speedDoublings": False},
                     {"flight": True, "enabled": False}, {"panMeters": [1, 1]}):
         game.reject("game_set_local_view", **invalid)
@@ -151,6 +149,8 @@ def visit(game, state, render, fullscreen):
     returned = orbit(game, state, site["centerOfMassMeters"], close, render)
     if render:
         capture(game, "return", returned)
+    if fullscreen:
+        check_fullscreen(game, returned, check_screen)
     restored = game.call("game_set_local_view", flight=False)
     assert restored["view"] == globe["view"] and "localTerrain" not in restored, restored
     cut = game.call("game_set_view", section=True, sectionAngleRadians=0.3)
