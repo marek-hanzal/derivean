@@ -79,9 +79,9 @@ ContactTriangle exactTriangle(const FaceCorners& corners) {
     return {exactPlanePosition(corners[0]), exactPlanePosition(corners[1]), exactPlanePosition(corners[2])};
 }
 
-std::expected<void, std::string> appendPatch(MatterContactReading& reading, const ContactPolygon& polygon,
+std::expected<void, std::string> appendPatch(MatterContactReading& reading, ContactPolygon&& polygon,
                                              std::optional<std::uint32_t> opposite, Vector3Double outwardNormal,
-                                             int outward, bool retainExactCentroids) {
+                                             int outward, bool retainExactGeometry) {
     const auto twiceArea = twiceContactAreaVector(polygon);
     const double area = roundFaceRoot(faceDotProduct(twiceArea, twiceArea) / 4);
     if (!(area > 0) || !std::isfinite(area)) {
@@ -115,15 +115,19 @@ std::expected<void, std::string> appendPatch(MatterContactReading& reading, cons
         std::ranges::reverse(patch.polygonMeters);
     }
     reading.patches.push_back(std::move(patch));
-    if (retainExactCentroids) {
+    if (retainExactGeometry) {
+        if (outward < 0) {
+            std::ranges::reverse(polygon);
+        }
         reading.exactCentroidsMeters.push_back(std::move(center));
+        reading.exactPolygonsMeters.push_back(std::move(polygon));
     }
     return {};
 }
 
 std::expected<void, std::string> appendFace(MatterContactReading& reading, const MatterSnapshot& snapshot,
                                             const FaceCorners& face, Vector3Double inside, SpaceBox region,
-                                            bool retainExactCentroids) {
+                                            bool retainExactGeometry) {
     const SpaceBox bounds = cropFaceBounds(face, region);
     if (!validCrop(bounds)) {
         return {};
@@ -150,11 +154,12 @@ std::expected<void, std::string> appendFace(MatterContactReading& reading, const
             continue;
         }
         const auto cover = exactTriangle(*opposite);
-        const auto overlap = intersectContactPolygon(cropped, cover);
+        auto overlap = intersectContactPolygon(cropped, cover);
         if (twiceContactAreaVector(overlap) == ExactPosition{}) {
             continue;
         }
-        if (auto appended = appendPatch(reading, overlap, other, normal, outward, retainExactCentroids); !appended) {
+        if (auto appended = appendPatch(reading, std::move(overlap), other, normal, outward, retainExactGeometry);
+            !appended) {
             return appended;
         }
         std::vector<ContactPolygon> remainder;
@@ -163,8 +168,8 @@ std::expected<void, std::string> appendFace(MatterContactReading& reading, const
         }
         exposed = std::move(remainder);
     }
-    for (const auto& piece : exposed) {
-        if (auto appended = appendPatch(reading, piece, std::nullopt, normal, outward, retainExactCentroids);
+    for (auto& piece : exposed) {
+        if (auto appended = appendPatch(reading, std::move(piece), std::nullopt, normal, outward, retainExactGeometry);
             !appended) {
             return appended;
         }
@@ -173,7 +178,7 @@ std::expected<void, std::string> appendFace(MatterContactReading& reading, const
 }
 
 std::expected<MatterContactReading, std::string> readContacts(const MatterView& view, std::uint32_t point,
-                                                              SpaceBox region, bool retainExactCentroids) {
+                                                              SpaceBox region, bool retainExactGeometry) {
     if (!view || !view->fields || point >= view->fields->extents.size() || !validCrop(region)) {
         return std::unexpected("matter contact requires a committed owner and finite ordered bounds");
     }
@@ -182,7 +187,7 @@ std::expected<MatterContactReading, std::string> readContacts(const MatterView& 
     for (std::size_t index = 0; index < corners.size(); ++index) {
         const FaceCorners face{corners[(index + 1) % corners.size()], corners[(index + 2) % corners.size()],
                                corners[(index + 3) % corners.size()]};
-        if (auto appended = appendFace(reading, *view, face, corners[index], region, retainExactCentroids); !appended) {
+        if (auto appended = appendFace(reading, *view, face, corners[index], region, retainExactGeometry); !appended) {
             return std::unexpected(std::move(appended.error()));
         }
     }
