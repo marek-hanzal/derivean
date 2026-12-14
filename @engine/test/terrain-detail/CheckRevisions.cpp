@@ -53,6 +53,17 @@ void checkRevisions() {
     bodies.resize(18);
     const auto removed = checked(terrainDetail::buildCoverage(makeSource(bodies, 5), &reordered));
     compareCold(removed);
+    ControlPoints block;
+    addBox(block, {0, 0, 0}, {1, 1, 1});
+    const auto fixed = checked(terrainDetail::buildCoverage(makeSource(block, 6)));
+    for (auto& point : block) {
+        for (auto& vertex : point.extent.cornersMeters) {
+            vertex.coordinateZ += 0.125;
+        }
+    }
+    const auto lifted = checked(terrainDetail::buildCoverage(makeSource(block, 7), &fixed));
+    require(lifted.regions.front()->revision == terrainDetail::RegionRevision{7, 6, 6},
+            "motion with preserved S04 inputs changed material or thermal identity");
     auto restored = removed.source;
     ++restored.revision.runIdentity;
     require(checked(terrainDetail::buildCoverage(restored, &removed)).reusedRegionCount == 0, "reused a previous run");

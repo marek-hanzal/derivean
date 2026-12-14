@@ -36,9 +36,10 @@ voxelStream::Source movement(std::uint64_t revision, unsigned moving) {
     ControlPoints shapes;
     for (unsigned index = 0; index < 64; ++index) {
         const double left = 1000. * (index % 8) - 4000;
-        const double near = 1000. * (index / 8) - 4000;
+        const unsigned row = index / 8;
+        const double lower = 1000. * row - 4000;
         const double bottom = index < moving ? 100. : 0.;
-        addBox(shapes, {left, near, bottom}, {left + 960, near + 960, bottom + 10});
+        addBox(shapes, {left, lower, bottom}, {left + 960, lower + 960, bottom + 10});
     }
     return makeSource(std::move(shapes), revision);
 }
