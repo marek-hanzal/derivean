@@ -98,13 +98,17 @@ struct StepBindings : EventBindings {
     }
 };
 
-inline auto step(EventStore& store, const EventStore::View& base, EventTrace& trace, Fault fault = Fault::none,
-                 std::uint64_t iterations = 2, double maximumJoules = 10) {
-    const auto prepared = time::prepareDeepTimeSample(base->time).value();
+inline auto prepareStep(EventStore& store, const EventStore::View& base, const time::PreparedSample& prepared,
+                        EventTrace& trace, Fault fault, std::uint64_t iterations, double maximumJoules) {
     const auto root = interval::rootInterval(base->matter->fields->revision);
     return execution::beginSample<StepGraph>(
         store, base, prepared, StepBindings{{prepared.physical, trace, root}, fault, maximumJoules},
         {{1, "step", lowerArea, root}, {1, "neighbor", upperArea, root}}, {iterations, 1});
 }
 
+inline auto step(EventStore& store, const EventStore::View& base, EventTrace& trace, Fault fault = Fault::none,
+                 std::uint64_t iterations = 2, double maximumJoules = 10) {
+    return prepareStep(store, base, time::prepareDeepTimeSample(base->time).value(), trace, fault, iterations,
+                       maximumJoules);
+}
 } // namespace derivean::engine::test::steps
