@@ -1,0 +1,133 @@
+#include "flight-terrain/FlightLimit.hpp"
+#include "planetary-light/fn/Evaluate.hpp"
+#include "sky/constant/ReflectionExposure.hpp"
+#include "terrain-detail/fn/SelectDetail.hpp"
+#include "terrain-stream/service/TerrainStream.hpp"
+#include "terrain-surface/fn/BuildSurfaceTile.hpp"
+#include <algorithm>
+#include <cstdio>
+#include <format>
+#include <thread>
+
+namespace derivean::application::test::flightTerrain {
+namespace {
+namespace streaming = engine::terrainStream;
+using Clock = std::chrono::steady_clock;
+
+std::shared_ptr<const streaming::TerrainFrame> settled(streaming::TerrainStream& stream,
+                                                       const streaming::TerrainStream::Snapshot& snapshot,
+                                                       const FlightView& view) {
+    auto result = stream.request(snapshot, view);
+    require(result.has_value(), result ? "" : result.error());
+    const auto deadline = Clock::now() + std::chrono::seconds(30);
+    while (true) {
+        const auto status = stream.read();
+        require(status.error.empty(), status.error);
+        if (!status.pending && status.frame && status.frame->snapshot == snapshot && status.frame->view == view) {
+            return status.frame;
+        }
+        require(Clock::now() < deadline, "timed out waiting for the surface limit");
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+
+struct Difference {
+    unsigned changed = 0;
+    unsigned coverage = 0;
+    int peak = 0;
+    int left = 0;
+    int top = 0;
+    int right = 0;
+    int bottom = 0;
+    double sum = 0;
+};
+
+Difference compare(const Image& actual, const Image& reference, const FlightView& view) {
+    Difference result{};
+    result.left = actual->w;
+    result.top = actual->h;
+    for (int row = 0; row < static_cast<int>(view.viewport.heightPixels); ++row) {
+        const auto* first = static_cast<const std::uint8_t*>(actual->pixels) + row * actual->pitch;
+        const auto* second = static_cast<const std::uint8_t*>(reference->pixels) + row * reference->pitch;
+        for (int column = 0; column < static_cast<int>(view.viewport.widthPixels); ++column) {
+            const auto* original = first + column * 3;
+            const auto* replacement = second + column * 3;
+            if (original[0] == replacement[0] && original[1] == replacement[1] && original[2] == replacement[2]) {
+                continue;
+            }
+            ++result.changed;
+            result.left = std::min(column, result.left);
+            result.right = std::max(column, result.right);
+            result.top = std::min(row, result.top);
+            result.bottom = std::max(row, result.bottom);
+            result.coverage += ((original[0] | original[1] | original[2]) == 0) !=
+                               ((replacement[0] | replacement[1] | replacement[2]) == 0);
+            for (int channel = 0; channel < 3; ++channel) {
+                const int difference = std::abs(original[channel] - replacement[channel]);
+                result.peak = std::max(result.peak, difference);
+                result.sum += difference / 3.;
+            }
+        }
+    }
+    return result;
+}
+} // namespace
+
+void compareSurfaceLimit(GraphicsDevice& graphics, const streaming::TerrainStream::Snapshot& snapshot,
+                         const FlightView& view) {
+    streaming::TerrainStream stream;
+    const auto frame = settled(stream, snapshot, view);
+    const auto& coverage = *frame->coverage;
+    const auto selection = checked(engine::terrainDetail::selectDetail(coverage, view));
+    auto tiles = frame->surface->tiles;
+    if (!frame->surface->budgetExceeded) {
+        require(tiles.size() == selection.surfaceTiles.size(), "incomplete surface without a budget indication");
+        return;
+    }
+    const auto missing = std::ranges::find_if(selection.surfaceTiles, [&](auto lower) {
+        return !std::ranges::binary_search(tiles, lower, {}, [](const auto& tile) {
+            return tile->box.lower;
+        });
+    });
+    require(missing != selection.surfaceTiles.end(), "no omitted tile at the surface limit");
+    const auto tile = std::make_shared<const engine::terrainDetail::SurfaceTile>(
+        checked(engine::terrainDetail::buildSurfaceTile(coverage, *missing)));
+    const auto displayed = checked(
+        render::prepareFlightTerrain(coverage, frame->visibleRegions, frame->nativeFrame.get(), nullptr, tiles));
+    tiles.push_back(tile);
+    const auto reference = checked(render::prepareFlightTerrain(coverage, frame->visibleRegions,
+                                                                frame->nativeFrame.get(), displayed.get(), tiles));
+    const auto stellar = checked(engine::planetaryLight::evaluate(view.revision)).light;
+    const render::VoxelLighting illumination{
+        stellar.irradianceWattsPerSquareMeter, stellar.towardStar, 100000, stellar.distanceMeters, false,
+        render::stellarReflectionExposure};
+    const auto [first, second, third] = *missing;
+    std::printf("[flight-limit] %ux%u | first omitted %zu (%lld,%lld,%lld) | %zu faces + %zu | stellar %.6f W/m2\n",
+                view.viewport.widthPixels, view.viewport.heightPixels, frame->surface->tiles.size(),
+                static_cast<long long>(first), static_cast<long long>(second), static_cast<long long>(third),
+                frame->surface->faceCount, tile->faceCount, stellar.irradianceWattsPerSquareMeter);
+    // Keep the admitted geometry and illumination fixed. Only add the first rejected tile,
+    // with the same native exclusions, foreground depth, atlas, and actual committed sample.
+    bool saved = false;
+    for (const double offset : {0., 0.03125, 0.0625, 0.125, 0.0625, 0.03125, 0.}) {
+        auto shifted = view;
+        shifted.eyeMeters = world::addVectors(view.eyeMeters, world::scaleVector(view.right, offset));
+        const auto actual = renderImage(graphics, shifted, *displayed, illumination);
+        const auto detailed = renderImage(graphics, shifted, *reference, illumination);
+        const auto change = compare(actual, detailed, shifted);
+        const auto width = static_cast<unsigned>(std::max(0, change.right - change.left + 1));
+        const auto height = static_cast<unsigned>(std::max(0, change.bottom - change.top + 1));
+        std::printf("[flight-limit] offset %.5f m | %u changed, %u coverage | peak %d mean absolute %.4f RGB8 | "
+                    "rectangle %d %d %ux%u\n",
+                    offset, change.changed, change.coverage, change.peak, change.sum / std::max(1U, width * height),
+                    change.left, change.top, width, height);
+        if (!saved) {
+            saved = true;
+            const auto label = std::format("flight-limit-{}x{}", view.viewport.widthPixels, view.viewport.heightPixels);
+            saveImage(actual, label + "-admitted", graphics);
+            saveImage(detailed, label + "-reference", graphics);
+        }
+    }
+    std::fflush(stdout);
+}
+} // namespace derivean::application::test::flightTerrain
