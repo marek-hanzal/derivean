@@ -6,7 +6,8 @@
 namespace derivean::application {
 namespace {
 
-bool prepareScene(DesktopScene& scene, ui::DiagnosticHud& desktop, float density) {
+bool prepareScene(DesktopScene& scene, ui::DiagnosticHud& desktop) {
+    const auto density = desktop.displayDensityScale();
     // A replacement run closes the guide when updatePlanet consumes the new identity.
     const auto previousRun = scene.prepared ? scene.prepared->status.runIdentity : 0;
     const bool guide = desktop.helpVisible() && scene.planet.read().runIdentity == previousRun;
@@ -71,16 +72,15 @@ DesktopFrameResult presentWindow(SDL_Window* window, SDL_GPUCommandBuffer* comma
 DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, ui::DiagnosticHud& desktop,
                                PresentedFrame* capture, DesktopScene* scene) {
     auto* window = graphicsDevice.windowHandle();
-    float density = 1;
     if (window) {
         const auto viewport = input::readDesktopViewport(window);
         if (!viewport) {
             return DesktopFrameResult::Retry;
         }
-        density = input::computeWindowPixelDensity(*viewport);
-        desktop.resizeViewport(viewport->pixelWidth, viewport->pixelHeight, density);
+        desktop.resizeViewport(viewport->pixelWidth, viewport->pixelHeight,
+                               input::computeWindowPixelDensity(*viewport));
     }
-    if (scene && !prepareScene(*scene, desktop, density)) {
+    if (scene && !prepareScene(*scene, desktop)) {
         return DesktopFrameResult::Failed;
     }
 

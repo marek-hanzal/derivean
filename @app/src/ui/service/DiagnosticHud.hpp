@@ -59,6 +59,10 @@ class DiagnosticHud final : public Rml::EventListener {
         return helpVisible_;
     }
 
+    [[nodiscard]] float displayDensityScale() const noexcept {
+        return displayDensityScale_;
+    }
+
     [[nodiscard]] std::uint32_t widthPixels() const noexcept {
         return viewportWidthPixels_;
     }
