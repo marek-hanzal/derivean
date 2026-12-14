@@ -10,6 +10,10 @@ namespace derivean::render {
 [[nodiscard]] std::expected<ThermalProjection, std::string> projectTemperatures(
     const simulation::thermal::ThermodynamicView& readings);
 
+// Check lighting and directions independently of the presence of radiating matter.
+[[nodiscard]] std::expected<double, std::string> thermalIncidenceCosine(const ThermalLighting& lighting,
+                                                                        world::Vector3Double outward);
+
 // The same output encoding is used for opaque surfaces and for cuts into their interiors.
 [[nodiscard]] std::expected<SDL_FColor, std::string> thermalColor(simulation::material::LinearRgbColor blackbody,
                                                                   const ThermalLighting& lighting,

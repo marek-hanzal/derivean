@@ -1,3 +1,4 @@
+#include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "section/fn/ProjectThermalSurface.hpp"
 #include "section/fn/ThermalColor.hpp"
@@ -31,8 +32,13 @@ std::expected<std::vector<SDL_Vertex>, std::string> projectThermalSection(const 
         return std::unexpected("thermal section requires a finite viewport with positive dimensions");
     }
     const auto& plane = section.plane;
-    const auto normal = world::computeCrossProduct(plane.horizontalSpanMeters, plane.verticalSpanMeters);
+    const auto normal = world::orientedAreaVector(plane.horizontalSpanMeters, plane.verticalSpanMeters);
     const auto outward = plane.positiveNormalSide ? world::scaleVector(normal, -1) : normal;
+    if (section.patches.empty()) {
+        if (const auto incidence = thermalIncidenceCosine(lighting, outward); !incidence) {
+            return std::unexpected(incidence.error());
+        }
+    }
     std::vector<SDL_Vertex> vertices;
     for (const auto& patch : section.patches) {
         if (patch.point >= projection.blackbodyRadiances.size()) {
