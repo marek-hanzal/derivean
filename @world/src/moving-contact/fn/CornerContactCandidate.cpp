@@ -55,12 +55,17 @@ std::optional<ContactInstant> cornerContactCandidate(const CornerPaths& paths, c
         squaredDistance(right, opposite) > limit) {
         return {};
     }
-    const auto edgeAt = [&](Edge edge) {
-        return faceDifference(corners[edge[1]], corners[edge[0]]);
-    };
     const auto original = exactPlanePosition(hit.unitNormalFromFirst);
-    // Use the same axis order as touchingFeature. Two supporting planes may differ by the
-    // retained corner offset. Never move a vertex to make them coincident.
+    // Enumerate faces and edge pairs from the negative side of the dominant component.
+    // Reversing the owners and normal then preserves the order of the physical axes.
+    const auto dominant = std::ranges::max_element(original, [](const auto& leftValue, const auto& rightValue) {
+        return abs(leftValue) < abs(rightValue);
+    });
+    const std::size_t offsetIndex = dominant->sign() < 0 ? 4 : 0;
+    const auto edgeAt = [&](Edge edge) {
+        return faceDifference(corners[(edge[1] + offsetIndex) % corners.size()],
+                              corners[(edge[0] + offsetIndex) % corners.size()]);
+    };
     for (const auto& axis : contactAxes) {
         const auto normal = faceCrossProduct(edgeAt(axis.first), edgeAt(axis.second));
         const int direction = faceDotProduct(original, normal).sign();
