@@ -18,7 +18,7 @@ For occupied volumes use the pure Fe equilibrium vapor pressure as a screening l
 NIST-JANAF Fe(g) gives the formation constant relative to condensed Fe and standard pressure 100000 Pa.
 Assume unit condensed activity and ideal vapor, interpolate log₁₀ K linearly in reciprocal temperature between JANAF rows.
 Accept the condensed endpoint at saturation. Below the required pressure, reject the state and leave the inventory unchanged.
-The lowest bound is 100000 × 10⁻⁶⁴·⁷⁸⁸ Pa at 298.15 K. The numerical inverse near this cold limit cannot resolve such small pressures from bulk compression.
+The lowest bound is 100000 × 10^(-64.788) Pa at 298.15 K. The numerical inverse near this cold limit cannot resolve such small pressures from bulk compression.
 At 2400 K the limit is 1506.61 Pa and the tabulated formation enthalpy gives 364641 / 0.055845 = 6.53 MJ/kg.
 At 2500 K it is 3126.08 Pa. Of 1, 2 and 100 kPa, only the last two clear the first limit and only the last clears the second.
 Above 0.1 MPa rely on the compressed condensed envelope. The screen predicts neither vapor transport nor the partial pressure over a reacting mixture.
@@ -85,7 +85,7 @@ No transition width or hidden phase history enters the energy.
 
 Recompute the original crossings by setting A to zero **and** using the original high-pressure solid switch near 106.5 GPa. All pressures below are GPa and temperatures K.
 Geballe's KCl compression rows use the authors' dP and dT, rounded here. Their confidence level is unspecified in the processed table.
-The two calibration rows are excluded from the ten-point mean absolute temperature error, which changes from 434 to 37 K.
+The two calibration rows are excluded from the ten-point mean absolute temperature error, which changes from 415.54 to 40.75 K.
 Most points share apparatus and some share samples. This is a within-series check. No decompression or extrapolated-pressure rows enter it.
 
 | Pressure | Measured melt | Original | Corrected |
@@ -158,3 +158,19 @@ At 0.1 MPa, 1811 K was used by the original fit. The independently measured fusi
 For solid Fe at 12000 kg/m³, 2000 to 4000 K, Wu Table III gives 159.69 to 180.84 GPa and +1.24 MJ/kg. Our model gives 181.32 to 200.13 GPa and +1.354 MJ/kg.
 That comparison uses energy differences to cancel arbitrary references. These electronic structure calculations have no tabulated experimental uncertainty.
 The 5000 K liquid isochore would require over 208.1 GPa here. High-pressure calorimetry, liquid energy validation and the effects of alloying remain uncovered.
+
+## Reproduction and numerical tolerances
+
+For an independent numerical check, transcribe equations 1, 5, 6, 13, 15, 16 and 19–22 in J/mol with volume in cm³/mol and pressure in GPa.
+Differentiate the scalar F numerically in arbitrary precision. Solve ∂F/∂V + 1000 p = 0 for each branch.
+Use −∂F/∂T for S, add the compression correction in Gibbs space and solve equality in T.
+Repeating at 35 and 48 decimal digits left 20 printed significant digits unchanged for the tabulated numerical fixtures.
+The [CPU tests](../@simulation/test/iron/IronTests.cpp) allow 2 × 10⁻⁷ kg/m³, 2 × 10⁻⁵ J/kg, 2 × 10⁻⁸ J/(kg K) and 10⁻⁷ K for rounded fixtures, binary64 derivatives and the root residuals.
+Their 10⁻⁶ J/kg balance bound exceeds the endpoint tolerance divided by molar mass.
+Perturb temperature by ±0.1 K and pressure by ±1 MPa away from transitions to check the Gibbs derivatives, positive compressibility and positive heat capacity at constant volume.
+The numerical derivative tolerances (2 × 10⁻⁵ J/(kg K) and 3 × 10⁻¹³ m³/kg) include central difference truncation and cancellation.
+Separate [measurement checks](../@simulation/test/iron/IronMeasurements.cpp) report model residuals at nominal pressures. Reproduction tolerances for the means cover rounding to the displayed digits.
+
+At 10 GPa the independent melt temperature is 2145.64916146 K. For one kilogram at half melt the occupied volume is 0.0001304537602779363 m³ and U is 1426986.38889127 J.
+Subtracting 790000 J at fixed volume gives the body-centered root at 794112906.72 Pa and 1054.09739973 K.
+The 1 GPa / 1000 K cover has density 7696.650136 kg/m³ and U of 582341.303578 J/kg.
