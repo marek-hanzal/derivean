@@ -1,13 +1,53 @@
 #include "MaterialSubdivision.hpp"
 #include "calculation-acceptance/Expect.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
+#include "thermodynamics/fn/ComponentLaws.hpp"
+#include "thermodynamics/fn/Mixture.hpp"
 #include "voxel-grid/constant/VoxelScale.hpp"
 #include "voxel-material/fn/SelectVoxelMaterial.hpp"
 #include <array>
 #include <cmath>
 
 namespace derivean::engine::test::voxelReplay {
+namespace {
+using namespace simulation::thermodynamics;
+
+void checkRecoveredSubdivision() {
+    using voxelGrid::ExposedContribution;
+    constexpr double faceAreaSquareMeters = voxelGrid::VoxelEdgeMeters * voxelGrid::VoxelEdgeMeters;
+    constexpr double pressurePascals = 10e9;
+    const std::array laws{ironLaw()};
+    const auto recover = [&](double temperatureKelvin, double share) {
+        const std::array unitMass{world::ComponentMass{ironComponent, 1}};
+        const auto initial = evaluateAtPressureAndTemperature(unitMass, laws, pressurePascals, temperatureKelvin);
+        require(initial.has_value(), initial ? "" : initial.error().reason);
+        const std::array mass{world::ComponentMass{ironComponent, share}};
+        const auto recovered = recoverFromVolumeAndEnergy(mass, laws, initial->volumeCubicMeters * share,
+                                                          initial->internalEnergyJoules * share);
+        require(recovered.has_value(), recovered ? "" : recovered.error().reason);
+        return *recovered;
+    };
+    const auto cool = recover(2197.125, 1);
+    const auto hot = recover(2997.25, 1);
+    const auto first = recover(2997.25, 0.4);
+    const auto second = recover(2997.25, 0.6);
+    const std::array before{ExposedContribution{0, 0.5 * faceAreaSquareMeters},
+                            ExposedContribution{1, 0.75 * faceAreaSquareMeters}};
+    const std::array after{ExposedContribution{0, 0.4 * 0.75 * faceAreaSquareMeters},
+                           ExposedContribution{1, 0.5 * faceAreaSquareMeters},
+                           ExposedContribution{2, 0.6 * 0.75 * faceAreaSquareMeters}};
+    const auto original = render::selectVoxelMaterial(before, std::array{cool, hot});
+    const auto recovered = render::selectVoxelMaterial(after, std::array{first, cool, second});
+    require(original && *original && recovered && *recovered, "independent S04 recovery has no appearance");
+    require((*original)->texture == (*recovered)->texture &&
+                (*original)->textureIdentifier == (*recovered)->textureIdentifier,
+            std::format("recovering material at {} and {} K changed the {} K texture to {} K", first.temperatureKelvin,
+                        second.temperatureKelvin, (*original)->temperatureKelvin, (*recovered)->temperatureKelvin));
+}
+} // namespace
+
 void checkMaterialSubdivision() {
+    checkRecoveredSubdivision();
     using namespace simulation::thermodynamics;
     using voxelGrid::ExposedContribution;
     constexpr double faceAreaSquareMeters = voxelGrid::VoxelEdgeMeters * voxelGrid::VoxelEdgeMeters;
@@ -48,5 +88,21 @@ void checkMaterialSubdivision() {
                 (*before)->textureIdentifier == (*after)->textureIdentifier,
             std::format("expected both iron appearances at 2800 K and liquid volume fraction 0.5, got {} and {} K",
                         (*before)->temperatureKelvin, (*after)->temperatureKelvin));
+
+    auto warm = cool;
+    warm.temperatureKelvin = hot.temperatureKelvin;
+    const auto tiedArea = 0.5 * faceAreaSquareMeters;
+    const auto roundedArea = std::nextafter(tiedArea, faceAreaSquareMeters);
+    const std::array tied{ExposedContribution{0, tiedArea}, ExposedContribution{1, tiedArea}};
+    const std::array dividedTie{ExposedContribution{0, roundedArea * 0.5}, ExposedContribution{1, tiedArea},
+                                ExposedContribution{2, roundedArea * 0.5}};
+    const auto originalTie = render::selectVoxelMaterial(tied, std::array{warm, cool});
+    const auto splitTie = render::selectVoxelMaterial(dividedTie, std::array{warm, cool, warm});
+    require(originalTie && *originalTie && splitTie && *splitTie, "tied surfaces lost their appearance");
+    require((*originalTie)->temperatureKelvin == cool.temperatureKelvin &&
+                (*splitTie)->temperatureKelvin == cool.temperatureKelvin &&
+                (*originalTie)->texture == (*splitTie)->texture,
+            std::format("one ULP of area changed the {} K tied texture to {} K, for areas {:a} and {:a} m²",
+                        (*originalTie)->temperatureKelvin, (*splitTie)->temperatureKelvin, tiedArea, roundedArea));
 }
 } // namespace derivean::engine::test::voxelReplay

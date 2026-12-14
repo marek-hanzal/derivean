@@ -9,6 +9,7 @@
 #include <format>
 #include <limits>
 #include <map>
+#include <ranges>
 #include <tuple>
 #include <vector>
 
@@ -121,13 +122,18 @@ std::expected<VoxelMaterial, std::string> representative(std::uint32_t key, cons
             accumulated.source = source;
         }
     }
-    const auto strongest = std::ranges::max_element(textures, [](const auto& left, const auto& right) {
-        const double leftArea = world::combined(left.second.areaSquareMeters);
-        const double rightArea = world::combined(right.second.areaSquareMeters);
-        return leftArea < rightArea ||
-               (leftArea == rightArea && earlierSource(right.second.source, left.second.source));
+    const auto area = [](const auto& entry) {
+        return world::combined(entry.second.areaSquareMeters);
+    };
+    const auto strongest = std::ranges::max_element(textures, {}, area);
+    const double maximumSquareMeters = area(*strongest);
+    auto eligible = textures | std::views::filter([&](const auto& entry) {
+                        return maximumSquareMeters - area(entry) <= relativeAreaRoundoff * maximumSquareMeters;
+                    });
+    const auto selected = std::ranges::min_element(eligible, [](const auto& left, const auto& right) {
+        return earlierSource(left.second.source, right.second.source);
     });
-    return selectedMaterial(strongest->second.source, strongest->first);
+    return selectedMaterial(selected->second.source, selected->first);
 }
 } // namespace
 
