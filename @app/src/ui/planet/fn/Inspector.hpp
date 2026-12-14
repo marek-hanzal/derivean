@@ -10,5 +10,6 @@ inline constexpr std::array layers{Layer::iron,    Layer::temperature, Layer::pr
 inline constexpr std::array layerControls{"iron", "temperature", "pressure", "density", "liquid", "gravity"};
 
 void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, bool interactive);
-void displayScale(Rml::ElementDocument& document, const engine::planetView::Scale& scale);
+void displayScale(Rml::ElementDocument& document, const engine::planetView::Projection& projection,
+                  const std::optional<engine::planetView::Reading>& reading);
 } // namespace derivean::application::ui
