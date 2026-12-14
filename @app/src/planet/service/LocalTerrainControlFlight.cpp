@@ -38,6 +38,28 @@ bool coversMotion(const engine::terrainStream::TerrainFrame& frame, const engine
 }
 } // namespace
 
+LocalTerrainControl::Result LocalTerrainControl::restoreFlight(const Frame& submitted) {
+    if (!submitted || !submitted->flight || !submitted->flightTerrain || !submitted->flightSource || !flight_ ||
+        submitted->selectionIdentity != selectionIdentity_ ||
+        submitted->flight->revision.runIdentity != flight_->revision.runIdentity) {
+        return std::unexpected("Wait for a complete flight image from this visit.");
+    }
+    // A prepared image can replace every internal handle before it reaches the screen.
+    // Restore the submitted publication as a unit, including its original coverage and inspector.
+    flight_ = submitted->flight;
+    completeFlightSource_ = submitted->flightSource;
+    completeFlightTerrain_ = submitted->flightTerrain;
+    completeSnapshot_ = submitted->snapshot;
+    complete_ = submitted->terrain;
+    completeAppearance_ = {submitted->appearance, submitted->appearanceMilliseconds};
+    coveredFlight_ = submitted->flight;
+    selection_ = submitted->selection;
+    reading_ = submitted->reading;
+    selectionChanged_ = false;
+    frame_ = submitted;
+    return {};
+}
+
 LocalTerrainControl::Result LocalTerrainControl::changeFlight(const Snapshot& snapshot, SDL_Rect viewport,
                                                               const engine::camera::FlightState& flight) {
     if (viewport.x < 0 || viewport.y < 0 || viewport.w <= 0 || viewport.h <= 0) {
