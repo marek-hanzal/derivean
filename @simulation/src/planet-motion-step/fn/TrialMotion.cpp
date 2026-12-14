@@ -8,7 +8,6 @@
 #include "planet-motion/fn/CheckMotionBalance.hpp"
 #include "planet-motion/fn/FirstMotionContact.hpp"
 #include <algorithm>
-#include <limits>
 
 namespace derivean::simulation::motion {
 namespace {
@@ -153,12 +152,24 @@ std::expected<MotionStepTrial, MotionError> trialMotion(const MotionStage& start
             result->balance = *balance;
             return result;
         }
+        std::span<const world::MaterialVolume> witness;
         if ((*contact)->timeFraction > 0) {
-            return splitAtContact(**contact, half);
+            // A new trial can re-enter a certified contact inside one rounding interval of the surface.
+            // Keep the full predicted path so the impulse is evaluated at the swept feature.
+            const std::expected<bool, MotionError> atBoundary =
+                withinMotionContactResolution(active.matter, **contact, *predictor);
+            if (!atBoundary) {
+                return std::unexpected(atBoundary.error());
+            }
+            if (!*atBoundary) {
+                return splitAtContact(**contact, half);
+            }
+            witness = *predictor;
         }
         auto velocities = active.mesh.velocities;
-        auto resolved = resolveMotionContact(active.matter, **contact, active.mesh,
-                                             active.gravity.mechanics.field->massesKilograms, velocities, impulses);
+        auto resolved =
+            resolveMotionContact(active.matter, **contact, active.mesh, active.gravity.mechanics.field->massesKilograms,
+                                 velocities, impulses, witness);
         if (!resolved) {
             return std::unexpected(resolved.error());
         }
