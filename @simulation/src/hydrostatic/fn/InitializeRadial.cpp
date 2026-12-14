@@ -135,8 +135,10 @@ std::expected<void, RadialError> populateShells(RadialIteration& iteration) {
             diagnostics.maximumRelativeComponentMassError = residual;
         }
     }
-    if (!(diagnostics.relativeMassError <= inventoryRoundoff &&
-          diagnostics.maximumRelativeComponentMassError <= inventoryRoundoff)) {
+    // Pressure sweeps cannot improve the fixed inventory.
+    const double massTolerance = std::min(inventoryRoundoff, input.relativeTolerance);
+    if (!(diagnostics.relativeMassError <= massTolerance &&
+          diagnostics.maximumRelativeComponentMassError <= massTolerance)) {
         return std::unexpected(RadialError{RadialFailure::invalidInput,
                                            "Layer profile disagrees with component inventory in kg", 0, 1, 0, 0,
                                            diagnostics});
