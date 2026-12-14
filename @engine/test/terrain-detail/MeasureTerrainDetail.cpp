@@ -165,8 +165,9 @@ void measurePlanet() {
                 static_cast<unsigned long long>(source.revision.revision), coverage.triangleCount,
                 coverage.regions.size(), coverage.storageBytes, cold, repeated, triangle.point, eye.coordinateX,
                 eye.coordinateY, eye.coordinateZ, ray.crossings.front().distanceMeters - 1.5);
+    checkPlanetVisibility(coverage, center, right, triangle.outward);
     for (const auto viewport : {camera::FlightViewport{0, 0, 1440, 900}, camera::FlightViewport{0, 0, 2880, 1800},
-                                camera::FlightViewport{0, 0, 3456, 2234}}) {
+                                camera::FlightViewport{0, 0, 3456, 2168}, camera::FlightViewport{0, 0, 3456, 2234}}) {
         measureApproach(coverage, viewport, center, right, triangle.outward);
         measureProjection(
             coverage, checked(camera::projectFlight({eye, right, triangle.outward, 0.}, source.revision, viewport)));
