@@ -33,7 +33,7 @@ R"refinement(
   <section class="section" id="cost" aria-labelledby="cost-title">
     <div class="section-heading">
       <h2 id="cost-title">Kolik stojí stejná přesnost</h2>
-      <p>Výpočet už zná průběh hustoty z fyzikálního modelu. Tabulka ukazuje cenu čtení řezu. Pod ní je cena dělení uložené hmoty.</p>
+      <p>Průběh hustoty je už ve výchozím stavu. Tabulka ukazuje cenu čtení podél přímky. Pod ní je srovnání dělení hmoty ve 3D.</p>
     </div>
     <div class="table-scroll">
       <table>
@@ -45,13 +45,15 @@ R"refinement(
       </table>
     </div>
     <p class="note" id="cost-note"></p>
+    <p id="volume-error"></p>
     <div class="retention" id="partition-results"></div>
+    <p class="note">Každý vybraný objem se tu rozdělí jednou. Dělení zachovává průběh hustoty a připravuje menší objemy pro další výpočet. Údaje o paměti pokrývají sledovaná data o hmotě.</p>
   </section>
 
   <section class="section" id="load" aria-labelledby="load-title">
     <div class="section-heading">
       <h2 id="load-title">Nulový součet sil</h2>
-      <p>Dvě stejně velké síly tlačí na protilehlé části tělesa. Rozhodnutí vychází z místního zatížení.</p>
+      <p>Dvě předepsané síly tlačí proti sobě. V ukázce rozhodují o dělení uložené hmoty. Tím výpočet zatížení končí.</p>
     </div>
     <div class="load-layout">
       <div class="load-diagram" id="load-diagram"></div>

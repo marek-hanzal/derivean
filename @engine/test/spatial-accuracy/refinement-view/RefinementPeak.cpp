@@ -3,18 +3,20 @@
 #include "../PeakReadingCase.hpp"
 #include "../SpatialReadingFixtures.hpp"
 #include "RefinementDensity.hpp"
+#include "RefinementGeometry.hpp"
+#include "RefinementVolumeError.hpp"
 #include "calculation-graph/schema/CalculationContext.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "material-geometry/schema/SpaceBox.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
 #include "matter-range/fn/ReadRange.hpp"
 #include "matter-range/schema/RangeQuantity.hpp"
 #include "matter/schema/ComponentMass.hpp"
 #include "refinement-budget/schema/RefinementCandidate.hpp"
-#include "refinement-evidence/schema/ActivityAssessment.hpp"
 #include "refinement-evidence/schema/ActivitySource.hpp"
+#include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
 #include <array>
-#include <cstddef>
 #include <utility>
 #include <vector>
 
@@ -27,79 +29,78 @@ double peakMass(const world::MatterView& matter) {
     return found->kilograms;
 }
 
-struct PeakPartition {
-    PartitionMeasurement measurement;
-    world::MatterView matter;
-};
-
-PeakPartition measurePartition(const world::MatterView& source, double tolerance, bool uniform) {
+PeakPartition measurePartition(const world::MatterView& source, world::SpaceBox accuracy, double initialError) {
     using namespace simulation::refinement;
     auto store = beginDisplayTrial(source);
-    const auto coarsePoints = source->fields->extents.size();
-    const auto requests = [coarsePoints, tolerance, uniform](const world::MatterView& matter,
-                                                             const simulation::graph::CalculationContext& context) {
-        // This control requests one geometric split near the witness. The same represented field
-        // is then read at the certified tolerance from the confirmed inventory.
-        if (matter->fields->extents.size() > coarsePoints) {
+    std::vector<double> measuredErrors;
+    const auto requests = [accuracy, &measuredErrors](const world::MatterView& matter,
+                                                      const simulation::graph::CalculationContext& context) {
+        const double error = volumeDensityError(matter);
+        measuredErrors.push_back(error);
+        if (error <= volumeDensityTolerance) {
             return std::vector<RefinementCandidate>{};
         }
-        const auto evidence = densityEvidence(matter, tolerance);
-        if (evidence.assessment != ActivityAssessment::active) {
-            return std::vector<RefinementCandidate>{};
-        }
-        auto accuracy = fixtures::peakBox(0, 1);
-        if (!uniform) {
-            const auto range =
-                fixtures::checked(world::readRange(matter, densityTrace(0, 1),
-                                                   {world::RangeQuantity::componentDensity, fixtures::peakComponent,
-                                                    referenceAllowance, tolerance}),
-                                  "locate the S09e display witness");
-            fixtures::require(range.maximum.has_value(), "active display peak has no located bound");
-            const auto witnessMeters = range.maximum->positionMeters.coordinateX;
-            constexpr double reachMeters = 1.0 / 64;
-            accuracy = fixtures::peakBox(witnessMeters - reachMeters, witnessMeters + reachMeters);
-        }
-        fixtures::require(evidence.bounds.maximumUpper.has_value(), "active display peak lacks its error bound");
-        return std::vector{makeDisplayCandidate(context, accuracy, fixtures::peakBox(0, 1), "density", "kg/m^3",
-                                                tolerance, *evidence.bounds.maximumUpper,
+        return std::vector{makeDisplayCandidate(context, accuracy, fixtures::peakBox(0, 1), "volume mean density RMS",
+                                                "kg/m^3", volumeDensityTolerance, error,
                                                 ActivitySource::materialRange)};
     };
     const auto measurement = advanceDisplayTrial(store, requests);
-    return {measurement, store.read()->matter};
+    const auto matter = store.read()->matter;
+    const double finalError = volumeDensityError(matter);
+    fixtures::require(measuredErrors.size() >= 2 && measuredErrors.front() == initialError &&
+                          measuredErrors.back() == finalError && finalError <= volumeDensityTolerance,
+                      "the 3D display trial must remeasure the changed state before accepting its density error");
+    return {measurement, matter, finalError};
 }
 } // namespace
 
-PeakExperiment measurePeak(const world::MatterView& source, const ProfileLinear& reference, double tolerance) {
-    using namespace simulation::refinement;
-    const auto local = measurePartition(source, tolerance, false);
-    const auto uniform = measurePartition(source, tolerance, true);
+PeakExperiment measurePeak(const world::MatterView& source, const ProfileLinear& reference) {
+    const auto whole = fixtures::peakBox(0, 1);
+    // Locate the witness once, before timing either partition strategy.
+    const auto range = fixtures::checked(
+        world::readRange(source, densityTrace(0, 1),
+                         {world::RangeQuantity::componentDensity, fixtures::peakComponent, referenceAllowance, {}}),
+        "locate the S09e display witness");
+    fixtures::require(range.maximum.has_value(), "display peak has no located bound");
+    const double witnessMeters = range.maximum->positionMeters.coordinateX;
+    fixtures::compare(witnessMeters, reference[1].coordinateMetres, referenceAllowance, "display peak location (m)");
+    constexpr double reachMeters = 1.0 / 64;
+    const auto accuracy = fixtures::peakBox(witnessMeters - reachMeters, witnessMeters + reachMeters);
+    const double initialError = volumeDensityError(source);
+    fixtures::require(initialError > volumeDensityTolerance, "the original partition already meets the 3D target");
+    const auto local = measurePartition(source, accuracy, initialError);
+    const auto uniform = measurePartition(source, whole, initialError);
     const auto originalMass = peakMass(source);
-    for (const auto& matter : {local.matter, uniform.matter}) {
+    const double bodyVolume = world::boxVolume(whole);
+    const auto referenceMass = fixtures::expectedPeakMassKilograms(0, 1, reference[1].coordinateMetres);
+    for (const auto& matter : {source, local.matter, uniform.matter}) {
         const auto currentMass = peakMass(matter);
         fixtures::compare(currentMass, originalMass, fixtures::peakMassToleranceKilograms,
                           "display conserved mass (kg)");
-        fixtures::compare(currentMass, fixtures::expectedPeakMassKilograms(0, 1, reference[1].coordinateMetres),
-                          fixtures::peakMassToleranceKilograms, "display mass against analytic input (kg)");
+        fixtures::compare(currentMass, referenceMass, fixtures::peakMassToleranceKilograms,
+                          "display mass against analytic input (kg)");
+        fixtures::compare(volumeDensityError(matter), referenceVolumeDensityError(matter, reference, bodyVolume),
+                          referenceAllowance, "3D density error against analytic input (kg/m^3)");
     }
 
-    const auto coarsePoints = source->fields->extents.size();
-    std::vector<std::array<double, 2>> changedFootprints;
-    for (std::size_t point = 0; point < coarsePoints; ++point) {
-        const auto& original = source->fields->extents[point];
-        if (original.cornersMeters != local.matter->fields->extents[point].cornersMeters) {
-            const auto bounds = world::volumeBounds(original);
-            const std::array footprint{bounds.lowerMeters.coordinateX, bounds.upperMeters.coordinateX};
-            if (std::ranges::find(changedFootprints, footprint) == changedFootprints.end()) {
-                changedFootprints.push_back(footprint);
-            }
-        }
-    }
-    const auto evidence = densityEvidence(source, tolerance);
-    fixtures::require((evidence.assessment == ActivityAssessment::active) == !changedFootprints.empty(),
-                      "display bound and actual S03 repair disagree");
-    fixtures::require(uniform.measurement.afterPoints == coarsePoints * (changedFootprints.empty() ? 1 : 2),
-                      "uniform display comparison did not split every source owner exactly once");
-    return {local.measurement, uniform.measurement, std::move(changedFootprints),
-            compareReadouts(local.matter, uniform.matter, reference, tolerance)};
+    const std::array localRegions{
+        fixtures::peakBox(reference.front().coordinateMetres, reference.back().coordinateMetres)};
+    const std::array uniformRegions{whole};
+    auto localGeometry = checkPartitionGeometry(source, local.matter, localRegions);
+    const auto uniformGeometry = checkPartitionGeometry(source, uniform.matter, uniformRegions);
+    fixtures::require(localGeometry.footprints.size() == 2 && localGeometry.introducedInteriorX &&
+                          uniformGeometry.introducedInteriorX &&
+                          localGeometry.splitParents == local.measurement.counts.refinedParents &&
+                          uniformGeometry.splitParents == uniform.measurement.counts.refinedParents &&
+                          local.measurement.afterPoints < uniform.measurement.afterPoints,
+                      "the local 3D trial must split both peak ramps and keep their neighbours coarse");
+    const auto inventory = fixtures::checked(world::readAnalyticVolume(source, whole), "display inventory mass");
+    fixtures::compare(inventory.occupiedCubicMeters, bodyVolume, 0, "display inventory volume (m^3)");
+    return {local,
+            uniform,
+            initialError,
+            world::totalMassKilograms(inventory),
+            world::subtractVectors(whole.upperMeters, whole.lowerMeters),
+            std::move(localGeometry.footprints)};
 }
 } // namespace derivean::engine::test::spatialAccuracy::refinementView
