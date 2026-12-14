@@ -71,12 +71,53 @@ inline void checkSurface(int& failures, const MaterialLaws& laws, double ironFra
 
 inline void checkSilicateMelting(int& failures, const MaterialLaws& laws) {
     // Presnall and Walter (1993), Table 1, run 492. Keep both probes clear of the experimental bracket.
-    for (const double temperatureKelvin : {2400., 2650.}) {
-        const auto state = sample(failures, laws, 0.30, 9.7e9, temperatureKelvin, EvaluationPurpose::occupiedVolume);
-        if (state) {
-            requireSimulationNear(failures, "9.7 GPa, 30/70, 1 kg, silicate either side of 2523 K",
-                                  state->components[1].liquidMassKilograms, temperatureKelvin < 2523 ? 0.0 : 0.7,
-                                  32 * std::numeric_limits<double>::epsilon(), "kg liquid silicate");
+    for (const double ironFraction : {0.30, 0.31}) {
+        for (const double temperatureKelvin : {2400., 2650.}) {
+            const auto state =
+                sample(failures, laws, ironFraction, 9.7e9, temperatureKelvin, EvaluationPurpose::occupiedVolume);
+            if (state) {
+                const auto inputs = std::format("9.7 GPa, {} K, {} kg Fe in 1 kg", temperatureKelvin, ironFraction);
+                requireSimulationNear(failures, inputs.c_str(), state->components[1].liquidMassKilograms,
+                                      temperatureKelvin < 2523 ? 0.0 : 1 - ironFraction,
+                                      32 * std::numeric_limits<double>::epsilon(), "kg liquid silicate");
+            }
+        }
+    }
+}
+
+inline void checkSilicateHeating(int& failures, const MaterialLaws& laws) {
+    // Independent isochore in docs/forsterite.md. Neither inventory comes from the production forward call.
+    constexpr std::array masses{world::ComponentMass{forsteriteComponent, 1.0}};
+    constexpr double volume = 0.00033426264112;
+    constexpr double initialEnergy = -367945.03844;
+    for (const auto& [addedEnergy, pressure, temperature] :
+         {std::array{0., 100e6, 1900.}, {197500., 738047960., 2058.53680}}) {
+        const double energy = initialEnergy + addedEnergy;
+        const auto inputs = std::format("Mg2SiO4 1 kg, {} m^3, {} J, expected solid at {} Pa and {} K", volume, energy,
+                                        pressure, temperature);
+        const auto result = recoverFromVolumeAndEnergy(masses, laws, volume, energy);
+        if (!result) {
+            requireSimulationCondition(failures, false,
+                                       (inputs + " | recovery failed: " + result.error().reason).c_str());
+            continue;
+        }
+        // Half a final decimal in V and U (5e-15 m^3 and 5e-6 J) propagates through the local inverse
+        // to <1.3 Pa and <4e-8 K. The heated reference itself is rounded to 1 Pa and 1e-5 K.
+        requireSimulationNear(failures, inputs.c_str(), result->pressurePascals, pressure, 2.0, "Pa");
+        requireSimulationNear(failures, inputs.c_str(), result->temperatureKelvin, temperature,
+                              addedEnergy == 0 ? 5e-8 : 5.1e-6, "K");
+        requireSimulationCondition(failures,
+                                   result->volumeCubicMeters == volume && result->internalEnergyJoules == energy &&
+                                       result->purpose == EvaluationPurpose::occupiedVolume &&
+                                       result->components.size() == 1 &&
+                                       result->components.front().component == forsteriteComponent &&
+                                       result->components.front().solidMassKilograms == 1 &&
+                                       result->components.front().liquidMassKilograms == 0 &&
+                                       result->components.front().liquidVolumeCubicMeters == 0,
+                                   inputs.c_str());
+        if (result->components.size() == 1) {
+            requireSimulationNear(failures, inputs.c_str(), result->components.front().solidVolumeCubicMeters, volume,
+                                  32 * std::numeric_limits<double>::epsilon() * volume, "m^3 solid");
         }
     }
 }
@@ -117,19 +158,24 @@ inline void compareIronMelting(int& failures, const ComponentLaw& law) {
 }
 
 inline void surveyPressures(int& failures, const MaterialLaws& laws) {
-    constexpr std::array<std::pair<double, double>, 8> probes{{{5e9, 2600.},
-                                                               {10e9, 2700.},
-                                                               {20e9, 3000.},
-                                                               {25e9, 3100.},
-                                                               {50e9, 3500.},
-                                                               {100e9, 4200.},
-                                                               {150e9, 5000.},
-                                                               {250e9, 6000.}}};
-    for (const auto& [pressurePascals, temperatureKelvin] : probes) {
-        for (const double ironFraction : {0.30, 0.31}) {
-            sample(failures, laws, ironFraction, pressurePascals, temperatureKelvin, EvaluationPurpose::occupiedVolume,
-                   false);
+    constexpr std::array<std::pair<double, double>, 7> probes{
+        {{5e9, 2600.}, {10e9, 2700.}, {20e9, 3000.}, {25e9, 3100.}, {50e9, 3500.}, {100e9, 4200.}, {150e9, 5000.}}};
+    // Both components are outside their pressure domains. Never attempt recovery with invented V or U.
+    for (const auto& law : laws) {
+        const auto outside = law.evaluate(250e9, 6000, EvaluationPurpose::occupiedVolume);
+        const auto inputs = std::format("Component {}, 250 GPa, 6000 K must be unsupported", law.component);
+        requireSimulationCondition(failures,
+                                   !outside && outside.error().failure == ThermodynamicFailure::unsupportedState &&
+                                       !outside.error().reason.empty(),
+                                   inputs.c_str());
+    }
+    for (const double ironFraction : {0.30, 0.31}) {
+        for (const auto& [pressurePascals, temperatureKelvin] : probes) {
+            sample(failures, laws, ironFraction, pressurePascals, temperatureKelvin, EvaluationPurpose::occupiedVolume);
         }
+        const auto inputs = std::format("Uncovered: {} kg Fe in 1 kg, 250 GPa, 6000 K", ironFraction);
+        requireUnsupported(failures, evaluateAtPressureAndTemperature(composition(ironFraction), laws, 250e9, 6000),
+                           inputs.c_str());
     }
 }
 } // namespace derivean::simulation::test::thermalLimits
@@ -153,6 +199,7 @@ inline int runThermalLimitsTests() {
     requireUnsupported(failures, evaluateAtPressureAndTemperature(composition(0.30), laws, 1, 2400),
                        "30/70, 1 Pa, 2400 K");
     checkSilicateMelting(failures, laws);
+    checkSilicateHeating(failures, laws);
     compareIronMelting(failures, laws[0]);
     surveyPressures(failures, laws);
     return failures;

@@ -162,9 +162,10 @@ for values and uncovered inputs.
   division, including cancellation in signed totals. This checks accounting
   only. A successful rejection test still leaves the reported domain uncovered.
 - At 9.7 GPa, Presnall and Walter's run 492 puts congruent silicate melting
-  at 2,250 °C (2,523 K, run boxes ±30 K and ±0.2 GPa). Require 0 and 0.70 kg
-  liquid silicate per kg at 2,400 and 2,650 K. A wrong side here changes the
-  entire silicate melt inventory. Above about 10.1 GPa the experiment shows
+  at 2,250 °C (2,523 K, run boxes ±30 K and ±0.2 GPa). Require no silicate
+  melt at 2,400 K and the full 0.70 or 0.69 kg liquid silicate at 2,650 K.
+  A wrong side here changes the entire silicate melt inventory.
+  Above about 10.1 GPa the experiment shows
   incongruent melting. This bracket cannot be carried into the deep interior.
   The Fe comparison reports departures from Jackson et al.'s melting points
   at 20 ± 0.5, 37 ± 3, 50 ± 3 and 82 ± 5 GPa. Those pressures include
@@ -180,3 +181,58 @@ Recompute the finite volumes from the stored 3D inventory. A crossing
 that changes melt or reverses a density contrast matters even when global
 energy agrees. Neither these probes nor a forward and inverse round trip
 establishes coverage of the planet.
+
+## Production checks at 0a0dbd1b
+
+### Heating at 100 kPa
+
+For 1 kg initially at 2,400 K, evaluate both endpoints with the production
+laws and take `ΔU + p ΔV`. The [JANAF comparison](credits.md#surface-limits)
+uses the same pressure, temperature interval and liquid phases. Subtracting
+the two rows cancels both the energy origins and the different fusion terms.
+The comparison tests the integrated liquid heat capacities under the same
+additive assumption. The evaluated pure tables provide no direct measurement
+of this mixture, error bars for these rows or validation at high pressure.
+
+| Fe mass share | JANAF Δh to 2,500 K | Model Δh to 2,500 K | Excess | Model T with JANAF heat |
+| ---: | ---: | ---: | ---: | ---: |
+| 30% | 126.729 kJ/kg | 155.364 kJ/kg | +22.60% | 2,481.706 K |
+| 31% | 126.095 kJ/kg | 154.738 kJ/kg | +22.72% | 2,481.632 K |
+
+To reproduce the last column, bisect the model enthalpy rise on 2,400–2,500 K
+at 100 kPa against the unrounded JANAF increment until the bracket is under
+0.0001 K. Both components remain liquid. The 30/70 mixture heats by 18.29 K
+less and ends at 3,140.05 kg/m³ versus 3,135.42 kg/m³ at 2,500 K in the same
+model. This can affect buoyancy for a contrast as small as 0.15%. The model
+expansion work for the full 100 K is only 0.253 J/kg. A closed energy balance
+does not establish the correct temperature response.
+
+For pure [Fe](iron.md) the model needs 111.558 versus 82.407 kJ/kg and for
+[Mg₂SiO₄](forsterite.md) 174.138 versus 145.724 kJ/kg. At 30/70 they account
+for 8.745 and 19.890 kJ/kg of the excess respectively. Mean molar heat
+capacities are 62.30 and 245 J/(mol K) in the model, versus JANAF's 46.024
+and 205.016. The Fe fit ends at 2,500.005 K at this pressure.
+The silicate uses a constant liquid heat capacity from a different model.
+Using its 0.1406931 kg/mol also in the JANAF conversion shifts the 30/70
+benchmark by only 1.53 J/kg or less. Keep this discrepancy separate from
+the fixed-volume check and from phase-boundary measurements.
+
+### Reading occupied inventories
+
+All 11 supported pairs for each composition were recovered from mass,
+volume and internal energy alone, including partial silicate melt at 20, 25 and
+100 GPa. Maximum absolute differences were 0.00379 Pa and 5.46 × 10⁻¹¹ K
+(rounded up). Both laws reject 250 GPa at 6,000 K. There is no inventory
+to invert there. The [independent silicate isochore](forsterite.md#verification-and-limits)
+uses 0.00033426264112 m³ for 1 kg. With 197,500 J added to −367,945.03844 J
+it recovered 738,047,959.39 Pa and 2,058.536796 K, still solid, versus
+738,047,960 Pa and 2,058.53680 K. The [mixture check](../@simulation/test/thermal-limits/CheckMixtureSample.hpp)
+propagates the solver budgets separately from the [isochore input rounding](../@simulation/test/thermal-limits/ThermalLimitsTests.hpp).
+
+For Fe the modeled melting temperatures at 20, 37, 50 and 82 GPa exceed
+Jackson et al.'s central values by 182, 190, 215 and 203 K respectively,
+outside their quoted ±125, ±115, ±110 and ±115 K at nominal pressure.
+The 20 GPa, 3,000 K and 50 GPa, 3,500 K probes lie above both estimates.
+During cooling a disagreement on the Fe phase alone could change the bulk
+liquid mass fraction by 0.30 or 0.31. See the [iron comparisons](iron.md)
+for other experimental constraints on the melt curve.
