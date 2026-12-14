@@ -28,8 +28,10 @@ A a + B b = (Vtarget − V, Utarget − U) and add a × 100 kPa and b × 0.01 K.
 Start Newton iteration at 80 GPa and 4250 K inside the hot S04 domain,
 independently of the planet. The increments resolve changes above binary64
 rounding in the hot mixture. For a pressure outside the domain try a midpoint
-towards the crossed bound. Stop at 12 iterations, an unsupported evaluation,
-a nonnegative volume slope or a singular or incorrectly oriented Jacobian.
+towards the crossed bound. For an unsupported molten proposal halve the
+step in both coordinates towards the previous supported trial of this solve.
+Count retries towards the 12 iterations. Stop on other failures, a nonnegative
+volume slope or a singular or incorrectly oriented Jacobian.
 On a stable smooth branch the determinant has the sign of (∂V/∂p)ₜ times
 positive isochoric heat capacity.
 
@@ -104,7 +106,7 @@ in internal energy. Use the **general** volume and energy inverse on both
 sides, then compute the centered √(Δp/Δρ). The linear work approximation
 has the correct tangent to the isentrope. Centering cancels second-order
 terms in the numerator and denominator on a smooth branch. Halve ε from
-2⁻¹⁹ to 2⁻²⁰. For the two pure liquids and twelve 1 kg mixtures the speed
+2⁻¹⁹ to 2⁻²⁰. For the two pure liquids and eighteen 1 kg mixtures the speed
 change was below 0.000013 m/s. For bulk modulus Kₛ ≈ 24 GPa, 32 binary64
 epsilons of volume correspond to about 0.00017 Pa per end over roughly 46 kPa.
 The resulting speed uncertainty is of order 4 × 10⁻⁹ relative. Allow 0.003 m/s
@@ -115,7 +117,8 @@ allowances have no experimental interpretation.
 
 The historical four-shell case at `c6c27ce5` supplies fixed S04 test inputs.
 Use 29.8%, 30% and 30.2% Fe by mass, a condensed reference at 2400 K
-and pressures of 27.246, 84.013, 125.787 and 148.540 GPa regardless of S07.
+and pressures of 27.246, 84.013, 125.787 and 148.540 GPa. Add 15.520 and
+31.219 GPa to cover the outer points at `980a9e2e`.
 Check the recovered pressure, temperature and liquid kilograms within the
 [S04 allowances](mixture.md#numerical-scope) of 0.05 Pa, 10⁻⁶ K and 10⁻¹⁰ kg.
 Check component identities, the [S07 entropy budget](../@simulation/src/initial-planet/fn/VerifyEquilibrium.cpp)
@@ -223,6 +226,10 @@ The minimum of 1 − V(170 GPa, s)/V over occupied points was 1.458%.
 This margin assumes fixed local entropy. For seed 42 at amplitude 10⁻²⁵
 S08 rejected point 0 before recovery because a transfer of −5.705 × 10⁻⁶ kg
 Fe cannot be represented in 1.190 × 10²¹ kg.
+
+For seed 42, 200 points at rest, take medians of 11 `recoverMotionMaterial`
+calls. Backtracking reduced CPU time from 44.07 ms at `27b8c187` to 13.86 ms,
+wall time from 101.50 to 22.57 ms and process peak from 3.39 to 3.34 MB.
 
 ### Historical S07 and S08 measurements
 
