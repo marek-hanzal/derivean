@@ -7,7 +7,7 @@
 #include <span>
 #include <vector>
 
-namespace derivean::engine::test::spatialAccuracy::refinementView {
+namespace derivean::engine::test::spatialAccuracy::refinementControl {
 struct PartitionGeometry {
     std::size_t splitParents{};
     bool introducedInteriorX{};
@@ -18,4 +18,4 @@ struct PartitionGeometry {
                                     world::SpaceBox region);
 [[nodiscard]] PartitionGeometry checkPartitionGeometry(const world::MatterView& before, const world::MatterView& after,
                                                        std::span<const world::SpaceBox> expectedRegions);
-} // namespace derivean::engine::test::spatialAccuracy::refinementView
+} // namespace derivean::engine::test::spatialAccuracy::refinementControl
