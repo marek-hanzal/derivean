@@ -58,17 +58,19 @@ and the [separate affine transfer control](adaptive-replay.md#affine-control)
 exercise additional subdivision, damaged inputs and a future transfer
 sensitive to the restored gradient.
 
-## Native measurements on macOS arm64 before the S07 projection change
+## Native measurements on macOS arm64
 
-At 48b8c911 the release driver passed the following two pairs, each from
-200 initial volumes over 0–60 s in 10 s intervals. Times include reference,
-writing and reloads for each planetary case on a shared machine. Additional
-S09a event and S09g affine controls passed in both invocations.
+The release driver passed both cases from 200 initial volumes over 0–60 s
+in 10 s intervals. Each result includes reference, writing and reloads for
+that planetary case. The new S07 projection uses individual tetrahedron
+pressures. The earlier build used one pressure per shell. Both builds ran
+on a shared machine, so the times record the workload without isolating
+the cost of a change. S09a event and S09g affine controls passed as well.
 
-| Seed | Mixing | Fresh reloads | Planetary check |
-| --- | --- | ---: | ---: |
-| 42 | Seeded | 6 | 42.13 s |
-| 43 | Zero | 2 | 28.21 s |
+| Seed | Mixing | Fresh reloads | S07 point projection (bd208fd8) | Earlier motion build (48b8c911) |
+| --- | --- | ---: | ---: | ---: |
+| 42 | Seeded | 6 | 49.19 s | 42.13 s |
+| 43 | Zero | 2 | 40.57 s | 28.21 s |
 
 For seed 42 the archive grew from 32,915 bytes at k = 0 to 50,315 bytes
 at k = 5. The 17,400 extra bytes are the 600 momentum gradients at 29
@@ -87,12 +89,13 @@ neither the desktop nor the socket.
 
 The interval length controls which part of the trajectory this check
 covers. A longer control with seed 42, 200 initial volumes and 100 s
-intervals on the early 588e5bbf mechanics completed the first interval.
+intervals on 588e5bbf, before the S07 projection change, completed the
+first interval.
 The second failed in the uninterrupted reference at 930223125/8388608 s
 (about 110.891 s). The final retry reported an absolute pressure work
 discrepancy of 7.8094 × 10⁻⁹ J against 7.8094 × 10⁻¹² J and no representable
-midpoint. The 60 s check does not address the initial imbalance or extend
-the pressure domain of S04.
+midpoint. The 60 s restart check alone cannot establish long-term
+stability or extend the pressure domain of S04.
 
 ## Historical macOS arm64 measurements before motion
 
