@@ -46,21 +46,16 @@ bool validTexture(const VoxelMaterialTexture& texture) {
 }
 
 std::optional<std::uint32_t> assignTexture(VoxelTerrain& terrain, VoxelTextureSlots& slots,
-                                           const VoxelMaterial& material, std::span<const ExposedContribution> owners) {
+                                           const VoxelMaterial& material,
+                                           std::optional<std::uint32_t> volumePointPlusOne) {
     static_assert(engine::terrainDetail::maximumSourcePoints <= (1U << 24));
-    // A dominant material can span several tetrahedra. Only a unique positive
-    // exposure is evidence of ownership in an overlapping pair of interfaces.
-    const auto owner = !owners.empty() && std::ranges::all_of(owners,
-                                                              [&](const auto& contribution) {
-                                                                  return contribution.areaSquareMeters == 0 ||
-                                                                         contribution.point == material.sourcePoint;
-                                                              })
-                           ? material.sourcePoint + 1U
-                           : 0U;
+    // The projected texture may come from an adjacent empty cell. Keep a witness
+    // only if its point owns all the positive physical volume in this voxel.
+    const auto owner = volumePointPlusOne == material.sourcePoint + 1U ? *volumePointPlusOne : 0U;
     const auto& [reflectanceAndRoughness, emissionAndGloss] = material.texture;
     const auto [first, last] = slots.byTexture.equal_range(material.textureIdentifier ^ owner);
     for (auto match = first; match != last; ++match) {
-        if (!owners.empty() && slots.owners[match->second] != owner) {
+        if (volumePointPlusOne.has_value() && slots.owners[match->second] != owner) {
             continue;
         }
         const auto firstChannel = terrain.materialTexels.begin() + match->second * channelsPerMaterial;
@@ -72,13 +67,13 @@ std::optional<std::uint32_t> assignTexture(VoxelTerrain& terrain, VoxelTextureSl
 
     const auto slot = terrain.materialTexels.size() / channelsPerMaterial;
     constexpr auto capacityChannels = MaximumVoxelMaterials * channelsPerMaterial;
-    if (slot >= capacityChannels / (channelsPerMaterial + !owners.empty())) {
+    if (slot >= capacityChannels / (channelsPerMaterial + volumePointPlusOne.has_value())) {
         return std::nullopt;
     }
     terrain.materialTexels.insert(terrain.materialTexels.end(), reflectanceAndRoughness.begin(),
                                   reflectanceAndRoughness.end());
     terrain.materialTexels.insert(terrain.materialTexels.end(), emissionAndGloss.begin(), emissionAndGloss.end());
-    if (!owners.empty()) {
+    if (volumePointPlusOne.has_value()) {
         slots.owners.push_back(owner);
     }
     return slots.byTexture.emplace(material.textureIdentifier ^ owner, static_cast<std::uint32_t>(slot))->second;

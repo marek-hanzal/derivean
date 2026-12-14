@@ -93,7 +93,8 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> pack(const Fligh
                 })) {
                 continue;
             }
-            auto slot = common;
+            auto slot =
+                cell.volumePointPlusOne == tile->geometry->cells.front().volumePointPlusOne ? common : std::nullopt;
             if (!slot) {
                 const auto exposures =
                     std::span(tile->geometry->exposures).subspan(cell.firstExposure, cell.exposureCount);
@@ -104,12 +105,13 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> pack(const Fligh
                 if (!*material || !validTexture((**material).texture)) {
                     return std::unexpected("Invalid material in a flight surface tile");
                 }
-                slot = assignTexture(*output, slots, **material, exposures);
+                slot = assignTexture(*output, slots, **material, cell.volumePointPlusOne);
                 if (!slot) {
                     return std::unexpected("Flight page exceeded material atlas capacity");
                 }
                 // Every validated nonempty subspan of a singleton has the same material input.
-                if (tile->geometry->exposures.size() == 1) {
+                if (tile->geometry->exposures.size() == 1 &&
+                    cell.volumePointPlusOne == tile->geometry->cells.front().volumePointPlusOne) {
                     common = slot;
                 }
             }

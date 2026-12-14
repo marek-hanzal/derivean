@@ -3,6 +3,7 @@
 #include "planet-run/service/MaterialColumn.hpp"
 #include "thermodynamic-graph/fn/UniformThermodynamicInput.hpp"
 #include "thermodynamic-graph/schema/ThermodynamicReading.hpp"
+#include "voxel-grid/fn/UniqueVolumePoint.hpp"
 #include "voxel-material/fn/SelectVoxelMaterial.hpp"
 #include "voxel-render/fn/VoxelAtlas.hpp"
 #include <algorithm>
@@ -79,9 +80,12 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> prepareTerrain(
             if (!*appearance || !validTexture((**appearance).texture)) {
                 return std::unexpected("Exposed native voxel has no representable material texture");
             }
-            const auto textureSlot =
-                assignTexture(*terrain, textureSlots, **appearance,
-                              binding == VoxelBinding::flight ? exposures : std::span<const ExposedContribution>{});
+            std::optional<std::uint32_t> ownerWord;
+            if (binding == VoxelBinding::flight) {
+                const auto point = uniqueVolumePoint(volumeContributions(region, voxel));
+                ownerWord = point ? *point + 1U : 0U;
+            }
+            const auto textureSlot = assignTexture(*terrain, textureSlots, **appearance, ownerWord);
             if (!textureSlot) {
                 return std::unexpected("Native voxel material texture atlas is full");
             }
