@@ -11,6 +11,7 @@ import time
 
 from mcp_client import connected, discover, game_process
 from mcp_bridge import connect, select_instance
+from verify_planet_control import MAXIMUM, NATIVE_TOOLS, START, verify_captures, verify_precision
 from window_count import window_count
 
 TOOLS = Path(__file__).resolve().parents[2] / "tools"
@@ -48,7 +49,10 @@ def verify_discovery(binary):
         listing = {"method": "tools/call", "params": {"name": "game_instances"}}
         call = {"method": "tools/call", "params": {"name": "game_call",
                 "arguments": {"instance": endpoint.parent.name, "name": "game_get_state"}}}
-        live, reply = call_bridge("derivean_mcp.py", [listing, call])
+        discovery = {"method": "tools/call", "params": {"name": "game_call",
+                     "arguments": {"instance": endpoint.parent.name}}}
+        live, native, reply = call_bridge("derivean_mcp.py", [listing, discovery, call])
+        assert {tool["name"] for tool in native["structuredContent"]["tools"]} == NATIVE_TOOLS
         assert first.pid in {entry["pid"] for entry in live["structuredContent"]["instances"]}
         assert reply["structuredContent"] == state(True)
         with connected(endpoint) as client:
@@ -61,6 +65,11 @@ def verify_discovery(binary):
         with connected(endpoint) as client:
             discover(client)
             assert client.call("game_get_state") == state(True)
+        start = {"method": "tools/call", "params": {"name": "game_call",
+                 "arguments": {"instance": endpoint.parent.name, "name": "game_start_planet",
+                               "arguments": {**START, "seed": MAXIMUM}}}}
+        accepted, observed = call_bridge("derivean_mcp.py", [start, call])
+        assert accepted["structuredContent"]["seed"] == observed["structuredContent"]["seed"] == MAXIMUM
     try:
         connect(endpoint)
         raise AssertionError("Closed game still accepted a connection")
@@ -110,7 +119,7 @@ def verify_start(binary, headless, inspect):
     arguments = ["--inspect"] if inspect else []
     with game_process(binary, *arguments, headless=headless) as (process, endpoint):
         with connected(endpoint) as client:
-            assert set(discover(client)) == {"game_get_state", "game_screenshot"}
+            assert set(discover(client)) == NATIVE_TOOLS
             image = client.call("game_screenshot")
             assert set(image) == {"path", "width", "height", "inspectorVisible"}
             assert image["inspectorVisible"] is inspect
@@ -124,6 +133,9 @@ def verify_start(binary, headless, inspect):
             assert client.call("game_get_state") == expected
             for tool in ("game_get_planet_cell", "game_set_view", "game_step", "game_reset", "game_save_checkpoint"):
                 result = client.request("tools/call", {"name": tool, "arguments": {"cellIndex": 42}})["result"]
+                assert result["isError"] and "no planet" in result["content"][0]["text"] and "structuredContent" not in result
+            for name in NATIVE_TOOLS - {"game_get_state", "game_screenshot", "game_start_planet"}:
+                result = client.request("tools/call", {"name": name})["result"]
                 assert result["isError"] and "no planet" in result["content"][0]["text"] and "structuredContent" not in result
             client.call("game_get_state", {"seed": 42}, expect_error=True)
         with connected(endpoint) as client:
@@ -164,4 +176,6 @@ def verify_local(binary):
         for inspect in (False, True):
             verify_start(binary, headless, inspect)
     verify_archive(binary)
+    verify_precision(binary)
+    verify_captures(binary)
     verify_backpressure(binary)

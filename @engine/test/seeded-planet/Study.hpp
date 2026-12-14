@@ -18,6 +18,7 @@ inline double ironFraction(const world::MaterialFields& matter, std::size_t poin
     return components.front().kilograms / (components.front().kilograms + components.back().kilograms);
 }
 
+initialPlanet::Balance totals(const world::MaterialFields& matter, double gravityJoules);
 void inspect(const Initialization& result, const initialPlanet::Initialization* original);
 void checkReintegratedGravity(const Initialization& result);
 void checkReorderedExchange(const initialPlanet::Initialization& original, const Initialization& result);

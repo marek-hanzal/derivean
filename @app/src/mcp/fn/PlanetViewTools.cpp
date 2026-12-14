@@ -32,7 +32,8 @@ PlanetControl::Result editSection(inspection::View& view, const inspection::Sour
         view.section.reset();
         return {};
     }
-    if (!view.section || arguments.contains("sectionAngleRadians") || arguments.contains("section")) {
+    // A fixed XYZ site can lie outside the current cut. A screen pick already lies on its displayed plane.
+    if (!view.section || arguments.contains("sectionAngleRadians") || arguments.contains("positionMeters")) {
         const auto angle = view.section ? view.section->angleRadians : 0.0;
         const auto section = inspection::makeSection(source, view, arguments.value("sectionAngleRadians", angle));
         if (!section) {
@@ -83,7 +84,7 @@ PlanetControl::Result editPlanetView(PlanetControl& planet, const nlohmann::json
     if (auto result = editSection(view, source, arguments); !result) {
         return result;
     }
-    if (auto result = planet.setView(std::move(view)); !result) {
+    if (auto result = planet.setView(view); !result) {
         return result;
     }
     if (arguments.contains("inspectorVisible")) {

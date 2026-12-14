@@ -15,7 +15,8 @@ namespace derivean::world {
                                                                            Vector3Double direction);
 
 // Fixed position, using S01 ownership. Vacuum has no depth. At the mass center supply an outward direction.
-// A picked SurfaceCrossing already has zero depth and its own material owner.
+// An S01-owned boundary has zero depth for both an entry and an exit at the ray origin.
+// A picked SurfaceCrossing always has zero depth and its own material owner.
 [[nodiscard]] std::expected<std::optional<double>, std::string> readRadialDepth(const MatterView& view,
                                                                                 const SurfaceReference& reference,
                                                                                 Vector3Double positionMeters,

@@ -1,7 +1,9 @@
 #pragma once
 #include "material-geometry/fn/ScaledInteger.hpp"
 #include "world-vector/schema/Vector3Double.hpp"
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <initializer_list>
 #include <limits>

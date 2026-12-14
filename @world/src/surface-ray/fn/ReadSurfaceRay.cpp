@@ -1,4 +1,5 @@
 #include "material-geometry/fn/ExactVector.hpp"
+#include "material-geometry/fn/Orientation.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "surface-ray/schema/RayLimit.hpp"
@@ -44,6 +45,21 @@ bool reachesBounds(SpaceBox bounds, Vector3Double origin, Vector3Double directio
 std::optional<Interval> clipLine(const MaterialVolume& volume, std::uint32_t point, Vector3Double origin,
                                  Vector3Double direction) {
     const auto& corners = volume.cornersMeters;
+    // A fan of tetrahedra can share an apex on the ray. Three vertices strictly on one side of
+    // a plane through the line, with the fourth on that plane, give at most isolated contact.
+    constexpr std::array<Vector3Double, 3> axes{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+    for (const auto& axis : axes) {
+        if (computeCrossProduct(axis, direction) == Vector3Double{}) {
+            continue;
+        }
+        int sideSum = 0;
+        for (const auto& corner : corners) {
+            sideSum += orientationSign({Vector3Double{}, direction}, {Vector3Double{}, axis}, {origin, corner});
+        }
+        if (std::abs(sideSum) >= 3) {
+            return std::nullopt;
+        }
+    }
     const int exponent = commonExponent({corners[0], corners[1], corners[2], corners[3], origin, direction});
     const auto travel = relativePosition(direction, {}, exponent);
     std::optional<RayLimit> entry, exit;
@@ -83,22 +99,54 @@ std::optional<Interval> clipLine(const MaterialVolume& volume, std::uint32_t poi
     return Interval{std::move(*entry), std::move(*exit)};
 }
 
+// Round the exact signed ratio once to binary64, including subnormals and ties to even.
+double roundedMeters(const Integer& numerator, const Integer& denominator) {
+    if (numerator == 0) {
+        return 0;
+    }
+    constexpr int digits = std::numeric_limits<double>::digits;
+    constexpr int minimumSpacingExponent = std::numeric_limits<double>::min_exponent - digits;
+    const Integer magnitude = abs(numerator);
+    const int difference = static_cast<int>(boost::multiprecision::msb(magnitude)) -
+                           static_cast<int>(boost::multiprecision::msb(denominator));
+    // The binary exponent of the quotient is either difference or difference - 1.
+    int spacing = std::max(minimumSpacingExponent, difference - digits);
+    const Integer dividend = magnitude * powerOfTwo(std::max(-spacing, 0));
+    Integer divisor = denominator * powerOfTwo(std::max(spacing, 0));
+    if (dividend >= divisor * powerOfTwo(digits)) {
+        divisor *= 2;
+        ++spacing;
+    }
+    Integer significand = dividend / divisor;
+    const Integer twiceRemainder = 2 * (dividend - significand * divisor);
+    if (twiceRemainder > divisor || (twiceRemainder == divisor && boost::multiprecision::bit_test(significand, 0))) {
+        ++significand;
+    }
+    return numerator.sign() * std::ldexp(significand.convert_to<double>(), spacing);
+}
+
 bool appendCrossing(SurfaceRayReading& reading, const RayLimit& limit, bool entering, Vector3Double origin,
                     Vector3Double direction) {
     if (limit.numerator < 0) {
         return true;
     }
     // Round only the final coordinates, even when a distant origin cancels most of the displacement.
-    using boost::multiprecision::cpp_rational;
-    const cpp_rational parameter(limit.numerator, limit.denominator);
+    constexpr int digits = std::numeric_limits<double>::digits;
+    const int exponent = std::min(commonExponent({origin, direction}), digits);
+    const auto start = relativePosition(origin, {}, exponent);
+    const auto travel = relativePosition(direction, {}, exponent);
+    const Integer denominator = limit.denominator * powerOfTwo(digits - exponent);
+    constexpr std::array components{&Vector3Double::coordinateX, &Vector3Double::coordinateY,
+                                    &Vector3Double::coordinateZ};
     Vector3Double displacement, position;
-    for (auto component : {&Vector3Double::coordinateX, &Vector3Double::coordinateY, &Vector3Double::coordinateZ}) {
-        const cpp_rational movement = parameter * cpp_rational(direction.*component);
-        displacement.*component = movement.convert_to<double>();
-        position.*component = (cpp_rational(origin.*component) + movement).convert_to<double>();
+    for (std::size_t axis = 0; axis < components.size(); ++axis) {
+        const Integer movement = travel[axis] * limit.numerator;
+        const Integer coordinate = start[axis] * limit.denominator + movement;
+        displacement.*components[axis] = roundedMeters(movement, denominator);
+        position.*components[axis] = roundedMeters(coordinate, denominator);
     }
     const double distance = std::hypot(displacement.coordinateX, displacement.coordinateY, displacement.coordinateZ);
-    if (!finitePosition(position) || !std::isfinite(distance)) {
+    if (!finitePosition(position) || !std::isfinite(distance) || (distance == 0 && limit.numerator != 0)) {
         return false;
     }
     reading.crossings.push_back({position, distance, limit.point, entering});

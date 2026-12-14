@@ -1,5 +1,6 @@
 #pragma once
-#include "world-vector/schema/Vector3Double.hpp"
+#include "planet-view/schema/SectionRotation.hpp"
+#include <optional>
 
 namespace derivean::engine::planetView {
 struct Section {
@@ -7,5 +8,6 @@ struct Section {
     world::Vector3Double up;
     double angleRadians;
     double zoom = 1;
+    std::optional<SectionRotation> rotation{};
 };
 } // namespace derivean::engine::planetView

@@ -29,6 +29,8 @@ struct Hold {
     }
 };
 
+enum class InitializationFault { none, failure, staleRun, wrongRevision, wrongTime };
+
 struct TransferModel {
     using Snapshot = TransferSnapshot;
     using Result = std::expected<std::shared_ptr<const Snapshot>, std::string>;
@@ -37,7 +39,7 @@ struct TransferModel {
     Hold* holdThird = nullptr;
     Hold* holdInitialization = nullptr;
     std::atomic<bool>* corruptThird = nullptr;
-    std::atomic<bool>* failInitialization = nullptr;
+    std::atomic<InitializationFault>* initializationFault = nullptr;
 
     Result initialize(Configuration configuration, std::uint64_t runIdentity, std::stop_token cancellation, WorkQueue&);
     Result advance(const Snapshot& base, const simulation::time::PreparedSample& prepared, WorkQueue& queue);

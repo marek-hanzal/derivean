@@ -11,9 +11,10 @@ class PlanetControl final {
 
     [[nodiscard]] Result start(engine::planetRun::Configuration configuration);
     // Window actions require a visible paused sample. A remote caller supplies its observed boundary.
-    [[nodiscard]] Result advance(std::uint64_t steps);
-    [[nodiscard]] Result advance(std::uint64_t steps, std::uint64_t runIdentity, std::uint64_t revision);
-    [[nodiscard]] Result runTo(std::uint64_t targetStep);
+    [[nodiscard]] Result advance(const engine::planetRun::StepInput& steps);
+    [[nodiscard]] Result advance(const engine::planetRun::StepInput& steps, std::uint64_t runIdentity,
+                                 std::uint64_t revision);
+    [[nodiscard]] Result runTo(const engine::planetRun::StepInput& targetStep);
     [[nodiscard]] Result pause();
     [[nodiscard]] Result resume();
     [[nodiscard]] Result enterDayTime();

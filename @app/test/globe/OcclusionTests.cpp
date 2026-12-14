@@ -51,7 +51,7 @@ void checkInterior(Graphics& graphics) {
     }
 }
 
-void checkContact(Graphics& graphics, double shift) {
+void checkContact(Graphics& graphics, double shift, double upperBaseMeters) {
     auto layers = simulation::test::separatedLayers(true);
     std::vector<State> material;
     for (auto& layer : layers) {
@@ -60,6 +60,9 @@ void checkContact(Graphics& graphics, double shift) {
             // Reflect the upper layer so its diagonal crosses the lower one.
             for (auto& vertex : layer.extent.cornersMeters) {
                 vertex.coordinateX = 1 + shift - vertex.coordinateX;
+                if (vertex.coordinateZ == 0.5) {
+                    vertex.coordinateZ = upperBaseMeters;
+                }
             }
         }
         State state{};
@@ -86,16 +89,20 @@ void checkContact(Graphics& graphics, double shift) {
         area += 0.5 * std::abs((second[0] - first[0]) * (third[1] - first[1]) -
                                (second[1] - first[1]) * (third[0] - first[0]));
     }
-    // All vertices and areas in this control are binary fractions.
-    require(area == 1 + shift, std::format("shift {} m: projected area {} m², expected {} m²", shift, area, 1 + shift));
+    // A one-spacing vacuum gap exposes both surfaces. D32 still selects the upper one for the image.
+    // All projected areas in this control are binary fractions.
+    const double expected = upperBaseMeters > 0.5 ? 2 : 1 + shift;
+    require(area == expected, std::format("shift {} m, upper base {} m, projected area {} m², expected {} m²", shift,
+                                          upperBaseMeters, area, expected));
 }
 } // namespace
 } // namespace globe
 
 bool verifyGlobeOcclusion(render::device::GraphicsDevice& graphics) try {
     globe::checkInterior(graphics);
-    globe::checkContact(graphics, 0);
-    globe::checkContact(graphics, 0.5);
+    globe::checkContact(graphics, 0, 0.5);
+    globe::checkContact(graphics, 0.5, 0.5);
+    globe::checkContact(graphics, 0, std::nextafter(0.5, 1.0));
     return true;
 } catch (const std::exception& failure) {
     std::fprintf(stderr, "[globe-occlusion] %s\n", failure.what());
