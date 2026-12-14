@@ -12,6 +12,9 @@ template <typename Time, typename Continuation> class SampleStore {
     using View = std::shared_ptr<const Sample>;
     using Lease = std::shared_ptr<const View>;
 
+    // A missing view has neither an inventory nor a clock. A lease can still identify this empty base.
+    SampleStore() = default;
+
     explicit SampleStore(Sample sample) : current(std::make_shared<const Sample>(std::move(sample))) {
     }
 
@@ -29,7 +32,7 @@ template <typename Time, typename Continuation> class SampleStore {
 
     [[nodiscard]] Lease begin(const View& expected) {
         const std::lock_guard lock(mutex);
-        if (!expected || expected != current) {
+        if (expected != current) {
             return {};
         }
         auto lease = std::make_shared<const View>(current);
