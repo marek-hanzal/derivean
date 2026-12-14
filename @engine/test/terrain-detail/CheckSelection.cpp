@@ -32,10 +32,23 @@ void checkImageCorners() {
     const auto repeated = checked(terrainDetail::selectDetail(coverage, view, selection.nativeRegions));
     require(selection.surfaceTiles == repeated.surfaceTiles, "stationary selection expanded on the second frame");
 }
+
+void checkRequestLimit() {
+    ControlPoints terrain;
+    addBox(terrain, {-2048, -2048, -1}, {2048, 2048, 0});
+    const auto coverage = checked(terrainDetail::buildCoverage(makeSource(terrain, 1)));
+    const auto view = checked(camera::projectFlight({{0, 0, 2000}, {1, 0, 0}, {0, 0, 1}, -std::numbers::pi / 2},
+                                                    coverage.source.revision, {0, 0, 40000, 40000}));
+    const auto selection = checked(terrainDetail::selectDetail(coverage, view));
+    require(selection.surfaceTileBudgetExceeded && selection.surfaceTiles.empty() && !selection.nativeRegions.empty(),
+            "oversized viewport silently truncated native requests");
+    compare(selectedHit(coverage, selection, view.eyeMeters, view.forward), 2000., "fallback depth [m]");
+}
 } // namespace
 
 void checkSelection() {
     checkImageCorners();
+    checkRequestLimit();
     ControlPoints terrain;
     addBox(terrain, {-4, -4, -1}, {4, 4, 0});
     addBox(terrain, {100, 100, 2}, {101, 101, 3});
