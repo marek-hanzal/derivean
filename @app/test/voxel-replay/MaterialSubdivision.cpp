@@ -1,4 +1,4 @@
-// This 258-line fixture shares S04 inputs and projected patches across the subdivision and tie checks.
+// This 266-line fixture shares S04 inputs and projected patches across the subdivision and tie checks.
 #include "MaterialSubdivision.hpp"
 #include "calculation-acceptance/Expect.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
@@ -247,6 +247,14 @@ void checkMaterialSubdivision() {
                 (*originalTie)->texture == (*splitTie)->texture,
             std::format("one ULP of area changed the {} K tied texture to {} K, for areas {:a} and {:a} m²",
                         (*originalTie)->temperatureKelvin, (*splitTie)->temperatureKelvin, tiedArea, roundedArea));
+
+    const std::array dividedCool{ExposedContribution{0, tiedArea * 0.5}, ExposedContribution{1, tiedArea},
+                                 ExposedContribution{2, tiedArea * 0.5}};
+    const auto oppositeTie = render::selectVoxelMaterial(dividedCool, std::array{cool, warm, cool});
+    require(oppositeTie && *oppositeTie, "subdividing the cool side of a tie lost its appearance");
+    require((*oppositeTie)->temperatureKelvin == cool.temperatureKelvin &&
+                (*oppositeTie)->texture == (*originalTie)->texture,
+            std::format("subdividing the cool side of a tie chose {} K", (*oppositeTie)->temperatureKelvin));
 
     auto silicate = warm;
     silicate.components.front().component = forsteriteComponent;

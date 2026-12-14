@@ -37,10 +37,15 @@ and liquid volume fraction.
 
 Choose the largest support. Supports within one binary32 epsilon of that
 maximum, relative to the maximum, are comparable at display precision.
-Among them prefer the point with the largest individual projected component
-area. Apply the existing area roundoff allowance to those individual areas.
-Remaining ties prefer lower temperature, then smaller liquid volume
-fraction, then lower point index for identical readings.
+Among them choose the lowest temperature, then the smallest liquid volume
+fraction. This fixes the winning optical state across ties between distinct
+states. Choose its actual source from the comparable candidates that give it
+full weight within the same unit-scale precision. Prefer the largest
+individual projected component area among those equivalent readings. Apply
+the existing area roundoff allowance to individual areas and use temperature,
+liquid volume fraction and point index in ascending order for remaining ties.
+Dividing either side of an exact tie between distinct states preserves the
+same optical winner.
 
 Project and hash the representative's full S04 values. Rounding in the
 nonlinear temperature conversion can move individual channels across a

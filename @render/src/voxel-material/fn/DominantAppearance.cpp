@@ -35,11 +35,16 @@ VoxelMaterialSource dominantAppearance(std::span<const AppearanceExposure> expos
         std::views::iota(std::size_t{0}, exposures.size()) | std::views::filter([&](auto index) {
             return greatestSupport - supportBySource[index] <= appearanceInputResolution * greatestSupport;
         });
+    // A partition can change the largest patch while leaving the total support of a distinct state intact.
+    const auto& winningState = exposures[*comparable.begin()].source;
+    auto equivalent = comparable | std::views::filter([&](auto index) {
+                          return 1 - supportWeight(winningState, exposures[index].source) <= appearanceInputResolution;
+                      });
     const auto patchArea = [&](std::size_t index) {
         return exposures[index].largestPointAreaSquareMeters;
     };
-    const double largestPatch = patchArea(*std::ranges::max_element(comparable, {}, patchArea));
-    const auto selected = std::ranges::find_if(comparable, [&](auto index) {
+    const double largestPatch = patchArea(*std::ranges::max_element(equivalent, {}, patchArea));
+    const auto selected = std::ranges::find_if(equivalent, [&](auto index) {
         return largestPatch - patchArea(index) <= relativeAppearanceAreaRoundoff * largestPatch;
     });
     return exposures[*selected].source;
