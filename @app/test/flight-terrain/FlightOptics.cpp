@@ -1,0 +1,88 @@
+#include "flight-terrain/FlightControls.hpp"
+#include "planetary-light/fn/Evaluate.hpp"
+#include "sky/constant/ReflectionExposure.hpp"
+#include "surface-height/fn/SurfaceHeight.hpp"
+#include "terrain-detail/fn/SelectDetail.hpp"
+#include "terrain-surface/fn/BuildSurfaceTile.hpp"
+#include "voxel-collision/service/AcquireJoltLibrary.hpp"
+#include "voxel-collision/service/CollisionSnapshot.hpp"
+#include <algorithm>
+#include <cstdio>
+#include <numbers>
+
+namespace derivean::application::test::flightTerrain {
+namespace {
+namespace detail = engine::terrainDetail;
+namespace collision = engine::voxelCollision;
+namespace grid = engine::voxelGrid;
+
+double checkSlope(GraphicsDevice& graphics, double temperatureKelvin, double edgePixels) {
+    // At 45 degrees half the centre samples see the illuminated Y wall and half see the dark Z wall.
+    const world::MaterialVolume support{{Vector3Double{-16, -16, 20.03125}, Vector3Double{32, -16, 20.03125},
+                                         Vector3Double{-16, 32, -27.96875}, Vector3Double{2, 2, 62}}};
+    const auto source = makeSource({engine::test::voxelControl::uniformMatter(support, 0)}, 1, temperatureKelvin);
+    const auto coverage = checked(buildCoverage(source));
+    const auto tile = std::make_shared<const detail::SurfaceTile>(checked(detail::buildSurfaceTile(coverage, {})));
+    const auto geometry = checked(grid::buildGeometry(source.matter, tile->box));
+    const auto snapshot =
+        checked(collision::CollisionSnapshot::build(collision::acquireJoltLibrary(), std::array{geometry}, {}));
+    const auto star = checked(engine::planetaryLight::evaluate(source.revision)).light;
+    const render::VoxelLighting illumination{
+        star.irradianceWattsPerSquareMeter, star.towardStar, 100000, star.distanceMeters, false,
+        render::stellarReflectionExposure};
+    engine::camera::FlightState state{{}, {1, 0, 0}, {0, 0, 1}, std::numbers::pi / 4};
+    constexpr engine::camera::FlightViewport area{0, 0, 1440, 900};
+    const auto initial = checked(engine::camera::projectFlight(state, source.revision, area));
+    const auto distance = grid::VoxelEdgeMeters * 450 / initial.tangentHalfVertical / edgePixels;
+    state.eyeMeters = world::addVectors({2, 2, 2.03125}, world::scaleVector(initial.forward, -distance));
+    const auto view = checked(engine::camera::projectFlight(state, source.revision, area));
+    const auto selection = checked(detail::selectDetail(coverage, view));
+    require(tile->singlePlane && std::ranges::contains(selection.surfaceTiles, tile->box.lower),
+            "missing tilted plane");
+    const auto exterior = checked(render::prepareFlightTerrain(coverage, selection.visibleRegions, nullptr));
+    const auto detailed = checked(
+        render::prepareFlightTerrain(coverage, selection.visibleRegions, nullptr, exterior.get(), std::array{tile}));
+    const auto coarse = renderImage(graphics, view, *exterior, illumination);
+    const auto native = renderImage(graphics, view, *detailed, illumination);
+    std::array<int, 3> difference{};
+    unsigned lit = 0, dark = 0;
+    for (int row = 442; row < 458; ++row) {
+        for (int column = 712; column < 728; ++column) {
+            const auto ray = checked(engine::camera::pixelRay(view, column, row));
+            const auto physical = checked(world::readSurfaceRay(source.matter, ray.originMeters, ray.direction));
+            const auto hit = snapshot->castRay(
+                ray.originMeters, world::addVectors(ray.originMeters, world::scaleVector(ray.direction, distance + 2)),
+                collision::CollisionSurface::matterBoundary);
+            require(hit.contact && !physical.crossings.empty() &&
+                        std::abs(physical.crossings.front().distanceMeters - hit.contact->distanceMeters) <=
+                            std::numbers::sqrt3 * grid::VoxelEdgeMeters,
+                    "missing common projected wall");
+            lit += hit.contact->face == grid::VoxelFace::negativeY;
+            dark += hit.contact->face == grid::VoxelFace::negativeZ;
+            const auto first = pixel(coarse, column, row);
+            const auto second = pixel(native, column, row);
+            require(first != Color{} && second != Color{}, "slope coverage changed");
+            for (std::size_t channel = 0; channel < 3; ++channel) {
+                difference[channel] += first[channel] - second[channel];
+            }
+        }
+    }
+    require(lit == 128 && dark == 128, "unbalanced Y and Z samples");
+    std::printf("[flight-terrain] %.0f K %.1f px/edge %u lit %u dark | coarse minus native %.4f %.4f %.4f RGB8\n",
+                temperatureKelvin, edgePixels, lit, dark, difference[0] / 256., difference[1] / 256.,
+                difference[2] / 256.);
+    return std::max({std::abs(difference[0]), std::abs(difference[1]), std::abs(difference[2])}) / 256.;
+}
+} // namespace
+
+void checkOptics(GraphicsDevice& graphics) {
+    double worst = 0;
+    for (double temperatureKelvin : {1800., 2700.}) {
+        for (double edgePixels : {1., 2.}) {
+            worst = std::max(worst, checkSlope(graphics, temperatureKelvin, edgePixels));
+        }
+    }
+    // One output code covers the two independent UNORM roundings on this balanced patch.
+    requireNear(worst, 0, 1, "mean brightness change on a balanced 16 by 16 pixel slope");
+}
+} // namespace derivean::application::test::flightTerrain
