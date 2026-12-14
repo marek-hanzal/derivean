@@ -6,6 +6,7 @@
 namespace derivean::simulation::test {
 void checkIsentropicIronIntersections(int& failures);
 void checkIsentropicCoverage(int& failures);
+void checkEntropyResolution(int& failures);
 
 namespace {
 using namespace thermodynamics;
@@ -172,6 +173,7 @@ int runIsentropicTests() {
     checkRejections(failures);
     checkIsentropicIronIntersections(failures);
     checkIsentropicCoverage(failures);
+    checkEntropyResolution(failures);
     return failures;
 }
 } // namespace derivean::simulation::test
