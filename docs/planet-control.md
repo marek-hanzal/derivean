@@ -164,6 +164,39 @@ Use both optional arguments to read the cube and sphere around the same point on
 committed sample. In local terrain view, provide explicit `positionMeters` to `game_query`.
 `game_query_local` reads the voxel or view ray separately.
 
+### Paused S09h control
+
+The headless MCP check runs the same seed 42 planet from 800 initial volumes to step 5 of
+16. Revision 6 retains 802 volumes at `45048474000000000 s`. It reads each fixed XYZ
+through the native query, opens the production cut through the interface and checks the same
+positions while local terrain is active. The local view's ray crosses the exterior of that
+planet. For the unlit site, the Jolt hit lies 0.011529609852309441 m farther along the ray
+than the physical surface crossing. The displayed voxel edge is 0.125 m. The cut and local
+frames show their ordinary projections at their respective scales.
+
+| Fixed XYZ in metres | Candidate indices found | Positive-volume sphere hits at both 0.0625 m and 0.5 m |
+| --- | ---: | --- |
+| `(-2496000, 1872000, 2340000)` | 7 | 403 |
+| `(-2269132.8125, 1872000, 2340000)` | 9 | 402, 403 |
+| `(4955416.582553762, 3613067.219864894, 1964482.9095323358)` | 3 | 760 |
+| `(7504000, 1872000, 2340000)` | 0 | None |
+
+On macOS arm64, baseline `db5f23cf` and candidate `f04530e1` agreed on the point readings,
+cut and local terrain metadata. The saved globe, cut and local PNG hashes also agreed.
+At the interface, the median point round trip was 12.51 ms on the baseline and
+12.62–13.12 ms across two candidate runs. The candidate with the 0.0625 m sphere took
+12.68–13.69 ms. Each per-run median covers seven batches of sixteen sequential socket
+calls and includes point inspection, JSON encoding and socket transport. These timings
+cover one site, one paused planet and the local MCP path. The whole headless process
+peaked at 110.0 MiB RSS on the baseline and 110.1–110.6 MiB on the candidate runs.
+
+Run the route from the repository root with a built game and an unused output directory.
+Supply the historical `receipt.json` with `--baseline` to compare the physical and view readings.
+
+```sh
+python3 @app/test/planet/verify_spatial_interaction.py .out/app/derivean .out/509-planet-check
+```
+
 ## View properties
 
 Use `longitudeRadians`, `latitudeRadians`, `zoom`, `inspectorVisible`, `daylight` (initially false),

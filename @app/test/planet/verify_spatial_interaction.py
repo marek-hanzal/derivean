@@ -124,9 +124,10 @@ def verify(binary, destination, baseline):
         receipt = {"sample": sample(state), "withSphere": True, "views": view, "interior": interior,
                    "vacuum": vacuum, "timings": timings}
     receipt["metrics"] = game.metrics
-    (destination / "receipt.json").write_text(json.dumps(receipt, indent=2, allow_nan=False) + "\n")
+    receipt_path = destination / "receipt.json"
+    receipt_path.write_text(json.dumps(receipt, indent=2, allow_nan=False) + "\n")
     if baseline is not None:
-        compare_baseline(json.loads(baseline.read_text()), receipt)
+        compare_baseline(json.loads(baseline.read_text()), json.loads(receipt_path.read_text()))
         print("Baseline and candidate match across point readings, the cut, and local terrain", flush=True)
     print(json.dumps({key: receipt[key] for key in ("sample", "withSphere", "timings")}, indent=2), flush=True)
 
