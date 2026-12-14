@@ -17,8 +17,8 @@ constexpr std::array facesByOrdinal{
     VoxelFace::negativeX, VoxelFace::positiveX, VoxelFace::negativeY,
     VoxelFace::positiveY, VoxelFace::negativeZ, VoxelFace::positiveZ,
 };
-constexpr std::uint8_t exposedFaceMask = (1U << facesByOrdinal.size()) - 1;
-constexpr std::uint64_t maximumLocalVoxels = 1 << 20;
+constexpr std::uint8_t exposedFaceMask = (1U << facesByOrdinal.size()) - 1U;
+constexpr std::uint64_t maximumLocalVoxels = std::uint64_t{1} << 20U;
 constexpr std::size_t channelsPerMaterial = TexelsPerVoxelMaterial * ChannelsPerVoxelTexel;
 
 std::array<float, 3> localCorner(VoxelIndex voxel, VoxelIndex origin) {
@@ -137,7 +137,7 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> prepareVoxelTerr
             if (voxel.exposedFaces == 0) {
                 continue;
             }
-            if ((voxel.exposedFaces & ~exposedFaceMask) || !containsVoxel(region.box, voxel.index)) {
+            if (voxel.exposedFaces > exposedFaceMask || !containsVoxel(region.box, voxel.index)) {
                 return std::unexpected("Native voxel face lies outside its region or has an invalid orientation");
             }
             const auto appearance = projectVoxelMaterial(region, voxel, material);
