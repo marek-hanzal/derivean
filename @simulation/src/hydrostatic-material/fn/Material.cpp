@@ -16,6 +16,26 @@ using thermodynamics::ThermodynamicError;
 using thermodynamics::ThermodynamicFailure;
 using thermodynamics::ThermodynamicState;
 
+bool differentPhase(const MaterialRequest& request, double otherPressurePascals) {
+    auto other = request;
+    other.pressurePascals = otherPressurePascals;
+    const auto first = evaluateMaterialState(request);
+    const auto second = evaluateMaterialState(other);
+    if (!first || !second || first->components.size() != second->components.size()) {
+        return false;
+    }
+    // Both evaluations use the same positive masses in key order. Two partial melts need not be distinct branches.
+    for (std::size_t index = 0; index < first->components.size(); ++index) {
+        const auto& original = first->components[index];
+        const auto& alternative = second->components[index];
+        if ((original.solidMassKilograms == 0 && alternative.liquidMassKilograms == 0) ||
+            (original.liquidMassKilograms == 0 && alternative.solidMassKilograms == 0)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 const auto& componentLaws() {
     static const std::array laws{thermodynamics::ironLaw(), thermodynamics::forsteriteLaw()};
     return laws;
@@ -49,14 +69,14 @@ std::expected<MaterialResponse, ThermodynamicError> evaluateMaterial(const Mater
         return std::unexpected(std::move(state.error()));
     }
     const double massKilograms = world::componentMassKilograms(request.components);
-    const MaterialResponse response{state->volumeCubicMeters / massKilograms,
-                                    state->internalEnergyJoules / massKilograms};
+    MaterialResponse response{state->volumeCubicMeters / massKilograms, state->internalEnergyJoules / massKilograms};
     if (!(response.specificVolumeCubicMetersPerKilogram > 0) ||
         !std::isfinite(response.specificVolumeCubicMetersPerKilogram) ||
         !std::isfinite(response.specificInternalEnergyJoulesPerKilogram)) {
         return std::unexpected(ThermodynamicError{ThermodynamicFailure::numericalFailure,
                                                   "Unrepresentable shell volume in m³/kg or energy in J/kg"});
     }
+    response.differentPhase = differentPhase;
     return response;
 }
 
