@@ -8,6 +8,7 @@
 #include "matter-field/schema/ExactMaterialFieldGeometry.hpp"
 #include "matter-range/fn/EvaluateRangeQuantity.hpp"
 #include "matter-range/schema/RangeEndpoint.hpp"
+#include "matter-range/schema/RangeQuantity.hpp"
 #include "matter-range/schema/StrictExceedance.hpp"
 #include "spatial-index/fn/SpatialIndex.hpp"
 #include <cmath>
@@ -18,6 +19,25 @@
 
 namespace derivean::world {
 namespace {
+bool knownRangeQuantity(RangeQuantity quantity) {
+    switch (quantity) {
+    case RangeQuantity::density:
+    case RangeQuantity::componentDensity:
+    case RangeQuantity::componentMassFraction:
+    case RangeQuantity::internalEnergyDensity:
+    case RangeQuantity::momentumDensityX:
+    case RangeQuantity::momentumDensityY:
+    case RangeQuantity::momentumDensityZ:
+    case RangeQuantity::velocityX:
+    case RangeQuantity::velocityY:
+    case RangeQuantity::velocityZ:
+    case RangeQuantity::pressure:
+    case RangeQuantity::temperature:
+        return true;
+    }
+    return false;
+}
+
 struct ExactEndpoint {
     ExactMaterialFieldNumber value;
     ExactMaterialFieldVector position;
@@ -91,7 +111,7 @@ std::expected<RangeReading, std::string> readRange(const MatterView& view, Space
         !boxesOverlap(box, box, true)) {
         return std::unexpected("range query requires a committed state and finite ordered bounds");
     }
-    if (request.quantity < RangeQuantity::density || request.quantity > RangeQuantity::temperature) {
+    if (!knownRangeQuantity(request.quantity)) {
         return std::unexpected("unknown range quantity");
     }
     if (!(request.maximumAbsoluteEndpointError >= 0) ||

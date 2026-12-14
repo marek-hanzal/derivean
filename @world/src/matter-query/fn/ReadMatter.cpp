@@ -15,6 +15,13 @@ SpaceBox planetBox(SpaceBox localBox, Vector3Double localOriginMeters) {
 }
 
 namespace {
+constexpr double smallestNormal = std::numeric_limits<double>::min();
+
+bool needsAnalyticContribution(double source, double contribution) {
+    // At the normal boundary, a smaller exact product can round up to the boundary value.
+    return std::abs(contribution) <= smallestNormal && source != 0;
+}
+
 bool canEstimateSourceVolume(SpaceBox bounds, double volume) {
     const auto dimensions = subtractVectors(bounds.upperMeters, bounds.lowerMeters);
     // Keep every axis, pair and triple scale in the normal range with room for summation.
@@ -63,21 +70,24 @@ std::expected<VolumeReading, std::string> readUniformVolume(const MatterView& vi
             continue;
         }
         const double fraction = intersection / sourceVolume;
-        if (!std::isfinite(fraction) || fraction <= 0) {
-            return std::unexpected("unrepresentable intersection fraction");
+        if (!std::isfinite(fraction) || fraction <= smallestNormal) {
+            return integrateVolume(view, box, std::nullopt);
         }
         const auto sourceEnergy = fields.internalEnergyJoules[point];
         const auto sourceMomentum = fields.momentumKilogramMetersPerSecond[point];
         const auto energyContribution = sourceEnergy * fraction;
         const auto momentum = scaleVector(sourceMomentum, fraction);
-        if ((sourceEnergy != 0 && energyContribution == 0) || losesNonzeroComponent(sourceMomentum, momentum)) {
+        if (needsAnalyticContribution(sourceEnergy, energyContribution) ||
+            needsAnalyticContribution(sourceMomentum.coordinateX, momentum.coordinateX) ||
+            needsAnalyticContribution(sourceMomentum.coordinateY, momentum.coordinateY) ||
+            needsAnalyticContribution(sourceMomentum.coordinateZ, momentum.coordinateZ)) {
             return integrateVolume(view, box, std::nullopt);
         }
         result.contributions.push_back({point, intersection, fraction});
         accumulate(volume, intersection);
         for (const auto& component : pointComponents(fields, point)) {
             const double amount = component.kilograms * fraction;
-            if (component.kilograms > 0 && amount == 0) {
+            if (needsAnalyticContribution(component.kilograms, amount)) {
                 return integrateVolume(view, box, std::nullopt);
             }
             accumulate(masses[component.component], amount);
