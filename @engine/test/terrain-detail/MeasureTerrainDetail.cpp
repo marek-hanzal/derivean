@@ -1,6 +1,7 @@
 #include "MeasureTerrainDetail.hpp"
 #include "CheckFaceBudget.hpp"
 #include "CheckSurfaceAdmission.hpp"
+#include "CheckSurfacePage.hpp"
 #include "TerrainControls.hpp"
 #include "camera/fn/FlightMotion.hpp"
 #include "camera/fn/FlightProjection.hpp"
@@ -227,6 +228,7 @@ void measurePlanet() {
 } // namespace
 
 bool measureTerrainDetail() try {
+    terrainChecks::checkSurfaceOwners();
     terrainChecks::checkInclinedLimit();
     measureMovement();
     measurePlanet();
