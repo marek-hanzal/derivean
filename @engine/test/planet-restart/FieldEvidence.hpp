@@ -49,5 +49,5 @@ class FieldEvidence final {
 };
 
 void observeTime(FieldEvidence& evidence, const simulation::time::SampleTime& time);
-void observeMatter(FieldEvidence& evidence, const world::MatterSnapshot& matter);
+void observeMatter(FieldEvidence& evidence, const world::MatterSnapshot& matter, bool compareIndex = true);
 } // namespace derivean::engine::test::planetRestart

@@ -4,4 +4,5 @@
 
 namespace derivean::engine::test::planetRestart {
 void observePlanet(FieldEvidence& evidence, const planetRun::Snapshot& snapshot);
+void observePlanetSites(FieldEvidence& evidence, const planetRun::Snapshot& snapshot, bool reverse);
 } // namespace derivean::engine::test::planetRestart
