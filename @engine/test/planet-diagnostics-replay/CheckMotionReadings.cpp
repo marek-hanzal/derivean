@@ -26,6 +26,8 @@ void compareWork(const MotionWork& reading, const MotionWork& expected, std::str
     require(reading.pressureImpulseKilogramMetersPerSecond == expected.pressureImpulseKilogramMetersPerSecond &&
                 reading.gravityImpulseKilogramMetersPerSecond == expected.gravityImpulseKilogramMetersPerSecond,
             std::format("{} pressure or gravity impulse differs in kg m/s", label));
+    require(reading.gravityLoadImpulseKilogramMetersPerSecond == expected.gravityLoadImpulseKilogramMetersPerSecond,
+            std::format("{} S05 volume load impulse differs in kg m/s", label));
 }
 
 auto referenceMaxima(const planetRun::Snapshot& snapshot) {
@@ -136,9 +138,9 @@ planetDiagnostics::PlanetWork sumWork(const planetRun::Snapshot& snapshot) {
     require(snapshot.motion && snapshot.motion->work.size() == count, "incomplete motion work column");
     const auto& work = snapshot.motion->work;
     for (std::size_t owner = 0; owner < count; ++owner) {
-        const auto& [pressure, gravity, pressureImpulse, gravityImpulse] = work[owner];
+        const auto& [pressure, gravity, pressureImpulse, gravityImpulse, gravityLoadImpulse] = work[owner];
         require(std::isfinite(pressure) && std::isfinite(gravity) && world::finitePosition(pressureImpulse) &&
-                    world::finitePosition(gravityImpulse),
+                    world::finitePosition(gravityImpulse) && world::finitePosition(gravityLoadImpulse),
                 std::format("nonfinite work J or impulse kg m/s on owner {}", owner));
     }
     const auto sum = [&](auto term) {
@@ -166,7 +168,8 @@ planetDiagnostics::PlanetWork sumWork(const planetRun::Snapshot& snapshot) {
                  return owner.gravityWorkJoules;
              }),
              impulse(&MotionWork::pressureImpulseKilogramMetersPerSecond),
-             impulse(&MotionWork::gravityImpulseKilogramMetersPerSecond)},
+             impulse(&MotionWork::gravityImpulseKilogramMetersPerSecond),
+             impulse(&MotionWork::gravityLoadImpulseKilogramMetersPerSecond)},
             sum([](const auto& owner) {
                 return std::abs(owner.pressureWorkJoules);
             }),

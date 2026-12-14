@@ -1,5 +1,6 @@
 #include "Replay.hpp"
 #include "planet-diagnostics-replay/CheckDiagnosticInventory.hpp"
+#include "planet-diagnostics/fn/ReadPlanetMotion.hpp"
 #include "planet-restart/RestartFiles.hpp"
 #include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "planet-run/CheckPlanetDerivation.hpp"
@@ -81,6 +82,37 @@ void checkInvalidReports(const Snapshot& before, const Snapshot& after) {
     rejectValue(report->work.back().gravityWorkJoules, invalid, "nonfinite work");
     rejectValue(report->acceleration.back().pressureMetersPerSecondSquared.coordinateY, invalid,
                 "nonfinite acceleration");
+
+    const auto owner = report->work.size() - 1;
+    auto& load = report->work.at(owner).gravityLoadImpulseKilogramMetersPerSecond;
+    const auto rejectLoad = [&](double& coordinate, double fault) {
+        rejectValue(coordinate, fault, "nonfinite work");
+        const auto original = std::exchange(coordinate, fault);
+        const auto local = planetDiagnostics::readOwnerWork(copy, owner);
+        const auto total = planetDiagnostics::readPlanetWork(copy);
+        coordinate = original;
+        require(!local && !total && local.error() == "nonfiniteOwnerWork" && total.error() == local.error(),
+                "owner or total work accepted a nonfinite S05 load impulse");
+    };
+    constexpr double infinity = std::numeric_limits<double>::infinity();
+    rejectLoad(load.coordinateX, invalid);
+    rejectLoad(load.coordinateY, infinity);
+    rejectLoad(load.coordinateZ, -infinity);
+
+    // Independent arithmetic control. Give the load a small signed sum on all axes even if the
+    // isolated planet's net load rounds to zero. Only the diagnostic reducers see this copy.
+    for (auto& ownerWork : report->work) {
+        ownerWork.gravityLoadImpulseKilogramMetersPerSecond = {};
+    }
+    report->work.at(0).gravityLoadImpulseKilogramMetersPerSecond = {0x1p60, -0x1p60, 0x1p60};
+    report->work.at(1).gravityLoadImpulseKilogramMetersPerSecond = {1, -2, 3};
+    load = {-0x1p60, 0x1p60, -0x1p60};
+    const auto local = planetDiagnostics::readOwnerWork(copy, 1);
+    const auto total = planetDiagnostics::readPlanetWork(copy);
+    constexpr world::Vector3Double expected{1, -2, 3};
+    require(local && total && local->gravityLoadImpulseKilogramMetersPerSecond == expected &&
+                total->total.gravityLoadImpulseKilogramMetersPerSecond == expected,
+            "S05 volume load impulse lost (1, -2, 3) kg m/s during reduction");
 }
 
 void reference(const path& directory) {

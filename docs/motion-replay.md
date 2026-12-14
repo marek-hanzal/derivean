@@ -46,7 +46,7 @@ spatial index, tetrahedra, conserved fields and sparse gradients, shell ownershi
 S05 sources and volume mechanics, surface reference and instantaneous pressure and gravity accelerations.
 [Motion evidence](../@engine/test/motion-replay/Replay.cpp) also covers the accepted interval's duration,
 substep counts, extremes and error, energy, momentum and center of mass residuals, and both kinds of
-work and impulse per volume. Starting a run, entering Day Time and restoring an archive expose
+work plus three impulses per volume. Starting a run, entering Day Time and restoring an archive expose
 instantaneous acceleration without carrying a receipt or work from a preceding interval.
 
 The [diagnostic check](../@engine/test/planet-diagnostics-replay/CheckMotionReadings.cpp) recomputes
@@ -54,9 +54,12 @@ each maximum from the published columns before 32 consecutive reads. Require the
 vector, first maximizing owner and, for the corner speed, vertex index. Mean velocity uses integrated
 momentum divided by mass. Corner velocity uses the shared S01 trace evaluation. Require matching
 homogeneous and resolved motion when gradients are absent. Compare the work interval, each owner's
-signed work and both impulses, and the complete totals. Sum the signed and absolute work and the
+signed work, all three impulses and the complete totals. Sum the signed and absolute work and the
 Cartesian impulse components as binary64 rationals and round once. Reject incomplete or nonfinite
-columns. The first out-of-range owner must have no reading.
+columns. The first out-of-range owner must have no reading. Keep the S05 volume load separate from
+the two impulses assigned to motion. The arithmetic control inserts (1, −2, 3) kg·m/s between
+opposite loads of magnitude 2⁶⁰ per axis, where a running binary64 sum would lose the middle term.
+Both owner and aggregate readings must reject a nonfinite load component.
 
 [Every moving interval](../@engine/test/motion-replay/CheckReportedBalance.cpp) checks the reported
 changes against the interval receipt. On unchanged support, require exact agreement for every
