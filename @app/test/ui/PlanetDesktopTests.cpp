@@ -123,6 +123,23 @@ void checkSection(const Player& player) {
             "section zoom moved the anchor");
     player.key(SDLK_R);
     verify("resetting zoom");
+    const auto& sample = player.update();
+    require(sample.selection && sample.selection->acceleration && sample.selection->velocityMetersPerSecond &&
+                sample.selection->trackedMaterial,
+            "cut site is missing S10 readings");
+    for (const auto* layer : {"pressureAcceleration", "gravityAcceleration", "resultantAcceleration", "speed"}) {
+        player.press(layer);
+        const auto& motion = player.update();
+        const auto components = ui::element(player.document, "layerVector").GetInnerRML();
+        const auto report = ui::element(player.document, "readings").GetInnerRML();
+        require(motion.projection && motion.projection->scale.layer == motion.view.layer &&
+                    ui::element(player.document, layer).IsClassSet("chosen") && components.contains("X ") &&
+                    components.contains("Y ") && components.contains("Z ") && report.contains("Net acceleration") &&
+                    report.contains("Mean velocity") && report.contains("Velocity at site"),
+                std::format("{} lacks a magnitude or direction", layer));
+    }
+    player.press("iron");
+    player.update();
     player.press("top");
     player.key(SDLK_L);
     const auto& surface = player.update();
@@ -131,7 +148,9 @@ void checkSection(const Player& player) {
 }
 
 void checkTime(const Player& player) {
-    const auto position = player.planet.view().selection->positionMeters;
+    // Use a buried site so that a moving boundary does not invalidate the occupied cube comparison.
+    player.planet.setDepth(250000).value();
+    const auto position = player.update().view.selection->positionMeters;
     player.edit("destination", "1");
     player.press("runTo");
     player.update();
@@ -148,9 +167,17 @@ void checkTime(const Player& player) {
     player.press("two", 2);
     const auto& frame = player.waitFor(5);
     require(frame.view.section && frame.selection->positionMeters == position &&
-                ui::element(player.document, "age").GetInnerRML() == "2 855 000 000 yr",
+                ui::element(player.document, "age").GetInnerRML() == "500 s" &&
+                frame.status.snapshot->sample->time.elapsedSeconds == 500,
             "jump lost fixed site or time");
     verifyDesktopNeighborhoods(player, frame);
+    const auto report = ui::element(player.document, "readings").GetInnerRML();
+    require(frame.view.selection->materialOrigin && report.contains("Following volume") &&
+                (frame.selection->trackedMaterial
+                     ? report.contains("Centroid displacement") && report.contains("Volume change") &&
+                           report.contains("Temperature change")
+                     : report.contains("no longer be identified")),
+            "the inspector lost the selected material history or silently rebound it");
     player.key(SDLK_N);
     player.update();
     require(!player.planet.presented() && player.planet.inspectorVisible() && !player.desktop.inspectorVisible() &&
@@ -162,35 +189,21 @@ void checkTime(const Player& player) {
     player.key(SDLK_5);
     require(player.planet.read().targetStep == 5 && player.planet.read().phase == engine::planetRun::Phase::paused,
             "form leaked a time command to the planet");
-    player.edit("targetStep", "9");
+    player.edit("targetStep", "1441551168000001");
     player.key(SDLK_RETURN);
     require(player.planet.read().runIdentity == 1 && player.planet.view().selection->positionMeters == position,
             "invalid restart replaced the planet");
     player.press("cancel");
     require(player.update().inspectorVisible && !player.desktop.setupVisible(), "cancel lost inspector");
-    player.edit("destination", "8");
+    player.edit("destination", "6");
     player.key(SDLK_5);
     require(player.planet.read().targetStep == 5, "typing triggered a shortcut");
     player.key(SDLK_RETURN);
-    const auto& end = player.waitFor(8);
-    require(end.status.snapshot->sample->time.mode == simulation::time::TimeMode::DeepTime, "automatic Day Time");
-    const auto elapsed = end.status.snapshot->sample->time.elapsedSeconds;
-    player.key(SDLK_G);
-    require(player.document.GetContext()->GetFocusElement() != &ui::field(player.document, "destination"),
-            "hidden destination has focus");
-    player.press("enterDayTime");
-    player.waitFor(8);
-    require(ui::element(player.document, "goal").GetInnerRML() == "+0 s", "missing Day Time clock");
-    player.press("oneSecond");
-    player.waitFor(8);
-    require(ui::element(player.document, "goal").GetInnerRML() == "+1 s" &&
-                ui::element(player.document, "age").GetInnerRML() == "4 568 000 000 yr",
-            "invisible Day Time second or rounded age");
-    player.press("oneSecond", 2);
-    require(player.waitFor(8).status.snapshot->sample->time.elapsedSeconds == elapsed + 1, "duplicate day interval");
-    player.planet.advanceDayTime(simulation::time::ExactSeconds{1, 3}).value();
-    player.waitFor(8);
-    require(ui::element(player.document, "goal").GetInnerRML() == "+4/3 s", "lost fractional day interval");
+    const auto& end = player.waitFor(6);
+    require(end.status.snapshot->sample->time.mode == simulation::time::TimeMode::DeepTime &&
+                end.status.snapshot->sample->time.elapsedSeconds == 600 &&
+                !ui::element(player.document, "enterDayTime").IsVisible(true) && !player.planet.enterDayTime(),
+            "six 100 s steps must remain in Deep Time");
 }
 
 } // namespace
