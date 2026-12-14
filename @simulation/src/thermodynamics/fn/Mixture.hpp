@@ -1,0 +1,18 @@
+#pragma once
+#include "matter/schema/ComponentMass.hpp"
+#include "thermodynamics/schema/ComponentLaw.hpp"
+#include "thermodynamics/schema/PhaseConstraints.hpp"
+#include "thermodynamics/schema/ThermodynamicState.hpp"
+#include <expected>
+#include <span>
+
+namespace derivean::simulation::thermodynamics {
+[[nodiscard]] std::expected<ThermodynamicState, ThermodynamicError> evaluateAtPressureAndTemperature(
+    std::span<const world::ComponentMass> components, std::span<const ComponentLaw> laws, double pressurePascals,
+    double temperatureKelvin, PhaseConstraints constraints = {},
+    EvaluationPurpose purpose = EvaluationPurpose::occupiedVolume);
+
+[[nodiscard]] std::expected<ThermodynamicState, ThermodynamicError> recoverFromVolumeAndEnergy(
+    std::span<const world::ComponentMass> components, std::span<const ComponentLaw> laws, double volumeCubicMeters,
+    double internalEnergyJoules);
+} // namespace derivean::simulation::thermodynamics
