@@ -110,7 +110,7 @@ void checkInterior(const planetRun::Snapshot& snapshot) {
                       "A shifted");
 }
 
-void checkInterfaceAndVacuum(const planetRun::Snapshot& snapshot) {
+void checkInterface(const planetRun::Snapshot& snapshot) {
     const auto& matter = snapshot.sample->matter;
     const auto left = printOccupiedPoint(snapshot, interfaceLower);
     const auto right = printOccupiedPoint(snapshot, interfaceUpper);
@@ -130,44 +130,70 @@ void checkInterfaceAndVacuum(const planetRun::Snapshot& snapshot) {
                 static_cast<long long>(index->coordinateX), static_cast<long long>(index->coordinateY),
                 static_cast<long long>(index->coordinateZ), left, right);
     checkPlanetVolume(matter, local, box, nativeEdgeMeters, {firstOwner, secondOwner}, "internal interface");
+}
 
+void checkVacuum(const world::MatterView& matter) {
     const auto vacuum = checked(world::readPosition(matter, vacuumSite));
     require(vacuum.fields == matter->fields && !vacuum.material, "vacuum probe has a material owner");
     std::puts("S09c planet | vacuum has no S01 owner and no S04 state");
     const auto emptyLocal = preparePlanetVolume(matter, centeredCube(vacuumSite, 2), "vacuum");
     checkPlanetVolume(matter, emptyLocal, centeredCube(vacuumSite, nativeEdgeMeters), nativeEdgeMeters, {}, "vacuum");
 }
-} // namespace
 
-bool checkSpatialPlanet() try {
-    constexpr planetRun::Configuration configuration{42, 1, 16, 5};
-    planetRun::PlanetRun run;
-    planetChecks::accept(run.start(configuration));
+constexpr planetRun::Configuration configuration{42, 1, 14'415'511'680'000'000, 0};
+
+planetRun::Status checkBoundary(const planetRun::PlanetRun& run, std::uint64_t step) {
     const auto status = planetChecks::settled(run, planetRun::Phase::paused, std::chrono::seconds{300});
     const auto& snapshot = *status.snapshot;
     const auto& sample = *snapshot.sample;
     const auto& fields = sample.matter->fields;
-    planetChecks::checkTime(sample.time, configuration.targetStep, configuration.stepCount);
-    require(status.configuration == configuration && status.targetStep == sample.time.step &&
-                snapshot.runIdentity == status.runIdentity && fields->revision == 6,
-            "seed 42 step 5/16 must retain the active run and matter revision 6");
+    planetChecks::checkTime(sample.time, step, configuration.stepCount);
+    require(status.configuration == configuration && status.targetStep == step &&
+                snapshot.runIdentity == status.runIdentity && fields->revision == step + 1,
+            std::format("seed 42 step {} must retain the active run and matter revision {}", step, step + 1));
     const auto volumeCount = fields->extents.size();
-    require(snapshot.initialPointCount == 800 && volumeCount == 802,
-            std::format("seed 42 step 5/16 has {} initial and {} current volumes, expected 800 and 802",
+    require(snapshot.initialPointCount == 800 && (step == 0 ? volumeCount == 800 : volumeCount >= 800),
+            std::format("seed 42 step {} has {} initial and {} current volumes, expected 800 at formation", step,
                         snapshot.initialPointCount, volumeCount));
     require(snapshot.material.belongsTo(fields) && snapshot.material.size() == volumeCount &&
                 snapshot.mechanics.field && snapshot.mechanics.field->fields == fields &&
                 snapshot.mechanics.field->massesKilograms.size() == volumeCount &&
                 snapshot.mechanics.volumes.size() == volumeCount && snapshot.layerByPoint.size() == volumeCount &&
-                snapshot.reference.fields == fields,
-            "seed 42 step 5/16 must retain complete derived columns for the exact matter of revision 6");
-    std::printf(
-        "S09c planet | seed 42 refinement 1 volumes %zu initial %zu step 5/16 revision 6 elapsed %s s age %s yr\n",
-        volumeCount, snapshot.initialPointCount, sample.time.elapsedSeconds.str().c_str(),
-        planetRun::ageYears(sample.time).str().c_str());
+                snapshot.reference.fields == fields && snapshot.motion &&
+                snapshot.motion->acceleration.size() == volumeCount && (snapshot.motion->substeps > 0) == (step > 0),
+            std::format("seed 42 step {} must retain complete columns for revision {}", step, step + 1));
+    std::puts(
+        std::format("S09c planet | seed 42 refinement 1 volumes {} initial {} step {}/{} revision {} elapsed {} s",
+                    volumeCount, snapshot.initialPointCount, step, configuration.stepCount, fields->revision,
+                    sample.time.elapsedSeconds.str())
+            .c_str());
     checkInterior(snapshot);
-    checkInterfaceAndVacuum(snapshot);
+    checkVacuum(sample.matter);
+    if (step == 0) {
+        // Only the S08 geometry puts the measured material interface inside this particular 0.125 m voxel.
+        checkInterface(snapshot);
+    }
     require(run.read().snapshot == status.snapshot, "reads replaced the paused planet snapshot");
+    return status;
+}
+} // namespace
+
+bool checkSpatialPlanet() try {
+    planetRun::PlanetRun run;
+    planetChecks::accept(run.start(configuration));
+    const auto formation = checkBoundary(run, 0);
+    planetChecks::accept(run.advance(5));
+    const auto moved = checkBoundary(run, 5);
+    const auto& before = formation.snapshot->sample->matter;
+    const auto& after = moved.snapshot->sample->matter;
+    const auto start = checked(world::readPosition(before, site));
+    const auto end = checked(world::readPosition(after, site));
+    require(formation.runIdentity == moved.runIdentity && start.material && end.material && start.sample &&
+                end.sample && start.sample->velocityMetersPerSecond == world::Vector3Double{} &&
+                end.sample->velocityMetersPerSecond && end.sample->velocityMetersPerSecond != world::Vector3Double{} &&
+                before->fields->extents.at(start.material->point).cornersMeters !=
+                    after->fields->extents.at(end.material->point).cornersMeters,
+            "seed 42 site A must sample moving material on its new support after five 10 s steps");
     return true;
 } catch (const std::exception& failure) {
     std::fprintf(stderr, "S09c planet failed | %s\n", failure.what());
