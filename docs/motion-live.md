@@ -9,13 +9,11 @@ python3 -B @app/test/planet/verify_motion.py --binary .out/app/derivean \
   --revision HEAD --seed 42 --volumes 200 --step-seconds 10 --review
 ```
 
-The runner records the binary SHA-256, source revision, platform and run
-settings under a fresh `.out/planet/motion-*`. It uses private headless
-instances, isolated save slots and no desktop window. For each visual
-process it checks the instance list and socket tools, copies and decodes
-the initial screenshot, and pauses for inspection with `--review`. Open the
-printed PNG before continuing. Measurements start only after the world is
-available. The two processes share only the private profile.
+The two headless instances share a private profile under `.out/planet/motion-*`.
+The report identifies binary SHA-256, revision, platform and settings. Each
+process checks the instance list and socket tools, copies and decodes the
+startup screenshot and pauses with `--review`. Open the printed PNG before
+continuing. Measurements start when the world becomes available.
 
 Run `python3 -B @app/test/planet/compare_motion.py BEFORE AFTER` on
 two completed six-step runs. The reader rechecks each archive, projected
@@ -149,23 +147,20 @@ in one headless process. Record both sites at steps 0 and 5. For `fb2a7577` use
 | Control | 800 → 802 | 0–500 s | 3.341 | 2.981 | 6439689.600 → 6439689.600 |
 | Moving | 200 → 200 | 0–50 s | 2.226 | 6.321 | 6262196.632 → 6269937.257 |
 
-The static control peaked at 117981184 bytes. The earlier moving writer and reader
-peaked at 117506048 and 115539968 bytes. Loading step 5 took 0.440 s.
-At A on 200 volumes pressure changed from 84.087566 to 82.957023 GPa in 50 s.
-The initial resultant was 1.629951 m/s². Equal-volume radius increased from
-6295578.911 to 6298656.959 m. Globe and native voxel colors changed from
-(168, 124, 78) to (163, 120, 74). At 50 s and 60 s K was 4.902961 × 10²⁸ and
-6.781372 × 10²⁸ J. Replay and restored continuation matched exactly.
+The control peaked at 117981184 bytes. The moving writer and reader peaked
+at 117506048 and 115539968 bytes. Loading step 5 took 0.440 s. At A, pressure
+changed from 84.087566 to 82.957023 GPa in 50 s. The initial resultant was
+1.629951 m/s². Replay and restored continuation matched exactly.
 
 ## Corrected S07 on 200 volumes
 
-Repeat on macOS arm64 at `45c33794` with seed 42, mixing 0.01 and step lengths
+Repeat before 3D relaxation on macOS arm64 at `45c33794`, seed 42, mixing 0.01 and steps of
 10 and 100 s. The measured game had SHA-256
 `4f0444819562a6fba1275b0b40ea70b2cb1e06d6cdaf4510529b0fe86aedc78c`.
 Both start at rest. The archive check verifies four [cube-root mass
 intervals](hydrostatic.md) with mass shares (1, 7, 19, 37)/64, 30% Fe
-and 70% forsterite globally. On each shell, compare mass per volume
-across angular faces separately for each projected depth class.
+and 70% forsterite globally. The earlier projection had equal density across
+angular faces in each depth class.
 Use the [2⁻⁴⁰ projection allowance](initial-graph.md) plus [16 binary64
 epsilons for component exchange](seeded-matter.md). Recompute the mass
 center, radii and depths for both visits. The independent CPU queries in
@@ -211,12 +206,22 @@ chooses the shorter duration first and counts failed stage attempts separately.
 
 Run the same test with `--volumes 800 --step-seconds 10 --first-interval`.
 On `45c33794`, seed 42, both fixed probes passed at 0 and 10 s.
-Owners 403 and 451 started at depth
-2306911.168 m. At A, pressure went from 76.891809 to 76.892465 GPa.
+Owners 403 and 451 started at depth 2306911.168 m. At A, pressure went from 76.891809 to 76.892465 GPa.
 The ray radius increased by 4.414 m. One accepted substep with zero cuts
 gave K = 4.322034 × 10²⁴ J and residual −1.08855 × 10²⁰ J within
 3.11950 × 10²³ J. Creation took 7.105 s, the step 7.454 s, and the process
 peaked at 120733696 bytes. This run omitted restart and later steps.
+
+## Relaxed initial geometry
+
+At `455d2b41` [relaxation](../@simulation/src/initial-equilibrium-trial/fn/Evaluate.cpp)
+moves vertices at fixed mass. Compare corresponding descendants of the 20
+congruent [initial faces](../@simulation/src/hydrostatic-geometry/fn/ShellSurface.cpp)
+by mass within 2⁻⁴⁰. Require positive volumes and exactly 20 × 4ʳ exposed faces
+for refinement r. On 200 volumes at seed 42 the innermost densities spanned
+6071.663–6240.161 kg/m³. At 0 s, A gave 76.654247 GPa, 4073.379 K and
+0.004479 m/s². With `--first-interval`, creation took 5.458 s. The pressure
+acceleration screenshot timed out after 30 s before the first advance.
 
 ## Other production checks and limits
 
@@ -232,14 +237,11 @@ peaked at 120733696 bytes. This run omitted restart and later steps.
   uses k = 1 matter. Load and re-save unchanged, verify exact matter on entry,
   then take two 1/128 s steps. This tests no preceding history. Without this
   input the reports cover Deep Time only.
-- For [stellar light](planetary-light.md) run
+- For [stellar light](planetary-light.md) use a fresh output directory.
   `python3 -B @app/test/planet/verify_stellar_light.py .out/app/derivean .out/stellar-headless --headless --review`
-  in a fresh output directory. At 50 s on 800 volumes the [independent
-  Cartesian reference](../@engine/test/planetary-light/ReferenceLight.cpp)
-  gives 954.724823 W/m² normal flux at 150956337189.51 m. The test applies
-  the actual facet and voxel orientations, checks occlusion and compares
-  with a split no-display run. With daylight disabled, flux is zero and
-  the clock still determines the direction.
+  checks the [50 s reference](../@engine/test/planetary-light/ReferenceLight.cpp)
+  on 800 volumes, 954.724823 W/m² normal flux at 150956337189.51 m, facet and
+  voxel orientations, occlusion, zero flux with daylight disabled and split replay.
 - The [earlier 100 s control](motion-protocol.md#historical-pressure-rejection)
   on `588e5bbf` reached the 170 GPa applicability limit at about 110.842 s
   and retained the 100 s boundary. That result belongs to the original

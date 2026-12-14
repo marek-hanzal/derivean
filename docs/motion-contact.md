@@ -55,7 +55,7 @@ nonzero sign even at both endpoints. A singular path or unresolved sign
 after 53 bisections rejects the drift. The 53 levels cover one binary64
 significand of normalized time. The pair search visits the earliest half first,
 discards only intervals with a separating axis and rejects an unresolved
-ordering within one representable spacing or beyond 128 bisections.
+ordering within one representable spacing. See [early crossings](motion-boost.md).
 At a bracketed encounter the secant gives the feature location, exact for
 relative translation. The lower time bounds an unrepresentable collision.
 If both adjacent binary64 times are separated, a rational grazing instant
@@ -149,7 +149,8 @@ change with the P1 mass form before another can cancel it. The roundoff
 allowance is 4096 binary64 epsilons times the sum of absolute product bounds
 in the polarized quadratic form. This allows eight times the mass solve's
 512-epsilon row residual for the two traces, velocity update and reduction.
-The interval's independent balances still apply.
+The interval's independent balances still apply. See also
+[simultaneous events and resting reactions](motion-contact-reaction.md).
 
 ### Impact at the resolution of the input positions
 
@@ -170,13 +171,13 @@ resolution. No corner is snapped and no pressure patch is added.
 3. For each site set `w(a) = Σⱼ |nⱼ| ulp(aⱼ)` in metres. Use the spacing
    above the absolute rounded coordinate, or the inward spacing at the
    largest finite value. Rounding to nearest on each side contributes
-   half a spacing to the projected position. Require both `‖b−a‖` and
-   the norm of the secant residual to be at most `(w(a)+w(b))/2`.
-   Compare the squared values as rationals at the centroid and every
+   half a spacing to the projected position. Require `|(b−a)·n|`,
+   `‖(b−a)×n‖` and the secant residual norm each to be at most
+   `(w(a)+w(b))/2`. Compare as rationals at the centroid and every
    extreme point. Otherwise require a shorter drift.
 
-The relative lever arm is unchanged by a common velocity. Its full norm
-also bounds the tangential offset. An impulse `p` can therefore incur at
+A common velocity preserves the relative lever arm in exact arithmetic.
+The independent tangential bound limits an impulse `p` to at
 most `|p| (w(a)+w(b))/2` angular impulse error in kg·m²/s from this
 placement. Independent energy, momentum and angular momentum checks still
 apply. This criterion supplies neither a distance for adhesion nor a
