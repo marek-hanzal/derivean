@@ -17,15 +17,16 @@ auto assemble(std::span<const MaterialPointInput> points) {
     return gravitySpheres::checked(world::assembleMaterialFields(points, 1), "motion gravity fixture");
 }
 
-auto pairAt(double gapMeters, double apexOffsetMeters = 0.0) {
+auto pairAt(double gapMeters, double lowerScale = 1.0) {
     auto first = lower;
-    first.cornersMeters[3].coordinateZ += apexOffsetMeters;
+    for (auto& corner : first.cornersMeters) {
+        corner = scaleVector(corner, lowerScale);
+    }
     auto second = lower;
     for (auto& corner : second.cornersMeters) {
         corner.coordinateZ = gapMeters - corner.coordinateZ;
     }
-    return assemble(
-        std::array{MaterialPointInput{first, {{1, 1000}}, 40, {}}, MaterialPointInput{second, {{1, 3000}}, 80, {}}});
+    return std::array{MaterialPointInput{first, {{1, 1000}}, 40, {}}, MaterialPointInput{second, {{1, 3000}}, 80, {}}};
 }
 
 auto solve(std::shared_ptr<const world::MaterialFields> fields) {
@@ -36,9 +37,10 @@ auto solve(std::shared_ptr<const world::MaterialFields> fields) {
     return std::move(*result);
 }
 
-void checkPair(int& failures, double gapMeters) {
-    const auto inputs = std::format("1000/3000 kg reflected unit tetrahedra, gap {} m", gapMeters);
-    const auto fields = pairAt(gapMeters);
+void checkPair(int& failures, double gapMeters, double lowerScale = 1.0) {
+    const auto inputs = std::format("1000/3000 kg right tetrahedra, legs {}/1 m, gap {} m", lowerScale, gapMeters);
+    const auto points = pairAt(gapMeters, lowerScale);
+    const auto fields = assemble(points);
     const auto motionResult = solve(fields);
     const auto& mechanics = motionResult.mechanics;
     requireSimulationCondition(failures, mechanics.field->fields == fields,
@@ -71,16 +73,22 @@ void checkPair(int& failures, double gapMeters) {
     checkVector(failures, inputs, torque, {}, 1e-13 * scale, "N m");
     requireSimulationNear(failures, inputs.c_str(), dilation, mechanics.potentialEnergyJoules, 1e-13 * scale, "J");
 
-    // Change one corner, including in the rule transition regions. No bulk translation can check this derivative.
-    const auto derivative = [&](double spacingMeters) {
-        const auto left = solve(pairAt(gapMeters, -spacingMeters));
-        const auto right = solve(pairAt(gapMeters, spacingMeters));
-        return (left.mechanics.potentialEnergyJoules - right.mechanics.potentialEnergyJoules) / (2 * spacingMeters);
-    };
-    const double fine = derivative(0x1p-15);
-    requireSimulationNear(failures, inputs.c_str(), derivative(0x1p-14), fine, 5e-9 * scale, "N");
-    requireSimulationNear(failures, inputs.c_str(), motionResult.cornerForcesNewtons[0][3].coordinateZ, fine,
-                          5e-9 * scale, "N");
+    // Move each apex separately to test the two derivatives of the receiver weight.
+    for (std::size_t point = 0; point < points.size(); ++point) {
+        const auto description = std::format("{}, apex {} along z", inputs, point);
+        const auto energy = [&](double offsetMeters) {
+            auto shifted = points;
+            shifted[point].extent.cornersMeters[3].coordinateZ += offsetMeters;
+            return solve(assemble(shifted)).mechanics.potentialEnergyJoules;
+        };
+        const auto derivative = [&](double spacingMeters) {
+            return (energy(-spacingMeters) - energy(spacingMeters)) / (2 * spacingMeters);
+        };
+        const double fine = derivative(0x1p-15);
+        requireSimulationNear(failures, description.c_str(), derivative(0x1p-14), fine, 5e-9 * scale, "N");
+        requireSimulationNear(failures, description.c_str(), motionResult.cornerForcesNewtons[point][3].coordinateZ,
+                              fine, 5e-9 * scale, "N");
+    }
 }
 
 void checkIsolated(int& failures) {
@@ -164,8 +172,12 @@ int runMotionGravityTests() {
     for (double gapMeters : {0.0, 0.5, 1.0, 1.875, 4.0}) {
         checkPair(failures, gapMeters);
     }
+    // A/(A+B) = s²/(1+s²). Contact keeps the distance rule fixed while the receiver changes.
+    for (double lowerScale : {0.75, 0.875, 1.125, 1.25}) {
+        checkPair(failures, 0, lowerScale);
+    }
     constexpr double separationMeters = 1e10 + 0.5;
-    const auto distant = solve(pairAt(1e10));
+    const auto distant = solve(assemble(pairAt(1e10)));
     const double attraction = gravitation * 3e6 / (separationMeters * separationMeters);
     requireSimulationNear(failures, "1000/3000 kg tetrahedra at 10^10 m gap, resolved mutual attraction",
                           distant.mechanics.volumes[0].forceNewtons.coordinateZ, attraction, 1e-13 * attraction, "N");

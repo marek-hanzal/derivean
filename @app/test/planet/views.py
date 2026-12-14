@@ -229,10 +229,13 @@ def other_seed(game, previous):
     later = advance(game, state, 5)
     pair(game, later)
     edit(game, later, inspectorVisible=False)
-    assert initial["surface"] == previous["initial"]["surface"]
+    # S08 preserves the point masses and geometry. Local temperature and emission can change.
+    for before, after in zip(previous["initial"]["readings"], initial["readings"], strict=True):
+        for field in ("point", "cornersMeters", "massKilograms", "densityKilogramsPerCubicMeter", "depthMeters"):
+            assert before[field] == after[field], (field, before, after)
     assert any(
         abs(left - right) > 2
         for first, second in zip(initial["iron"], previous["initial"]["iron"])
         for left, right in zip(first, second)
     ), initial
-    return initial
+    return {"start": sample(state), **initial}

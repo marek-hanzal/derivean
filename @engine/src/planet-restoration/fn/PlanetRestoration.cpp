@@ -82,7 +82,8 @@ std::expected<std::vector<std::byte>, std::string> encode(const planetRun::Statu
     if (!layout) {
         return std::unexpected(layout.error());
     }
-    if (auto valid = checkProductionMatter(*fields, snapshot.initialPointCount, mixingAmplitude); !valid) {
+    if (auto valid = checkProductionMatter(*fields, snapshot.layerByPoint, snapshot.initialPointCount, mixingAmplitude);
+        !valid) {
         return std::unexpected(std::move(valid.error()));
     }
     const auto& liveLayout = matter->layout;
@@ -140,7 +141,7 @@ std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> 
     if (!layout) {
         return std::unexpected(std::move(layout.error()));
     }
-    if (auto valid = checkProductionMatter(*fields, initialPointCount, metadata.mixingAmplitude); !valid) {
+    if (auto valid = checkProductionMatter(*fields, layers, initialPointCount, metadata.mixingAmplitude); !valid) {
         return std::unexpected(std::move(valid.error()));
     }
     auto matter = restoreInventory(*fields, *layout);
@@ -162,7 +163,9 @@ std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> 
     if (!endpoint) {
         const auto& failure = endpoint.error();
         if (failure.point) {
-            return std::unexpected(std::format("Restored motion point {}. {}", *failure.point, failure.reason));
+            const auto domain = failure.materialLimit ? " Outside the S04 material domain." : "";
+            return std::unexpected(
+                std::format("Restored motion point {}. {}{}", *failure.point, failure.reason, domain));
         }
         return std::unexpected(std::move(endpoint.error().reason));
     }

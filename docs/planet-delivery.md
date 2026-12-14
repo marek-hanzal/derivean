@@ -1,8 +1,10 @@
 # Verifying the playable planet
 
-For the current adaptive planet, use the [production socket verification](planet-adaptive-checks.md)
-and [archive restart checks](planet-restart.md). This page retains the original
-projection measurements and their source revisions.
+For the corrected four-shell S07 planet use the [motion measurements](motion-live.md),
+[adaptive socket verification](planet-adaptive-checks.md) and
+[archive restart checks](planet-restart.md). The release observations below
+belong to the original, static initial state. Its radius and temperatures
+are historical measurements.
 
 ## Reproduce the socket measurements on macOS
 
@@ -49,8 +51,9 @@ and optionally `--binary <game>` and `--engine <engine-test>`. The revision
 comes from the build operator. The driver hashes the actual files.
 
 `visual/observations.jsonl` and `control/observations.jsonl` retain the
-requests, changed state replies, rejections and wall times. `engine.json`
-contains the independent CPU reading. Only a successful run writes
+requests, changed state replies, rejections and wall times. Each
+`engine-<seed>-<volumes>-<point>.json` contains a separate CPU reading.
+Only a successful run writes
 `results.json`. Startup ends when the first startup PNG is available.
 The start-to-globe measurement runs from the seed command through the
 first ordinary globe PNG, including state polling, view setup and capture.
@@ -67,12 +70,9 @@ The driver, decoder and CPU reference are separate processes.
 
 All runs use four radial shells and [mixing version 1](seeded-checks.md).
 Compare [exact sample times](intervals.md#deep-time-and-day-time) within a
-run by its identity and committed revision. For eight steps the
-selected boundaries carry these exact Julian ages.
-
-| Step | 0 | 2 | 3 | 5 | 6 | 7 | 8 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Years | 0 | 1,142,000,000 | 1,713,000,000 | 2,855,000,000 | 3,426,000,000 | 3,997,000,000 | 4,568,000,000 |
+run by its identity and committed revision. The current driver uses
+N = 14415511680000000. Steps 0, 2, 3, 5 and 6 occur at 0, 20, 30, 50 and
+60 seconds. Earlier builds were tested at N = 8 before S10 motion.
 
 - On 800 volumes, [the visual path](../@app/test/planet/views.py) starts at
   zero, advances by two, turns the camera to the far side and picks the
@@ -86,45 +86,46 @@ selected boundaries carry these exact Julian ages.
   Allow 64 binary64 units in the last place of the reference radius for
   [round-trip projection](planet-view.md). Follow this pressure reading
   on steps 2, 3 and 5. Replaying a consumed relative command must fail.
-  An absolute request reaches 6.
-  After one more step, +5 ends at 8 in Deep Time.
+  An absolute request reaches 6. The XYZ site stays fixed while its
+  containing geometry changes.
 - For seeds 42 and 43 at steps 0 and 5, use the unlit S08 globe camera
   and an iron section through A at unit zoom. [A and B](seeded-display.md#geometry-and-point-queries)
   are opposite sites at (−2496000, 1872000, 2340000) m and its negative.
   Check both sites before and after the first cut. Compare point, depth,
-  density, Fe, temperature and pressure within half the last digit of the
-  published S08 table plus binary conversion roundoff. Check the midpoint
+  density, Fe, temperature and pressure against the same revision of the
+  direct CPU run at step zero. Check the midpoint
   between the surface above A and the equal-volume sphere. It is empty
   with negative [height](surface-height.md) and no depth. A screen pick
   on the actual surface has zero depth and retains both crossings.
 - Sample two pixel centers in the submitted viewport and query those
   exact rays. The [S08 scales](seeded-display.md#what-the-colors-measure)
   span 29.75–30.25 mass % Fe and 0–160 GPa. Predict colors from each
-  containing volume. Allow one 8-bit step per channel including the
-  emission-only S08 reference (168, 124, 78). The seeds must differ by
+  containing volume. For emission use the [independent radiance integral](motion-live.md#independent-measurements)
+  at its measured temperature. Allow one 8-bit step per channel.
+  The seeds must differ by
   more than two steps somewhere in the sampled iron colors. Opaque face
   order and hidden emission also have [dedicated GPU checks](../@app/test/globe/GlobeTests.cpp).
-- Compare the seed 42 [direct CPU query](planet-checks.md) at A against
-  the first committed world. All shared values match exactly except mass
+- Compare [direct CPU queries](planet-checks.md) at A and B on each seed
+  against the first committed world. All shared values match exactly except mass
   percentages, where the independent order of multiplication and division
   allows four binary64 units in the last place. The process without a
   display starts directly to 5 and continues to 6. Both sites must match
   the visual run. The separate engine controls retain whole histories and
   exercise the nonzero transfer and rejection graph.
-- [Run controls](../@app/test/planet/controls.py) exercise zero seed against
-  [S08 point 307](seeded-checks.md#equal-depth-observations). With seed
+- [Run controls](../@app/test/planet/controls.py) exercise seed zero at the
+  [historical site of point 307](seeded-checks.md#equal-depth-observations). With seed
   and step count at the unsigned 64-bit maximum, use zero mixing amplitude
   in the current pause control and aim one step short of
   that horizon. Read a committed frame during computation, pause, change
   site, resume, then replace the moving run. A stale request must fail.
-  On the new 200-volume planet advance to 8, enter Day Time separately
-  and take 128 exact intervals of 1/128 s. At 16 main steps the fifth
-  boundary must instead be 1,427,500,000 years old.
+  On 200 volumes compare steps 5 and 6 after a jump and a direct start.
+  Doubling N puts step 5 at 25 s. [Separate Day Time controls](motion-live.md#other-production-checks-and-limits)
+  require a native terminal archive.
 - The [S07 mass](initial-planet.md) uses the [S08 inventory tolerance](seeded-checks.md#checks-on-committed-matter).
-  Compare internal energy with the rounded 800-volume S08 result and
-  require unchanged totals within each run. Each resolution has its own
-  geometry and sample count. Compare the optional 3200-volume reading
-  with its own S08 row. Its reference is independent of the smaller grid.
+  Require fixed totals within a revision. Compare initial internal energy
+  across seeds on the same grid, allowing 16 binary64 epsilons per exchange.
+  Motion exchanges internal, kinetic and potential energy. Compare seed zero
+  and the optional 3200-volume site with their own direct CPU runs.
 
 ## Release observations on macOS arm64
 
@@ -139,11 +140,13 @@ The SHA-256 digests identify the actual executables.
 | `c518050d` | Game | `2629b493f1c6c8269b249765aacafc805852c19497769a3051898fb00d02d7ea` |
 | `c518050d` | Engine test | `82493150556112d08de8d7fa8f9cfe57af3ce9c726f47fd63c1d1991e1c9f4fc` |
 
-With seed 42, A gave the following readings on step 5 of 8. The 800-volume
+With the original S07 and seed 42, A gave the following readings on
+step 5 of 8. The 800-volume
 reading also matched the direct CPU measurement at step 0. For all three
 grids the center remained at the origin and the equal-volume radius remained
 6,295,578.911 m. The different depths reflect the independently resolved
-faceted surfaces.
+faceted surfaces. For the [corrected S07](motion-live.md#corrected-s07-on-200-volumes)
+the initial equal-volume radius at 200 volumes was 6,307,097.577 m.
 
 | Volumes | Point | Depth m | Temperature K | Iron mass % |
 | ---: | ---: | ---: | ---: | ---: |
@@ -196,15 +199,10 @@ took 103–230 ms, with 125 ms and 230 ms at those two views. The pre-request
 gap and file copy each took under 1 ms, and decoding took 31–35 ms. The
 long delay did not recur. Its cause is unresolved. Windows was not measured.
 
-## Separate player observations
+## Scope of the window comparison
 
-Launch the built application without arguments. Choose seed 42, 800 volumes,
-eight main steps and target 2. Open the inspector with **I**, turn the globe,
-pick the far side and cut through that selection. Follow the same coordinates,
-layer and scale using **1** and **2**. Close and reopen the inspector. Return to
-the surface and reach 8 with **5**. Check that viewing the result leaves the
-mode in Deep Time. In another run open the inspector during work, pause,
-change the site and resume. Try an invalid target and check that the last
-complete world remains usable. Repeat startup with `mise run play` and
-`mise run inspect`. These checks cover real input, legibility and window
-behavior separately from the socket measurements.
+The original eight-step interaction checks used the inspector, zoom,
+the far-side cut and the pause controls in a desktop window. The
+headless measurements do not cover keyboard input, focus or legibility
+on a physical display. Compare a window with a headless run only at the
+same revision, grid, seed, clock and physical inputs.
