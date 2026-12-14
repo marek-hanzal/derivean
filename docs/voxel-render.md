@@ -104,6 +104,18 @@ raster coverage and the physical accuracy of S01 are separate errors.
 The perspective fragment shader evaluates the specular direction at the
 actual surface point. Both flight passes use the S09b radiance response.
 
+For the [stellar background](planetary-light.md), use the displayed
+sample even when the requested revision is newer. The disc projection
+takes ray slopes from the same flight basis and vertical tangent. Its
+horizontal tangent is the vertical tangent times the drawable aspect
+ratio. Draw the disc first, preserving its color in the terrain pass.
+The full exterior supplies the horizon even when collision data is absent.
+A local receiver's occlusion flag applies only to its native group. It has
+no spatial support on another page or on a distant triangle. Those retain
+the incident flux before local occlusion. Their response accounts for
+incidence but does not compute cast shadows. Display exposure multiplies
+only reflected light before the sum with the signed S04 emission.
+
 ### Precision at native page corners
 
 The 3 × 3 × 3 collision window spans 6 m per axis. The larger render
@@ -269,3 +281,18 @@ target and reads the RGB24 result after submission.
   The 64-body transfer control starts with an empty terrain cache on an
   initialized device. It separates a repeat, movement of one body and
   movement of all bodies.
+
+An explicit `--only flight-terrain-profile` runs the asynchronous terrain
+stream and production passes on the same planet (seed 42, refinement 1,
+step 0 of 8). Start at the first exterior triangle's centroid, 1.5 m along
+its outward normal, looking level. Travel along its first edge by offsets
+0, 0.125, 4, 8, 4 and 0 m, repeating the path once. Look straight down
+from 448 m with the projected focal length at 1×, 2× and 1×, then rise to
+16,000 km. Repeat with a fresh stream at 3456 × 2168 after 1440 × 900.
+The target includes a 17-column and 9-row guard beyond the viewport.
+Each new publication is packed and submitted when observed. First and
+settled times include the readback and worker wait. Packing and recording
+are cumulative across observed publications for that pose. The paused
+repeat must match every channel with zero upload. Peak device payload is
+logical storage, excluding pending driver releases. Use process-level
+memory measurements separately.
