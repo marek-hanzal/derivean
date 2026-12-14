@@ -129,7 +129,7 @@ void checkNeighborhoodLimits() {
     const auto matter = affineBody(false, false);
     constexpr double radiusMeters = 1.25; // The far corner (0.75, 1, 0) completes a 3-4-5 triangle.
     InteractionNeighborhoodQuery query{0, {}, radiusMeters, {{}, {0.75, 1, 0}}};
-    for (const auto expectedTwiceArea : {0.9375, -0.9375}) {
+    for (const int expectedTwiceAreaSixteenths : {15, -15}) {
         const auto reading = checked(simulation::readInteractionNeighborhood(matter, query), "read at the exact reach");
         require(reading.contacts.exactPolygonsMeters.size() == 1, "expected one exact polygon at the reach limit");
         const auto& polygon = reading.contacts.exactPolygonsMeters.front();
@@ -140,7 +140,7 @@ void checkNeighborhoodLimits() {
             const auto& second = polygon[(corner + 1) % polygon.size()];
             twiceArea += first[0] * second[1] - first[1] * second[0];
         }
-        require(twiceArea == expectedTwiceArea,
+        require(twiceArea * 16 == expectedTwiceAreaSixteenths,
                 std::format("wrong exact outward polygon winding for owner {}", query.owner));
         ++query.owner;
     }
