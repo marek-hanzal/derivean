@@ -3,6 +3,7 @@
 #include "local-matter/fn/ReadLocalMatter.hpp"
 #include "planet-run/RunExpectations.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
+#include <bit>
 #include <tuple>
 
 namespace derivean::engine::test::voxelControl {
@@ -11,6 +12,14 @@ using namespace voxelGrid;
 using planetChecks::checked;
 using world::MaterialVolume;
 using world::Vector3Double;
+
+world::MatterView commitSeamMatter(const MaterialVolume& extent) {
+    constexpr world::SpatialLayout layout{{{-8, -8, -8}, {20, 20, 8}}, 8, 200};
+    const auto point = uniformMatter(extent, 0);
+    world::MatterView matter;
+    planetChecks::accept(simulation::commitMatter(matter, std::span{&point, 1}, layout));
+    return matter;
+}
 
 void checkShallowExposure() {
     constexpr double boundary = 1.125;
@@ -36,7 +45,6 @@ void checkSeamOccupancy() {
     constexpr VoxelBox left{{0, 0, 0}, {16, 16, 16}}, right{{16, 0, 0}, {32, 16, 16}};
     constexpr VoxelBox combined{{0, 0, 0}, {32, 16, 16}};
     constexpr VoxelIndex seam{16, 4, 4}, neighbour{15, 4, 4};
-    constexpr world::SpatialLayout layout{{{-8, -8, -8}, {20, 20, 8}}, 8, 200};
     // Retain the exact binary64 vertices of the occupied and empty seam controls near half a voxel.
     constexpr std::array controls{std::pair{MaterialVolume{{Vector3Double{0, 0, 0x1.8b88ce703afbp-1},
                                                             {5, 0, 0x1.158fc504816dp-3},
@@ -49,9 +57,7 @@ void checkSeamOccupancy() {
                                                             {1.5, 0.5, -5}}},
                                             false}};
     for (const auto& [extent, expectedOccupied] : controls) {
-        const auto point = uniformMatter(extent, 0);
-        world::MatterView matter;
-        planetChecks::accept(simulation::commitMatter(matter, std::span{&point, 1}, layout));
+        const auto matter = commitSeamMatter(extent);
         const auto complete = checked(buildGeometry(matter, combined));
         const auto leftGeometry = checked(buildGeometry(matter, left));
         const auto rightGeometry = checked(buildGeometry(matter, right));
@@ -68,10 +74,32 @@ void checkSeamOccupancy() {
         }
     }
 }
+
+void checkSeamExposure() {
+    constexpr MaterialVolume extent{{Vector3Double{0, 0, 0x1.2b09a02752532p+0},
+                                     {5, 0, -0x1.b627525460af8p-2},
+                                     {0, 8, 0x1.eb09a02752532p+0},
+                                     {1.5, 0.5, -5}}};
+    constexpr world::SpaceBox voxel{{2, 0.5, 0.5}, {2.125, 0.625, 0.625}};
+    const auto matter = commitSeamMatter(extent);
+    const auto area = [&](world::SpaceBox halo) {
+        const auto exposure =
+            checked(world::readLocalExposure(checked(world::prepareLocalMatter(matter, halo)), voxel));
+        require(exposure.size() == 1 && exposure.front().point == 0 && exposure.front().areaSquareMeters > 0,
+                "the seam voxel must expose the same S01 point from both regions");
+        return exposure.front().areaSquareMeters;
+    };
+    const double haloArea = area({{-0.125, -0.125, -0.125}, {2.125, 2.125, 2.125}});
+    const double ownerArea = area({{1.875, -0.125, -0.125}, {4.125, 2.125, 2.125}});
+    require(
+        std::bit_cast<std::uint64_t>(haloArea) == std::bit_cast<std::uint64_t>(ownerArea),
+        std::format("seam exposure at (16, 4, 4) differs by region: halo {:a} m², owner {:a} m²", haloArea, ownerArea));
+}
 } // namespace
 
 void checkCropBoundaries() {
     checkShallowExposure();
+    checkSeamExposure();
     checkSeamOccupancy();
 }
 } // namespace derivean::engine::test::voxelControl
