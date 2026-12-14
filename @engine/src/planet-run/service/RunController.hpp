@@ -111,9 +111,10 @@ template <class Model> class RunController final {
 
     [[nodiscard]] CommandResult advanceDayTime(simulation::time::ExactSeconds durationSeconds) {
         const std::lock_guard lock(mutex);
-        if (status.phase != Phase::paused ||
+        // A shorter request can replace a failed interval at its unchanged committed start.
+        if ((status.phase != Phase::paused && status.phase != Phase::failed) || !status.snapshot ||
             !simulation::time::prepareDayTimeSample(status.snapshot->sample->time, durationSeconds)) {
-            return std::unexpected("A positive duration and a paused Day Time sample are required");
+            return std::unexpected("A positive duration and an idle Day Time sample are required");
         }
         dayDuration = std::move(durationSeconds);
         schedule();
