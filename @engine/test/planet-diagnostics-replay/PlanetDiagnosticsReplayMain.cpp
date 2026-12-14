@@ -28,7 +28,6 @@ constexpr std::uint64_t deepIntervalCount = 16;
 constexpr std::size_t initialOwnerCount = 800;
 constexpr std::size_t refinedOwnerCount = 802;
 constexpr Configuration configuration{.seed = 42, .surfaceRefinements = 1, .stepCount = deepIntervalCount};
-const ExactSeconds dayDuration{1, 128};
 
 struct RunEvidence {
     Status initial;
@@ -77,7 +76,10 @@ void checkReceipt(const Status& status, std::uint64_t step, TimeMode mode = Deep
                         receipt->counts.acceptedIntervals, receipt->counts.spatialRepairs,
                         receipt->counts.refinedParents));
     require(receipt->endpointBalance.has_value(), label + " missing the complete material endpoint comparison");
+    require(receipt->gravitationalRemapAllowanceJoules.has_value() == repaired,
+            label + " the S05 integration allowance must appear exactly when the material was remapped");
     if (!repaired) {
+        compare(receipt->gravitationalPotentialEnergyChangeJoules, 0, label + " retained S05 estimate change in J");
         const auto& balance = *receipt->endpointBalance;
         require(std::ranges::all_of(balance.components,
                                     [](const auto& component) {
@@ -99,6 +101,7 @@ void checkDayEntry(const Status& entered, const Status& finalDeep) {
 }
 
 RunEvidence runScenario(bool observing) {
+    const ExactSeconds dayDuration{1, 128};
     PlanetRun run;
     const auto started = std::chrono::steady_clock::now();
     RunEvidence evidence;
@@ -171,6 +174,7 @@ void advanceRestored(Status& status, WorkQueue& workers, const std::optional<Exa
 }
 
 void checkRestoredContinuation(const RunEvidence& baseline, const RunEvidence& observed) {
+    const ExactSeconds dayDuration{1, 128};
     WorkQueue workers{2};
     auto deep = restore(observed.fifth);
     comparePhysicalState(baseline.fifth, deep, "restored Deep Time k=5");
