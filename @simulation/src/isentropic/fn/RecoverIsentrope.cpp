@@ -33,7 +33,7 @@ Result<double> bulkModulus(const ThermodynamicState& state, const auto& evaluate
             }
             return std::unexpected(other.error());
         }
-        const double modulus = (displaced - state.pressurePascals) *
+        const double modulus = (other->pressurePascals - state.pressurePascals) *
                                (state.volumeCubicMeters / (state.volumeCubicMeters - other->volumeCubicMeters));
         if (!(modulus > 0) || !std::isfinite(modulus)) {
             return std::unexpected(
@@ -46,6 +46,33 @@ Result<double> bulkModulus(const ThermodynamicState& state, const auto& evaluate
         return std::unexpected(ThermodynamicError{unsupportedState, "No supported side for the isentropic modulus"});
     }
     return maximum;
+}
+
+// A rounded three-state section can be too narrow to resolve its phase
+// shares. Resume only on the unique side indicated by both regular neighbours.
+// A target indistinguishable from the section still requires a phase split.
+Result<ThermodynamicState> intersectionTrial(const mixture::Composition& composition,
+                                             std::span<const world::ComponentMass> components,
+                                             std::span<const ComponentLaw> laws, double pressure, double volume,
+                                             double entropy) {
+    auto section = isentropic::entropySection(composition, pressure, entropy, volume);
+    if (section || section.error().failure != ambiguousState) {
+        return section;
+    }
+    auto left = evaluateAtPressureAndEntropy(components, laws,
+                                             std::nextafter(pressure, composition.minimumPressurePascals), entropy);
+    auto right = evaluateAtPressureAndEntropy(components, laws,
+                                              std::nextafter(pressure, composition.maximumPressurePascals), entropy);
+    if (left && right) {
+        const double tolerance = mixture::volumeTolerance({volume, 0.});
+        if (volume - std::max(left->volumeCubicMeters, right->volumeCubicMeters) > tolerance) {
+            return left;
+        }
+        if (std::min(left->volumeCubicMeters, right->volumeCubicMeters) - volume > tolerance) {
+            return right;
+        }
+    }
+    return section;
 }
 
 Result<IsentropicVolume> solveVolume(const mixture::Composition& composition,
@@ -71,7 +98,7 @@ Result<IsentropicVolume> solveVolume(const mixture::Composition& composition,
         }
         auto state = evaluateAtPressureAndEntropy(components, laws, pressure, entropy);
         if (!state && state.error().failure == ambiguousState && pressure == intersection) {
-            return isentropic::entropySection(composition, pressure, entropy, volume);
+            return intersectionTrial(composition, components, laws, pressure, volume, entropy);
         }
         return state;
     };
@@ -105,6 +132,7 @@ Result<IsentropicVolume> solveVolume(const mixture::Composition& composition,
             (coveredLower ? upper : lower) = pressure;
             next = std::midpoint(lower, upper);
         } else {
+            pressure = state->pressurePascals;
             const double residual = state->volumeCubicMeters - volume;
             if (std::abs(residual) <= mixture::volumeTolerance({volume, 0.}) / 4) {
                 // In the interior of a three-state section the volume changes at
