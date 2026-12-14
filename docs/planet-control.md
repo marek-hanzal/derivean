@@ -18,6 +18,8 @@ Ages are in Julian years. Vectors are arrays in planet X, Y, Z order.
 | `game_get_state` | none | Current state and last presented frame, if any. |
 | `game_screenshot` | none | Local PNG and metadata of that submitted frame. |
 | `game_start_planet` | `seed`, `surfaceRefinements` (number 0, 1 or 2), `stepCount`, `targetStep` | Start a new four-shell run at 200, 800 or 3200 volumes. |
+| `game_save_planet` | optional `slot` | Save the committed boundary observed at acceptance. |
+| `game_load_planet` | optional `slot` | Open an archived boundary in a new paused run. Available before starting a planet and while a run is active. |
 | `game_advance` | `runIdentity`, `revision`, `steps` | Request a positive number of main steps, capped at the end of Deep Time. |
 | `game_run_to` | `targetStep` | Request an absolute main step in the current run. |
 | `game_pause` | none | Stop at a committed boundary. |
@@ -32,9 +34,33 @@ boundary is confirmed. Supply the observed `runIdentity` and `revision` on relat
 so that retries and pipelined requests cannot advance twice from the same observation.
 Never infer completion from an accepted command, an image, or the passage of wall time.
 
+## Saving and loading
+
+Omit `slot` to use the same default slot as the desktop Save and Load controls.
+Use 1–32 lowercase ASCII letters, digits, hyphens or underscores in a named MCP slot.
+
+An accepted command returns a regular state observation with `storage`, and subsequent
+`game_get_state` observations retain the latest accepted operation. Read `storage.operationId`
+from the reply and compare it when polling. Operation IDs are decimal strings scoped to the
+game instance. A single storage operation can be pending at a time.
+
+- `kind` is `save` or `load`. `phase` is `pending`, `succeeded` or `failed`.
+- `boundary` describes the snapshot retained by an accepted save or the source snapshot
+  of a successful load. It has `runIdentity`, `revision`, `step`, `stepCount`, `timeMode`,
+  `elapsedSeconds` and `ageYears` in the same formats as the live sample. For a save,
+  wait for `phase: "succeeded"` to confirm that the boundary reached the slot.
+  Success includes the archive size in `byteCount` as a decimal string.
+- A failed operation has an `error` string. Immediate refusals, such as a save without
+  a committed planet or another request while storage is busy, are normal tool errors.
+  A rejected request leaves the latest accepted operation available.
+- After a successful load, the live sample has a new `runIdentity` and is paused at the
+  archived boundary. Its `origin` object records the archived boundary in the same format
+  as `storage.boundary`. It stays with the imported run as that run advances. Pass the live
+  identity and revision to an advance command.
+
 ## Observations
 
-Before any run, state has exactly `worldAvailable: false`, `headless` and `inspectorVisible`.
+Before any run or storage request, state has exactly `worldAvailable: false`, `headless` and `inspectorVisible`.
 The original screenshot keys are `path`, `width`, `height` and `inspectorVisible`.
 An active request adds `runIdentity`, `seed`, `surfaceRefinements`, `stepCount`, `targetStep`
 and `phase` (`initializing`, `running`, `pauseRequested`, `paused` or `failed`). Failures

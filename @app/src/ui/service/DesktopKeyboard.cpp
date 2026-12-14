@@ -43,6 +43,8 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
         }
     } else if (event.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI | SDL_KMOD_ALT)) {
         return;
+    } else if (key == SDLK_F5 || key == SDLK_F9) {
+        activate(key == SDLK_F5 ? "savePlanet" : "loadPlanet");
     } else if (enter) {
         auto* focus = context_->GetFocusElement();
         if (focus && focus->GetTagName() == "button" && focus->IsVisible(true)) {

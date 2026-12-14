@@ -165,10 +165,14 @@ void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, 
                      : "<div class='note'>No position selected.</div>";
     }
     markup(document, "readings", report);
-    markup(document, "runDetails",
-           group("Planet", row("Seed", std::to_string(frame.status.configuration.seed)) +
-                               row("Volumes", std::to_string(fields.extents.size())) +
-                               row("Run", std::to_string(frame.status.runIdentity)) +
-                               row("Revision", std::to_string(fields.revision))));
+    auto planetDetails = row("Seed", std::to_string(frame.status.configuration.seed)) +
+                         row("Volumes", std::to_string(fields.extents.size())) +
+                         row("Run", std::to_string(frame.status.runIdentity)) +
+                         row("Revision", std::to_string(fields.revision));
+    if (frame.status.origin) {
+        const auto& origin = *frame.status.origin;
+        planetDetails += row("Loaded from", std::format("Run {} · Revision {}", origin.runIdentity, origin.revision));
+    }
+    markup(document, "runDetails", group("Planet", planetDetails));
 }
 } // namespace derivean::application::ui
