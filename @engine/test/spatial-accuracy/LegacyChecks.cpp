@@ -218,6 +218,10 @@ void checkConsumers(const thermal::PointLaws& laws) {
                 "a change outside mass density must not move the surface reference");
     }
     rejected(gravity::assembleGravityField(mass->fields), "requires uniform mass density", "S05 field assembly");
+    auto unknown = std::make_shared<world::MaterialFields>(*energy->fields);
+    unknown->fieldGradients.front().quantity = static_cast<MaterialFieldQuantity>(-1);
+    rejected(thermal::readThermodynamics(laws, unknown), "requires uniform component", "S04 unknown gradient");
+    rejected(gravity::assembleGravityField(unknown), "requires uniform mass density", "S05 unknown gradient");
     rejected(world::measureSurfaceReference(mass), "requires uniform mass density", "surface reference");
     auto changedInput = point;
     changedInput.fieldGradients.push_back(motionGradient);
