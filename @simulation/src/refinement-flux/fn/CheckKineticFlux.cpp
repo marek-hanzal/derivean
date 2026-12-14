@@ -4,6 +4,7 @@
 #include "matter-field/fn/MaterialField.hpp"
 #include "matter-field/schema/MaterialFieldQuantity.hpp"
 #include "matter-section/fn/ExactPlaneGeometry.hpp"
+#include "refinement-flux/constant/RefinementFluxTolerance.hpp"
 #include "refinement-flux/fn/EncloseReciprocalDensity.hpp"
 #include "refinement-flux/fn/FluxEnclosureOperations.hpp"
 #include "refinement-flux/schema/FluxEnclosure.hpp"
@@ -17,7 +18,6 @@ namespace {
 using world::ExactMaterialFieldNumber;
 using world::ExactPosition;
 
-const ExactMaterialFieldNumber relativeBalanceTolerance{1, 10000000000ULL};
 constexpr std::array momentumQuantities{world::MaterialFieldQuantity::momentumX,
                                         world::MaterialFieldQuantity::momentumY,
                                         world::MaterialFieldQuantity::momentumZ};
@@ -93,7 +93,8 @@ FluxEnclosure kineticEnergy(const world::MaterialPointInput& material, const Ref
     }
     auto variance = boundVariance(densities, residuals, volume);
     for (const unsigned precisionBits : {128U, 256U, 512U, 1024U}) {
-        if (variance.upper - variance.lower <= (bulkEnergy + variance.lower) * relativeBalanceTolerance / 64) {
+        if (variance.upper - variance.lower <=
+            (bulkEnergy + variance.lower) / (64 * relativeBalanceToleranceDenominator)) {
             break;
         }
         const auto tighter = integrateVariance(densities, residuals, volume, precisionBits);
@@ -113,7 +114,8 @@ std::expected<void, std::string> checkKineticFlux(const world::MaterialPointInpu
     const ExactMaterialFieldNumber lower = afterEnergy.lower - beforeEnergy.upper - kineticEnergyChange.amount;
     const ExactMaterialFieldNumber upper = afterEnergy.upper - beforeEnergy.lower - kineticEnergyChange.amount;
     const ExactMaterialFieldNumber budget =
-        relativeBalanceTolerance * (beforeEnergy.lower + afterEnergy.lower + kineticEnergyChange.absoluteContributions);
+        (beforeEnergy.lower + afterEnergy.lower + kineticEnergyChange.absoluteContributions) /
+        relativeBalanceToleranceDenominator;
     if (lower > upper || lower < -budget || upper > budget) {
         return std::unexpected("resolved kinetic energy change violates the supplied flux or exchange");
     }
