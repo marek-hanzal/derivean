@@ -1,6 +1,7 @@
 #include "voxel-material/fn/ProjectVoxelMaterial.hpp"
 #include "material/fn/BlackbodyRadiation.hpp"
 #include "planet-run/service/MaterialColumn.hpp"
+#include "thermodynamic-graph/fn/UniformThermodynamicInput.hpp"
 #include "thermodynamic-graph/schema/ThermodynamicReading.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
 #include "voxel-material/constant/VoxelAppearance.hpp"
@@ -80,6 +81,9 @@ std::expected<std::optional<VoxelMaterial>, std::string> projectVoxelMaterial(
     if (!geometry.matter || !geometry.matter->fields || !readings || readings->fields != geometry.matter->fields ||
         !readings->states.value || readings->states.value->size() != readings->fields->extents.size()) {
         return std::unexpected("voxel material needs S04 readings from its committed S01 fields");
+    }
+    if (simulation::thermal::hasThermodynamicFieldGradients(readings->fields->fieldGradients)) {
+        return std::unexpected("Voxel material needs uniform component and internal energy densities");
     }
     return project(geometry, voxel, *readings->states.value);
 }

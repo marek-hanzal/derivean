@@ -1,5 +1,6 @@
 #include "planet-view/fn/PointValues.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter-field/fn/MaterialField.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
@@ -41,6 +42,9 @@ std::expected<void, std::string> validateSource(const Source& source) {
         return std::unexpected("planet view requires committed matter");
     }
     const auto& fields = source.matter->fields;
+    if (world::hasMaterialFieldGradients(*fields)) {
+        return std::unexpected("Planet inspection and projection require homogeneous material fields");
+    }
     const auto count = fields->extents.size();
     if (source.reference.fields != fields || !world::finitePosition(source.reference.centerOfMassMeters) ||
         !(source.reference.radiusMeters > 0) || !std::isfinite(source.reference.radiusMeters)) {

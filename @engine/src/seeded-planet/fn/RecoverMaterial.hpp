@@ -2,6 +2,7 @@
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "thermodynamic-graph/fn/PointThermodynamics.hpp"
+#include "thermodynamic-graph/fn/UniformThermodynamicInput.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/Mixture.hpp"
 #include <array>
@@ -16,6 +17,9 @@ namespace derivean::engine::seededPlanet {
 [[nodiscard]] inline std::expected<std::vector<simulation::thermodynamics::ThermodynamicState>, std::string>
 recoverMaterial(const world::MaterialFields& fields, std::span<const std::size_t> layerByPoint, auto& queue) {
     namespace thermodynamics = simulation::thermodynamics;
+    if (simulation::thermal::hasThermodynamicFieldGradients(fields.fieldGradients)) {
+        return std::unexpected("S04 recovery requires uniform component and internal energy densities");
+    }
     const auto count = fields.extents.size();
     if (count == 0 || count != layerByPoint.size()) {
         return std::unexpected("Incomplete S01 points or shell mapping at S04 recovery");
