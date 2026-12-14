@@ -27,8 +27,8 @@ namespace derivean::simulation::refinement {
 namespace {
 using Planned = decltype(PlanOutput::value);
 
-const std::optional<interval::IntervalPosition>& requestedCut(
-    const RefinementChange& change, const std::optional<interval::IntervalPosition>& futureStart) {
+std::optional<interval::IntervalPosition> requestedCut(const RefinementChange& change,
+                                                       const std::optional<interval::IntervalPosition>& futureStart) {
     return change.axis == RefinementAxis::time ? change.cut : futureStart;
 }
 
@@ -90,7 +90,7 @@ Planned select(const MatterInput& matter, const IntervalInput& frame, const Para
                 const bool coversCut = candidate.cost.work != 0;
                 declaredWork |= coversCut;
                 optionalGroup &= !candidate.request.mandatory;
-                if (const auto& boundary = requestedCut(candidate.request.change, futureStarts[index])) {
+                if (const auto boundary = requestedCut(candidate.request.change, futureStarts[index])) {
                     groupCuts[*interval::positionIdentity(*boundary)] |= coversCut;
                 }
             }
@@ -156,7 +156,7 @@ graph::CalculationDecision selectCut(const RefinementPlan& plan) {
     }
     std::optional<interval::IntervalPosition> earliest;
     for (const auto index : selected) {
-        const auto& boundary = requestedCut(plan.candidates[index].request.change, plan.futureStarts[index]);
+        const auto boundary = requestedCut(plan.candidates[index].request.change, plan.futureStarts[index]);
         if (boundary &&
             (!earliest || *interval::positionIdentity(*boundary) < *interval::positionIdentity(*earliest))) {
             earliest = boundary;
