@@ -184,6 +184,20 @@ void checkClosedSupport() {
             "thin box XX second moment", "m^5");
 }
 
+void checkInvalidInput() {
+    // All four corners lie in z=x+y. The edges are large enough for a
+    // binary64 determinant to encounter overflowing intermediate products.
+    constexpr double edge = 0x1p342;
+    constexpr MaterialVolume coplanar{{Vector3Double{}, {edge, 0, edge}, {0, edge, edge}, {edge, edge, 2 * edge}}};
+    require(!world::intersectVolumeMomentsExact(coplanar, unitBox, {}).has_value(),
+            "a coplanar tetrahedron must be rejected even when determinant products overflow binary64");
+    require(!world::intersectVolumeMomentsExact(MaterialVolume{}, unitBox, {}).has_value(),
+            "four coincident zero corners must be rejected");
+    constexpr SpaceBox inverted{{1, 0, 0}, {0, 1, 1}};
+    require(!world::intersectVolumeMomentsExact(unitTetrahedron, inverted, {}).has_value(),
+            "a box with an inverted axis must be rejected");
+}
+
 void checkUnrepresentableVolume() {
     // Each axis is finite and nonzero. Their product underflows in binary64.
     constexpr double width = 0x1p-400;
@@ -225,6 +239,7 @@ bool checkSpatialClipping() try {
     checkClosedSupport();
     checkRationalVertices();
     checkUnrepresentableVolume();
+    checkInvalidInput();
     std::puts("clipping: analytic moments, 100 slices, planetary frame, closed support, rational bounds and underflow "
               "passed");
     return true;

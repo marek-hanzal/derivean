@@ -2,7 +2,7 @@
 
 The [geometry API](../@world/src/material-geometry/fn/IntersectVolumeMomentsExact.hpp) takes the four corners of a nondegenerate tetrahedron, a closed axis-aligned box and an explicit origin `o`, all in planet-frame metres. Box axes may have zero width. The outputs describe the intersection of the geometry supplied as binary64 values. The routine reports invalid geometry, inverted intervals or nonfinite inputs as unavailable.
 
-Each vertex is an extreme point of the closed intersection. Empty support has an empty vertex list. Contacts along a face, an edge or a point retain their vertices and contribute zero volume and moments. All local coordinates use `r = position − o`. The output contains `V = ∫ dV` in m³, `M = ∫ r dV` in m⁴ and the symmetric matrix `Q = ∫ r rᵀ dV` in m⁵ in X, Y, Z order. Choose an origin near the support for use by downstream floating-point calculations.
+Each vertex is an extreme point of the closed intersection. Vertex order is unspecified. Empty support has an empty vertex list. Contacts along a face, an edge or a point retain their vertices and contribute zero volume and moments. All local coordinates use `r = position − o`. The output contains `V = ∫ dV` in m³, `M = ∫ r dV` in m⁴ and the symmetric matrix `Q = ∫ r rᵀ dV` in m⁵ in X, Y, Z order. Choose an origin near the support for use by downstream floating-point calculations.
 
 ## Geometry and integration
 

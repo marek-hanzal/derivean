@@ -2,7 +2,6 @@
 #include "material-geometry/fn/BoxBounds.hpp"
 #include "material-geometry/fn/ExactVector.hpp"
 #include "material-geometry/fn/IntegrateVolumeMoments.hpp"
-#include "material-geometry/fn/Orientation.hpp"
 #include "material-geometry/fn/ScaledInteger.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "material-geometry/schema/ExactIntersectionVertex.hpp"
@@ -150,27 +149,34 @@ std::optional<ExactVolumeIntersection> intersectVolumeMomentsExact(const Materia
         return std::nullopt;
     }
     const auto& corners = volume.cornersMeters;
-    if (orientationSign({corners[0], corners[1]}, {corners[0], corners[2]}, {corners[0], corners[3]}) == 0) {
-        return std::nullopt;
-    }
     const auto bounds = volumeBounds(volume);
-    if (!boxesOverlap(bounds, box, true)) {
-        return ExactVolumeIntersection{};
-    }
-
-    SpaceBox overlap;
-    for (auto axis : coordinateAxes) {
-        overlap.lowerMeters.*axis = std::max(bounds.lowerMeters.*axis, box.lowerMeters.*axis);
-        overlap.upperMeters.*axis = std::min(bounds.upperMeters.*axis, box.upperMeters.*axis);
+    const bool overlapsBounds = boxesOverlap(bounds, box, true);
+    SpaceBox overlap = bounds;
+    if (overlapsBounds) {
+        for (auto axis : coordinateAxes) {
+            overlap.lowerMeters.*axis = std::max(bounds.lowerMeters.*axis, box.lowerMeters.*axis);
+            overlap.upperMeters.*axis = std::min(bounds.upperMeters.*axis, box.upperMeters.*axis);
+        }
     }
     const int exponent = commonExponent(
         {corners[0], corners[1], corners[2], corners[3], originMeters, overlap.lowerMeters, overlap.upperMeters});
-    const int spacing = exponent - std::numeric_limits<double>::digits;
-    const Rational scale(powerOfTwo(std::max(spacing, 0)), powerOfTwo(std::max(-spacing, 0)));
+    if (exponent == std::numeric_limits<int>::max()) {
+        return std::nullopt;
+    }
     std::array<ExactVector, 4> localCorners;
     for (std::size_t index = 0; index < corners.size(); ++index) {
         localCorners[index] = relativePosition(corners[index], originMeters, exponent);
     }
+    const auto first = difference(localCorners[1], localCorners[0]);
+    const auto second = difference(localCorners[2], localCorners[0]);
+    if (projection(exactNormal(first, second), difference(localCorners[3], localCorners[0])) == 0) {
+        return std::nullopt;
+    }
+    if (!overlapsBounds) {
+        return ExactVolumeIntersection{};
+    }
+    const int spacing = exponent - std::numeric_limits<double>::digits;
+    const Rational scale(powerOfTwo(std::max(spacing, 0)), powerOfTwo(std::max(-spacing, 0)));
     if (containsBox(box, bounds)) {
         const std::array positions{scaledPosition(localCorners[0], scale), scaledPosition(localCorners[1], scale),
                                    scaledPosition(localCorners[2], scale), scaledPosition(localCorners[3], scale)};
