@@ -10,13 +10,18 @@ class PlanetControl final {
     using Frame = std::shared_ptr<const PlanetFrame>;
 
     [[nodiscard]] Result start(engine::planetRun::Configuration configuration);
+    // Window actions require a visible paused sample. A remote caller supplies its observed boundary.
     [[nodiscard]] Result advance(std::uint64_t steps);
+    [[nodiscard]] Result advance(std::uint64_t steps, std::uint64_t runIdentity, std::uint64_t revision);
     [[nodiscard]] Result runTo(std::uint64_t targetStep);
     [[nodiscard]] Result pause();
     [[nodiscard]] Result resume();
     [[nodiscard]] Result enterDayTime();
     [[nodiscard]] Result advanceDayTime(simulation::time::ExactSeconds durationSeconds);
+    [[nodiscard]] Result advanceDayTime(simulation::time::ExactSeconds durationSeconds, std::uint64_t runIdentity,
+                                        std::uint64_t revision);
     Result advanceDayTime(std::floating_point auto) = delete;
+    Result advanceDayTime(std::floating_point auto, std::uint64_t, std::uint64_t) = delete;
 
     [[nodiscard]] engine::planetRun::Status read() const;
     [[nodiscard]] engine::planetView::View view() const;
