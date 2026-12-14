@@ -5,10 +5,13 @@
 #include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <limits>
+#include <memory>
 #include <string_view>
+#include <utility>
 
 namespace derivean::engine::test {
 namespace {
@@ -48,20 +51,35 @@ bool checkPlanetRestoration() {
         {1, 42, 1, 0}, *fields, time::deepTimeBoundary(0, 16).value(), geometry->layerByPoint, {}};
     auto wrongLayer = archive;
     wrongLayer.layerByPoint[20] = 2;
+    auto wrongLink = archive;
+    auto wrongLinkFields = std::make_shared<world::MaterialFields>(**fields);
+    std::swap(wrongLinkFields->extents[20], wrongLinkFields->extents[21]);
+    wrongLink.matter = std::move(wrongLinkFields);
     auto wrongResolution = archive;
     wrongResolution.metadata.surfaceRefinements = 1;
     auto wrongRevision = archive;
     wrongRevision.time = time::deepTimeBoundary(1, 16).value();
+    auto wrongDayTime = archive;
+    auto wrongDayFields = std::make_shared<world::MaterialFields>(**fields);
+    wrongDayFields->revision = 17;
+    wrongDayTime.matter = std::move(wrongDayFields);
+    const auto dayStart = time::enterDayTime(time::deepTimeBoundary(16, 16).value()).value();
+    wrongDayTime.time = time::prepareDayTimeSample(dayStart, time::ExactSeconds{1, 128}).value().after;
     auto exhaustedIdentity = archive;
     exhaustedIdentity.metadata.originRunIdentity = std::numeric_limits<std::uint64_t>::max();
 
-    const bool accepted =
-        rejects(wrongLayer, "Invalid shell 1 reference") && rejects(wrongResolution, "requires 800 S01 points") &&
-        rejects(wrongRevision, "Matter revision precedes") &&
-        rejects(exhaustedIdentity, "Planet run identity exhausted", exhaustedIdentity.metadata.originRunIdentity) &&
-        rejects(archive, "S04 shell 0");
+    const std::array rejected{
+        rejects(wrongLayer, "Invalid shell 1 reference"),
+        rejects(wrongLink, "Invalid shell 1 face 0 links"),
+        rejects(wrongResolution, "requires 800 S01 points"),
+        rejects(wrongRevision, "Matter revision precedes"),
+        rejects(wrongDayTime, "Matter revision and S03 elapsed time disagree"),
+        rejects(exhaustedIdentity, "Planet run identity exhausted", exhaustedIdentity.metadata.originRunIdentity),
+        rejects(archive, "S04 shell 0"),
+    };
+    const bool accepted = std::ranges::all_of(rejected, std::identity{});
     if (accepted) {
-        std::puts("S09a | restoration rejects wrong layer, resolution, revision, exhausted identity and S04 energy");
+        std::puts("S09a | restoration rejects wrong layer relation, resolution, clock, identity and S04 energy");
     }
     return accepted;
 }
