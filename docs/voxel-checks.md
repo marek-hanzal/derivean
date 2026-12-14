@@ -68,8 +68,11 @@ Run the short engine controls with `mise run test-engine`. The independent
 planet in memory and all eight texture channels and the identifier for each
 rendered voxel before and after restoring the committed v2 archive. It checks a
 split crop against its joined crop at both surface sites and compares geometric
-occupancy and component inventories against an exact S01 volume query. A delayed
-Jolt build must remain bound to its old source across both a change of partition
+occupancy and component inventories against an exact S01 volume query. A second
+crop straddles the shared interior face of two actual refined children. Both
+children must contribute and the subdivision must create no exposed face there.
+The optical control independently projects each child's S04 state at the same
+exposed area as its parent. A delayed Jolt build must remain bound to its old source across both a change of partition
 and the replacement of the run during restoration. The restored Day Time path
 continues with a different worker count. With both seed and refinement omitted,
 the runner includes both seeds at every supported initial resolution and the
