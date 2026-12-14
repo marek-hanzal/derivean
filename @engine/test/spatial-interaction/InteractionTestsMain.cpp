@@ -1,4 +1,10 @@
+#include "ExecutionChecks.hpp"
+#include "InteractionCosts.hpp"
 #include "MechanicsChecks.hpp"
+#include "NeighborhoodChecks.hpp"
+#include "PlanetChecks.hpp"
+#include "SphereChecks.hpp"
+#include "TransferChecks.hpp"
 
 #include <array>
 #include <cstddef>
@@ -7,7 +13,8 @@
 
 int main() try {
     using namespace derivean::engine::test::interaction;
-    constexpr std::array checks{checkMechanics};
+    constexpr std::array checks{checkSphere,    checkNeighborhood,     checkTransfers, checkExecution,
+                                checkMechanics, checkInteractionCosts, checkPlanet};
     std::size_t passed = 0;
     for (const auto check : checks) {
         if (check()) {

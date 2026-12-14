@@ -89,7 +89,7 @@ void checkMotionView(const world::MatterView& view, const MotionCase& motion, Ve
     for (std::uint32_t point = 0; point < view->fields->extents.size(); ++point) {
         const auto center = centroid(view->fields->extents[point]);
         const std::size_t layer = center.coordinateZ < origin.coordinateZ ? 0 : 1;
-        layerKineticJoules[layer] += measureMechanicsKineticEnergy(view, point);
+        layerKineticJoules[layer] += measureMechanicsMotion(view, point, origin).kineticJoules;
     }
 
     const double angularTolerance =
