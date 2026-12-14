@@ -3,6 +3,7 @@
 #include "matter/fn/MaterialFields.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
 #include "planet-restoration/CheckRestoredGeometry.hpp"
+#include "planet-restoration/CheckRestoredPlanet.hpp"
 #include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
@@ -34,6 +35,7 @@ bool rejects(const planetArchive::Archive& archive, std::string_view expectedRea
 
 bool checkPlanetRestoration() try {
     checkRestoredGeometry();
+    checkRestoredPlanet();
     namespace time = simulation::time;
     const std::array components{world::ComponentMass{simulation::thermodynamics::ironComponent, 8e18}};
     // Positive finite S01 inventory at 8000 kg/m³, but 10^18 J/kg far exceeds the S04 energy range.
@@ -55,6 +57,8 @@ bool checkPlanetRestoration() try {
     missingInitializationVersion.metadata.initializationVersion = 0;
     auto wrongLayer = archive;
     wrongLayer.layerByPoint[20] = 4;
+    auto wrongLayerBand = archive;
+    wrongLayerBand.layerByPoint[20] = 2;
     auto wrongResolution = archive;
     wrongResolution.metadata.surfaceRefinements = 3;
     auto overlapping = archive;
@@ -80,6 +84,7 @@ bool checkPlanetRestoration() try {
     const std::array rejected{
         rejects(missingInitializationVersion, "Missing planet initialization version"),
         rejects(wrongLayer, "Invalid S09 layer 4 reference at point 20"),
+        rejects(wrongLayerBand, "S09 layer 2 reference at point 20 disagrees with its S08 support"),
         rejects(wrongResolution, "Unsupported surface refinement"),
         rejects(overlapping, "material interiors overlap"),
         rejects(degenerate, "zero, unresolvable or non-finite material volume"),
