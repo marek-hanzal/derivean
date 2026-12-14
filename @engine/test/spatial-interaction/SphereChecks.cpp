@@ -167,12 +167,20 @@ void checkThinBanks(double gapMeters) {
                                             (upper.upperMeters.coordinateZ - upper.lowerMeters.coordinateZ);
     compare(sectionSquareMeters, upperSectionSquareMeters, 1e-16, "thin-bank section above the sphere center (m²)");
 
+    const Vector3Double centerInLowerBank{center.coordinateX, center.coordinateY,
+                                          lower.lowerMeters.coordinateZ + lowerThicknessMeters / 2};
+    const auto inside = readSphere(matter, centerInLowerBank, 0.0078125, "small sphere in the lower bank");
+    require(!inside.hits.empty() && inside.hits.back().point < 6 &&
+                std::ranges::all_of(inside.hits, &world::MatterSphereHit::positiveVolume),
+            "small sphere in the lower bank escaped its occupied layer");
     if (gapMeters > 0) {
         const double halfGap = gapMeters / 2;
         require(readSphere(matter, center, std::nextafter(halfGap, 0), "sphere within the thin gap").hits.empty(),
                 "sphere within the gap hit a bank below the tangent radius");
         const auto tangent = readSphere(matter, center, halfGap, "thin gap with both banks tangent");
-        require(!tangent.hits.empty() && std::ranges::none_of(tangent.hits, &world::MatterSphereHit::positiveVolume) &&
+        // Each projection is strictly inside one of the two triangular faces on its bank.
+        require(tangent.hits.size() == 2 &&
+                    std::ranges::none_of(tangent.hits, &world::MatterSphereHit::positiveVolume) &&
                     tangent.hits.front().point < 6 && tangent.hits.back().point >= 6,
                 "sphere at the tangent radius failed to touch both banks with zero volume");
     }
@@ -190,6 +198,10 @@ void checkThinBanks(double gapMeters) {
                                         return hit.point >= 6 && hit.positiveVolume;
                                     }),
             "sphere crossing the seam failed to include positive volume on both banks");
+    const auto enclosing = readSphere(matter, center, 0.25, "sphere enclosing every corner of both banks");
+    require(enclosing.hits.size() == volumes.size() &&
+                std::ranges::all_of(enclosing.hits, &world::MatterSphereHit::positiveVolume),
+            "sphere enclosing both banks missed an occupied tetrahedron");
     std::printf("matter sphere | gap %.9f m, radius %.9f m, %zu candidates, %zu hits, contact %.12g m², "
                 "index %zu bytes built in %.2f µs, query %.2f µs\n",
                 gapMeters, radius, measured.candidates.size(), measured.hits.size(), contactSquareMeters,
