@@ -44,8 +44,8 @@ constexpr VoxelIndex FaceCorners[AllFaces.size()][4]{
     settings.mPerTriangleUserData = true;
     const auto result = settings.Create();
     if (result.HasError()) {
-        return std::unexpected(std::string("Jolt could not build the native voxel surface: ") +
-                               result.GetError().c_str());
+        return std::unexpected(
+            std::string("Jolt could not build the native voxel surface: ").append(result.GetError()));
     }
     return JPH::ShapeRefC(result.Get().GetPtr());
 }

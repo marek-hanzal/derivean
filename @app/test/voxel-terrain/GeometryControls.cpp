@@ -7,6 +7,7 @@
 #include "voxel-collision/service/CollisionSnapshot.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
 #include "voxel-render/fn/PrepareVoxelTerrain.hpp"
+#include "voxel-view/fn/VoxelView.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -87,6 +88,36 @@ Image measureSlope(render::device::GraphicsDevice& graphics, const ControlMateri
     }
     return image;
 }
+
+void saveLayeredOverhang(render::device::GraphicsDevice& graphics, const Terrain& terrain) {
+    namespace view = engine::voxelView;
+    const auto initial = checked(view::makeView({0.5, 0.5, 0.5}, {0, 0, 1}));
+    const auto turned =
+        checked(view::orbit(initial, std::numbers::pi / 6, std::numbers::pi / 14 - initial.elevationRadians));
+    const auto framing = checked(view::zoom(turned, initial.spanMeters / 1.8));
+    const auto camera = checked(view::project(framing, viewport.w, viewport.h));
+    const render::VoxelLighting light{250000, {3.0 / 7, -6.0 / 7, 2.0 / 7}};
+    const auto image = draw(graphics, terrain, camera, light);
+    const auto ironFront = pixelAt(image, camera, {0.5, 0, 0.125});
+    const auto ironSide = pixelAt(image, camera, {1, 0.5, 0.125});
+    const auto forsteriteFront = pixelAt(image, camera, {0.5, 0, 0.875});
+    const auto forsteriteSide = pixelAt(image, camera, {1, 0.5, 0.875});
+    const auto forsteriteTop = pixelAt(image, camera, {0.5, 0.5, 1});
+    for (const auto& color : {ironFront, ironSide}) {
+        require(color[2] >= color[0] + 4,
+                std::format("iron wall RGB ({}, {}, {}) lost its cool tone", color[0], color[1], color[2]));
+    }
+    for (const auto& color : {forsteriteFront, forsteriteSide, forsteriteTop}) {
+        require(color[1] >= color[2] + 12, std::format("forsterite wall or top RGB ({}, {}, {}) lost its olive tone",
+                                                       color[0], color[1], color[2]));
+    }
+    requireSameColor(pixelAt(image, camera, {0.5, 0.5, 0.5}), pixel(image, 0, 0), 0, "layered overhang gap");
+    std::printf("[voxel-terrain] layered overhang | iron front RGB (%d, %d, %d) | forsterite front RGB (%d, %d, %d) | "
+                "forsterite top RGB (%d, %d, %d)\n",
+                ironFront[0], ironFront[1], ironFront[2], forsteriteFront[0], forsteriteFront[1], forsteriteFront[2],
+                forsteriteTop[0], forsteriteTop[1], forsteriteTop[2]);
+    saveImage(image, "overhang-layered-oblique", graphics);
+}
 } // namespace
 
 void checkSlope(render::device::GraphicsDevice& graphics) {
@@ -112,9 +143,15 @@ void checkSlope(render::device::GraphicsDevice& graphics) {
 }
 
 void checkOverhang(render::device::GraphicsDevice& graphics) {
+    auto layers = control::separatedLayers();
+    for (auto& point : layers) {
+        const bool upper = world::volumeCentroid(point.extent).coordinateZ > 0.5;
+        point = control::uniformMatter(point.extent, upper ? 1 : 0);
+    }
+    const auto physicalLayers = assignMaterial(std::move(layers));
     for (const int vertical : {0, -1}) {
         const Vector3Double shift{0, 0, double(vertical)};
-        const auto material = readMaterial(control::commit(assignMaterial(control::separatedLayers()), shift));
+        const auto material = readMaterial(control::commit(physicalLayers, shift));
         const auto base = *grid::voxelIndexAt(shift);
         const std::array regions{
             checked(grid::buildGeometry(material.matter, {{0, 0, base.coordinateZ}, {8, 8, base.coordinateZ + 8}}))};
@@ -151,6 +188,7 @@ void checkOverhang(render::device::GraphicsDevice& graphics) {
         }
         if (vertical == 0) {
             saveImage(side, "overhang-side", graphics);
+            saveLayeredOverhang(graphics, terrain);
         } else {
             saveImage(side, "overhang-below-zero", graphics);
         }

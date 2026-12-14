@@ -67,7 +67,9 @@ std::map<grid::VoxelIndex, TextureReading> allTextures(const MaterialScene& scen
 
 void checkTie(const MaterialScene& scene) {
     const auto* voxel = grid::findVoxel(*scene.geometry, {});
-    require(voxel != nullptr, "the texture tie voxel is missing");
+    if (!voxel) {
+        throw std::runtime_error("the texture tie voxel is missing");
+    }
     std::map<std::uint32_t, double> area;
     for (const auto& contribution : grid::exposedContributions(*scene.geometry, *voxel)) {
         const auto components = world::pointComponents(*scene.input.matter->fields, contribution.point);
