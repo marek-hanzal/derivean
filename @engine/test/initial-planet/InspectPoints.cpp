@@ -57,11 +57,15 @@ void printPoint(const initialPlanet::Initialization& initial, std::size_t point,
 void inspectPoints(const initialPlanet::Initialization& initial, double referenceEntropyJoulesPerKilogramKelvin) {
     const auto& planet = initial.planet;
     const auto& fields = *planet.sample->matter->fields;
+    const std::size_t count = fields.extents.size();
+    if (count == 0 || count != planet.material.size() || count != planet.layerByPoint.size()) {
+        throw std::runtime_error("S07 missing point, material or shell mapping");
+    }
     // Reverse point order and sum the stored binary64 values as exact rationals (Boost, docs/credits.md).
     using Exact = boost::multiprecision::cpp_rational;
     Exact iron{}, silicate{}, energy{}, volume{}, liquidIron{}, liquidSilicate{};
     double maximumEntropyError = 0;
-    for (std::size_t remaining = fields.extents.size(); remaining != 0; --remaining) {
+    for (std::size_t remaining = count; remaining != 0; --remaining) {
         const auto point = remaining - 1;
         const auto components = world::pointComponents(fields, point);
         const auto& state = planet.material.at(point);
