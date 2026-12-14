@@ -1,5 +1,6 @@
 #include "voxel-render/service/FlightResources.hpp"
 #include "device/fn/UploadDeviceResources.hpp"
+#include "voxel-render/fn/ClipFlightRegion.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
 #include <span>
 
@@ -29,12 +30,14 @@ std::shared_ptr<SDL_GPUTexture> allocateNativeDepth(SDL_GPUDevice* device, unsig
 
 void FlightResources::clear() noexcept {
     buffers.clear();
+    previousView.reset();
     depth.reset();
     comparison.reset();
     lastTransfer = {};
 }
 
-bool FlightResources::update(SDL_GPUDevice* device, const FlightTerrain& terrain, unsigned width, unsigned height) {
+bool FlightResources::update(SDL_GPUDevice* device, const FlightTerrain& terrain,
+                             const engine::camera::FlightView& view, unsigned width, unsigned height) {
     FlightTransfer transfer{};
     const bool native = terrain.native && !terrain.native->faces.empty();
     if (native) {
@@ -48,33 +51,51 @@ bool FlightResources::update(SDL_GPUDevice* device, const FlightTerrain& terrain
     if (terrain.regions.size() > maximumBuffers || transfer.residentBytes > budgetBytes) {
         return SDL_SetError("Flight terrain exceeds the device budget");
     }
-    for (const auto& region : terrain.regions) {
-        if (!region || region->triangles.empty() ||
-            region->triangles.size() > (budgetBytes - transfer.residentBytes) / sizeof(FlightTriangle)) {
-            return SDL_SetError("Empty or oversized flight terrain region");
-        }
-        transfer.residentBytes += region->triangles.size() * sizeof(FlightTriangle);
-    }
-
+    const bool sameView =
+        previousView && previousView->eyeMeters == view.eyeMeters && previousView->forward == view.forward &&
+        previousView->right == view.right && previousView->up == view.up &&
+        previousView->tangentHalfVertical == view.tangentHalfVertical && previousView->viewport == view.viewport &&
+        previousView->nearMeters == view.nearMeters && previousView->farMeters == view.farMeters;
     // Only a complete publication replaces the resident set. No age or camera key proves material equality.
     Buffers next;
     next.reserve(terrain.regions.size());
     for (const auto& region : terrain.regions) {
-        if (const auto found = buffers.find(region); found != buffers.end()) {
+        if (!region || !region->source || region->triangles.empty() || next.contains(region)) {
+            return SDL_SetError("Invalid flight terrain region");
+        }
+        const auto found = buffers.find(region);
+        const bool relative = sameView && found != buffers.end() ? found->second.eyeRelative
+                                                                 : requiresEyeCoordinates(view, *region->source);
+        const auto remaining = (budgetBytes - transfer.residentBytes) / sizeof(FlightTriangle);
+        if (found != buffers.end() && (sameView || (!relative && !found->second.eyeRelative))) {
+            if (found->second.count > remaining) {
+                return SDL_SetError("Flight terrain exceeds the device budget");
+            }
             next.emplace(region, found->second);
+            transfer.residentBytes += found->second.count * sizeof(FlightTriangle);
             ++transfer.reusedRegions;
             continue;
         }
-        const auto bytes = std::as_bytes(std::span(region->triangles));
-        auto* uploaded = device::uploadVertexBuffer(device, bytes);
-        if (!uploaded) {
-            return false;
+        const auto clipped = relative ? clipFlightRegion(view, *region) : std::vector<FlightTriangle>{};
+        const auto& triangles = relative ? clipped : region->triangles;
+        if (triangles.size() > remaining) {
+            return SDL_SetError("Flight terrain exceeds the device budget");
         }
-        next.emplace(region, std::shared_ptr<SDL_GPUBuffer>(uploaded, [device](SDL_GPUBuffer* buffer) {
-                         SDL_ReleaseGPUBuffer(device, buffer);
-                     }));
-        transfer.uploadedBytes += bytes.size();
-        ++transfer.uploadedRegions;
+        FlightBuffer buffer{{}, static_cast<std::uint32_t>(triangles.size()), relative};
+        if (!triangles.empty()) {
+            const auto bytes = std::as_bytes(std::span(triangles));
+            auto* uploaded = device::uploadVertexBuffer(device, bytes);
+            if (!uploaded) {
+                return false;
+            }
+            buffer.handle = {uploaded, [device](SDL_GPUBuffer* handle) {
+                                 SDL_ReleaseGPUBuffer(device, handle);
+                             }};
+            transfer.uploadedBytes += bytes.size();
+            transfer.residentBytes += bytes.size();
+            ++transfer.uploadedRegions;
+        }
+        next.emplace(region, std::move(buffer));
     }
     if (native && !comparison) {
         SDL_GPUSamplerCreateInfo sampler{};
@@ -102,6 +123,9 @@ bool FlightResources::update(SDL_GPUDevice* device, const FlightTerrain& terrain
         depth.reset();
     }
     transfer.releasedRegions = buffers.size() - transfer.reusedRegions;
+    if (!sameView) {
+        previousView = std::make_shared<const engine::camera::FlightView>(view);
+    }
     buffers.swap(next);
     lastTransfer = transfer;
     return true;

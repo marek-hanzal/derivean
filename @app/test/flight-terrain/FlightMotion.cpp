@@ -70,6 +70,7 @@ void sequence(GraphicsDevice& graphics, bool wave) {
     double maximumPosition = 0, maximumOutline = 0, maximumCoverage = 0, maximumBrightness = 0;
     double maximumSpeed = 0, previousPixels = 0, totalMilliseconds = 0, worstMilliseconds = 0;
     std::size_t uploaded = 0, peak = 0, reused = 0;
+    double totalRecord = 0, worstRecord = 0;
     constexpr int turns = 16;
     for (int index = 0; index <= 2 * turns; ++index) {
         const int displacement = index <= turns ? index : 2 * turns - index;
@@ -83,7 +84,10 @@ void sequence(GraphicsDevice& graphics, bool wave) {
             view.tangentHalfVertical *= 1 - displacement / 48.;
         }
         const auto start = Clock::now();
-        const auto image = renderImage(graphics, view, *terrain);
+        double recorded = 0;
+        const auto image = renderImage(graphics, view, *terrain, light, &recorded);
+        totalRecord += recorded;
+        worstRecord = std::max(worstRecord, recorded);
         const double milliseconds = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
         totalMilliseconds += milliseconds;
         worstMilliseconds = std::max(worstMilliseconds, milliseconds);
@@ -131,6 +135,7 @@ void sequence(GraphicsDevice& graphics, bool wave) {
         "ms\n",
         wave ? "wave, moving eye and zoom" : "fixed eye", maximumPosition, maximumOutline, maximumSpeed,
         maximumCoverage, maximumBrightness, uploaded, reused, peak, totalMilliseconds / 33, worstMilliseconds);
+    std::printf("[flight-terrain] recording CPU mean %.3f worst %.3f ms\n", totalRecord / 33, worstRecord);
     require(maximumOutline <= 0.5 && maximumCoverage < 0.005 && maximumBrightness < 1 && maximumSpeed < 1.1 &&
                 reused > 0,
             "flight motion exceeded the reference or reuse budget");

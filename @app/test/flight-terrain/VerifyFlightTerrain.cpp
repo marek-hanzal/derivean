@@ -143,15 +143,16 @@ void depthOrder(GraphicsDevice& graphics) {
 } // namespace flightTerrain
 
 bool verifyFlightTerrain(render::device::GraphicsDevice& graphics) {
-    try {
-        flightTerrain::nativeSeam(graphics);
-        flightTerrain::depthOrder(graphics);
-        flightTerrain::checkMotion(graphics);
-        flightTerrain::nearWideInterface(graphics);
-        return true;
-    } catch (const std::exception& failure) {
-        std::fprintf(stderr, "[flight-terrain] FAIL | %s\n", failure.what());
-        return false;
+    bool passed = true;
+    for (auto check : {flightTerrain::nativeSeam, flightTerrain::depthOrder, flightTerrain::nearWideInterface,
+                       flightTerrain::checkMotion}) {
+        try {
+            check(graphics);
+        } catch (const std::exception& failure) {
+            std::fprintf(stderr, "[flight-terrain] FAIL | %s\n", failure.what());
+            passed = false;
+        }
     }
+    return passed;
 }
 } // namespace derivean::application::test

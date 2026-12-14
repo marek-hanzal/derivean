@@ -4,6 +4,7 @@
 #include "voxel-render/fn/DrawFlightTerrain.hpp"
 #include "voxel-render/fn/PrepareFlightTerrain.hpp"
 #include "voxel-terrain/TerrainImage.hpp"
+#include <chrono>
 #include <numeric>
 
 namespace derivean::application::test::flightTerrain {
@@ -31,11 +32,18 @@ inline FlightView side(const Coverage& coverage, Vector3Double eye) {
 }
 
 inline Image renderImage(GraphicsDevice& graphics, const FlightView& view, const render::FlightTerrain& terrain,
-                         const render::VoxelLighting& lighting = light) {
+                         const render::VoxelLighting& lighting = light, double* recordedMilliseconds = nullptr) {
     const auto width = view.viewport.leftPixels + view.viewport.widthPixels + 17;
     const auto height = view.viewport.topPixels + view.viewport.heightPixels + 9;
     return readGpuImage(graphics, width, height, {0, 0, 0, 1}, [&](auto* commands, auto* target) {
-        return render::drawFlightTerrain(graphics, commands, target, width, height, view, terrain, lighting);
+        const auto started = std::chrono::steady_clock::now();
+        const bool recorded =
+            render::drawFlightTerrain(graphics, commands, target, width, height, view, terrain, lighting);
+        if (recordedMilliseconds) {
+            *recordedMilliseconds =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        }
+        return recorded;
     });
 }
 

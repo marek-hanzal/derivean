@@ -45,7 +45,7 @@ bool drawFlightTerrain(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* c
         graphics.acquireCachedGraphicsPipeline("flight/exterior", graphics.swapchainFormat(), [&](SDL_GPUDevice*) {
             return createPipeline(graphics);
         });
-    if (!depthTarget || !pipeline || !resources.flight().update(handle, terrain, widthPixels, heightPixels) ||
+    if (!depthTarget || !pipeline || !resources.flight().update(handle, terrain, view, widthPixels, heightPixels) ||
         !resources.updateNative(handle, terrain.native)) {
         return false;
     }
@@ -57,15 +57,19 @@ bool drawFlightTerrain(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* c
     SDL_BindGPUGraphicsPipeline(pass, pipeline);
     SDL_PushGPUFragmentUniformData(commands, 0, &*light, sizeof(*light));
     for (const auto& region : terrain.regions) {
-        const auto camera = flightPassCamera(view, region->source->originMeters);
+        const auto& buffer = resources.flight().buffer(region);
+        if (!buffer.count) {
+            continue;
+        }
+        const auto camera = flightPassCamera(view, buffer.eyeRelative ? view.eyeMeters : region->source->originMeters);
         if (!camera) {
             SDL_EndGPURenderPass(pass);
             return SDL_SetError("Flight region origin exceeds the current projection");
         }
-        const SDL_GPUBufferBinding binding{resources.flight().buffer(region), 0};
+        const SDL_GPUBufferBinding binding{buffer.handle.get(), 0};
         SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
         SDL_PushGPUVertexUniformData(commands, 0, &*camera, sizeof(*camera));
-        SDL_DrawGPUPrimitives(pass, 3, static_cast<std::uint32_t>(region->triangles.size()), 0, 0);
+        SDL_DrawGPUPrimitives(pass, 3, buffer.count, 0, 0);
     }
     SDL_EndGPURenderPass(pass);
     return !native ||
