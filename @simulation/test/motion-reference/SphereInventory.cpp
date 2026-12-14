@@ -1,29 +1,40 @@
 #include "motion-reference/SphereInventory.hpp"
-#include "gravity-spheres/SphereGeometry.hpp"
-#include "motion-reference/ExactMotion.hpp"
+#include "hydrostatic-geometry/fn/ShellSurface.hpp"
+#include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter/fn/MaterialTotals.hpp"
+#include "motion-reference/ReferenceGas.hpp"
+#include "motion-reference/SphereConditions.hpp"
 #include <stdexcept>
 
 namespace derivean::simulation::test::motionReference {
 namespace {
-// Map each equal-volume radial level to its planar faces. Within a sector the fractional
-// radius is affine in barycentric coordinates. Integrate its square with Powell and Abel, Eq. 3.3.
-double meanSquaredFraction(const world::MaterialVolume& extent, double circumradiusMeters) {
+// Preserve the spherical mean on each similar triangular section. Three edge midpoints integrate
+// squared Euclidean radius exactly on a triangle (docs/motion-sphere.md).
+double meanFaceRadiusSquared(const hydrostatic::ShellFace& face) {
     double sum = 0;
-    double squaredLengths = 0;
-    for (const auto& corner : extent.cornersMeters) {
-        const double fraction = computeVectorLength(corner) / circumradiusMeters;
-        sum += fraction;
-        squaredLengths += fraction * fraction;
+    for (std::size_t edge = 0; edge < 3; ++edge) {
+        sum += computeVectorLengthSquared(addVectors(face[edge], face[(edge + 1) % 3]));
     }
-    return (squaredLengths + sum * sum) / 20;
+    return sum / 12;
 }
 
-world::MaterialPointInput initialPoint(const SphereInventory& inventory, double circumradiusMeters,
+// Powell and Abel, Eq. 3.3. Integrate the quadratic over each actual tetrahedron.
+double meanSquaredRadius(const world::MaterialVolume& extent) {
+    world::Vector3Double sum{};
+    double squaredLengths = 0;
+    for (const auto& corner : extent.cornersMeters) {
+        sum = addVectors(sum, corner);
+        squaredLengths += computeVectorLengthSquared(corner);
+    }
+    return (squaredLengths + computeVectorLengthSquared(sum)) / 20;
+}
+
+world::MaterialPointInput initialPoint(const SphereInventory& inventory, double faceRadiusSquared,
                                        const world::MaterialVolume& extent) {
     const double volumeCubicMeters = materialVolumeCubicMeters(extent);
     const double kilograms = densityKilogramsPerCubicMeter * volumeCubicMeters;
     const double pressurePascals =
-        inventory.pressureMultiplier * centralPressurePascals * (1 - meanSquaredFraction(extent, circumradiusMeters));
+        inventory.pressureMultiplier * centralPressurePascals() * (1 - meanSquaredRadius(extent) / faceRadiusSquared);
     if (!(pressurePascals > 0)) {
         throw std::runtime_error("Sphere tessellation cannot represent the prescribed positive mean pressure");
     }
@@ -35,27 +46,30 @@ world::MaterialPointInput initialPoint(const SphereInventory& inventory, double 
 } // namespace
 
 world::MatterView initialSphere(const SphereInventory& inventory) {
-    const auto sectors =
-        gravitySpheres::sphereVolumes(initialRadiusMeters, inventory.angularLevel, gravitySpheres::Shape::solid);
+    const auto faces = hydrostatic::unitShellSurface(inventory.angularLevel);
+    world::CompensatedSum volume;
+    for (const auto& [first, second, third] : faces) {
+        accumulate(volume, world::materialVolumeCubicMeters({{world::Vector3Double{}, first, second, third}}));
+    }
+    const double scale = std::cbrt(massKilograms / (densityKilogramsPerCubicMeter * combined(volume)));
     std::vector<world::MaterialPointInput> points;
-    for (const auto& sector : sectors) {
-        const auto& [center, first, second, third] = sector.cornersMeters;
-        const double circumradiusMeters = computeVectorLength(first);
-        // The global corner order from S05 gives matching diagonals on adjacent sector walls.
+    for (const auto& face : faces) {
+        const double faceRadiusSquared = meanFaceRadiusSquared(face) * scale * scale;
+        // S06's line order fixes matching diagonals on adjacent walls and opposite sides of the body.
         world::Vector3Double innerFirst{}, innerSecond{}, innerThird{};
         for (unsigned layer = 1; layer <= inventory.radialLayers; ++layer) {
-            const double fraction = static_cast<double>(layer) / inventory.radialLayers;
-            const auto outerFirst = scaleVector(first, fraction);
-            const auto outerSecond = scaleVector(second, fraction);
-            const auto outerThird = scaleVector(third, fraction);
+            const double radiusMeters = scale * layer / inventory.radialLayers;
+            const auto outerFirst = scaleVector(face[0], radiusMeters);
+            const auto outerSecond = scaleVector(face[1], radiusMeters);
+            const auto outerThird = scaleVector(face[2], radiusMeters);
             if (layer > 1) {
                 points.push_back(
-                    initialPoint(inventory, circumradiusMeters, {{innerFirst, innerSecond, innerThird, outerFirst}}));
+                    initialPoint(inventory, faceRadiusSquared, {{innerFirst, innerSecond, innerThird, outerFirst}}));
                 points.push_back(
-                    initialPoint(inventory, circumradiusMeters, {{innerSecond, innerThird, outerFirst, outerSecond}}));
+                    initialPoint(inventory, faceRadiusSquared, {{innerSecond, innerThird, outerFirst, outerSecond}}));
             }
             points.push_back(
-                initialPoint(inventory, circumradiusMeters, {{innerThird, outerFirst, outerSecond, outerThird}}));
+                initialPoint(inventory, faceRadiusSquared, {{innerThird, outerFirst, outerSecond, outerThird}}));
             innerFirst = outerFirst;
             innerSecond = outerSecond;
             innerThird = outerThird;

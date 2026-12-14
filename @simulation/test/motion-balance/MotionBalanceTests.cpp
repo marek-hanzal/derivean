@@ -144,6 +144,35 @@ void checkAngularMomentum(int& failures) {
                                "reject 1 kg m/s of unaccounted momentum");
 }
 
+void checkPressureResolution(int& failures) {
+    auto owners = std::array{simplex({-2, 0, 0}), simplex({2, 0, 0})};
+    owners[0].internalEnergyJoules = 325;
+    owners[1].internalEnergyJoules = 488;
+    const auto start = endpoint(owners);
+    // Both stocks lie in [256, 512) J. Opposite rounding errors cancel in every signed system sum.
+    constexpr double spacingJoules = 0x1p-44;
+    const auto transfer = [&](double spacings) {
+        auto updated = owners;
+        const double change = spacings * spacingJoules;
+        updated[0].internalEnergyJoules += change;
+        updated[1].internalEnergyJoules -= change;
+        std::array<MotionWork, 2> work{};
+        work[0].pressureWorkJoules = change;
+        work[1].pressureWorkJoules = -change;
+        return checkMotionBalance(start, endpoint(updated), 1, work);
+    };
+    const auto resolved = transfer(1);
+    requireSimulationCondition(failures,
+                               resolved && resolved->energyExchangeJoules == 2 * spacingJoules &&
+                                   resolved->energyResidualJoules == 0,
+                               "one spacing of pressure work per owner is representable at 325 and 488 J");
+    const auto lost = transfer(0.25);
+    requireSimulationCondition(failures, !lost && lost.error().reason.contains("absolute pressure work"),
+                               "opposite quarter-spacing pressure works lost on both owners cannot cancel");
+    requireSimulationCondition(failures, !transfer(249.75) && transfer(250.25),
+                               "opposite quarter-spacing errors straddle the per-thousand limit at 250 spacings");
+}
+
 // Manufactured accounting boundary, with independent signed changes of all three energies.
 // The prescribed potential is test data. These controls do not evaluate the gravitational law.
 void checkWork(int& failures) {
@@ -197,6 +226,7 @@ int runMotionBalanceTests() {
     checkCoordinateResolution(failures);
     checkLocalChanges(failures);
     checkAngularMomentum(failures);
+    checkPressureResolution(failures);
     checkWork(failures);
     return failures;
 }

@@ -4,6 +4,7 @@ import math
 
 from boundaries import sample
 from readings import check_height
+from surface_color import display_color
 from voxel_surface import REGION_VOXELS_PER_EDGE, VOXEL_EDGE_METERS, check_surface_ray, coordinate_tolerance, point_on_ray
 
 CAMERA_FIELDS = ("focusMeters", "spanMeters", "voxelEdgeMeters", "daylight", "camera")
@@ -57,17 +58,6 @@ def check_camera_ray(camera, screen, ray):
     assert ray["maximumDistanceMeters"] == camera["depthMeters"], (ray, camera)
 
 
-def night_pixels(texture, half_response):
-    # The display transform in VoxelTerrain.frag.slang uses peak response and sRGB.
-    radiance = [max(0, channel) for channel in texture["emissionAndGloss"][:3]]
-    peak = max(radiance)
-    linear = [channel / (half_response + peak) for channel in radiance]
-    return tuple(
-        round(255 * (12.92 * value if value <= 0.0031308 else 1.055 * value ** (1 / 2.4) - 0.055))
-        for value in linear
-    )
-
-
 def inspect_local_frame(game, state, frame, presented, center_color, day_seconds, *, initial_probe, surface):
     local = frame["localTerrain"]
     camera = {key: local[key] for key in CAMERA_FIELDS}
@@ -111,14 +101,20 @@ def inspect_local_frame(game, state, frame, presented, center_color, day_seconds
     assert all(math.isfinite(value) and value >= 0 for value in lighting.values()), lighting
     assert lighting["halfResponseWattsPerSquareMeterSteradian"] > 0, lighting
     lighting["towardLight"] = local["towardLight"]
+    # Daylight gates direct irradiance. Even in the emission-only view the direction follows the clock.
+    assert len(lighting["towardLight"]) == 3, lighting
+    assert abs(math.hypot(*lighting["towardLight"]) - 1) <= 16 * math.ulp(1.0), lighting
     if not camera["daylight"]:
         assert lighting["irradianceWattsPerSquareMeter"] == 0, lighting
+        assert "directLightOccluded" not in local and "starDistanceMeters" not in local, local
 
     # Query the exact pixel whose colour was read. The centre of an even-sized viewport is between pixels.
     screen = [(width // 2 + 0.5) / width, (height // 2 + 0.5) / height]
     observed = game.call("game_query_local", screen=screen)
     assert sample(observed, day_seconds=day_seconds) == sample(state, day_seconds=day_seconds), observed
     assert {key: observed["localTerrain"][key] for key in CAMERA_FIELDS} == camera, observed
+    for observation in (state["localTerrain"], presented["localTerrain"], observed["localTerrain"]):
+        assert {field: observation[field] for field in lighting} == lighting, (lighting, observation)
     assert observed["localTerrain"]["selectionIdentity"] == local["selectionIdentity"], observed
     if not state["headless"]:
         assert observed["frameNumber"] == frame_number, (frame, observed)
@@ -129,7 +125,8 @@ def inspect_local_frame(game, state, frame, presented, center_color, day_seconds
     if probe["collision"]["status"] == "hit":
         assert face_count > 0, regions
         if lighting["irradianceWattsPerSquareMeter"] == 0:
-            expected = night_pixels(probe["voxel"]["texture"], lighting["halfResponseWattsPerSquareMeterSteradian"])
+            emission = probe["voxel"]["texture"]["emissionAndGloss"][:3]
+            expected = display_color(emission, half_response=lighting["halfResponseWattsPerSquareMeterSteradian"])
             assert any(expected) and all(abs(pixel - reference) <= 1 for pixel, reference in zip(center_color, expected)), (
                 "night pixel", center_color, expected, probe["voxel"]
             )

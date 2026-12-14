@@ -3,6 +3,7 @@
 #include "TransferModel.hpp"
 #include "calculation-samples/EventMatter.hpp"
 #include "planet-view/ViewChecks.hpp"
+#include "planetary-light/CheckPlanetaryLight.hpp"
 #include <cstdio>
 #include <limits>
 
@@ -208,6 +209,7 @@ bool checkPlanetControls() try {
     checkCompetingRequests();
     checkInvalidAndLargeInputs();
     checkViewControls();
+    checkPlanetaryLight();
     std::puts("S09 | transfer 950/150 J at 5, 940/160 J at 6, pause, retry, replacement and gaps PASS");
     return true;
 } catch (const std::exception& failure) {

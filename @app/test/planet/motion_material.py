@@ -112,3 +112,33 @@ def motion_difference(initial, middle):
         "surfaceVoxelBefore": before["local"]["voxel"]["coordinates"],
         "surfaceVoxelAfter": after["local"]["voxel"]["coordinates"],
     }
+
+
+def check_selection(game, state, initial, points):
+    # The pressure cut selected FIRST at k0. No intervening XYZ query may redirect it.
+    reply = query_reply(game, state)
+    tracked = reply["trackedMaterial"]
+    reading = initial["views"]["near"]
+    index = reading["point"]
+    original = initial["points"][index]
+    current = points[index]
+    if current.components != original.components:
+        assert tracked == {"availability": "unavailable", "reason": "materialOwnerChanged"}, tracked
+        return tracked
+    assert tracked["availability"] == "available" and tracked["runIdentity"] == state["runIdentity"], tracked
+    assert tracked["point"] == index, tracked
+    assert tuple((item["component"], item["massKilograms"]) for item in tracked["components"]) == original.components
+    for key, sample, owner in (("start", initial["sample"], original), ("end", state, current)):
+        observation = tracked[key]
+        assert observation["revision"] == sample["revision"], observation
+        assert math.dist(observation["centroidMeters"], centroid(owner.corners)) <= 8 * math.ulp(
+            max(abs(value) for corner in owner.corners for value in corner)
+        ), observation
+        close_inventory(index, "volume m3", observation["volumeCubicMeters"], volume(owner.corners))
+    assert tracked["start"]["temperatureKelvin"] == reading["temperatureKelvin"], tracked
+    end = query_reply(game, state, positionMeters=tracked["end"]["centroidMeters"])["reading"]
+    assert end["point"] == index and end["temperatureKelvin"] == tracked["end"]["temperatureKelvin"], end
+    assert tracked["displacementMeters"] == difference(tracked["end"]["centroidMeters"], tracked["start"]["centroidMeters"])
+    for delta, field in (("volumeChangeCubicMeters", "volumeCubicMeters"), ("temperatureChangeKelvin", "temperatureKelvin")):
+        assert tracked[delta] == tracked["end"][field] - tracked["start"][field], tracked
+    return tracked

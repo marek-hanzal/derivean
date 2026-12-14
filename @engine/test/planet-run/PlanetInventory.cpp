@@ -1,5 +1,7 @@
 #include "PlanetInventory.hpp"
 #include "RunExpectations.hpp"
+#include "motion-balance/fn/IntegrateMotion.hpp"
+#include "planet-motion/fn/AdvanceMotion.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "seeded-planet/Gravity.hpp"
@@ -14,10 +16,10 @@ namespace derivean::engine::test::planetChecks {
 namespace {
 initialPlanet::Balance inventory(const planetRun::Snapshot& snapshot) {
     const auto& fields = *snapshot.sample->matter->fields;
-    require(std::ranges::all_of(fields.momentumKilogramMetersPerSecond,
-                                [](auto momentum) {
-                                    return momentum == world::Vector3Double{};
-                                }),
+    require(snapshot.sample->time.step != 0 || std::ranges::all_of(fields.momentumKilogramMetersPerSecond,
+                                                                   [](auto momentum) {
+                                                                       return momentum == world::Vector3Double{};
+                                                                   }),
             "planet changed momentum at rest");
     return seededStudy::totals(fields, snapshot.mechanics.potentialEnergyJoules);
 }
@@ -37,10 +39,13 @@ planetRun::Snapshot seededReference(Configuration configuration) {
     require(initial->sample == store.read(), "S08 reference failed to publish");
     checkTime(initial->sample->time, 0, configuration.stepCount);
     const auto reference = checked(world::measureSurfaceReference(initial->sample->matter));
+    const auto& matter = initial->sample->matter;
+    auto instant = simulation::motion::advanceMotion(matter, matter->fields->revision, 0);
+    require(instant && instant->matter == matter, "instant evaluation changed the independent S08 source");
     return {0,
             std::move(initial->sample),
-            std::move(initial->material),
-            std::move(initial->mechanics),
+            std::move(instant->material),
+            std::move(instant->mechanics),
             std::move(initial->layerByPoint),
             reference,
             initial->version};
@@ -73,9 +78,20 @@ void compareInventory(const planetRun::Snapshot& snapshot, const planetRun::Snap
                 snapshot.reference.radiusMeters == reference.reference.radiusMeters &&
                 snapshot.reference.centerOfMassMeters == reference.reference.centerOfMassMeters,
             std::format("revision {} changed the index, continuation, shell map or surface reference", revision));
-    auto expected = *original.fields;
-    expected.revision = revision;
-    compareMatter(*current.fields, expected);
+    require(original.fields->revision == revision, "unrelated reference revision");
+    compareMatter(*current.fields, *original.fields);
+    require(std::ranges::equal(current.fields->fieldGradientRanges, original.fields->fieldGradientRanges,
+                               [](auto first, auto second) {
+                                   return first.point == second.point && first.offset == second.offset &&
+                                          first.count == second.count;
+                               }) &&
+                std::ranges::equal(current.fields->fieldGradients, original.fields->fieldGradients,
+                                   [](auto first, auto second) {
+                                       return first.quantity == second.quantity &&
+                                              first.component == second.component &&
+                                              first.derivativePerMeter == second.derivativePerMeter;
+                                   }),
+            "affine gradients changed during replay");
     seededStudy::compareMechanics(snapshot.mechanics, reference.mechanics);
     for (std::size_t point = 0; point < count; ++point) {
         require(seededReplay::sameMaterial(snapshot.material.at(point), reference.material.at(point)),
@@ -89,7 +105,8 @@ void compareInventory(const planetRun::Snapshot& snapshot, const planetRun::Snap
     compare(balance.gravitationalEnergyJoules, baseline.gravitationalEnergyJoules, "gravity J");
 }
 
-void checkForeignColumns(const planetRun::Snapshot& snapshot, const planetRun::Snapshot& foreign) {
+void checkForeignColumns(const planetRun::Snapshot& snapshot, const planetRun::Snapshot& foreign,
+                         const planetRun::Snapshot& successor) {
     const auto& original = *snapshot.sample;
     const auto& other = *foreign.sample;
     require(original.time == other.time && original.matter->fields->revision == other.matter->fields->revision &&
@@ -134,7 +151,7 @@ void checkForeignColumns(const planetRun::Snapshot& snapshot, const planetRun::S
     const auto valid = checked(planetRun::PlanetModel::advance(snapshot, prepared, queue));
     require(valid->sample->time == prepared.after && valid->runIdentity == snapshot.runIdentity,
             "valid retry lost the original run or clock");
-    compareInventory(*valid, snapshot, 0, original.matter->fields->revision + 1);
+    compareInventory(*valid, successor, 0, original.matter->fields->revision + 1);
 }
 
 void printInventory(const planetRun::Snapshot& snapshot, Configuration configuration) {
@@ -149,13 +166,14 @@ void printInventory(const planetRun::Snapshot& snapshot, Configuration configura
     mass(balance.silicateMassKilograms, scenario.silicateMassFraction, "Mg2SiO4 kg");
     const auto& time = snapshot.sample->time;
     const auto center = snapshot.reference.centerOfMassMeters;
-    const auto line =
-        std::format("S09 | seed {} refinement {} | {} points | {}/{} at {} years | Fe {} kg, Mg2SiO4 {} kg, "
-                    "internal {} J, gravity {} J, momentum (0,0,0) kg m/s, center ({},{},{}) m, radius {} m",
-                    configuration.seed, configuration.surfaceRefinements, snapshot.material.size(), time.step,
-                    time.stepCount, planetRun::ageYears(time).str(), balance.ironMassKilograms,
-                    balance.silicateMassKilograms, balance.internalEnergyJoules, balance.gravitationalEnergyJoules,
-                    center.coordinateX, center.coordinateY, center.coordinateZ, snapshot.reference.radiusMeters);
+    const auto motion = checked(simulation::motion::integrateMotion(*snapshot.sample->matter->fields));
+    const auto line = std::format(
+        "S09 | seed {} refinement {} | {} points | {}/{} at {} years | Fe {} kg, Mg2SiO4 {} kg, "
+        "internal {} J, gravity {} J, kinetic {} J, center ({},{},{}) m, radius {} m",
+        configuration.seed, configuration.surfaceRefinements, snapshot.material.size(), time.step, time.stepCount,
+        planetRun::ageYears(time).str(), balance.ironMassKilograms, balance.silicateMassKilograms,
+        balance.internalEnergyJoules, balance.gravitationalEnergyJoules, motion.kineticEnergyJoules, center.coordinateX,
+        center.coordinateY, center.coordinateZ, snapshot.reference.radiusMeters);
     std::puts(line.c_str());
     std::fflush(stdout);
 }

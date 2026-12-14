@@ -11,5 +11,7 @@ struct Prediction {
     Vector3Double pressureNewtons;
     Vector3Double gravityNewtons;
     double uncertaintyNewtons;
+    Vector3Double directMetersPerSecondSquared;
+    double innerDivergence;
 };
 } // namespace derivean::engine::test::motionReference

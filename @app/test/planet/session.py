@@ -169,3 +169,17 @@ def observe(binary, directory, *, window=False, render=True, review=False, requi
             yield game
         game.metrics["peakResidentBytes"] = reap(process)
         game.record(metrics=game.metrics)
+
+
+@contextmanager
+def reconnect(game):
+    disconnected_at = time.monotonic()
+    game.client.close()
+    # Leave the endpoint unconnected long enough for the native loop to observe EOF.
+    time.sleep(0.05)
+    with connected(game.endpoint) as client:
+        reconnected_at = time.monotonic()
+        assert "game_get_state" in discover(client)
+        game.client = client
+        game.last_reply = time.monotonic()
+        yield disconnected_at, reconnected_at

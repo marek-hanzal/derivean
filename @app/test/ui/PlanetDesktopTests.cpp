@@ -167,8 +167,8 @@ void checkTime(const Player& player) {
     player.press("two", 2);
     const auto& frame = player.waitFor(5);
     require(frame.view.section && frame.selection->positionMeters == position &&
-                ui::element(player.document, "age").GetInnerRML() == "500 s" &&
-                frame.status.snapshot->sample->time.elapsedSeconds == 500,
+                ui::element(player.document, "age").GetInnerRML() == "50 s" &&
+                frame.status.snapshot->sample->time.elapsedSeconds == 50,
             "jump lost fixed site or time");
     verifyDesktopNeighborhoods(player, frame);
     const auto report = ui::element(player.document, "readings").GetInnerRML();
@@ -189,7 +189,7 @@ void checkTime(const Player& player) {
     player.key(SDLK_5);
     require(player.planet.read().targetStep == 5 && player.planet.read().phase == engine::planetRun::Phase::paused,
             "form leaked a time command to the planet");
-    player.edit("targetStep", "1441551168000001");
+    player.edit("targetStep", "14415511680000001");
     player.key(SDLK_RETURN);
     require(player.planet.read().runIdentity == 1 && player.planet.view().selection->positionMeters == position,
             "invalid restart replaced the planet");
@@ -201,9 +201,9 @@ void checkTime(const Player& player) {
     player.key(SDLK_RETURN);
     const auto& end = player.waitFor(6);
     require(end.status.snapshot->sample->time.mode == simulation::time::TimeMode::DeepTime &&
-                end.status.snapshot->sample->time.elapsedSeconds == 600 &&
+                end.status.snapshot->sample->time.elapsedSeconds == 60 &&
                 !ui::element(player.document, "enterDayTime").IsVisible(true) && !player.planet.enterDayTime(),
-            "six 100 s steps must remain in Deep Time");
+            "six 10 s steps must remain in Deep Time");
 }
 
 } // namespace

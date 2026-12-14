@@ -1,8 +1,9 @@
 #include "CheckRestoredPlanet.hpp"
 #include "ProductionControl.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
-#include "matter-refinement/fn/RefineMatter.hpp"
+#include "matter-field/fn/MaterialField.hpp"
 #include "matter/fn/MaterialFields.hpp"
+#include "matter/fn/MaterialTotals.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
 #include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "planet-run/RunExpectations.hpp"
@@ -13,6 +14,7 @@
 namespace derivean::engine::test {
 namespace {
 using planetChecks::checked;
+constexpr std::uint64_t stepCount = 14'415'511'680'000'000;
 
 void rejects(const planetArchive::Archive& archive, std::string_view expected) {
     const auto bytes = checked(planetArchive::encodeArchive(archive));
@@ -22,36 +24,128 @@ void rejects(const planetArchive::Archive& archive, std::string_view expected) {
                         restored ? "successful publication candidate" : restored.error()));
 }
 
-planetArchive::Archive partitionedPlanet() {
+void checkInitialMotion() {
     auto geometry = productionControlGeometry();
-    const auto source = checked(world::makeMatterView(geometry.points, 2, geometry.layout));
-    const auto& first = geometry.points.front().extent;
-    const auto neighbor = std::ranges::find_if(geometry.points, [&](const world::MaterialPointInput& point) {
-        return std::ranges::count_if(first.cornersMeters,
-                                     [&](world::Vector3Double corner) {
-                                         return std::ranges::contains(point.extent.cornersMeters, corner);
-                                     }) == 3 &&
-               point.extent.cornersMeters.front() == world::Vector3Double{};
-    });
-    require(neighbor != geometry.points.end(), "no adjacent support in the central layer");
-    const auto second = static_cast<std::uint32_t>(neighbor - geometry.points.begin());
-    const auto refined = checked(world::refineMatter(source, std::array{std::uint32_t{0}, second}));
-    auto layers = std::move(geometry.layerByPoint);
-    layers.resize(refined.matter->fields->extents.size());
-    for (const auto& change : refined.changes) {
-        for (const auto child : change.childPoints) {
-            layers[child] = layers[change.ancestorPoint];
+    auto& points = geometry.points;
+    const auto clock = simulation::time::deepTimeBoundary(0, stepCount).value();
+    planetArchive::Archive archive{
+        {1, 42, 1, 0, 0}, checked(world::assembleMaterialFields(points, 1)), clock, geometry.layerByPoint, {}};
+    const auto quiet = checked(planetRestoration::decode(checked(planetArchive::encodeArchive(archive)), 2, 1));
+    points[0].momentumKilogramMetersPerSecond = {1e20, 0, 0};
+    points[1].momentumKilogramMetersPerSecond = {-1e20, 0, 0};
+    archive.matter = checked(world::assembleMaterialFields(points, 1));
+    rejects(archive, "Production planet point 0 must be at rest");
+    const auto captured = planetRestoration::encode(captureWithFields(quiet, archive.matter));
+    require(!captured && captured.error().contains("Production planet point 0 must be at rest"),
+            "step-zero capture accepted opposing local impulses");
+    points[0].momentumKilogramMetersPerSecond = points[1].momentumKilogramMetersPerSecond = {};
+    points[0].fieldGradients.push_back({world::MaterialFieldQuantity::momentumX, 0, {0.01, 0, 0}});
+    archive.matter = checked(world::assembleMaterialFields(points, 1));
+    rejects(archive, "cannot continue from spatial material gradients");
+    points[0].fieldGradients.clear();
+    for (auto& point : points) {
+        for (auto& corner : point.extent.cornersMeters) {
+            corner.coordinateX *= 1 + 0x1p-14;
         }
     }
+    archive.matter = checked(world::assembleMaterialFields(points, 1));
+    rejects(archive, "extra radial boundaries");
+}
+
+// Construct an explicit archive input, independent of the motion or subdivision code. Split an entire
+// radial edge at its midpoint, then move that common vertex 12.5 cm out of line with the endpoints.
+void splitEdge(simulation::hydrostatic::HydrostaticGeometry& geometry, world::Vector3Double outer) {
+    const auto originalCount = geometry.points.size();
+    auto middle = world::scaleVector(outer, 0.5);
+    middle.coordinateX += 0.125;
+    for (std::size_t owner = 0; owner < originalCount; ++owner) {
+        auto& retained = geometry.points[owner];
+        auto& corners = retained.extent.cornersMeters;
+        const auto position = std::ranges::find(corners, outer);
+        if (corners.front() != world::Vector3Double{} || position == corners.end()) {
+            continue;
+        }
+        for (auto& component : retained.components) {
+            component.kilograms *= 0.5;
+        }
+        retained.internalEnergyJoules *= 0.5;
+        auto appended = retained;
+        *position = middle;
+        appended.extent.cornersMeters.front() = middle;
+        geometry.points.push_back(std::move(appended));
+        geometry.layerByPoint.push_back(geometry.layerByPoint[owner]);
+    }
+    require(geometry.points.size() == originalCount + 5, "expected all five owners of the central edge");
+}
+
+planetArchive::Archive partitionedPlanet() {
+    using enum world::MaterialFieldQuantity;
+    auto geometry = productionControlGeometry();
+    splitEdge(geometry, geometry.points.front().extent.cornersMeters[1]);
+    splitEdge(geometry, geometry.points.front().extent.cornersMeters[1]);
+    for (auto& point : geometry.points) {
+        for (auto& corner : point.extent.cornersMeters) {
+            corner.coordinateX *= 1 + 0x1p-14;
+        }
+        // Prescribed instantaneous v(x) = rate * x. The physical integration is exercised by planet-restart.
+        constexpr double ratePerSecond = 0x1p-20;
+        const auto mass = world::componentMassKilograms(point.components);
+        const auto derivative = ratePerSecond * mass / world::materialVolumeCubicMeters(point.extent);
+        point.momentumKilogramMetersPerSecond = scaleVector(world::volumeCentroid(point.extent), ratePerSecond * mass);
+        point.fieldGradients = {{momentumX, 0, {derivative, -0.0, 0}},
+                                {momentumY, 0, {0, derivative, 0}},
+                                {momentumZ, 0, {0, 0, derivative}}};
+    }
     return {{1, 42, 1, 0, 0.125},
-            refined.matter->fields,
-            simulation::time::deepTimeBoundary(1, 16).value(),
-            std::move(layers),
+            checked(world::assembleMaterialFields(geometry.points, 2)),
+            simulation::time::deepTimeBoundary(1, stepCount).value(),
+            std::move(geometry.layerByPoint),
             {}};
+}
+
+void checkWrongMatter(const planetArchive::Archive& archive) {
+    auto faulty = archive;
+    auto fields = std::make_shared<world::MaterialFields>(*archive.matter);
+    faulty.matter = fields;
+    fields->fieldGradients.front().quantity = world::MaterialFieldQuantity::internalEnergy;
+    rejects(faulty, "uniform component and internal energy densities");
+    *fields = *archive.matter;
+    fields->momentumKilogramMetersPerSecond.front() = {1e250, 0, 0};
+    rejects(faulty, "Invalid motion integral");
+    *fields = *archive.matter;
+    // Keep global stocks and the local layer mass unchanged. Siblings still have to inherit the same composition.
+    auto& iron = fields->components[fields->componentOffsets[200]].kilograms;
+    const double movedKilograms = iron / 1024;
+    iron += movedKilograms;
+    fields->components[fields->componentOffsets[201]].kilograms -= movedKilograms;
+    rejects(faulty, "Inconsistent S09e layer or composition");
+    *fields = *archive.matter;
+    fields->internalEnergyJoules[100] += 1e35;
+    fields->internalEnergyJoules[199] -= 1e35;
+    rejects(faulty, "Restored motion point 100");
+    *fields = *archive.matter;
+    fields->extents.back().cornersMeters[0].coordinateX += 0.125;
+    rejects(faulty, "Incomplete S09e motion edge");
+    *fields = *archive.matter;
+    // Transfer the missing owner's stock to another point in the same layer to isolate the topology check.
+    const auto amounts = world::pointComponents(*archive.matter, fields->extents.size() - 1);
+    for (std::size_t component = 0; component < amounts.size(); ++component) {
+        fields->components[component].kilograms += amounts[component].kilograms;
+    }
+    fields->extents.pop_back();
+    fields->internalEnergyJoules.pop_back();
+    fields->momentumKilogramMetersPerSecond.pop_back();
+    fields->componentOffsets.pop_back();
+    fields->components.resize(fields->componentOffsets.back());
+    fields->fieldGradients.resize(fields->fieldGradientRanges.back().offset);
+    fields->fieldGradientRanges.pop_back();
+    faulty.layerByPoint.pop_back();
+    rejects(faulty, "Incomplete S09e motion edge");
 }
 } // namespace
 
 void checkRestoredPlanet() {
+    checkInitialMotion();
     auto archive = partitionedPlanet();
     const auto bytes = checked(planetArchive::encodeArchive(archive));
     const auto status = checked(planetRestoration::decode(bytes, 1, 1));
@@ -62,90 +156,25 @@ void checkRestoredPlanet() {
                 status.phase == planetRun::Phase::paused && status.targetStep == 1 &&
                 status.configuration.mixingAmplitude == archive.metadata.mixingAmplitude,
             "restored planet needs a fresh identity, the original configuration and exact saved boundary");
-    require(snapshot.layerByPoint == archive.layerByPoint && snapshot.initialPointCount == 200 &&
-                restored->fields->extents.size() == archive.matter->extents.size() &&
-                restored->fields->extents.size() >= 202 && restored->layout.maximumReferences == 27 * 200,
-            "load must preserve actual owners and the initial resolution independently, including the spatial budget");
-    require(snapshot.material.belongsTo(restored->fields) &&
-                snapshot.material.size() == restored->fields->extents.size() &&
-                snapshot.mechanics.field->fields == restored->fields &&
-                snapshot.mechanics.volumes.size() == restored->fields->extents.size() &&
-                snapshot.reference.fields == restored->fields,
-            "the restored S04, S05 and surface columns must share the restored S01 fields");
-
+    const auto count = restored->fields->extents.size();
+    require(snapshot.layerByPoint == archive.layerByPoint && snapshot.initialPointCount == 200 && count == 210 &&
+                restored->layout.maximumReferences == 27 * count,
+            "load must preserve current and initial counts independently and index the full moving inventory");
+    require(snapshot.material.belongsTo(restored->fields) && snapshot.material.size() == count &&
+                snapshot.mechanics.field->fields == restored->fields && snapshot.mechanics.volumes.size() == count &&
+                snapshot.reference.fields == restored->fields && snapshot.motion &&
+                snapshot.motion->acceleration.size() == count && snapshot.motion->work.empty() &&
+                snapshot.motion->substeps == 0 && !snapshot.lastInterval,
+            "the restored columns must share the restored S01 fields without replaying the previous interval");
     archive.metadata.originRunIdentity = status.runIdentity;
     require(checked(planetRestoration::encode(status)) == checked(planetArchive::encodeArchive(archive)),
-            "capture after load changed authoritative inventory, owner order or exact clock bits");
-
+            "capture after load changed moving inventory, affine field, owner order or exact clock bits");
     auto wrongOrigin = archive;
     wrongOrigin.metadata.surfaceRefinements = 1;
     rejects(wrongOrigin, "800 initial supports");
-
     auto wrongLayer = archive;
     wrongLayer.layerByPoint[200] = 1;
-    rejects(wrongLayer, "disagree on layer, component density or internal energy density");
-
-    auto wrongBalance = archive;
-    auto wrongBalanceFields = std::make_shared<world::MaterialFields>(*archive.matter);
-    // Keep the global mass of Fe to isolate the broken sibling relation.
-    auto& childIron = wrongBalanceFields->components[wrongBalanceFields->componentOffsets[200]].kilograms;
-    const double movedKilograms = childIron / 1024;
-    childIron += movedKilograms;
-    wrongBalanceFields->components[wrongBalanceFields->componentOffsets[199]].kilograms -= movedKilograms;
-    wrongBalance.matter = std::move(wrongBalanceFields);
-    rejects(wrongBalance, "disagree on layer, component density or internal energy density");
-
-    auto moving = archive;
-    auto movingFields = std::make_shared<world::MaterialFields>(*archive.matter);
-    constexpr std::uint32_t firstAppendedChild = 200;
-    constexpr double metersPerSecond = 1;
-    const auto kilograms = world::pointProperties(*movingFields, firstAppendedChild).massKilograms;
-    const auto momentum = world::Vector3Double{kilograms * metersPerSecond, 0, 0};
-    movingFields->momentumKilogramMetersPerSecond[firstAppendedChild] = momentum;
-    moving.matter = movingFields;
-    const auto movingBytes = checked(planetArchive::encodeArchive(moving));
-    const auto movingInventory = checked(planetArchive::decodeArchive(movingBytes));
-    require(movingInventory.matter->momentumKilogramMetersPerSecond[firstAppendedChild] == momentum,
-            "the general archive must retain nonzero momentum");
-    rejects(moving, "Production planet point 200 must be at rest");
-    movingFields = std::make_shared<world::MaterialFields>(*moving.matter);
-    constexpr std::uint32_t firstRetainedChild = 0;
-    const auto separation = world::subtractVectors(world::volumeCentroid(movingFields->extents[firstAppendedChild]),
-                                                   world::volumeCentroid(movingFields->extents[firstRetainedChild]));
-    const auto transverse = world::normalizeVector(world::computeCrossProduct(separation, {0, 0, 1}));
-    const auto impulse = world::scaleVector(transverse, kilograms * metersPerSecond);
-    require(world::computeVectorLength(world::computeCrossProduct(separation, impulse)) > 0,
-            "opposite sibling impulses must carry nonzero angular momentum");
-    movingFields->momentumKilogramMetersPerSecond[firstAppendedChild] = impulse;
-    movingFields->momentumKilogramMetersPerSecond[firstRetainedChild] = world::scaleVector(impulse, -1);
-    moving.matter = movingFields;
-    rejects(moving, "Production planet point 0 must be at rest");
-
-    const auto rejectedCapture = planetRestoration::encode(captureWithFields(status, moving.matter));
-    require(!rejectedCapture && rejectedCapture.error().contains("Production planet point 0 must be at rest"),
-            "production capture accepted opposing local impulses");
-
-    auto missingChild = archive;
-    auto missingChildFields = std::make_shared<world::MaterialFields>(*archive.matter);
-    // Keep the missing owner's stock in an untouched point so only the geometry is incomplete.
-    const auto missingAmounts = world::pointComponents(*archive.matter, archive.matter->extents.size() - 1);
-    const auto recipient = missingChildFields->componentOffsets[199];
-    for (std::size_t component = 0; component < missingAmounts.size(); ++component) {
-        missingChildFields->components[recipient + component].kilograms += missingAmounts[component].kilograms;
-    }
-    missingChildFields->extents.pop_back();
-    missingChildFields->internalEnergyJoules.pop_back();
-    missingChildFields->momentumKilogramMetersPerSecond.pop_back();
-    missingChildFields->componentOffsets.pop_back();
-    missingChildFields->components.resize(missingChildFields->componentOffsets.back());
-    missingChild.matter = std::move(missingChildFields);
-    missingChild.layerByPoint.pop_back();
-    rejects(missingChild, "Incomplete S09f partition of the two incident supports");
-
-    auto falseRelation = archive;
-    auto falseRelationFields = std::make_shared<world::MaterialFields>(*archive.matter);
-    falseRelationFields->extents[200].cornersMeters[0].coordinateX += 0.125;
-    falseRelation.matter = std::move(falseRelationFields);
-    rejects(falseRelation, "Missing S09e sibling or invalid child geometry");
+    rejects(wrongLayer, "Inconsistent S09e layer or composition");
+    checkWrongMatter(archive);
 }
 } // namespace derivean::engine::test

@@ -1,5 +1,6 @@
 #include "PlanetVolumeChecks.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter-field/fn/MaterialField.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "planet-run/RunExpectations.hpp"
@@ -42,9 +43,20 @@ void checkInventory(const world::VolumeReading& reading, const std::vector<world
             expectedComponents[component.component] += (component.kilograms / point.volumeCubicMeters) * volume;
         }
         expectedEnergy += (fields.internalEnergyJoules.at(cut.point) / point.volumeCubicMeters) * volume;
-        expectedMomentum =
-            world::addVectors(expectedMomentum, world::scaleVector(fields.momentumKilogramMetersPerSecond.at(cut.point),
-                                                                   volume / point.volumeCubicMeters));
+        if (local.size() == 1) {
+            // The full cube is symmetric about its center. The linear part about that center integrates to zero.
+            const auto center =
+                world::scaleVector(world::addVectors(reading.box.lowerMeters, reading.box.upperMeters), 0.5);
+            const auto sample = checked(world::sampleMaterialField(fields, cut.point, center));
+            expectedMomentum = world::scaleVector(sample.momentumKilogramMetersPerSecondPerCubicMeter, volume);
+        } else {
+            // The mixed control is at formation. Its independently clipped volumes suffice for uniform fields.
+            require(world::pointFieldGradients(fields, cut.point).empty(),
+                    "a mixed affine cut needs separate centroids");
+            expectedMomentum = world::addVectors(
+                expectedMomentum, world::scaleVector(fields.momentumKilogramMetersPerSecond.at(cut.point),
+                                                     volume / point.volumeCubicMeters));
+        }
     }
     require(reading.components.size() == expectedComponents.size(), "S01 cropped component count differs from local");
     double expectedMass = 0;
@@ -57,8 +69,6 @@ void checkInventory(const world::VolumeReading& reading, const std::vector<world
         expectedMass += expected->second;
     }
     compareVolumeArithmetic(world::totalMassKilograms(reading), expectedMass, "S01 cropped mass in kg");
-    // The measured seed 42 owners have positive internal energy and zero momentum.
-    // Energy contributions add without cancellation. Each momentum component must match zero exactly.
     compareVolumeArithmetic(reading.internalEnergyJoules, expectedEnergy, "S01 cropped internal energy in J");
     compareVolumeArithmetic(reading.momentumKilogramMetersPerSecond.coordinateX, expectedMomentum.coordinateX,
                             "S01 cropped x momentum in kg m/s");

@@ -1,3 +1,4 @@
+#include "Evolution.hpp"
 #include "Predict.hpp"
 #include <chrono>
 #include <cstdio>
@@ -15,6 +16,7 @@ void run(std::string_view selected) {
             const auto predictions = predict(refinement, reference, workers);
             const auto duration = std::chrono::duration<double>(std::chrono::steady_clock::now() - start);
             std::println("predictions={} volumes={} wall-s={:.9g}", predictions.size(), count, duration.count());
+            checkEvolution(predictions);
         }
     }
 }

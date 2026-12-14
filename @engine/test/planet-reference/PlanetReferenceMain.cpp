@@ -1,4 +1,4 @@
-#include "Inventory.hpp"
+#include "Evolution.hpp"
 #include "Projection.hpp"
 #include "hydrostatic-balance/fn/PressureForces.hpp"
 #include "initial-planet/fn/InitializePlanet.hpp"
@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdio>
 #include <ctime>
+#include <optional>
 #include <print>
 
 namespace derivean::engine::test::planetReference {
@@ -31,7 +32,7 @@ template <class Initialize> auto timed(std::string_view label, Initialize&& init
 
 constexpr std::uint64_t measuredBoundary = 5;
 
-void compareTime(const hydrostatic::Store::View& sample, std::uint64_t step) {
+void compareTime(const hydrostatic::Store::View& sample, std::uint64_t step, std::uint64_t rootIntervals) {
     const auto expected = simulation::time::deepTimeBoundary(step, rootIntervals);
     require(expected && sample->time == *expected && sample->matter->fields->revision == step + 1,
             "publication differs from the exact expected physical boundary");
@@ -48,7 +49,7 @@ void advance(RunStatus& status, WorkQueue& workers, std::size_t initialCount, st
     const auto wallSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     const auto cpuSeconds = double(std::clock() - processStart) / CLOCKS_PER_SEC;
     const auto& snapshot = *status.snapshot;
-    compareTime(snapshot.sample, step);
+    compareTime(snapshot.sample, step, status.configuration.stepCount);
     const auto& fields = snapshot.sample->matter->fields;
     require(snapshot.initialPointCount == initialCount && snapshot.material.belongsTo(fields) &&
                 snapshot.reference.fields == fields && snapshot.mechanics.field->fields == fields,
@@ -60,7 +61,9 @@ void advance(RunStatus& status, WorkQueue& workers, std::size_t initialCount, st
     std::fflush(stdout);
 }
 
-void runResolution(unsigned refinement, const spherical::Profile& sphere, WorkQueue& workers) {
+void runResolution(unsigned refinement, const spherical::Profile& sphere, WorkQueue& workers,
+                   std::uint64_t stepSeconds) {
+    const auto rootIntervals = deepTimeSeconds / stepSeconds;
     const auto label = [=](std::string_view stage, std::uint64_t seed, double amplitude) {
         return std::format("{} initial={} seed={} amplitude={}", stage, 200U << (2 * refinement), seed, amplitude);
     };
@@ -75,7 +78,7 @@ void runResolution(unsigned refinement, const spherical::Profile& sphere, WorkQu
         require(initial->planet.sample == store.read(), "S06/S07 graph did not publish its result");
         return std::move(initial->planet);
     });
-    compareTime(control.sample, 0);
+    compareTime(control.sample, 0, rootIntervals);
     const auto& matter = control.sample->matter;
     const auto& mechanics = control.balance.mechanics;
     auto shells = simulation::hydrostatic::balance::measureShells(*mechanics.field, control.layerByPoint);
@@ -91,6 +94,7 @@ void runResolution(unsigned refinement, const spherical::Profile& sphere, WorkQu
     };
 
     const auto initialCount = matter->fields->extents.size();
+    std::optional<Reading> unmixed;
     const auto runSeed = [&](std::uint64_t seed, double amplitude) {
         RunStatus status{.runIdentity = seed,
                          .configuration = {.seed = seed,
@@ -106,62 +110,70 @@ void runResolution(unsigned refinement, const spherical::Profile& sphere, WorkQu
         if (amplitude == 0) {
             compareMatter(*initial->sample->matter->fields, *matter->fields);
         }
-        const auto read = [&](std::uint64_t step) {
-            const auto& snapshot = *status.snapshot;
-            const auto& committed = snapshot.sample->matter;
-            std::println("measure initial={} seed={} amplitude={} k={}", initialCount, seed, amplitude, step);
-            compareInventory(measureInventory(committed, snapshot.material, snapshot.mechanics), controlInventory);
-            auto projection =
-                compareProjection(matter, mechanics, *shells, committed, snapshot.material, snapshot.mechanics);
-            auto field = measureField(snapshot.mechanics, *shells, sphere);
-            describeDifferences(std::format("seed{}-zero-k{}", seed, step), projection, controlReading.projection,
-                                field, controlReading.field);
-            return Reading{std::move(projection), std::move(field)};
-        };
-        auto starting = read(0);
+        const auto& committed = initial->sample->matter;
+        const auto inventory = measureInventory(committed, initial->material, initial->mechanics);
+        compareInventory(inventory, controlInventory);
+        const auto projection =
+            compareProjection(matter, mechanics, *shells, committed, initial->material, initial->mechanics);
+        const auto field = measureField(initial->mechanics, *shells, sphere);
+        if (amplitude == 0 && !unmixed) {
+            describeDifferences("zero-S07-k0", projection, controlReading.projection, field, controlReading.field);
+            unmixed = Reading{projection, field};
+        } else {
+            const auto pair = std::format("seed{}-amplitude{}-zero-k0", seed, amplitude);
+            describeDifferences(pair, projection, unmixed.value().projection, field, unmixed.value().field);
+        }
+        double energyAllowanceJoules = 0;
         for (std::uint64_t step = 1; step <= measuredBoundary; ++step) {
             advance(status, workers, initialCount, step);
+            const auto& motion = status.snapshot->motion;
+            require(motion && motion->substeps > 0 && status.snapshot->lastInterval,
+                    "missing accepted mechanics for this interval");
+            compare(motion->elapsedSeconds, static_cast<double>(stepSeconds), "mechanical coverage s");
+            compare(motion->balance.energyResidualJoules, 0, "interval energy residual J",
+                    motion->balance.energyAllowanceJoules);
+            energyAllowanceJoules += motion->balance.energyAllowanceJoules +
+                                     status.snapshot->lastInterval->gravitationalRemapAllowanceJoules.value_or(0);
+            std::println("step={} accepted={} rejected={} shortest-s={} longest-s={} residual-J={:.12g}", step,
+                         motion->substeps, motion->rejectedSubsteps, motion->shortestSubstepSeconds,
+                         motion->longestSubstepSeconds, motion->balance.energyResidualJoules);
         }
-        auto ending = read(measuredBoundary);
-        describeDifferences(std::format("seed{}-amplitude{}-k5-k0", seed, amplitude), ending.projection,
-                            starting.projection, ending.field, starting.field);
-        if (amplitude == 0) {
-            auto finalMatter = *status.snapshot->sample->matter->fields;
-            finalMatter.revision = initial->sample->matter->fields->revision;
-            compareMatter(finalMatter, *initial->sample->matter->fields);
-            compare(status.snapshot->mechanics.potentialEnergyJoules, mechanics.potentialEnergyJoules,
-                    "zero-amplitude potential energy J");
-        } else {
-            require(status.snapshot->sample->matter->fields->extents.size() > initialCount,
-                    "the live graph did not resolve any supported composition interface by k=5");
-        }
-        return ending;
+        return measureEvolution(*status.snapshot, projection, field, inventory, *shells, sphere, energyAllowanceJoules);
     };
-    (void)runSeed(42, 0);
-    (void)runSeed(43, 0);
+    const auto zero = runSeed(42, 0);
+    compareEvolution("zero43-zero42", runSeed(43, 0), zero, true);
     const auto first = runSeed(42, simulation::initialMixing::Settings{42}.amplitude);
     const auto second = runSeed(43, simulation::initialMixing::Settings{43}.amplitude);
-    describeDifferences("seed43-seed42-k5", first.projection, second.projection, first.field, second.field);
+    compareEvolution("42-zero", first, zero, false);
+    compareEvolution("43-zero", second, zero, false);
+    compareEvolution("43-42", second, first, false);
 }
 } // namespace
 
-void run() {
+void run(std::string_view selected, std::string_view duration) {
+    require(duration == "10" || duration == "100", "choose 10 or 100 seconds per boundary");
+    const std::uint64_t stepSeconds = duration == "10" ? 10 : 100;
+    require(selected == "all" || selected == "200" || selected == "800" || selected == "3200",
+            "choose 200 or 800 or 3200 or all");
     const auto sphere = convergedSphere();
-    WorkQueue workers{4};
+    WorkQueue workers{2};
     const simulation::initialMixing::Settings settings{42};
     std::println("inputs mass-kg={:.17g} Fe={} Mg2SiO4={} potential-K={} free-surface-Pa=0 shells={} root-intervals={} "
-                 "k=0 elapsed-s=0 workers=4 mixing-length-m={} mixing-version={}",
+                 "k=0 elapsed-s=0 workers=2 mixing-length-m={} mixing-version={}",
                  parameters.massKilograms, parameters.ironMassFraction, parameters.silicateMassFraction,
-                 parameters.potentialTemperatureKelvin, shellCount, rootIntervals, settings.lengthMeters,
-                 simulation::initialMixing::algorithmVersion);
+                 parameters.potentialTemperatureKelvin, shellCount, deepTimeSeconds / stepSeconds,
+                 settings.lengthMeters, simulation::initialMixing::algorithmVersion);
     for (const auto refinement : {0U, 1U, 2U}) {
-        runResolution(refinement, sphere, workers);
+        if (selected == "all" || selected == std::to_string(200U << (2 * refinement))) {
+            runResolution(refinement, sphere, workers, stepSeconds);
+        }
     }
 }
 } // namespace derivean::engine::test::planetReference
 
-int main() try {
-    derivean::engine::test::planetReference::run();
+int main(int count, char** arguments) try {
+    derivean::engine::test::require(count <= 3, "usage: derivean-planet-reference-tests [200|800|3200|all] [10|100]");
+    derivean::engine::test::planetReference::run(count >= 2 ? arguments[1] : "all", count == 3 ? arguments[2] : "10");
     return 0;
 } catch (const std::exception& failure) {
     std::fprintf(stderr, "Planet reference failed | %s\n", failure.what());

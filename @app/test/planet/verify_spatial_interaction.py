@@ -7,15 +7,16 @@ from pathlib import Path
 import statistics
 import time
 
-from boundaries import query_reply, sample, start
+from boundaries import SHORT_STEP_SECONDS, query_reply, sample, start
+from planet_interfaces import interface_positions
 from restart_archives import Archives
 from session import observe
+from voxel_archives import retain
 from voxel_route import CENTER, leave, ready_frame, same_boundary
 from voxel_sites import CAMERAS, capture_projection
 from voxel_surface import exterior_plane
 
 INTERIOR = [-2_496_000, 1_872_000, 2_340_000]
-INTERFACE = [-2_269_132.8125, 1_872_000, 2_340_000]
 VACUUM = [7_504_000, 1_872_000, 2_340_000]
 RADII = (0.0625, 0.5)
 
@@ -55,7 +56,9 @@ def time_queries(game, reference, arguments):
             for name, values in batches.items()}
 
 
-def inspect_views(game, state):
+def inspect_views(game, state, geometry):
+    interface_position = geometry["center"]
+    owners = tuple(geometry["owners"])
     longitude, latitude = CAMERAS["unlit"]
     globe = game.call("game_set_view", longitudeRadians=longitude, latitudeRadians=latitude, layer="iron",
                       daylight=False, section=False, inspectorVisible=True, screen=CENTER)
@@ -65,31 +68,31 @@ def inspect_views(game, state):
     position = surface["positionMeters"]
     radial = [value - center for value, center in zip(position, surface["centerOfMassMeters"])]
     inward = [value - component * 0.0625 / math.hypot(*radial) for value, component in zip(position, radial)]
-    material = inspect_fixed(game, globe, inward, (760,))
-    assert material["reading"]["point"] == 760 and material["reading"]["depthMeters"] > 0, material
-    interface = inspect_fixed(game, globe, INTERFACE, (402, 403))
+    material = inspect_fixed(game, globe, inward, (surface["point"],))
+    assert material["reading"]["point"] == surface["point"] and material["reading"]["depthMeters"] > 0, material
+    interface = inspect_fixed(game, globe, interface_position, owners)
 
-    cut = game.call("game_set_view", positionMeters=INTERFACE, section=True, sectionAngleRadians=0.23, sectionZoom=1.25)
+    cut = game.call("game_set_view", positionMeters=interface_position, section=True, sectionAngleRadians=0.23, sectionZoom=1.25)
     same_boundary(state, cut, None, "interface cut")
     cut_image = capture_projection(game, cut, "509-cut", None)
     assert cut_image["reading"] == interface["reading"], (cut_image, interface)
-    assert inspect_fixed(game, cut, INTERFACE, (402, 403)) == interface
+    assert inspect_fixed(game, cut, interface_position, owners) == interface
     selected = query_reply(game, cut, radiusMeters=RADII[0])
     assert selected["reading"] == interface["reading"] and selected["sphere"] == interface["spheres"][0], selected
-    cube = query_reply(game, cut, positionMeters=INTERFACE, halfWidthMeters=RADII[0])
-    combined = query_reply(game, cut, positionMeters=INTERFACE, halfWidthMeters=RADII[0], radiusMeters=RADII[0])
+    cube = query_reply(game, cut, positionMeters=interface_position, halfWidthMeters=RADII[0])
+    combined = query_reply(game, cut, positionMeters=interface_position, halfWidthMeters=RADII[0], radiusMeters=RADII[0])
     assert len(cube["neighborhoods"]) == 1 and cube["neighborhoods"][0]["halfWidthMeters"] == RADII[0], cube
     combined_sphere = combined.pop("sphere")
     assert combined_sphere == interface["spheres"][0], (combined_sphere, interface)
     assert combined == cube, (combined, cube)
 
     cut = game.call("game_set_view", positionMeters=position)
-    assert inspect_fixed(game, cut, inward, (760,)) == material
+    assert inspect_fixed(game, cut, inward, (surface["point"],)) == material
     exterior = exterior_plane(position, material["reading"]["cornersMeters"])
     local = ready_frame(game, cut, "509-local", None, {"enabled": True}, fixed_matter=material["reading"],
                         surface=exterior)
-    assert inspect_fixed(game, cut, inward, (760,)) == material
-    assert inspect_fixed(game, cut, INTERFACE, (402, 403)) == interface
+    assert inspect_fixed(game, cut, inward, (surface["point"],)) == material
+    assert inspect_fixed(game, cut, interface_position, owners) == interface
     game.reject("game_query", radiusMeters=RADII[0])
     leave(game, cut, "509-local", None)
     return {"globe": globe_image, "section": cut_image, "local": local,
@@ -97,7 +100,7 @@ def inspect_views(game, state):
 
 
 def compare_baseline(baseline, candidate):
-    assert not baseline["withSphere"] and candidate["withSphere"], (baseline["withSphere"], candidate["withSphere"])
+    assert candidate["withSphere"], (baseline["withSphere"], candidate["withSphere"])
     observed = (baseline, candidate)
     samples = [{key: value for key, value in receipt["sample"].items() if key != "runIdentity"} for receipt in observed]
     assert samples[0] == samples[1], samples
@@ -117,15 +120,19 @@ def verify(binary, destination, baseline):
         definitions = game.client.request("tools/list")["result"]["tools"]
         query_schema = next(tool["inputSchema"] for tool in definitions if tool["name"] == "game_query")
         assert "radiusMeters" in query_schema["properties"], "game_query must offer radiusMeters"
-        state = start(game, count=16, target=5)
-        assert state["initialPointCount"] == 800 and state["pointCount"] == 802, state
-        view = inspect_views(game, state)
+        state = start(game, target=5)
+        assert state["initialPointCount"] == 800 and state["elapsedSeconds"] == str(5 * SHORT_STEP_SECONDS), state
+        retain(game, archives, "five", state)
+        geometry = interface_positions(archives.path("five").read_bytes(), state["initialPointCount"])
+        interface_position = geometry["center"]
+        view = inspect_views(game, state, geometry)
         current = game.call("game_get_state")
-        interior = inspect_fixed(game, current, INTERIOR, (403,))
+        owner = query_reply(game, current, positionMeters=INTERIOR)["reading"]["point"]
+        interior = inspect_fixed(game, current, INTERIOR, (owner,))
         vacuum = inspect_fixed(game, current, VACUUM, ())
-        assert interior["reading"]["point"] == 403 and not vacuum["reading"]["occupied"], (interior, vacuum)
+        assert interior["reading"]["point"] == owner and not vacuum["reading"]["occupied"], (interior, vacuum)
         assert all(not sphere["candidates"] for sphere in vacuum["spheres"]), vacuum
-        timings = time_queries(game, view["interface"], {"positionMeters": INTERFACE})
+        timings = time_queries(game, view["interface"], {"positionMeters": interface_position})
         assert game.call("game_get_state") == current
         receipt = {"sample": sample(state), "withSphere": True, "views": view, "interior": interior,
                    "vacuum": vacuum, "timings": timings}

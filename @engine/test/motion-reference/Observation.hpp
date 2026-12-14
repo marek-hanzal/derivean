@@ -11,6 +11,8 @@ struct Observation {
     std::vector<Vector3Double> pressureAreasSquareMeters;
 };
 
+[[nodiscard]] Observation observeFunctional(const world::MaterialFields& fields, std::size_t point,
+                                            const std::array<double, 4>& coefficients);
 [[nodiscard]] Observation observe(const world::MatterView& matter);
 [[nodiscard]] Vector3Double pressureForceNewtons(
     const Observation& observation, std::span<const simulation::thermodynamics::ThermodynamicState> states);

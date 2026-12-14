@@ -1,13 +1,14 @@
 #include "planet-motion-step/fn/TrialMotion.hpp"
-#include "material-geometry/fn/VolumeGeometry.hpp"
 #include "motion-contact/fn/ResolveMotionContact.hpp"
+#include "planet-motion-event/fn/RefineContactTime.hpp"
 #include "planet-motion-stage/fn/EvaluateStage.hpp"
 #include "planet-motion-stage/fn/StepResolution.hpp"
 #include "planet-motion-step/fn/DisplaceMatter.hpp"
+#include "planet-motion-step/fn/PredictMiddle.hpp"
 #include "planet-motion-step/fn/PressureKick.hpp"
 #include "planet-motion/fn/CheckMotionBalance.hpp"
 #include "planet-motion/fn/FirstMotionContact.hpp"
-#include <algorithm>
+#include "world-vector/fn/Vector3DoubleOperations.hpp"
 
 namespace derivean::simulation::motion {
 namespace {
@@ -20,59 +21,35 @@ std::unexpected<MotionError> shorten(MotionError error, double durationSeconds) 
     return std::unexpected(std::move(error));
 }
 
-std::unexpected<MotionError> splitAtContact(const MotionContact& contact, double durationSeconds) {
-    return shorten(MotionError{"motion reaches a new material contact", contact.firstPoint, 0,
-                               contact.timeFraction * durationSeconds},
-                   durationSeconds);
-}
-
-std::expected<std::optional<MotionStage>, MotionError> predictMiddle(const MotionStage& start, std::uint64_t revision,
-                                                                     const Volumes& volumes, MaterialProvider material,
-                                                                     std::stop_token cancellation) {
-    const auto& original = start.matter->fields->extents;
-    if (std::ranges::equal(original, volumes, {}, &world::MaterialVolume::cornersMeters,
-                           &world::MaterialVolume::cornersMeters)) {
-        return std::nullopt;
+std::expected<MotionStage, MotionError> impact(const MotionStage& current, std::uint64_t revision,
+                                               const MotionContact& contact, std::span<MotionWork> accumulated,
+                                               MaterialProvider material, std::stop_token cancellation,
+                                               std::span<const world::MaterialVolume> witness = {}) {
+    auto velocities = current.mesh.velocities;
+    std::vector<MotionWork> impulses(velocities.size());
+    const auto resolved =
+        resolveMotionContact(current.matter, contact, current.mesh, current.gravity.mechanics.field->massesKilograms,
+                             velocities, impulses, witness);
+    if (!resolved) {
+        return std::unexpected(resolved.error());
     }
-    std::vector<MotionWork> prediction(volumes.size());
-    for (std::size_t point = 0; point < volumes.size(); ++point) {
-        const double change = materialVolumeCubicMeters(volumes[point]) - materialVolumeCubicMeters(original[point]);
-        prediction[point].pressureWorkJoules = -start.material.states[point].pressurePascals * change;
-    }
-    const auto candidate = movedInventory(start, revision, volumes, start.mesh.velocities, prediction);
+    const auto candidate = movedInventory(current, revision, current.matter->fields->extents, velocities, impulses);
     if (!candidate) {
         return std::unexpected(candidate.error());
     }
-    return evaluateStage(*candidate, material, cancellation);
-}
-
-std::expected<MotionStage, MotionError> finishDrift(const MotionStage& start, std::uint64_t revision,
-                                                    double durationSeconds, const Volumes& volumes,
-                                                    std::vector<CornerVectors>& velocities, std::span<MotionWork> work,
-                                                    MaterialProvider material, std::stop_token cancellation) {
-    const auto contact = firstMotionContact(start.matter, volumes, start.mesh.components, cancellation);
-    if (!contact) {
-        return std::unexpected(contact.error());
+    auto updated = evaluateStage(*candidate, material, cancellation);
+    if (!updated) {
+        return std::unexpected(updated.error());
     }
-    if (*contact && (*contact)->timeFraction < 1) {
-        return splitAtContact(**contact, durationSeconds);
+    const auto checked = checkMotionBalance(current.gravity.mechanics, updated->gravity.mechanics, 0, impulses);
+    if (!checked) {
+        return std::unexpected(checked.error());
     }
-    auto candidate = movedInventory(start, revision, volumes, velocities, work);
-    if (!candidate) {
-        return std::unexpected(candidate.error());
+    for (std::size_t point = 0; point < impulses.size(); ++point) {
+        auto& impulse = accumulated[point].pressureImpulseKilogramMetersPerSecond;
+        impulse = addVectors(impulse, impulses[point].pressureImpulseKilogramMetersPerSecond);
     }
-    if (*contact) {
-        auto resolved = resolveMotionContact(*candidate, **contact, start.mesh,
-                                             start.gravity.mechanics.field->massesKilograms, velocities, work);
-        if (!resolved) {
-            return std::unexpected(resolved.error());
-        }
-        candidate = movedInventory(start, revision, volumes, velocities, work);
-        if (!candidate) {
-            return std::unexpected(candidate.error());
-        }
-    }
-    return evaluateStage(*candidate, material, cancellation);
+    return updated;
 }
 
 std::expected<MotionStepTrial, MotionError> moveFromBoundary(const MotionStage& start, std::uint64_t revision,
@@ -81,7 +58,9 @@ std::expected<MotionStepTrial, MotionError> moveFromBoundary(const MotionStage& 
                                                              const Volumes& predictor) {
     const auto predicted = predictMiddle(start, revision, predictor, material, cancellation);
     if (!predicted) {
-        return shorten(predicted.error(), durationSeconds);
+        auto error = predicted.error();
+        error.elapsedSeconds = 0.5 * durationSeconds;
+        return shorten(std::move(error), durationSeconds);
     }
     const auto& middle = *predicted ? **predicted : start;
     const auto [middleLimit, middlePoint] = stableDuration(middle);
@@ -98,9 +77,21 @@ std::expected<MotionStepTrial, MotionError> moveFromBoundary(const MotionStage& 
     if (!volumes) {
         return shorten(volumes.error(), durationSeconds);
     }
-    auto end = finishDrift(start, revision, durationSeconds, *volumes, finalVelocities, work, material, cancellation);
+    const auto contact = firstMotionContact(start.matter, *volumes, start.mesh.components, cancellation);
+    if (!contact) {
+        return shorten(contact.error(), durationSeconds);
+    }
+    if (*contact && (*contact)->timeFraction < 1) {
+        return refineContactTime(start, revision, **contact, durationSeconds, material, cancellation);
+    }
+    const auto candidate = movedInventory(start, revision, *volumes, finalVelocities, work);
+    if (!candidate) {
+        return shorten(candidate.error(), durationSeconds);
+    }
+    auto end = evaluateStage(*candidate, material, cancellation);
     if (!end) {
-        return shorten(end.error(), durationSeconds);
+        end.error().elapsedSeconds = durationSeconds;
+        return shorten(std::move(end.error()), durationSeconds);
     }
     const auto [endLimit, endPoint] = stableDuration(*end);
     if (durationSeconds > endLimit) {
@@ -113,6 +104,19 @@ std::expected<MotionStepTrial, MotionError> moveFromBoundary(const MotionStage& 
     auto balance = checkMotionBalance(start.gravity.mechanics, end->gravity.mechanics, durationSeconds, work);
     if (!balance) {
         return shorten(balance.error(), durationSeconds);
+    }
+    if (*contact) {
+        // The smooth drift, the instantaneous collision and their composition must each balance.
+        auto updated = impact(*end, revision, **contact, work, material, cancellation);
+        if (!updated) {
+            updated.error().elapsedSeconds = durationSeconds;
+            return shorten(std::move(updated.error()), durationSeconds);
+        }
+        end = std::move(updated);
+        balance = checkMotionBalance(start.gravity.mechanics, end->gravity.mechanics, durationSeconds, work);
+        if (!balance) {
+            return shorten(balance.error(), durationSeconds);
+        }
     }
     return MotionStepTrial{std::move(*end), *balance, std::move(work), error};
 }
@@ -162,28 +166,13 @@ std::expected<MotionStepTrial, MotionError> trialMotion(const MotionStage& start
                 return std::unexpected(atBoundary.error());
             }
             if (!*atBoundary) {
-                return splitAtContact(**contact, half);
+                return refineContactTime(active, revision, **contact, half, material, cancellation);
             }
             witness = *predictor;
         }
-        auto velocities = active.mesh.velocities;
-        auto resolved =
-            resolveMotionContact(active.matter, **contact, active.mesh, active.gravity.mechanics.field->massesKilograms,
-                                 velocities, impulses, witness);
-        if (!resolved) {
-            return std::unexpected(resolved.error());
-        }
-        const auto candidate = movedInventory(start, revision, start.matter->fields->extents, velocities, impulses);
-        if (!candidate) {
-            return std::unexpected(candidate.error());
-        }
-        auto updated = evaluateStage(*candidate, material, cancellation);
+        auto updated = impact(active, revision, **contact, impulses, material, cancellation, witness);
         if (!updated) {
             return std::unexpected(updated.error());
-        }
-        const auto checked = checkMotionBalance(start.gravity.mechanics, updated->gravity.mechanics, 0, impulses);
-        if (!checked) {
-            return std::unexpected(checked.error());
         }
         afterImpact = std::move(*updated);
     }

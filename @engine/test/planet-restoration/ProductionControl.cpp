@@ -10,16 +10,20 @@ namespace derivean::engine::test {
 simulation::hydrostatic::HydrostaticGeometry productionControlGeometry() {
     namespace thermal = simulation::thermodynamics;
     constexpr simulation::initialPlanet::Parameters initial;
-    constexpr double shellMassKilograms = initial.massKilograms / 4;
-    const std::array components{
-        world::ComponentMass{thermal::ironComponent, shellMassKilograms * initial.ironMassFraction},
-        world::ComponentMass{thermal::forsteriteComponent, shellMassKilograms * initial.silicateMassFraction}};
+    // The control supplies its own four mass shares, pressure and temperature independently of S07.
     const std::array laws{thermal::ironLaw(), thermal::forsteriteLaw()};
-    const auto state = thermal::evaluateAtPressureAndTemperature(components, laws, 1e9, 1500);
-    require(state.has_value(), "cannot prepare the S07 inventory control");
-    const simulation::hydrostatic::GeometryLayer shell{components, state->volumeCubicMeters,
-                                                       state->internalEnergyJoules};
-    const std::array shells{shell, shell, shell, shell};
+    constexpr std::array shellShares{1, 7, 19, 37};
+    std::array<std::array<world::ComponentMass, 2>, shellShares.size()> components;
+    std::array<simulation::hydrostatic::GeometryLayer, shellShares.size()> shells;
+    for (std::size_t layer = 0; layer < shells.size(); ++layer) {
+        const double massKilograms = initial.massKilograms * shellShares[layer] / 64;
+        components[layer] = {
+            world::ComponentMass{thermal::ironComponent, massKilograms * initial.ironMassFraction},
+            world::ComponentMass{thermal::forsteriteComponent, massKilograms * initial.silicateMassFraction}};
+        const auto state = thermal::evaluateAtPressureAndTemperature(components[layer], laws, 1e9, 1500);
+        require(state.has_value(), "cannot prepare the S07 inventory control");
+        shells[layer] = {components[layer], state->volumeCubicMeters, state->internalEnergyJoules};
+    }
     auto geometry = simulation::hydrostatic::buildHydrostaticGeometry(shells, 0, 0);
     require(geometry.has_value(), "cannot build the four-layer production geometry control");
     return std::move(*geometry);

@@ -1,6 +1,7 @@
 #include "planet-diagnostics/fn/ReadPlanetMotion.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-field/fn/MaterialField.hpp"
+#include "motion-graph/fn/MotionBoundary.hpp"
 #include "planet-diagnostics/fn/SumVector.hpp"
 #include "planet-motion/fn/MotionVelocities.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
@@ -24,6 +25,12 @@ bool observe(MotionMaximum& maximum, std::size_t point, world::Vector3Double vec
 bool hasSource(const planetRun::Snapshot& snapshot) {
     return snapshot.sample && snapshot.sample->matter && snapshot.sample->matter->fields &&
            !snapshot.sample->matter->fields->extents.empty() && snapshot.motion;
+}
+
+bool validWork(const simulation::motion::MotionWork& work) {
+    return std::isfinite(work.pressureWorkJoules) && std::isfinite(work.gravityWorkJoules) &&
+           world::finitePosition(work.pressureImpulseKilogramMetersPerSecond) &&
+           world::finitePosition(work.gravityImpulseKilogramMetersPerSecond);
 }
 } // namespace
 
@@ -79,10 +86,46 @@ std::expected<PlanetMotion, std::string_view> readPlanetMotion(const planetRun::
     return result;
 }
 
-std::expected<PlanetWork, std::string_view> readPlanetWork(const planetRun::Snapshot& snapshot) {
+std::expected<simulation::time::ExactSeconds, std::string_view> readMotionDuration(
+    const planetRun::Snapshot& snapshot) {
     if (!hasSource(snapshot) || !snapshot.lastInterval ||
         snapshot.lastInterval->after != planetRun::describeRevision(snapshot) || snapshot.motion->substeps == 0) {
         return std::unexpected("noConfirmedMotion");
+    }
+    const auto& report = *snapshot.motion;
+    const auto& interval = *snapshot.lastInterval;
+    auto duration = interval.after.time.elapsedSeconds - interval.before.time.elapsedSeconds;
+    // The S03 publication checks exact adjacency and coverage. RecordMotion converts the whole root once.
+    if (interval.before.runIdentity != snapshot.runIdentity || interval.before.time.mode != interval.after.time.mode ||
+        duration <= 0 || !std::isfinite(report.elapsedSeconds) || !(report.elapsedSeconds > 0) ||
+        report.elapsedSeconds != simulation::motion::motionDuration(duration) ||
+        report.substeps != interval.counts.acceptedIntervals || !(report.shortestSubstepSeconds > 0) ||
+        !(report.longestSubstepSeconds >= report.shortestSubstepSeconds) ||
+        !(report.longestSubstepSeconds <= report.elapsedSeconds) || !(report.maximumRelativeError >= 0) ||
+        !std::isfinite(report.maximumRelativeError)) {
+        return std::unexpected("invalidMotionCoverage");
+    }
+    return duration;
+}
+
+std::expected<simulation::motion::MotionWork, std::string_view> readOwnerWork(const planetRun::Snapshot& snapshot,
+                                                                              std::size_t point) {
+    if (auto duration = readMotionDuration(snapshot); !duration) {
+        return std::unexpected(duration.error());
+    }
+    const auto& work = snapshot.motion->work;
+    if (work.size() != snapshot.sample->matter->fields->extents.size() || point >= work.size()) {
+        return std::unexpected("incompleteOwnerWork");
+    }
+    if (!validWork(work[point])) {
+        return std::unexpected("nonfiniteOwnerWork");
+    }
+    return work[point];
+}
+
+std::expected<PlanetWork, std::string_view> readPlanetWork(const planetRun::Snapshot& snapshot) {
+    if (auto duration = readMotionDuration(snapshot); !duration) {
+        return std::unexpected(duration.error());
     }
     const auto& work = snapshot.motion->work;
     if (work.size() != snapshot.sample->matter->fields->extents.size()) {
@@ -96,9 +139,7 @@ std::expected<PlanetWork, std::string_view> readPlanetWork(const planetRun::Snap
     detail::VectorSum<world::EndpointSum> pressureImpulse;
     detail::VectorSum<world::EndpointSum> gravityImpulse;
     for (const auto& owner : work) {
-        if (!std::isfinite(owner.pressureWorkJoules) || !std::isfinite(owner.gravityWorkJoules) ||
-            !world::finitePosition(owner.pressureImpulseKilogramMetersPerSecond) ||
-            !world::finitePosition(owner.gravityImpulseKilogramMetersPerSecond)) {
+        if (!validWork(owner)) {
             return std::unexpected("nonfiniteOwnerWork");
         }
         world::accumulate(pressure, owner.pressureWorkJoules);

@@ -49,7 +49,8 @@ float4 fragmentMain(VoxelPassVaryings input) : SV_Target {
     const float4 emissionAndGloss = voxelMaterial.SampleLevel((texelCenter + float2(1, 0)) * inverseTextureSize, 0);
     const float3 reflected = sampleReflectedRadiance(diffuseAndRoughness.rgb, diffuseAndRoughness.a,
                                                     emissionAndGloss.a, voxelFaceNormal(input.faceAndMaterial & 7));
-    // Signed observer channels are added before display gamut clipping. The light never modulates emission.
-    const float3 radiance = emissionAndGloss.rgb + reflected;
-    return float4(encodeDisplayColor(radiance, voxelLighting.exposureAndTextureSize.x), 1);
+    // Match the globe's dual exposure after reflection. Only the combined image is gamut clipped.
+    const float reflectionExposure = voxelLighting.exposureAndTextureSize.w;
+    const float3 exposed = emissionAndGloss.rgb + reflectionExposure * reflected;
+    return float4(encodeDisplayColor(exposed, voxelLighting.exposureAndTextureSize.x), 1);
 }

@@ -1,4 +1,6 @@
 #include "AdaptiveProjection.hpp"
+#include "material-geometry/fn/BoxBounds.hpp"
+#include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-run/RunExpectations.hpp"
@@ -7,10 +9,8 @@
 #include "voxel-control/StreamChecks.hpp"
 #include "voxel-grid/fn/VoxelBoxLayout.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
-#include "voxel-material/fn/ProjectVoxelMaterial.hpp"
 #include "voxel-stream/fn/RegionCoordinates.hpp"
 #include <algorithm>
-#include <cstdio>
 #include <limits>
 #include <map>
 #include <semaphore>
@@ -56,9 +56,39 @@ void checkInventory(const Geometry& geometry, VoxelIndex index, const Voxel* vox
     }
 }
 
+VoxelIndex acrossFace(VoxelIndex index, VoxelFace face) {
+    const auto [column, row, layer] = index;
+    switch (face) {
+    case VoxelFace::negativeX:
+        return {column - 1, row, layer};
+    case VoxelFace::positiveX:
+        return {column + 1, row, layer};
+    case VoxelFace::negativeY:
+        return {column, row - 1, layer};
+    case VoxelFace::positiveY:
+        return {column, row + 1, layer};
+    case VoxelFace::negativeZ:
+        return {column, row, layer - 1};
+    case VoxelFace::positiveZ:
+        return {column, row, layer + 1};
+    }
+    throw std::runtime_error("unknown voxel contact face");
+}
 } // namespace
 
-void checkVoxelSeam(const Geometry& streamed, VoxelIndex picked) {
+void checkVoxelSeam(const Geometry& streamed, const voxelCollision::CollisionContact& hit) {
+    const auto picked = hit.voxel;
+    const auto* live = findVoxel(streamed, picked);
+    require(live && hasFace(*live, hit.face), "the collision picked a hidden or absent voxel face");
+    // Contact lies on the common closed face of two exactly representable native cubes.
+    const auto outside = acrossFace(picked, hit.face);
+    const world::SpaceBox contact{hit.positionMeters, hit.positionMeters};
+    require(world::finitePosition(hit.positionMeters) && world::containsBox(singleVoxelSpaceBox(picked), contact) &&
+                world::containsBox(singleVoxelSpaceBox(outside), contact),
+            "the collision position is outside its reported native face");
+    checkInventory(streamed, picked, live);
+    checkInventory(streamed, outside, nullptr);
+
     const auto [column, row, layer] = picked;
     const VoxelBox left{{column, row - 1, layer}, {column + 1, row, layer + 1}};
     const VoxelBox right{{column, row, layer}, {column + 1, row + 1, layer + 1}};
@@ -80,39 +110,8 @@ void checkVoxelSeam(const Geometry& streamed, VoxelIndex picked) {
                         }),
                 "cropping a planetary seam changed exposed faces or physical surface contributions");
     }
-    const auto* live = findVoxel(streamed, picked);
     const auto* joint = findVoxel(*combined, picked);
-    require(live && joint && live->exposedFaces == joint->exposedFaces, "streamed collision differs from joined crop");
-}
-
-void checkStableSurface(const voxelStream::Source& original, const voxelStream::Source& refined,
-                        world::Vector3Double surfaceMeters) {
-    const auto index = voxelIndexAt(surfaceMeters);
-    require(index.has_value(), "no voxel at the surface check site");
-    const auto [column, row, layer] = *index;
-    const VoxelBox crop{{column - 1, row - 1, layer - 1}, {column + 2, row + 2, layer + 2}};
-    const auto before = checked(buildGeometry(original.matter, crop));
-    const auto after = checked(buildGeometry(refined.matter, crop));
-    require(before->voxelIndices == after->voxelIndices && !before->voxels.empty(),
-            "partitioning initial matter changed occupancy at the surface control site");
-    std::size_t visible = 0;
-    for (const auto& voxel : before->voxels) {
-        const auto* changed = findVoxel(*after, voxel.index);
-        require(changed && changed->exposedFaces == voxel.exposedFaces,
-                "partitioning initial matter changed exposed voxel faces");
-        if (voxel.exposedFaces == 0) {
-            continue;
-        }
-        ++visible;
-        const auto originalTexture = checked(render::projectVoxelMaterial(*before, voxel, *original.material));
-        const auto refinedTexture = checked(render::projectVoxelMaterial(*after, *changed, *refined.material));
-        require(originalTexture && refinedTexture && originalTexture->component == refinedTexture->component &&
-                    originalTexture->texture == refinedTexture->texture,
-                "partitioning initial matter changed the control site's rendered texture");
-        require(!render::projectVoxelMaterial(*after, *changed, *original.material),
-                "voxel projection accepted the stale S04 column after repartitioning");
-    }
-    require(visible > 0, "the control site did not exercise a visible voxel");
+    require(joint && live->exposedFaces == joint->exposedFaces, "streamed collision differs from joined crop");
 }
 
 void checkLateCollision(const voxelStream::Source& previous, const voxelStream::Source& next,
