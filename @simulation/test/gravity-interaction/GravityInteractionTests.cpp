@@ -12,6 +12,7 @@ namespace derivean::simulation::test {
 namespace gravityInteraction {
 void checkGravityQuadrature(int& failures);
 void checkGravityRange(int& failures);
+void checkGravityContact(int& failures);
 
 namespace {
 using world::MaterialVolume;
@@ -197,16 +198,14 @@ void checkRefinement(int& failures) {
         for (auto& vertex : second.cornersMeters) {
             vertex.coordinateZ -= 1.01 * heightMeters;
         }
-        const auto result = gravity::gravityMechanics(sources({{first, firstKilograms}, {second, secondKilograms}}));
-        if (heightMeters == 0.01) {
-            requireSimulationCondition(failures, result && result->volumes[0].forceNewtons.coordinateZ < 0,
-                                       "Two 10 mm thick tetrahedra with a 0.1 mm gap converge");
-        } else {
-            requireSimulationCondition(
-                failures,
-                !result && result.error().contains("Gravity pair 0, 1") && result.error().contains("refinement budget"),
-                "Two 1 mm thick tetrahedra with a 0.01 mm gap exhaust refinement without a result");
-        }
+        const auto result = evaluate(failures, {{first, firstKilograms}, {second, secondKilograms}});
+        const double scale = 6.67430e-11 * firstKilograms * secondKilograms;
+        const auto inputs =
+            std::format("translated sheets {} m thick, gap {} m, vertical force", heightMeters, 0.01 * heightMeters);
+        // Finer surface and depth evaluation (docs/gravity-contact.md).
+        const double expected = heightMeters == 0.01 ? -17.66728876 : -18.72549740;
+        requireSimulationNear(failures, inputs.c_str(), result.volumes[0].forceNewtons.coordinateZ, expected * scale,
+                              -1e-4 * expected * scale, "N");
     }
 }
 
@@ -236,6 +235,7 @@ int runGravityInteractionTests() {
     int failures = 0;
     checkGravityQuadrature(failures);
     checkGravityRange(failures);
+    checkGravityContact(failures);
     checkPair(failures, {1, 0.875, 0.125});
     checkPair(failures, skew.cornersMeters[1]);
     checkPair(failures, {8, 7, 1});

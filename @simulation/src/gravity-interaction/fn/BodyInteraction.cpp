@@ -1,4 +1,5 @@
 #include "gravity-interaction/fn/BodyInteraction.hpp"
+#include "gravity-contact/fn/ContactInteraction.hpp"
 #include "gravity-interaction/constant/GravityQuadrature.hpp"
 #include "gravity-interaction/fn/IntegrateRegion.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
@@ -61,11 +62,7 @@ GravityInteraction productRule(const GravityBody& first, const GravityBody& seco
             const double attraction = strength * node.weight * nodes[index].weight / std::sqrt(squaredDistance);
             const auto force = scaleVector(separation, attraction / squaredDistance);
             total.energyJoules -= attraction;
-            total.forceOnFirstNewtons = addVectors(total.forceOnFirstNewtons, force);
-            total.firstTorqueNewtonMeters =
-                addVectors(total.firstTorqueNewtonMeters, computeCrossProduct(firstArm, force));
-            total.secondTorqueNewtonMeters =
-                addVectors(total.secondTorqueNewtonMeters, computeCrossProduct(force, secondPositions[index]));
+            accumulateForce(total, force, firstArm, secondPositions[index]);
         }
     }
     return total;
@@ -104,11 +101,8 @@ InteractionResult sampleSource(const GravityBody& target, const GravityBody& sou
         total.energyJoules += (face ? 0.6 : 1.0) * mass * sample->potentialJoulesPerKilogram;
         const auto force = scaleVector(sample->accelerationMetersPerSecondSquared, (face ? 0.75 : 1.0) * mass);
         const auto arm = face ? addVectors(apex, scaleVector(subtractVectors(position, apex), 0.8)) : position;
-        total.forceOnFirstNewtons = addVectors(total.forceOnFirstNewtons, force);
-        total.firstTorqueNewtonMeters = addVectors(total.firstTorqueNewtonMeters, computeCrossProduct(arm, force));
         // Every central reaction from the continuous source passes through this same quadrature site.
-        total.secondTorqueNewtonMeters =
-            addVectors(total.secondTorqueNewtonMeters, computeCrossProduct(force, addVectors(arm, offset)));
+        accumulateForce(total, force, arm, addVectors(arm, offset));
     }
     return total;
 }
@@ -212,6 +206,13 @@ InteractionResult bodyInteraction(const GravityBody& first, const GravityBody& s
             interactionDifference(coarse, fine, first, second, fine) <= integrationTolerance) {
             return fine;
         }
+    }
+    const auto contact = contactInteraction(first, second);
+    if (!contact) {
+        return std::unexpected(contact.error());
+    }
+    if (*contact) {
+        return **contact;
     }
     // Integrate over the smaller body, resolving the larger source continuously.
     if (second.radiusMeters * (1 + geometryTieMargin) < first.radiusMeters) {

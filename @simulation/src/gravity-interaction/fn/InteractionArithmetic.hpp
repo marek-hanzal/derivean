@@ -27,6 +27,13 @@ inline void accumulateInteraction(GravityInteraction& total, const GravityIntera
         addVectors(total.secondTorqueNewtonMeters, scaleVector(term.secondTorqueNewtonMeters, factor));
 }
 
+inline void accumulateForce(GravityInteraction& total, world::Vector3Double force, world::Vector3Double firstArm,
+                            world::Vector3Double secondArm) {
+    total.forceOnFirstNewtons = addVectors(total.forceOnFirstNewtons, force);
+    total.firstTorqueNewtonMeters = addVectors(total.firstTorqueNewtonMeters, computeCrossProduct(firstArm, force));
+    total.secondTorqueNewtonMeters = addVectors(total.secondTorqueNewtonMeters, computeCrossProduct(force, secondArm));
+}
+
 inline GravityInteraction exchanged(GravityInteraction result) {
     result.forceOnFirstNewtons = scaleVector(result.forceOnFirstNewtons, -1.0);
     std::swap(result.firstTorqueNewtonMeters, result.secondTorqueNewtonMeters);
