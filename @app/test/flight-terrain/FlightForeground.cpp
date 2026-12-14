@@ -93,6 +93,9 @@ void behind(GraphicsDevice& graphics, double foreground, double sign, bool insid
     const auto exact = pixel(renderImage(graphics, view, *exterior, emission), 544, 362);
     const auto cold = pixel(renderImage(graphics, view, *native, emission), 544, 362);
     const auto actual = pixel(renderImage(graphics, view, *combined, emission), 544, 362);
+    if (sign > 0 && inside) {
+        measureDepth(graphics, view, 544, 362);
+    }
     std::printf("[flight-terrain] separated foreground | S01 %.6f m Jolt %.6f m | front red %d rear %d composite %d\n",
                 first, nativeDistance, exact[0], cold[0], actual[0]);
     require(exact[0] > cold[0] && cold[0] > 0, "missing distinct optical controls");

@@ -58,6 +58,9 @@ double checkSlope(GraphicsDevice& graphics, double temperatureKelvin, double edg
         render::prepareFlightTerrain(coverage, selection.visibleRegions, nullptr, exterior.get(), std::array{tile}));
     const auto coarse = renderImage(graphics, view, *exterior, illumination);
     const auto native = renderImage(graphics, view, *detailed, illumination);
+    if (temperatureKelvin == 1800) {
+        measureDepth(graphics, view, 720, 450);
+    }
     const auto isolated =
         checked(render::prepareFlightTerrain(coverage, {}, nullptr, detailed.get(), std::array{tile}));
     const auto page = renderImage(graphics, view, *isolated, illumination);
