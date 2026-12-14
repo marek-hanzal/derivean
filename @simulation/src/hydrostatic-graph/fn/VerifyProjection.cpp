@@ -2,7 +2,6 @@
 #include "hydrostatic-geometry/constant/LayerVolumeTolerance.hpp"
 #include "hydrostatic-material/fn/Material.hpp"
 #include "hydrostatic/fn/PhaseBranches.hpp"
-#include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-field/fn/MaterialField.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
@@ -43,10 +42,14 @@ std::expected<ThermodynamicState, std::string> expectedShell(const RadialShell& 
     return std::move(*state);
 }
 
-std::string comparePoint(const world::MaterialFields& fields, std::size_t point, const ThermodynamicState& actual,
-                         const RadialShell& shell, const ThermodynamicState& expected, double volumeCubicMeters) {
+} // namespace
+
+std::string compareRecoveredPoint(const world::MaterialFields& fields, const world::PointProperties& properties,
+                                  const ThermodynamicState& actual, const RadialShell& shell,
+                                  const ThermodynamicState& expected, double share, double expectedEnergyJoules) {
+    const auto point = properties.point;
     const auto components = world::pointComponents(fields, point);
-    const double share = volumeCubicMeters / shell.volumeCubicMeters;
+    const double volumeCubicMeters = properties.volumeCubicMeters;
     if (components.size() != shell.components.size() || actual.components.size() != components.size() ||
         expected.components.size() != components.size() ||
         fields.momentumKilogramMetersPerSecond.at(point) != world::Vector3Double{}) {
@@ -55,14 +58,13 @@ std::string comparePoint(const world::MaterialFields& fields, std::size_t point,
     if (actual.purpose != thermodynamics::EvaluationPurpose::occupiedVolume ||
         actual.volumeCubicMeters != volumeCubicMeters ||
         actual.internalEnergyJoules != fields.internalEnergyJoules.at(point) ||
-        actual.internalEnergyJoules != share * shell.internalEnergyJoules) {
+        actual.internalEnergyJoules != expectedEnergyJoules) {
         return std::format(
             "occupied inventory mismatch, recovered {:.17g} m³, {:.17g} J, expected {:.17g} m³, {:.17g} J",
-            actual.volumeCubicMeters, actual.internalEnergyJoules, volumeCubicMeters,
-            share * shell.internalEnergyJoules);
+            actual.volumeCubicMeters, actual.internalEnergyJoules, volumeCubicMeters, expectedEnergyJoules);
     }
 
-    const double density = world::componentMassKilograms(components) / volumeCubicMeters;
+    const double density = properties.densityKilogramsPerCubicMeter;
     if (actual.densityKilogramsPerCubicMeter != density) {
         return std::format("S04 recovered {:.17g} kg/m³, expected {:.17g} kg/m³ from S01",
                            actual.densityKilogramsPerCubicMeter, density);
@@ -70,8 +72,9 @@ std::string comparePoint(const world::MaterialFields& fields, std::size_t point,
     // S04 inverse regression budgets, independent of the radial tolerance and force discretization.
     if (!(std::abs(actual.pressurePascals - expected.pressurePascals) <= 0.05 &&
           std::abs(actual.temperatureKelvin - expected.temperatureKelvin) <= 1.e-6)) {
-        return std::format("S04 recovered {:.17g} Pa, {:.17g} K outside 0.05 Pa or 1e-6 K", actual.pressurePascals,
-                           actual.temperatureKelvin);
+        return std::format("S04 recovered {:.17g} Pa, {:.17g} K, expected {:.17g} Pa, {:.17g} K within 0.05 Pa, 1e-6 K",
+                           actual.pressurePascals, actual.temperatureKelvin, expected.pressurePascals,
+                           expected.temperatureKelvin);
     }
     for (std::size_t index = 0; index < components.size(); ++index) {
         const auto& source = shell.components[index];
@@ -102,7 +105,6 @@ std::string comparePoint(const world::MaterialFields& fields, std::size_t point,
     }
     return {};
 }
-} // namespace
 
 std::expected<void, std::string> verifyProjection(const world::MaterialFields& fields,
                                                   std::span<const ThermodynamicState> recovered,
@@ -128,8 +130,11 @@ std::expected<void, std::string> verifyProjection(const world::MaterialFields& f
             }
             world::CompensatedSum occupied;
             while (point < recovered.size() && layerByPoint[point] == index) {
-                const double volume = world::materialVolumeCubicMeters(fields.extents[point]);
-                if (auto reason = comparePoint(fields, point, recovered[point], shell, *expected, volume);
+                const auto properties = world::pointProperties(fields, static_cast<std::uint32_t>(point));
+                const double volume = properties.volumeCubicMeters;
+                const double share = volume / shell.volumeCubicMeters;
+                if (auto reason = compareRecoveredPoint(fields, properties, recovered[point], shell, *expected, share,
+                                                        share * shell.internalEnergyJoules);
                     !reason.empty()) {
                     return std::unexpected(std::format("{} at point {} {}", reason, point, shellLocation(shell)));
                 }

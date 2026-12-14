@@ -5,7 +5,8 @@
 namespace derivean::simulation::hydrostatic {
 struct HydrostaticBalance {
     gravity::GravityMechanics mechanics;
-    // Inward pressure traction integrated over all four faces, in S01 point order.
+    // Point order. S06 uses face traction. S07 uses mass times the mean S10 pressure acceleration.
+    // Its residual uses the matching projected gravity, while mechanics retains the raw integrals.
     std::vector<world::Vector3Double> pressureForcesNewtons;
     BalanceDiagnostics diagnostics;
 };
