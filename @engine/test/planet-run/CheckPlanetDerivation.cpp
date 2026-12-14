@@ -4,6 +4,7 @@
 #include "motion-accuracy-edge/fn/ContactRefinements.hpp"
 #include "planet-run/fn/PlanetDerivation.hpp"
 #include "planet-run/schema/PlanetBindings.hpp"
+#include "planet-run/schema/PlanetQueue.hpp"
 #include "refinement-execution/fn/BeginRefinementSample.hpp"
 #include <array>
 #include <cmath>
@@ -66,6 +67,9 @@ auto beginDerivedAttempt(seededPlanet::Store& store, const planetRun::Snapshot& 
     auto derivation = planetRun::planetDerivation(planetRun::Snapshot{coarse}, cancellation);
     switch (fault) {
     case Fault::none:
+        // Force an S10 cut on the same root for which S09e requests a spatial split.
+        derivation.motionLimits.maximumSubstepSeconds = 3;
+        break;
     case Fault::cancelledAfterRepair:
         break;
     case Fault::missingLayers:
@@ -100,8 +104,32 @@ void pauseAfterRepair(auto& attempt, WorkQueue& queue, const seededPlanet::Store
                 attempt.working->matter->fields->revision == original.revision &&
                 attempt.working->matter->fields->extents.size() > original.extents.size() &&
                 attempt.counts.spatialRepairs == 1 && attempt.counts.refinedParents >= 2 && !attempt.published &&
-                attempt.store.read() == unrefined,
+                attempt.counts.subdivisions == 0 && !attempt.bindings.stage &&
+                attempt.bindings.history.report.rejectedSubsteps == 0 && attempt.store.read() == unrefined,
             "a private repair must divide the incident parents and keep the original store boundary");
+}
+
+void cancelAfterCut(seededPlanet::Store& store, const planetRun::Snapshot& coarse, WorkQueue& workers) {
+    const auto unrefined = store.read();
+    std::stop_source cancellation;
+    auto attempt = beginDerivedAttempt(store, coarse, Fault::none, cancellation.get_token());
+    pauseAfterRepair(attempt, workers, unrefined);
+    const auto remapped = attempt.working->matter;
+    planetRun::PlanetQueue queue{workers, cancellation.get_token()};
+    while (!attempt.counts.subdivisions) {
+        const auto result = execution::executeSample(attempt, queue, 1);
+        require(result == execution::ExecutionStatus::paused,
+                result ? "expected a motion cut on the refined mesh" : result.error().reason);
+    }
+    require(attempt.bindings.stage && attempt.bindings.stage->matter == remapped &&
+                attempt.bindings.history.report.rejectedSubsteps == 1 && attempt.counts.acceptedIntervals == 0,
+            "first motion cut retained the wrong mesh or charged the wrong trial");
+    const auto pending = attempt.groups.at(0).roots.at(0).interval;
+    cancellation.request_stop();
+    const auto result = execution::executeSample(attempt, queue);
+    require(!result && result.error().reason.contains("cancelled") && result.error().occurrence.interval == pending &&
+                !attempt.working && !attempt.lease && !attempt.published && store.read() == unrefined,
+            "cancellation after a motion cut lost the pending interval or changed the public boundary");
 }
 
 void checkDerivedRejection(seededPlanet::Store& store, const planetRun::Snapshot& coarse, WorkQueue& queue, Fault fault,
@@ -136,6 +164,7 @@ void checkPlanetDerivation(const planetRun::Snapshot& coarse) {
         checkDerivedRejection(store, coarse, queue, invalidEnergy, "gravitational potential energy");
     }
 
+    cancelAfterCut(store, coarse, queue);
     auto control = beginDerivedAttempt(store, coarse, Fault::none);
     pauseAfterRepair(control, queue, unrefined);
     auto foreign = beginDerivedAttempt(store, coarse, Fault::foreignMatter);
@@ -150,9 +179,19 @@ void checkPlanetDerivation(const planetRun::Snapshot& coarse) {
                 control.published->time == control.targetTime && control.bindings.stage &&
                 control.bindings.stage->material.states.size() == control.published->matter->fields->extents.size() &&
                 control.bindings.stage->gravity.mechanics.volumes.size() == control.bindings.layerByPoint.size() &&
-                control.bindings.remapAllowanceJoules.has_value(),
+                control.bindings.remapAllowanceJoules.has_value() && control.counts.spatialRepairs == 1 &&
+                control.counts.subdivisions > 0 &&
+                control.counts.acceptedIntervals == control.counts.subdivisions + 1 &&
+                control.bindings.history.report.rejectedSubsteps == control.counts.subdivisions &&
+                control.bindings.history.coveredSeconds ==
+                    control.targetTime.elapsedSeconds - unrefined->time.elapsedSeconds,
             result ? "surviving planet attempt did not publish the sample and both derived columns"
                    : result.error().reason);
-    std::puts("S09h | private refinement, S04/S05 rollback, foreign source and input lifetime PASS");
+    // Two S05 integration bounds, S09e restriction and summation roundoff (docs/planet-adaptation.md).
+    constexpr double relativeAllowance = 2 * 1e-4 + 1e-10 + 1024 * std::numeric_limits<double>::epsilon();
+    const double expectedJoules = relativeAllowance * std::abs(coarse.mechanics.potentialEnergyJoules);
+    compare(*control.bindings.remapAllowanceJoules, expectedJoules, "S09e gravitational remap allowance J");
+    std::printf("S09h | private refinement, remap allowance %.17g J, %llu cuts, rollback and foreign source PASS\n",
+                expectedJoules, static_cast<unsigned long long>(control.counts.subdivisions));
 }
 } // namespace derivean::engine::test::planetChecks
