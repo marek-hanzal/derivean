@@ -6,32 +6,61 @@
 
 namespace derivean::engine::test {
 namespace {
-bool rejectsSingleShell(hydrostatic::Store& store, WorkQueue& workers) {
+namespace controls = simulation::test::initialControls;
+
+bool rejectsUnsupported(hydrostatic::Store& store, WorkQueue& workers, simulation::initialPlanet::Parameters parameters,
+                        std::size_t shellCount, std::size_t checkShellCount) {
     const auto base = store.read();
     const auto revision = base ? base->matter->fields->revision : 0;
-    const auto result = initialPlanet::initializePlanet(store, base, workers, 1,
-                                                        simulation::test::initialControls::original, 1, 1, 0., 1. / 6);
+    const auto result = initialPlanet::initializePlanet(store, base, workers, 1, parameters, shellCount, 1, 0., 1. / 6);
     const auto current = store.read();
     const auto nextRevision = current ? current->matter->fields->revision : 0;
+    const auto inputs = controls::describe(parameters, shellCount);
     if (result) {
-        std::fprintf(stderr,
-                     "S07 one shell, 1 M, 2400 K | revision %llu -> %llu, %zu points, center %.17g Pa, "
-                     "force residual %.17g, expected rejection before publication\n",
-                     static_cast<unsigned long long>(revision), static_cast<unsigned long long>(nextRevision),
-                     result->planet.sample->matter->fields->extents.size(),
-                     result->planet.radial.centralPressurePascals,
-                     result->planet.balance.diagnostics.maximumRelativeForceResidual);
+        std::fprintf(
+            stderr,
+            "S07 %s | revision %llu -> %llu, %zu points, center %.17g Pa, "
+            "force residual %.17g, expected rejection before publication\n",
+            inputs.c_str(), static_cast<unsigned long long>(revision), static_cast<unsigned long long>(nextRevision),
+            result->planet.sample->matter->fields->extents.size(), result->planet.radial.centralPressurePascals,
+            result->planet.balance.diagnostics.maximumRelativeForceResidual);
         return false;
     }
     const auto& failure = result.error();
-    require(failure.occurrence.node == simulation::graph::noIndex && failure.reason.contains("shell"), failure.reason);
-    std::printf("S07 one shell, revision %llu retained | %s\n", static_cast<unsigned long long>(revision),
-                failure.reason.c_str());
-    return current == base && nextRevision == revision;
+    const auto& reason = failure.reason;
+    if (shellCount == 1) {
+        require(failure.occurrence.node == simulation::graph::noIndex && reason.contains("shell"), reason);
+    } else {
+        require(reason.contains(std::format("selected {} shells", shellCount)) &&
+                    reason.contains(std::format("check {} shells", checkShellCount)) &&
+                    reason.contains("outside occupied range") && reason.contains("component 3") &&
+                    reason.contains("q=[0,") && reason.contains(" Pa"),
+                inputs + " | " + reason);
+    }
+    require(current == base && nextRevision == revision, inputs + " changed the retained sample");
+    std::printf("S07 %s, revision %llu retained | %s\n", inputs.c_str(), static_cast<unsigned long long>(revision),
+                reason.c_str());
+    return true;
+}
+
+void checkUnsupportedProfiles(const hydrostatic::Store::Sample& sample, WorkQueue& workers) {
+    // Use independent stores so a spurious publication exposes every failing input and revision.
+    const auto rejectsBoth = [&](simulation::initialPlanet::Parameters parameters, std::size_t shellCount,
+                                 std::size_t checkShellCount) {
+        hydrostatic::Store empty;
+        hydrostatic::Store populated(sample);
+        const bool rejectedFirst = rejectsUnsupported(empty, workers, parameters, shellCount, checkShellCount);
+        const bool rejectedReplacement =
+            rejectsUnsupported(populated, workers, parameters, shellCount, checkShellCount);
+        return rejectedFirst && rejectedReplacement;
+    };
+    const bool single = rejectsBoth(controls::original, 1, 0);
+    const bool hot = rejectsBoth({controls::original.massKilograms, 0.30, 0.70, 2500}, 2, 4);
+    const bool enriched = rejectsBoth({0.90 * controls::original.massKilograms, 0.31, 0.69, 2400}, 4, 16);
+    require(single && hot && enriched, "S07 unsupported profiles must leave empty and populated stores unchanged");
 }
 
 void checkRejectedScenarios(hydrostatic::Store& store, WorkQueue& workers) {
-    namespace controls = simulation::test::initialControls;
     const auto base = store.read();
     const auto revision = base ? base->matter->fields->revision : 0;
     const auto reject = [&](simulation::initialPlanet::Parameters parameters, std::string_view expected) {
@@ -59,10 +88,8 @@ void checkRejectedScenarios(hydrostatic::Store& store, WorkQueue& workers) {
 
 void checkInitialBalance(hydrostatic::Store& store, WorkQueue& workers, const hydrostatic::Initialization& initial,
                          const simulation::hydrostatic::RadialInput& input, double forceLimit) {
+    checkUnsupportedProfiles(*initial.sample, workers);
     hydrostatic::Store empty;
-    const bool rejectedFirst = rejectsSingleShell(empty, workers);
-    const bool rejectedReplacement = rejectsSingleShell(store, workers);
-    require(rejectedFirst && rejectedReplacement, "S07 one shell must leave empty and populated stores unchanged");
     checkRejectedScenarios(empty, workers);
     checkRejectedScenarios(store, workers);
     const auto& fields = *initial.sample->matter->fields;
