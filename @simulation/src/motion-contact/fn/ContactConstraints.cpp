@@ -60,23 +60,37 @@ bool incoming(const CornerPaths& paths, const ContactConstraint& loads) {
 std::expected<void, MotionError> extendSupport(const CornerPaths& paths, const MotionContact& contact,
                                                std::span<const world::MaterialVolume> start,
                                                std::span<const world::MaterialVolume> end,
-                                               world::moving::ContactInstant& instant,
+                                               const world::moving::ContactInstant& instant,
                                                std::vector<ContactConstraint>& rows) {
     const auto sites = world::moving::projectedContactSites(paths, instant);
-    const auto support = instant;
+    auto candidate = instant;
     std::vector<ContactConstraint> projected;
     for (const auto& [first, second] : sites) {
-        instant.secondOffsetMeters = world::faceDifference(second, first);
-        const auto loads = contactLoads(start, end, contact, first, instant);
+        candidate.secondOffsetMeters = world::faceDifference(second, first);
+        const auto loads = contactLoads(start, end, contact, first, candidate);
         if (!loads) {
             return std::unexpected(loads.error());
         }
-        if (*loads && incoming(paths, **loads) && supported(paths, **loads, support) &&
+        if (*loads && incoming(paths, **loads) && supported(paths, **loads, instant) &&
             std::ranges::find(projected, **loads) == projected.end()) {
             projected.push_back(**loads);
         }
     }
     if (projected.size() < 2) {
+        // At a point, the two incident corners can support a common axis despite
+        // a sub-spacing shift of the incident face. Check both witnesses separately.
+        if (incoming(paths, rows.front())) {
+            const auto corner = world::moving::cornerContactCandidate(paths, instant);
+            if (corner) {
+                const auto loads = contactLoads(start, end, contact, corner->positionMeters, *corner);
+                if (!loads) {
+                    return std::unexpected(loads.error());
+                }
+                if (*loads && incoming(paths, **loads)) {
+                    rows.assign(2, **loads);
+                }
+            }
+        }
         return {};
     }
     // A tilted feature can have distinct offsets at the two ends of the same unresolved edge.
@@ -162,7 +176,7 @@ std::expected<std::vector<ContactConstraint>, MotionError> contactConstraints(
     if (trajectoryEnd.empty()) {
         trajectoryEnd = extents;
     }
-    auto& polygon = (*support)->polygonMeters;
+    auto polygon = (*support)->polygonMeters;
     std::ranges::sort(polygon);
     polygon.erase(std::unique(polygon.begin(), polygon.end()), polygon.end());
     polygon.insert(polygon.begin(), (*support)->positionMeters);
