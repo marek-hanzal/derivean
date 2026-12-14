@@ -1,5 +1,8 @@
 #include "ui/service/DiagnosticHud.hpp"
 
+#include "ui/planet/fn/Elements.hpp"
+#include "ui/planet/fn/PlanetForm.hpp"
+
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/Event.h>
@@ -37,6 +40,8 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
         return false;
     }
 
+    interactive_ = graphicsDevice.windowHandle() != nullptr;
+    systemBackend_.setWindow(graphicsDevice.windowHandle());
     Rml::SetSystemInterface(&systemBackend_);
     Rml::SetFileInterface(&fileBackend_);
     Rml::SetRenderInterface(&renderBackend_);
@@ -69,23 +74,18 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
         shutdown();
         return false;
     }
-    for (const auto* identifier : {"inspect", "quit", "details", "connection", "renderer", "actions"}) {
-        if (!document_->GetElementById(identifier)) {
-            shutdown();
-            return false;
-        }
-    }
     const auto* driver = SDL_GetGPUDeviceDriver(graphicsDevice.deviceHandle());
-    document_->GetElementById("renderer")->SetInnerRML(driver ? driver : "Unknown");
-    document_->GetElementById("connection")->SetInnerRML(localControl ? "Listening" : "Off");
-    if (graphicsDevice.windowHandle()) {
-        for (const auto* identifier : {"inspect", "quit"}) {
-            document_->GetElementById(identifier)->AddEventListener(Rml::EventId::Click, this);
-        }
-    } else {
-        document_->GetElementById("actions")->SetProperty("display", "none");
+    label(*document_, "renderer", driver ? driver : "Unknown");
+    label(*document_, "connection", localControl ? "Listening" : "Off");
+    if (interactive_) {
+        document_->AddEventListener(Rml::EventId::Click, this);
+        document_->AddEventListener(Rml::EventId::Change, this);
+        openForm(*document_, {}, false);
     }
-    showInspector(inspectorVisible);
+    inspectorVisible_ = inspectorVisible;
+    setupVisible_ = interactive_;
+    updateLayout();
+    updateFeedback();
     document_->Show();
     return true;
 }
@@ -93,6 +93,7 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
 void DiagnosticHud::shutdown() noexcept {
     if (document_ != nullptr) {
         document_->Close();
+        systemBackend_.DeactivateKeyboard();
         document_ = nullptr;
     }
     if (context_ != nullptr) {
@@ -120,67 +121,7 @@ void DiagnosticHud::resizeViewport(std::uint32_t viewportWidthPixels, std::uint3
         context_->SetDimensions(
             Rml::Vector2i(static_cast<int>(viewportWidthPixels_), static_cast<int>(viewportHeightPixels_)));
         context_->SetDensityIndependentPixelRatio(displayDensityScale_);
-    }
-}
-
-void DiagnosticHud::showInspector(bool visible) {
-    inspectorVisible_ = visible;
-    document_->GetElementById("details")->SetProperty("display", visible ? "block" : "none");
-    document_->GetElementById("inspect")->SetInnerRML(visible ? "Hide inspector   [I]" : "Open inspector   [I]");
-}
-
-void DiagnosticHud::ProcessEvent(Rml::Event& event) {
-    if (event.GetCurrentElement()->GetId() == "inspect") {
-        showInspector(!inspectorVisible_);
-    } else {
-        running_ = false;
-    }
-}
-
-void DiagnosticHud::movePointer(float horizontal, float vertical) {
-    context_->ProcessMouseMove(static_cast<int>(std::lround(horizontal * displayDensityScale_)),
-                               static_cast<int>(std::lround(vertical * displayDensityScale_)), 0);
-}
-
-void DiagnosticHud::handleEvent(const SDL_Event& event) {
-    switch (event.type) {
-    case SDL_EVENT_QUIT:
-    case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
-        running_ = false;
-        break;
-    case SDL_EVENT_KEY_DOWN:
-        if (!event.key.repeat) {
-            if (event.key.key == SDLK_I) {
-                showInspector(!inspectorVisible_);
-            } else if (event.key.key == SDLK_ESCAPE) {
-                running_ = false;
-            }
-        }
-        break;
-    case SDL_EVENT_MOUSE_MOTION:
-        movePointer(event.motion.x, event.motion.y);
-        break;
-    case SDL_EVENT_MOUSE_BUTTON_DOWN:
-    case SDL_EVENT_MOUSE_BUTTON_UP:
-        if (event.button.button == SDL_BUTTON_LEFT) {
-            movePointer(event.button.x, event.button.y);
-            if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
-                context_->ProcessMouseButtonDown(0, 0);
-            } else {
-                context_->ProcessMouseButtonUp(0, 0);
-            }
-        }
-        break;
-    case SDL_EVENT_WINDOW_MOUSE_LEAVE:
-        context_->ProcessMouseLeave();
-        break;
-    case SDL_EVENT_WINDOW_FOCUS_LOST:
-        context_->ProcessMouseMove(-1, -1, 0);
-        context_->ProcessMouseButtonUp(0, 0);
-        context_->ProcessMouseLeave();
-        break;
-    default:
-        break;
+        updateLayout();
     }
 }
 
