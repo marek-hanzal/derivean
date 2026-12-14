@@ -49,7 +49,7 @@ void checkRetry(const Store::Sample& initial) {
     engine::refinement::RefinementLimits limits;
     limits.budget.work = 0;
     auto overBudget = beginLaneStep(store, {requireLaneRefinement(0), {}}, 1, limits);
-    rejected(store, base, overBudget, queue, "limit");
+    rejected(store, base, overBudget, queue, "mandatory refinement group exceeds the remaining work or state budget");
 
     engine::refinement::RefinementLimits evaluationLimit;
     evaluationLimit.maximumEvaluations = 2;
