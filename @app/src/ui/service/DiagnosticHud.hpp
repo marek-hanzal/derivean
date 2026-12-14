@@ -94,6 +94,7 @@ class DiagnosticHud final : public Rml::EventListener {
     void handleKeyboard(const SDL_KeyboardEvent& event);
     void handlePointer(const SDL_Event& event);
     void rotate(double horizontalRadians, double verticalRadians);
+    void panLocalTerrain(double horizontalPixels, double verticalPixels);
     void zoom(double factor);
     void selectPlace(float horizontal, float vertical);
 
@@ -101,7 +102,9 @@ class DiagnosticHud final : public Rml::EventListener {
     bool setupVisible_ = false;
     bool helpVisible_ = false;
     bool globeAvailable_ = false;
-    bool rotating_ = false;
+    bool localTerrainVisible_ = false;
+    bool dragging_ = false;
+    bool panning_ = false;
     std::optional<SDL_FPoint> dragOrigin_;
     SDL_FPoint lastPosition_{};
     std::uint64_t displayedRun_ = 0;

@@ -30,12 +30,18 @@ void DiagnosticHud::handlePointer(const SDL_Event& event) {
         movePointer(point.x, point.y);
         if (dragOrigin_) {
             if (std::hypot(point.x - dragOrigin_->x, point.y - dragOrigin_->y) > 3) {
-                rotating_ = true;
+                dragging_ = true;
             }
-            if (rotating_) {
-                const auto viewport = planetViewport();
-                const double radians = std::numbers::pi * displayDensityScale_ / std::min(viewport.w, viewport.h);
-                rotate((lastPosition_.x - point.x) * radians, (point.y - lastPosition_.y) * radians);
+            if (dragging_) {
+                const double horizontalPixels = (lastPosition_.x - point.x) * displayDensityScale_;
+                const double verticalPixels = (point.y - lastPosition_.y) * displayDensityScale_;
+                if (panning_) {
+                    panLocalTerrain(horizontalPixels, verticalPixels);
+                } else {
+                    const auto viewport = planetViewport();
+                    const double radiansPerPixel = std::numbers::pi / std::min(viewport.w, viewport.h);
+                    rotate(horizontalPixels * radiansPerPixel, verticalPixels * radiansPerPixel);
+                }
                 lastPosition_ = point;
             }
         }
@@ -46,7 +52,8 @@ void DiagnosticHud::handlePointer(const SDL_Event& event) {
             if (overPlanet()) {
                 document_->Focus();
                 dragOrigin_ = lastPosition_ = point;
-                rotating_ = false;
+                dragging_ = false;
+                panning_ = planet_ && planet_->localTerrainActive() && (SDL_GetModState() & SDL_KMOD_SHIFT);
             } else {
                 const auto* hover = context_->GetHoverElement();
                 if (event.button.clicks > 1 && hover && hover->IsClassSet("single")) {
@@ -56,7 +63,7 @@ void DiagnosticHud::handlePointer(const SDL_Event& event) {
             }
         } else if (dragOrigin_) {
             dragOrigin_.reset();
-            if (!rotating_ && overPlanet()) {
+            if (!dragging_ && !panning_ && overPlanet()) {
                 selectPlace(point.x, point.y);
             }
         } else {

@@ -2,6 +2,7 @@
 #include "planet/service/PlanetControl.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/service/DiagnosticHud.hpp"
+#include <algorithm>
 #include <numbers>
 
 namespace derivean::application::ui {
@@ -19,6 +20,8 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
             showHelp(false);
         } else if (setupVisible_ && displayedRun_) {
             showSetup(false);
+        } else if (planet_ && planet_->localTerrainActive()) {
+            activate("localTerrain");
         } else {
             requestQuit();
         }
@@ -61,6 +64,16 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
                               : event.scancode == SDL_SCANCODE_2 ? SDLK_2
                               : event.scancode == SDL_SCANCODE_5 ? SDLK_5
                                                                  : key;
+        const bool localTerrain = planet_->localTerrainActive();
+        const auto moveCamera = [&](double horizontal, double vertical) {
+            if (localTerrain && (event.mod & SDL_KMOD_SHIFT)) {
+                const auto viewport = planetViewport();
+                const double panPixels = std::min(viewport.w, viewport.h) / 8.0;
+                panLocalTerrain(horizontal * panPixels, vertical * panPixels);
+            } else {
+                rotate(horizontal * turn, vertical * turn);
+            }
+        };
         switch (shortcut) {
         case SDLK_N:
             showSetup(true);
@@ -87,29 +100,38 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
             }
             break;
         }
+        case SDLK_V:
+            activate("localTerrain");
+            break;
         case SDLK_S:
-            activate(planet_->view().section ? "surface" : "section");
+            if (!localTerrain) {
+                activate(planet_->view().section ? "surface" : "section");
+            }
             break;
         case SDLK_L:
-            activate("nextLayer");
+            if (!localTerrain) {
+                activate("nextLayer");
+            }
             break;
         case SDLK_R:
-            activate("resetView");
+            if (!localTerrain) {
+                activate("resetView");
+            }
             break;
         case SDLK_D:
             activate("daylight");
             break;
         case SDLK_LEFT:
-            rotate(-turn, 0);
+            moveCamera(-1, 0);
             break;
         case SDLK_RIGHT:
-            rotate(turn, 0);
+            moveCamera(1, 0);
             break;
         case SDLK_UP:
-            rotate(0, turn);
+            moveCamera(0, 1);
             break;
         case SDLK_DOWN:
-            rotate(0, -turn);
+            moveCamera(0, -1);
             break;
         case SDLK_PLUS:
         case SDLK_EQUALS:
