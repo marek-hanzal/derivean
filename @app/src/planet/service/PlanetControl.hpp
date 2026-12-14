@@ -3,6 +3,7 @@
 #include "camera/schema/FlightState.hpp"
 #include "planet-storage/service/PlanetStorage.hpp"
 #include "planet/fn/PlanetSource.hpp"
+#include "planet/map/schema/MapState.hpp"
 #include "planet/schema/PlanetFrame.hpp"
 #include "planet/schema/PlanetSlotDirectories.hpp"
 #include "planet/service/LocalTerrainControl.hpp"
@@ -53,6 +54,8 @@ class PlanetControl final {
     [[nodiscard]] Result enterFlight();
     [[nodiscard]] Result moveFlight(const engine::camera::FlightMotion& motion);
     [[nodiscard]] bool flightActive() const;
+    [[nodiscard]] Result toggleMap();
+    [[nodiscard]] bool mapActive() const;
     void leaveLocalTerrain();
     [[nodiscard]] bool localTerrainActive() const;
     [[nodiscard]] Result orbitLocalTerrain(double horizontalRadians, double verticalRadians);
@@ -93,6 +96,7 @@ class PlanetControl final {
     engine::planetStorage::PlanetStorage storage_;
     LocalTerrainControl localTerrain_;
     std::optional<engine::camera::FlightState> flight_;
+    MapState map_;
     std::expected<PlanetSlotDirectories, std::string> directories_ = std::unexpected("Planet storage is unavailable");
     std::uint64_t viewRunIdentity_ = 0;
     engine::planetView::View view_;

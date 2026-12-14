@@ -29,6 +29,7 @@ PlanetControl::Result PlanetControl::enterFlight() {
     if (auto entered = localTerrain_.enter(*site, viewport(), view_.daylight); !entered) {
         return entered;
     }
+    map_ = {};
     flight_ = *initial;
     prepared_.reset();
     submitted_.reset();
