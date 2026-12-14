@@ -4,9 +4,7 @@
 namespace derivean::simulation::test::hydrostaticSpatial {
 // Each layer has constant density. Its S01 exterior and oppositely oriented interior faces are the
 // source for the independent S05 boundary integral. No radius or radial density enters this reference.
-inline world::Vector3Double boundaryField(const world::MaterialFields& fields, std::size_t faces,
-                                          world::Vector3Double positionMeters, unsigned panels) {
-    world::Vector3Double acceleration{};
+inline void forEachSource(const world::MaterialFields& fields, std::size_t faces, const auto& visit) {
     const auto volumes = std::span(fields.extents);
     for (std::size_t first = 0; first < volumes.size();) {
         const auto shape = first == 0 ? gravitySpheres::Shape::solid : gravitySpheres::Shape::shell;
@@ -15,10 +13,18 @@ inline world::Vector3Double boundaryField(const world::MaterialFields& fields, s
         const auto surface = gravitySpheres::boundary(layer, shape);
         const double density =
             world::pointProperties(fields, static_cast<std::uint32_t>(first)).densityKilogramsPerCubicMeter;
-        const auto reference = gravitySpheres::shapeSample(surface, density, positionMeters, panels);
-        acceleration = addVectors(acceleration, reference.accelerationMetersPerSecondSquared);
+        visit(surface, density);
         first += count;
     }
+}
+
+inline world::Vector3Double boundaryField(const world::MaterialFields& fields, std::size_t faces,
+                                          world::Vector3Double positionMeters, unsigned panels) {
+    world::Vector3Double acceleration{};
+    forEachSource(fields, faces, [&](gravitySpheres::Surface surface, double density) {
+        const auto reference = gravitySpheres::shapeSample(surface, density, positionMeters, panels);
+        acceleration = addVectors(acceleration, reference.accelerationMetersPerSecondSquared);
+    });
     return acceleration;
 }
 
