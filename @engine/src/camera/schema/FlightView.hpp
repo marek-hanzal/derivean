@@ -18,6 +18,7 @@ struct FlightView {
     double farMeters;
     FlightViewport viewport;
     double speedMetersPerSecond = 1;
+    double pitchRadians = 0;
 
     bool operator==(const FlightView&) const = default;
 };

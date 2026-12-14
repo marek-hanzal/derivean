@@ -76,6 +76,8 @@ void checkControls() {
     const auto anchor = world::addVectors(initial.eyeMeters, world::scaleVector(flightForward(initial), 1.5));
     compare(difference(anchor, site.surfaceMeters), 0, "selected surface at flight entry [m]", 2e-9);
     const auto down = checked(moveFlight(initial, {}, {.lookUpRadians = -4, .speedDoublings = -100}));
+    require(flightState(checked(projectFlight(down, revision, {0, 0, 1280, 720}))) == down,
+            "lost nadir heading on return");
     const auto closer = checked(moveFlight(down, {}, {.forward = 1, .elapsedSeconds = 1}));
     compare(difference(closer.eyeMeters, down.eyeMeters), voxelGrid::VoxelEdgeMeters / 8, "fine descent [m]", 2e-9);
     const auto raised = checked(moveFlight(closer, {}, {.speedDoublings = 100, .outward = 1, .elapsedSeconds = 1}));
@@ -116,9 +118,9 @@ void checkPixels(FlightViewport viewport) {
     const auto width = viewport.widthPixels;
     const auto height = viewport.heightPixels;
     const auto center = checked(cameraRay(view, 0.5, 0.5));
-    require(view.revision == revision && view.speedMetersPerSecond == state.speedMetersPerSecond &&
-                view.viewport == viewport && !pixelRay(view, width, 0) && !pixelRay(view, 0, height) &&
-                !cameraRay(view, 0.5, -0.01) && !clipPosition(view, view.eyeMeters),
+    require(view.revision == revision && flightState(view) == state && view.viewport == viewport &&
+                !pixelRay(view, width, 0) && !pixelRay(view, 0, height) && !cameraRay(view, 0.5, -0.01) &&
+                !clipPosition(view, view.eyeMeters),
             "lost clock, viewport or ray limits");
     compare(difference(center.direction, view.forward), 0, "optical axis", 1e-15);
     const auto eye = narrow(world::subtractVectors(view.eyeMeters, view.originMeters));

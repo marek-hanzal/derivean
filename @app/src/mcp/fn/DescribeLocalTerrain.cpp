@@ -48,6 +48,7 @@ json describeFlight(const engine::camera::FlightView& flight) {
             {"up", coordinates(flight.up)},
             {"outward", coordinates(flight.outward)},
             {"speedMetersPerSecond", flight.speedMetersPerSecond},
+            {"pitchRadians", flight.pitchRadians},
             {"nearMeters", flight.nearMeters},
             {"farMeters", flight.farMeters},
             {"tangentHalfVertical", flight.tangentHalfVertical},
