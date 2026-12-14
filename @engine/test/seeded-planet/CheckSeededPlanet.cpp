@@ -115,28 +115,34 @@ Initialization measure(Grid grid, std::size_t threads, Settings settings,
 }
 
 void checkForceLimit(Grid grid, const initialPlanet::Initialization& initial) {
-    initialPlanet::Store store(*initial.planet.sample);
+    seededPlanet::Store store(*initial.planet.sample);
     WorkQueue workers{2};
-    const auto& diagnostics = initial.planet.balance.diagnostics;
-    const auto limit = diagnostics.maximumRelativeForceResidual;
+    const auto& balance = initial.planet.balance;
+    require(balance.corners.has_value(), "S07 missing acceleration limit");
+    const auto corner = balance.corners->maximumRelativeResidual;
+    const auto volume = balance.diagnostics.maximumRelativeForceResidual;
+    const auto limit = std::max(corner, volume);
     const auto replace = [&](double maximum) {
-        return initialPlanet::initializePlanet(store, store.read(), workers, stepCount, initial.parameters, grid.shells,
-                                               grid.refinements, 0, maximum);
+        return seededPlanet::initializePlanet(store, store.read(), workers, stepCount, initial.parameters, grid.shells,
+                                              grid.refinements, 0, maximum, {42});
     };
     const auto accepted = replace(limit);
     if (!accepted) {
-        throw std::runtime_error("S07 force residual on its limit was rejected | " + accepted.error().reason);
+        throw std::runtime_error("S08 force residual on its limit was rejected | " + accepted.error().reason);
     }
     const auto retained = store.read();
-    require(retained == accepted->planet.sample && retained->matter->fields->revision == 2,
-            "S07 replacement did not publish at the force limit");
+    require(retained == accepted->sample && retained->matter->fields->revision == 2,
+            "S08 replacement did not publish at the force limit");
     const auto lower = std::nextafter(limit, 0.);
     const auto rejected = replace(lower);
-    require(!rejected && store.read() == retained &&
-                rejected.error().reason.contains(std::format("relative force residual {} exceeds {} at point {}", limit,
-                                                             lower, diagnostics.worstPoint)),
-            rejected ? "S07 published below the measured force limit" : rejected.error().reason);
-    std::printf("S07 force boundary | accepted %.17g, retained revision 2 at %.17g | %s\n", limit, lower,
+    const auto expected =
+        corner > volume
+            ? std::format("corner residual {} exceeds {} at point {} corner {}", corner, lower,
+                          balance.corners->worstPoint, balance.corners->worstCorner)
+            : std::format("force residual {} exceeds {} at point {}", volume, lower, balance.diagnostics.worstPoint);
+    require(!rejected && store.read() == retained && rejected.error().reason.contains(expected),
+            rejected ? "S08 published below the measured force limit" : rejected.error().reason);
+    std::printf("S08 force boundary | accepted %.17g, retained revision 2 at %.17g | %s\n", limit, lower,
                 rejected.error().reason.c_str());
 }
 

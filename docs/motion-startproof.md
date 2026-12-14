@@ -37,8 +37,10 @@ conditions enter this check. [Benjelloun §4, equations 22–27](credits.md#equi
 give additive volumes, energies and entropy at common pressure and temperature for immiscible
 constituents. The hot material uses the [S04 component laws](initial-reference.md#thermodynamic-reference).
 
-[CheckColumn](../@engine/test/initial-planet/CheckColumn.cpp) groups the stored mass in each shell by
-the number k of outer corners after checking all vertex radii against one common angular scale.
+[CheckColumn](../@engine/test/initial-planet/CheckColumn.cpp) reconstructs the spherical reference mesh
+from the reported shell volumes and angular refinement. Group **the published masses** by the
+number k of outer corners in that original geometry after checking the original vertex radii
+against a common angular scale. The topology check below identifies each final tetrahedron.
 Write b for the spherical outer radius in m, u = r/b, a = rᵢₙ/b, t = (u−a)/(1−a).
 The radial coordinate assigned to the element is the affine interpolation of the vertex radii.
 The volume fraction below t for k = 1 or 3 follows from similarity of tetrahedra. For k = 2,
@@ -59,22 +61,44 @@ gives the mean. For binding, adding dm at r costs −Gm dm/r. Expand the product
 and integrate term by term using `(1−z^(n+1))/(n+1)` or `−log z` for n = −1. Only k = 3 occurs at
 the center, so m varies as u³ and the integrand is regular there. Use [100 decimal digits](credits.md#initial-mixing)
 to limit cancellation in thin shells and 80 bisections for the half-mass radius (width ≤ 2⁻⁸⁰).
-This independent primitive checks the production quadrature, the pressure at each face and at
-half the shell mass, every assigned mean and the spherical binding energy.
+This independent primitive checks the pressure at each face and at half the shell mass and
+the spherical binding. Evaluate S04 at the integrated mean pressure of each group and the
+prescribed entropy. Check every point mass against this density times its original volume
+and sum the corresponding specific energies with the actual mass weights. The [thermodynamic
+reference](initial-reference.md#thermodynamic-reference) allows 10⁻⁶ K at half mass, 10⁻⁶ kg/m³
+for density and 0.001 J/kg for shell energy per unit mass. Every inner interface must admit
+an S04 state, including the center.
 
-Check the measured component masses against the input shares in **each** shell, the summed internal
-energy against the shell energy and the occupied volume against its spherical value using the
+Check each shell's component masses against its input shares using the
 [projection tolerance](../@simulation/src/hydrostatic-geometry/constant/LayerVolumeTolerance.hpp)
 δ = 2⁻⁴⁰. The relative integral allowance 10⁻¹² + 4δ combines the solver tolerance with projection
-allowances for m, dm, radial scale and accumulation. This is a numerical regression budget on the
-tested shapes. Recovery has its own bounds of 0.05 Pa and 10⁻⁹ J/(kg K) per point. For the radial
-virial add 3 × 0.05 Pa × total volume to the integral allowance times the absolute binding energy.
+allowances for m, dm, radial scale and accumulation. Use the same factor times the absolute
+spherical binding for the radial virial calculated with the **integrated** means and original volumes.
 
-At 200 points the largest difference between assigned and integrated mean pressures was 0.06577 Pa.
-The recovered entropy differed from 1064.17958121637 J/(kg K) by at most 4.78 × 10⁻¹¹ J/(kg K).
-Reverse-order exact sums gave 1.52290335 × 10²⁴ kg Fe and 3.55344115 × 10²⁴ kg Mg₂SiO₄ to the
-digits shown. The radial binding was −1.68695883714 × 10³² J. With the recovered pressures,
-the radial virial was −6.798 × 10¹⁹ J, or −4.030 × 10⁻¹³ of its absolute binding.
+At 200 points on `73be47d6`, the maximum density discrepancy was 7.19 × 10⁻¹⁰ kg/m³. The
+binding was −1.68695883714 × 10³² J. The radial virial was −6.606 × 10¹⁵ J or −3.916 × 10⁻¹⁷
+of the absolute binding. On `45c33794` the assigned means differed from the primitive by at
+most 0.06577 Pa. Using recovered pressures instead gave −6.798 × 10¹⁹ J or −4.030 × 10⁻¹³.
+These figures describe the radial calculation before spatial relaxation.
+
+## Projection onto the occupied mesh
+
+[CheckProjection](../@engine/test/initial-planet/CheckProjection.cpp) compares two vertex maps
+numbered by first occurrence of each coordinate triple. Every corner in original storage order
+must retain its vertex number. Each point must retain its layer. Compare the published fields,
+relaxation count and layer totals in `occupied` with a fresh S07 solve. At zero margin the
+spatial index must match the coordinate extrema and largest element span of the final vertices.
+Sum the point volumes and energies at 100 digits. Allow δ times layer volume and δ times the sum of
+absolute energy contributions. The radius is (3 ΣV / 4π)^(1/3) from the **occupied** volumes.
+Integrate the center of mass by assigning a quarter of each tetrahedron's mass to each vertex.
+Allow a shift per axis of δ times this radius, the projection budget expressed in metres.
+
+Check recovered pressure against `pressurePascalsByPoint` to 0.05 Pa and entropy against the
+input to 10⁻⁹ J/(kg K). At 200 points on `73be47d6` the discrepancies were at most 0.00315 Pa
+and 4.78 × 10⁻¹¹ J/(kg K) before spatial relaxation. Reverse-order exact sums gave
+1.52290335 × 10²⁴ kg Fe and 3.55344115 × 10²⁴ kg Mg₂SiO₄ to the digits shown.
+Recompute the maximum volume force residual using the published pressure and gravity loads
+in the same mass projection. The bare gravity integrals belong to the separate field check.
 
 ## Comparison to a continuous sphere
 
@@ -178,9 +202,12 @@ The absolute relative differences for seed 42 at amplitude 0.01 were
 | 200 | 1.177 × 10⁻⁹ | 2.220 × 10⁻⁵ | 1.243 × 10⁻⁵ |
 | 800 | 3.115 × 10⁻⁸ | 7.084 × 10⁻⁵ | 2.315 × 10⁻⁵ |
 
-The 80-point check on `45c33794` published revision 2 at the measured maximum relative
-volume force residual 0.067051399972673537. The adjacent lower binary64 value
-0.067051399972673523 rejected point 2 and preserved the published sample. In a separate
+The 80-point S08 check on `0e187f25` compares the largest relative volume residual
+(0.067051399972673537) with the largest corner residual (0.19031115451300842). Each corner
+uses the norm of its own projected gravity acceleration as denominator, except for the central
+node which uses GM/R². The larger residual sets the test threshold. Revision 2 was published
+at equality. The adjacent lower binary64 value 0.1903111545130084 rejected point 5 corner 1
+before exchange and preserved revision 2. In a separate
 three-shell case with seed 8, amplitude 1 and L = 3000 km, point 2 in shell 0 had
 1.549503713209307 × 10¹⁸ m³ and 6.383323738176030 × 10²⁸ J after exchange. S04 found
 no occupied solution in [10.4 Pa, 170 GPa]. The Day Time sample at revision 3 survived.
