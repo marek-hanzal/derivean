@@ -78,7 +78,11 @@ def check_motion_interval(interval, counts):
     duration = Fraction(interval["end"]["elapsedSeconds"]) - Fraction(interval["start"]["elapsedSeconds"])
     assert duration > 0 and str(duration) == motion["durationSeconds"] and float(duration) == motion["coveredSeconds"], motion
     count = counts["acceptedIntervals"]
-    assert motion["substeps"] == str(count) and int(motion["rejectedSubsteps"]) >= 0, motion
+    # Each S03 time cut replaces one pending interval by two. PlanetBindings counts a cut
+    # even when the stability limit prevented trialMotion from running.
+    cuts = counts["subdivisions"]
+    assert count == cuts + 1 and motion["substeps"] == str(count), (counts, motion)
+    assert motion["rejectedSubsteps"] == str(cuts), (counts, motion)
     shortest, longest = motion["shortestSubstepSeconds"], motion["longestSubstepSeconds"]
     assert 0 < shortest <= float(duration / count) <= longest <= float(duration), motion
     assert 0 <= motion["maximumRelativeError"] <= 0.001, motion

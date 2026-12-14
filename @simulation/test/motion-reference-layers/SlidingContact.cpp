@@ -1,6 +1,7 @@
 #include "LayerChecks.hpp"
 #include "motion-reference/ReferenceGas.hpp"
 #include "planet-motion/fn/AdvanceMotion.hpp"
+#include "planet-motion/fn/EvaluateMotionGravity.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/Mixture.hpp"
@@ -10,6 +11,21 @@ namespace {
 constexpr world::MaterialVolume lower{{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, -1}}}};
 constexpr world::MaterialVolume upper{{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}};
 
+void checkMirrorLoad(const world::MatterView& start, motion::MaterialProvider material, double mass) {
+    const auto initial = checked(motion::advanceMotion(start, 474, 0, material), "derive initial sliding acceleration");
+    const auto gravity = checked(motion::evaluateMotionGravity(start->fields), "initial apex gravity");
+    for (std::size_t owner : {0, 1}) {
+        // The three coplanar corners have zero normal acceleration. The apex carries m/10.
+        const auto& acceleration = initial.report.acceleration.at(owner);
+        const double pressure = initial.material.at(owner).pressurePascals;
+        const double apexLoad =
+            (owner == 0 ? -1 : 1) * pressure / 6 + gravity.cornerForcesNewtons.at(owner)[3].coordinateZ;
+        const double force = mass * (acceleration.pressureMetersPerSecondSquared.coordinateZ +
+                                     acceleration.gravityMetersPerSecondSquared.coordinateZ);
+        compare(force, 2.5 * apexLoad, rounding * pressure, "mirror normal resultant including gravity (N)");
+    }
+}
+
 void pressurizedContact(const world::MaterialVolume& top, double tangent, double mass, double internalJoules,
                         double seconds, motion::MaterialProvider material, std::string_view name) {
     const std::vector<world::ComponentMass> composition{{thermodynamics::ironComponent, 0.3 * mass},
@@ -18,6 +34,9 @@ void pressurizedContact(const world::MaterialVolume& top, double tangent, double
                           world::MaterialPointInput{top, composition, internalJoules, {tangent * mass, 0, 0}}};
     const auto start =
         checked(world::makeMatterView(pair, 474, {{{0, 0, -1}, {1, 1, 2}}, 1, 100}), "store pressurized contact");
+    if (top.cornersMeters == upper.cornersMeters) {
+        checkMirrorLoad(start, material, mass);
+    }
     const auto step = checked(motion::advanceMotion(start, 475, seconds, material),
                               std::format("{} at opposing tangential speeds {} m/s for {} s", name, tangent, seconds));
     checkContactBalance(start, step, seconds);

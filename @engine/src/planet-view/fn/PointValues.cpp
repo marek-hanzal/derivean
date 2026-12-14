@@ -13,7 +13,8 @@ namespace derivean::engine::planetView {
 Source::Source(const planetRun::Snapshot& snapshot)
     : Source(snapshot.sample ? snapshot.sample->matter : nullptr, snapshot.material, snapshot.mechanics,
              snapshot.reference) {
-    report = snapshot.motion.get();
+    unboundMotion = snapshot.motion && !snapshot.hasBoundMotion();
+    report = unboundMotion ? nullptr : snapshot.motion.get();
     identity = snapshot.runIdentity;
 }
 
@@ -38,6 +39,9 @@ std::expected<void, std::string> validateSource(const Source& source) {
     }
     if (source.hasUnboundMaterial() || (!source.material.empty() && source.material.size() != count)) {
         return std::unexpected("missing or unrelated thermodynamic measurements");
+    }
+    if (source.hasUnboundMotion()) {
+        return std::unexpected("planet motion does not belong to this committed sample");
     }
     if (source.motion() && source.motion()->acceleration.size() != count) {
         return std::unexpected("planet motion needs one acceleration per committed volume");
