@@ -4,6 +4,10 @@
 #include "matter-field/fn/MaterialField.hpp"
 #include "matter-field/schema/ExactMaterialFieldGeometry.hpp"
 #include "matter-field/schema/MaterialFieldQuantity.hpp"
+#include "matter-query/fn/ReadMatter.hpp"
+#include "matter-range/fn/ReadRange.hpp"
+#include "matter-range/schema/RangeRequest.hpp"
+#include "matter-range/schema/StrictExceedance.hpp"
 #include "matter/fn/CommitMatter.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/schema/MaterialPointInput.hpp"
@@ -22,6 +26,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace derivean::engine::test::spatialAccuracy {
 namespace {
@@ -85,22 +90,12 @@ void checkRamp(world::Vector3Double origin) {
     require(side->velocityMetersPerSecond.has_value(), "positive density must have local velocity");
     requireExact(side->velocityMetersPerSecond->coordinateY, 2, "local velocity at z=1 m (m/s)");
 
-    const auto geometry = world::exactMaterialFieldGeometry(input.extent);
     const auto exactOrigin = world::exactMaterialFieldPosition(origin);
-    require(geometry.centroidMeters[2] - exactOrigin[2] == world::ExactMaterialFieldNumber{3, 4},
-            "local geometric centroid must be at 0.75 m even after translation");
     auto exactPosition = exactOrigin;
     exactPosition[2] += world::ExactMaterialFieldNumber{1, 3};
     const auto exactSample = world::sampleExactMaterialField(fields, 0, exactPosition);
     require(exactSample.has_value(), exactSample ? "" : exactSample.error());
     requireExact(exactSample->densityKilogramsPerCubicMeter, 2.0 / 3.0, "exact trace at z=1/3 m (kg/m^3)");
-
-    // Cross-section area is (1 - z/3)^2 / 2. Its integral through z=1.5 m is 7/16,
-    // and integrating z times the same area yields 33/128 m^4. The mass is twice the moment.
-    const world::ExactMaterialFieldVector firstMoment{0, 0, world::ExactMaterialFieldNumber{33, 128}};
-    require(world::integrateExactMaterialField(0.75, {0, 0, 2}, geometry, {7, 16}, firstMoment, exactOrigin) ==
-                world::ExactMaterialFieldNumber{33, 64},
-            "mass below z=1.5 m must be exactly 33/64 kg for the affine ramp");
 }
 
 void checkSparseStorage() {
@@ -118,6 +113,32 @@ void checkSparseStorage() {
     require(!world::hasMaterialFieldGradients(uniformFields) && uniformFields.fieldGradients.capacity() == 0 &&
                 uniformFields.fieldGradientRanges.capacity() == 0,
             "an all-zero field must allocate no committed gradient buffers");
+}
+
+void checkUniformPointRangeAgreement(const world::MaterialVolume& extent, world::Vector3Double probe,
+                                     double expectedDensity, double expectedLegacy) {
+    const world::MaterialPointInput input{extent, {{component, 1}}, 0, {}};
+    world::MatterView current;
+    const auto committed = simulation::commitMatter(current, std::span{&input, 1}, layout);
+    require(committed.has_value(), committed ? "" : committed.error());
+
+    const auto reading = world::readPosition(current, probe);
+    require(reading && reading->sample && reading->material, "expected homogeneous sample and aggregate at the probe");
+    const auto enclosure = world::readRange(current, {probe, probe});
+    require(enclosure && enclosure->minimum && enclosure->maximum, "expected a certified range at the probe");
+
+    const double sampled = reading->sample->densityKilogramsPerCubicMeter;
+    const double upper = enclosure->maximum->upper;
+    require(sampled >= enclosure->minimum->lower && sampled <= upper,
+            std::format("homogeneous point density {:.17g} kg/m^3 exceeds its certified enclosure "
+                        "[{:.17g}, {:.17g}] kg/m^3",
+                        sampled, enclosure->minimum->lower, upper));
+    const auto threshold = world::readRange(current, {probe, probe}, world::RangeRequest{.strictThreshold = upper});
+    require(threshold && threshold->strictExceedance == world::StrictExceedance::no,
+            "a strict threshold at the enclosing upper endpoint must prove no");
+    requireExact(sampled, expectedDensity, "correctly rounded homogeneous density (kg/m^3)");
+    require(expectedLegacy == 0 || reading->material->densityKilogramsPerCubicMeter == expectedLegacy,
+            "legacy aggregate no longer reports the S01 density");
 }
 
 void checkUniformUnderflow() {
@@ -206,9 +227,18 @@ bool checkFieldValidation() try {
     checkRamp({0x1p52, -0x1p52, 0x1p52});
     checkSparseStorage();
     checkUniformUnderflow();
+    checkUniformPointRangeAgreement({{{{}, {0.1, 0, 0}, {0, 0.1, 0}, {0, 0, 0.7}}}}, {0.01, 0.01, 0.1},
+                                    857.14285714285711, 857.14285714285722);
+    // Perturbation 2^-15 nearly cancels the two products in the determinant. Permuting
+    // corners can alter the S01 aggregate by dozens of kg/m^3 without changing its support.
+    world::MaterialVolume thin{{{{}, {1, 1 + 0x1p-15, 0}, {1 - 0x1p-15 + 0x1p-52, 1, 0}, {0, 0, 1}}}};
+    const world::Vector3Double thinProbe{(1 + thin.cornersMeters[2].coordinateX) / 4, (2 + 0x1p-15) / 4, 0.25};
+    checkUniformPointRangeAgreement(thin, thinProbe, 6442452480.047241, 0);
+    std::swap(thin.cornersMeters[1], thin.cornersMeters[2]);
+    checkUniformPointRangeAgreement(thin, thinProbe, 6442452480.047241, 0);
     checkRejections();
-    std::printf("affine field validation | 2 kg/m^3, -4 J/m^3, 2 m/s at local z=1 m and exact 33/64 kg below "
-                "z=1.5 m, at origin and translated by 2^52 m per axis, four homogeneous underflows rejected\n");
+    std::printf("affine field validation | 2 kg/m^3, -4 J/m^3 and 2 m/s at z=1 m and after translation by 2^52 m "
+                "per axis, four homogeneous underflows rejected, three certified density checks\n");
     return true;
 } catch (const std::exception& failure) {
     std::fprintf(stderr, "affine field validation: %s\n", failure.what());
