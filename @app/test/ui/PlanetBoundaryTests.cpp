@@ -68,9 +68,10 @@ void checkDisplayedPick(PlanetControl& planet) {
             "expected the default globe at twice desktop density");
     const auto before = displayed->status.snapshot;
     const auto source = planetSource(*before);
-    const auto center = checked(engine::planetView::pick(source, displayed->view, displayed->aspectRatio, 0.5, 0.5));
-    const auto gap =
-        world::subtractVectors(center.positionMeters, world::scaleVector(center.surfaceRay->direction, 0.25));
+    const auto approaching =
+        checked(engine::planetView::pick(source, displayed->view, displayed->aspectRatio, 0.58, 0.2));
+    const auto gap = world::subtractVectors(approaching.positionMeters,
+                                            world::scaleVector(approaching.surfaceRay->direction, 0.0625));
     auto view = planet.view();
     view.selection = engine::planetView::Selection{gap};
     planet.setView(view).value();
@@ -82,8 +83,9 @@ void checkDisplayedPick(PlanetControl& planet) {
     view.layer = engine::planetView::Layer::speed;
     planet.setView(view).value();
     const auto filled = checked(planet.prepare());
-    require(filled->selection->material && !filled->view.selection->materialOrigin &&
-                !filled->selection->trackedMaterial && !planet.publish(empty) && planet.presented() == displayed,
+    require(filled->selection->material.has_value(), "seed 42 surface did not fill the half-voxel gap at 10 s");
+    require(!filled->view.selection->materialOrigin && !filled->selection->trackedMaterial && !planet.publish(empty) &&
+                planet.presented() == displayed,
             "a layer change started tracking a new occupant or published an obsolete frame");
 
     // The prepared image already shows revision 2. A click must use the still displayed revision 1.

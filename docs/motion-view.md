@@ -78,7 +78,7 @@ changes from selection. Centroid displacement is the difference of the
 two centroids. It describes the volume as a whole. It does not measure a
 particular corner, the exterior boundary, or the path length.
 
-This correspondence depends on S10 preserving owner order during motion.
+S10 preserves owner order during motion.
 [S09e](../@world/src/refined-inventory/fn/BuildRefinedInventory.cpp) replaces
 only a split parent's slot with its first child and appends the remaining
 children. The [run checks this order](../@engine/src/planet-run/fn/RefinedPlanetLayers.cpp).
@@ -144,16 +144,16 @@ seed 42 with 200 volumes and the same mixing and step size. Keep revision 1
 visible in the default 1440 × 724 point viewport. Advance 10 s and prepare
 revision 2 without publishing it. A click at (0.4, 0.2) on the original
 globe selects volume 163. At the same XYZ revision 2 measures vacuum.
-The volume remains identifiable. A separate position 0.25 m toward the
-viewer from the original center hit becomes occupied without acquiring
-a material history. These fixtures were observed with the initialization
-at `0e187f25`.
+The volume remains identifiable. At `29f61e19` the surface retreated
+0.181929 m along this ray. At (0.58, 0.2) the surface instead advanced
+0.128815 m. A separate site 0.0625 m toward the viewer from that original
+hit becomes occupied without acquiring a history through a layer edit.
 
 The same control loads a separate terminal v2 archive made from the moving
 inventory at 10 s. This controlled initial condition tests the clock and
 does not represent a simulated geological history. Both 100 000 s Day Time
-requests exceed the 4096 substep budget at point 50. The failed request
-leaves the committed sample intact. The UI can request one second after
+requests exceed the 4096 substep budget at point 23 on `29f61e19`. Each
+rejection leaves the committed sample intact. The UI can request one second after
 presenting the failure. A caller identifying the current run and revision
 can also request a new duration. The check uses 1/3 s after the second
 failure and requires an exact cumulative 4/3 s.
@@ -176,8 +176,10 @@ integral over a filled cube equals the center value times the cube volume
 by reflection symmetry. In the [gradient control](../@engine/test/spatial-accuracy/LegacyChecks.cpp)
 the Z momentum density at the center is −2 kg/(m² s). A 0.125 m edge gives
 −0.00390625 kg m/s even though the entire tetrahedron has zero momentum.
-A partially occupied or multi-owner affine crop would need separate
-centroids. This control uses the mixed crop only at formation.
+The single-owner shortcut requires complete occupancy. Both at formation
+and 50 s the mixed crop uses the two separate clipped centroids below.
+The independently integrated momentum is the sum of the two products
+of clipped volume and momentum density sampled at that centroid.
 
 At 50 s the [contact control](../@engine/test/spatial-interaction/PlanetChecks.cpp)
 locates the interface again. Its comparison sphere is centered halfway
@@ -185,7 +187,7 @@ between the probes. The historical sphere center from `9c5ac263` is read
 separately. For the two cube sizes, a single planar contact between the
 same two owners must span the crop. Compute its area independently from
 the three shared vertices in the stored inventory. The
-[reference](../@engine/test/spatial-interaction/InterfaceArea.hpp) does
+[reference](../@engine/test/planet-run/InterfaceCube.hpp) does
 not call the contact clipper.
 
 For a cube of edge length L centered at c and a face through f, let n
@@ -202,17 +204,24 @@ in physical distance, gives
 area = L³ |n| Σₛ (−1)^|S| [t − Σᵢ∈S wᵢ]₊^(d−1) / ((d−1)! ∏ wᵢ).
 ```
 
-Only positive arguments contribute. All steps through the squared area
-use exact rational arithmetic on the binary64 inputs. Converting the
-squared area once to binary64 and taking its square root can differ from
-the directly rounded contact area by one adjacent binary64 value. The
-relative allowance is one machine epsilon. The private split of the
-neighbor must preserve the measured area exactly.
+Each translated simplex has centroid coordinate 1 for an axis in S or
+0 otherwise, plus the remaining intercept divided by d + 1. Inactive
+axes retain the cube midpoint. Use the same signed simplex volumes to sum
+the first moments about the center. The other side has opposite first
+moments and the remaining volume. Before applying the existing relative
+volume and momentum tolerance of 10⁻¹³, round each centroid to a binary64
+XYZ for the point query. The controls compare filled cubes with one plane
+through their interior, away from edges of the shared triangular face.
 
-## Observations on the S07 initialization at `45c33794`
+Use positive arguments and exact rational arithmetic through the squared
+area. Rounding this to binary64 before taking the square root can change
+the result by one adjacent value. Allow one relative machine epsilon.
+The private split of the neighbor must preserve the measured area exactly.
 
-A focused macOS arm64 CPU check with one simulation worker used seed 42,
-mixing 0.01, 800 starting volumes and five 10 s steps. At A, owner 403
+## Historical S07 observations at `45c33794`
+
+An earlier macOS arm64 CPU check with one worker used seed 42, mixing 0.01,
+800 starting volumes and five 10 s steps. At A, owner 403
 retained 29.983429409869082 mass % Fe from 0 to 50 s. Its volume changed
 from 1.8489604334997737 × 10¹⁸ to 1.8488944191411517 × 10¹⁸ m³ and its
 temperature from 4077.4467575812105 to 4077.6523956828669 K. The run kept
