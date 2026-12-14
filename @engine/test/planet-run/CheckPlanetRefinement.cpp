@@ -3,6 +3,7 @@
 #include "gravity/fn/Gravity.hpp"
 #include "interval/fn/Intervals.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter-refinement/fn/RefineMatter.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "planet-run/fn/CompositionRefinement.hpp"
 #include "planet-run/fn/PlanetDerivation.hpp"
@@ -159,7 +160,7 @@ void checkMeanGravity(const planetRun::Snapshot& coarse, const planetRun::Snapsh
                 refinedRootMeanSquare);
 }
 
-void checkRequestBounds(const planetRun::Snapshot& coarse, const planetRun::Snapshot& refined) {
+void checkRequestBounds(const planetRun::Snapshot& coarse, const Partitions& partitions) {
     const auto& matter = coarse.sample->matter;
     const auto pointCount = matter->fields->extents.size();
     const auto interval = simulation::time::prepareDeepTimeSample(coarse.sample->time).value();
@@ -173,8 +174,12 @@ void checkRequestBounds(const planetRun::Snapshot& coarse, const planetRun::Snap
     const auto requests = planetRun::compositionRefinement(matter, coarse.layerByPoint, roomyLimit);
     require(checked(requests(matter, context)).size() == planetRun::compositionInterfaceOwners,
             "original view did not produce both composition requests");
-    require(checked(requests(refined.sample->matter, context)).empty(),
-            "a changed view read the source layer ordering again");
+    const std::array owners{partitions.begin()->first, partitions.rbegin()->first};
+    const auto repaired = checked(world::refineMatter(matter, owners));
+    require(repaired.matter->fields->revision == matter->fields->revision &&
+                repaired.matter->fields->extents.size() > pointCount,
+            "a private repair must change owner count within the source revision");
+    require(checked(requests(repaired.matter, context)).empty(), "a changed view read the source layer ordering again");
 
     WorkQueue queue{1};
     auto changed = coarse;
@@ -232,7 +237,7 @@ void checkPlanetRefinement(const planetRun::Snapshot& coarse, const planetRun::S
     const auto partitions = dividedOwners(source, output);
     require(partitions.size() == 2, "did not divide two volumes on the selected interface");
     checkSelection(coarse, partitions);
-    checkRequestBounds(coarse, refined);
+    checkRequestBounds(coarse, partitions);
     checkDerivedRejection(coarse);
     for (const auto& [parent, children] : partitions) {
         checkConservativeChildren(coarse, refined, parent, children);
