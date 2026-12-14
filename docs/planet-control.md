@@ -57,7 +57,9 @@ Compare them on the same instance before comparing readings.
   `referenceRadiusMeters`, `centerOfMassMeters`, `depthMeters`, `crossings` and
   `gravityMetersPerSecondSquared`. Signed height zero is the equal-volume sphere centered
   on the center of mass. Depth zero is the exposed material boundary. Null denotes an
-  unavailable measurement. Vacuum can have a gravitational field and a negative height.
+  unavailable measurement, including temperature and pressure if an occupied
+  volume lacks thermal data. Vacuum omits material fields and can have a
+  gravitational field and a negative height.
 - Occupied readings provide `point`, `volumeCubicMeters`, `massKilograms`,
   `internalEnergyJoules`, `temperatureKelvin`, `pressurePascals`, `densityKilogramsPerCubicMeter`,
   `ironMassPercent`, `liquidMassPercent` and `components` for the containing volume.
@@ -77,6 +79,12 @@ of the planet viewport, or select `positionMeters: [x,y,z]` in the fixed planet 
 Use `depthMeters` to move inward from a selected surface. The two coordinate systems are
 mutually exclusive. In one edit, pick with the updated globe camera in the existing
 viewport and current projection mode, then apply depth, section and inspector changes.
-Selecting a fixed XYZ site reorients an open cut through that site. A screen pick inside
-a cut keeps its plane. Both zoom controls range from 0.25 to 32. Returning to the
-globe with `section: false` keeps the globe camera.
+Selecting a fixed XYZ site outside the current plane reorients the cut through that
+site. Picking within the cut keeps its plane. Both zoom controls range from 0.25 to 32.
+Returning to the globe with `section: false` keeps the globe camera.
+
+For an open cut, `view.sectionRight` and `view.sectionUp` give its two unit axes in
+planet coordinates, pointing right and up on the image. These are read-only outputs.
+The plane passes through the center of mass. Compare both axes when matching views
+across screenshots, states and queries. The angle alone cannot identify the plane.
+Reapplying the current angle keeps both axes, including after an off-center pick.

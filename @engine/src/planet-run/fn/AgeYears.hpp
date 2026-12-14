@@ -1,5 +1,6 @@
 #pragma once
 #include "chronology/constant/JulianTime.hpp"
+#include "planet-run/schema/StepInput.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include <string>
 
@@ -11,10 +12,14 @@ using ExactYears = simulation::time::ExactSeconds;
     return time.elapsedSeconds / secondsPerYear;
 }
 
-[[nodiscard]] inline std::expected<ExactYears, std::string> ageYears(std::uint64_t step, std::uint64_t stepCount) {
-    const auto boundary = simulation::time::deepTimeBoundary(step, stepCount);
+[[nodiscard]] inline std::expected<ExactYears, std::string> ageYears(const StepInput& step,
+                                                                     const StepInput& stepCount) {
+    const auto boundary = simulation::time::deepTimeBoundary(step.value, stepCount.value);
     if (!boundary) {
-        return std::unexpected(stepCount ? "Target step exceeds step count" : "Step count must be positive");
+        if (boundary.error() == simulation::time::SampleTimeError::InvalidStepCount) {
+            return std::unexpected("Step count must be a positive 64-bit integer");
+        }
+        return std::unexpected("Target step must lie between zero and the step count");
     }
     return ageYears(*boundary);
 }
