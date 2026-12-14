@@ -125,6 +125,11 @@ void measureApproach(const Coverage& coverage, camera::FlightViewport viewport, 
                 view.tangentHalfVertical /= zoom;
                 auto selection = checked(terrainDetail::selectDetail(coverage, view, previous));
                 previous = std::move(selection.nativeRegions);
+                if (height == 448 && pitch == -std::numbers::pi / 2) {
+                    std::printf("nadir %ux%u zoom %.0f | 448 m | %zu tiles, overflow %d\n", viewport.widthPixels,
+                                viewport.heightPixels, zoom, selection.surfaceTiles.size(),
+                                selection.surfaceTileBudgetExceeded);
+                }
                 ++views;
                 limited += selection.surfaceTileBudgetExceeded;
                 above4096 += selection.surfaceTiles.size() > 4096;
