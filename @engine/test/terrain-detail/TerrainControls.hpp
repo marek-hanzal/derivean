@@ -1,6 +1,7 @@
 #pragma once
 #include "planet-run/RunExpectations.hpp"
 #include "terrain-detail/fn/BuildCoverage.hpp"
+#include "terrain-detail/schema/Selection.hpp"
 #include "voxel-control/IronMatter.hpp"
 
 namespace derivean::engine::test::terrainChecks {
@@ -37,6 +38,10 @@ inline voxelStream::Source makeSource(ControlPoints points, std::uint64_t revisi
 
 void checkBoundary();
 void checkRevisions();
+void checkMotion();
+[[nodiscard]] double selectedHit(const Coverage& coverage, const terrainDetail::Selection& selection, Vector3Double eye,
+                                 Vector3Double direction);
+[[nodiscard]] double firstSurface(const Coverage& coverage, Vector3Double eye, Vector3Double direction);
 void checkSelection();
 void checkSurfaceTile();
 void checkPlanetVisibility(const Coverage& coverage, Vector3Double center, Vector3Double right, Vector3Double normal);

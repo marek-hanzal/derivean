@@ -12,10 +12,49 @@ namespace derivean::engine::terrainDetail {
 namespace {
 constexpr double sideMeters = surfaceEdgeVoxels * voxelGrid::VoxelEdgeMeters;
 constexpr double paddingMeters = std::numbers::sqrt3 * voxelGrid::VoxelEdgeMeters;
-// At 24 bytes per address, bound the raw request list (including duplicates) to 3 MiB.
-// The stream separately budgets completed products. Overflow keeps the complete exterior.
-constexpr std::size_t maximumRawRequests = 131072;
+// Retain up to 3 MiB of distinct addresses. A second 3 MiB of scratch gives every
+// successful compaction room for at least one full batch, even at the distinct limit.
+constexpr std::size_t maximumDistinctTiles = 131072;
+
+void compact(Selection& selection) {
+    auto& tiles = selection.surfaceTiles;
+    std::ranges::sort(tiles);
+    tiles.erase(std::unique(tiles.begin(), tiles.end()), tiles.end());
+    if (tiles.size() > maximumDistinctTiles) {
+        selection.surfaceTileBudgetExceeded = true;
+        tiles.clear();
+    }
+}
+
 using Polygon = std::vector<world::Vector3Double>;
+
+world::Vector3Double relativeCenter(voxelGrid::VoxelIndex index, world::Vector3Double eyeMeters) {
+    constexpr auto half = sideMeters / 2;
+    const auto center = world::addVectors(voxelGrid::voxelCornerMeters(index), {half, half, half});
+    return world::subtractVectors(center, eyeMeters);
+}
+
+bool resolvable(const Visibility& view, voxelGrid::VoxelIndex index) {
+    const auto center = relativeCenter(index, view.eyeMeters);
+    const auto forward = view.planes[4].inward;
+    const double depth = world::computeDotProduct(center, forward);
+    const double nearest = depth - view.tileHalfDepthMeters;
+    if (nearest <= 0) {
+        return true;
+    }
+    // Project the three actual world axes. At the tile centre, the numerator for axis i is
+    // |depth * unit_i - forward_i * center|. This map annihilates axis i and has norm one,
+    // so the radius of a transverse square bounds the variation. Both depths are at least nearest.
+    constexpr double radius = std::numbers::sqrt2 * sideMeters / 2;
+    const double squared = world::computeVectorLengthSquared(center);
+    double maximum = 0;
+    for (auto axis : world::coordinateAxes) {
+        const double component = forward.*axis;
+        const double correction = component * (component * squared - 2 * depth * (center.*axis));
+        maximum = std::max(maximum, depth * depth + correction);
+    }
+    return view.focalLengthPixels * voxelGrid::VoxelEdgeMeters * (std::sqrt(maximum) + radius) >= nearest * nearest;
+}
 
 std::pair<std::int64_t, std::int64_t> range(std::span<const world::Vector3Double> polygon, std::size_t axis,
                                             world::Vector3Double eye) {
@@ -58,28 +97,28 @@ void requestSurfaceTiles(Selection& selection, const Visibility& view, std::span
             }
             const auto [firstLayer, lastLayer] = range(part, 2, view.eyeMeters);
             for (auto layer = firstLayer; layer <= lastLayer; ++layer) {
-                if (selection.surfaceTiles.size() == maximumRawRequests) {
-                    selection.surfaceTileBudgetExceeded = true;
-                    selection.surfaceTiles.clear();
-                    return;
+                const voxelGrid::VoxelIndex lower{column * surfaceEdgeVoxels, row * surfaceEdgeVoxels,
+                                                  layer * surfaceEdgeVoxels};
+                if (!resolvable(view, lower)) {
+                    continue;
                 }
-                selection.surfaceTiles.push_back(
-                    {column * surfaceEdgeVoxels, row * surfaceEdgeVoxels, layer * surfaceEdgeVoxels});
+                selection.surfaceTiles.push_back(lower);
+                if (selection.surfaceTiles.size() == 2 * maximumDistinctTiles) {
+                    compact(selection);
+                    if (selection.surfaceTileBudgetExceeded) {
+                        return;
+                    }
+                }
             }
         }
     }
 }
 
 void prioritizeTiles(Selection& selection, world::Vector3Double eyeMeters) {
-    auto& tiles = selection.surfaceTiles;
-    std::ranges::sort(tiles);
-    tiles.erase(std::unique(tiles.begin(), tiles.end()), tiles.end());
+    compact(selection);
     const auto priority = [eyeMeters](voxelGrid::VoxelIndex index) {
-        const auto lower = voxelGrid::voxelCornerMeters(index);
-        constexpr auto half = sideMeters / 2;
-        const auto center = world::addVectors(lower, {half, half, half});
-        return std::pair{world::computeVectorLengthSquared(world::subtractVectors(center, eyeMeters)), index};
+        return std::pair{world::computeVectorLengthSquared(relativeCenter(index, eyeMeters)), index};
     };
-    std::ranges::sort(tiles, {}, priority);
+    std::ranges::sort(selection.surfaceTiles, {}, priority);
 }
 } // namespace derivean::engine::terrainDetail

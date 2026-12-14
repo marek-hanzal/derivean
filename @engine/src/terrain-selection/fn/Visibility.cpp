@@ -1,6 +1,7 @@
 #include "terrain-selection/fn/Visibility.hpp"
 #include "material-geometry/fn/BoxBounds.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "terrain-surface/fn/BuildSurfaceTile.hpp"
 #include "voxel-grid/constant/VoxelScale.hpp"
 #include <algorithm>
 #include <cmath>
@@ -47,12 +48,16 @@ std::expected<Visibility, std::string> visibility(const camera::FlightView& view
                                               world::scaleVector(lateral, std::copysign(1., slope)));
         return VisibilityPlane{world::scaleVector(inward, 1 / std::hypot(1., slope)), diagonalMeters};
     };
+    constexpr double halfSide = surfaceEdgeVoxels * voxelGrid::VoxelEdgeMeters / 2;
+    const auto halfDepth = halfSide * (std::abs(view.forward.coordinateX) + std::abs(view.forward.coordinateY) +
+                                       std::abs(view.forward.coordinateZ));
     return Visibility{view.eyeMeters,
                       {side(view.right, horizontal), side(view.right, -horizontal), side(view.up, vertical),
                        side(view.up, -vertical), VisibilityPlane{view.forward, diagonalMeters - view.nearMeters},
                        VisibilityPlane{world::scaleVector(view.forward, -1), view.farMeters + diagonalMeters}},
                       focalLength,
-                      scale};
+                      scale,
+                      halfDepth};
 }
 
 bool visible(const Visibility& view, world::SpaceBox bounds) {

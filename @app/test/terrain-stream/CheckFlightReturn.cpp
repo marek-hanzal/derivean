@@ -69,6 +69,9 @@ void checkFlightReturn() {
         return update(original)->phase == LocalTerrainPhase::ready;
     });
     const auto initial = terrain.frame();
+    require(initial->appearance && initial->flightTerrain && initial->flightTerrain->native == initial->appearance &&
+                initial->lighting.irradianceWattsPerSquareMeter > 0,
+            "the perspective frame omitted its native appearance or stellar light");
     terrain.pick(initial, checked(engine::camera::cameraRay(*initial->flight, 0.5, 0.5))).value();
     const auto selected = update(original);
     require(selected->selection && selected->reading, "missing initial flight selection");
