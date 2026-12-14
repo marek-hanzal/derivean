@@ -19,5 +19,7 @@ using Equilibria = std::vector<ComponentEquilibrium>;
 [[nodiscard]] Result<ThermodynamicState> reportState(const Composition& composition, double pressurePascals,
                                                      double temperatureKelvin, const Equilibria& equilibria,
                                                      const Balance& balance, EvaluationPurpose purpose);
+[[nodiscard]] PhaseProperties combineEndpoints(const PhaseProperties& lower, const PhaseProperties& upper,
+                                               double upperShare);
 void selectShare(ComponentEquilibrium& equilibrium, double upperShare);
 } // namespace derivean::simulation::thermodynamics::mixture

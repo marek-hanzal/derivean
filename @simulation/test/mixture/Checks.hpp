@@ -22,6 +22,7 @@ inline void rejected(int& failures, const State& result, ThermodynamicFailure fa
                                detail.c_str());
 }
 
+void checkSolidusIntersection(int& failures);
 void checkCompressible(int& failures);
 void checkDiscontinuities(int& failures);
 void checkRejections(int& failures);

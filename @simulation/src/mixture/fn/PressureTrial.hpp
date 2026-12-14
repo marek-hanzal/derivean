@@ -34,6 +34,9 @@ namespace derivean::simulation::thermodynamics::mixture {
 
 [[nodiscard]] Result<PressureTrial> solveIsobar(const Composition& composition, Inventory inventory,
                                                 double pressurePascals);
+[[nodiscard]] Result<PressureTrial> solveSolidusIntersection(const Composition& composition, Inventory inventory,
+                                                             double pressurePascals, PressureTrial trial,
+                                                             const Balance& upper, std::size_t componentIndex);
 [[nodiscard]] Result<PressureTrial> solveCoexistence(const Composition& composition, Inventory inventory,
                                                      double pressurePascals, PressureTrial trial, const Balance& upper);
 } // namespace derivean::simulation::thermodynamics::mixture

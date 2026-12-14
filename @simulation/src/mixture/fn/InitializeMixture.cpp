@@ -39,7 +39,14 @@ Result<void> applyFractions(const Composition& composition, Equilibria& equilibr
                 {key}});
         }
         if (upper != lower) {
-            selectShare(equilibrium, (fraction - lower) / (upper - lower));
+            const double share = (fraction - lower) / (upper - lower);
+            if (equilibrium.intermediateSolid && share < 1) {
+                // Both solids leave the same melt share. Energy still has to distinguish them.
+                const auto alternative = combineEndpoints(*equilibrium.intermediateSolid, *equilibrium.upper, share);
+                equilibrium = {combineEndpoints(equilibrium.lower, *equilibrium.upper, share), alternative};
+            } else {
+                selectShare(equilibrium, share);
+            }
         }
     }
     return {};
@@ -48,6 +55,7 @@ Result<void> applyFractions(const Composition& composition, Equilibria& equilibr
 Result<Balance> resolveEnergy(const Composition& composition, Equilibria& equilibria,
                               std::optional<double> targetJoules) {
     std::vector<std::uint32_t> unresolved;
+    bool freeSolid = false;
     for (std::size_t index = 0; index < equilibria.size(); ++index) {
         auto& equilibrium = equilibria[index];
         if (equilibrium.upper) {
@@ -56,6 +64,16 @@ Result<Balance> resolveEnergy(const Composition& composition, Equilibria& equili
             if (equilibrium.lower.specificInternalEnergyJoulesPerKilogram >
                 equilibrium.upper->specificInternalEnergyJoulesPerKilogram) {
                 std::swap(equilibrium.lower, *equilibrium.upper);
+            }
+            if (auto& middle = equilibrium.intermediateSolid) {
+                freeSolid = true;
+                if (middle->specificInternalEnergyJoulesPerKilogram <
+                    equilibrium.lower.specificInternalEnergyJoulesPerKilogram) {
+                    std::swap(*middle, equilibrium.lower);
+                } else if (middle->specificInternalEnergyJoulesPerKilogram >
+                           equilibrium.upper->specificInternalEnergyJoulesPerKilogram) {
+                    std::swap(*middle, *equilibrium.upper);
+                }
             }
         }
     }
@@ -82,7 +100,7 @@ Result<Balance> resolveEnergy(const Composition& composition, Equilibria& equili
                 invalidInput, std::format("{} J outside coexistence interval [{}, {}] J", target, lower, upper),
                 std::move(unresolved)});
         }
-        if (lower == upper || (unresolved.size() > 1 && target != lower && target != upper)) {
+        if (lower == upper || ((freeSolid || unresolved.size() > 1) && target != lower && target != upper)) {
             return std::unexpected(ThermodynamicError{
                 ambiguousState, std::format("{} J leaves multiple phase splits", target), std::move(unresolved)});
         }
@@ -98,6 +116,14 @@ Result<Balance> resolveEnergy(const Composition& composition, Equilibria& equili
                     ThermodynamicError{ambiguousState,
                                        "Coexistence endpoints have identical internal energy in J/kg",
                                        {composition.constituents[index].law->component}});
+            }
+            if (const auto& middle = equilibrium.intermediateSolid;
+                middle &&
+                middle->specificInternalEnergyJoulesPerKilogram ==
+                    (share == 0 ? equilibrium.lower : *equilibrium.upper).specificInternalEnergyJoulesPerKilogram) {
+                return std::unexpected(ThermodynamicError{ambiguousState,
+                                                          "Multiple states at the same energy limit in J",
+                                                          {composition.constituents[index].law->component}});
             }
             selectShare(equilibrium, share);
         }

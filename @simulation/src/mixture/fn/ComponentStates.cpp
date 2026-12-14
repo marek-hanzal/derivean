@@ -37,22 +37,41 @@ Result<Equilibria> evaluateComponents(const Composition& composition, double pre
                                                minimumEnergy, pressurePascals, temperatureKelvin),
                                    {law.component}});
         }
+        if (const auto& middle = equilibrium->intermediateSolid;
+            middle && (!validProperties(*middle, minimumEnergy) || !equilibrium->upper ||
+                       equilibrium->lower.liquidMassFraction != 0 || middle->liquidMassFraction != 0 ||
+                       equilibrium->upper->liquidMassFraction <= 0 ||
+                       !(equilibrium->lower.specificEntropyJoulesPerKilogramKelvin <
+                             middle->specificEntropyJoulesPerKilogramKelvin &&
+                         middle->specificEntropyJoulesPerKilogramKelvin <
+                             equilibrium->upper->specificEntropyJoulesPerKilogramKelvin))) {
+            return std::unexpected(ThermodynamicError{
+                ThermodynamicFailure::numericalFailure,
+                std::format("Invalid intermediate solid at {} Pa and {} K", pressurePascals, temperatureKelvin),
+                {law.component}});
+        }
         equilibria.push_back(*equilibrium);
     }
     return equilibria;
 }
 
+PhaseProperties combineEndpoints(const PhaseProperties& lower, const PhaseProperties& upper, double upperShare) {
+    return {std::lerp(lower.liquidMassFraction, upper.liquidMassFraction, upperShare),
+            std::lerp(lower.solidVolumeCubicMetersPerKilogram, upper.solidVolumeCubicMetersPerKilogram, upperShare),
+            std::lerp(lower.liquidVolumeCubicMetersPerKilogram, upper.liquidVolumeCubicMetersPerKilogram, upperShare),
+            std::lerp(lower.specificInternalEnergyJoulesPerKilogram, upper.specificInternalEnergyJoulesPerKilogram,
+                      upperShare),
+            std::lerp(lower.specificEntropyJoulesPerKilogramKelvin, upper.specificEntropyJoulesPerKilogramKelvin,
+                      upperShare)};
+}
+
 void selectShare(ComponentEquilibrium& equilibrium, double upperShare) {
-    auto& lower = equilibrium.lower;
-    const auto& upper = *equilibrium.upper;
-    lower = {std::lerp(lower.liquidMassFraction, upper.liquidMassFraction, upperShare),
-             std::lerp(lower.solidVolumeCubicMetersPerKilogram, upper.solidVolumeCubicMetersPerKilogram, upperShare),
-             std::lerp(lower.liquidVolumeCubicMetersPerKilogram, upper.liquidVolumeCubicMetersPerKilogram, upperShare),
-             std::lerp(lower.specificInternalEnergyJoulesPerKilogram, upper.specificInternalEnergyJoulesPerKilogram,
-                       upperShare),
-             std::lerp(lower.specificEntropyJoulesPerKilogramKelvin, upper.specificEntropyJoulesPerKilogramKelvin,
-                       upperShare)};
+    equilibrium.lower = combineEndpoints(equilibrium.lower, *equilibrium.upper, upperShare);
     equilibrium.upper.reset();
+    // Only the two extremes are unique when a single enthalpy or entropy is specified.
+    if (upperShare == 0 || upperShare == 1) {
+        equilibrium.intermediateSolid.reset();
+    }
 }
 
 Result<Balance> sumContributions(const Composition& composition, const Equilibria& equilibria, bool upper) {
@@ -99,6 +118,12 @@ Result<ThermodynamicState> reportState(const Composition& composition, double pr
     state.components.reserve(equilibria.size());
     for (std::size_t index = 0; index < equilibria.size(); ++index) {
         const auto& [law, kilograms] = composition.constituents[index];
+        if (equilibria[index].intermediateSolid) {
+            return std::unexpected(ThermodynamicError{
+                ThermodynamicFailure::ambiguousState,
+                std::format("Unresolved solid shares at {} Pa and {} K", pressurePascals, temperatureKelvin),
+                {law->component}});
+        }
         const auto& phase = equilibria[index].lower;
         const double liquid = phase.liquidMassFraction;
         const double liquidMass = liquid <= 0.5 ? kilograms * liquid : kilograms - kilograms * (1 - liquid);

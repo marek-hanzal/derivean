@@ -1,5 +1,5 @@
 #include "forsterite/fn/Melting.hpp"
-#include "forsterite/constant/Reference.hpp"
+#include "forsterite/constant/PostPerovskite.hpp"
 #include <cmath>
 #include <numeric>
 
@@ -8,6 +8,7 @@ namespace {
 
 // One mole of silicon remains in the liquid. Minimize the Gibbs energy with respect to the
 // moles of MgO left as periclase. See docs/forsterite.md, "Incongruent melting".
+constexpr double equalityJoulesPerMole = 1.e-8;
 constexpr double gasConstantJoulesPerMoleKelvin = 8.31446261815324;
 constexpr double separationSlopeJoulesPerMoleKelvin = 27.;
 constexpr double interactionEnthalpyJoulesPerMole = -174000.;
@@ -91,6 +92,79 @@ MolarState solid(const SolidEnvelope& solids, std::size_t index, double temperat
     return heated(solids.branches[index], temperatureKelvin, 195.);
 }
 
+namespace {
+// Follow the solid-solid line through the temperature domain of the melting calculation.
+// The constrained cold trial melt may bracket the root but cannot be returned as an endpoint.
+std::optional<double> locateIntersection() {
+    const auto difference = [](double pressurePascals) -> std::optional<double> {
+        const auto solids = solidEnvelope(pressurePascals);
+        const double temperature = transitionKelvin(pressurePascals);
+        const auto melting = melt(liquidIsobar(pressurePascals), pressurePascals, temperature);
+        if (!melting || solids.count != 2 || solids.startsKelvin[1] != temperature) {
+            return {};
+        }
+        return melting->gibbsJoulesPerMole - solid(solids, 0, temperature).gibbsJoulesPerMole;
+    };
+    double lower = transitionReferencePascals;
+    double upper = transitionMaximumPascals;
+    auto positive = difference(lower);
+    auto negative = difference(upper);
+    if (!positive || !negative || !(*positive > 0 && *negative < 0)) {
+        return {};
+    }
+    while (std::nextafter(lower, upper) != upper) {
+        const double pressure = std::midpoint(lower, upper);
+        const auto residual = difference(pressure);
+        if (!residual || !std::isfinite(*residual)) {
+            return {};
+        }
+        if (*residual > 0) {
+            lower = pressure;
+            positive = residual;
+        } else {
+            upper = pressure;
+            negative = residual;
+        }
+    }
+    return *positive < -*negative ? lower : upper;
+}
+
+std::optional<double> resolveIntersection(const SolidEnvelope& solids, const Isobar& liquid, double pressurePascals) {
+    const auto pressure = solidusIntersectionPascals();
+    if (!pressure) {
+        return {};
+    }
+    // Within Gibbs cancellation use dT/dp = Δv/Δs on the stable side. Re-evaluate the
+    // actual potentials at that one pressure and temperature with the original budget.
+    const double crossing = transitionKelvin(*pressure);
+    const auto melting = melt(liquid, pressurePascals, crossing);
+    const auto frozen = solid(solids, pressurePascals < *pressure ? 1 : 0, crossing);
+    if (!melting || !(melting->entropyJoulesPerMoleKelvin > frozen.entropyJoulesPerMoleKelvin)) {
+        return {};
+    }
+    const double slope = (melting->volumeCubicMetersPerMole - frozen.volumeCubicMetersPerMole) /
+                         (melting->entropyJoulesPerMoleKelvin - frozen.entropyJoulesPerMoleKelvin);
+    const double temperature = std::fma(slope, pressurePascals - *pressure, crossing);
+    const auto actual = melt(liquid, pressurePascals, temperature);
+    if (!actual || actual->periclaseMoles >= 1.) {
+        return {};
+    }
+    const auto equal = [&](std::size_t index) {
+        return std::abs(actual->gibbsJoulesPerMole - solid(solids, index, temperature).gibbsJoulesPerMole) <
+               equalityJoulesPerMole;
+    };
+    if (!equal(solidIndex(solids, temperature)) || (pressurePascals == *pressure && !equal(1))) {
+        return {};
+    }
+    return temperature;
+}
+} // namespace
+
+std::optional<double> solidusIntersectionPascals() {
+    static const auto pressure = locateIntersection();
+    return pressure;
+}
+
 std::optional<double> solidus(const SolidEnvelope& solids, const Isobar& liquid, double pressurePascals) {
     if (pressurePascals == 0.) {
         return referenceTemperatureKelvin;
@@ -108,7 +182,11 @@ std::optional<double> solidus(const SolidEnvelope& solids, const Isobar& liquid,
         const auto frozen = solid(solids, solidIndex(solids, temperature), temperature);
         const double difference = melting->gibbsJoulesPerMole - frozen.gibbsJoulesPerMole;
         const double entropy = melting->entropyJoulesPerMoleKelvin - frozen.entropyJoulesPerMoleKelvin;
-        if (std::abs(difference) < 1.e-8 && entropy > 0. && melting->periclaseMoles < 1.) {
+        if (std::abs(difference) < equalityJoulesPerMole && entropy > 0. && melting->periclaseMoles < 1.) {
+            if (pressurePascals >= transitionReferencePascals && pressurePascals <= transitionMaximumPascals &&
+                solids.count == 2 && std::abs(temperature - solids.startsKelvin[1]) * entropy < 1.e-6) {
+                return resolveIntersection(solids, liquid, pressurePascals);
+            }
             return temperature;
         }
         if (difference > 0.) {

@@ -1,5 +1,5 @@
 #include "forsterite/fn/Isobars.hpp"
-#include "forsterite/constant/Reference.hpp"
+#include "forsterite/constant/PostPerovskite.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -53,24 +53,27 @@ SolidEnvelope solidEnvelope(double pressurePascals) {
     const auto ringwoodite = compressedMineral(
         wadsleyite, pressurePascals, 10.32e9 + 6.91e6 * (referenceTemperatureKelvin - 273.15), 6.91e6, -.86e-6);
     const auto bridgmanite = bridgmaniteAndPericlase(pressurePascals);
-    const auto postPerovskite = compressedMineral(
-        bridgmanite, pressurePascals, 125.e9 + 7.5e6 * (referenceTemperatureKelvin - 2750.), 7.5e6, -.27e-6);
-    std::array candidates{forsterite, wadsleyite, ringwoodite, bridgmanite, postPerovskite};
+    const auto postPerovskite = compressedMineral(bridgmanite, pressurePascals, transitionReferencePascals,
+                                                  transitionSlopePascalsPerKelvin, -.27e-6);
+    std::array candidates{&forsterite, &wadsleyite, &ringwoodite, &bridgmanite, &postPerovskite};
     std::ranges::sort(candidates, {}, &Isobar::entropyJoulesPerMoleKelvin);
     SolidEnvelope envelope;
-    for (const auto& candidate : candidates) {
+    for (const auto* candidate : candidates) {
         double start = 0.;
         while (envelope.count > 0) {
-            const auto& last = envelope.branches[envelope.count - 1];
-            const double difference = candidate.entropyJoulesPerMoleKelvin - last.entropyJoulesPerMoleKelvin;
+            const auto* last = candidates[envelope.count - 1];
+            const double difference = candidate->entropyJoulesPerMoleKelvin - last->entropyJoulesPerMoleKelvin;
             if (difference == 0.) {
-                if (candidate.gibbsJoulesPerMole > last.gibbsJoulesPerMole) {
+                if (candidate->gibbsJoulesPerMole > last->gibbsJoulesPerMole) {
                     start = std::numeric_limits<double>::infinity();
                     break;
                 }
             } else {
-                start =
-                    referenceTemperatureKelvin + (candidate.gibbsJoulesPerMole - last.gibbsJoulesPerMole) / difference;
+                // Use the original line where subtracting the large shared Gibbs terms would lose the crossing.
+                start = candidate == &bridgmanite && last == &postPerovskite
+                            ? transitionKelvin(pressurePascals)
+                            : referenceTemperatureKelvin +
+                                  (candidate->gibbsJoulesPerMole - last->gibbsJoulesPerMole) / difference;
                 if (start >= envelope.startsKelvin[envelope.count - 1]) {
                     break;
                 }
@@ -79,7 +82,9 @@ SolidEnvelope solidEnvelope(double pressurePascals) {
         }
         if (start <= maximumTemperatureKelvin) {
             envelope.startsKelvin[envelope.count] = envelope.count == 0 ? 0. : start;
-            envelope.branches[envelope.count++] = candidate;
+            // The active prefix cannot reach a candidate we have yet to visit.
+            candidates[envelope.count] = candidate;
+            envelope.branches[envelope.count++] = *candidate;
         }
     }
     return envelope;

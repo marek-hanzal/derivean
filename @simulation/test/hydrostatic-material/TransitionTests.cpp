@@ -1,4 +1,5 @@
 #include "SimulationTestSupport.hpp"
+#include "forsterite/fn/Melting.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "hydrostatic-material/fn/Material.hpp"
 #include "hydrostatic/fn/Radial.hpp"
@@ -8,6 +9,7 @@
 #include <cmath>
 #include <format>
 #include <numbers>
+#include <numeric>
 #include <stdexcept>
 
 namespace derivean::simulation::test {
@@ -65,6 +67,51 @@ void checkTransition(int& failures, const thermodynamics::ComponentLaw& law, dou
             }
         }
     }
+}
+
+void checkSolidusIntersection(int& failures) {
+    constexpr std::array components{world::ComponentMass{thermodynamics::forsteriteComponent, 1.}};
+    const auto law = thermodynamics::forsteriteLaw();
+    const double pressure = forsterite::solidusIntersectionPascals().value();
+    const double temperature = law.temperatureRange(pressure, occupied).value().transitionTemperaturesKelvin.front();
+    const auto phases = law.evaluate(pressure, temperature, occupied).value();
+    const auto& cold = phases.lower;
+    const auto& hot = phases.upper.value();
+    for (const auto& endpoint : {cold, hot}) {
+        const auto inputs =
+            std::format("Mg2SiO4 at {} Pa and {} J/(kg K)", pressure, endpoint.specificEntropyJoulesPerKilogramKelvin);
+        const auto state = hydrostatic::evaluateMaterial(
+            {components, .5, pressure, temperature, {}, endpoint.specificEntropyJoulesPerKilogramKelvin});
+        requireSimulationCondition(failures, state && state->temperatureKelvin == temperature, inputs.c_str());
+        if (state) {
+            requireSimulationNear(failures, inputs.c_str(), state->specificInternalEnergyJoulesPerKilogram,
+                                  endpoint.specificInternalEnergyJoulesPerKilogram, 2.e-6, "J/kg");
+        }
+    }
+    const auto reject = [&](const hydrostatic::MaterialRequest& request) {
+        const auto state = hydrostatic::evaluateMaterial(request);
+        requireSimulationCondition(failures,
+                                   !state &&
+                                       state.error().failure == thermodynamics::ThermodynamicFailure::ambiguousState &&
+                                       state.error().components == std::vector<std::uint32_t>{law.component},
+                                   "A single interior constraint cannot split two solids and the melt");
+    };
+    const auto& middle = phases.intermediateSolid.value();
+    for (double entropy :
+         {middle.specificEntropyJoulesPerKilogramKelvin,
+          std::midpoint(cold.specificEntropyJoulesPerKilogramKelvin, hot.specificEntropyJoulesPerKilogramKelvin)}) {
+        reject({components, .5, pressure, temperature, {}, entropy});
+    }
+    const std::array fractions{thermodynamics::LiquidMassFraction{law.component, hot.liquidMassFraction / 2}};
+    reject({components, .5, pressure, temperature, {fractions}});
+    reject({components, .5, pressure, temperature, {{}, cold.specificInternalEnergyJoulesPerKilogram}});
+    const double energy = std::midpoint(
+        hot.specificInternalEnergyJoulesPerKilogram,
+        std::midpoint(cold.specificInternalEnergyJoulesPerKilogram, middle.specificInternalEnergyJoulesPerKilogram));
+    const auto constrained =
+        hydrostatic::evaluateMaterial({components, .5, pressure, temperature, {fractions, energy}});
+    requireSimulationCondition(failures, constrained && !constrained->pressurePascals,
+                               "Hydrostatic material must keep both constraints at the solidus intersection");
 }
 
 void checkMultiplePressures(int& failures) {
@@ -143,6 +190,7 @@ void checkHydrostaticTransitions(int& failures) {
     checkTransition(failures, thermodynamics::ironLaw(), 1.e10, 2);
     checkTransition(failures, thermodynamics::forsteriteLaw(), 10.e9, 0);
     checkTransition(failures, thermodynamics::forsteriteLaw(), 24.e9, 0);
+    checkSolidusIntersection(failures);
     checkRoundedCrossing(failures);
     checkMultiplePressures(failures);
     checkTurningPoint(failures);

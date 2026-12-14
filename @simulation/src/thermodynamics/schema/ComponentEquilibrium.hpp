@@ -7,5 +7,7 @@ namespace derivean::simulation::thermodynamics {
 struct ComponentEquilibrium {
     PhaseProperties lower;
     std::optional<PhaseProperties> upper{};
+    // Only at a solid transition on the solidus. Both solids have zero liquid mass.
+    std::optional<PhaseProperties> intermediateSolid{};
 };
 } // namespace derivean::simulation::thermodynamics
