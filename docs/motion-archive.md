@@ -123,7 +123,13 @@ vertex by 0.125 m must fail. A separate control moves the entire outer
 boundary to 5/8 of its original radius, preserving connectivity while
 overlapping the third layer. The S01 intersection check rejects it.
 
-For a transverse split, the same control bisects the outer edge between
+[The initial layout control](../@engine/test/planet-restoration/CheckRestoredGeometry.cpp)
+applies a coherent X stretch to independent 200, 800 and 3,200 tetrahedron
+fixtures. Each must preserve the largest X coordinate and index capacity.
+Displacing one occurrence of an outer vertex or the origin by 0.125 m must
+fail separately. These cases measure connectivity and coverage only.
+
+For a transverse split, the 200-owner control bisects the outer edge between
 corners 2 and 3 of owners 151 and 181, then bisects the edge from corner 0
 to the new vertex across all four children. This gives 206 owners. On
 3672d735 the loader reported an ambiguous edge at owner 205. Folding the

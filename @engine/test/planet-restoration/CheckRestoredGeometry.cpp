@@ -1,11 +1,14 @@
 #include "CheckRestoredGeometry.hpp"
+#include "ProductionControl.hpp"
 #include "material-bisection/fn/BisectMaterialVolume.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-contact/fn/ReadMatterContacts.hpp"
 #include "matter-field/fn/MaterialField.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
 #include "matter-refinement/fn/RefineMatter.hpp"
+#include "matter/fn/MaterialFields.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
+#include "planet-restoration/fn/ArchivedLayout.hpp"
 #include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "planet-restoration/fn/RestoreInventory.hpp"
 #include "planet-run/RunExpectations.hpp"
@@ -25,6 +28,40 @@ namespace derivean::engine::test {
 namespace {
 using planetChecks::checked;
 constexpr world::MaterialFieldGradient momentumGradient{world::MaterialFieldQuantity::momentumX, 0, {0.125, 0, 0}};
+
+void checkOriginLayouts() {
+    // Exercise every surface tessellation without running the gravity solver on a synthetic input.
+    for (unsigned resolution = 0; resolution <= 2; ++resolution) {
+        auto geometry = productionControlGeometry(resolution);
+        double maximumMeters = 0;
+        for (auto& point : geometry.points) {
+            for (auto& corner : point.extent.cornersMeters) {
+                corner.coordinateX *= 1 + 0x1p-14;
+                maximumMeters = std::max(maximumMeters, corner.coordinateX);
+            }
+        }
+        const auto count = geometry.points.size();
+        const auto layout = [&] {
+            const auto fields = checked(world::assembleMaterialFields(geometry.points, 1));
+            return planetRestoration::archivedLayout(*fields, geometry.layerByPoint, count);
+        };
+        const auto connected = checked(layout());
+        require(
+            connected.coverage.upperMeters.coordinateX == maximumMeters && connected.maximumReferences == 27 * count,
+            std::format("initial layout lost the X bound {:.17g} m or capacity for {} points", maximumMeters, count));
+        auto& surface = geometry.points.back().extent.cornersMeters.back();
+        const auto original = surface;
+        surface.coordinateX += 0.125;
+        const auto torn = layout();
+        require(!torn && torn.error().contains("Inconsistent S07 shared vertex"),
+                std::format("accepted a torn outer surface at {} points", count));
+        surface = original;
+        geometry.points.front().extent.cornersMeters.front().coordinateY = 0.125;
+        const auto shifted = layout();
+        require(!shifted && shifted.error().contains("Missing S07 central vertex"),
+                std::format("accepted a disconnected center at {} points", count));
+    }
+}
 
 world::MatterView splitWithGap() {
     namespace thermal = simulation::thermodynamics;
@@ -156,6 +193,7 @@ void checkRefinedRestore(const planetRun::Status& source) {
 }
 
 void checkRestoredGeometry() {
+    checkOriginLayouts();
     checkMixedSubdivision();
     const auto source = splitWithGap();
     const auto time = simulation::time::deepTimeBoundary(0, 16).value();
