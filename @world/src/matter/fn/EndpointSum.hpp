@@ -1,11 +1,11 @@
 #pragma once
 #include "material-geometry/fn/RoundRational.hpp"
-#include "planet-diagnostics/schema/EndpointSum.hpp"
+#include "matter/schema/EndpointSum.hpp"
 #include <bit>
 #include <cmath>
 #include <cstdint>
 
-namespace derivean::engine::planetDiagnostics::detail {
+namespace derivean::world {
 // Finite binary64 terms are signed integer multiples of 2^-1074 (Neal 2015, docs/credits.md).
 inline void accumulate(EndpointSum& sum, double amount) {
     if (amount == 0) {
@@ -40,4 +40,4 @@ inline void accumulate(EndpointSum& sum, double amount) {
     static const auto denominator = world::powerOfTwo(-EndpointSum::unitExponent);
     return world::roundRatioToBinary64(world::Integer(sum.units), denominator);
 }
-} // namespace derivean::engine::planetDiagnostics::detail
+} // namespace derivean::world

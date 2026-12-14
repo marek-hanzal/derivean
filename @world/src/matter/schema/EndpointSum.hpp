@@ -3,7 +3,7 @@
 #include <cstddef>
 #include <limits>
 
-namespace derivean::engine::planetDiagnostics::detail {
+namespace derivean::world {
 struct EndpointSum {
     static constexpr int unitExponent = std::numeric_limits<double>::min_exponent - std::numeric_limits<double>::digits;
     // The highest finite term is below 2^1024 and each of the two arrays has fewer than 2^sizeDigits terms.
@@ -13,4 +13,4 @@ struct EndpointSum {
         capacity, capacity, boost::multiprecision::signed_magnitude, boost::multiprecision::unchecked, void>>;
     Integer units;
 };
-} // namespace derivean::engine::planetDiagnostics::detail
+} // namespace derivean::world

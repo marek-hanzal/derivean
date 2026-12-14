@@ -1,8 +1,8 @@
 #include "planet-diagnostics/fn/ReadHomogeneousMotion.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-field/fn/MaterialField.hpp"
+#include "matter/fn/EndpointSum.hpp"
 #include "matter/fn/MaterialFields.hpp"
-#include "planet-diagnostics/fn/EndpointSum.hpp"
 #include "planet-diagnostics/fn/SumVector.hpp"
 #include <cmath>
 
@@ -71,6 +71,6 @@ std::expected<HomogeneousMotion, std::string_view> readHomogeneousMotion(const w
     if (world::hasMaterialFieldGradients(end) || (start && world::hasMaterialFieldGradients(*start))) {
         return std::unexpected("Homogeneous motion reading requires material without spatial gradients");
     }
-    return start ? reduceMotion<EndpointSum>(end, start) : reduceMotion<world::CompensatedSum>(end, nullptr);
+    return start ? reduceMotion<world::EndpointSum>(end, start) : reduceMotion<world::CompensatedSum>(end, nullptr);
 }
 } // namespace derivean::engine::planetDiagnostics::detail
