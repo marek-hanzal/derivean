@@ -119,12 +119,12 @@ simulation::refinement::RefinementRequestLaw compositionRefinement(const world::
     return [source, layerByPoint, pointLimit](const world::MatterView& matter,
                                               const simulation::graph::CalculationContext& context)
                -> std::expected<std::vector<refinement::RefinementCandidate>, std::string> {
+        if (!source || !source->fields || !matter || !matter->fields) {
+            return std::unexpected("Composition refinement requires source and candidate matter views with fields");
+        }
         // S09e retries on a new view. The source layer order applies only to the view that supplied it.
         if (matter != source) {
             return {};
-        }
-        if (!matter || !matter->fields) {
-            return std::unexpected("Composition refinement requires a source matter view");
         }
         // Reserve both sides atomically, including a four-way subdivision on each side.
         const auto availablePoints = pointLimit - std::min(pointLimit, matter->fields->extents.size());
