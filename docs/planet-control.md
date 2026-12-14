@@ -190,11 +190,29 @@ calls and includes point inspection, JSON encoding and socket transport. These t
 cover one site, one paused planet and the local MCP path. The whole headless process
 peaked at 110.0 MiB RSS on the baseline and 110.1–110.6 MiB on the candidate runs.
 
-Run the route from the repository root with a built game and an unused output directory.
-Supply the historical `receipt.json` with `--baseline` to compare the physical and view readings.
+The comparison was repeated on `6fa80db2` with identical point and view readings and
+PNG hashes. The median round trips were 12.69 ms for the point and 12.73 ms for the
+point with the 0.0625 m sphere. `a3f280dc` differs from that build by documentation only.
+
+Use separate checkouts at `db5f23cf` to build the baseline game and `0f2cd844` to run the
+historical route. Run each script from its own checkout so it loads that revision's Python
+helpers and MCP bridge. The historical route writes `.out/509-baseline/receipt.json` with
+`withSphere: false`. Use a fresh output directory for each run.
 
 ```sh
-python3 @app/test/planet/verify_spatial_interaction.py .out/app/derivean .out/509-planet-check
+# In the db5f23cf checkout
+mise run build
+
+# In the separate 0f2cd844 checkout
+mkdir -p .out
+python3 @app/test/planet/verify_spatial_interaction.py \
+    /absolute/path/to/db5f23cf/.out/app/derivean .out/509-baseline
+
+# In the candidate checkout
+mise run build
+python3 @app/test/planet/verify_spatial_interaction.py \
+    .out/app/derivean .out/509-planet-check \
+    --baseline /absolute/path/to/0f2cd844/.out/509-baseline/receipt.json
 ```
 
 ## View properties

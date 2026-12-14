@@ -94,9 +94,10 @@ std::set<std::uint32_t> checkSphere(const MatterView& view, Vector3Double center
     const auto sphere = checked(world::readMatterSphere(view, center, radiusMeters));
     std::set<std::uint32_t> points;
     for (const auto& hit : sphere.hits) {
-        if (hit.positiveVolume) {
-            points.insert(hit.point);
-        }
+        require(hit.positiveVolume && (points.empty() || *points.rbegin() < hit.point),
+                std::format("{} radius {:.17g} m returned a tangent, duplicate or out-of-order owner {}", site,
+                            radiusMeters, hit.point));
+        points.insert(hit.point);
     }
     // These binary64 sites and power-of-two offsets have exact cube endpoints. The inner cube's corners
     // lie strictly within the sphere and the outer cube contains it along each coordinate axis.
