@@ -1,6 +1,6 @@
 #include "RadialCheck.hpp"
 #include "initial-equilibrium/fn/Solve.hpp"
-#include "initial-planet/fn/InitialPlanet.hpp"
+#include "initial-planet/schema/Parameters.hpp"
 
 namespace derivean::engine::test::motionReference {
 namespace {
@@ -77,8 +77,12 @@ Profile checkRadialConvergence() {
         const double radiusError = solution.radiusMeters - reference.back().radiusMeters;
         const double pressureError = solution.centralPressurePascals - reference.front().pressurePascals;
         std::println("shells={} delta-radius-m={:.12g} delta-central-Pa={:.12g} field-error-max-m/s^2={:.12g} "
-                     "site-delta-m/s^2={}",
-                     count, radiusError, pressureError, fieldError, coordinates(site));
+                     "site-delta-m/s^2={} iterations={} R-m={:.12g} P-Pa={:.13g} U-error-percent={:.9g} "
+                     "binding-magnitude-error-percent={:.9g}",
+                     count, radiusError, pressureError, fieldError, coordinates(site), solution.diagnostics.iterations,
+                     solution.radiusMeters, solution.centralPressurePascals,
+                     100 * (solution.internalEnergyJoules / reference.back().internalEnergyJoules - 1),
+                     100 * (solution.gravitationalEnergyJoules / reference.back().gravitationalEnergyJoules - 1));
         if (count == shellCount) {
             initialRadiusError = std::abs(radiusError);
         }
