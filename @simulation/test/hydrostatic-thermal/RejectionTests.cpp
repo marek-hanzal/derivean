@@ -1,5 +1,5 @@
 #include "SimulationTestSupport.hpp"
-#include "hydrostatic-thermal/ThermalInput.hpp"
+#include "hydrostatic-thermal/BranchChecks.hpp"
 #include "hydrostatic/fn/Radial.hpp"
 #include <limits>
 
@@ -130,6 +130,7 @@ int runHydrostaticRejectionTests() {
     checkMaterialFailure(failures, unsupported, thermodynamics::ThermodynamicFailure::unsupportedState, 0.5, 1,
                          "Outer mixture at 7000 K outside S04 after valid inner Fe");
     checkAmbiguity(failures);
+    checkBranchSelection(failures);
     checkFailedIteration(failures);
     return failures;
 }

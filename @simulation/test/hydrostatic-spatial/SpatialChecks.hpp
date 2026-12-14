@@ -8,6 +8,7 @@ struct SpatialMeasurements {
     hydrostatic::BalanceDiagnostics balance;
     FieldDifferences differences;
     double worstColumn;
+    world::Vector3Double firstColumnWeightNewtons;
     double gravitationalEnergyJoules;
 };
 
@@ -23,10 +24,10 @@ inline SpatialMeasurements checkSpatial(int& failures, const SpatialCase& body, 
     checkLayers(failures, body, faces);
     const double limit = 1.0 / (3U << refinement);
     const auto balance = assess(body, limit);
-    const auto column = checkForces(failures, body, balance, faces, limit);
+    const auto [column, weight] = checkForces(failures, body, balance, faces, limit);
     const auto differences = checkField(failures, body, faces, balance.mechanics.field);
     requireSimulationNear(failures, (body.name + " stored shape vs sphere").c_str(),
                           differences.shapeMetersPerSecondSquared, 0, refinement == 0 ? 0.12 : 0.013, "m/s^2");
-    return {balance.diagnostics, differences, column, balance.mechanics.potentialEnergyJoules};
+    return {balance.diagnostics, differences, column, weight, balance.mechanics.potentialEnergyJoules};
 }
 } // namespace derivean::simulation::test::hydrostaticSpatial

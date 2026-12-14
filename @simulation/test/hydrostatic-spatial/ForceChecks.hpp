@@ -20,8 +20,9 @@ inline hydrostatic::HydrostaticBalance assess(const SpatialCase& body, double li
 
 // Every column joins the two frusta on opposite sides of the selected mass boundary. Their shared
 // face is internal to the six-tetrahedron control volume. A sum over the whole sphere would vanish by symmetry.
-inline double checkForces(int& failures, const SpatialCase& body, const hydrostatic::HydrostaticBalance& balance,
-                          std::size_t faces, double limit) {
+inline std::pair<double, world::Vector3Double> checkForces(int& failures, const SpatialCase& body,
+                                                           const hydrostatic::HydrostaticBalance& balance,
+                                                           std::size_t faces, double limit) {
     const auto& mechanics = balance.mechanics;
     const auto& diagnostics = balance.diagnostics;
     const auto& name = body.name;
@@ -47,6 +48,7 @@ inline double checkForces(int& failures, const SpatialCase& body, const hydrosta
     requireSimulationNear(failures, (name + " maximum residual").c_str(), diagnostics.maximumRelativeForceResidual,
                           largest, 1e-14, "relative force");
     double worstColumn = 0;
+    world::Vector3Double firstWeight{};
     const auto middle = body.radial.shells.size() / 2;
     for (std::size_t face = 0; face < faces; ++face) {
         world::Vector3Double weight{}, pressure{};
@@ -62,8 +64,11 @@ inline double checkForces(int& failures, const SpatialCase& body, const hydrosta
         requireSimulationNear(failures, label.c_str(), residual, 0, limit / 2, "relative force");
         gravitySpheres::checkDirection(failures, label, pressure, scaleVector(weight, -1), std::asin(limit / 2));
         worstColumn = std::max(worstColumn, residual);
+        if (face == 0) {
+            firstWeight = weight;
+        }
     }
-    return worstColumn;
+    return {worstColumn, firstWeight};
 }
 
 inline void rejectLocalHeating(int& failures, const SpatialCase& body, const hydrostatic::RadialInput& input) {
