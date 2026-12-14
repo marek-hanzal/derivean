@@ -1,3 +1,4 @@
+#include "CheckPlanetRefinement.hpp"
 #include "CheckPlanetRun.hpp"
 #include "CheckStepInputs.hpp"
 #include "PlanetInventory.hpp"
@@ -80,7 +81,7 @@ PlanetHistory runRoute(Configuration configuration, std::initializer_list<std::u
         const auto& snapshot = *history.at(index);
         require(snapshot.runIdentity == initial.runIdentity, "worker switched planets during a jump");
         checkTime(snapshot.sample->time, index, configuration.stepCount);
-        const auto& expected = reference.empty() ? history.front() : reference.at(index);
+        const auto& expected = reference.empty() ? history.at(index == 0 ? 0 : 1) : reference.at(index);
         compareInventory(snapshot, *expected, configuration.surfaceRefinements, index + 1);
     }
     return history;
@@ -139,10 +140,10 @@ void checkFinalBoundary(const PlanetHistory& reference) {
     }
     accept(run.runTo(7));
     const auto seventh = boundary(run, configuration, 7);
-    compareInventory(*seventh.snapshot, *reference.at(0), configuration.surfaceRefinements, 8);
+    compareInventory(*seventh.snapshot, *reference.at(1), configuration.surfaceRefinements, 8);
     accept(run.advance(5));
     const auto final = boundary(run, configuration, 8);
-    compareInventory(*final.snapshot, *reference.at(0), configuration.surfaceRefinements, 9);
+    compareInventory(*final.snapshot, *reference.at(1), configuration.surfaceRefinements, 9);
     checkDayTime(run, final);
 }
 
@@ -160,6 +161,15 @@ bool checkPlanetHistory() try {
     constexpr Configuration direct{.targetStep = 5};
     const auto reference = runRoute(direct, {});
     compareYearZero(reference, direct);
+    checkPlanetRefinement(*reference.front(), *reference.at(1));
+    const auto prepared = simulation::time::prepareDeepTimeSample(reference.front()->sample->time).value();
+    WorkQueue oneWorker{1};
+    const auto replay = checked(PlanetModel::advance(*reference.front(), prepared, oneWorker));
+    compareInventory(*replay, *reference.at(1), direct.surfaceRefinements, 2);
+    std::stop_source cancelled;
+    cancelled.request_stop();
+    require(!PlanetModel::advance(*reference.front(), prepared, oneWorker, cancelled.get_token()),
+            "an obsolete boundary completed the private refinement");
     runRoute({}, {5}, reference);
     runRoute({}, {2, 2, 1}, reference);
     runRoute({}, {1, 1, 1, 1, 1}, reference);
@@ -171,6 +181,10 @@ bool checkPlanetHistory() try {
                 changed.front()->sample->matter->fields->components,
             "seeds 42 and 43 produced identical component columns");
     runRoute({.stepCount = 16, .targetStep = 5}, {});
+    constexpr Configuration quiet{.seed = 43, .stepCount = 16, .targetStep = 5, .mixingAmplitude = 0};
+    const auto stationary = runRoute(quiet, {});
+    compareYearZero(stationary, quiet);
+    compareInventory(*stationary.at(5), *stationary.front(), quiet.surfaceRefinements, 6);
     const auto coarse = runRoute({.surfaceRefinements = 0, .targetStep = 2}, {1, 2});
     const auto otherCoarse = runRoute({.seed = 43, .surfaceRefinements = 0, .targetStep = 5}, {});
     for (unsigned step : {2, 5}) {

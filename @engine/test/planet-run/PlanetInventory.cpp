@@ -28,9 +28,9 @@ planetRun::Snapshot seededReference(Configuration configuration) {
     seededPlanet::Store store;
     WorkQueue queue{1};
     const auto refinement = configuration.surfaceRefinements;
-    auto initial =
-        seededPlanet::initializePlanet(store, {}, queue, configuration.stepCount, {}, 4, refinement, 0,
-                                       std::ldexp(1. / 3, -static_cast<int>(refinement)), {configuration.seed});
+    auto initial = seededPlanet::initializePlanet(store, {}, queue, configuration.stepCount, {}, 4, refinement, 0,
+                                                  std::ldexp(1. / 3, -static_cast<int>(refinement)),
+                                                  {configuration.seed, configuration.mixingAmplitude});
     if (!initial) {
         throw std::runtime_error(initial.error().reason);
     }
@@ -50,7 +50,10 @@ void compareInventory(const planetRun::Snapshot& snapshot, const planetRun::Snap
                       std::uint64_t revision) {
     const auto& current = *snapshot.sample->matter;
     const auto& original = *reference.sample->matter;
-    const auto count = std::array<std::size_t, 3>{200, 800, 3200}.at(refinements);
+    const auto count = original.fields->extents.size();
+    require(snapshot.initialPointCount == std::array<std::size_t, 3>{200, 800, 3200}.at(refinements) &&
+                reference.initialPointCount == snapshot.initialPointCount,
+            "planet changed its initial S08 point count");
     require(snapshot.version == reference.version && snapshot.version == simulation::initialMixing::algorithmVersion,
             "planet changed the S08 mixing algorithm version");
     require(snapshot.material.belongsTo(current.fields) && current.fields->extents.size() == count &&
