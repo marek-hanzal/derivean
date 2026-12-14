@@ -86,7 +86,10 @@ site. Picking within the cut keeps its plane. Both zoom controls range from 0.25
 Returning to the globe with `section: false` keeps the globe camera.
 
 For an open cut, `view.sectionRight` and `view.sectionUp` give its two unit axes in
-planet coordinates, pointing right and up on the image. These are read-only outputs.
-The plane passes through the center of mass. Compare both axes when matching views
-across screenshots, states and queries. The angle alone cannot identify the plane.
-Reapplying the current angle keeps both axes, including after an off-center pick.
+planet coordinates, pointing right and up on the image. The read-only
+`view.sectionOffsetMeters: [horizontal, vertical]` locates the image center relative
+to the center of mass along these axes. A positive vertical offset points up.
+Compare both axes and this offset when matching views across screenshots, states
+and queries. The angle alone cannot identify the plane. Reapplying the current
+angle keeps both axes, including after an off-center pick. Unit zoom restores
+the centered view with offset `[0,0]`.

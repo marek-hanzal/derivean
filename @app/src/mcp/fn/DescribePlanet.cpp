@@ -46,6 +46,8 @@ json describeView(const engine::planetView::View& view) {
     if (view.section) {
         data["sectionRight"] = coordinates(view.section->right);
         data["sectionUp"] = coordinates(view.section->up);
+        const auto offset = view.section->offsetMeters;
+        data["sectionOffsetMeters"] = {offset.horizontal, offset.vertical};
         data["sectionAngleRadians"] = view.section->angleRadians;
         data["sectionZoom"] = view.section->zoom;
     }
