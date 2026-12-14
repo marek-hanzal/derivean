@@ -34,9 +34,11 @@ The reference kinetic energy is 5.85 J. To recover it through production point
 samples, use equal weights at each owner's centroid and the four midpoints from
 that centroid to its corners. For barycentric coordinate `λᵢ`, this rule gives
 means `1/4`, `1/10` and `1/20` for `λᵢ`, `λᵢ²` and `λᵢλⱼ` with `i ≠ j`,
-which integrates the quadratic kinetic density exactly in real arithmetic at
-constant total density. The check compares the point velocities, each owner's
-kinetic energy and stock, and the total. Before cancellation, linear and angular
+which integrates the quadratic kinetic and angular momentum densities exactly
+in real arithmetic at constant total density. The check compares the point
+velocities, each owner's conserved stocks, resolved kinetic energy and angular
+momentum, and the full support totals. The stored gradient vectors must match
+the prescribed coefficients exactly. Before cancellation, linear and angular
 checks use explicit bounds on the component scales in the fixture. The tolerance
 is relative at 10⁻¹⁰. Identically zero momentum components of this field require
 exact zero.
@@ -81,14 +83,25 @@ two-child edge split.
 
 The mixed request must return four children for the regular owner and two
 for the right-angled neighbour. Their volumes are 1/3 and 1/6 m³ and their
-stock is 6 and 3 kg, respectively. Check the mass of each child against its
-determinant volume and its parent's density. Recompute the area of each
+stock is 6 and 3 kg, respectively. Check the mass and signed internal energy
+of each child against its determinant volume and its parent's uniform fields.
+The stationary control requires exact zero momentum and an empty gradient
+list for every child. Recompute the area of each
 original face from its corners and compare it with the remapped contact
 areas, including the shared area of √3/2 m² read from either side. Each
 exterior polygon must stay on an original face with its outward normal.
 With a five-owner limit the mixed attempt must fail and leave the original
 two owners and index readable. With six owners the same request must
 reproduce the accepted candidate's owner map and index.
+
+The rotation control also uses the exact same binary64 corners of the shifted
+regular tetrahedron. Its local spin origin is `(0.6, 0.7, 0.8)` m in planet
+coordinates. The same affine fields give 1 kg in each component and −8/3 J
+of signed internal energy. The fixture has 2 kg total mass and a mean squared
+distance of 0.10 m² from its spin axis, so the kinetic energy is 0.40 J
+and the angular momentum is `(0, 0, 0.40)` kg·m²/s. The four-child remap must
+retain these totals and pass the same per-owner balance, exact gradient and
+shifted-origin checks as the edge split.
 
 A supplementary probe samples 16 tetrahedra in `[1, 2)³ m` with uniform
 6 kg stock each. Start `std::mt19937_64` at seed 505 and use

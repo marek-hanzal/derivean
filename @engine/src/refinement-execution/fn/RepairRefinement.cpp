@@ -1,5 +1,7 @@
 #include "refinement-execution/schema/RefinementBindings.hpp"
 
+#include "refinement-execution/fn/RetainedMatterBytes.hpp"
+
 #include "calculation-execution/fn/PlannedCalls.hpp"
 #include "calculation-execution/fn/RouteChanges.hpp"
 #include "calculation-execution/schema/ExecutionCounts.hpp"
@@ -8,11 +10,9 @@
 #include "calculation-graph/fn/Connect.hpp"
 #include "matter-refinement/fn/RefineMatter.hpp"
 #include "matter-refinement/schema/MatterRefinement.hpp"
-#include "matter/fn/MaterialFields.hpp"
 #include "refinement-graph/fn/RefinementGraph.hpp"
 #include "refinement-graph/schema/RefinementFluxBatch.hpp"
 #include "refinement-graph/schema/RefinementPlan.hpp"
-#include "refinement-request/schema/RefinementChange.hpp"
 #include "spatial-dependency/fn/InvalidatedReaders.hpp"
 #include "spatial-dependency/schema/SpatialChange.hpp"
 #include "spatial-dependency/schema/SpatialRead.hpp"
@@ -58,8 +58,8 @@ std::expected<std::size_t, std::string> affectedReaders(const physical::Refineme
 } // namespace
 
 std::expected<bool, execution::ExecutionFailure> RefinementBindings::repair(
-    const execution::detail::ExecutionGroup<physical::RefinementGraph>& group, world::MatterView& matter,
-    execution::ExecutionCounts& counts) {
+    const execution::detail::ExecutionGroup<physical::RefinementGraph>& group, const world::MatterView& base,
+    world::MatterView& matter, execution::ExecutionCounts& counts) {
     using Graph = physical::RefinementGraph;
     constexpr auto planField = simulation::graph::detail::findField(Graph::plan, "selectedRefinements");
     constexpr auto settlementField = simulation::graph::detail::findField(Graph::plan, "settledRefinementFluxes");
@@ -75,7 +75,8 @@ std::expected<bool, execution::ExecutionFailure> RefinementBindings::repair(
         return execution::detail::reject(group.occurrences[planner], output.value.error());
     }
     const auto& flux = execution::detail::outputAt<fluxField>(group.results);
-    auto repaired = repairPlan(**output.value, flux.value ? flux.value->get() : nullptr, matter, counts);
+    auto repaired = repairPlan(**output.value, flux.value ? flux.value->get() : nullptr, group.cut.has_value(), base,
+                               matter, counts);
     if (!repaired) {
         return execution::detail::reject(group.occurrences[planner], repaired.error());
     }
@@ -83,7 +84,8 @@ std::expected<bool, execution::ExecutionFailure> RefinementBindings::repair(
 }
 
 std::expected<bool, std::string> RefinementBindings::repairPlan(const physical::RefinementPlan& plan,
-                                                                const physical::RefinementFluxBatch* flux,
+                                                                const physical::RefinementFluxBatch* flux, bool cutting,
+                                                                const world::MatterView& base,
                                                                 world::MatterView& matter,
                                                                 execution::ExecutionCounts& counts) {
     if (plan.source != matter) {
@@ -94,15 +96,14 @@ std::expected<bool, std::string> RefinementBindings::repairPlan(const physical::
     next.remaining.work -= plan.candidateTests;
     counts.refinementWork += plan.candidateTests;
     if (selected.empty()) {
-        if (auto result = rememberDeferrals(plan, counts); !result) {
+        if (auto result = rememberDeferrals(plan, base, counts); !result) {
             return std::unexpected(result.error());
         }
         next.remaining.stateBytes = limits.budget.stateBytes - deferralBytes;
         parameters = std::make_shared<const physical::RefinementParameters>(std::move(next));
         return false;
     }
-    const auto axis = plan.candidates[selected.front()].request.change.axis;
-    if (axis == physical::RefinementAxis::time) {
+    if (cutting) {
         if (next.remaining.work == 0) {
             return std::unexpected("temporal refinement exceeds the sample refinement work limit");
         }
@@ -116,8 +117,8 @@ std::expected<bool, std::string> RefinementBindings::repairPlan(const physical::
     }
     std::vector<std::uint32_t> owners;
     for (const auto index : selected) {
-        if (plan.candidates[index].request.change.axis == physical::RefinementAxis::space) {
-            const auto& requestOwners = *plan.owners[index];
+        if (const auto& support = plan.owners[index]) {
+            const auto& requestOwners = *support;
             owners.insert(owners.end(), requestOwners.begin(), requestOwners.end());
         }
     }
@@ -142,10 +143,9 @@ std::expected<bool, std::string> RefinementBindings::repairPlan(const physical::
     if (work > next.remaining.work) {
         return std::unexpected("private material refinement exceeds the sample refinement work limit");
     }
-    const std::uint64_t bytes = world::materialStorageBytes(*matter->fields) + world::indexStorageBytes(*matter) +
-                                actual.candidateFieldBytes + actual.candidateIndexBytes + actual.partitionChangeBytes +
-                                deferralBytes;
-    if (bytes > limits.budget.stateBytes) {
+    const auto bytes = retainedMatterBytes({base.get(), matter.get()}) + actual.peakCandidateBytes +
+                       owners.capacity() * sizeof(std::uint32_t);
+    if (!recordFootprint(bytes, counts)) {
         return std::unexpected("private material refinement exceeds the sample refinement state limit");
     }
     const auto readers = affectedReaders(plan, flux, *refined);
@@ -162,7 +162,6 @@ std::expected<bool, std::string> RefinementBindings::repairPlan(const physical::
     counts.refinedParents += actual.parentsSplit;
     counts.invalidatedReaders += *readers;
     counts.copiedFieldBytes += actual.copiedFieldBytes;
-    counts.peakCandidateBytes = std::max(counts.peakCandidateBytes, bytes);
     return true;
 }
 } // namespace derivean::engine::refinement

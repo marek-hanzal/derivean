@@ -2,8 +2,10 @@
 
 #include "../SpatialReadingFixtures.hpp"
 #include "RemapAssertions.hpp"
+#include "ShiftedTetrahedra.hpp"
 #include "material-geometry/schema/MaterialVolume.hpp"
 #include "matter-contact/fn/ReadMatterContacts.hpp"
+#include "matter-field/fn/MaterialField.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
 #include "matter-refinement/fn/RefineMatter.hpp"
 #include "matter-refinement/schema/MatterRefinementLimits.hpp"
@@ -28,12 +30,6 @@ using fixtures::compare;
 using fixtures::require;
 using world::MaterialVolume;
 using world::Vector3Double;
-
-constexpr Vector3Double sharedFirst{0.1, 0.2, 0.3};
-constexpr Vector3Double sharedSecond{1.1, 1.2, 0.3};
-constexpr Vector3Double sharedThird{0.1, 1.2, 1.3};
-constexpr MaterialVolume shiftedRegular{{sharedFirst, sharedSecond, sharedThird, {1.1, 0.2, 1.3}}};
-constexpr MaterialVolume adjacentRight{{sharedFirst, sharedSecond, sharedThird, {0.1, 1.2, 0.3}}};
 
 struct FaceReference {
     Vector3Double position;
@@ -67,8 +63,9 @@ double measuredVolume(const MaterialVolume& extent) {
 }
 
 void checkPartition(const world::MatterView& matter, std::span<const std::uint32_t> owners,
-                    const MaterialVolume& parent, std::uint32_t component, double parentVolume, double parentMass) {
-    const auto faces = referenceFaces(parent);
+                    const world::MaterialPointInput& parent, double parentVolume) {
+    const auto faces = referenceFaces(parent.extent);
+    const auto& parentComponent = parent.components.front();
     std::array<double, 4> area{};
     std::array<double, 4> sharedArea{};
     double volume = 0;
@@ -76,11 +73,17 @@ void checkPartition(const world::MatterView& matter, std::span<const std::uint32
     for (const auto owner : owners) {
         const auto ownerVolume = measuredVolume(matter->fields->extents.at(owner));
         const auto components = world::pointComponents(*matter->fields, owner);
-        require(components.size() == 1 && components.front().component == component,
+        require(components.size() == 1 && components.front().component == parentComponent.component,
                 "refining the shifted support reassigned a component");
-        const auto expectedMass = ownerVolume * parentMass / parentVolume;
+        const auto expectedMass = ownerVolume * parentComponent.kilograms / parentVolume;
         compare(components.front().kilograms, expectedMass, relativeTolerance * expectedMass,
                 "shifted support child mass (kg)");
+        const auto expectedEnergy = ownerVolume * parent.internalEnergyJoules / parentVolume;
+        compare(matter->fields->internalEnergyJoules.at(owner), expectedEnergy,
+                relativeTolerance * std::abs(expectedEnergy), "shifted support child internal energy (J)");
+        require(matter->fields->momentumKilogramMetersPerSecond.at(owner) == Vector3Double{} &&
+                    world::pointFieldGradients(*matter->fields, owner).empty(),
+                "the stationary child gained momentum or a field gradient");
         volume += ownerVolume;
         mass += components.front().kilograms;
 
@@ -107,7 +110,8 @@ void checkPartition(const world::MatterView& matter, std::span<const std::uint32
         }
     }
     compare(volume, parentVolume, parentVolume * relativeTolerance, "shifted support volume (m³)");
-    compare(mass, parentMass, parentMass * relativeTolerance, "shifted support mass (kg)");
+    compare(mass, parentComponent.kilograms, parentComponent.kilograms * relativeTolerance,
+            "shifted support mass (kg)");
     for (std::size_t face = 0; face < faces.size(); ++face) {
         compare(area[face], faces[face].area, faces[face].area * relativeTolerance,
                 "shifted support exterior area (m²)");
@@ -151,8 +155,8 @@ void checkShiftedSupport() {
     require(regular.ancestorPoint == regularOwner.front() && regular.childPoints.size() == 4 &&
                 adjacent.ancestorPoint == adjacentOwner.front() && adjacent.childPoints.size() == 2,
             "mixed batch did not produce four children for the regular owner and two for the adjacent owner");
-    checkPartition(mixed.matter, regular.childPoints, shiftedRegular, 0, 1.0 / 3, 6);
-    checkPartition(mixed.matter, adjacent.childPoints, adjacentRight, 1, 1.0 / 6, 3);
+    checkPartition(mixed.matter, regular.childPoints, points[0], 1.0 / 3);
+    checkPartition(mixed.matter, adjacent.childPoints, points[1], 1.0 / 6);
     checkMixedReading(mixed.matter);
 
     const auto sourceEntries = source->entries;
@@ -164,8 +168,8 @@ void checkShiftedSupport() {
     require(source->fields == sourceFields && source->entries == sourceEntries && source->fields->extents.size() == 2 &&
                 source->fields->revision == 507,
             "mixed refinement rejection changed the committed view");
-    checkPartition(source, regularOwner, shiftedRegular, 0, 1.0 / 3, 6);
-    checkPartition(source, adjacentOwner, adjacentRight, 1, 1.0 / 6, 3);
+    checkPartition(source, regularOwner, points[0], 1.0 / 3);
+    checkPartition(source, adjacentOwner, points[1], 1.0 / 6);
     checkMixedReading(source);
 
     limits.maximumResultPoints = 6;
@@ -175,8 +179,8 @@ void checkShiftedSupport() {
                 retry.changes[0].childPoints == regular.childPoints &&
                 retry.changes[1].childPoints == adjacent.childPoints,
             "retry changed the mixed partition owner map or index");
-    checkPartition(retry.matter, retry.changes[0].childPoints, shiftedRegular, 0, 1.0 / 3, 6);
-    checkPartition(retry.matter, retry.changes[1].childPoints, adjacentRight, 1, 1.0 / 6, 3);
+    checkPartition(retry.matter, retry.changes[0].childPoints, points[0], 1.0 / 3);
+    checkPartition(retry.matter, retry.changes[1].childPoints, points[1], 1.0 / 6);
     checkMixedReading(retry.matter);
     std::puts("remap shifted support | four plus two children, 0.5 m³, 9 kg, unchanged exterior and shared faces");
 }
