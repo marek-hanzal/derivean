@@ -75,6 +75,13 @@ void checkAvailability(int& failures) {
                                zero.potentialJoulesPerKilogram == 0 &&
                                    zero.accelerationMetersPerSecondSquared == world::Vector3Double{},
                                "empty source gives zero at a finite probe");
+    const auto vacuum = gravity::gravityMechanics(empty).value();
+    requireSimulationCondition(failures,
+                               vacuum.field == empty && vacuum.volumes.empty() && vacuum.potentialEnergyJoules == 0,
+                               "empty source has zero gravitational energy and no bodies");
+    const auto noBodies = gravity::gravityMechanics({});
+    requireSimulationCondition(failures, !noBodies && !noBodies.error().empty(),
+                               "missing field cannot supply mechanics");
     const auto missing = gravity::gravityAt({}, {});
     requireSimulationCondition(failures, !missing && !missing.error().empty(), "a missing probe result is unavailable");
     for (double invalid : {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
@@ -98,6 +105,30 @@ ControlPoints gravityCube(double leftMeters) {
             return world::MaterialPointInput{extent, {{2, 700}, {1, 300}}, -500, {2, 4, 8}};
         });
     return points;
+}
+
+void checkIsolatedVolume(int& failures) {
+    auto points = gravityCube(0);
+    points.resize(1);
+    const auto inventory = world::makeMatterView(points, 8, controlLayout).value();
+    const auto field = assembleGravityField(inventory->fields).value();
+    const auto mechanics = gravity::gravityMechanics(field).value();
+    requireSimulationCondition(failures, mechanics.field == field && mechanics.volumes.size() == 1,
+                               "isolated tetrahedron keeps the source field and the S01 point index");
+    const auto& volume = mechanics.volumes.at(0);
+    const auto probe = gravity::gravityAt(field, volume.centroidMeters).value();
+    const world::Vector3Double zero{};
+    requireSimulationCondition(failures,
+                               volume.forceNewtons == zero && volume.torqueAboutCentroidNewtonMeters == zero &&
+                                   volume.meanAccelerationMetersPerSecondSquared == zero,
+                               "zero net self force, torque and mean acceleration");
+    requireSimulationCondition(failures, probe.accelerationMetersPerSecondSquared != zero,
+                               "a nonsymmetric tetrahedron has a distinct point reading at its centroid");
+    requireSimulationCondition(failures,
+                               mechanics.potentialEnergyJoules == volume.selfEnergyJoules &&
+                                   volume.selfEnergyJoules < 0 &&
+                                   inventory->fields->internalEnergyJoules.front() == -500,
+                               "self energy counted once and kept separate from internal energy");
 }
 
 void checkSuperposition(int& failures) {
@@ -187,6 +218,7 @@ int runGravityFieldTests() {
     int failures = 0;
     checkAssembly(failures);
     checkAvailability(failures);
+    checkIsolatedVolume(failures);
     checkIdentity(failures);
     checkSuperposition(failures);
     return failures;
