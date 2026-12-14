@@ -1,12 +1,20 @@
 #include "planet/service/LocalTerrainControl.hpp"
 
-#include "planet/fn/LocalTerrainRegions.hpp"
+#include "voxel-stream/fn/RegionCoordinates.hpp"
 #include "voxel-stream/fn/Source.hpp"
 #include "voxel-view/fn/VoxelView.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
 
 namespace derivean::application {
+namespace {
+bool covers(std::span<const engine::voxelStream::RegionCoordinate> sortedCoverage,
+            std::span<const engine::voxelStream::RegionCoordinate> requiredRegions) {
+    return std::ranges::all_of(requiredRegions, [sortedCoverage](auto coordinate) {
+        return std::ranges::binary_search(sortedCoverage, coordinate);
+    });
+}
+} // namespace
 
 const std::optional<engine::voxelView::View>& LocalTerrainControl::camera() const {
     return camera_;
@@ -38,7 +46,8 @@ LocalTerrainControl::Result LocalTerrainControl::changeCamera(const engine::voxe
     if (!projection) {
         return std::unexpected(projection.error());
     }
-    auto regions = localTerrainRegions(*projection);
+    auto regions = engine::voxelStream::regionsCovering(engine::voxelView::visibleBounds(*projection),
+                                                       world::addVectors(camera.surfaceMeters, camera.focusOffsetMeters));
     if (!regions) {
         return std::unexpected(regions.error());
     }
@@ -60,6 +69,7 @@ void LocalTerrainControl::clearRequest() {
     requestError_.clear();
     observed_.reset();
     complete_.reset();
+    completeAppearance_ = {};
     completeSnapshot_.reset();
     completeRegions_.clear();
     clearSelection();
@@ -92,14 +102,7 @@ void LocalTerrainControl::observeRequest() {
         return;
     }
     observed_ = candidate;
-    if (candidate->collision) {
-        complete_ = candidate;
-        completeSnapshot_ = requestedSnapshot_;
-        completeRegions_ = requestedRegions_;
-        clearSelection();
-    } else {
-        requestError_ = candidate->error;
-    }
+    requestError_ = candidate->error;
 }
 
 void LocalTerrainControl::request(const Snapshot& snapshot) {
@@ -107,11 +110,12 @@ void LocalTerrainControl::request(const Snapshot& snapshot) {
     requestedSnapshot_ = snapshot;
     requestedSource_ = engine::voxelStream::sourceFrom(snapshot);
     requestedRegions_ = visibleRegions_;
+    std::ranges::sort(requestedRegions_);
     if (!requestedSource_) {
         requestError_ = "The committed snapshot has no local terrain source.";
         return;
     }
-    const auto outcome = stream_->request(*requestedSource_, selectionIdentity_, requestedRegions_);
+    const auto outcome = stream_->request(*requestedSource_, selectionIdentity_, visibleRegions_);
     requestError_ = outcome ? std::string{} : outcome.error();
 }
 
@@ -126,10 +130,12 @@ void LocalTerrainControl::update(const Snapshot& snapshot, SDL_Rect viewport) {
     }
 
     observeRequest();
-    const bool settled = (observed_ && observed_->collision) || !requestError_.empty();
+    finishAppearance();
+    startAppearance();
+    const bool settled = (observed_ && observed_ == complete_) || !requestError_.empty();
     // Finish one admitted revision before requesting the newest one. Continuous world commits
     // and camera edits cannot cancel every build before it has a chance to publish.
-    const bool requestCoversView = std::ranges::includes(requestedRegions_, visibleRegions_);
+    const bool requestCoversView = covers(requestedRegions_, visibleRegions_);
     if (projectionError.empty() &&
         (!requestedSnapshot_ || (settled && (!requestCoversView || requestedSnapshot_ != snapshot)))) {
         request(snapshot);
@@ -140,17 +146,20 @@ void LocalTerrainControl::update(const Snapshot& snapshot, SDL_Rect viewport) {
 }
 
 void LocalTerrainControl::publish(const Snapshot& snapshot, std::string projectionError) {
-    const bool covered = projectionError.empty() && complete_ && std::ranges::includes(completeRegions_, visibleRegions_);
+    const bool covered = projectionError.empty() && complete_ && covers(completeRegions_, visibleRegions_);
     const auto terrain = covered ? complete_ : nullptr;
     const auto boundary = covered ? completeSnapshot_ : snapshot;
     const auto revision = snapshot->sample->matter->fields->revision;
     const auto projection = projectionError.empty() ? projection_ : nullptr;
-    if (projectionError.empty() && std::ranges::includes(requestedRegions_, visibleRegions_)) {
+    if (projectionError.empty() && covers(requestedRegions_, visibleRegions_)) {
         projectionError = requestError_;
     }
-    const auto phase = covered              ? (boundary == snapshot ? LocalTerrainPhase::ready : LocalTerrainPhase::stale)
-                       : projectionError.empty() ? LocalTerrainPhase::pending
-                                                 : LocalTerrainPhase::failed;
+    auto phase = LocalTerrainPhase::pending;
+    if (!projectionError.empty()) {
+        phase = LocalTerrainPhase::failed;
+    } else if (covered) {
+        phase = boundary == snapshot ? LocalTerrainPhase::ready : LocalTerrainPhase::stale;
+    }
     if (frame_ && frame_->phase == phase && frame_->requestedRevision == revision && frame_->snapshot == boundary &&
         frame_->terrain == terrain && frame_->projection == projection && frame_->daylight == daylight_ &&
         frame_->error == projectionError && !selectionChanged_) {
@@ -167,7 +176,12 @@ void LocalTerrainControl::publish(const Snapshot& snapshot, std::string projecti
     frame->daylight = daylight_;
     frame->terrain = terrain;
     frame->projection = projection;
+    if (!daylight_) {
+        frame->lighting.irradianceWattsPerSquareMeter = 0;
+    }
     if (covered) {
+        frame->appearance = completeAppearance_.terrain;
+        frame->appearanceMilliseconds = completeAppearance_.milliseconds;
         frame->selection = selection_;
         frame->reading = reading_;
     }
