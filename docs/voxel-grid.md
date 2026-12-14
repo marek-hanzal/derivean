@@ -1,0 +1,23 @@
+# Native voxel geometry
+
+## Coordinates and ownership
+
+The projection uses signed 64-bit XYZ indices anchored at the planet origin. Index `i` owns the interval `[i/8, (i+1)/8)` metres on its axis. A coordinate converts with `floor(8 × coordinate)`, so −0.01 m belongs to index −1 and −0.125 m is the included lower edge of the same voxel. A `VoxelBox` includes its lower index and excludes its upper index on each axis. A rebased camera or collider transforms these positions after the grid lookup. Its local origin has no effect on voxel identity.
+
+The [geometry builder](../@engine/src/voxel-grid/fn/VoxelGrid.hpp) uses one immutable [S01 matter snapshot](matter.md). With no snapshot, construction returns an error. A committed empty inventory yields a valid output with known empty cells. Each box axis has a positive extent of at most 32 voxels. Streaming regions are 16³ voxels, or 2 m per side. The supported index range leaves one voxel of margin within ±2⁵³ so binary64 can represent every corner used in the query, including the halo.
+
+The output keeps the source snapshot, the requested box, and an X-fast lookup that covers every cell in the box. The occupied records retain their positive material volume intersections, including interior voxels and minority material. Point indices refer to the retained snapshot. A zero lookup entry is empty in the projection. Space outside the box has no coverage from this output. A physical volume query can still read matter that the projection omits.
+
+## Occupancy and faces
+
+Fill a native cube when the sum of its material intersections reaches half of the 0.001953125 m³ cube. The source volumes have disjoint interiors. Add the contributions in point-index order with the same compensated sum as the physical volume reader. At computed half coverage, fill the cube. Treat values up to 32 binary64 epsilons of the cube volume (about 1.39 × 10⁻¹⁷ m³) below half as ties. This guard covers ordinary clipping roundoff for the symmetric control; it is a numerical choice in the projection. The original volumes retain their computed values.
+
+A face is visible when its face-neighbour is unoccupied by the same rule. Build from the requested box plus one voxel of halo from the same snapshot. Thus either region can compute its faces first, and a shared face between two occupied voxels has no triangles. There is no height cutoff. The same rule handles undersides and disconnected layers.
+
+For each visible voxel, group the true exterior area inside its physical cube by source point. Include aligned exterior triangles on the material side of the cube boundary. If the cube contains no exterior area, use actual exterior area from the discarded neighbours across its exposed directions. This covers a digital step that falls inside material where the physical boundary extends into a discarded partial cell. An exterior patch can therefore inform more than one voxel's appearance. These per-voxel areas are weights for texture selection. Physical surface totals come from world geometry queries. All areas and voxel faces are independent of camera, draw order and collision support.
+
+## Geometric error
+
+For any point on a displayed face, the two cubes sharing that face contain a point inside matter and a point in unoccupied space. The segment between them stays inside the two cubes and meets the physical boundary. Both ends are within one cube diagonal of the displayed point, so its Euclidean distance to some physical boundary is at most √3 × 0.125 m ≈ 0.217 m. This is a one-way bound for retained faces. Thin features below majority coverage can disappear, and disjoint subvoxel details can merge.
+
+For the control whose solid is below `z = x`, each voxel cut diagonally by the plane has half its volume inside and is filled. The top of column `i` is at `(i+1)/8 m`. At the specified centres `(2i+1)/16 m`, the true height and geometric top differ by +0.0625 m along Z in every column. This is the expected discretization error before comparing the renderer and collider. Those two consumers use the same integer geometry.
