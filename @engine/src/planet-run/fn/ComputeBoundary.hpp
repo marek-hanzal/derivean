@@ -1,4 +1,5 @@
 #pragma once
+#include "matter-field/fn/MaterialField.hpp"
 #include "planet-run/fn/AgeYears.hpp"
 #include "planet-run/schema/RunStatus.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -20,6 +21,9 @@ BoundaryResult<State> verifyPublication(BoundaryResult<State> result, std::uint6
         !state->sample->matter->fields || state->sample->matter->fields->revision != revision ||
         state->sample->time != time) {
         return std::unexpected("Missing publication of the expected run, matter revision and exact clock");
+    }
+    if (world::hasMaterialFieldGradients(*state->sample->matter->fields)) {
+        return std::unexpected("Planet publication cannot retain spatial gradients with S04/S05 and archive version 1");
     }
     return result;
 }
@@ -48,7 +52,7 @@ BoundaryResult<State> computeBoundary(auto& model, WorkQueue& queue, const RunSt
         next.time = *day;
         auto state = std::make_shared<State>(*previous);
         state->sample = std::make_shared<const decltype(next)>(std::move(next));
-        return state;
+        return verifyPublication<State>(std::move(state), base.runIdentity, sample.matter->fields->revision, *day);
     }
 
     const auto prepared =

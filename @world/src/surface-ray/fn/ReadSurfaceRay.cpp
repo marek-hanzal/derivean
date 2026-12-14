@@ -3,9 +3,23 @@
 #include "material-geometry/fn/RoundRational.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
+#include "surface-height/schema/SurfaceCrossing.hpp"
+#include "surface-height/schema/SurfaceRayReading.hpp"
+#include "surface-ray/fn/ReadSurfaceTraceRay.hpp"
+#include "surface-ray/fn/TraceSurfaceCrossing.hpp"
 #include "surface-ray/schema/RayLimit.hpp"
+#include "surface-ray/schema/SurfaceTraceRayReading.hpp"
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
 #include <limits>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace derivean::world {
 namespace {
@@ -100,11 +114,8 @@ std::optional<Interval> clipLine(const MaterialVolume& volume, std::uint32_t poi
     return Interval{std::move(*entry), std::move(*exit)};
 }
 
-bool appendCrossing(SurfaceRayReading& reading, const RayLimit& limit, bool entering, Vector3Double origin,
-                    Vector3Double direction) {
-    if (limit.numerator < 0) {
-        return true;
-    }
+std::expected<SurfaceCrossing, std::string> measureCrossing(const RayLimit& limit, bool entering, Vector3Double origin,
+                                                            Vector3Double direction) {
     // Round only the final coordinates, even when a distant origin cancels most of the displacement.
     constexpr int digits = std::numeric_limits<double>::digits;
     const int exponent = std::min(commonExponent({origin, direction}), digits);
@@ -122,20 +133,18 @@ bool appendCrossing(SurfaceRayReading& reading, const RayLimit& limit, bool ente
     }
     const double distance = std::hypot(displacement.coordinateX, displacement.coordinateY, displacement.coordinateZ);
     if (!finitePosition(position) || !std::isfinite(distance) || (distance == 0 && limit.numerator != 0)) {
-        return false;
+        return std::unexpected("unrepresentable surface crossing");
     }
-    reading.crossings.push_back({position, distance, limit.point, entering});
-    return true;
+    return SurfaceCrossing{position, distance, limit.point, entering};
 }
-} // namespace
 
-std::expected<SurfaceRayReading, std::string> readSurfaceRay(const MatterView& view, Vector3Double originMeters,
-                                                             Vector3Double direction) {
+template <typename Visit>
+std::expected<void, std::string> visitCrossings(const MatterView& view, Vector3Double originMeters,
+                                                Vector3Double direction, const Visit& visit) {
     if (!view || !view->fields || !finitePosition(originMeters) || !finitePosition(direction) ||
         direction == Vector3Double{}) {
         return std::unexpected("surface ray requires committed matter, a finite origin and a finite nonzero direction");
     }
-    SurfaceRayReading reading{view->fields, {}};
     std::vector<Interval> intervals;
     const auto& volumes = view->fields->extents;
     for (std::uint32_t point = 0; point < volumes.size(); ++point) {
@@ -153,11 +162,60 @@ std::expected<SurfaceRayReading, std::string> readSurfaceRay(const MatterView& v
         while (index + 1 < intervals.size() && !earlier(intervals[index].second, intervals[index + 1].first)) {
             ++index;
         }
-        if (!appendCrossing(reading, entry, true, originMeters, direction) ||
-            !appendCrossing(reading, intervals[index].second, false, originMeters, direction)) {
-            return std::unexpected("unrepresentable surface crossing");
+        if (entry.numerator >= 0) {
+            if (auto result = visit(entry, true); !result) {
+                return result;
+            }
+        }
+        const auto& exit = intervals[index].second;
+        if (auto result = visit(exit, false); !result) {
+            return result;
         }
     }
+    return {};
+}
+} // namespace
+
+std::expected<SurfaceRayReading, std::string> readSurfaceRay(const MatterView& view, Vector3Double originMeters,
+                                                             Vector3Double direction) {
+    SurfaceRayReading reading;
+    const auto visited = visitCrossings(view, originMeters, direction,
+                                        [&](const RayLimit& limit, bool entering) -> std::expected<void, std::string> {
+                                            auto crossing = measureCrossing(limit, entering, originMeters, direction);
+                                            if (!crossing) {
+                                                return std::unexpected(std::move(crossing.error()));
+                                            }
+                                            reading.crossings.push_back(*crossing);
+                                            return {};
+                                        });
+    if (!visited) {
+        return std::unexpected(visited.error());
+    }
+    reading.fields = view->fields;
+    return reading;
+}
+
+std::expected<SurfaceTraceRayReading, std::string> readSurfaceTraceRay(const MatterView& view,
+                                                                       Vector3Double originMeters,
+                                                                       Vector3Double direction) {
+    SurfaceTraceRayReading reading;
+    const auto visited = visitCrossings(
+        view, originMeters, direction, [&](const RayLimit& limit, bool entering) -> std::expected<void, std::string> {
+            auto crossing = measureCrossing(limit, entering, originMeters, direction);
+            if (!crossing) {
+                return std::unexpected(std::move(crossing.error()));
+            }
+            auto trace = traceSurfaceCrossing(*view->fields, *crossing, limit, originMeters, direction);
+            if (!trace) {
+                return std::unexpected(std::move(trace.error()));
+            }
+            reading.crossings.push_back(std::move(*trace));
+            return {};
+        });
+    if (!visited) {
+        return std::unexpected(visited.error());
+    }
+    reading.fields = view->fields;
     return reading;
 }
 } // namespace derivean::world
