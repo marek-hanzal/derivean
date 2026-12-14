@@ -1,5 +1,6 @@
 #include "DirectReading.hpp"
 #include "gravity/fn/Gravity.hpp"
+#include "matter-field/fn/MaterialField.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
 #include "planet-run/RunExpectations.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
@@ -58,6 +59,15 @@ planetView::Reading directReading(const planetRun::Snapshot& snapshot, const pla
     if (result.material) {
         const auto point = result.material->point;
         const auto kilograms = result.material->massKilograms;
+        result.velocityMetersPerSecond =
+            checked(world::sampleMaterialField(*fields, point, position)).velocityMetersPerSecond;
+        if (snapshot.motion) {
+            result.acceleration = snapshot.motion->acceleration.at(point);
+            const auto& [pressure, gravity] = *result.acceleration;
+            result.resultantMetersPerSecondSquared = world::Vector3Double{pressure.coordinateX + gravity.coordinateX,
+                                                                          pressure.coordinateY + gravity.coordinateY,
+                                                                          pressure.coordinateZ + gravity.coordinateZ};
+        }
         result.state = snapshot.material.at(point);
         compare(result.state->densityKilogramsPerCubicMeter, result.material->densityKilogramsPerCubicMeter,
                 "S04 and S01 density kg/m^3");
