@@ -29,7 +29,7 @@ enum class Fault {
 
 // Prescribe a local resolution demand on a conforming edge for the S09h transaction test.
 // S10's separate accuracy fixture exercises the actual velocity criterion.
-simulation::refinement::RefinementRequestLaw repairOnce(world::MatterView source, std::size_t limit) {
+simulation::refinement::RefinementRequestLaw repairOnce(const world::MatterView& source, std::size_t limit) {
     return [source, limit](const world::MatterView& current, const simulation::graph::CalculationContext& context)
                -> std::expected<std::vector<simulation::refinement::RefinementCandidate>, std::string> {
         if (current != source) {
