@@ -3,6 +3,7 @@
 #include "planet-motion-step/fn/DisplaceMatter.hpp"
 #include "planet-motion-step/fn/PredictMiddle.hpp"
 #include "planet-motion-step/fn/PressureKick.hpp"
+#include "planet-motion/fn/CanShorten.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
 #include <cmath>
@@ -100,11 +101,14 @@ std::unexpected<MotionError> refineContactTime(const MotionStage& start, std::ui
         // unrepresentably short interval before impact. Freeze only the new mean velocity for this search.
         const auto half = displaceMatter(start, start.mesh.velocities, seconds * 0.5);
         if (!half) {
+            if (!canShorten(half.error()) || cancellation.stop_requested()) {
+                return std::unexpected(half.error());
+            }
             break;
         }
         const auto middle = predictMiddle(start, revision, seconds, *half, material, cancellation);
         if (!middle) {
-            if (cancellation.stop_requested()) {
+            if (!canShorten(middle.error()) || cancellation.stop_requested()) {
                 return std::unexpected(middle.error());
             }
             break;
