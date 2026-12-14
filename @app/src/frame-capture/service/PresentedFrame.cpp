@@ -12,7 +12,7 @@ PresentedFrame::~PresentedFrame() {
 
 SDL_GPUTexture* PresentedFrame::prepare(SDL_GPUDevice* device, SDL_GPUTextureFormat format, std::uint32_t width,
                                         std::uint32_t height) {
-    identity_.reset();
+    invalidate();
     if (texture_ && width_ == width && height_ == height) {
         return texture_;
     }
