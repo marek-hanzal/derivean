@@ -9,18 +9,18 @@
 namespace derivean::engine::planetView {
 namespace {
 std::expected<void, std::string> readSite(const Source& source, const Selection& selection, Reading& result) {
-    if (selection.surfaceRay) {
+    if (selection.surfaceRay && selection.surfaceAnchorMeters == selection.positionMeters) {
         const auto& ray = *selection.surfaceRay;
         auto surface = world::readSurfaceRay(source.matter, ray.originMeters, ray.direction);
         if (!surface) {
             return std::unexpected(surface.error());
         }
-        result.crossings = std::move(surface->crossings);
         // Only the same crossing can supply a one-sided reading. The rounded XYZ may be just outside S01.
         const auto hit =
-            std::ranges::find(result.crossings, selection.positionMeters, &world::SurfaceCrossing::positionMeters);
-        if (hit != result.crossings.end()) {
+            std::ranges::find(surface->crossings, selection.positionMeters, &world::SurfaceCrossing::positionMeters);
+        if (hit != surface->crossings.end()) {
             result.material = world::pointProperties(*source.matter->fields, hit->point);
+            result.crossings = std::move(surface->crossings);
             result.depthMeters = 0;
             return {};
         }

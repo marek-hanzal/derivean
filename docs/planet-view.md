@@ -69,12 +69,14 @@ physical spans W and H in metres, the point on the image plane is
 A [selection](../@engine/src/planet-view/schema/Selection.hpp) retains XYZ
 in the fixed planetary frame, in metres. A picked boundary also remembers
 its ray and original intersection. On each [inspection](../@engine/src/planet-view/fn/Inspect.cpp)
-a fresh crossing at exactly the selected XYZ supplies the material on the
-occupied side and zero depth. This gives a one-sided surface reading even if
+a fresh crossing at exactly the retained anchor supplies the material on the
+occupied side and zero depth only when the selected XYZ equals that anchor. This gives a one-sided surface reading even if
 the rounded position falls in vacuum. A direct XYZ query always follows
 [S01 point ownership](matter.md#precision-and-reproducibility). It can differ
 at a contact. If the boundary moves away, the original XYZ remains fixed
-and is read again, including when it becomes empty.
+and is read again, including when it becomes empty. After a depth change or
+a lost anchor, the reading has no crossings. The original ray remains in the
+selection for a possible return to the same exposed surface at depth zero.
 
 Signed height uses the shared equal-volume reference at any position.
 Measured depth in occupied matter follows the current connected interval
