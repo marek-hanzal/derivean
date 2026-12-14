@@ -121,10 +121,42 @@ def leave(game, state, label, day_seconds):
     assert "localTerrain" not in restored and restored["inspectorVisible"] == state["inspectorVisible"], restored
 
 
+def verify_submitted_query_scope(game, state, camera, label):
+    width, height = camera["widthPixels"], camera["heightPixels"]
+    screen = [(width // 2 + 0.5) / width, (height // 2 + 0.5) / height]
+    picked = game.call("game_set_local_view", screen=screen)["localTerrain"]
+    coordinates = picked["selection"]["voxelCoordinates"]
+    selected_position = picked["reading"]["positionMeters"]
+    deadline = time.monotonic() + READY_TIMEOUT_SECONDS
+    while True:
+        presented = game.call("game_get_state").get("presented", {})
+        if presented.get("localTerrain") == picked:
+            break
+        if time.monotonic() >= deadline:
+            raise TimeoutError((label, picked, presented))
+        time.sleep(POLL_SECONDS)
+    assert len(presented["neighborhoods"]) == 2, (label, presented)
+
+    ray = game.call("game_query_local", screen=[0.6, screen[1]])
+    voxel = game.call("game_query_local", voxelCoordinates=coordinates)
+    for query in (ray, voxel):
+        same_view(state, query, None, label)
+        assert query["frameNumber"] == presented["frameNumber"], (label, query, presented)
+        assert query["localTerrain"]["reading"]["positionMeters"] == selected_position, (label, query)
+        assert "neighborhoods" not in query and "neighborhoodError" not in query, (label, query)
+    if ray["matter"]["status"] == "hit":
+        assert ray["reading"]["positionMeters"] != selected_position, (label, ray)
+    else:
+        assert ray["matter"]["status"] == "miss" and "reading" not in ray, (label, ray)
+    assert voxel["voxel"]["status"] == "occupied" and "reading" not in voxel, (label, voxel)
+
+
 def exercise_local_route(game, state, site, label, day_seconds, fixed_matter):
     first = route_pass(game, state, site, f"{label}-first", day_seconds, fixed_matter)
     leave(game, state, label, day_seconds)
     returned = route_pass(game, state, site, f"{label}-return", day_seconds, fixed_matter)
+    if not state["headless"] and site == "unlit" and day_seconds is None:
+        verify_submitted_query_scope(game, state, returned["across"]["camera"], label)
     leave(game, state, label, day_seconds)
     assert returned == first, (label, first, returned)
     coordinates = first["entry"]["voxel"]["coordinates"]
