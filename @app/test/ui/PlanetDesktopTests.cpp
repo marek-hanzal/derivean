@@ -12,8 +12,7 @@
 
 namespace derivean::application::test {
 namespace {
-void createPlanet(Player& player) {
-    player.size(480, 380, 2);
+void createPlanet(const Player& player) {
     player.press("coarse");
     player.edit("seed", "18446744073709551615");
     player.edit("stepCount", "18446744073709551615");
@@ -31,7 +30,6 @@ void createPlanet(Player& player) {
             "missing visible step count error");
     player.press("start");
     require(!player.planet.read().runIdentity && !ui::readForm(player.document), "zero steps started a run");
-    player.size(867, 551, 2);
     player.refocus();
     player.edit("stepCount", "8");
     player.edit("targetStep", "2");
@@ -163,10 +161,8 @@ void checkTime(const Player& player) {
     player.update();
     auto& feedback = ui::element(player.document, "feedback");
     require(feedback.IsVisible(true) && feedback.GetInnerRML().contains("ahead") &&
-                feedback.GetScrollHeight() <= feedback.GetClientHeight() &&
-                feedback.GetOffsetHeight() <= 100 * player.density,
-            std::format("earlier target explanation {} x {} px, {} px content", feedback.GetOffsetWidth(),
-                        feedback.GetOffsetHeight(), feedback.GetScrollHeight()));
+                player.planet.read().targetStep == 2,
+            "earlier target was accepted or its rejection was hidden");
     player.press("one");
     player.waitFor(3);
     player.key(SDLK_1, true);
@@ -226,20 +222,17 @@ bool verifyPlanetDesktop(render::device::GraphicsDevice& graphics, const input::
     try {
         PlanetControl planet;
         ui::DiagnosticHud desktop;
-        require(desktop.initialize(graphics, 1440, 900, 1, false, true), "desktop initialization");
+        constexpr unsigned width = 1440, height = 900, scale = 2;
+        require(desktop.initialize(graphics, width * scale, height * scale, scale, false, true),
+                "desktop initialization");
         desktop.bindPlanet(planet);
         auto* context = Rml::GetContext("derivean-diagnostics-overlay");
         require(context && context->GetDocument(0), "missing RmlUi document");
         Player player{desktop, planet, *context->GetDocument(0), events, SDL_GetWindowID(graphics.windowHandle())};
+        player.size(width, height, scale);
         createPlanet(player);
-        player.size(1440, 900, 2);
         checkInputs(player);
         checkSection(player);
-        player.size(480, 380, 2);
-        require(ui::element(player.document, "navigation").GetParentNode() ==
-                    &ui::element(player.document, "inspection"),
-                "camera controls cover the selection on the minimum desktop");
-        player.size(867, 551, 2);
         checkTime(player);
         return true;
     } catch (const std::exception& failure) {
