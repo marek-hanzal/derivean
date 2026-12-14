@@ -33,8 +33,8 @@ inline FlightView side(const Coverage& coverage, Vector3Double eye) {
 
 inline Image renderImage(GraphicsDevice& graphics, const FlightView& view, const render::FlightTerrain& terrain,
                          const render::VoxelLighting& lighting = light, double* recordedMilliseconds = nullptr) {
-    const auto width = view.viewport.leftPixels + view.viewport.widthPixels + 17;
-    const auto height = view.viewport.topPixels + view.viewport.heightPixels + 9;
+    const auto width = view.viewport.leftPixels + view.viewport.widthPixels + (view.viewport.leftPixels ? 17 : 0);
+    const auto height = view.viewport.topPixels + view.viewport.heightPixels + (view.viewport.topPixels ? 9 : 0);
     return readGpuImage(graphics, width, height, {0, 0, 0, 1}, [&](auto* commands, auto* target) {
         const auto started = std::chrono::steady_clock::now();
         const bool recorded =

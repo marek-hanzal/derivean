@@ -94,7 +94,7 @@ rectangle's top left is applied by the viewport and scissor, once.
 
 For near and far distances `n` and `f`, the only affine clip numerator
 that maps the near plane to 1 and the far plane to 0 is
-`n(f − d)/(f − n)`. Both passes clear D32 to zero and keep greater or
+`n(f − d)/(f − n)`. All three passes clear D32 to zero and keep greater or
 equal depth. This uses the distribution of floating-point depth described
 by Nathan Reed in [Visualizing Depth Precision](https://developer.nvidia.com/blog/visualizing-depth-precision/).
 For an interior normal binary32 depth, a relative storage error of at most
@@ -175,8 +175,11 @@ when the coverage builder retained its identity, including geometry, point
 bindings and optical inputs. Clipped buffers also depend on eye, basis,
 frustum and viewport. A change to light alone only affects uniforms.
 The resident payload limit is 256 MiB and the exterior has at most 16384
-region buffers. The optional second D32 and the native payload count
-against this limit. The device's existing primary D32, transfer staging
+region buffers. The optional second-crossing and native D32 attachments and the
+native payload count against this limit. Together these two extra attachments
+consume eight bytes per drawable pixel (10,368,000 bytes at 1440 × 900,
+59,940,864 bytes at 3456 × 2168). Release both when no native faces remain.
+The device's existing primary D32, transfer staging
 and driver allocations are additional. During replacement, old and new
 sets can coexist and SDL may defer resource release until queued draws
 finish. An error stops submission of the replacement as a complete frame.
@@ -184,12 +187,21 @@ finish. An error stops submission of the replacement as a complete frame.
 ### Coverage at a native boundary
 
 Draw the complete selected exterior first, including internal passages and
-disconnected volumes. Preserve its depth. Native faces use a second
-reversed D32 for their own ordering. A point-sampled comparison against
-the exterior rejects a native fragment when the nearest true surface
-along that ray is more than one voxel diagonal in front of it. Compare
-at the same physical pixel by multiplying the fragment's drawable position
-by the reciprocal target dimensions. Leave both actual depths unchanged.
+disconnected volumes. Preserve its nearest depth. With native detail present,
+rasterize the same two-sided triangles again. [FlightBoundary](../@render/shader/voxel-render/FlightBoundary.frag.slang)
+discards every fragment at or in front of that first D32 sample. The nearest
+remaining depth is the next crossing, which can be the exit of a thin
+sheet or an entry into another volume when the eye starts inside matter.
+
+Native faces use a third reversed D32 for their own ordering. Given
+increasing distances from the near plane, a native hit must satisfy both
+`native ≤ first + √3 × 0.125 m` and `native < second`. Missing crossings
+leave the cleared far depth. Equality at the second interface belongs to
+the exterior. Point-sample both comparisons at the same physical pixel
+using the fragment's drawable position and reciprocal target dimensions.
+No depth is displaced. The [foreground test](../@app/test/flight-terrain/FlightForeground.cpp)
+checks S01 and Jolt independently at this pixel, including a detached
+0.03125 m sheet in both directions and valid 0.046875 m displacements.
 The allowance comes from the one-way [native face bound](voxel-grid.md#geometric-error).
 It is a display rule limiting the tolerated axial disagreement along a
 ray. The bound proves proximity to some interface, and does not guarantee
