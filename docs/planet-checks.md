@@ -36,7 +36,10 @@ The same target also runs separate controls with seed 43, twice the default step
 
 The S09 history control at local revision `c6c27ce5` used eight or sixteen divisions of Deep Time, rest momentum and a stationary inventory after initial refinement. The earlier [production measurements](planet-delivery.md) describe their recorded revisions. For [S10 motion](architecture.md#motion-under-pressure-and-self-gravity), only initialization starts at rest.
 
-The [restart control](../@engine/test/planet-restart/PlanetHistory.cpp) exercises the time-mode transition separately. For seed 42 on 200 initial volumes, its [test fixture](../@engine/test/planet-restart/FinalIntervalControl.hpp) copies the moving inventory from step 4, binds the derived columns to that copy and places its clock exactly one main step before the end of Deep Time. This test input omits the intervening ages. The production calculation advances the last 10 s. Entering Day Time preserves the instant and matter. Subsequent intervals of 1/128 s use the same physical law.
+Two tests use the [boundary fixture](../@engine/test/planet-restart/FinalIntervalControl.hpp) with seed 42 and 200 initial volumes. It copies a moving inventory, binds the derived columns to that copy and supplies an exact clock. Both inputs omit the intervening ages.
+
+- The history control places the inventory from step 1 at the final Deep Time boundary. Entering Day Time keeps the same matter and clears interval work. The test checks the clock, revision and receipt for each of 128 successive intervals of 1/128 s.
+- The [restart control](../@engine/test/planet-restart/PlanetHistory.cpp) places the inventory from step 4 exactly one main step before the end of Deep Time. The production calculation advances the last 10 s. Entering Day Time preserves the instant and matter. Subsequent intervals of 1/128 s use the same physical law.
 
 ## Short view controls
 
