@@ -30,7 +30,7 @@ Ages are in Julian years. Vectors are arrays in planet X, Y, Z order.
 | `game_set_view` | one or more view properties below | Edit the shared player view. |
 | `game_set_local_view` | one local view action below | Enter, leave or edit the native terrain view. |
 | `game_query_local` | optional `screen` or `voxelCoordinates` | Inspect native terrain without editing the view. |
-| `game_query` | `positionMeters: [x,y,z]`, `screen: [x,y]` or neither for the current selection, optional `halfWidthMeters` | Read a point and optionally its surrounding cube from one committed sample. |
+| `game_query` | `positionMeters: [x,y,z]`, `screen: [x,y]` or neither for the current selection, optional `halfWidthMeters` and `radiusMeters` | Read a point and optionally inspect its surrounding cube or sphere from one committed sample. |
 
 Successful commands return a state observation. Poll `game_get_state` until the requested
 boundary is confirmed. Supply the observed `runIdentity` and `revision` on relative advances
@@ -148,6 +148,21 @@ occupied cube. The region phase totals integrate local
 phase masses across interfaces. The point gravity reports the field at the selected
 XYZ, and the gravity layer uses the magnitude of the containing material volume's
 mean acceleration. Neighborhood entries contain material and thermodynamic quantities.
+
+## Spherical selection
+
+Add a finite positive `radiusMeters` to `game_query` to find matter volumes that intersect the
+closed sphere centered on `reading.positionMeters`. The center can lie anywhere, including in
+vacuum. The optional `sphere` object echoes `radiusMeters` and gives `candidates`, the point
+indices selected by the spatial search, and `hits`, the confirmed intersections. Each hit has a
+`point` and `positiveVolume`. A tangent hit has `positiveVolume: false`. Both lists are sorted by
+point index and contain each index once. Interpret their indices on the reply's `runIdentity`
+and `revision`. This query reports geometric intersections. Contact area and volume integrals
+use their respective physical supports.
+
+Use both optional arguments to read the cube and sphere around the same point on the same
+committed sample. In local terrain view, provide explicit `positionMeters` to `game_query`.
+`game_query_local` reads the voxel or view ray separately.
 
 ## View properties
 

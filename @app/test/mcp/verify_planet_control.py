@@ -8,6 +8,7 @@ import time
 from mcp_client import connected, discover, game_process
 from verify_local_terrain import verify_local_schemas, verify_local_terrain
 from verify_neighborhoods import verify_neighborhood_schemas, verify_neighborhoods
+from verify_sphere import verify_sphere_queries, verify_sphere_schema
 
 
 NATIVE_TOOLS = {
@@ -125,9 +126,13 @@ def verify_queries(client, state):
         phases = component["solidMassKilograms"] + component["liquidMassKilograms"]
         assert abs(phases - mass) <= 2 * math.ulp(mass), (phases, mass, "kg")
     verify_neighborhoods(client, state, site, result)
+    verify_sphere_queries(client, state, site, result)
     selected = client.call("game_set_view", {**site, "inspectorVisible": True, "daylight": True})
     assert selected["inspectorVisible"] and selected["view"]["daylight"]
     assert client.call("game_query")["reading"] == reading
+    selected_sphere = client.call("game_query", {"radiusMeters": 1})
+    assert selected_sphere["reading"] == reading
+    assert selected_sphere["sphere"] == client.call("game_query", {**site, "radiusMeters": 1})["sphere"]
     for change in ({}, {"layer": "invalid"}, {"screen": [0, 0]}, {"zoom": 0}, {"depthMeters": -1},
                    {"sectionAngleRadians": 1, "section": False}, {"daylight": 0}):
         client.call("game_set_view", change, expect_error=True)
@@ -167,6 +172,7 @@ def verify_precision(binary):
         assert set(schemas) == NATIVE_TOOLS and all(not schema["additionalProperties"] for schema in schemas.values())
         verify_local_schemas(schemas)
         verify_neighborhood_schemas(schemas)
+        verify_sphere_schema(schemas)
         start_schema = schemas["game_start_planet"]
         assert set(start_schema["required"]) == set(START)
         amplitude = start_schema["properties"]["mixingAmplitude"]
@@ -178,6 +184,7 @@ def verify_precision(binary):
         assert original["worldAvailable"] is False, original
         client.call("game_query", {"positionMeters": [0, 0, 0]}, expect_error=True)
         client.call("game_query", {"positionMeters": [0, 0, 0], "halfWidthMeters": 100_000}, expect_error=True)
+        client.call("game_query", {"positionMeters": [0, 0, 0], "radiusMeters": 1}, expect_error=True)
         client.call("game_query_local", expect_error=True)
         client.call("game_set_local_view", {"enabled": True}, expect_error=True)
         previous_run = interrupt_run(client)
