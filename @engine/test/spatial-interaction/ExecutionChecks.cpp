@@ -1,6 +1,7 @@
 #include "ExecutionChecks.hpp"
 
 #include "ExecutionFixture.hpp"
+#include "ExecutionIsolation.hpp"
 #include "ExecutionSelection.hpp"
 #include "calculation-acceptance/CompletionOrder.hpp"
 #include "interaction-execution/fn/MakeInteractionFluxLaw.hpp"
@@ -230,6 +231,7 @@ bool checkExecution() try {
     checkReplay(clock::TimeMode::DayTime);
     checkSupersededAttempt();
     executionControl::checkContactSelection();
+    executionControl::checkInteractionIsolation();
     const auto elapsed = std::chrono::duration<double, std::milli>{std::chrono::steady_clock::now() - started};
     std::printf("execution | %.3f ms for both clock modes, v2 roundtrips and rejection controls\n", elapsed.count());
     return true;
