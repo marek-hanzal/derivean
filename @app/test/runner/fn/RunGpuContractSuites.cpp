@@ -25,6 +25,7 @@ constexpr GpuContractSuite suites[]{
     {"hud-upload-retry", "hudUploadRecovery", runDeviceContract<verifyHudUploadRecovery>},
     {"desktop", "desktop", runDeviceContract<verifyDesktop>},
     {"globe", "globe", runDeviceContract<verifyGlobe>},
+    {"globe-occlusion", "globeOcclusion", runDeviceContract<verifyGlobeOcclusion>},
 };
 
 } // namespace

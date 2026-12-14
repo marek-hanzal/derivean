@@ -60,7 +60,7 @@ std::expected<OpaqueSurface, std::string> projectGlobe(const Source& source, con
     const ThermalLighting lighting{0.5, daylight ? 600000.0 : 0.0, {-1, 0, 0}, 100000};
     const OrthographicView view{camera.centerMeters, camera.towardCamera, camera.up, camera.heightMeters,
                                 camera.depthMeters};
-    return projectThermalSurface(cache.projection, lighting, view, viewport);
+    return projectThermalSurface(cache.projection, lighting, view, viewport, &cache.boundary);
 }
 
 void markSelection(OpaqueSurface& surface, world::SectionCoordinate marker, float pixelDensity) {
