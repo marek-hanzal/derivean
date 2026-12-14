@@ -13,8 +13,13 @@ LocalTerrainControl::LocalTerrainControl(FlightBuilder build) : buildFlight_(std
 }
 
 void LocalTerrainControl::prepareFlightAppearance(const FlightFrame& frame) {
-    if (!frame || frame == completeFlightSource_ || preparingFlight_.valid() || frame == preparingFlightSource_ ||
-        retainFlightOver(frame)) {
+    if (!frame || frame == completeFlightSource_ || preparingFlight_.valid() || retainFlightOver(frame)) {
+        return;
+    }
+    // A consumed future leaves its input here only after failure. Retry once without requiring
+    // motion or a new clock tick. Persistent errors remain observable without a busy rebuild loop.
+    const bool retry = frame == preparingFlightSource_;
+    if (retry && retryingFlight_) {
         return;
     }
     const bool sameWindow = completeFlightSource_ && completeFlightSource_->coverage == frame->coverage &&
@@ -22,8 +27,13 @@ void LocalTerrainControl::prepareFlightAppearance(const FlightFrame& frame) {
     if (sameWindow && completeFlightSource_->visibleRegions == frame->visibleRegions &&
         completeFlightSource_->surface->tiles == frame->surface->tiles) {
         completeFlightSource_ = frame;
+        preparingFlightSource_.reset();
         requestError_.clear();
         return;
+    }
+    retryingFlight_ = retry;
+    if (!retry) {
+        requestError_.clear();
     }
     preparingFlightSource_ = frame;
     flightStarted_ = std::chrono::steady_clock::now();
@@ -56,8 +66,10 @@ void LocalTerrainControl::finishFlightAppearance() {
             preparingFlightSource_.reset();
             return;
         }
-        if (!prepared) {
-            requestError_ = std::move(prepared.error());
+        if (!prepared || !*prepared) {
+            requestError_ = !prepared && !prepared.error().empty()
+                                ? std::move(prepared.error())
+                                : "Flight appearance preparation returned no terrain.";
             return;
         }
         const bool sameSelectionWindow =
@@ -75,8 +87,10 @@ void LocalTerrainControl::finishFlightAppearance() {
             clearSelection();
         }
     } catch (const std::exception& failure) {
-        if (preparingFlightSource_) {
+        if (preparingFlightSource_ && !retainFlightOver(preparingFlightSource_)) {
             requestError_ = failure.what();
+        } else {
+            preparingFlightSource_.reset();
         }
     }
 }
