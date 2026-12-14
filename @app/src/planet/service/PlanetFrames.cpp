@@ -1,8 +1,6 @@
 #include "planet/service/PlanetControl.hpp"
 #include "ui/planet/fn/PlanetViewport.hpp"
 
-#include <cmath>
-
 namespace derivean::application {
 namespace {
 
@@ -13,19 +11,20 @@ bool sameStatus(const engine::planetRun::Status& previous, const engine::planetR
 }
 
 std::expected<PlanetControl::Frame, std::string> buildFrame(engine::planetRun::Status status,
-                                                            const engine::planetView::View& view, double aspectRatio,
+                                                            const engine::planetView::View& view, SDL_Rect viewport,
                                                             bool inspectorVisible) {
-    if (!std::isfinite(aspectRatio) || aspectRatio <= 0) {
+    if (viewport.w <= 0 || viewport.h <= 0) {
         return std::unexpected("The planet viewport must have a positive finite aspect ratio.");
     }
     auto frame = std::make_shared<PlanetFrame>();
     frame->status = std::move(status);
     frame->view = view;
-    frame->aspectRatio = aspectRatio;
+    frame->viewport = viewport;
+    frame->aspectRatio = static_cast<double>(viewport.w) / viewport.h;
     frame->inspectorVisible = inspectorVisible;
     if (frame->status.snapshot) {
         const auto source = planetSource(*frame->status.snapshot);
-        auto projection = engine::planetView::project(source, view, aspectRatio);
+        auto projection = engine::planetView::project(source, view, frame->aspectRatio);
         if (!projection) {
             return std::unexpected(projection.error());
         }
@@ -42,18 +41,25 @@ std::expected<PlanetControl::Frame, std::string> buildFrame(engine::planetRun::S
 }
 } // namespace
 
-void PlanetControl::resizeViewport(std::uint32_t widthPixels, std::uint32_t heightPixels, float pixelDensity) {
-    if (widthPixels_ != widthPixels || heightPixels_ != heightPixels || pixelDensity_ != pixelDensity) {
+void PlanetControl::resizeViewport(std::uint32_t widthPixels, std::uint32_t heightPixels, float pixelDensity,
+                                   bool helpVisible) {
+    if (widthPixels_ != widthPixels || heightPixels_ != heightPixels || pixelDensity_ != pixelDensity ||
+        helpVisible_ != helpVisible) {
         widthPixels_ = widthPixels;
         heightPixels_ = heightPixels;
         pixelDensity_ = pixelDensity;
+        helpVisible_ = helpVisible;
         prepared_.reset();
     }
 }
 
+SDL_Rect PlanetControl::viewport() const {
+    return ui::planetViewport(widthPixels_, heightPixels_, pixelDensity_, inspectorVisible_ || helpVisible_);
+}
+
 double PlanetControl::aspectRatio() const {
-    const auto viewport = ui::planetViewport(widthPixels_, heightPixels_, pixelDensity_, inspectorVisible_);
-    return static_cast<double>(viewport.w) / viewport.h;
+    const auto area = viewport();
+    return static_cast<double>(area.w) / area.h;
 }
 
 PlanetControl::Result PlanetControl::setView(engine::planetView::View view) {
@@ -61,7 +67,8 @@ PlanetControl::Result PlanetControl::setView(engine::planetView::View view) {
     if (!status.snapshot) {
         return std::unexpected("No planet available.");
     }
-    auto frame = buildFrame(std::move(status), view, aspectRatio(), inspectorVisible_);
+    engine::planetView::adjustSectionZoom(planetSource(*status.snapshot), view_, view);
+    auto frame = buildFrame(std::move(status), view, viewport(), inspectorVisible_);
     if (!frame) {
         return std::unexpected(frame.error());
     }
@@ -71,32 +78,29 @@ PlanetControl::Result PlanetControl::setView(engine::planetView::View view) {
 }
 
 bool PlanetControl::needsRedraw() const {
-    return !presented_ || prepared_ != presented_ || !sameStatus(presented_->status, read());
+    return !submitted_ || prepared_ != submitted_ || !sameStatus(submitted_->status, read());
 }
 
 std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare() {
-    return prepare(aspectRatio());
-}
-
-std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(double aspectRatio) {
     auto status = read();
-    if (prepared_ && sameStatus(prepared_->status, status) && prepared_->aspectRatio == aspectRatio) {
+    if (prepared_ && sameStatus(prepared_->status, status)) {
         return prepared_;
     }
-    auto frame = buildFrame(std::move(status), view_, aspectRatio, inspectorVisible_);
+    auto frame = buildFrame(std::move(status), view_, viewport(), inspectorVisible_);
     if (frame) {
         prepared_ = *frame;
     }
     return frame;
 }
 
-void PlanetControl::publish(Frame frame) {
+void PlanetControl::publish(Frame frame, bool visible) {
     if (frame && frame == prepared_) {
-        presented_ = std::move(frame);
+        submitted_ = std::move(frame);
+        planetVisible_ = visible;
     }
 }
 
 const PlanetFrame* PlanetControl::presented() const {
-    return presented_.get();
+    return planetVisible_ ? submitted_.get() : nullptr;
 }
 } // namespace derivean::application

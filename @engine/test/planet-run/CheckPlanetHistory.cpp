@@ -3,6 +3,7 @@
 #include "PlanetInventory.hpp"
 #include "RunExpectations.hpp"
 #include "planet-run/service/PlanetRun.hpp"
+#include "planet-view/ViewChecks.hpp"
 #include <cstdio>
 
 namespace derivean::engine::test {
@@ -123,11 +124,17 @@ void checkFinalBoundary(const PlanetHistory& reference) {
     accept(run.start(configuration));
     auto current = boundary(run, configuration, 2);
     checkStepInputs(run);
+    planetView::View view;
     for (unsigned step : {2, 3, 5}) {
         if (step != 2) {
             accept(run.advance(step == 3 ? 1 : 2));
             current = boundary(run, configuration, step);
         }
+        checkPlanetView(*current.snapshot, view);
+        const auto afterInspection = run.read();
+        require(afterInspection.snapshot == current.snapshot && afterInspection.phase == Phase::paused &&
+                    afterInspection.targetStep == step,
+                "inspection changed a paused boundary");
         compareInventory(*current.snapshot, *reference.at(step), configuration.surfaceRefinements, step + 1);
     }
     accept(run.runTo(7));
@@ -164,7 +171,11 @@ bool checkPlanetHistory() try {
                 changed.front()->sample->matter->fields->components,
             "seeds 42 and 43 produced identical component columns");
     runRoute({.stepCount = 16, .targetStep = 5}, {});
-    runRoute({.surfaceRefinements = 0, .targetStep = 2}, {1, 2});
+    const auto coarse = runRoute({.surfaceRefinements = 0, .targetStep = 2}, {1, 2});
+    const auto otherCoarse = runRoute({.seed = 43, .surfaceRefinements = 0, .targetStep = 5}, {});
+    for (unsigned step : {2, 5}) {
+        checkForeignColumns(*coarse.at(step), *otherCoarse.at(step));
+    }
     runRoute({.surfaceRefinements = 2, .targetStep = 5}, {});
     std::puts("S09 | every boundary through 6, S01/S04/S05 inventories and independent grids PASS");
     return true;

@@ -41,3 +41,15 @@ The [short view control](../@engine/test/planet-view/ViewControls.cpp) uses two 
 ## Step input regression
 
 [The shared input check](../@engine/test/planet-run/CheckStepInputs.hpp) exercises the paused controller at step 2 of 8 and at step 3 of 18,446,744,073,709,551,615. It requires a diagnostic and unchanged target, run, sample, clock and revision after `advance(-1)`, `advance(0)` and `runTo(-1)`. The large count makes an accidental conversion of −1 into an unsigned target observable. Compile-time checks require both commands to accept signed integers and unsigned 64-bit counts, and exclude boolean and floating-point arguments. The history test repeats the step 2 case with seed 42 on 200 and 800 volumes.
+
+Both arguments of `ageYears` exclude boolean and fractional inputs. The control rejects a negative index even when the count is the largest unsigned integer, a negative count and a zero count. The valid age at one step before that largest count is checked by exact cross multiplication.
+
+## Ownership and inspection
+
+The history check retains the [S08 mixing version](seeded-graph.md) through every step and Day Time tick. At steps 2 and 5, use the 200-volume runs for seeds 42 and 43 at the same revision. Swapping the entire S04 or S05 column must fail both the next step and projection. Replacing only the last S04 energy or component phases must fail construction of the bound column and projection of the unbound data. Retry with the original snapshot and compare the complete next state.
+
+The [view checks](../@engine/test/planet-view/CheckPlanetView.cpp) inspect site A before and after projection, turn to the far hemisphere, pick a surface, visit half depth and the center, then recover the original anchor. At steps 2, 3 and 5 they retain the same cut and XYZ through +1 and +2. They check every value in all six layers, S01 section patches and the selected point against direct measurements. The gravity layer uses the volume mean. The inspector also reports acceleration and potential at the exact position, even in vacuum.
+
+A slanted pick at (0.53, 0.44) in the two-layer control moves 0.125 m inward along a radius off the viewing ray. The new XYZ must have its own S01 owner and no inherited intersections. Returning to zero depth must recover the original one-sided measurement and intersections. From below, moving 0.25 m to the top of the lower layer must use the vacuum side of that S01 contact.
+
+The [camera contract](planet-view.md) supplies the marker round-trip allowance of 128 binary64 epsilons times camera depth. Turning a cut through an off-center selection permits 128 epsilons in normalized viewport coordinates and must restore both original axes exactly on return. Depth in the metre-scale control allows eight epsilons times one metre for radial arithmetic. Independent percentage calculations multiply by 100 before division, allowing four epsilons times the expected value for the two rounding orders.

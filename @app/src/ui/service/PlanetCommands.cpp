@@ -80,11 +80,10 @@ PlanetControl::Result planetAction(PlanetControl& planet, Rml::ElementDocument& 
         return target ? planet.runTo(*target) : std::unexpected(target.error());
     }
     if (action == "playback") {
-        const auto* displayed = planet.presented();
-        if (!displayed || displayed->status.phase == Phase::pauseRequested) {
+        const auto phase = planet.read().phase;
+        if (phase == Phase::pauseRequested || phase == Phase::empty) {
             return std::unexpected("Wait for a complete state.");
         }
-        const auto phase = displayed->status.phase;
         return phase == Phase::paused || phase == Phase::failed ? planet.resume() : planet.pause();
     }
     if (action == "enterDayTime") {
@@ -108,7 +107,7 @@ void DiagnosticHud::ProcessEvent(Rml::Event& event) {
     while (target && target->GetTagName() != "button") {
         target = target->GetParentNode();
     }
-    if (target && !target->IsClassSet("inactive")) {
+    if (target && !target->IsClassSet("inactive") && target->IsVisible(true)) {
         activate(target->GetId());
     }
 }
@@ -188,9 +187,16 @@ void DiagnosticHud::selectPlace(float horizontal, float vertical) {
     if (!planet_ || !globeAvailable_) {
         return;
     }
-    const auto viewport = planetViewport();
-    const auto result = planet_->pick((horizontal * displayDensityScale_ - viewport.x) / viewport.w,
-                                      (vertical * displayDensityScale_ - viewport.y) / viewport.h);
+    const auto* displayed = planet_->presented();
+    if (!displayed) {
+        return;
+    }
+    // A queued inspector toggle can change the next projection before this click reaches us.
+    const auto viewport = ui::planetViewport(viewportWidthPixels_, viewportHeightPixels_, displayDensityScale_,
+                                             displayed->inspectorVisible);
+    const double density = displayDensityScale_;
+    const auto result =
+        planet_->pick((horizontal * density - viewport.x) / viewport.w, (vertical * density - viewport.y) / viewport.h);
     feedback_ = result ? "" : result.error();
     updateFeedback();
     if (result) {

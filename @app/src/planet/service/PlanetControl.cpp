@@ -24,7 +24,7 @@ PlanetControl::Result PlanetControl::start(engine::planetRun::Configuration conf
     if (result) {
         view_ = {};
         prepared_.reset();
-        presented_.reset();
+        submitted_.reset();
     }
     return result;
 }
@@ -123,13 +123,23 @@ PlanetControl::Result PlanetControl::setDepth(double depthMeters) {
     return setView(next);
 }
 
-PlanetControl::Result PlanetControl::pick(double horizontal, double vertical) {
-    // Map a click against the image the player saw. Carry only the fixed location into the next sample.
-    if (!presented_ || !presented_->status.snapshot) {
+PlanetControl::Result PlanetControl::pickPixel(double horizontal, double vertical) {
+    const auto* frame = presented();
+    if (!frame || !frame->projection) {
         return std::unexpected("No planet on screen.");
     }
-    auto selection = engine::planetView::pick(planetSource(*presented_->status.snapshot), presented_->view,
-                                              presented_->aspectRatio, horizontal, vertical);
+    const auto viewport = frame->viewport;
+    return pick((horizontal - viewport.x) / viewport.w, (vertical - viewport.y) / viewport.h);
+}
+
+PlanetControl::Result PlanetControl::pick(double horizontal, double vertical) {
+    // Map a click against the image the player saw. Carry only the fixed location into the next sample.
+    const auto* frame = presented();
+    if (!frame || !frame->projection) {
+        return std::unexpected("No planet on screen.");
+    }
+    auto selection = engine::planetView::pick(planetSource(*frame->status.snapshot), frame->view, frame->aspectRatio,
+                                              horizontal, vertical);
     if (!selection) {
         return std::unexpected(selection.error());
     }

@@ -24,6 +24,10 @@ Read the resulting status to find out which boundary it has reached.
   later boundary within the run. Neither can replace an active request. After
   pausing, a new destination replaces the previous target. Use [ageYears](../@engine/src/planet-run/fn/AgeYears.hpp)
   to preview a boundary or convert an observed clock to exact Julian years.
+  Both preview arguments and both commands accept [integer inputs](../@engine/src/planet-run/schema/StepInput.hpp)
+  with the original sign and magnitude. The public C++ signatures exclude
+  floating-point and Boolean arguments. Only a checked destination becomes
+  an unsigned step index. A nonpositive relative request leaves the run intact.
 - `pause()` between steps stops immediately. During initialization or an accepted
   step, `pauseRequested` allows that operation to finish. A successful commit
   then becomes `paused`, with its destination intact. Reaching the destination
@@ -43,7 +47,9 @@ status lock before computation. It runs [S08](seeded-graph.md) in an empty
 store with the S07 defaults, zero empty margin, the selected seed and the
 [S06 force budget](hydrostatic-balance.md) of 1/3 divided by two for each
 surface refinement. The first publication has revision 1 and step zero.
-A later target needs no acknowledgment from the display.
+A later target needs no acknowledgment from the display. Each snapshot
+retains the S08 algorithm version returned by initialization. The version
+identifies the mixing algorithm and stays fixed as matter revisions advance.
 
 For each following boundary the worker prepares one exact S03 transition.
 [PlanetModel](../@engine/src/planet-run/fn/PlanetModel.cpp) seeds a private
@@ -53,10 +59,20 @@ both time modes. It checks the physical interval and the association between
 gravity and matter. No operation currently transfers mass, energy or momentum.
 The S05 projection check verifies each candidate point against the previous
 geometry, component masses, internal energy and momentum. S03 commits and
-indexes the successor. Unchanged S04 inputs permit retaining the recovered
-states in point order. A fresh gravity field must match every S05 source
-bit for bit before retaining the mechanical results. A law changing these
-inputs will need corresponding recovery and integration.
+indexes the successor.
+
+[The S04 column](../@engine/src/planet-run/service/MaterialColumn.cpp) owns
+a shared immutable vector and the exact S01 fields it describes. At construction
+the [S08 inventory check](seeded-matter.md) compares occupied volume, density,
+internal energy, ordered components and phase masses against those fields.
+A copied column from another inventory is rejected before the next attempt,
+even at the same seed and revision. Once S03 has verified unchanged inputs,
+the successor shares the recovered states and binds them to the new fields.
+The previous snapshot keeps its own association. A step performs no S04
+inversion or copying of individual thermodynamic states. A fresh gravity
+field must match every S05 source bit for bit before retaining the mechanical
+results. A law changing these inputs will need corresponding recovery and
+integration.
 
 [The surface reference](surface-height.md) is measured once for each new
 inventory. The sample, S04 states, S05 mechanics, shell mapping and reference
@@ -112,3 +128,14 @@ took 0.004 ms and the replacement reached step zero in 818 ms. After resuming
 and observing step 5, a pause completed at 6 in 0.906 ms. A new target of 8
 then completed in the same run. See [command and site checks](planet-checks.md)
 for repeatable graph, rejection, replacement and clock controls.
+
+At `1a72116d`, all three service runs above retained the same S04 storage,
+the correct S01 association for each snapshot and the S08 algorithm version
+through every observed step. The respective times to target
+were 0.847, 3.248 and 29.778 s, with 9.33, 28.66 and 101.58 ms for the
+remaining steps to 8. Peak resident sizes were 5,570,560, 9,420,800 and
+20,496,384 bytes. Single runs under varying load cannot isolate the cost of
+the new check. The 800-point Day Time sequence took 435 ms. Swapping the
+entire material column between seeds 42 and 43 at step 2/8, refinement 0,
+previously published 200 inconsistent energies on the next step. The model
+now rejects that input, as well as a column from a separate seed-42 run.

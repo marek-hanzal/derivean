@@ -79,18 +79,18 @@
         </div>
         <div id="transport" class="split">
             <div class="line">
-                <button id="one" class="number">+1</button>
-                <button id="two" class="number">+2</button>
-                <button id="five" class="number">+5</button>
-                <button id="playback" class="primary">Pause</button>
+                <button id="one" class="single number">+1</button>
+                <button id="two" class="single number">+2</button>
+                <button id="five" class="single number">+5</button>
+                <button id="playback" class="single primary">Pause</button>
             </div>
             <div id="hint" class="note wide"></div>
-            <button id="enterDayTime" class="primary">Enter Day Time</button>
-            <button id="oneSecond" class="primary">+1 second</button>
+            <button id="enterDayTime" class="single primary">Enter Day Time</button>
+            <button id="oneSecond" class="single primary">+1 second</button>
             <div id="targetControls" class="line">
                 <div class="caption wide">Run to step</div>
                 <input id="destination" type="text"/>
-                <button id="runTo">Go</button>
+                <button id="runTo" class="single">Go</button>
             </div>
         </div>
     </div>
@@ -140,11 +140,12 @@
                 <div id="validation" class="note"></div>
                 <div class="line">
                     <button id="cancel" class="quiet">Cancel</button>
-                    <button id="start" class="primary">Create planet</button>
+                    <button id="start" class="single primary">Create planet</button>
                 </div>
             </div>
         </div>
     </div>
+    <div id="shade"></div>
     <div id="guide" class="panel">
         <div class="split"><div class="eyebrow">CONTROLS</div><button id="closeHelp">Close</button></div>
         <div class="group">

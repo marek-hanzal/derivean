@@ -30,20 +30,22 @@ class PlanetControl final {
     [[nodiscard]] Result setSection(double angleRadians);
     [[nodiscard]] Result setDepth(double depthMeters);
     [[nodiscard]] Result pick(double horizontal, double vertical);
+    [[nodiscard]] Result pickPixel(double horizontal, double vertical);
     void showInspector(bool visible);
     [[nodiscard]] bool inspectorVisible() const;
 
-    void resizeViewport(std::uint32_t widthPixels, std::uint32_t heightPixels, float pixelDensity);
+    void resizeViewport(std::uint32_t widthPixels, std::uint32_t heightPixels, float pixelDensity,
+                        bool helpVisible = false);
     [[nodiscard]] double aspectRatio() const;
 
     // prepare has no publication side effects. Submit exactly this handle after successful rendering.
     [[nodiscard]] bool needsRedraw() const;
     [[nodiscard]] std::expected<Frame, std::string> prepare();
-    [[nodiscard]] std::expected<Frame, std::string> prepare(double aspectRatio);
-    void publish(Frame frame);
+    void publish(Frame frame, bool visible = true);
     [[nodiscard]] const PlanetFrame* presented() const;
 
   private:
+    [[nodiscard]] SDL_Rect viewport() const;
     engine::planetRun::PlanetRun run_;
     engine::planetView::View view_;
     bool inspectorVisible_ = false;
@@ -51,6 +53,8 @@ class PlanetControl final {
     std::uint32_t heightPixels_ = 900;
     float pixelDensity_ = 1;
     Frame prepared_;
-    Frame presented_;
+    Frame submitted_;
+    bool planetVisible_ = false;
+    bool helpVisible_ = false;
 };
 } // namespace derivean::application

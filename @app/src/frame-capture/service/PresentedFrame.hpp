@@ -20,7 +20,8 @@ class PresentedFrame {
 
     [[nodiscard]] SDL_GPUTexture* prepare(SDL_GPUDevice* device, SDL_GPUTextureFormat format, std::uint32_t width,
                                           std::uint32_t height);
-    void present(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* destination) const;
+    void present(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* destination, std::uint32_t width,
+                 std::uint32_t height) const;
 
     void publish(FrameIdentity identity) {
         identity_ = std::move(identity);

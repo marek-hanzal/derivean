@@ -85,6 +85,7 @@ class DiagnosticHud final : public Rml::EventListener {
     bool interactive_ = false;
     bool setupVisible_ = false;
     bool helpVisible_ = false;
+    bool restoreInspector_ = false;
     bool globeAvailable_ = false;
     bool rotating_ = false;
     std::optional<SDL_FPoint> dragOrigin_;
