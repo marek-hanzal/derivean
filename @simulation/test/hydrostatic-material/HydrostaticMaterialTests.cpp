@@ -10,6 +10,7 @@
 #include <stdexcept>
 
 namespace derivean::simulation::test {
+void checkHydrostaticTransitions(int& failures);
 void checkHydrostaticCoexistence(int& failures, double pressurePascals, double temperatureKelvin);
 
 namespace {
@@ -173,6 +174,7 @@ int runHydrostaticMaterialTests() {
     checkShellConstraints(failures, temperatureKelvin);
     checkStoredStates(failures, temperatureKelvin);
     checkHydrostaticCoexistence(failures, pressurePascals, temperatureKelvin);
+    checkHydrostaticTransitions(failures);
     return failures;
 }
 } // namespace derivean::simulation::test
