@@ -3,6 +3,7 @@
 #include "gravity/schema/GravityMechanics.hpp"
 #include "planet-run/fn/PlanetGraph.hpp"
 #include "planet-run/schema/PlanetDerivation.hpp"
+#include "refinement-execution/fn/RepairRefinement.hpp"
 #include "refinement-execution/schema/RefinementBindings.hpp"
 
 namespace derivean::engine::planetRun {
