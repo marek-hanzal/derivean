@@ -1,6 +1,6 @@
 #pragma once
+#include "matter/fn/EndpointSum.hpp"
 #include "matter/fn/MaterialTotals.hpp"
-#include "planet-diagnostics/fn/EndpointSum.hpp"
 #include "world-vector/schema/Vector3Double.hpp"
 #include <array>
 

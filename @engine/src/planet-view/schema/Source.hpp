@@ -1,5 +1,6 @@
 #pragma once
 #include "gravity/schema/GravityMechanics.hpp"
+#include "planet-motion/schema/MotionReport.hpp"
 #include "planet-run/service/MaterialColumn.hpp"
 #include "spatial-index/fn/SpatialIndex.hpp"
 #include "surface-height/schema/SurfaceReference.hpp"
@@ -7,6 +8,10 @@
 #include <ranges>
 #include <span>
 #include <utility>
+
+namespace derivean::engine::planetRun {
+struct Snapshot;
+}
 
 namespace derivean::engine::planetView {
 // Borrow material and mechanics from the same retained snapshot for the duration of a call.
@@ -17,6 +22,13 @@ struct Source {
     const MaterialStates material;
     const simulation::gravity::GravityMechanics& mechanics;
     world::SurfaceReference reference;
+
+    explicit Source(const planetRun::Snapshot& snapshot);
+    Source(const planetRun::Snapshot&&) = delete;
+
+    [[nodiscard]] const simulation::motion::MotionReport* motion() const {
+        return report;
+    }
 
     Source(world::MatterView matterView, const planetRun::MaterialColumn& column,
            const simulation::gravity::GravityMechanics& gravity, world::SurfaceReference surface)
@@ -47,5 +59,6 @@ struct Source {
 
   private:
     bool unboundMaterial;
+    const simulation::motion::MotionReport* report = nullptr;
 };
 } // namespace derivean::engine::planetView

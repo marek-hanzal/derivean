@@ -138,6 +138,7 @@ void checkRejection(const std::vector<std::byte>& original) {
     const std::array faults{
         Fault{8, 1, 4, "legacy file version accepted"},
         Fault{20, 1, 4, "legacy physics version accepted"},
+        Fault{20, 2, 4, "static production physics graph accepted for motion"},
         Fault{52, 0x4000000000000000, 8, "mixing amplitude 2 accepted"},
         Fault{60, 2, 1, "invalid mode tag accepted"},
         Fault{61, 1, 8, "step 1 accepted with step 0 time"},
