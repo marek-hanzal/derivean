@@ -12,6 +12,17 @@ def run(binary: Path, scenario: str, action: str, directory: Path, *arguments: o
     subprocess.run(command, check=True, timeout=600)
 
 
+def verify_mixing_argument(binary: Path, directory: Path) -> None:
+    result = subprocess.run(
+        [str(binary), "planet", "reference", str(directory), "0", "42", "", "unexpected"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if result.returncode == 0 or "mixing must be seeded or quiet" not in result.stderr:
+        raise RuntimeError(f"Unknown mixing mode was not rejected by the native runner: {result.stderr}")
+
+
 def verify_affine(binary: Path, directory: Path) -> None:
     for action in ("reference", "save", "resume"):
         run(binary, "affine", action, directory)
@@ -61,6 +72,7 @@ def main() -> None:
     subprocess.run([str(binary), "clock-oracle"], check=True, timeout=600)
     with TemporaryDirectory(prefix="planet-restart-", dir=binary.parent) as output:
         directory = Path(output)
+        verify_mixing_argument(binary, directory)
         if not arguments.affine_only:
             verify_events(binary, directory)
         if not arguments.events_only:

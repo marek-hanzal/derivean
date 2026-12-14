@@ -24,6 +24,7 @@ constexpr SpaceBox upperBox{{0, 0, 0}, {1, 1, 2}};
 constexpr SpaceBox lowerBox{{0, 0, -1}, {1, 1, 0}};
 constexpr SpaceBox interfaceBox{{0, 0, 0}, {1, 1, 0}};
 constexpr SpaceBox upperRefinementBox{{0, 0, 0.125}, {1, 1, 2}};
+constexpr SpaceBox detachedTip{{0.015625, 0.015625, 1.75}, {0.03125, 0.03125, 1.875}};
 constexpr SpaceBox lowerRefinementBox{{0, 0, -1}, {1, 1, -0.125}};
 
 world::MaterialPointInput upperTetrahedron(Vector3Double originMeters) {
@@ -91,6 +92,11 @@ refinementControl::RefinementFluxBatch interfaceTransfer(const world::MatterView
         }
     }
     compare(areaSquareMeters, 0.5, "derived facing area in m^2", 1e-14);
+    const auto receivers = checked(world::readAnalyticVolume(matter, world::planetBox(lowerBox, bodyOriginMeters)));
+    if (receivers.contributions.size() > 1) {
+        require(batch.fluxes.size() == 2 && batch.fluxes.front().secondPoint != batch.fluxes.back().secondPoint,
+                "refined receiver must generate two distinct contact proposals");
+    }
     if (reverse) {
         std::ranges::reverse(batch.fluxes);
     }
@@ -121,6 +127,11 @@ refinementControl::RefinementInputs affineInputs(bool nextInterval, bool reverse
         if (nextInterval) {
             requestSplit(requested, matter, context, world::planetBox(lowerRefinementBox, bodyOriginMeters),
                          world::planetBox(lowerBox, bodyOriginMeters), "receiver-after-restore", 0.125);
+            requestSplit(requested, matter, context, world::planetBox(detachedTip, detachedOriginMeters),
+                         world::planetBox(upperBox, detachedOriginMeters), "detached-tip-after-restore", 0.125);
+            if (matter->fields->extents.size() == 5) {
+                require(requested.size() == 2, "resume requires two independent initial refinement proposals");
+            }
         } else {
             for (const auto originMeters : {bodyOriginMeters, detachedOriginMeters}) {
                 requestSplit(requested, matter, context, world::planetBox(upperRefinementBox, originMeters),

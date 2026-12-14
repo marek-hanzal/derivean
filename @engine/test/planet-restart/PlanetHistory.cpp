@@ -88,6 +88,7 @@ void observeBoundary(const std::filesystem::path& directory, const Status& statu
     FieldEvidence evidence{directory / name, record};
     evidence.field("configuration.mixingAmplitude", "fraction", status.configuration.mixingAmplitude);
     observePlanet(evidence, snapshot);
+    observePlanetOwnership(evidence, snapshot, reverseVisits);
     if (expected.mode == DeepTime && expected.step == 5 && initialCount == 800 && actualCount > initialCount) {
         observePlanetSites(evidence, snapshot, reverseVisits);
     }

@@ -1,5 +1,6 @@
 #include "PlanetEvidence.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter-query/fn/ReadMatter.hpp"
 #include "planet-run/RunExpectations.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include <type_traits>
@@ -28,6 +29,15 @@ void observeMaterial(FieldEvidence& evidence, const simulation::thermodynamics::
     }
     evidence.member = 0;
 }
+
+std::array<world::Vector3Double, 2> planetSites(const planetRun::Snapshot& snapshot) {
+    constexpr world::Vector3Double initialSite{-2'496'000, 1'872'000, 2'340'000};
+    constexpr world::Vector3Double distantSite{2'496'000, -1'872'000, -2'340'000};
+    const auto& supports = snapshot.sample->matter->fields->extents;
+    const auto firstSite =
+        supports.size() > snapshot.initialPointCount ? world::volumeCentroid(supports.back()) : initialSite;
+    return {firstSite, distantSite};
+}
 } // namespace
 
 void observePlanet(FieldEvidence& evidence, const planetRun::Snapshot& snapshot) {
@@ -36,9 +46,7 @@ void observePlanet(FieldEvidence& evidence, const planetRun::Snapshot& snapshot)
     const auto& [matter, time, continuation] = *sample;
     static_assert(std::is_same_v<std::remove_cvref_t<decltype(continuation)>, std::monostate>);
     observeTime(evidence, time);
-    // Restoration chooses a spatial index budget for its actual count. Compare the inventory and physical
-    // reads separately from index buckets and capacities.
-    observeMatter(evidence, *matter, false);
+    observeMatter(evidence, *matter);
     const auto& [gravityField, gravityByPoint, potentialEnergy] = mechanics;
     const auto& [centerOfMass, radius, surfaceSource] = surface;
     require(material.belongsTo(matter->fields) && gravityField && surfaceSource == matter->fields,
@@ -68,12 +76,35 @@ void observePlanet(FieldEvidence& evidence, const planetRun::Snapshot& snapshot)
     evidence.region = 0;
 }
 
+void observePlanetOwnership(FieldEvidence& evidence, const planetRun::Snapshot& snapshot, bool reverse) {
+    const auto& matter = snapshot.sample->matter;
+    const auto positions = planetSites(snapshot);
+    std::array<world::PointReading, 2> points;
+    for (std::size_t visit = 0; visit < points.size(); ++visit) {
+        const auto site = reverse ? points.size() - visit - 1 : visit;
+        points[site] = planetChecks::checked(world::readPosition(matter, positions[site]));
+    }
+    for (const auto& point : points) {
+        require(point.fields == matter->fields && point.material && point.sample,
+                "replay site lost its occupied material or points at stale matter");
+        const auto owner = point.material->point;
+        evidence.vector("ownership.position", "m", point.positionMeters);
+        evidence.field("ownership.point", "index", owner);
+        evidence.field("ownership.layer", "index", snapshot.layerByPoint.at(owner));
+        evidence.field("ownership.energyDensity", "J/m^3", point.sample->internalEnergyJoulesPerCubicMeter);
+        evidence.field("ownership.density", "kg/m^3", point.sample->densityKilogramsPerCubicMeter);
+    }
+    if (matter->fields->extents.size() > snapshot.initialPointCount) {
+        require(points.front().material->point == matter->fields->extents.size() - 1,
+                "adaptive replay probe did not resolve to the appended child");
+    }
+}
+
 void observePlanetSites(FieldEvidence& evidence, const planetRun::Snapshot& snapshot, bool reverse) {
     constexpr std::array halfWidthsMeters{100'000.0, 500'000.0};
     const auto& matter = snapshot.sample->matter;
     const auto fineOwner = matter->fields->extents.size() - 1;
-    const std::array positions{world::volumeCentroid(matter->fields->extents.at(fineOwner)),
-                               world::Vector3Double{2'496'000, -1'872'000, -2'340'000}};
+    const auto positions = planetSites(snapshot);
     const planetView::Source source{matter, snapshot.material, snapshot.mechanics, snapshot.reference};
     std::array<planetView::Reading, positions.size()> readings;
     for (std::size_t visit = 0; visit < readings.size(); ++visit) {

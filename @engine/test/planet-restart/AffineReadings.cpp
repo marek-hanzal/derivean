@@ -130,6 +130,14 @@ void observeInterface(FieldEvidence& evidence, const world::MatterView& matter, 
         checked(world::readVolume(matter, world::planetBox(receiver, bodyOriginMeters), bodyOriginMeters));
     observeVolume(evidence, sink);
     compare(sink.internalEnergyJoules, transferred ? 40.5 : 40, "total receiver energy in J", tolerance);
+    if (transferred) {
+        require(sink.contributions.size() == 2, "accepted transfer did not reach two receiver children");
+        for (const auto& contribution : sink.contributions) {
+            compare(contribution.occupiedCubicMeters, 1.0 / 12, "one receiver child occupied volume in m^3", tolerance);
+            compare(matter->fields->internalEnergyJoules.at(contribution.point), 20.25,
+                    "one receiver child energy in J", tolerance);
+        }
+    }
 }
 } // namespace
 
