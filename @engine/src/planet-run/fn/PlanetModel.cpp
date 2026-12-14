@@ -35,7 +35,7 @@ PlanetModel::Result describeRefinement(const Snapshot& base, seededPlanet::Store
     if (!derived.material || !derived.gravity) {
         return std::unexpected("Missing required S04 or S05 result for the refined inventory");
     }
-    auto layers = refinedPlanetLayers(base, sample->matter);
+    auto layers = refinedPlanetLayers(base.sample->matter, base.layerByPoint, sample->matter);
     if (!layers) {
         return std::unexpected(std::move(layers.error()));
     }
@@ -126,8 +126,10 @@ PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation:
     limits.maximumSpatialRepairs = 1;
     limits.maximumRequestsPerInterval = compositionInterfaceOwners;
     limits.budget.work = pointWork + 2 * static_cast<std::uint64_t>(maximumReferences);
+    auto derivation = planetDerivation(base, cancellation);
+    auto inputs = planetRefinementInputs(derivation, pointLimit);
     auto attempt = refinement::beginRefinementSample<PlanetGraph, PlanetBindings>(
-        store, store.read(), prepared, root, planetDerivation(base, pointLimit, cancellation), limits);
+        store, store.read(), prepared, root, std::move(inputs), limits, {}, std::move(derivation));
     PlanetQueue workers{queue, cancellation};
     const auto outcome = execution::executeSample(attempt, workers);
     if (!outcome) {

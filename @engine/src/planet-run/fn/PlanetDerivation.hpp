@@ -1,11 +1,20 @@
 #pragma once
+#include "gravity/schema/GravityMechanics.hpp"
+#include "planet-run/schema/PlanetDerivation.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include "refinement-graph/schema/RefinementInputs.hpp"
-#include <stop_token>
+#include <expected>
+#include <span>
+#include <string>
 
 namespace derivean::engine::planetRun {
-// The returned laws borrow base. Keep it alive until synchronous sample execution returns.
-[[nodiscard]] simulation::refinement::RefinementInputs planetDerivation(const Snapshot& base, std::size_t pointLimit,
-                                                                        std::stop_token cancellation);
-simulation::refinement::RefinementInputs planetDerivation(const Snapshot&&, std::size_t, std::stop_token) = delete;
+[[nodiscard]] PlanetDerivation planetDerivation(const Snapshot& base, std::stop_token cancellation = {});
+[[nodiscard]] simulation::refinement::RefinementInputs planetRefinementInputs(const PlanetDerivation& derivation,
+                                                                              std::size_t pointLimit);
+[[nodiscard]] std::expected<std::shared_ptr<const MaterialColumn::States>, std::string> recoverRefinedMaterial(
+    const world::MatterView& source, std::span<const std::size_t> sourceLayers, const world::MatterView& candidate,
+    std::stop_token cancellation);
+[[nodiscard]] std::expected<std::shared_ptr<const simulation::gravity::GravityMechanics>, std::string>
+integrateRefinedGravity(const world::MatterView& source, double originalJoules, const world::MatterView& candidate,
+                        std::stop_token cancellation);
 } // namespace derivean::engine::planetRun

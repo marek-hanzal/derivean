@@ -1,10 +1,12 @@
 #pragma once
-#include "planet-run/schema/Snapshot.hpp"
+#include "spatial-index/fn/SpatialIndex.hpp"
+#include <cstddef>
 #include <expected>
+#include <span>
 #include <string>
 #include <vector>
 
 namespace derivean::engine::planetRun {
 [[nodiscard]] std::expected<std::vector<std::size_t>, std::string> refinedPlanetLayers(
-    const Snapshot& base, const world::MatterView& candidate);
+    const world::MatterView& source, std::span<const std::size_t> sourceLayers, const world::MatterView& candidate);
 } // namespace derivean::engine::planetRun

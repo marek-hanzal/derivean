@@ -8,9 +8,11 @@
 #include "matter/schema/ComponentMass.hpp"
 #include "physical-transfer/schema/TransferSettlement.hpp"
 #include "world-vector/schema/Vector3Double.hpp"
+#include <cstddef>
 #include <expected>
 #include <memory>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -49,7 +51,7 @@ template <Quantity quantity> consteval auto measure() {
         return Measurement<std::vector<world::ComponentMass>>{"kg", Shape::mixture};
     } else if constexpr (quantity == Quantity::componentMass) {
         return Measurement<world::ComponentMass>{"kg", Shape::component};
-    } else if constexpr (quantity == Quantity::internalEnergy) {
+    } else if constexpr (quantity == Quantity::internalEnergy || quantity == Quantity::gravitationalEnergy) {
         return Measurement<double>{"J", Shape::scalar};
     } else if constexpr (quantity == Quantity::momentum) {
         return Measurement<world::Vector3Double>{"kg m/s", Shape::vector};
@@ -106,6 +108,10 @@ template <Quantity quantity> consteval auto measure() {
     } else if constexpr (quantity == Quantity::refinementSettlement) {
         using Result = std::expected<std::shared_ptr<const refinement::RefinementSettlement>, std::string>;
         return Measurement<Result>{"kg, J, kg m/s", Shape::refinementSettlement};
+    } else if constexpr (quantity == Quantity::layerAssignment) {
+        return Measurement<std::shared_ptr<const std::vector<std::size_t>>>{"1", Shape::layerAssignment};
+    } else if constexpr (quantity == Quantity::cancellation) {
+        return Measurement<std::stop_token>{"1", Shape::cancellation};
     } else if constexpr (quantity == Quantity::settlement) {
         return Measurement<transfer::TransferSettlement>{"kg, J, kg m/s", Shape::settlement};
     }

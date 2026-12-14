@@ -1,17 +1,50 @@
 #pragma once
-#include "calculation-execution/schema/ExecutionAttempt.hpp"
+#include "calculation-execution/schema/SpatialFieldProjectionFor.hpp"
 #include "gravity/schema/GravityMechanics.hpp"
 #include "planet-run/fn/PlanetGraph.hpp"
+#include "planet-run/schema/PlanetDerivation.hpp"
 #include "refinement-execution/schema/RefinementBindings.hpp"
 
 namespace derivean::engine::planetRun {
 struct PlanetBindings : refinement::RefinementBindings {
+    using SpatialFieldProjection = execution::SpatialFieldProjectionFor<PlanetGraph, PlanetBindings>;
+
+    const PlanetDerivation derivation;
     decltype(PlanetMaterial::value) material;
     decltype(PlanetGravity::value) gravity;
 
     PlanetBindings(std::shared_ptr<const physical::RefinementParameters> parameters,
-                   refinement::RefinementLimits limits)
-        : RefinementBindings{std::move(parameters), limits} {
+                   refinement::RefinementLimits limits, PlanetDerivation inputs)
+        : RefinementBindings{std::move(parameters), limits}, derivation{std::move(inputs)} {
+    }
+
+    using RefinementBindings::read;
+
+    std::expected<PlanetSourceInput, std::string> read(std::type_identity<PlanetSourceInput>, const auto&,
+                                                       const execution::Occurrence&) const {
+        return PlanetSourceInput{derivation.source};
+    }
+
+    std::expected<PlanetLayerInput, std::string> read(std::type_identity<PlanetLayerInput>, const auto&,
+                                                      const execution::Occurrence&) const {
+        return PlanetLayerInput{derivation.layerByPoint};
+    }
+
+    std::expected<PlanetBindingEnergyInput, std::string> read(std::type_identity<PlanetBindingEnergyInput>, const auto&,
+                                                              const execution::Occurrence&) const {
+        return PlanetBindingEnergyInput{derivation.bindingEnergyJoules};
+    }
+
+    std::expected<PlanetCancellationInput, std::string> read(std::type_identity<PlanetCancellationInput>, const auto&,
+                                                             const execution::Occurrence&) const {
+        return PlanetCancellationInput{derivation.cancellation};
+    }
+
+    std::expected<void, std::string> validateBase(const world::MatterView& base) const {
+        if (!derivation.source || derivation.source != base) {
+            return std::unexpected("Planet derivation source does not match the leased matter");
+        }
+        return RefinementBindings::validateBase(base);
     }
 
     template <class Output, class Continuation>
@@ -38,7 +71,3 @@ struct PlanetBindings : refinement::RefinementBindings {
     }
 };
 } // namespace derivean::engine::planetRun
-
-namespace derivean::engine::execution {
-template <> inline constexpr bool hasSpatialFieldProjection<planetRun::PlanetGraph, planetRun::PlanetBindings> = true;
-} // namespace derivean::engine::execution
