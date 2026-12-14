@@ -1,9 +1,11 @@
 #pragma once
+#include "interval/fn/Intervals.hpp"
 #include "matter/schema/MaterialPointInput.hpp"
+#include "motion-accuracy/fn/MotionAccuracy.hpp"
 #include "spatial-index/fn/SpatialIndex.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
-#include <array>
 #include <stdexcept>
+#include <stop_token>
 #include <vector>
 
 namespace derivean::engine::test::motionAccuracy {
@@ -31,5 +33,10 @@ inline world::MatterView assemble(const std::vector<world::MaterialPointInput>& 
         throw std::runtime_error(result.error());
     }
     return *result;
+}
+
+inline auto inspect(const world::MatterView& matter, std::size_t capacity, std::stop_token cancellation = {}) {
+    const auto root = simulation::interval::rootInterval(matter->fields->revision);
+    return simulation::motion::motionAccuracy(capacity, cancellation)(matter, {1, root, {19, 1}, 0});
 }
 } // namespace derivean::engine::test::motionAccuracy

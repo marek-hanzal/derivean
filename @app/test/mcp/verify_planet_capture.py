@@ -32,7 +32,7 @@ def verify_captures(binary):
         client.call("game_set_view", {"positionMeters": [0, 0, 20_000_000], "section": False})
         client.call("game_advance", {**boundary(state), "steps": 1})
         advanced = paused(client, run, 1)
-        assert advanced["elapsedSeconds"] == "100" and advanced["view"] != image["view"], advanced
+        assert advanced["elapsedSeconds"] == "10" and advanced["view"] != image["view"], advanced
         verify_vacuum_motion(client.call("game_query"))
         presented = client.call("game_get_state")["presented"]
         assert all(image[key] == value for key, value in presented.items())

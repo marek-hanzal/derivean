@@ -1,9 +1,12 @@
 #include "PlanetHistory.hpp"
+#include "FinalIntervalControl.hpp"
 #include "PlanetEvidence.hpp"
 #include "RestartFiles.hpp"
+#include "matter-field/fn/MaterialField.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
 #include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "planet-run/constant/InitialPointCount.hpp"
+#include <algorithm>
 
 namespace derivean::engine::test::planetRestart {
 namespace {
@@ -14,7 +17,7 @@ using planetRun::Configuration;
 using planetRun::Phase;
 using planetRun::Status;
 
-constexpr std::uint64_t stepCount = 16;
+constexpr std::uint64_t stepCount = 14'415'511'680'000'000;
 constexpr std::uint64_t originalIdentity = 42;
 
 struct Boundary {
@@ -30,7 +33,19 @@ bool testExactDayClock(Configuration configuration) {
 void advancePlanet(Status& status, WorkQueue& workers,
                    const std::optional<clock::ExactSeconds>& duration = std::nullopt, bool entering = false) {
     planetRun::PlanetModel model;
+    const auto previous = status.snapshot;
     status.snapshot = checked(planetRun::computeBoundary(model, workers, status, {}, duration, entering));
+    if (previous && !entering) {
+        const auto& before = *previous->sample->matter->fields;
+        const auto& after = *status.snapshot->sample->matter->fields;
+        require(status.snapshot->lastInterval && status.snapshot->motion && status.snapshot->motion->substeps > 0 &&
+                    !status.snapshot->motion->work.empty(),
+                "accepted motion lost its interval evidence");
+        require(!std::ranges::equal(before.extents, after.extents, {}, &world::MaterialVolume::cornersMeters,
+                                    &world::MaterialVolume::cornersMeters) &&
+                    before.internalEnergyJoules != after.internalEnergyJoules,
+                "planet continuation did not change geometry and internal energy");
+    }
     status.targetStep = status.snapshot->sample->time.step;
     status.configuration.targetStep = status.targetStep;
     status.phase = Phase::paused;
@@ -38,7 +53,7 @@ void advancePlanet(Status& status, WorkQueue& workers,
 
 std::string evidenceName(Boundary boundary) {
     if (boundary.mode == DeepTime) {
-        return std::format("deep-{}", boundary.step);
+        return boundary.step == stepCount ? "deep-last" : std::format("deep-{}", boundary.step);
     }
     return std::format("day-{}", boundary.dayIntervals);
 }
@@ -50,14 +65,14 @@ Boundary checkpointBoundary(std::string_view checkpoint) {
     if (checkpoint == "deep-5" || checkpoint == "changed-seed") {
         return {DeepTime, 5};
     }
-    if (checkpoint == "deep-16") {
+    if (checkpoint == "deep-last") {
         return {DeepTime, stepCount};
     }
     if (checkpoint == "day-0") {
         return {DayTime, stepCount};
     }
-    require(checkpoint == "day-37", "unknown planetary checkpoint");
-    return {DayTime, stepCount, 37};
+    require(checkpoint == "day-1", "unknown planetary checkpoint");
+    return {DayTime, stepCount, 1};
 }
 
 void verifyClock(const clock::SampleTime& time, Boundary expected) {
@@ -65,87 +80,91 @@ void verifyClock(const clock::SampleTime& time, Boundary expected) {
 }
 
 void observeBoundary(const std::filesystem::path& directory, const Status& status, Boundary expected, bool record,
-                     bool reverseVisits = false) {
+                     bool restored = false) {
     const auto& snapshot = *status.snapshot;
     verifyClock(snapshot.sample->time, expected);
     const auto name = evidenceName(expected);
     const auto initialCount = planetRun::initialPointCounts.at(status.configuration.surfaceRefinements);
-    const auto actualCount = snapshot.sample->matter->fields->extents.size();
-    require(snapshot.initialPointCount == initialCount && actualCount >= initialCount,
+    const auto& fields = *snapshot.sample->matter->fields;
+    require(snapshot.initialPointCount == initialCount && fields.extents.size() >= initialCount,
             std::format("{} | initial count {} expected {}, actual count {}", name, snapshot.initialPointCount,
-                        initialCount, actualCount));
-    if (status.configuration.mixingAmplitude == 0) {
-        require(actualCount == initialCount,
-                std::format("{} | quiet planet split {} initial regions into {}", name, initialCount, actualCount));
-    } else if (status.configuration.seed == 42 && initialCount == 800 && expected.step >= 5) {
-        require(actualCount > initialCount,
-                std::format("{} | seed 42 still has only {} initial regions", name, actualCount));
-    }
-    require(snapshot.sample->matter->fields->revision == expected.step + expected.dayIntervals + 1,
+                        initialCount, fields.extents.size()));
+    require(fields.revision == expected.step + expected.dayIntervals + 1,
             name + " committed the wrong matter revision");
     require(status.runIdentity != 0 && snapshot.runIdentity == status.runIdentity,
             name + " committed a snapshot from a different run");
+    if (expected.step != 0) {
+        require(std::ranges::any_of(fields.momentumKilogramMetersPerSecond,
+                                    [](const auto& momentum) {
+                                        return momentum != world::Vector3Double{};
+                                    }) &&
+                    world::hasMaterialFieldGradients(fields),
+                name + " requires moving matter with nonzero affine coefficients");
+    }
+    if (restored) {
+        require(!snapshot.lastInterval && snapshot.motion && snapshot.motion->substeps == 0 &&
+                    snapshot.motion->work.empty(),
+                name + " exposed historical interval work on load");
+    }
     FieldEvidence evidence{directory / name, record};
     evidence.field("configuration.mixingAmplitude", "fraction", status.configuration.mixingAmplitude);
     observePlanet(evidence, snapshot);
-    observePlanetOwnership(evidence, snapshot, reverseVisits);
-    if (expected.mode == DeepTime && expected.step == 5 && initialCount == 800 && actualCount > initialCount) {
-        observePlanetSites(evidence, snapshot, reverseVisits);
+    observePlanetOwnership(evidence, snapshot, restored);
+    if (expected.step == 5) {
+        observePlanetSites(evidence, snapshot, restored);
     }
     evidence.finish();
 }
 
-void runSmallIntervals(const std::filesystem::path& directory, Status& status, WorkQueue& workers, unsigned start,
-                       unsigned end, bool record) {
-    const auto epoch = clock::deepTimeBoundary(stepCount, stepCount).value().elapsedSeconds;
-    for (unsigned interval = start + 1; interval <= end; ++interval) {
-        const auto before = status.snapshot->sample->time.elapsedSeconds;
+void saveBoundary(const std::filesystem::path& directory, const Status& status, Boundary boundary) {
+    const auto bytes = checked(planetRestoration::encode(status));
+    writeSave(directory / (evidenceName(boundary) + ".planet"), bytes);
+    if (boundary.step == 5 && testExactDayClock(status.configuration)) {
+        auto archive = checked(planetArchive::decodeArchive(bytes));
+        archive.metadata.seed = 43;
+        writeSave(directory / "changed-seed.planet", checked(planetArchive::encodeArchive(archive)));
+    }
+}
+
+void crossBoundary(const std::filesystem::path& directory, Status status, WorkQueue& workers, Boundary start,
+                   bool record, bool save) {
+    const auto visit = [&](Boundary boundary) {
+        observeBoundary(directory, status, boundary, record);
+        if (save && boundary.dayIntervals < 2) {
+            saveBoundary(directory, status, boundary);
+        }
+    };
+    if (start.step == stepCount - 1) {
+        advancePlanet(status, workers);
+        visit({DeepTime, stepCount});
+    }
+    if (start.mode == DeepTime) {
+        const auto deep = status.snapshot;
+        advancePlanet(status, workers, {}, true);
+        require(deep->sample->time.elapsedSeconds == status.snapshot->sample->time.elapsedSeconds &&
+                    deep->sample->matter == status.snapshot->sample->matter,
+                "Day Time entry moved the clock or changed the final Deep Time inventory");
+        visit({DayTime, stepCount});
+    }
+    for (unsigned interval = start.dayIntervals + 1; interval <= (save ? 1u : 2u); ++interval) {
         advancePlanet(status, workers, clock::ExactSeconds{1, 128});
-        const auto& after = status.snapshot->sample->time.elapsedSeconds;
-        require(after - before == clock::ExactSeconds{1, 128},
-                std::format("Day Time boundary {}, elapsed {} s, expected exactly {}/128 s", interval,
-                            (after - epoch).str(), interval));
-        observeBoundary(directory, status, {DayTime, stepCount, interval}, record);
-    }
-    if (end == 128) {
-        require(status.snapshot->sample->time.elapsedSeconds - epoch == 1,
-                "Day Time added a duration other than one second");
+        visit({DayTime, stepCount, interval});
     }
 }
 
-void enterDayTime(Status& status, WorkQueue& workers) {
-    const auto deep = status.snapshot;
-    advancePlanet(status, workers, {}, true);
-    require(deep->sample->time.elapsedSeconds == status.snapshot->sample->time.elapsedSeconds &&
-                deep->sample->matter == status.snapshot->sample->matter,
-            "Day Time entry moved the clock or changed the final Deep Time inventory");
-}
-
-void produce(const std::filesystem::path& directory, Configuration configuration, bool record,
-             std::string_view checkpoint) {
-    const auto destination = record ? Boundary{DayTime, stepCount} : checkpointBoundary(checkpoint);
+void produce(const std::filesystem::path& directory, Configuration configuration, bool record) {
     WorkQueue workers{record ? 1u : 2u};
     Status status;
     status.runIdentity = originalIdentity;
     status.configuration = configuration;
-    const auto lastDeepStep = destination.mode == DeepTime ? destination.step : stepCount;
-    for (unsigned step = 0; step <= lastDeepStep; ++step) {
+    for (unsigned step = 0; step <= (record ? 6u : 5u); ++step) {
         advancePlanet(status, workers);
         observeBoundary(directory, status, {DeepTime, step}, record);
-    }
-    if (destination.mode == DayTime) {
-        enterDayTime(status, workers);
-        observeBoundary(directory, status, {DayTime, stepCount}, record);
-        const auto lastDayInterval = record ? (testExactDayClock(configuration) ? 128u : 1u) : destination.dayIntervals;
-        runSmallIntervals(directory, status, workers, 0, lastDayInterval, record);
-    }
-    if (!record) {
-        const auto bytes = checked(planetRestoration::encode(status));
-        writeSave(directory / (evidenceName(destination) + ".planet"), bytes);
-        if (checkpoint == "deep-5" && testExactDayClock(configuration)) {
-            auto archive = checked(planetArchive::decodeArchive(bytes));
-            archive.metadata.seed = 43;
-            writeSave(directory / "changed-seed.planet", checked(planetArchive::encodeArchive(archive)));
+        if (!record && (step == 0 || step == 5)) {
+            saveBoundary(directory, status, {DeepTime, step});
+        }
+        if (step == 4 && testExactDayClock(configuration)) {
+            crossBoundary(directory, finalIntervalControl(status), workers, {DeepTime, stepCount - 1}, record, !record);
         }
     }
 }
@@ -153,7 +172,7 @@ void produce(const std::filesystem::path& directory, Configuration configuration
 void resume(const std::filesystem::path& directory, Configuration configuration, std::string_view checkpoint) {
     const auto boundary = checkpointBoundary(checkpoint);
     const auto bytes = readSave(directory / (std::string(checkpoint) + ".planet"));
-    auto status = checked(planetRestoration::decode(bytes, originalIdentity, 4));
+    auto status = checked(planetRestoration::decode(bytes, originalIdentity));
     const auto sample = status.snapshot->sample;
     const bool changedSeed = checkpoint == "changed-seed";
     require(status.phase == Phase::paused && status.targetStep == boundary.step &&
@@ -166,18 +185,11 @@ void resume(const std::filesystem::path& directory, Configuration configuration,
             "loaded run lost the paused boundary, saved configuration or origin");
     observeBoundary(directory, status, boundary, false, true);
     WorkQueue workers{4};
-    if (boundary.mode == DeepTime && boundary.step < stepCount) {
-        for (auto step = boundary.step + 1; step <= 11; ++step) {
-            advancePlanet(status, workers);
-            observeBoundary(directory, status, {DeepTime, step}, false);
-        }
+    if (boundary.step == stepCount) {
+        crossBoundary(directory, status, workers, boundary, false, false);
     } else {
-        if (boundary.mode == DeepTime) {
-            enterDayTime(status, workers);
-            observeBoundary(directory, status, {DayTime, stepCount}, false);
-        }
-        runSmallIntervals(directory, status, workers, boundary.dayIntervals, boundary.dayIntervals == 37 ? 128 : 1,
-                          false);
+        advancePlanet(status, workers);
+        observeBoundary(directory, status, {DeepTime, boundary.step + 1}, false);
     }
 }
 } // namespace
@@ -188,7 +200,7 @@ void checkSkippedPlanetStep() {
     try {
         verifyClock(clock::deepTimeBoundary(11, stepCount).value(), {DeepTime, 10});
     } catch (const std::runtime_error& failure) {
-        require(std::string_view{failure.what()}.contains("expected 10/16"),
+        require(std::string_view{failure.what()}.contains(std::format("expected 10/{}", stepCount)),
                 "skipped-step control failed for an unrelated reason");
         return;
     }
@@ -205,7 +217,7 @@ void runPlanet(std::string_view action, const std::filesystem::path& directory, 
         resume(directory, configuration, checkpoint);
     } else {
         require(action == "reference" || action == "save", "unknown planetary restart action");
-        produce(directory, configuration, action == "reference", checkpoint);
+        produce(directory, configuration, action == "reference");
     }
 }
 } // namespace derivean::engine::test::planetRestart

@@ -2,6 +2,7 @@
 
 #include "desktop/schema/DesktopScene.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
+#include "planet/fn/PreparePlanetSurface.hpp"
 #include "voxel-render/fn/DrawVoxelTerrain.hpp"
 #include <chrono>
 
@@ -22,19 +23,11 @@ bool prepareScene(DesktopScene& scene, ui::DiagnosticHud& desktop) {
         return true;
     }
     const auto& frame = **candidate;
-    if (frame.projection) {
-        auto surface = render::prepareGlobe(planetSource(*frame.status.snapshot), *frame.projection, frame.viewport,
-                                            frame.view.daylight, density, scene.cache);
-        if (!surface) {
-            return SDL_SetError("Could not prepare globe: %s", surface.error().c_str());
-        }
-        scene.surface = std::move(*surface);
-    } else {
-        scene.surface.reset();
-        if (!frame.localTerrain) {
-            scene.cache = {};
-        }
+    auto surface = preparePlanetSurface(frame, density, scene.cache);
+    if (!surface) {
+        return SDL_SetError("Could not prepare planet: %s", surface.error().c_str());
     }
+    scene.surface = std::move(*surface);
     scene.prepared = std::move(*candidate);
     desktop.updatePlanet(frame);
     return true;
@@ -42,12 +35,15 @@ bool prepareScene(DesktopScene& scene, ui::DiagnosticHud& desktop) {
 
 bool drawPlanet(render::device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* commands, SDL_GPUTexture* screen,
                 std::uint32_t width, std::uint32_t height, const DesktopScene& scene) {
+    if (scene.surface && !render::drawGlobe(graphics, commands, screen, width, height, *scene.surface)) {
+        return false;
+    }
     if (const auto& local = scene.prepared->localTerrain) {
         return !local->appearance ||
                render::drawVoxelTerrain(graphics, commands, screen, width, height, scene.prepared->viewport,
                                         local->appearance, *local->projection, local->lighting);
     }
-    return !scene.surface || render::drawGlobe(graphics, commands, screen, width, height, *scene.surface);
+    return true;
 }
 
 bool clearTarget(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* screen) {

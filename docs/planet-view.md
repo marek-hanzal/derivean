@@ -152,7 +152,9 @@ The [display windows](../@engine/src/planet-view/fn/PointValues.cpp) remain
 fixed across seeds, steps, cuts and resolutions. Iron and pressure use the
 S08 windows. The other windows cover the four-shell scenario and express
 display choices. The numeric readings retain the full values beyond a color
-endpoint. Daylight affects surface lighting only.
+endpoint. Daylight starts enabled. Switching it off hides the
+[stellar disc](planetary-light.md) and removes direct reflection from the
+globe or local view. Emission, section colors and readings stay unchanged.
 
 | Layer | Low | High | Unit |
 | --- | ---: | ---: | --- |
