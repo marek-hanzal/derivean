@@ -1,11 +1,19 @@
 #include "refinement-execution/schema/RefinementBindings.hpp"
 
+#include "calculation-execution/schema/Activation.hpp"
+#include "calculation-execution/schema/ExecutionCounts.hpp"
+#include "calculation-execution/schema/Occurrence.hpp"
 #include "interval/fn/Intervals.hpp"
+#include "refinement-graph/fn/RefinementGraph.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
-#include <algorithm>
+#include "sample-time/schema/PhysicalInterval.hpp"
+#include "spatial-index/fn/SpatialIndex.hpp"
+#include <cstdint>
+#include <expected>
 #include <limits>
 #include <memory>
-#include <utility>
+#include <string>
+#include <vector>
 
 namespace derivean::engine::refinement {
 std::expected<physical::IntervalInput, std::string> RefinementBindings::readInterval(

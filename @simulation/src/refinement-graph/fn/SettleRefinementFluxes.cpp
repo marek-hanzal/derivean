@@ -1,8 +1,12 @@
 #include "refinement-graph/fn/RefinementGraph.hpp"
 
 #include "interval/fn/Intervals.hpp"
+#include "interval/schema/Interval.hpp"
+#include "interval/schema/IntervalPosition.hpp"
 #include "refinement-flux/fn/ResolveRefinementFluxes.hpp"
-#include <algorithm>
+#include "refinement-flux/schema/RefinementFlux.hpp"
+#include "refinement-graph/schema/RefinementFluxBatch.hpp"
+#include "refinement-graph/schema/RefinementSettlement.hpp"
 #include <expected>
 #include <memory>
 #include <optional>

@@ -1,13 +1,20 @@
 #include "refinement-execution/schema/RefinementBindings.hpp"
 
+#include "calculation-execution/schema/ExecutionCounts.hpp"
 #include "matter-field/fn/MaterialField.hpp"
 #include "matter/fn/MaterialFields.hpp"
+#include "matter/schema/MaterialPointInput.hpp"
 #include "refinement-flux/schema/RefinementFluxPoint.hpp"
+#include "refinement-graph/fn/RefinementGraph.hpp"
+#include "spatial-index/fn/SpatialIndex.hpp"
+#include "spatial-index/schema/MatterSnapshot.hpp"
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <memory>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 

@@ -1,13 +1,23 @@
 #include "refinement-graph/fn/RefinementGraph.hpp"
 
+#include "calculation-graph/schema/CalculationContext.hpp"
+#include "calculation-graph/schema/CalculationDecision.hpp"
 #include "interval/fn/Intervals.hpp"
+#include "interval/schema/IntervalPosition.hpp"
+#include "material-geometry/schema/SpaceBox.hpp"
 #include "refinement-budget/fn/SelectRefinements.hpp"
+#include "refinement-budget/schema/RefinementCandidate.hpp"
 #include "refinement-graph/fn/FindRefinementOwners.hpp"
+#include "refinement-graph/schema/RefinementPlan.hpp"
 #include "refinement-request/fn/RefinementRegion.hpp"
+#include "refinement-request/schema/RefinementChange.hpp"
 #include <array>
+#include <cstdint>
+#include <expected>
 #include <map>
 #include <memory>
 #include <optional>
+#include <tuple>
 #include <utility>
 #include <vector>
 

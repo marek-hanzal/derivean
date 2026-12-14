@@ -1,14 +1,28 @@
 #include "refinement-execution/schema/RefinementBindings.hpp"
 
+#include "calculation-execution/fn/PlannedCalls.hpp"
+#include "calculation-execution/fn/RouteChanges.hpp"
+#include "calculation-execution/schema/ExecutionCounts.hpp"
+#include "calculation-execution/schema/ExecutionFailure.hpp"
+#include "calculation-execution/schema/ExecutionGroup.hpp"
+#include "calculation-graph/fn/Connect.hpp"
 #include "matter-refinement/fn/RefineMatter.hpp"
+#include "matter-refinement/schema/MatterRefinement.hpp"
 #include "matter/fn/MaterialFields.hpp"
+#include "refinement-graph/fn/RefinementGraph.hpp"
+#include "refinement-graph/schema/RefinementFluxBatch.hpp"
+#include "refinement-graph/schema/RefinementPlan.hpp"
+#include "refinement-request/schema/RefinementChange.hpp"
 #include "spatial-dependency/fn/InvalidatedReaders.hpp"
 #include "spatial-dependency/schema/SpatialChange.hpp"
 #include "spatial-dependency/schema/SpatialRead.hpp"
+#include "spatial-index/fn/SpatialIndex.hpp"
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -42,6 +56,31 @@ std::expected<std::size_t, std::string> affectedReaders(const physical::Refineme
     return invalidated->size();
 }
 } // namespace
+
+std::expected<bool, execution::ExecutionFailure> RefinementBindings::repair(
+    const execution::detail::ExecutionGroup<physical::RefinementGraph>& group, world::MatterView& matter,
+    execution::ExecutionCounts& counts) {
+    using Graph = physical::RefinementGraph;
+    constexpr auto planField = simulation::graph::detail::findField(Graph::plan, "selectedRefinements");
+    constexpr auto settlementField = simulation::graph::detail::findField(Graph::plan, "settledRefinementFluxes");
+    constexpr auto fluxField = simulation::graph::detail::findField(Graph::plan, "proposedRefinementFluxes");
+    constexpr auto planner = Graph::plan.fields[planField].producer;
+    constexpr auto fluxProducer = Graph::plan.fields[fluxField].producer;
+    constexpr auto settlement = Graph::plan.fields[settlementField].producer;
+    if (!group.complete[planner] || !group.complete[fluxProducer] || group.complete[settlement]) {
+        return false;
+    }
+    const auto& output = execution::detail::outputAt<planField>(group.results);
+    if (!output.value) {
+        return execution::detail::reject(group.occurrences[planner], output.value.error());
+    }
+    const auto& flux = execution::detail::outputAt<fluxField>(group.results);
+    auto repaired = repairPlan(**output.value, flux.value ? flux.value->get() : nullptr, matter, counts);
+    if (!repaired) {
+        return execution::detail::reject(group.occurrences[planner], repaired.error());
+    }
+    return *repaired;
+}
 
 std::expected<bool, std::string> RefinementBindings::repairPlan(const physical::RefinementPlan& plan,
                                                                 const physical::RefinementFluxBatch* flux,

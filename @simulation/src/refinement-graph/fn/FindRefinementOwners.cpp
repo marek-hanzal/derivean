@@ -1,8 +1,13 @@
 #include "refinement-graph/fn/FindRefinementOwners.hpp"
 
 #include "material-geometry/fn/IntersectVolumeMomentsExact.hpp"
-#include <algorithm>
+#include "material-geometry/schema/SpaceBox.hpp"
+#include "spatial-index/fn/SpatialIndex.hpp"
+#include <cstdint>
+#include <expected>
 #include <optional>
+#include <string>
+#include <vector>
 
 namespace derivean::simulation::refinement {
 std::expected<std::vector<std::uint32_t>, std::string> findRefinementOwners(const world::MatterView& matter,
