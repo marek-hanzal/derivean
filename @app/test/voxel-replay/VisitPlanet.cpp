@@ -4,6 +4,7 @@
 #include "planet-view/fn/PlanetView.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
 #include "voxel-control/StreamChecks.hpp"
+#include "voxel-material/fn/ProjectVoxelMaterial.hpp"
 #include "voxel-stream/fn/RegionCoordinates.hpp"
 #include "voxel-stream/fn/Source.hpp"
 #include "voxel-view/fn/VoxelView.hpp"
@@ -15,7 +16,29 @@ using planetChecks::accept;
 using planetChecks::checked;
 using planetRestart::FieldEvidence;
 
-void observeCoordinate(FieldEvidence& evidence, VoxelIndex index, const Geometry& geometry) {
+void observeAppearance(FieldEvidence& evidence, const Geometry& geometry, const Voxel& voxel,
+                       const planetRun::MaterialColumn& material) {
+    const auto appearance = checked(render::projectVoxelMaterial(geometry, voxel, material));
+    require(appearance.has_value() == (voxel.exposedFaces != 0), "visible voxel and texture assignment disagree");
+    if (!appearance) {
+        return;
+    }
+    evidence.field("texture.identifier", "identifier", appearance->textureIdentifier);
+    evidence.field("texture.component", "key", appearance->component);
+    evidence.field("texture.sourcePoint", "point", appearance->sourcePoint);
+    constexpr std::array reflectanceNames{"texture.reflectance.red", "texture.reflectance.green",
+                                          "texture.reflectance.blue", "texture.roughness"};
+    constexpr std::array emissionNames{"texture.emission.red", "texture.emission.green", "texture.emission.blue",
+                                       "texture.gloss"};
+    for (std::size_t channel = 0; channel < reflectanceNames.size(); ++channel) {
+        evidence.field(reflectanceNames[channel], "unitless", appearance->texture.reflectanceAndRoughness[channel]);
+        evidence.field(emissionNames[channel], channel < 3 ? "W/(m² sr)" : "unitless",
+                       appearance->texture.emissionAndGloss[channel]);
+    }
+}
+
+void observeCoordinate(FieldEvidence& evidence, VoxelIndex index, const Geometry& geometry,
+                       const planetRun::MaterialColumn& material) {
     evidence.field("voxel.X", "index", index.coordinateX);
     evidence.field("voxel.Y", "index", index.coordinateY);
     evidence.field("voxel.Z", "index", index.coordinateZ);
@@ -38,6 +61,7 @@ void observeCoordinate(FieldEvidence& evidence, VoxelIndex index, const Geometry
         evidence.field("voxel.exposure.point", "point", source.point);
         evidence.field("voxel.exposure.area", "m²", source.areaSquareMeters);
     }
+    observeAppearance(evidence, geometry, *voxel, material);
 }
 
 void observeFrame(FieldEvidence& evidence, const voxelStream::Frame& frame) {
@@ -58,7 +82,7 @@ void observeFrame(FieldEvidence& evidence, const voxelStream::Frame& frame) {
         for (auto layer = lower.coordinateZ; layer < upper.coordinateZ; ++layer) {
             for (auto row = lower.coordinateY; row < upper.coordinateY; ++row) {
                 for (auto column = lower.coordinateX; column < upper.coordinateX; ++column) {
-                    observeCoordinate(evidence, {column, row, layer}, *region);
+                    observeCoordinate(evidence, {column, row, layer}, *region, *frame.source.material);
                     ++evidence.member;
                 }
             }
@@ -102,6 +126,7 @@ void visitPlanet(const std::filesystem::path& directory, const std::shared_ptr<c
     const auto frame = voxelControl::readyFrame(stream, *source, selection);
     const auto filename = site == Site::northPole ? "north-pole.voxels" : "reference-meridian.voxels";
     FieldEvidence evidence{directory / filename, record};
+    evidence.vector("camera.surface", "m", camera.surfaceMeters);
     observeFrame(evidence, *frame);
     observePick(evidence, projection, *frame);
     evidence.finish();
