@@ -25,7 +25,7 @@ double difference(Vector3Double first, Vector3Double second) {
 }
 
 void checkRoute() {
-    // At local noon on the +X meridian travel due +Z. One full meridian has two pole crossings.
+    // On the +X meridian travel due +Z. One full meridian has two pole crossings.
     constexpr unsigned steps = 4096;
     constexpr double turn = 2 * std::numbers::pi;
     constexpr double interval = radiusMeters * turn / (steps * start.speedMetersPerSecond);
@@ -99,8 +99,9 @@ void checkPixels(FlightViewport viewport) {
     const auto width = viewport.widthPixels;
     const auto height = viewport.heightPixels;
     const auto center = checked(cameraRay(view, 0.5, 0.5));
-    require(view.revision == revision && view.viewport == viewport && !pixelRay(view, width, 0) &&
-                !pixelRay(view, 0, height) && !cameraRay(view, 0.5, -0.01) && !clipPosition(view, view.eyeMeters),
+    require(view.revision == revision && view.speedMetersPerSecond == state.speedMetersPerSecond &&
+                view.viewport == viewport && !pixelRay(view, width, 0) && !pixelRay(view, 0, height) &&
+                !cameraRay(view, 0.5, -0.01) && !clipPosition(view, view.eyeMeters),
             "lost clock, viewport or ray limits");
     compare(difference(center.direction, view.forward), 0, "optical axis", 1e-15);
     const auto eye = narrow(world::subtractVectors(view.eyeMeters, view.originMeters));

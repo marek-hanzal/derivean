@@ -17,6 +17,7 @@ struct FlightView {
     double nearMeters;
     double farMeters;
     FlightViewport viewport;
+    double speedMetersPerSecond = 1;
 
     bool operator==(const FlightView&) const = default;
 };
