@@ -10,6 +10,9 @@ namespace localView = engine::voxelView;
 }
 
 PlanetControl::Result PlanetControl::enterLocalTerrain(std::optional<world::Vector3Double> positionMeters) {
+    if (mapActive()) {
+        return std::unexpected("Close the map before changing local terrain.");
+    }
     const auto status = read();
     if (!status.snapshot) {
         return std::unexpected("No planet available.");
@@ -37,6 +40,7 @@ PlanetControl::Result PlanetControl::enterLocalTerrain(std::optional<world::Vect
         return entered;
     }
     flight_.reset();
+    map_ = {};
     prepared_.reset();
     submitted_.reset();
     updateLocalTerrain(status.snapshot);
@@ -46,6 +50,7 @@ PlanetControl::Result PlanetControl::enterLocalTerrain(std::optional<world::Vect
 void PlanetControl::leaveLocalTerrain() {
     if (localTerrainActive()) {
         flight_.reset();
+        map_ = {};
         localTerrain_.leave();
         prepared_.reset();
         submitted_.reset();
@@ -53,13 +58,16 @@ void PlanetControl::leaveLocalTerrain() {
 }
 
 bool PlanetControl::localTerrainActive() const {
-    return localTerrain_.camera().has_value();
+    return !mapActive() && localTerrain_.camera().has_value();
 }
 
 PlanetControl::Result PlanetControl::editLocalTerrainCamera(
     const std::expected<engine::voxelView::View, std::string>& camera) {
     if (!camera) {
         return std::unexpected(camera.error());
+    }
+    if (mapActive()) {
+        return std::unexpected("Close the map before moving the local camera.");
     }
     if (flight_) {
         return std::unexpected("Leave flight before editing the orthographic view.");
@@ -151,6 +159,6 @@ void PlanetControl::updateLocalTerrain(const std::shared_ptr<const engine::plane
 }
 
 std::shared_ptr<const LocalTerrainFrame> PlanetControl::localTerrain() const {
-    return localTerrain_.frame();
+    return mapActive() ? nullptr : localTerrain_.frame();
 }
 } // namespace derivean::application

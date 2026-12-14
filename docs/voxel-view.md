@@ -74,8 +74,11 @@ clock between events. Each interval contributes at most 100 ms so a stall
 cannot send the camera through a long unobserved flight. Pause and a busy
 simulation worker leave these controls available. Changing focus, opening
 a modal or editing text releases relative mode and clears held movement.
-Key repeat cannot restart it. Replacing the run or restoring an archive
-also discards the flight. A newer revision of the same run keeps the
+Key repeat cannot restart it. Tab opens the [observer map](observer-map.md)
+at the last submitted eye and direction. Returning keeps the displayed
+position, heading, pitch and speed even if a later move was waiting for
+coverage. Inspecting the map never moves that eye. Replacing
+the run or restoring an archive also discards the flight. A newer revision of the same run keeps the
 requested eye in planet XYZ. These actions have no physical inputs.
 See [SDL input and GPU conventions](credits.md#third-party-libraries--fonts).
 
