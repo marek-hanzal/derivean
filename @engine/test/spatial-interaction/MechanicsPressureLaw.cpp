@@ -7,6 +7,7 @@
 #include "interaction-neighborhood/schema/InteractionNeighborhood.hpp"
 #include "interaction-neighborhood/schema/InteractionNeighborhoodQuery.hpp"
 #include "interval/fn/Intervals.hpp"
+#include "material-geometry/fn/RoundRational.hpp"
 #include "matter-contact/schema/MatterContactPatch.hpp"
 #include "refinement-budget/schema/RefinementCandidate.hpp"
 #include "refinement-evidence/schema/ActivitySource.hpp"
@@ -163,8 +164,8 @@ refinement::RefinementFluxBatch pressureBatch(const PressureFixture& fixture, co
     const time::ExactSeconds elapsed = context.physicalInterval.beginSeconds - sample.beginSeconds;
     const time::ExactSeconds finish = elapsed + context.physicalInterval.durationSeconds;
     if (!run.rejectAfterFirstSubstep || elapsed == 0) {
-        const double initialImpulse = directedPressure * elapsed.convert_to<double>();
-        const double finalImpulse = directedPressure * finish.convert_to<double>();
+        const double initialImpulse = world::roundRationalToBinary64(time::ExactSeconds(directedPressure) * elapsed);
+        const double finalImpulse = world::roundRationalToBinary64(time::ExactSeconds(directedPressure) * finish);
         for (std::uint32_t point = 0; point < fixture.bodies.size(); ++point) {
             const auto& body = fixture.bodies[point];
             const double energy =
@@ -186,18 +187,19 @@ std::expected<std::vector<refinement::RefinementCandidate>, std::string> pressur
             if (!cut) {
                 return std::unexpected("cannot bind the prescribed pressure substep within its exact sample");
             }
-            return std::vector{refinement::RefinementCandidate{
-                {"pressure reference",
-                 context.area,
-                 context.interval,
-                 {pressureRegion, pressureRegion},
-                 {"duration", "s", "prescribed impulse", 0, 0.01},
-                 {refinement::ActivitySource::internalEvolution, segment.durationSeconds.convert_to<double>(), true,
-                  "prescribed pressure prefix requiring independent local energy"},
-                 {refinement::RefinementAxis::time, *cut},
-                 true},
-                {1, 0},
-                {}}};
+            return std::vector{
+                refinement::RefinementCandidate{{"pressure reference",
+                                                 context.area,
+                                                 context.interval,
+                                                 {pressureRegion, pressureRegion},
+                                                 {"duration", "s", "prescribed impulse", 0, 0.01},
+                                                 {refinement::ActivitySource::internalEvolution,
+                                                  world::roundRationalToBinary64(segment.durationSeconds), true,
+                                                  "prescribed pressure prefix requiring independent local energy"},
+                                                 {refinement::RefinementAxis::time, *cut},
+                                                 true},
+                                                {1, 0},
+                                                {}}};
         }
     }
     return std::vector<refinement::RefinementCandidate>{};
