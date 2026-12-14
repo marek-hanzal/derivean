@@ -15,6 +15,8 @@ namespace derivean::world {
 [[nodiscard]] std::array<BoundaryPlane, 4> volumePlanes(const MaterialVolume& volume);
 [[nodiscard]] bool containsPosition(const MaterialVolume& volume, Vector3Double position);
 [[nodiscard]] bool interiorsIntersect(const MaterialVolume& first, const MaterialVolume& second);
+// The edge-axis part of the box and tetrahedron separation test. Check coordinate and face axes separately.
+[[nodiscard]] bool separatedByBoxEdge(const MaterialVolume& volume, SpaceBox box);
 [[nodiscard]] double intersectVolume(const MaterialVolume& volume, SpaceBox box);
 
 [[nodiscard]] inline double planeEvaluation(const BoundaryPlane& plane, Vector3Double position) {
