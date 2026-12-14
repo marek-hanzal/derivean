@@ -223,6 +223,7 @@ void LocalTerrainControl::publish(const Snapshot& snapshot, std::string projecti
     frame->snapshot = boundary;
     frame->flight = flight;
     frame->flightTerrain = completeFlightTerrain_;
+    frame->flightSurface = completeFlightSource_ ? completeFlightSource_->surface : nullptr;
     frame->focusMeters =
         flight ? flight->eyeMeters : world::addVectors(camera_->surfaceMeters, camera_->focusOffsetMeters);
     frame->spanMeters = camera_->spanMeters;

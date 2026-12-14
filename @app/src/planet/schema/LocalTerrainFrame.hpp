@@ -5,6 +5,10 @@
 #include "voxel-collision/schema/CollisionContact.hpp"
 #include "voxel-render/schema/VoxelLighting.hpp"
 
+namespace derivean::engine::terrainStream {
+struct SurfaceSet;
+}
+
 namespace derivean::engine::voxelStream {
 struct Frame;
 }
@@ -37,6 +41,7 @@ struct LocalTerrainFrame {
     std::shared_ptr<const engine::voxelView::Projection> projection;
     std::optional<engine::camera::FlightView> flight;
     std::shared_ptr<const render::FlightTerrain> flightTerrain;
+    std::shared_ptr<const engine::terrainStream::SurfaceSet> flightSurface;
     std::optional<engine::voxelCollision::CollisionContact> selection;
     std::optional<engine::planetView::Reading> reading;
     std::string error;
