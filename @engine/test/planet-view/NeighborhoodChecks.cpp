@@ -9,12 +9,24 @@
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include <array>
 #include <limits>
+#include <type_traits>
 
 namespace derivean::engine::test::planetChecks {
 namespace {
 using namespace planetView;
 using simulation::thermodynamics::forsteriteComponent;
 using simulation::thermodynamics::ironComponent;
+template <class Material>
+constexpr bool acceptsMaterial =
+    std::is_constructible_v<Source, world::MatterView, Material, const simulation::gravity::GravityMechanics&,
+                            world::SurfaceReference>;
+static_assert(acceptsMaterial<const planetRun::MaterialColumn&>);
+static_assert(acceptsMaterial<const planetRun::MaterialColumn::States&>);
+static_assert(acceptsMaterial<Source::MaterialStates>);
+static_assert(!acceptsMaterial<planetRun::MaterialColumn&&>);
+static_assert(!acceptsMaterial<const planetRun::MaterialColumn&&>);
+static_assert(!acceptsMaterial<planetRun::MaterialColumn::States&&>);
+
 constexpr auto gap = world::Vector3Double{0.5, 0.5, 0.625};
 constexpr std::array halfWidths{0.5, 0.125};
 

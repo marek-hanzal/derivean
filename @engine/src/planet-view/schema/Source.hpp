@@ -3,6 +3,8 @@
 #include "planet-run/service/MaterialColumn.hpp"
 #include "spatial-index/fn/SpatialIndex.hpp"
 #include "surface-height/schema/SurfaceReference.hpp"
+#include <concepts>
+#include <ranges>
 #include <span>
 #include <utility>
 
@@ -29,6 +31,11 @@ struct Source {
         : matter(std::move(matterView)), material(drawingStates), mechanics(gravity), reference(std::move(surface)),
           unboundMaterial(!drawingStates.empty()) {
     }
+
+    // A const span can implicitly bind to a temporary owning range.
+    template <class Range>
+        requires(std::convertible_to<Range, MaterialStates> && !std::ranges::borrowed_range<Range>)
+    Source(world::MatterView, Range&&, const simulation::gravity::GravityMechanics&, world::SurfaceReference) = delete;
 
     [[nodiscard]] bool hasCurrentMaterial() const {
         return !unboundMaterial && !material.empty();
