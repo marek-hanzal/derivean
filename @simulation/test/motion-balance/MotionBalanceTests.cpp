@@ -1,6 +1,5 @@
 #include "MotionFixtures.hpp"
 #include "SimulationTestSupport.hpp"
-#include "gravity/fn/Gravity.hpp"
 #include "planet-motion/fn/CheckMotionBalance.hpp"
 #include <limits>
 #include <string_view>
@@ -8,19 +7,12 @@
 namespace derivean::simulation::test {
 int runMotionIntegralChecks();
 int runMotionDomainChecks();
+int runBoostedMotionChecks();
 
 namespace {
 using namespace motionFixtures;
 using motion::checkMotionBalance;
 using motion::MotionWork;
-
-gravity::GravityMechanics endpoint(std::span<const world::MaterialPointInput> owners, double potentialJoules = -100) {
-    auto field = gravity::assembleGravityField(inventory(owners));
-    if (!field) {
-        throw std::runtime_error(field.error());
-    }
-    return {*field, std::vector<gravity::VolumeGravity>(owners.size()), potentialJoules};
-}
 
 void checkDrift(int& failures) {
     const auto body = simplex({6'371'000, 32, -40}, {80, -40, 20});
@@ -224,6 +216,7 @@ void checkWork(int& failures) {
 int runMotionBalanceTests() {
     int failures = runMotionIntegralChecks();
     failures += runMotionDomainChecks();
+    failures += runBoostedMotionChecks();
     checkDrift(failures);
     checkCoordinateResolution(failures);
     checkLocalChanges(failures);

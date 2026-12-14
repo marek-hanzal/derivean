@@ -31,7 +31,11 @@ bool addProduct(world::EndpointSum& sum, double first, double second) {
 
 bool accumulateOwnerMotion(MotionIntegralSums& sums, const OwnerMotion& owner, const world::MaterialVolume& extent,
                            Vector3Double momentum, Vector3Double originMeters, double sign) {
-    world::accumulate(sums.kineticEnergy, sign * owner.bulkKineticEnergyJoules);
+    if (sign > 0) {
+        sums.kineticEnergy.units += owner.bulkKineticEnergy.units;
+    } else {
+        sums.kineticEnergy.units -= owner.bulkKineticEnergy.units;
+    }
     world::accumulate(sums.kineticEnergy, sign * owner.relativeKineticEnergyJoules);
     constexpr std::array coordinates{&Vector3Double::coordinateX, &Vector3Double::coordinateY,
                                      &Vector3Double::coordinateZ};

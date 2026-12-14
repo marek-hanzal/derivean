@@ -31,9 +31,10 @@ std::expected<void, std::string> recordEnergy(EnergyAccounting& accounting, cons
     world::accumulate(accounting.absolutePressureWork, workMagnitude);
     world::accumulate(accounting.absoluteGravityWork, std::abs(work.gravityWorkJoules));
     world::accumulate(accounting.absoluteThermalResidual, std::abs(change - work.pressureWorkJoules));
-    if (start.bulkKineticEnergyJoules != end.bulkKineticEnergyJoules) {
+    if (workMagnitude == 0 && work.gravityWorkJoules == 0 &&
+        start.bulkKineticEnergy.units != end.bulkKineticEnergy.units) {
         accounting.kineticStorageAllowanceJoules +=
-            roundoff(start.bulkKineticEnergyJoules, end.bulkKineticEnergyJoules);
+            roundoff(world::combined(start.bulkKineticEnergy), world::combined(end.bulkKineticEnergy));
     }
     if (start.relativeKineticEnergyJoules != end.relativeKineticEnergyJoules) {
         accounting.kineticStorageAllowanceJoules +=
