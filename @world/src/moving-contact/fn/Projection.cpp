@@ -16,8 +16,8 @@ bool consistent(const CornerPaths& paths, ContactAxis axis, Edge offset, bool al
     bool zeroAtEnd = false;
     for (unsigned choice : {7, 0, 1, 2, 3, 4, 5, 6}) {
         const int sign =
-            orientationSign(segment(paths, axis.first, choice & 1), segment(paths, axis.second, (choice >> 1) & 1),
-                            segment(paths, offset, choice >> 2));
+            orientationSign(segment(paths, axis.first, choice & 1U), segment(paths, axis.second, (choice >> 1U) & 1U),
+                            segment(paths, offset, choice >> 2U));
         if (sign == 0) {
             if (choice == 7) {
                 if (!allowBoundary) {
