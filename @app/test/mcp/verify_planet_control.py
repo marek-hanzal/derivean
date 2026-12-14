@@ -7,7 +7,7 @@ import time
 
 from mcp_client import connected, discover, game_process
 from verify_local_terrain import verify_local_schemas, verify_local_terrain
-from verify_neighborhoods import verify_neighborhood_schemas, verify_neighborhoods
+from verify_neighborhoods import vacuum_position, verify_neighborhood_schemas, verify_neighborhoods
 from verify_sphere import verify_sphere_queries, verify_sphere_schema
 
 
@@ -104,9 +104,6 @@ def verify_queries(client, state):
     for arguments in ({"screen": [-1, 0]}, {"screen": [1.01, 0]}, {"positionMeters": [1, 2]},
                       {"screen": [True, 1]}, {"positionMeters": [0, 0, 0], "screen": [0, 0]}):
         client.call("game_query", arguments, expect_error=True)
-    empty = client.call("game_query", {"positionMeters": [0, 0, 20_000_000]})["reading"]
-    assert not empty["occupied"] and empty["depthMeters"] is None and empty["gravityMetersPerSecondSquared"] > 0
-    assert not {"point", "components", "temperatureKelvin", "densityKilogramsPerCubicMeter"}.intersection(empty)
     site = {"screen": [0.5, 0.5]}
     result = client.call("game_query", site)
     assert all(result[field] == state[field] for field in IDENTITY)
@@ -116,14 +113,22 @@ def verify_queries(client, state):
     assert [crossing["entering"] for crossing in reading["crossings"]] == [True, False]
     assert reading["crossings"][0]["positionMeters"] == reading["positionMeters"]
     assert reading["crossings"][0]["signedHeightMeters"] == reading["signedHeightMeters"]
-    assert len(reading["cornersMeters"]) == 4 and len(reading["components"]) == 2
+    assert len(reading["cornersMeters"]) == 4
+    components = reading["components"]
+    keys = [row["component"] for row in components]
+    assert keys and keys == sorted(set(keys)) and set(keys) <= {2, 3}, components
+    assert math.fsum(row["massKilograms"] for row in components) == reading["massKilograms"], reading
     # Two rounded ratios and their addition, or one split and recombination, at binary64 precision.
-    fractions = sum(row["massFraction"] for row in reading["components"])
+    fractions = sum(row["massFraction"] for row in components)
     assert abs(fractions - 1) <= 3 * math.ulp(1.0), fractions
-    for component in reading["components"]:
+    for component in components:
         mass = component["massKilograms"]
+        assert component["massFraction"] == mass / reading["massKilograms"], component
         phases = component["solidMassKilograms"] + component["liquidMassKilograms"]
         assert abs(phases - mass) <= 2 * math.ulp(mass), (phases, mass, "kg")
+    empty = client.call("game_query", {"positionMeters": vacuum_position(reading)})["reading"]
+    assert not empty["occupied"] and empty["depthMeters"] is None and empty["gravityMetersPerSecondSquared"] > 0
+    assert not {"point", "components", "temperatureKelvin", "densityKilogramsPerCubicMeter"}.intersection(empty)
     verify_neighborhoods(client, state, site, result)
     verify_sphere_queries(client, state, site, result)
     selected = client.call("game_set_view", {**site, "inspectorVisible": True, "daylight": True})

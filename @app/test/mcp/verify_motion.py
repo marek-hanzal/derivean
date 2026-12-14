@@ -66,6 +66,10 @@ def read_motion(client, state, previous=None):
     assert inventory["motion"]["availability"] == "available", inventory
     material = inventory["material"]
     assert material["materialOwnerCount"] == str(state["pointCount"]), material
+    # The dry inventory contains both constituents. An individual site can have different shares.
+    components = material["componentMasses"]
+    assert [row["component"] for row in components] == [2, 3], material
+    assert all(finite_number(row["massKilograms"]) and row["massKilograms"] > 0 for row in components), material
     for field in ("massKilograms", "internalEnergyJoules"):
         assert finite_number(material[field]) and material[field] == state[field], (field, material, state)
     return report

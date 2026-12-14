@@ -1,5 +1,6 @@
 #include "input/keyboard/fn/DesktopKeys.hpp"
 #include "planet/service/PlanetControl.hpp"
+#include "ui/map/fn/ReleasePointer.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include <algorithm>
@@ -13,6 +14,10 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
     if (event.repeat && (!inField || enter || key == SDLK_ESCAPE || key == SDLK_TAB)) {
         return;
     }
+    const auto switchView = [&](const char* action) {
+        releasePointer(*context_);
+        activate(action);
+    };
     if (key == SDLK_ESCAPE) {
         if (inField) {
             document_->Focus();
@@ -20,14 +25,17 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
             showHelp(false);
         } else if (setupVisible_ && displayedRun_) {
             showSetup(false);
-        } else if (planet_ && planet_->localTerrainActive()) {
-            activate("localTerrain");
+        } else if (planet_ && (planet_->localTerrainActive() || planet_->mapActive())) {
+            switchView("localTerrain");
         } else {
             requestQuit();
         }
     } else if (key == SDLK_TAB) {
         if (helpVisible_) {
             element(*document_, "closeHelp").Focus(true);
+        } else if (!inField && !setupVisible_ && planet_ && (planet_->localTerrainActive() || planet_->mapActive()) &&
+                   !(event.mod & (SDL_KMOD_SHIFT | SDL_KMOD_CTRL | SDL_KMOD_GUI | SDL_KMOD_ALT))) {
+            switchView("toggleMap");
         } else {
             context_->ProcessKeyDown(Rml::Input::KI_TAB, input::modifiers(event.mod));
         }
@@ -101,7 +109,7 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
             break;
         }
         case SDLK_V:
-            activate("localTerrain");
+            switchView("localTerrain");
             break;
         case SDLK_S:
             if (!localTerrain) {

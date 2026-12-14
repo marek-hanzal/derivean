@@ -1,5 +1,7 @@
 #include "ui/LocalTerrainDesktopTests.hpp"
 
+#include "map/MapBoundary.hpp"
+#include "map/MapDesktop.hpp"
 #include "ui/Player.hpp"
 #include "voxel-stream/schema/Frame.hpp"
 #include "voxel-view/fn/VoxelView.hpp"
@@ -178,6 +180,8 @@ void verifyLocalTerrainDesktop(const Player& player) {
     require(zoomed.spanMeters < terrain.spanMeters && zoomed.spanMeters <= 0.25,
             "zoom did not reach the native voxel scale");
 
+    verifyMapReturn(resized);
+    verifyMapBoundary();
     resized.key(SDLK_ESCAPE);
     const auto restored = resized.update();
     require(!restored.localTerrain && restored.view.section && restored.view.selection &&

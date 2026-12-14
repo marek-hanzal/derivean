@@ -1,0 +1,108 @@
+#include "Replay.hpp"
+#include "material-geometry/fn/ScaledInteger.hpp"
+#include "planet-run/fn/DescribeRevision.hpp"
+#include <sstream>
+
+namespace derivean::engine::test::motionReplay {
+void observeReport(planetRestart::FieldEvidence& evidence, const simulation::motion::MotionReport& report) {
+    const auto& balance = report.balance;
+    evidence.field("motion.substeps", "count", report.substeps);
+    evidence.field("motion.rejectedSubsteps", "count", report.rejectedSubsteps);
+    evidence.field("motion.elapsed", "s", report.elapsedSeconds);
+    evidence.field("motion.shortest", "s", report.shortestSubstepSeconds);
+    evidence.field("motion.longest", "s", report.longestSubstepSeconds);
+    evidence.field("motion.maximumRelativeError", "fraction", report.maximumRelativeError);
+    evidence.field("motion.internalEnergyChange", "J", balance.internalEnergyChangeJoules);
+    evidence.field("motion.kineticEnergyChange", "J", balance.kineticEnergyChangeJoules);
+    evidence.field("motion.potentialEnergyChange", "J", balance.potentialEnergyChangeJoules);
+    evidence.field("motion.energyResidual", "J", balance.energyResidualJoules);
+    evidence.field("motion.energyExchange", "J", balance.energyExchangeJoules);
+    evidence.field("motion.energyAllowance", "J", balance.energyAllowanceJoules);
+    evidence.vector("motion.momentumResidual", "kg m/s", balance.momentumResidualKilogramMetersPerSecond);
+    evidence.vector("motion.angularMomentumResidual", "kg m²/s",
+                    balance.angularMomentumResidualKilogramSquareMetersPerSecond);
+    evidence.vector("motion.centerOfMassResidual", "m", balance.centerOfMassResidualMeters);
+    evidence.field("motion.work.size", "owners", report.work.size());
+    for (const auto& work : report.work) {
+        evidence.field("motion.pressureWork", "J", work.pressureWorkJoules);
+        evidence.field("motion.gravityWork", "J", work.gravityWorkJoules);
+        evidence.vector("motion.pressureImpulse", "kg m/s", work.pressureImpulseKilogramMetersPerSecond);
+        evidence.vector("motion.gravityImpulse", "kg m/s", work.gravityImpulseKilogramMetersPerSecond);
+        ++evidence.region;
+    }
+    evidence.region = 0;
+}
+
+void checkInstant(const Snapshot& snapshot) {
+    require(!snapshot.lastInterval && snapshot.motion && snapshot.motion->substeps == 0 &&
+                snapshot.motion->elapsedSeconds == 0 && snapshot.motion->work.empty() &&
+                snapshot.motion->acceleration.size() == snapshot.material.size(),
+            "a newly initialized, restored or clock-only boundary lost its acceleration or retained work");
+}
+
+void checkInterval(const Snapshot& before, const Snapshot& after) {
+    const auto opening = planetRun::describeRevision(before);
+    const auto closing = planetRun::describeRevision(after);
+    const auto label = std::format("step {} revision {} | ", closing.time.step, closing.revision);
+    require(after.motion && after.lastInterval && opening.runIdentity == closing.runIdentity &&
+                opening.revision + 1 == closing.revision && after.lastInterval->before == opening &&
+                after.lastInterval->after == closing,
+            label + "missing the accepted motion or the exact enclosing interval");
+    const auto& receipt = *after.lastInterval;
+    const auto& counts = receipt.counts;
+    const auto& report = *after.motion;
+    require(receipt.endpointBalance && counts.acceptedIntervals > 0 &&
+                receipt.materialVolumesBefore == before.material.size() &&
+                receipt.materialVolumesAfter == after.material.size() &&
+                (counts.spatialRepairs > 0) == (counts.refinedParents > 0) &&
+                (counts.refinedParents > 0) == (after.material.size() > before.material.size()) &&
+                receipt.gravitationalRemapAllowanceJoules.has_value() == (counts.refinedParents != 0),
+            label + "incorrect remap counts, allowance, endpoint data or material sizes");
+    // A partition can change the numerical S05 estimate before motion begins. With
+    // unchanged support the two endpoint differences must have exactly the same value.
+    compare(receipt.gravitationalPotentialEnergyChangeJoules,
+            after.mechanics.potentialEnergyJoules - before.mechanics.potentialEnergyJoules, label + "S05 change J");
+    compare(receipt.gravitationalPotentialEnergyChangeJoules, report.balance.potentialEnergyChangeJoules,
+            label + "remap contribution to S05 J", receipt.gravitationalRemapAllowanceJoules.value_or(0));
+    const ExactSeconds elapsed = closing.time.elapsedSeconds - opening.time.elapsedSeconds;
+    // Every requested duration in this replay is an exact dyadic number of seconds.
+    require(std::isfinite(report.elapsedSeconds) &&
+                ExactSeconds{world::rationalCoordinate(report.elapsedSeconds)} == elapsed,
+            std::format("{}motion covered {} s, expected {} s", label, report.elapsedSeconds, elapsed.str()));
+    require(elapsed > 0 && report.substeps == counts.acceptedIntervals && report.shortestSubstepSeconds > 0 &&
+                report.shortestSubstepSeconds <= report.longestSubstepSeconds &&
+                report.longestSubstepSeconds <= report.elapsedSeconds &&
+                report.acceleration.size() == after.material.size() && report.work.size() == after.material.size(),
+            label + "missing substeps, material work or acceleration");
+    require(std::isfinite(report.balance.energyAllowanceJoules) &&
+                std::abs(report.balance.energyResidualJoules) <= report.balance.energyAllowanceJoules,
+            std::format("{}energy residual {} J exceeds {} J", label, report.balance.energyResidualJoules,
+                        report.balance.energyAllowanceJoules));
+    const auto& fields = *after.sample->matter->fields;
+    const auto& previous = *before.sample->matter->fields;
+    require(std::ranges::any_of(fields.momentumKilogramMetersPerSecond,
+                                [](auto value) {
+                                    return value != world::Vector3Double{};
+                                }) &&
+                fields.momentumKilogramMetersPerSecond != previous.momentumKilogramMetersPerSecond &&
+                !std::ranges::equal(fields.extents, previous.extents,
+                                    [](const auto& first, const auto& second) {
+                                        return first.cornersMeters == second.cornersMeters;
+                                    }),
+            label + "the moving replay failed to exercise both momentum and geometry");
+}
+
+void compareBoundary(const Snapshot& expected, const Snapshot& actual, std::string_view label) {
+    std::stringstream storage{std::ios::in | std::ios::out | std::ios::binary};
+    const auto visit = [&](const Snapshot& snapshot, bool record) {
+        planetRestart::FieldEvidence evidence{storage, std::string(label), record};
+        planetRestart::observePlanet(evidence, snapshot);
+        if (expected.lastInterval && actual.lastInterval) {
+            observeReport(evidence, *snapshot.motion);
+        }
+        evidence.finish();
+    };
+    visit(expected, true);
+    visit(actual, false);
+}
+} // namespace derivean::engine::test::motionReplay
