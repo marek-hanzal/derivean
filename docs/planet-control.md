@@ -27,6 +27,8 @@ Ages are in Julian years. Vectors are arrays in planet X, Y, Z order.
 | `game_enter_day_time` | none | Enter Day Time explicitly at the final main step. |
 | `game_advance_day_time` | `runIdentity`, `revision`, `numerator`, `denominator` | Request one positive rational interval in seconds. |
 | `game_set_view` | one or more view properties below | Edit the shared player view. |
+| `game_set_local_view` | one local view action below | Enter, leave or edit the native terrain view. |
+| `game_query_local` | optional `screen` or `voxelCoordinates` | Inspect native terrain without editing the view. |
 | `game_query` | `positionMeters: [x,y,z]`, `screen: [x,y]` or neither for the current selection | Read a single committed sample without changing the selection. |
 
 Successful commands return a state observation. Poll `game_get_state` until the requested
@@ -119,3 +121,31 @@ Compare both axes and this offset when matching views across screenshots, states
 and queries. The angle alone cannot identify the plane. Reapplying the current
 angle keeps both axes, including after an off-center pick. Unit zoom restores
 the centered view with offset `[0,0]`.
+
+## Local terrain view
+
+Use `game_set_view` to select a site on the globe or cut. Call
+`game_set_local_view` with exactly one action.
+
+| Argument | Action |
+| --- | --- |
+| `enabled` | `true` enters at the retained site. `false` restores the previous globe or cut. |
+| `positionMeters` | Enter at a fixed planet XYZ position in meters. |
+| `orbitRadians` | Rotate by `[horizontal, vertical]` radians around the local focus. |
+| `zoomFactor` | Multiply the orbit distance by a positive factor. Values below one move closer. |
+| `panMeters` | Move the local focus by `[right, up]` meters in the camera plane. |
+| `daylight` | Enable or disable direct sunlight for the local view. |
+| `screen` | Select the native voxel at normalized viewport coordinates. |
+
+Use `game_query_local` with `screen: [x,y]` measured from the top left of the planet
+viewport. Omit the arguments to use the center `[0.5, 0.5]`. The screen ray reports
+the native voxel selection and the Jolt collision separately. Use `voxelCoordinates: [x,y,z]`
+instead to inspect an index in the loaded native grid. A ray and a fixed index are
+mutually exclusive. Coordinates are signed decimal strings without leading zeros.
+Safe integer JSON numbers from −9007199254740991 through 9007199254740991 also work.
+Output indices are signed decimal strings. The index identifies the same 0.125 m
+planet-aligned cube across camera movements and local render origin changes.
+
+Continue to use `game_query` with `positionMeters` for a physical point reading.
+Compare the fixed XYZ reading, local projection and collision using the same
+confirmed run identity and revision. View actions leave the physical sample unchanged.
