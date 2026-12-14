@@ -113,3 +113,73 @@ latter include material phase entries, S05 per-volume mechanics and
 gravity masses, excluding spare capacity. macOS `time -l` measures peak
 resident bytes across the complete process, including the reference and the
 retained S06/S07 control. There is no separate per-case process peak.
+
+## Starting measurements
+
+Production revision `c0c59141`, study `ebe8fc7`, macOS 27.0.1 arm64
+on Apple M3 Max, release. The 15 initializations at k=0 completed in 137.15 s
+including the reference and diagnostic reads. Peak process residence was
+25,214,976 bytes. With both zero-amplitude seeds, the S08 inventory,
+clock and binding energy equaled the corresponding S07 state on all
+three grids.
+
+The independent sphere at 1,024 subdivisions had R = 6,330,314.416 m,
+central pressure 160.08073165 GPa, internal energy 1.866242686 × 10³¹ J
+and binding energy −1.693852698 × 10³² J. From 512 to 1,024 the
+differences were 0.00661 m, 268 Pa, 7.33 × 10²² J and −1.22 × 10²⁴ J.
+The largest field drift was 4.54 × 10⁻⁵ m/s². The production radial
+solution took 42 sweeps on each grid, with an equivalent radius 34,735.505 m
+below the reference and central pressure 4.55763 GPa lower. Its internal
+energy was 1.808637276 × 10³¹ J, and the spherical S06 binding energy was
+−1.679598965 × 10³² J.
+
+The following surface ranges are signed distances. The field columns
+are maximum vector error magnitudes over the fixed probes and shell extrema.
+The same probe need not produce all three maxima.
+
+| Initial volumes | Shape offset from equivalent radius (m) | Offset from independent surface (m) | Shape field error (m/s²) | Profile field error (m/s²) | Total field error (m/s²) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 200 | −381,980 to +1,146,144 | −416,716 to +1,111,409 | 0.886 | 0.322 | 0.886 |
+| 800 | −143,109 to +290,432 | −177,845 to +255,697 | 0.369 | 0.240 | 0.369 |
+| 3,200 | −40,398 to +72,658 | −75,133 to +37,922 | 0.114 | 0.240 | 0.240 |
+
+| Initial volumes | Zero max resultant (N) | Zero RMS residual (m/s²) | Seed 42 vs zero max Δ resultant (N) | Seed 43 vs zero max Δ resultant (N) | Seed 43 vs 42 max Δ resultant (N) | Seed 43 vs 42 max Δ pressure (GPa) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 200 | 9.304 × 10²² | 1.412 | 1.048 × 10²¹ | 1.395 × 10²¹ | 1.767 × 10²¹ | 0.594 |
+| 800 | 1.217 × 10²² | 0.665 | 2.537 × 10²⁰ | 4.090 × 10²⁰ | 5.407 × 10²⁰ | 0.768 |
+| 3,200 | 1.577 × 10²¹ | 0.342 | 1.099 × 10²⁰ | 1.330 × 10²⁰ | 1.623 × 10²⁰ | 0.807 |
+
+The seed pair changed Fe mass fraction by up to 0.001864, 0.002536 and
+0.002609 respectively. Maximal volume-weighted temperature differences
+were 7.726 K, 9.563 K and 10.103 K. At each resolution the seed pair
+shared the initial geometry and per-volume total mass. Every probed
+surface ray and field vector agreed exactly. Seeded and zero runs at the
+same resolution had the same summed internal and gravitational energy.
+Total occupied volume was 1.0451909125 × 10²¹ m³. Component masses were
+1.52290335 × 10²⁴ kg and 3.55344115 × 10²⁴ kg to binary64 rounding.
+Local and total momentum, angular momentum and kinetic energy were zero.
+The maximum summed S05 gravitational force over any single planet was
+1.948 × 10⁸ N and the maximum summed gravitational torque was
+5.740 × 10¹⁴ N m, both within their respective pre-cancellation allowances.
+
+The seed changes in pressure are distinguishable by comparing the paired
+initial states. The maximum seed-dependent resultant is 1.9%, 4.4% and
+10.3% of the maximum zero-amplitude residual respectively. These are ratios
+of maxima over a grid. A single observed local force in a seeded run
+cannot determine which contribution dominates there. Before interpreting
+S10 motion from these initial conditions, quantify the rest-state error
+at the affected place and scale, including convergence in both angular
+and radial resolution and a controlled seeded pair. With four shells
+the finer angular mesh already leaves a radial field discrepancy of
+up to 0.240 m/s² at the tested positions.
+
+| Initial volumes | S07 wall (s) | Zero 42 / 43 wall (s) | Seeded 42 / 43 wall (s) | Fields + index (B) | Thermal + gravity payload (B) | Actual S05 binding energy (J) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 200 | 0.842 | 0.784 / 0.788 | 0.788 / 0.783 | 44,256 | 57,600 | −1.672843103 × 10³² |
+| 800 | 3.335 | 3.129 / 3.123 | 3.168 / 3.140 | 176,880 | 230,400 | −1.679044338 × 10³² |
+| 3,200 | 22.534 | 21.886 / 26.022 | 21.943 / 21.913 | 731,360 | 921,600 | −1.679561525 × 10³² |
+
+These elapsed times are single calls while other work ran on the machine.
+For example, the zero-amplitude 3,200-volume call took 4.135 s longer
+with seed 43 than with seed 42, while its process CPU time differed by
+0.672 s and the resulting state was identical.
