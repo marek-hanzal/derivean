@@ -1,12 +1,17 @@
 #pragma once
 
 #include "material/schema/LinearRgbColor.hpp"
+#include <expected>
+#include <string_view>
 
 namespace derivean::simulation::material {
 
-// Integrates Planck's spectral radiance law (Planck 1901) against CIE 1931 color matching
-// approximations (Wyman, Sloan & Shirley 2013, equation 4 and table 1). The visible band
-// spans 380 to 780 nm in 10 nm steps. This is display color, not a heat flux.
-LinearRgbColor computeBlackbodyLinearRgb(double temperatureKelvin) noexcept;
+// CIE 1931 observer-weighted radiance in W/(m² sr), in the linear sRGB basis.
+// Negative channels are meaningful before addition of reflected light.
+[[nodiscard]] std::expected<LinearRgbColor, std::string_view> blackbodyRadiance(double temperatureKelvin) noexcept;
+
+// Standalone nonnegative display color. Retains the legacy black fallback for invalid input.
+// Use checked, signed blackbodyRadiance for all surface lighting.
+[[nodiscard]] LinearRgbColor computeBlackbodyLinearRgb(double temperatureKelvin) noexcept;
 
 } // namespace derivean::simulation::material

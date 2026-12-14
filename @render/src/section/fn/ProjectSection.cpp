@@ -1,7 +1,52 @@
-#include "section/fn/ProjectSection.hpp"
 #include "matter/fn/MaterialFields.hpp"
+#include "section/fn/ProjectThermalSurface.hpp"
+#include "section/fn/ThermalColor.hpp"
+#include "world-vector/fn/Vector3DoubleOperations.hpp"
 
 namespace derivean::render {
+namespace {
+void appendPatch(std::vector<SDL_Vertex>& vertices, const world::SectionPatch& patch, SDL_FRect viewport,
+                 SDL_FColor color) {
+    // Each convex patch is in section coordinates. No sampling or grid rescaling of the matter.
+    for (std::size_t corner = 2; corner < patch.polygon.size(); ++corner) {
+        for (const auto vertex : {patch.polygon.front(), patch.polygon[corner - 1], patch.polygon[corner]}) {
+            const auto horizontal = static_cast<float>(viewport.x + viewport.w * vertex.horizontal);
+            const auto vertical = static_cast<float>(viewport.y + viewport.h * (1 - vertex.vertical));
+            vertices.push_back({{horizontal, vertical}, color, {}});
+        }
+    }
+}
+} // namespace
+
+std::expected<std::vector<SDL_Vertex>, std::string> projectThermalSection(const ThermalProjection& projection,
+                                                                          const ThermalLighting& lighting,
+                                                                          const world::SectionReading& section,
+                                                                          SDL_FRect viewport) {
+    if (!section.fields || projection.fields != section.fields ||
+        projection.blackbodyRadiances.size() != section.fields->extents.size()) {
+        return std::unexpected("thermal section must use the exact projected fields");
+    }
+    if (!(viewport.w > 0 && viewport.h > 0) || !std::isfinite(viewport.x) || !std::isfinite(viewport.y) ||
+        !std::isfinite(viewport.x + viewport.w) || !std::isfinite(viewport.y + viewport.h)) {
+        return std::unexpected("thermal section requires a finite viewport with positive dimensions");
+    }
+    const auto& plane = section.plane;
+    const auto normal = world::computeCrossProduct(plane.horizontalSpanMeters, plane.verticalSpanMeters);
+    const auto outward = plane.positiveNormalSide ? world::scaleVector(normal, -1) : normal;
+    std::vector<SDL_Vertex> vertices;
+    for (const auto& patch : section.patches) {
+        if (patch.point >= projection.blackbodyRadiances.size()) {
+            return std::unexpected("unknown material point on thermal section");
+        }
+        const auto color = thermalColor(projection.blackbodyRadiances[patch.point], lighting, outward);
+        if (!color) {
+            return std::unexpected(color.error());
+        }
+        appendPatch(vertices, patch, viewport, *color);
+    }
+    return vertices;
+}
+
 std::expected<std::vector<SDL_Vertex>, std::string> projectSection(const world::SectionReading& section,
                                                                    SDL_FRect viewport,
                                                                    std::span<const SDL_FColor> colors) {
@@ -23,14 +68,7 @@ std::expected<std::vector<SDL_Vertex>, std::string> projectSection(const world::
             blue += color.b * weight;
         }
         const SDL_FColor tint{static_cast<float>(red), static_cast<float>(green), static_cast<float>(blue), 1};
-        // Each convex patch is in section coordinates. No sampling or grid rescaling of the matter.
-        for (std::size_t corner = 2; corner < patch.polygon.size(); ++corner) {
-            for (const auto vertex : {patch.polygon.front(), patch.polygon[corner - 1], patch.polygon[corner]}) {
-                const auto horizontal = static_cast<float>(viewport.x + viewport.w * vertex.horizontal);
-                const auto vertical = static_cast<float>(viewport.y + viewport.h * (1 - vertex.vertical));
-                vertices.push_back({{horizontal, vertical}, tint, {}});
-            }
-        }
+        appendPatch(vertices, patch, viewport, tint);
     }
     return vertices;
 }

@@ -1,0 +1,17 @@
+#pragma once
+#include "section/schema/ThermalLighting.hpp"
+#include "section/schema/ThermalProjection.hpp"
+#include "thermodynamic-graph/fn/ReadThermodynamics.hpp"
+#include <SDL3/SDL_pixels.h>
+#include <expected>
+#include <string>
+
+namespace derivean::render {
+[[nodiscard]] std::expected<ThermalProjection, std::string> projectTemperatures(
+    const simulation::thermal::ThermodynamicView& readings);
+
+// The same output encoding is used for opaque surfaces and for cuts into their interiors.
+[[nodiscard]] std::expected<SDL_FColor, std::string> thermalColor(simulation::material::LinearRgbColor blackbody,
+                                                                  const ThermalLighting& lighting,
+                                                                  world::Vector3Double outward);
+} // namespace derivean::render

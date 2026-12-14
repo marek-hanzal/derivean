@@ -1,4 +1,5 @@
 #include "SectionReport.hpp"
+#include "ThermalViews.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -19,14 +20,17 @@ int main(int count, char** arguments) {
             return 1;
         }
         checkSectionProjection();
+        checkThermalProjection();
         const auto layers = buildSeparatedLayers();
         const auto section = measureSections(layers, 0.5);
         const auto evidence = checkLayerGraph(layers, section.layers);
         const auto graphPath = std::filesystem::path(arguments[1]).replace_extension("graph.png").string();
         const auto executionPath = std::filesystem::path(arguments[1]).replace_extension("execution.png").string();
-        const bool passed =
-            saveSections(section, arguments[1]) && saveSections(measureSections(layers, 0), arguments[2]) &&
-            saveSections(section, graphPath.c_str(), &evidence) && saveExecutionSection(executionPath.c_str());
+        const auto thermalPath = std::filesystem::path(arguments[1]).replace_extension("thermal.png").string();
+        const bool passed = saveSections(section, arguments[1]) &&
+                            saveSections(measureSections(layers, 0), arguments[2]) &&
+                            saveSections(section, graphPath.c_str(), &evidence) &&
+                            saveExecutionSection(executionPath.c_str()) && saveThermalCycle(thermalPath.c_str());
         SDL_Quit();
         return passed ? 0 : 1;
     } catch (const std::exception& failure) {

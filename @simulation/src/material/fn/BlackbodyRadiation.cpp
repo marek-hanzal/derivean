@@ -1,81 +1,53 @@
 #include "material/fn/BlackbodyRadiation.hpp"
-
+#include "material/constant/StandardObserver.hpp"
 #include <algorithm>
 #include <cmath>
 
 namespace derivean::simulation::material {
 
-namespace {
-
-// Piecewise Gaussian CIE 1931 2-degree color matching approximations (Wyman, Sloan & Shirley 2013).
-double evaluateCieXMatchingFunction(double wavelengthNanometers) noexcept {
-    const double firstTerm = (wavelengthNanometers - 442.0) * (wavelengthNanometers < 442.0 ? 0.0624 : 0.0374);
-    const double secondTerm = (wavelengthNanometers - 599.8) * (wavelengthNanometers < 599.8 ? 0.0264 : 0.0323);
-    const double thirdTerm = (wavelengthNanometers - 501.1) * (wavelengthNanometers < 501.1 ? 0.0490 : 0.0382);
-    return 0.362 * std::exp(-0.5 * firstTerm * firstTerm) + 1.056 * std::exp(-0.5 * secondTerm * secondTerm) -
-           0.065 * std::exp(-0.5 * thirdTerm * thirdTerm);
-}
-
-double evaluateCieYMatchingFunction(double wavelengthNanometers) noexcept {
-    const double firstTerm = (wavelengthNanometers - 568.8) * (wavelengthNanometers < 568.8 ? 0.0213 : 0.0247);
-    const double secondTerm = (wavelengthNanometers - 530.9) * (wavelengthNanometers < 530.9 ? 0.0613 : 0.0322);
-    return 0.821 * std::exp(-0.5 * firstTerm * firstTerm) + 0.286 * std::exp(-0.5 * secondTerm * secondTerm);
-}
-
-double evaluateCieZMatchingFunction(double wavelengthNanometers) noexcept {
-    const double firstTerm = (wavelengthNanometers - 437.0) * (wavelengthNanometers < 437.0 ? 0.0845 : 0.0278);
-    const double secondTerm = (wavelengthNanometers - 459.0) * (wavelengthNanometers < 459.0 ? 0.0385 : 0.0725);
-    return 1.217 * std::exp(-0.5 * firstTerm * firstTerm) + 0.681 * std::exp(-0.5 * secondTerm * secondTerm);
-}
-
-// Planck's spectral radiance B_lambda(lambda, T) in W/(sr*m^3) (Planck 1901).
-double evaluatePlanckSpectralRadiance(double wavelengthMeters, double temperatureKelvin) noexcept {
-    constexpr double firstRadiationConstant = 1.1910429723971884e-16; // 2 * h * c^2
-    constexpr double secondRadiationConstant = 0.014387768775039337;  // h * c / k_B
-    const double exponent = secondRadiationConstant / (wavelengthMeters * temperatureKelvin);
-    if (exponent > 700.0) {
-        return 0.0;
+std::expected<LinearRgbColor, std::string_view> blackbodyRadiance(double temperatureKelvin) noexcept {
+    if (!std::isfinite(temperatureKelvin) || temperatureKelvin <= 0) {
+        return std::unexpected("blackbody temperature must be finite and positive in K");
     }
-    const double wavelengthFifthPower =
-        wavelengthMeters * wavelengthMeters * wavelengthMeters * wavelengthMeters * wavelengthMeters;
-    return firstRadiationConstant / (wavelengthFifthPower * std::expm1(exponent));
-}
 
-} // namespace
+    // CIE S 017:2020, 17-24-005, spectral radiance per metre in vacuum. See docs/credits.md.
+    constexpr double planckConstant = 6.62607015e-34;
+    constexpr double lightSpeedMetersPerSecond = 299792458;
+    constexpr double boltzmannConstant = 1.380649e-23;
+    constexpr double numerator = 2 * planckConstant * lightSpeedMetersPerSecond * lightSpeedMetersPerSecond;
+    constexpr double secondRadiationConstant = planckConstant * lightSpeedMetersPerSecond / boltzmannConstant;
+    constexpr double spacingMeters = 5e-9;
+    double tristimulusX = 0;
+    double tristimulusY = 0;
+    double tristimulusZ = 0;
+    for (const auto& [nanometers, matchingX, matchingY, matchingZ] : standardObserver) {
+        const double meters = nanometers * 1e-9;
+        const double squared = meters * meters;
+        const double exponent = secondRadiationConstant / (meters * temperatureKelvin);
+        // Beyond 40 the relative correction to exp(-exponent) is below binary64 precision.
+        const double occupation = exponent > 40 ? std::exp(-exponent) : 1 / std::expm1(exponent);
+        const double radiance = numerator * spacingMeters / (squared * squared * meters) * occupation;
+        tristimulusX += radiance * matchingX;
+        tristimulusY += radiance * matchingY;
+        tristimulusZ += radiance * matchingZ;
+    }
+
+    // ICC, Specification of sRGB, A.7. Retain the absolute scale and signed basis coordinates.
+    const double red = 3.2406255 * tristimulusX - 1.537208 * tristimulusY - 0.4986286 * tristimulusZ;
+    const double green = -0.9689307 * tristimulusX + 1.8757561 * tristimulusY + 0.0415175 * tristimulusZ;
+    const double blue = 0.0557101 * tristimulusX - 0.2040211 * tristimulusY + 1.0569959 * tristimulusZ;
+    if (!std::isfinite(red) || !std::isfinite(green) || !std::isfinite(blue)) {
+        return std::unexpected("blackbody radiance exceeds the representable range");
+    }
+    if (red == 0 && green == 0 && blue == 0) {
+        return std::unexpected("blackbody radiance below the representable range");
+    }
+    return LinearRgbColor{red, green, blue};
+}
 
 LinearRgbColor computeBlackbodyLinearRgb(double temperatureKelvin) noexcept {
-    if (!std::isfinite(temperatureKelvin) || temperatureKelvin <= 0.0) {
-        return LinearRgbColor{0.0, 0.0, 0.0};
-    }
-    constexpr int wavelengthSampleCount = 41;
-    constexpr double minimumWavelengthNanometers = 380.0;
-    constexpr double wavelengthStepNanometers = 10.0;
-    constexpr double wavelengthStepMeters = wavelengthStepNanometers * 1.0e-9;
-
-    double tristimulusX = 0.0;
-    double tristimulusY = 0.0;
-    double tristimulusZ = 0.0;
-
-    for (int sampleIndex = 0; sampleIndex < wavelengthSampleCount; ++sampleIndex) {
-        const double wavelengthNanometers =
-            minimumWavelengthNanometers + static_cast<double>(sampleIndex) * wavelengthStepNanometers;
-        const double wavelengthMeters = wavelengthNanometers * 1.0e-9;
-        const double spectralRadiance = evaluatePlanckSpectralRadiance(wavelengthMeters, temperatureKelvin);
-        tristimulusX += spectralRadiance * evaluateCieXMatchingFunction(wavelengthNanometers) * wavelengthStepMeters;
-        tristimulusY += spectralRadiance * evaluateCieYMatchingFunction(wavelengthNanometers) * wavelengthStepMeters;
-        tristimulusZ += spectralRadiance * evaluateCieZMatchingFunction(wavelengthNanometers) * wavelengthStepMeters;
-    }
-
-    // Standard IEC 61966-2-1 CIE XYZ (D65) to linear sRGB matrix.
-    const double redChannel = 3.2406 * tristimulusX - 1.5372 * tristimulusY - 0.4986 * tristimulusZ;
-    const double greenChannel = -0.9689 * tristimulusX + 1.8758 * tristimulusY + 0.0415 * tristimulusZ;
-    const double blueChannel = 0.0557 * tristimulusX - 0.2040 * tristimulusY + 1.0570 * tristimulusZ;
-
-    return LinearRgbColor{
-        std::max(0.0, redChannel),
-        std::max(0.0, greenChannel),
-        std::max(0.0, blueChannel),
-    };
+    const auto color = blackbodyRadiance(temperatureKelvin).value_or(LinearRgbColor{});
+    return {std::max(0.0, color.redChannel), std::max(0.0, color.greenChannel), std::max(0.0, color.blueChannel)};
 }
 
 } // namespace derivean::simulation::material
