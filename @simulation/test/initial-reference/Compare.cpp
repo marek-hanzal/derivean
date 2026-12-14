@@ -89,13 +89,15 @@ void compareShells(int& failures, const Path& path, const Profile& coarse, const
         requireSimulationNear(failures, label.c_str(), pressureAt(coarse, fraction, coarseVolume), pressure, 5.e4,
                               "Pa reference");
         requireSimulationNear(failures, label.c_str(), shell.pressurePascals, pressure, 2.e11 * square, "Pa");
-        requireSimulationNear(failures, label.c_str(), shell.temperatureKelvin, point.temperatureKelvin, 6000 * square,
+        requireSimulationNear(failures, label.c_str(), shell.temperatureKelvin, point.temperatureKelvin, 4000 * square,
                               "K");
         requireSimulationNear(failures, label.c_str(), mass / shell.volumeCubicMeters,
-                              1 / point.specificVolumeCubicMetersPerKilogram, 14000 * square, "kg/m^3");
+                              1 / point.specificVolumeCubicMetersPerKilogram, 3000 * square, "kg/m^3");
         requireSimulationNear(failures, label.c_str(), shell.internalEnergyJoules / mass,
-                              point.specificInternalEnergyJoulesPerKilogram, 2.e7 * square, "J/kg");
-        checkPhases(failures, label, *actual, point, 4. * square);
+                              point.specificInternalEnergyJoulesPerKilogram, 9.e6 * square, "J/kg");
+        requireSimulationNear(failures, label.c_str(), actual->specificEntropyJoulesPerKilogramKelvin,
+                              path.isentrope.specificEntropyJoulesPerKilogramKelvin, 1.e-9, "J/(kg K)");
+        checkPhases(failures, label, *actual, point, 2.5 * square);
     }
 }
 } // namespace
@@ -105,10 +107,13 @@ void checkIsobars(int& failures, const Path& path) {
     const std::array<world::ComponentMass, 2> components{
         {{thermodynamics::ironComponent, isentrope.ironMassFraction},
          {thermodynamics::forsteriteComponent, isentrope.silicateMassFraction}}};
+    const auto atPressure = [&](double pressure) {
+        return thermodynamics::evaluateAtPressureAndEntropy(components, laws, pressure,
+                                                            isentrope.specificEntropyJoulesPerKilogramKelvin);
+    };
     const auto probe = [&](double pressure) {
         const auto expected = occupiedPoint(isentrope, pressure);
-        const auto actual = thermodynamics::evaluateAtPressureAndEntropy(
-            components, laws, pressure, isentrope.specificEntropyJoulesPerKilogramKelvin);
+        const auto actual = atPressure(pressure);
         if (!actual) {
             throw std::runtime_error(actual.error().reason);
         }
@@ -123,8 +128,34 @@ void checkIsobars(int& failures, const Path& path) {
         requireSimulationNear(failures, label.c_str(), actual->specificEntropyJoulesPerKilogramKelvin,
                               isentrope.specificEntropyJoulesPerKilogramKelvin, 1.e-9, "J/(kg K)");
         checkPhases(failures, label, *actual, expected, 1.e-10);
+        const auto recovered = thermodynamics::recoverFromVolumeAndEnergy(components, laws, actual->volumeCubicMeters,
+                                                                          actual->internalEnergyJoules);
+        if (!recovered) {
+            throw std::runtime_error(label + " | " + recovered.error().reason);
+        }
+        requireSimulationNear(failures, label.c_str(), recovered->pressurePascals, pressure, .05, "Pa recovered");
+        requireSimulationNear(failures, label.c_str(), recovered->temperatureKelvin, expected.temperatureKelvin, 1.e-6,
+                              "K recovered");
+        return expected;
     };
+    const auto reject = [&](double pressure) {
+        const auto result = atPressure(pressure);
+        const auto label =
+            std::format("Fe={} s={} J/(kg K) outside occupied coverage at {} Pa", isentrope.ironMassFraction,
+                        isentrope.specificEntropyJoulesPerKilogramKelvin, pressure);
+        requireSimulationCondition(
+            failures, !result && result.error().failure == thermodynamics::ThermodynamicFailure::unsupportedState,
+            label.c_str());
+    };
+    const double surfaceLimit = surfacePressureLimit(isentrope);
+    reject(surfaceLimit - .1);
+    probe(surfaceLimit + .1);
     probe(1.e5);
+    for (double intersection : {5.360282531469134e9, 7.345338843342637e9, 79.68363932458019e9}) {
+        for (double offset : {-2., 0., 2.}) {
+            probe(intersection + offset);
+        }
+    }
     for (const auto boundary : path.breaksPascals) {
         if (boundary > 0) {
             probe(boundary - 1.e6);
@@ -132,6 +163,29 @@ void checkIsobars(int& failures, const Path& path) {
         }
     }
     probe(170.e9);
+    reject(std::nextafter(170.e9, 171.e9));
+
+    // The Mg2SiO4 solid transition meets its solidus here. A third endpoint would be needed inside the jump.
+    constexpr double intersection = 140179993053.6;
+    const auto outer = probe(intersection - 1);
+    const auto inner = probe(intersection + 1);
+    const double volume =
+        std::midpoint(outer.specificVolumeCubicMetersPerKilogram, inner.specificVolumeCubicMetersPerKilogram);
+    const double energy =
+        std::midpoint(outer.specificInternalEnergyJoulesPerKilogram, inner.specificInternalEnergyJoulesPerKilogram);
+    const auto average = thermodynamics::recoverFromVolumeAndEnergy(components, laws, volume, energy);
+    const auto label = std::format("Mg2SiO4 intersection at {} Pa, {} m^3, {} J", intersection, volume, energy);
+    if (outer.silicateCoexistence && inner.silicateCoexistence) {
+        requireSimulationCondition(failures,
+                                   !average && outer.specificVolumeCubicMetersPerKilogram >
+                                                   inner.specificVolumeCubicMetersPerKilogram,
+                                   (label + " unresolved jump").c_str());
+    } else {
+        requireSimulationCondition(failures, average.has_value(), (label + " smooth hotter path").c_str());
+        if (average) {
+            requireSimulationNear(failures, label.c_str(), average->pressurePascals, intersection, .05, "Pa");
+        }
+    }
 }
 
 void compareRadial(int& failures, const Path& path, const Profile& coarse, const Profile& fine,
@@ -147,8 +201,17 @@ void compareRadial(int& failures, const Path& path, const Profile& coarse, const
         const double square = 1. / (count * count);
         const auto& surface = fine.back();
         const double centralPressure = fine.front().pressurePascals;
+        const auto centralPoint = occupiedPoint(path.isentrope, centralPressure);
+        const auto trialCenter = occupiedPoint(path.isentrope, solution->centralPressurePascals);
+        requireSimulationNear(failures, label.c_str(), trialCenter.temperatureKelvin, centralPoint.temperatureKelvin,
+                              4000 * square, "K central");
         requireSimulationNear(failures, label.c_str(), solution->centralPressurePascals, centralPressure,
                               std::min(previousPressureError / 2, 1.3e11 * square), "Pa");
+        requireSimulationNear(failures, label.c_str(), solution->massKilograms, parameters.massKilograms,
+                              4.e-15 * parameters.massKilograms, "kg");
+        requireSimulationNear(failures, label.c_str(), solution->volumeCubicMeters,
+                              4 * std::numbers::pi / 3 * std::pow(surface.radiusMeters, 3),
+                              2.5 * square * solution->volumeCubicMeters, "m^3");
         requireSimulationNear(failures, label.c_str(), solution->radiusMeters, surface.radiusMeters,
                               std::min(previousRadiusError / 2, 5.e6 * square), "m");
         requireSimulationNear(failures, label.c_str(), solution->internalEnergyJoules, surface.internalEnergyJoules,
