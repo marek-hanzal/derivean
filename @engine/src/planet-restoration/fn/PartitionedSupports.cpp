@@ -165,6 +165,7 @@ std::expected<std::vector<world::MaterialVolume>, std::string> recoverSupports(c
         }
         supports[first] = partition->parent;
         appended += partition->appendedChildCount;
+        // S09e sorts source owners before appending each group (MatterRefinement::changes).
         searchStart = first + 1;
     }
     const auto [first, second] = firstChildren;

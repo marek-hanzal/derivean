@@ -1,6 +1,9 @@
 #include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "gravity/fn/Gravity.hpp"
+#include "initial-planet/schema/Parameters.hpp"
 #include "matter-field/fn/MaterialField.hpp"
+#include "matter/fn/MaterialFields.hpp"
+#include "matter/fn/MaterialTotals.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
 #include "planet-restoration/fn/ArchivedLayout.hpp"
 #include "planet-restoration/fn/RestoreInventory.hpp"
@@ -9,7 +12,11 @@
 #include "planet-run/fn/RestoredRunIdentity.hpp"
 #include "seeded-planet/fn/RecoverMaterial.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
+#include <cmath>
 #include <exception>
+#include <format>
+#include <limits>
 #include <type_traits>
 
 namespace derivean::engine::planetRestoration {
@@ -18,6 +25,41 @@ namespace time = simulation::time;
 using ProductionContinuation = decltype(seededPlanet::Store::Sample::continuation);
 // A new production continuation requires a codec and compatible graph schema.
 static_assert(std::is_same_v<ProductionContinuation, std::monostate>);
+
+std::expected<void, std::string> checkProductionMatter(const world::MaterialFields& fields, double mixingAmplitude) {
+    if (world::hasMaterialFieldGradients(fields)) {
+        return std::unexpected("The production planet graph cannot continue from spatial material gradients");
+    }
+    for (std::size_t point = 0; point < fields.momentumKilogramMetersPerSecond.size(); ++point) {
+        const auto momentum = fields.momentumKilogramMetersPerSecond[point];
+        if (momentum != world::Vector3Double{}) {
+            return std::unexpected(std::format("Production planet point {} must be at rest, got ({}, {}, {}) kg m/s",
+                                               point, momentum.coordinateX, momentum.coordinateY,
+                                               momentum.coordinateZ));
+        }
+    }
+    if (mixingAmplitude != 0) {
+        return {};
+    }
+
+    namespace material = simulation::thermodynamics;
+    constexpr simulation::initialPlanet::Parameters initial;
+    // The common shell and tetrahedron weights cancel in a fraction. Allow rounding in the two
+    // mass products, their sum, the division and the final difference from the scenario input.
+    constexpr double absoluteRoundoff = 8 * std::numeric_limits<double>::epsilon();
+    for (std::size_t point = 0; point < fields.extents.size(); ++point) {
+        const auto components = world::pointComponents(fields, point);
+        const double kilograms = world::componentMassKilograms(components);
+        if (components.size() != 2 || components[0].component != material::ironComponent ||
+            components[1].component != material::forsteriteComponent ||
+            !(std::abs(components[0].kilograms / kilograms - initial.ironMassFraction) <= absoluteRoundoff &&
+              std::abs(components[1].kilograms / kilograms - initial.silicateMassFraction) <= absoluteRoundoff)) {
+            return std::unexpected(
+                std::format("Zero mixing amplitude requires the S07 composition at point {}", point));
+        }
+    }
+    return {};
+}
 
 std::expected<void, std::string> checkBoundary(const time::SampleTime& clock, std::uint64_t revision) {
     if (!time::validateSampleTime(clock)) {
@@ -53,10 +95,10 @@ std::expected<std::vector<std::byte>, std::string> encode(const planetRun::Statu
     }
     const auto& [matter, clock, continuation] = *sample;
     const auto& fields = matter->fields;
-    if (world::hasMaterialFieldGradients(*fields)) {
-        return std::unexpected("The production planet graph cannot continue from spatial material gradients");
-    }
     const auto& [seed, surfaceRefinements, stepCount, initialTarget, mixingAmplitude] = status.configuration;
+    if (auto valid = checkProductionMatter(*fields, mixingAmplitude); !valid) {
+        return std::unexpected(std::move(valid.error()));
+    }
     if (const auto valid = planetRun::checkConfiguration(status.configuration); !valid) {
         return std::unexpected(valid.error());
     }
@@ -99,8 +141,8 @@ std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> 
         return std::unexpected(std::move(archive.error()));
     }
     auto& [metadata, fields, clock, layers, continuation] = *archive;
-    if (world::hasMaterialFieldGradients(*fields)) {
-        return std::unexpected("The production planet graph cannot continue from spatial material gradients");
+    if (auto valid = checkProductionMatter(*fields, metadata.mixingAmplitude); !valid) {
+        return std::unexpected(std::move(valid.error()));
     }
     if (metadata.initializationVersion == 0) {
         return std::unexpected("Missing planet initialization version");

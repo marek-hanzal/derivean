@@ -2,6 +2,7 @@
 #include "hydrostatic-geometry/fn/HydrostaticGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
+#include "planet-restoration/CheckRestoredAmplitude.hpp"
 #include "planet-restoration/CheckRestoredGeometry.hpp"
 #include "planet-restoration/CheckRestoredPlanet.hpp"
 #include "planet-restoration/fn/PlanetRestoration.hpp"
@@ -35,6 +36,7 @@ bool rejects(const planetArchive::Archive& archive, std::string_view expectedRea
 
 bool checkPlanetRestoration() try {
     checkRestoredGeometry();
+    checkRestoredAmplitude();
     checkRestoredPlanet();
     namespace time = simulation::time;
     const std::array components{world::ComponentMass{simulation::thermodynamics::ironComponent, 8e18}};

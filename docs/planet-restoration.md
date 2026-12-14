@@ -22,11 +22,16 @@ the two incident supports of a composition interface within its configured
 point allowance. The saved actual tetrahedra supply the authoritative geometry
 and their order defines S01 point identities. At initial time and with zero mixing
 amplitude, the actual count must match the initial count. At a later boundary,
-the count must fit the declared resolution and the graph's subdivision budget.
+the count must fit the declared resolution and the graph's subdivision budget. Zero amplitude also requires the uniform Fe and
+forsterite fractions of [S07](initial-planet.md) at every point. The check allows
+eight binary64 epsilons of absolute roundoff for the two mass products, sum,
+quotient and subtraction. A false zero-amplitude claim cannot carry the
+composition contrast that would trigger subdivision at the next boundary.
 
 For an expanded inventory, the adapter infers the two parent supports from
 the stored children and checks every corner against the exact S09e subdivision
-rule. It checks that the completed partitions share an original face in the same
+rule. S09e retains the first child in its parent's slot and appends the remaining
+groups in ascending parent index, independent of request order. The adapter checks that the completed partitions share an original face in the same
 layer. Within each partition it checks the child volume limit, inherited layer
 and component keys, and uniform component and internal energy densities. For the
 density comparison it cross-multiplies the binary64 integrals by their exact
@@ -43,7 +48,11 @@ layout. Generic v2 graphs and spatial controls can use other geometries and
 affine fields. The production decoder reports an unsupported continuation
 when it encounters spatial gradients, including gradients of momentum alone.
 
-S01 checks dimensions, physical column values and overlapping interiors.
+Both production capture and recovery check that every tetrahedron has zero
+momentum before proceeding. The graph at this version introduces no physical
+motion, and opposite local impulses can sum to zero while carrying kinetic
+energy and angular momentum. The general archive carries momentum for other
+graphs. S01 checks dimensions, physical column values and overlapping interiors.
 Recovery rejects missing children, wrong layer references, sibling inventories
 that cannot come from a common uniform parent, and occupied states outside S04.
 CRC detects a damaged envelope. A new valid CRC cannot make these failures
