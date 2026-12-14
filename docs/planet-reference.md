@@ -124,6 +124,11 @@ At 600 s with six 100 s roots the greatest unseeded corner displacement was 0.27
 The same corner moved 0.264190 m without mixing, with a vector difference of 972.720 m between histories. The pre-equilibration motion of tens of kilometers
 described below is absent on this grid over these 600 s.
 
+For the 600 s comparison the shortest original substeps were 5.261112 and 5.263976 s. Their refinements used 120 roots of 5 s and 114 of 100/19 s.
+The 42−zero field, ray and kinetic differences were 0.00329504 m/s², 790.675 m and 8.763 × 10²³ J against drift plus refinement changes of 9.693 × 10⁻⁶ m/s²,
+0.895484 m and 3.247 × 10²¹ J. The maximum independent energy discrepancy was 1.681 × 10²⁰ J. The process took 423.63 s elapsed, 361.17 s user CPU
+and 11,812,864 resident bytes. The coarser original histories did not exhaust S03 subdivisions or reach the S04 domain limit.
+
 ## Four-shell redistribution before vertex equilibration
 
 These intermediate runs used study `1184f7f7` over `980a9e2e` on macOS arm64 in release mode. The S07 sphere took 21 iterations with radius 6,307,097.577 m,

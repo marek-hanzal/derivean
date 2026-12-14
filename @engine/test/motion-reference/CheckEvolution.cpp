@@ -95,7 +95,12 @@ Response run(const Prediction& prediction, double seconds) {
     const auto fine =
         measureInterval(initial, prediction.potentialJoules, 0, seconds, 0.55 * coarse.report.shortestSubstepSeconds);
     compareSubsteps(initial, coarse, fine);
-    describeFirstStep(prediction, coarse);
+    const bool single = coarse.report.substeps == 1;
+    require(single || (seconds > intervalSeconds && prediction.mixingAmplitude > 0),
+            "rest control and 1 s predictions require a single kick");
+    if (single) {
+        describeFirstStep(prediction, coarse);
+    }
     const auto& work = coarse.report.work.at(point);
     const auto impulse =
         addVectors(work.pressureImpulseKilogramMetersPerSecond, work.gravityImpulseKilogramMetersPerSecond);
@@ -110,7 +115,9 @@ Response run(const Prediction& prediction, double seconds) {
     const double conditionalError = computeVectorLength(subtractVectors(actual, conditional));
     std::println("conditional expected-m/s={} actual-m/s={} absolute-error-m/s={:.13g}", coordinates(conditional),
                  coordinates(actual), conditionalError);
-    compare(conditionalError, 0, "S05-conditioned velocity error m/s", 1.e-10);
+    if (single) {
+        compare(conditionalError, 0, "S05-conditioned velocity error m/s", 1.e-10);
+    }
     reportVector("measured-velocity-m/s", actual);
     reportVector("refined-velocity-m/s", refined);
     compare(computeVectorLength(subtractVectors(momentum, impulse)), 0, "integrated impulse kg m/s",
@@ -144,9 +151,12 @@ Response run(const Prediction& prediction, double seconds) {
     const double observedError = computeVectorLength(subtractVectors(actual, predicted));
     const double stepChange = computeVectorLength(subtractVectors(refined, actual));
     const double gravity = observedError + seconds * prediction.uncertaintyNewtons * inverseMass;
-    // From rest the initial displacement is half the final velocity times the interval.
+    // Only the first kick acts on the initial load. A subdivided 10 s history
+    // includes actual load changes. Keep its extra displacement in the error sum.
     const auto residual = subtractVectors(shift, scaleVector(conditional, 0.5 * seconds));
-    compare(computeVectorLength(residual), 0, "S05-conditioned centroid displacement m", 1.e-8);
+    if (single) {
+        compare(computeVectorLength(residual), 0, "S05-conditioned centroid displacement m", 1.e-8);
+    }
     const double positionError = computeVectorLength(subtractVectors(shift, refinedShift));
     return {predicted,
             actual,
@@ -154,7 +164,7 @@ Response run(const Prediction& prediction, double seconds) {
             shift,
             refinedShift,
             gravity + stepChange,
-            0.5 * seconds * gravity + positionError + 1.e-8};
+            0.5 * seconds * gravity + positionError + std::max(1.e-8, computeVectorLength(residual))};
 }
 
 void comparePair(std::string_view label, const Response& first, const Response& second, const Response& control) {
