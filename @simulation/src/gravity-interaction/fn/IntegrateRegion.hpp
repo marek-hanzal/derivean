@@ -2,17 +2,21 @@
 #include "gravity-interaction/fn/InteractionArithmetic.hpp"
 #include "gravity-interaction/schema/GravityRegion.hpp"
 #include <expected>
+#include <limits>
 #include <queue>
 #include <string>
 
 namespace derivean::simulation::gravity {
+inline constexpr double geometryTieMargin = 64 * std::numeric_limits<double>::epsilon();
+
 template <std::size_t cornerCount> auto longestEdge(const std::array<world::Vector3Double, cornerCount>& corners) {
     std::array<std::size_t, 2> edge{};
     double maximumSquaredLength = 0;
     for (std::size_t first = 0; first < cornerCount; ++first) {
         for (std::size_t second = first + 1; second < cornerCount; ++second) {
             const double lengthSquared = computeVectorLengthSquared(subtractVectors(corners[first], corners[second]));
-            if (lengthSquared > maximumSquaredLength) {
+            // Keep the earlier edge if a rigid rotation rounds a length tie in the opposite direction.
+            if (lengthSquared > maximumSquaredLength * (1 + geometryTieMargin)) {
                 maximumSquaredLength = lengthSquared;
                 edge = {first, second};
             }
@@ -27,7 +31,10 @@ std::expected<GravityInteraction, std::string> integrateRegion(
     const Evaluate& evaluate, const CoarseRule& coarseRule, const FineRule& fineRule) {
     using Region = GravityRegion<cornerCount>;
     const auto lessUncertain = [](const Region& left, const Region& right) {
-        return left.difference < right.difference;
+        // The heap only schedules work. Keep equivalent refinements together when the
+        // last bits of symmetric errors differ. The stopping test uses the full changes.
+        constexpr double prioritySpacing = integrationTolerance / (1U << 20);
+        return std::round(left.difference / prioritySpacing) < std::round(right.difference / prioritySpacing);
     };
     std::priority_queue<Region, std::vector<Region>, decltype(lessUncertain)> pending;
     GravityInteraction scale{};

@@ -4,7 +4,6 @@
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "gravity/fn/TetrahedronGravity.hpp"
 #include <optional>
-#include <tuple>
 
 namespace derivean::simulation::gravity {
 namespace {
@@ -83,22 +82,51 @@ InteractionResult oppositeFace(const GravityBody& target, const GravityBody& sou
         faceDegreeFour, faceDegreeSix);
 }
 
-auto coordinates(Vector3Double point) {
-    return std::tuple{point.coordinateX, point.coordinateY, point.coordinateZ};
-}
-
 auto sharedVertex(const world::MaterialVolume& first, const world::MaterialVolume& second) {
+    // Use the same S01 corner slots after a rigid turn or an exchange of the two sources.
+    const auto rank = [](std::size_t left, std::size_t right) {
+        return std::pair{std::max(left, right), std::min(left, right)};
+    };
     std::optional<std::pair<std::size_t, std::size_t>> selected;
     for (std::size_t firstIndex = 0; firstIndex < 4; ++firstIndex) {
         const auto point = first.cornersMeters[firstIndex];
         for (std::size_t secondIndex = 0; secondIndex < 4; ++secondIndex) {
             if (point == second.cornersMeters[secondIndex] &&
-                (!selected || coordinates(point) < coordinates(first.cornersMeters[selected->first]))) {
+                (!selected || rank(firstIndex, secondIndex) < rank(selected->first, selected->second))) {
                 selected.emplace(firstIndex, secondIndex);
             }
         }
     }
     return selected;
+}
+
+InteractionResult radialIntegral(const GravityBody& first, const GravityBody& second, std::size_t left,
+                                 std::size_t right) {
+    auto result = oppositeFace(first, second, left);
+    if (!result || &first == &second) {
+        return result;
+    }
+    auto reverse = oppositeFace(second, first, right);
+    if (!reverse) {
+        return std::unexpected(reverse.error());
+    }
+    accumulateInteraction(*result, exchanged(*reverse));
+    return result;
+}
+
+// Two transposed apex slots or equally large targets leave no preferred direction.
+InteractionResult average(const GravityBody& first, const GravityBody& second, const GravityInteraction& forward,
+                          const InteractionResult& reverse) {
+    if (!reverse) {
+        return std::unexpected(reverse.error());
+    }
+    GravityInteraction mean{};
+    accumulateInteraction(mean, forward, 0.5);
+    accumulateInteraction(mean, *reverse, 0.5);
+    if (interactionDifference(forward, *reverse, first, second, mean) > 2 * integrationTolerance) {
+        return std::unexpected("Gravity integration disagrees across equivalent orientations");
+    }
+    return mean;
 }
 
 InteractionResult volumeIntegral(const GravityBody& target, const GravityBody& source) {
@@ -114,16 +142,12 @@ InteractionResult volumeIntegral(const GravityBody& target, const GravityBody& s
 InteractionResult bodyInteraction(const GravityBody& first, const GravityBody& second,
                                   const world::MaterialVolume& firstExtent, const world::MaterialVolume& secondExtent) {
     if (const auto apex = sharedVertex(firstExtent, secondExtent)) {
-        auto result = oppositeFace(first, second, apex->first);
-        if (!result || &first == &second) {
-            return result;
+        const auto [left, right] = *apex;
+        auto pair = radialIntegral(first, second, left, right);
+        if (!pair || left == right || firstExtent.cornersMeters[right] != secondExtent.cornersMeters[left]) {
+            return pair;
         }
-        auto reverse = oppositeFace(second, first, apex->second);
-        if (!reverse) {
-            return std::unexpected(reverse.error());
-        }
-        accumulateInteraction(*result, exchanged(*reverse));
-        return result;
+        return average(first, second, *pair, radialIntegral(first, second, right, left));
     }
     const auto separation = subtractVectors(second.centroidMeters, first.centroidMeters);
     if (computeVectorLength(separation) > first.radiusMeters + second.radiusMeters) {
@@ -135,10 +159,13 @@ InteractionResult bodyInteraction(const GravityBody& first, const GravityBody& s
         }
     }
     // Integrate over the smaller body, resolving the larger source continuously.
-    if (std::pair{first.radiusMeters, coordinates(first.centroidMeters)} <
-        std::pair{second.radiusMeters, coordinates(second.centroidMeters)}) {
-        return volumeIntegral(first, second);
+    if (second.radiusMeters * (1 + geometryTieMargin) < first.radiusMeters) {
+        return volumeIntegral(second, first).transform(exchanged);
     }
-    return volumeIntegral(second, first).transform(exchanged);
+    auto forward = volumeIntegral(first, second);
+    if (!forward || first.radiusMeters * (1 + geometryTieMargin) < second.radiusMeters) {
+        return forward;
+    }
+    return average(first, second, *forward, volumeIntegral(second, first).transform(exchanged));
 }
 } // namespace derivean::simulation::gravity
