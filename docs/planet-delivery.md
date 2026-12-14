@@ -113,7 +113,8 @@ selected boundaries carry these exact Julian ages.
   exercise the nonzero transfer and rejection graph.
 - [Run controls](../@app/test/planet/controls.py) exercise zero seed against
   [S08 point 307](seeded-checks.md#equal-depth-observations). With seed
-  and step count at the unsigned 64-bit maximum, aim one step short of
+  and step count at the unsigned 64-bit maximum, use zero mixing amplitude
+  in the current pause control and aim one step short of
   that horizon. Read a committed frame during computation, pause, change
   site, resume, then replace the moving run. A stale request must fail.
   On the new 200-volume planet advance to 8, enter Day Time separately
