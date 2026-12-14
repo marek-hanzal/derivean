@@ -1,0 +1,52 @@
+#pragma once
+#include "planet/schema/LocalTerrainFrame.hpp"
+#include "voxel-stream/service/RegionStream.hpp"
+#include "voxel-view/schema/View.hpp"
+#include <SDL3/SDL_rect.h>
+
+namespace derivean::application {
+// Owns the local camera and the lifetime of the read-only region stream.
+class LocalTerrainControl final {
+  public:
+    using Snapshot = std::shared_ptr<const engine::planetRun::Snapshot>;
+    using Frame = std::shared_ptr<const LocalTerrainFrame>;
+    using Result = std::expected<void, std::string>;
+
+    [[nodiscard]] const std::optional<engine::voxelView::View>& camera() const;
+    [[nodiscard]] Frame frame() const;
+    [[nodiscard]] Result enter(const engine::voxelView::View& camera, SDL_Rect viewport, bool daylight);
+    [[nodiscard]] Result changeCamera(const engine::voxelView::View& camera, SDL_Rect viewport);
+    void setDaylight(bool daylight);
+    [[nodiscard]] Result pick(const Frame& frame, double horizontal, double vertical);
+    void update(const Snapshot& snapshot, SDL_Rect viewport);
+    void leave();
+    void reset();
+
+  private:
+    using Regions = std::vector<engine::voxelStream::RegionCoordinate>;
+    void observeRequest();
+    void clearRequest();
+    void clearSelection();
+    void request(const Snapshot& snapshot);
+    void publish(const Snapshot& snapshot, std::string projectionError);
+
+    std::optional<engine::voxelStream::RegionStream> stream_;
+    std::optional<engine::voxelView::View> camera_;
+    bool daylight_ = false;
+    std::uint64_t selectionIdentity_ = 0;
+    std::shared_ptr<const engine::voxelView::Projection> projection_;
+    Regions visibleRegions_;
+    Snapshot requestedSnapshot_;
+    std::optional<engine::voxelStream::Source> requestedSource_;
+    Regions requestedRegions_;
+    std::string requestError_;
+    engine::voxelStream::RegionStream::FrameHandle observed_;
+    Snapshot completeSnapshot_;
+    Regions completeRegions_;
+    engine::voxelStream::RegionStream::FrameHandle complete_;
+    Frame frame_;
+    std::optional<engine::voxelCollision::CollisionContact> selection_;
+    std::optional<engine::planetView::Reading> reading_;
+    bool selectionChanged_ = false;
+};
+} // namespace derivean::application

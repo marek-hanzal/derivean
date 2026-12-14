@@ -3,6 +3,7 @@
 #include "matter/fn/MaterialFields.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "ui/planet/fn/Elements.hpp"
+#include "ui/planet/fn/LocalTerrainPresentation.hpp"
 #include <algorithm>
 #include <cmath>
 #include <format>
@@ -144,8 +145,9 @@ void displayScale(Rml::ElementDocument& document, const engine::planetView::Proj
 void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, bool interactive) {
     const auto& snapshot = *frame.status.snapshot;
     const auto& fields = *snapshot.sample->matter->fields;
-    const bool section = frame.view.section.has_value();
-    show(document, "surfaceControls", interactive);
+    const bool localTerrain = frame.localTerrain != nullptr;
+    const bool section = !localTerrain && frame.view.section.has_value();
+    show(document, "surfaceControls", interactive && !localTerrain);
     show(document, "sectionControls", interactive && section);
     show(document, "depthControls", interactive && section && frame.selection.has_value());
     element(document, "surface").SetClass("chosen", !section);
@@ -157,7 +159,12 @@ void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, 
         }
     }
     std::string report;
-    if (frame.selection) {
+    if (localTerrain) {
+        report = group("Local terrain", row("Voxel edge", "0.125 m"));
+        if (frame.localTerrain->reading) {
+            report += positionReport(*frame.localTerrain->reading) + materialReport(*frame.localTerrain->reading);
+        }
+    } else if (frame.selection) {
         report = positionReport(*frame.selection) + materialReport(*frame.selection);
     } else {
         report = interactive
