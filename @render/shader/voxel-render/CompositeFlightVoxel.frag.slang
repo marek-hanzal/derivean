@@ -1,3 +1,4 @@
+#include "voxel-render/FlightInterface.slang"
 #include "voxel-render/FlightVoxelVaryings.slang"
 #include "voxel-render/SampleVoxel.slang"
 
@@ -34,9 +35,18 @@ float4 fragmentMain(FlightVoxelVaryings input) : SV_Target {
     // If both boundaries are within reach, require a local physical witness.
     const float farthest = distance + voxelLighting.towardCamera.w;
     const float behind = depthComparison.z + depthComparison.w * distance / (forwardDistance * farthest);
-    if (behind > 0 && nextBoundary.SampleCmpLevelZero(center, behind) < 0.5) {
-        if (first == 0 || !ownsVoxelInterface(input.faceAndMaterial >> 3, uint(abs(first)) - 1)) {
-            discard;
+    if (first != 0 && behind > 0) {
+        const bool overlap = nextBoundary.SampleCmpLevelZero(center, behind) < 0.5;
+        // A grazing native wall can precede its own surface by more than
+        // a diagonal. Only a directly adjacent coplanar piece may bridge it.
+        const bool grazing = exteriorDepth.SampleCmpLevelZero(center, behind) > 0.5;
+        if (overlap || grazing) {
+            const uint2 sources = decodeFlightSource(first);
+            const uint slot = input.faceAndMaterial >> 3;
+            if (!ownsVoxelInterface(slot, sources.x) && !(grazing && sources.y != sources.x &&
+                                                          ownsVoxelInterface(slot, sources.y))) {
+                discard;
+            }
         }
     }
     return sampleVoxel(input.faceAndMaterial, -input.fromEye / distance);
