@@ -7,6 +7,8 @@
 #include "refinement-flux/schema/RefinementFlux.hpp"
 #include "refinement-graph/schema/RefinementFluxBatch.hpp"
 #include "refinement-graph/schema/RefinementSettlement.hpp"
+#include "spatial-dependency/fn/ClosedSpatialRegion.hpp"
+#include <algorithm>
 #include <expected>
 #include <memory>
 #include <optional>
@@ -89,6 +91,11 @@ FluxOutput proposeRefinementFluxes(const MatterInput& matter, const IntervalInpu
         batch->reads.size() > maximum) {
         return {std::unexpected("sample refinement flux proposal limit exhausted")};
     }
+    if (std::ranges::any_of(batch->reads, [](const auto& read) {
+            return read.field.empty() || !validClosedSpatialRegion(read.region);
+        })) {
+        return {std::unexpected("invalid refinement flux read region")};
+    }
     return {std::make_shared<const RefinementFluxBatch>(std::move(*batch))};
 }
 
@@ -106,8 +113,9 @@ SettlementOutput settleRefinementFluxes(const MatterInput& matter, const Interva
     if (!fluxes) {
         return {std::unexpected(fluxes.error())};
     }
-    auto replacements = transfer::resolveRefinementFluxes(matter.value, parameters.value->root,
-                                                          parameters.value->physical, *fluxes, batch.energyExchanges);
+    auto replacements =
+        transfer::resolveRefinementFluxes(matter.value, parameters.value->root, parameters.value->physical, *fluxes,
+                                          batch.energyExchanges, frame.value.interval);
     if (!replacements) {
         return {std::unexpected(replacements.error())};
     }
