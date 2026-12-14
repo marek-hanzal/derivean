@@ -3,6 +3,7 @@
 #include "terrain-stream/constant/SurfaceBudget.hpp"
 #include "terrain-stream/fn/SurfaceReuse.hpp"
 #include "terrain-surface/fn/BuildSurfaceTile.hpp"
+#include "terrain-surface/fn/SurfaceVolumePoint.hpp"
 #include <cstdio>
 #include <tuple>
 
@@ -31,13 +32,15 @@ void sameTile(const SurfaceTile& retained, const SurfaceTile& fresh) {
     };
     require(
         retained.source == fresh.source && retained.box == fresh.box && retained.faceCount == fresh.faceCount &&
+            retained.geometry->connectedOffsets == fresh.geometry->connectedOffsets &&
+            retained.geometry->connectedPoints == fresh.geometry->connectedPoints &&
             std::ranges::equal(retained.geometry->cells, fresh.geometry->cells, std::ranges::equal_to{}, cell, cell) &&
             std::ranges::equal(retained.geometry->exposures, fresh.geometry->exposures, std::ranges::equal_to{},
                                exposure, exposure),
         "rebound surface mask, area or material index diverged from a cold tile");
 }
 
-void checkReordered(const SurfaceTile& original, const SurfaceTile& reordered) {
+std::size_t checkReordered(const SurfaceTile& original, const SurfaceTile& reordered) {
     const auto& before = *original.geometry;
     const auto& after = *reordered.geometry;
     require(reordered.faceCount == original.faceCount && !before.exposures.empty() &&
@@ -51,19 +54,28 @@ void checkReordered(const SurfaceTile& original, const SurfaceTile& reordered) {
         require(sameVolume(before.exposures[index].point, after.exposures[index].point),
                 "the rebuilt tile selected the wrong exposure after reordering");
     }
-    std::size_t known = 0;
+    std::size_t known = 0, connected = 0;
     for (std::size_t index = 0; index < before.cells.size(); ++index) {
         const auto prior = before.cells[index].volumePointPlusOne;
         const auto current = after.cells[index].volumePointPlusOne;
-        if (prior == 0) {
-            require(current == 0, "an ambiguous cell gained a unique owner after reordering");
+        if (prior >= terrainDetail::surfacePointListBit) {
+            // Moving the remote body to the front shifts every local ordinal equally.
+            // List addresses may remain identical even though all their owners changed.
+            const auto priorPoints = terrainDetail::surfaceVolumePoints(before, before.cells[index]);
+            const auto currentPoints = terrainDetail::surfaceVolumePoints(after, after.cells[index]);
+            require(priorPoints.size() > 1 && std::ranges::equal(priorPoints, currentPoints, sameVolume),
+                    "the rebuilt tile lost a connected volume or retained a stale ordinal");
+            ++connected;
+        } else if (prior == 0) {
+            require(current == 0, "an ambiguous cell gained a volume owner after reordering");
         } else {
-            require(current && sameVolume(prior - 1, current - 1),
+            require(current && current < terrainDetail::surfacePointListBit && sameVolume(prior - 1, current - 1),
                     "the rebuilt tile retained the old volume owner after reordering");
             ++known;
         }
     }
     require(known > 0, "the owner control had no uniquely occupied cell");
+    return connected;
 }
 
 void checkRemoteMotion() {
@@ -73,7 +85,7 @@ void checkRemoteMotion() {
     const auto widespread = surfaceTransferCoverage(100, 4, 1.);
     const auto reordered = surfaceTransferCoverage(100, 5, 2, 1800, true);
     SurfaceSet previous, current;
-    std::size_t shared = 0, localHits = 0;
+    std::size_t shared = 0, localHits = 0, connected = 0;
     for (std::int64_t column = 0; column < 8; ++column) {
         const voxelGrid::VoxelIndex lower{column * 32, 0, 0};
         const auto tile = std::make_shared<const SurfaceTile>(checked(terrainDetail::buildSurfaceTile(initial, lower)));
@@ -96,8 +108,10 @@ void checkRemoteMotion() {
                 "moving the complete plane retained a stale wall");
         require(!terrainStream::reuseSurface(previous, lower, reordered.source),
                 "equal geometry and temperature hid a change in source ordinals");
-        checkReordered(*tile, checked(terrainDetail::buildSurfaceTile(reordered, lower)));
+        connected += checkReordered(*tile, checked(terrainDetail::buildSurfaceTile(reordered, lower)));
     }
+    require(connected > 0, "the owner control did not exercise a connected volume list");
+    std::printf("[flight-stream] reordered %zu cells with multiple connected owners\n", connected);
     std::printf("[flight-stream] remote 1 m motion | %zu faces | %zu of 8 shared tile payloads\n", current.faceCount,
                 shared);
     std::printf("[flight-stream] shared tile payloads | stationary 8 | local %zu | widespread 0\n", localHits);
