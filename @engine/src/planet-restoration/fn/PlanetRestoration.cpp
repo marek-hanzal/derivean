@@ -1,0 +1,134 @@
+#include "planet-restoration/fn/PlanetRestoration.hpp"
+#include "gravity/fn/Gravity.hpp"
+#include "planet-archive/fn/PlanetArchive.hpp"
+#include "planet-restoration/fn/RestoreInventory.hpp"
+#include "planet-run/fn/CheckConfiguration.hpp"
+#include "planet-run/fn/RestoredRunIdentity.hpp"
+#include "seeded-planet/fn/RecoverMaterial.hpp"
+#include "surface-height/fn/SurfaceHeight.hpp"
+#include <exception>
+#include <type_traits>
+
+namespace derivean::engine::planetRestoration {
+namespace {
+namespace time = simulation::time;
+using ProductionContinuation = decltype(seededPlanet::Store::Sample::continuation);
+// A new production continuation requires a codec and compatible graph schema.
+static_assert(std::is_same_v<ProductionContinuation, std::monostate>);
+
+std::expected<void, std::string> checkBoundary(const time::SampleTime& clock, std::uint64_t revision) {
+    if (!time::validateSampleTime(clock)) {
+        return std::unexpected("Invalid S03 clock at planet save boundary");
+    }
+    // Year zero has revision one. Entering Day Time changes only mode, while each positive interval commits once.
+    if (revision == 0 || revision - 1 < clock.step) {
+        return std::unexpected("Matter revision precedes the Deep Time boundary stored in the S03 clock");
+    }
+    const auto deepBoundary = time::deepTimeBoundary(clock.step, clock.stepCount);
+    if ((revision - 1 == clock.step) != (clock.elapsedSeconds == deepBoundary->elapsedSeconds)) {
+        return std::unexpected("Matter revision and S03 elapsed time disagree about committed Day Time intervals");
+    }
+    return {};
+}
+
+} // namespace
+
+std::expected<std::vector<std::byte>, std::string> encode(const planetRun::Status& status) try {
+    if (!status.snapshot || status.runIdentity == 0 || status.runIdentity != status.snapshot->runIdentity) {
+        return std::unexpected("No committed sample belongs to the selected planet run");
+    }
+    const auto& [runIdentity, sample, material, mechanics, layers, reference, version] = *status.snapshot;
+    if (!sample || !sample->matter || !sample->matter->fields) {
+        return std::unexpected("Selected planet run has no committed matter");
+    }
+    const auto& [matter, clock, continuation] = *sample;
+    const auto& fields = matter->fields;
+    const auto& [seed, surfaceRefinements, stepCount, initialTarget] = status.configuration;
+    if (const auto valid = planetRun::checkConfiguration(status.configuration); !valid) {
+        return std::unexpected(valid.error());
+    }
+    if (clock.stepCount != stepCount) {
+        return std::unexpected("Committed S03 step count differs from the selected planet configuration");
+    }
+    if (auto valid = checkBoundary(clock, fields->revision); !valid) {
+        return std::unexpected(std::move(valid.error()));
+    }
+    if (auto valid = checkShellMapping(fields->extents, layers, surfaceRefinements); !valid) {
+        return std::unexpected(std::move(valid.error()));
+    }
+    if (!material.belongsTo(fields) || material.size() != fields->extents.size() || !mechanics.field ||
+        mechanics.field->fields != fields || mechanics.volumes.size() != fields->extents.size()) {
+        return std::unexpected("Selected planet run has incomplete or unrelated S04 or S05 columns");
+    }
+    return planetArchive::encodeArchive({{runIdentity, seed, version, surfaceRefinements}, fields, clock, layers, {}});
+} catch (const std::exception& failure) {
+    return std::unexpected(failure.what());
+}
+
+std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> bytes,
+                                                     std::uint64_t firstAvailableIdentity) try {
+    auto archive = planetArchive::decodeArchive(bytes);
+    if (!archive) {
+        return std::unexpected(std::move(archive.error()));
+    }
+    auto& [metadata, fields, clock, layers, continuation] = *archive;
+    if (!continuation.empty()) {
+        return std::unexpected("Unsupported continuation for the production planet graph");
+    }
+    if (firstAvailableIdentity == 0 || metadata.originRunIdentity == 0) {
+        return std::unexpected("A restored planet requires a run identity and a saved origin");
+    }
+    const auto runIdentity = planetRun::restoredRunIdentity(firstAvailableIdentity, metadata.originRunIdentity);
+    if (!runIdentity) {
+        return std::unexpected(runIdentity.error());
+    }
+    // Both targets are intent for this new paused session. The saved clock retains the physical step count.
+    const planetRun::Configuration configuration{metadata.seed, metadata.surfaceRefinements, clock.stepCount,
+                                                 clock.step};
+    if (const auto valid = planetRun::checkConfiguration(configuration); !valid) {
+        return std::unexpected(valid.error());
+    }
+    const auto revision = fields->revision;
+    if (auto valid = checkBoundary(clock, revision); !valid) {
+        return std::unexpected(std::move(valid.error()));
+    }
+    if (auto valid = checkShellMapping(fields->extents, layers, configuration.surfaceRefinements); !valid) {
+        return std::unexpected(std::move(valid.error()));
+    }
+    auto matter = restoreInventory(*fields);
+    if (!matter) {
+        return std::unexpected("Invalid restored S01 inventory. " + matter.error());
+    }
+    WorkQueue workers{4};
+    auto material = seededPlanet::recoverMaterial(*(*matter)->fields, layers, workers);
+    if (!material) {
+        return std::unexpected(std::move(material.error()));
+    }
+    auto field = simulation::gravity::assembleGravityField((*matter)->fields);
+    if (!field) {
+        return std::unexpected(std::move(field.error()));
+    }
+    auto mechanics = simulation::gravity::gravityMechanics(*field);
+    if (!mechanics) {
+        return std::unexpected(std::move(mechanics.error()));
+    }
+    auto reference = world::measureSurfaceReference(*matter);
+    if (!reference) {
+        return std::unexpected(std::move(reference.error()));
+    }
+    auto sample = std::make_shared<const seededPlanet::Store::Sample>(
+        seededPlanet::Store::Sample{std::move(*matter), clock, ProductionContinuation{}});
+    auto snapshot = std::make_shared<const planetRun::Snapshot>(*runIdentity, std::move(sample), std::move(*material),
+                                                                std::move(*mechanics), std::move(layers),
+                                                                std::move(*reference), metadata.initializationVersion);
+    return planetRun::Status{*runIdentity,
+                             configuration,
+                             configuration.targetStep,
+                             planetRun::Phase::paused,
+                             {},
+                             std::move(snapshot),
+                             planetRun::Revision{metadata.originRunIdentity, revision, clock}};
+} catch (const std::exception& failure) {
+    return std::unexpected(failure.what());
+}
+} // namespace derivean::engine::planetRestoration
