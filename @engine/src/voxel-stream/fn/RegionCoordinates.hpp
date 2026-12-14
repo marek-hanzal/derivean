@@ -1,10 +1,15 @@
 #pragma once
 #include "material-geometry/schema/SpaceBox.hpp"
+#include "voxel-grid/schema/VoxelBox.hpp"
 #include "voxel-stream/schema/RegionCoordinate.hpp"
+#include <expected>
 #include <optional>
+#include <string>
+#include <vector>
 
 namespace derivean::engine::voxelStream {
-// Regions use globally anchored 16 by 16 by 16 native voxels (two metres on each edge).
 [[nodiscard]] std::optional<RegionCoordinate> regionContaining(world::Vector3Double positionMeters);
-[[nodiscard]] std::optional<world::SpaceBox> regionBounds(RegionCoordinate region);
+[[nodiscard]] std::optional<voxelGrid::VoxelBox> regionBox(RegionCoordinate region);
+[[nodiscard]] std::expected<std::vector<RegionCoordinate>, std::string> regionsCovering(
+    world::SpaceBox bounds, world::Vector3Double focusMeters);
 } // namespace derivean::engine::voxelStream

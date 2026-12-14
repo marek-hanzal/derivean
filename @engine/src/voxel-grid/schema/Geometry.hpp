@@ -4,6 +4,7 @@
 #include "voxel-grid/schema/ExposedContribution.hpp"
 #include "voxel-grid/schema/Voxel.hpp"
 #include "voxel-grid/schema/VoxelBox.hpp"
+#include <vector>
 
 namespace derivean::engine::voxelGrid {
 struct Geometry {
