@@ -171,9 +171,10 @@ std::expected<ComponentEquilibrium, ThermodynamicError> evaluate(double pressure
         }
     }
 
-    std::optional<ComponentEquilibrium> equilibrium;
-    double minimumGibbs = 0.;
-    bool threeWayTie = false;
+    const Branch* stable = nullptr;
+    const Branch* other = nullptr;
+    MolarState minimum{};
+    MolarState alternative{};
     for (std::size_t index = 0; index < count; ++index) {
         const auto& branch = *branches[index];
         const auto state = molarState(branch, pressurePascals, temperatureKelvin);
@@ -181,23 +182,43 @@ std::expected<ComponentEquilibrium, ThermodynamicError> evaluate(double pressure
             return error(ThermodynamicFailure::numericalFailure, "stable volume root not found", pressurePascals,
                          temperatureKelvin);
         }
-        if (!equilibrium || state->gibbsEnergyJoules < minimumGibbs - gibbsToleranceJoulesPerMole) {
-            equilibrium = ComponentEquilibrium{properties(branch, *state, pressurePascals, temperatureKelvin)};
-            minimumGibbs = state->gibbsEnergyJoules;
-            threeWayTie = false;
-        } else if (std::abs(state->gibbsEnergyJoules - minimumGibbs) <= gibbsToleranceJoulesPerMole) {
-            threeWayTie = equilibrium->upper.has_value();
-            equilibrium->upper = properties(branch, *state, pressurePascals, temperatureKelvin);
-            if (equilibrium->lower.specificEntropyJoulesPerKilogramKelvin >
-                equilibrium->upper->specificEntropyJoulesPerKilogramKelvin) {
-                std::swap(equilibrium->lower, *equilibrium->upper);
-            }
+        if (!stable || state->gibbsEnergyJoules < minimum.gibbsEnergyJoules) {
+            other = stable;
+            alternative = minimum;
+            stable = &branch;
+            minimum = *state;
+        } else if (!other || state->gibbsEnergyJoules < alternative.gibbsEnergyJoules) {
+            other = &branch;
+            alternative = *state;
         }
     }
-    if (!equilibrium || threeWayTie) {
-        return error(ThermodynamicFailure::unsupportedState, triplePointReason, pressurePascals, temperatureKelvin);
+
+    auto first = properties(*stable, minimum, pressurePascals, temperatureKelvin);
+    if (!other || alternative.gibbsEnergyJoules - minimum.gibbsEnergyJoules > gibbsToleranceJoulesPerMole) {
+        return ComponentEquilibrium{first};
     }
-    return *equilibrium;
+    // Cancellation in G cannot order adjacent binary64 temperatures. Reuse the exact crossing
+    // listed by temperatureRange, including which of the two cubic crossings is active.
+    auto second = properties(*other, alternative, pressurePascals, temperatureKelvin);
+    if (first.specificEntropyJoulesPerKilogramKelvin > second.specificEntropyJoulesPerKilogramKelvin) {
+        std::swap(first, second);
+        std::swap(stable, other);
+    }
+    for (const auto* transition : sequence) {
+        if (!transition || &transition->lower != stable || &transition->upper != other) {
+            continue;
+        }
+        const auto boundary = crossing(*transition, pressurePascals);
+        if (!boundary) {
+            break;
+        }
+        if (temperatureKelvin == *boundary) {
+            return ComponentEquilibrium{first, second};
+        }
+        return ComponentEquilibrium{temperatureKelvin < *boundary ? first : second};
+    }
+    return error(ThermodynamicFailure::numericalFailure, "unresolved Gibbs crossing", pressurePascals,
+                 temperatureKelvin);
 }
 } // namespace
 } // namespace derivean::simulation::iron

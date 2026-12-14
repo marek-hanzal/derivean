@@ -76,7 +76,8 @@ Use the following heating order. The break pressures solve the simultaneous Gibb
 
 In each field select the least Gibbs energy among the listed branches. Their positive-stiffness roots give densities within 6400–12600 kg/m³ across the covered domain. The liquid spans about 6480–11978 kg/m³ and the solid 7281–12581 kg/m³.
 Find crossings by safeguarded Newton steps using −ΔS as slope. Accept residuals ≤10⁻⁹ J/mol and allow 2 × 10⁻⁸ J/mol in the independent endpoint comparison to cover binary64 cancellation.
-On a tie return both limits in increasing entropy order, including solid-to-solid transitions. The mixture determines the split.
+Inside that roundoff bound recompute the listed crossing of the two candidates. Only its exact binary64 temperature returns both limits in increasing entropy order, including solid-to-solid transitions.
+Adjacent representable temperatures select one side each. The mixture determines the split.
 Triple points at 2001.328160, 830.044990 and 3197.847147 K require three endpoints.
 Reject a full range query within 2 Pa of those pressures and direct evaluation within 10⁻⁶ K there. These numerical bounds cover the Gibbs tolerance divided by the smallest third-branch separation slope (about 1.1 × 10⁻⁸ m³/mol) and the associated movement of the crossings.
 No transition width or hidden phase history enters the energy.
