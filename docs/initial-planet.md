@@ -1,0 +1,103 @@
+# A dry, initially mixed planet
+
+## What is prescribed
+
+The [scenario parameters](../@simulation/src/initial-planet/schema/Parameters.hpp)
+identify an already assembled, nonrotating body before the first simulation tick.
+Its age and future integration time supply no mass or energy. A single homogeneous
+mixture spans the entire enclosed mass coordinate q = m/M. Mechanical segregation
+and reactions have not been simulated. Uniformly dispersed metal is a game assumption.
+
+| Input | Default | Interpretation |
+| --- | ---: | --- |
+| Mass M | 5.97217 × 10²⁴ kg | Present Earth mass scale from [JPL, Earth, H](credits.md#planetary-astronomy-tidal-spin-evolution--insolation). The quoted ±0.00028 × 10²⁴ kg belongs to that estimate alone. |
+| Fe mass fraction | 0.30 | Metal by mass. [Dou et al. (2024), §2.1](credits.md#surface-limits) use this fraction for a segregated core. |
+| Mg₂SiO₄ mass fraction | 0.70 | Dry bulk silicate by mass from the same model composition. No core geometry or phase distribution is imported. |
+| Potential temperature | 2,400 K at 0 Pa | Game choice from the two illustrative adiabats in [Nikolaou et al. (2019), Fig. 1](credits.md#surface-limits). Their Table 1 starts at 4,000 K with an atmosphere. |
+
+Fe and Mg₂SiO₄ are separately conserved. A kilogram of bulk Mg₂SiO₄ can occupy
+several [silicate phases](forsterite.md). No additional elemental inventory is
+added. The model omits nickel and other alloy constituents, iron oxide in silicate,
+variable Mg/Si, aluminium and calcium oxides, volatiles and metal–silicate exchange.
+The prescribed metal share cannot predict a future core mass or the elemental
+abundances of a real planet. See [evidence and limits](initial-evidence.md).
+
+## Preparing the radial input
+
+[prepare](../@simulation/src/initial-planet/fn/InitialPlanet.cpp) takes the four
+values and an explicit shell count. Keep the validated parameter tuple for identity,
+including both fractions. Equality compares each value exactly. Keep numerical
+resolution and code revision alongside it for replay. There is no random input.
+
+Require positive finite mass and absolute temperature, a positive shell count
+addressable by [S06](hydrostatic.md), and two fractions in [0, 1] whose binary64
+sum rounds to one. Multiply each fraction by M once to form the inventory. This
+gives 1.791651 × 10²⁴ kg of Fe and 4.180519 × 10²⁴ kg of silicate at the default
+settings. Reject loss of a positive component to underflow. Check the combined
+mass to two binary64 epsilons relative to M. Rounding the fraction sum, both
+weighted products together and their sum costs at most three half-epsilons to
+first order for normal values. Neither amount is adjusted. S06 checks the shell
+sums independently against the resulting component amounts.
+
+Query [S04](thermodynamics.md) with those same kilograms, the two production
+component laws, 0 Pa, the potential temperature and purpose `condensedReference`.
+An unresolved transition returns the original ambiguity and component keys. No
+phase fractions or extra energy are supplied. For the default input both
+components are liquid. The [additive mixture](mixture.md) gives
+
+```text
+s₀ = (m_Fe s_Fe + m_silicate s_silicate) / (m_Fe + m_silicate)
+   = 1,064.17958121637 J/(kg K)
+```
+
+This uses [Benjelloun, §4, equations 22–27](credits.md#equilibrium-of-condensed-mixtures)
+for immiscible constituents at common pressure and temperature. Each of the
+[Fe](iron.md) and [Mg₂SiO₄](forsterite.md) laws shares its energy and entropy
+origins across its own phases, including transition offsets. A constant change in
+one component's specific entropy shifts both sides of the isentropic condition
+by the same mass-weighted amount at this fixed composition. A reset on just one
+branch would change the phase split.
+
+## First pressure trial
+
+Use the condensed reference volume V₀ and density ρ₀ to start the existing
+[hydrostatic iteration](hydrostatic.md#one-sweep). Integrating the
+[Seager et al. (2007) mass and pressure equations](credits.md#hydrostatic-equilibrium)
+at uniform density with zero exterior pressure gives
+
+```text
+R₀ = (3 V₀ / 4π)^(1/3)
+p₀ = (2π/3) G ρ₀² R₀² = 3 G M² / (8π R₀⁴)
+```
+
+Use the [S06 shell integral](../@simulation/src/hydrostatic/fn/ShellMechanics.hpp)
+from the center to R₀ with the [shared gravitational constant](credits.md#physical-constants-and-blackbody-color).
+The default density is 3,160.485347 kg/m³ and p₀ is 82.1293553 GPa. These are
+numerical starting conditions. Every shell is recomputed under its own pressure.
+
+One layer ends at q = 1. With N shells, `uniformCubeRootMass` puts face i at
+q = (i/N)³. The first pressure trial at the midpoint in mass is p₀ (1 − q^(2/3)).
+For N = 4 it ranges from 16.7080263 to 78.8957146 GPa. Use the S06 material
+checks' budget of 128 sweeps and relative tolerance 10⁻¹². The pressure and
+half-shell balance tests and the independent mass checks must all pass.
+
+## Acceptance and lifetime
+
+The layer supplies s₀ for every occupied material query. Its temperature field
+records the potential temperature. At each local pressure the
+[entropy inversion](../@simulation/src/isentropic/fn/Isentropic.hpp) must recover
+the equilibrium temperature, phase amounts, volume and internal energy of the
+whole mixture. The free face carries zero load. Every material point, including
+the last interior sample, must satisfy the [occupied-volume limits](thermal-limits.md).
+Reference volume and energy cannot be committed as a shortcut.
+
+Successful preparation establishes only the inventory and reference. An invalid
+reference, an unsupported interior state or failed hydrostatic checks prevent
+publication. Report the failed trial separately from any converged profile.
+Preserve the component quantities through [3D conversion](hydrostatic-geometry.md)
+and [verification](hydrostatic-graph.md). Record the internal joules of the stored
+matter and the gravitational energy of its actual 3D geometry separately.
+An initial redistribution must conserve the prescribed inventories and cannot
+supply heat. Radii, pressures, equilibrium phases and gravitational energy can
+respond to the changed geometry. No entropy field, imposed temperature profile or
+second accretion energy accompanies the material into later evolution.
