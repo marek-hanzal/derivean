@@ -19,10 +19,11 @@ inline void checkProbes(int& failures, const std::string& inputs, const DirectGr
         const auto& expected = reference.probes[index];
         const auto acceleration = originalDirection(sample->accelerationMetersPerSecondSquared, placement);
         const auto direction = expected.accelerationMetersPerSecondSquared;
-        const bool distant = index == probesMeters.size() - 1;
-        const double accelerationTolerance = distant ? 2e-23 : 2e-17;
+        const bool distant = index == distantProbeIndex;
+        const double accelerationTolerance = distant ? distantAccelerationToleranceMetersPerSecondSquared : 2e-17;
         requireSimulationNear(failures, (label + "potential").c_str(), sample->potentialJoulesPerKilogram,
-                              expected.potentialJoulesPerKilogram, distant ? 2e-19 : 5e-16, "J/kg");
+                              expected.potentialJoulesPerKilogram,
+                              distant ? distantPotentialToleranceJoulesPerKilogram : 5e-16, "J/kg");
         checkVector(failures, label + "acceleration", acceleration, direction, accelerationTolerance, "m/s^2");
         requireSimulationNear(failures, (label + "magnitude").c_str(), computeVectorLength(acceleration),
                               computeVectorLength(direction), accelerationTolerance, "m/s^2");

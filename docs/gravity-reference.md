@@ -53,6 +53,17 @@ The optional sweep uses n = 6, 8, …, 22. These are maximum absolute difference
 
 The short test uses n=14. The extended test checks all orders 14 through 20 against 22 with absolute budgets 2e−16 J/kg, 5e−18 m/s², 5e−12 rad, 1e−8 J for total and mutual energy, 2e−9 J for self energy, 2e−9 N and 5e−8 N·m. These allow several times the measured spread including nonmonotone rounding at the finest orders. The observed convergence estimates apply only to this fixture.
 
+The far probe at (13500,−9000,4500) m has a signal of only 6.04e−11 m/s². Its changes can fall below the aggregate limits even when they exceed the production comparison budgets. The optional sweep prints and checks the following absolute differences separately for probe 7. The vector column measures the norm of the difference, while the magnitude column measures the absolute difference of the norms.
+
+| Order against 22 | Potential (J/kg) | Vector (m/s²) | Magnitude (m/s²) |
+| ---: | ---: | ---: | ---: |
+| 14 | 1.48231e−21 | 2.16006e−25 | 0 |
+| 16 | 8.47033e−22 | 2.83313e−25 | 1.03398e−25 |
+| 18 | 2.11758e−22 | 1.42465e−25 | 1.03398e−25 |
+| 20 | 4.44692e−21 | 1.87964e−25 | 2.58494e−26 |
+
+For each row the reference change must stay below 2e−20 J/kg and 2e−24 m/s² for both acceleration measures. These limits allocate one tenth of the [far probe comparison](../@simulation/test/gravity-reference/CheckProbes.hpp) to reference drift. They cover at least four times the measured spread in potential and seven times the spread in acceleration. At order 14 the magnitudes agree in binary64 even though the vectors differ.
+
 As a sign and lever check, rotate only body 1 around its centroid about +Y and commit each perturbed inventory. For an infinitesimal rotation, virtual work gives τᵧ = −dU/dθ since δx = δθ eᵧ × (x − c₁). Rigid rotation preserves self energy. At n=14 the central differences of mutual energy for steps 1/64 and 1/128 rad give −59.33726542 and −59.33944031 N·m. The discrepancy falls fourfold, within 0.004 and 0.001 N·m. Subtract the quadratic term using (4D(h/2) − D(h))/3. The resulting −59.34016528 N·m agrees with the direct −59.34016517 N·m to 1.2e−7 N·m. A 2e−6 N·m allowance covers the remaining fourth-order term and amplification of the measured energy spread by 1/h.
 
 ## Can self-gravity spin up the whole assembly?
@@ -92,13 +103,13 @@ Measurements use the production integration at `f37bb616` on macOS arm64 with th
 
 The reference gives −14 156.56403571 J mutual and −74 315.73210954 J total. Production gives −14 156.56208896 J and −74 314.77609700 J. The self terms dominate the difference.
 
-- Probe budgets allow several times the measured quadrature spread plus rounding of the independent field. The distant signal is only 6.04e−11 m/s². Its separate limits retain about twelve significant digits and cover changes of 2.84e−25 m/s² across orders 14–22.
+- Probe budgets allow several times the measured quadrature spread plus rounding of the independent field. The separate limits for probe 7 retain about twelve significant digits. Its largest measured vector change from order 22 is 2.83313e−25 m/s² at order 16.
 - Mechanical budgets are fixture-specific regression targets. Resolve 20 parts per million of a 50 N resultant. Carry the corresponding 1 mN error over a representative internal arm of 20 m and up to 101 m from the system centre. This yields 0.02 N·m for the couple and 0.121 N·m for the full torque. The centroid-only control allows the sum of three couple errors plus 0.001 N·m. Check the centroid to 1e−12 m and mass times the mean acceleration to 1e−12 N for the few arithmetic operations on dyadic centres and forces below 110 N.
 - The production integration uses a 1e−4 change criterion. For this separated case the self-energy budget requires 50 parts per million of each reference value. The mutual budget resolves about 1.4 parts per million, comparable to 0.001 N over 20 m. Summing these allowances and rounding up gives 3.1 J. These limits are empirical accuracy targets, with no universal quadrature error guarantee.
 - Net zero tests are absolute. Roughly 512 binary64 epsilons over 250 N and 17 000 N·m allow for products, reductions and cancellation at these force and arm scales. Differences of two residuals get twice those limits. Comparing equivalent frames permits 1e−10 N per force, 1e−9 N·m per couple and 1e−8 J per energy. These cover several hundred to several thousand epsilons at scales 110 N, 4 000 N·m and 75 000 J, including reordered reductions.
 
 A separate sensitivity run perturbed copies of the public mechanical result before the same checks. Adding +1 and −1 N·m to the Y couples of bodies 0 and 1 left the total at 1.14e−12 N·m, yet failed the individual moment tests. Moving the first application point by +1 m along X and subtracting the corresponding change in orbital moment from its couple also failed. Replacing the mean on body 1 with its centroid sample failed despite unchanged force and torque totals.
 
-With the single `gravityReference` registration and one worker, the median of seven release runs was 0.091 s for 887 checks, with peak process RSS 3.43 MB. The optional refinement took 3.21 s for 938 checks and peak RSS 7.88 MB. These times include the independent integrals and test assertions. They do not measure production throughput.
+With the single `gravityReference` registration and one worker, the median of seven release runs was 0.091 s for 887 checks, with peak process RSS 3.43 MB. With the separate distant checks on the integrated test binary at `149a051b` plus this change, the optional refinement took 2.42 s for 950 checks and peak RSS 9.49 MB. These times include the independent integrals and test assertions. They do not measure production throughput.
 
 The fixture supplies no contact pair, extreme aspect ratio, material calibration, time evolution or planet-scale performance evidence. Its reference is for this fixed geometry and separated pairs. The optional tilt changes only the input snapshots for numerical differentiation.
