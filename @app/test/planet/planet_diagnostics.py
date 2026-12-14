@@ -101,6 +101,7 @@ class Diagnostic:
     def check_potential_change(self, result, start, refined_parents):
         change = result["lastInterval"]["gravitationalPotentialEnergyChange"]
         assert change["availability"] == "available" and change["valueKind"] == "numericalEstimateDifference", change
+        assert change["scope"] == "wholePlanetS05SourceEndpoints" and change["quantityKind"] == "endMinusStart", change
         joules = change["joules"]
         allowance = change["remapAllowanceJoules"]
         if refined_parents:
