@@ -196,53 +196,49 @@ checks on forces, couples and energy allow the observed 2.95 × 10⁻¹² N,
 
 ## Cost on filled bodies
 
-Use the [scaling inventory](../@simulation/test/gravity-scaling/ScalingBody.hpp)
-with the cube option, 4, 6 or 8 cells per axis and the original nonuniform
-density. Call `assembleMaterialFields` at revision 0, then `assembleGravityField`
-once. Time only `integrateGravityTree` using a monotonic clock on one CPU
-thread. For each size through 6 alternate Automatic and Direct in three
-fresh processes each. The table gives median elapsed seconds and maximum
-resident bytes from `/usr/bin/time -lp` including the S01 inputs and the
-executable. Measurements use macOS arm64 release on Apple M3 Max, after
-the mixed-scale check.
+Use the [paired release measurements](gravity-scaling.md#paired-release-reference)
+for the integrated solver at `4a7a4be24e95ca81b782b76d116874f5854f993c`.
+The reference reports elapsed and process CPU times from the same
+`compare` invocation, with one validated S01 field for both methods.
+It also records the pair counts, process peak and errors against Direct.
+The deformed run exercises the tree with zero translated-pair hits.
+The accompanying [near-field control](gravity-scaling.md#cost-of-repeated-local-geometry)
+measures the cost of reuse separately.
+
+### Earlier tree controls
+
+After the mixed-scale check at `e22a608c`, a separate single-threaded
+release driver on macOS arm64 (Apple M3 Max) used the
+[cube inventory](../@simulation/test/gravity-scaling/ScalingBody.hpp)
+at its original nonuniform density. It called `assembleMaterialFields`
+at revision 0 and `assembleGravityField` once. For 384 and 1,296 volumes
+it alternated Automatic and Direct in three fresh processes per method.
+Only `integrateGravityTree` was timed with a monotonic clock.
+The independent elapsed medians below have no paired CPU timing.
+Peak bytes are maxima from `/usr/bin/time -lp`, including inputs and executable.
+These separate peaks describe individual methods. The shared reference
+measures the process holding both results.
 
 | Volumes | Direct seconds | Automatic seconds | Direct bytes | Automatic bytes |
 | ---: | ---: | ---: | ---: | ---: |
 | 384 | 1.0152 | 0.1299 | 2,588,672 | 4,161,536 |
 | 1,296 | 5.5419 | 0.6964 | 3,244,032 | 7,143,424 |
 
-| Volumes | All distinct pairs | Represented by nodes | Node interactions | Direct pairs | Of which reused |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 384 | 73,536 | 23,760 | 628 | 49,776 | 18,252 |
-| 1,296 | 839,160 | 588,528 | 9,606 | 250,632 | 77,826 |
-| 3,072 | 4,717,056 | 4,007,664 | 37,877 | 709,392 | 204,600 |
+The same driver also measured **per-member** relative errors on the
+1,296-volume cube. Divide each force difference by that member's Direct
+force magnitude and its intrinsic couple difference by that magnitude
+times cell width, then take maxima. The shared reference instead uses
+one peak force across the body. These normalizations differ when a
+member feels a small resultant.
 
-In an earlier pass on 1,296 volumes with the same geometry and no
-reuse, the tree alone took 3.94 s against 5.51 s for Direct. The
-additional saving above depends on repeated geometry. An arbitrary
-deformation can remove this benefit. Process contention matters too.
-During concurrent builds the 1,296-volume direct run took up to 19.8 s.
-These one-shot mechanical evaluations do not establish frame rates or
-a whole-planet budget.
-
-For each member divide the vector force difference by the Direct force
-magnitude and the intrinsic couple difference by that magnitude times
-cell width. Compare the same input in both methods. The oblique control
-maps the corners by the matrix with rows (1,2,2), (2,1,−2), (−2,2,−1)
-divided by three. Keep masses and corner slots fixed.
-
-| Input | Max force difference | Max scaled couple difference | Relative total energy difference |
+| Input at e22a608c | Max force difference | Max scaled couple difference | Relative total energy difference |
 | --- | ---: | ---: | ---: |
-| 384 | 1.27 × 10⁻⁸ | 2.22 × 10⁻⁸ | 1.27 × 10⁻¹⁰ |
-| 1,296 | 2.13 × 10⁻⁸ | 1.10 × 10⁻⁷ | 1.39 × 10⁻¹⁰ |
-| 1,296 oblique | 2.10 × 10⁻⁸ | 1.10 × 10⁻⁷ | 1.39 × 10⁻¹⁰ |
-| 1,296 with last mass × 1.2 | 2.10 × 10⁻⁸ | 1.10 × 10⁻⁷ | 1.37 × 10⁻¹⁰ |
-| 3,072 | 3.11 × 10⁻⁸ | 9.23 × 10⁻⁸ | 1.07 × 10⁻¹⁰ |
+| Original | 2.13 × 10⁻⁸ | 1.10 × 10⁻⁷ | 1.39 × 10⁻¹⁰ |
+| Oblique | 2.10 × 10⁻⁸ | 1.10 × 10⁻⁷ | 1.39 × 10⁻¹⁰ |
+| Last mass × 1.2 | 2.10 × 10⁻⁸ | 1.10 × 10⁻⁷ | 1.37 × 10⁻¹⁰ |
 
-The prescribed mass change retains all shapes and requires a new field.
-It reduced the represented count from 588,528 to 588,348. At 3,072 volumes
-a single paired run took 28.37 s Direct and 3.58 s Automatic. Separate
-processes peaked at 4,374,528 and 12,713,984 bytes respectively. In
-Automatic the norm of the net force divided by the sum of force magnitudes
-was 9.13 × 10⁻¹⁷. The net moment norm about the origin divided by
-Σ(|**c**ᵢ| |**F**ᵢ| + |**τ**ᵢ|) was 1.71 × 10⁻¹⁷.
+The oblique control uses the [same rotation](gravity-scaling.md#geometry-and-changes)
+with masses and corner slots fixed. The prescribed mass increase kept
+all shapes and required a new field. It reduced the represented count
+from 588,528 to 588,348. The scaling study's local exchange conserves
+mass and has its own [response check](gravity-scaling.md#changes-on-the-same-inventory).
