@@ -3,6 +3,7 @@
 #include "hydrostatic-material/fn/Material.hpp"
 #include "hydrostatic/fn/PhaseBranches.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter-field/fn/MaterialField.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include <cmath>
@@ -107,6 +108,9 @@ std::expected<void, std::string> verifyProjection(const world::MaterialFields& f
                                                   std::span<const ThermodynamicState> recovered,
                                                   std::span<const std::size_t> layerByPoint, const RadialInput& input,
                                                   const RadialSolution& solution) {
+    if (world::hasMaterialFieldGradients(fields)) {
+        return std::unexpected("hydrostatic projection verification requires homogeneous matter at rest");
+    }
     if (recovered.size() != fields.extents.size() || recovered.size() != layerByPoint.size() || recovered.empty()) {
         return std::unexpected("Incomplete S01 material recovery or shell assignment");
     }

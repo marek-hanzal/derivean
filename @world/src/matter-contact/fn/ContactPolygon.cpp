@@ -35,8 +35,12 @@ ContactPolygon cropContactPolygon(const ContactTriangle& triangle, SpaceBox box)
         const auto coordinate = coordinateAxes[axis];
         const auto lower = rationalCoordinate(box.lowerMeters.*coordinate);
         const auto upper = rationalCoordinate(box.upperMeters.*coordinate);
-        polygon = clipExactPolygon(polygon, [&](const FacePosition& vertex) { return vertex[axis] - lower; });
-        polygon = clipExactPolygon(polygon, [&](const FacePosition& vertex) { return upper - vertex[axis]; });
+        polygon = clipExactPolygon(polygon, [&](const FacePosition& vertex) {
+            return vertex[axis] - lower;
+        });
+        polygon = clipExactPolygon(polygon, [&](const FacePosition& vertex) {
+            return upper - vertex[axis];
+        });
     }
     return polygon;
 }
@@ -87,17 +91,36 @@ Vector3Double unitFaceNormal(const FacePosition& normal) {
     return {component(normal[0]), component(normal[1]), component(normal[2])};
 }
 
-void splitContactPolygon(const ContactPolygon& source, const ContactTriangle& cover,
-                         std::vector<ContactPolygon>& covered, std::vector<ContactPolygon>& exposed) {
-    const auto normal = twiceTriangleArea(cover[0], cover[1], cover[2]);
-    ContactPolygon remainder = source;
+namespace {
+std::array<FacePosition, 3> inwardContactEdges(const ContactTriangle& triangle) {
+    const auto normal = twiceTriangleArea(triangle[0], triangle[1], triangle[2]);
+    std::array<FacePosition, 3> inward;
+    for (std::size_t edge = 0; edge < inward.size(); ++edge) {
+        inward[edge] = faceCrossProduct(normal, faceDifference(triangle[(edge + 1) % triangle.size()], triangle[edge]));
+    }
+    return inward;
+}
+} // namespace
+
+ContactPolygon intersectContactPolygon(const ContactPolygon& source, const ContactTriangle& cover) {
+    const auto inward = inwardContactEdges(cover);
+    auto overlap = source;
+    for (std::size_t edge = 0; edge < inward.size(); ++edge) {
+        overlap = clipExactPolygon(overlap, [&](const FacePosition& vertex) {
+            return faceDotProduct(inward[edge], faceDifference(vertex, cover[edge]));
+        });
+    }
+    return overlap;
+}
+
+void subtractContactPolygon(const ContactPolygon& source, const ContactTriangle& cover,
+                            std::vector<ContactPolygon>& exposed) {
+    const auto inward = inwardContactEdges(cover);
+    auto remainder = source;
     std::vector<ContactPolygon> outside;
-    for (std::size_t index = 0; index < cover.size(); ++index) {
-        const auto& first = cover[index];
-        const auto edge = faceDifference(cover[(index + 1) % cover.size()], first);
-        const auto inward = faceCrossProduct(normal, edge);
+    for (std::size_t edge = 0; edge < inward.size(); ++edge) {
         const auto evaluate = [&](const FacePosition& vertex) {
-            return faceDotProduct(inward, faceDifference(vertex, first));
+            return faceDotProduct(inward[edge], faceDifference(vertex, cover[edge]));
         };
         auto exterior = clipExactPolygon(remainder, evaluate, false);
         if (twiceContactAreaVector(exterior) != FacePosition{}) {
@@ -110,7 +133,6 @@ void splitContactPolygon(const ContactPolygon& source, const ContactTriangle& co
             return;
         }
     }
-    covered.push_back(std::move(remainder));
     for (auto& piece : outside) {
         exposed.push_back(std::move(piece));
     }

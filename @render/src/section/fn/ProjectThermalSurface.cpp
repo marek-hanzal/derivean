@@ -3,6 +3,7 @@
 #include "section/fn/OrthographicFrame.hpp"
 #include "section/fn/ThermalBoundary.hpp"
 #include "section/fn/ThermalColor.hpp"
+#include "thermodynamic-graph/fn/UniformThermodynamicInput.hpp"
 #include <limits>
 
 namespace derivean::render {
@@ -12,6 +13,9 @@ std::expected<OpaqueSurface, std::string> projectThermalSurface(const ThermalPro
                                                                 ThermalBoundary* retainedBoundary) {
     if (!projection.fields || projection.fields->extents.size() != projection.blackbodyRadiances.size()) {
         return std::unexpected("thermal projection needs one radiance per committed volume");
+    }
+    if (simulation::thermal::hasThermodynamicFieldGradients(projection.fields->fieldGradients)) {
+        return std::unexpected("Thermal surface requires uniform component and internal energy densities");
     }
     const auto frame = orthographicFrame(view, viewport);
     if (!frame) {
