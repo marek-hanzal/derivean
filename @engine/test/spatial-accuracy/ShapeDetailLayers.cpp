@@ -138,9 +138,11 @@ void checkGap(const world::MatterView& view, world::Vector3Double translation, d
     const auto beyondCoverageMeters = world::addVectors(view->layout.coverage.upperMeters, {1, 0, 0});
     const auto beyondCoverage =
         shapeReading(world::readPosition(view, beyondCoverageMeters), "known vacuum beyond the complete inventory");
+    requireShapeCondition(beyondCoverage.fields == view->fields && !beyondCoverage.material,
+                          "point beyond coverage is vacuum from the retained source");
     requireShapeCondition(point.fields == view->fields && volume.fields == view->fields &&
-                              section.fields == view->fields && !point.material && !beyondCoverage.material &&
-                              !volume.occupiedCubicMeters && volume.components.empty() && section.patches.empty(),
+                              section.fields == view->fields && !point.material && !volume.occupiedCubicMeters &&
+                              volume.components.empty() && section.patches.empty(),
                           "known gap answers are vacuum from the retained source");
     requireShapeNear(volume.queryCubicMeters, 0.25, roundingTolerance, "full gap query volume", "m^3");
     requireShapeCondition(!world::readPosition({}, position) && !world::readVolume({}, gapBox) &&

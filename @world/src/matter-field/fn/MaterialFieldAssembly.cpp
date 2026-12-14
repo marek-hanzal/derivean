@@ -3,6 +3,7 @@
 #include "matter-field/fn/ExactMaterialField.hpp"
 #include "matter-field/fn/SampleAffineMaterialField.hpp"
 #include "matter-field/schema/MaterialFieldGradient.hpp"
+#include "matter-field/schema/MaterialFieldGradientRange.hpp"
 #include "matter-field/schema/MaterialFieldQuantity.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/schema/ComponentMass.hpp"
@@ -45,6 +46,19 @@ auto gradientKey(const MaterialFieldGradient& gradient) {
 
 std::expected<void, std::string> appendMaterialFieldGradients(MaterialFields& fields, std::uint32_t point,
                                                               std::span<const MaterialFieldGradient> source) {
+    if (point >= fields.extents.size() || point >= fields.internalEnergyJoules.size() ||
+        point >= fields.momentumKilogramMetersPerSecond.size() || fields.componentOffsets.size() <= point ||
+        fields.componentOffsets.size() - point < 2) {
+        return std::unexpected("affine field gradients require an assembled material point index");
+    }
+    if (!fields.fieldGradientRanges.empty() && point <= fields.fieldGradientRanges.back().point) {
+        return std::unexpected("affine field gradients must be appended in strictly ascending point order");
+    }
+    const auto offset = fields.componentOffsets[point];
+    const auto end = fields.componentOffsets[static_cast<std::size_t>(point) + 1];
+    if (offset > end || end > fields.components.size()) {
+        return std::unexpected("affine field gradients require a valid component range");
+    }
     const auto components = pointComponents(fields, point);
     for (const auto& gradient : source) {
         auto reason = validateGradient(gradient, components);

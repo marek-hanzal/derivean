@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <map>
 #include <span>
+#include <string_view>
 
 namespace derivean::world {
 namespace {
@@ -78,8 +79,28 @@ ExactMaterialFieldVector angularMomentumContribution(const ExactVolumeMoments& m
 
 } // namespace
 
+std::string_view volumeQueryError(const MatterView& view, SpaceBox box,
+                                  std::optional<Vector3Double> angularMomentumOriginMeters) {
+    if (!view || !view->fields) {
+        return "volume query requires a committed state";
+    }
+    if (!finitePosition(box.lowerMeters) || !finitePosition(box.upperMeters) ||
+        box.upperMeters.coordinateX <= box.lowerMeters.coordinateX ||
+        box.upperMeters.coordinateY <= box.lowerMeters.coordinateY ||
+        box.upperMeters.coordinateZ <= box.lowerMeters.coordinateZ) {
+        return "volume query requires finite positive box bounds";
+    }
+    if (angularMomentumOriginMeters && !finitePosition(*angularMomentumOriginMeters)) {
+        return "angular momentum requires a finite reference origin";
+    }
+    return {};
+}
+
 std::expected<VolumeReading, std::string> integrateVolume(const MatterView& view, SpaceBox box,
                                                           std::optional<Vector3Double> angularMomentumOriginMeters) {
+    if (const auto error = volumeQueryError(view, box, angularMomentumOriginMeters); !error.empty()) {
+        return std::unexpected(std::string(error));
+    }
     VolumeReading result;
     result.fields = view->fields;
     result.box = box;
@@ -156,12 +177,18 @@ std::expected<VolumeReading, std::string> integrateVolume(const MatterView& view
         }
         result.components.push_back({component, rounded});
     }
-    if (!roundIntegral(occupiedVolume, result.occupiedCubicMeters) ||
-        !roundIntegral(energy, result.internalEnergyJoules) ||
-        !roundIntegral(linearMomentum, result.momentumKilogramMetersPerSecond) ||
-        (result.angularMomentum &&
-         !roundIntegral(angularMomentum, result.angularMomentum->kilogramMetersSquaredPerSecond))) {
-        return std::unexpected("integrated volume, energy or momentum exceeds numeric range");
+    if (!roundIntegral(occupiedVolume, result.occupiedCubicMeters)) {
+        return std::unexpected("integrated occupied volume exceeds binary64 range");
+    }
+    if (!roundIntegral(energy, result.internalEnergyJoules)) {
+        return std::unexpected("integrated internal energy exceeds binary64 range");
+    }
+    if (!roundIntegral(linearMomentum, result.momentumKilogramMetersPerSecond)) {
+        return std::unexpected("integrated linear momentum exceeds binary64 range");
+    }
+    if (result.angularMomentum &&
+        !roundIntegral(angularMomentum, result.angularMomentum->kilogramMetersSquaredPerSecond)) {
+        return std::unexpected("integrated angular momentum exceeds binary64 range");
     }
     if (!std::isfinite(totalMassKilograms(result))) {
         return std::unexpected("integrated total mass exceeds numeric range");

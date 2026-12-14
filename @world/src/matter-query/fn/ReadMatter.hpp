@@ -16,6 +16,8 @@ namespace derivean::world {
 [[nodiscard]] std::expected<VolumeReading, std::string> readVolume(const MatterView& view, SpaceBox box);
 [[nodiscard]] std::expected<VolumeReading, std::string> readVolume(const MatterView& view, SpaceBox box,
                                                                    Vector3Double angularMomentumOriginMeters);
+// Integrate and sum in exact arithmetic, including for uniform matter, then round the output.
+[[nodiscard]] std::expected<VolumeReading, std::string> readAnalyticVolume(const MatterView& view, SpaceBox box);
 [[nodiscard]] double totalMassKilograms(const VolumeReading& reading);
 [[nodiscard]] double meanDensityKilogramsPerCubicMeter(const VolumeReading& reading);
 [[nodiscard]] std::optional<double> occupiedMeanDensityKilogramsPerCubicMeter(const VolumeReading& reading);

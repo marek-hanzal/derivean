@@ -1,5 +1,6 @@
 #include "CutMarkup.hpp"
 
+#include "matter-section/fn/ReadExactSection.hpp"
 #include "matter-section/fn/ReadSection.hpp"
 #include "matter-section/schema/SectionCoordinate.hpp"
 #include "matter/fn/MaterialFields.hpp"
@@ -50,7 +51,8 @@ world::SectionPlane verticalCut(double minimumX, double maximumX, double minimum
 }
 
 world::SectionReading checkedSection(const world::MatterView& view, const world::SectionPlane& plane) {
-    auto reading = world::readSection(view, plane);
+    // The exported cut uses exact geometry even when varying fields only exist elsewhere in the snapshot.
+    auto reading = world::readExactSection(view, plane);
     if (!reading) {
         throw std::runtime_error(
             std::format("section at Y = {:.17g} m: {}", plane.originMeters.coordinateY, reading.error()));
