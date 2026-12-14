@@ -2,6 +2,7 @@
 #include "gravity-slender/fn/Crossing.hpp"
 #include "gravity-slender/fn/FilamentQuadrature.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
+#include <array>
 
 namespace derivean::simulation::gravity {
 namespace {
@@ -28,9 +29,17 @@ std::expected<std::optional<GravityInteraction>, std::string> slenderInteraction
     if (!std::isnormal(scale) || scale <= 0) {
         return std::unexpected("Unrepresentable crossing gravity scale");
     }
-    auto previous = slender::quadrature<10, 5>(*frame, scale);
-    for (const auto refine : {slender::quadrature<15, 7>, slender::quadrature<20, 10>, slender::quadrature<30, 15>}) {
-        const auto current = refine(*frame, scale);
+    // In R² = (x + y cos θ)² + (y sin θ)² + h² the narrow axial variation can
+    // be smaller than the central node interval of the finest ordinary length rule.
+    // Reallocate its product budget to the lengths while still refining both shares.
+    using slender::quadrature;
+    constexpr std::array ordinary{quadrature<10, 5>, quadrature<15, 7>, quadrature<20, 10>, quadrature<30, 15>};
+    constexpr std::array axial{quadrature<25, 3>, quadrature<40, 4>, quadrature<50, 5>, quadrature<64, 7>};
+    const double centralSpacing = boost::math::quadrature::gauss<double, 30>::abscissa().front();
+    const auto& rules = frame->sine < centralSpacing ? axial : ordinary;
+    auto previous = rules.front()(*frame, scale);
+    for (std::size_t index = 1; index < rules.size(); ++index) {
+        const auto current = rules[index](*frame, scale);
         if (!resolvedNumbers(previous) || !resolvedNumbers(current)) {
             return std::unexpected("Unrepresentable crossing gravity integral");
         }
