@@ -9,6 +9,7 @@
 #include "matter-section/fn/ExactPlaneGeometry.hpp"
 #include "matter-section/fn/ReadSectionTrace.hpp"
 #include "matter-section/fn/RoundFaceRoot.hpp"
+#include "matter-section/schema/SectionPrecision.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
 #include <array>
@@ -160,7 +161,7 @@ std::expected<SectionReading, std::string> readExactSection(const MatterView& vi
         }
         rectangle.cornersMeters[index] = corner;
     }
-    SectionReading reading{view->fields, plane, {}};
+    SectionReading reading{view->fields, plane, {}, SectionPrecision::exactGeometry};
     for (const auto point : candidates(*view, closedIndexSearch(volumeBounds(rectangle)))) {
         if (!appendExactPatch(reading, frame, point)) {
             return std::unexpected("unrepresentable positive section area");
@@ -187,7 +188,10 @@ std::expected<MaterialFieldSample, std::string> readSectionTrace(const SectionRe
         return std::unexpected("section trace requires two independent spans");
     }
     const auto position = exactSectionPosition(frame, exactCoordinate);
-    if (!hasMaterialFieldGradients(*section.fields)) {
+    if (section.precision == SectionPrecision::roundedProjection) {
+        if (!pointFieldGradients(*section.fields, patch.point).empty()) {
+            return std::unexpected("affine section traces require exact section geometry");
+        }
         if (!containsLegacyPatch(patch, exactCoordinate)) {
             return std::unexpected("section coordinate is outside the selected patch");
         }
