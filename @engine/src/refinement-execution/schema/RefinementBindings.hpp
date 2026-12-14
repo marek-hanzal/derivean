@@ -11,6 +11,7 @@
 #include "sample-time/schema/PhysicalInterval.hpp"
 #include "spatial-index/fn/SpatialIndex.hpp"
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -77,6 +78,8 @@ struct RefinementBindings {
                                                                      execution::ExecutionCounts& counts) const;
 
     bool recordFootprint(std::uint64_t materialBytes, execution::ExecutionCounts& counts) const;
+
+    void setPendingIntervals(std::size_t pendingIntervals);
 
     std::uint64_t evaluationsRemaining(const execution::ExecutionCounts& counts) const;
 

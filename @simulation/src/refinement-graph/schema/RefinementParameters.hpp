@@ -14,5 +14,6 @@ struct RefinementParameters {
     RefinementCost remaining;
     std::size_t maximumRequests;
     std::size_t maximumFluxes;
+    std::size_t pendingIntervals = 0;
 };
 } // namespace derivean::simulation::refinement

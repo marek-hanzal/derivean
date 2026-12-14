@@ -6,15 +6,18 @@
 #include "interval/fn/Intervals.hpp"
 #include "refinement-execution/fn/RetainedMatterBytes.hpp"
 #include "refinement-graph/fn/RefinementGraph.hpp"
+#include "refinement-graph/schema/RefinementParameters.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "sample-time/schema/PhysicalInterval.hpp"
 #include "spatial-index/fn/SpatialIndex.hpp"
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <limits>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace derivean::engine::refinement {
@@ -57,6 +60,14 @@ bool RefinementBindings::recordFootprint(std::uint64_t materialBytes, execution:
     const auto bytes = materialBytes + deferralBytes;
     counts.peakCandidateBytes = std::max(counts.peakCandidateBytes, bytes);
     return bytes <= limits.budget.stateBytes;
+}
+
+void RefinementBindings::setPendingIntervals(std::size_t pendingIntervals) {
+    if (parameters->pendingIntervals != pendingIntervals) {
+        auto updated = *parameters;
+        updated.pendingIntervals = pendingIntervals;
+        parameters = std::make_shared<const physical::RefinementParameters>(std::move(updated));
+    }
 }
 
 std::uint64_t RefinementBindings::evaluationsRemaining(const execution::ExecutionCounts& counts) const {
