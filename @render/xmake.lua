@@ -10,7 +10,7 @@ target("derivean-render")
     add_files("src/**.cpp")
     remove_files("src/section/**.cpp")
     add_includedirs("src", {public = true})
-    add_deps("derivean-engine")
+    add_deps("derivean-engine", "derivean-section")
     add_packages("libsdl3", "glm", {public = true})
 
     on_load(function (target)
