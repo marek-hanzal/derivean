@@ -26,23 +26,26 @@ float3 sampleReflectedRadiance(float3 baseReflectance, float roughness, float sp
     return (diffuse + highlight) * (irradiance * incidence);
 }
 
-float3 encodeDisplayColor(float3 radiance, float halfResponse) {
-    // Match the thermal globe's peak response and IEC sRGB encoding into a plain UNORM target.
-    const float3 positiveRadiance = max(0, radiance);
+float3 linearVoxelDisplay(float3 emitted, float3 reflected) {
+    // Match the thermal globe's peak response. Exposure applies only to reflection.
+    const float3 positiveRadiance = max(0, emitted + voxelLighting.exposureAndTextureSize.w * reflected);
     const float peak = max(positiveRadiance.r, max(positiveRadiance.g, positiveRadiance.b));
+    const float halfResponse = voxelLighting.exposureAndTextureSize.x;
     const float scale = max(peak, halfResponse);
-    const float3 linear = (positiveRadiance / scale) / (halfResponse / scale + peak / scale);
-    return select(linear <= 0.0031308, 12.92 * linear, 1.055 * pow(linear, 1.0 / 2.4) - 0.055);
+    return (positiveRadiance / scale) / (halfResponse / scale + peak / scale);
 }
 
-float4 displayVoxel(float3 emitted, float3 reflected) {
-    // Display exposure affects reflection only. Keep signed emission until after the sum.
-    const float3 radiance = emitted + voxelLighting.exposureAndTextureSize.w * reflected;
-    return float4(encodeDisplayColor(radiance, voxelLighting.exposureAndTextureSize.x), 1);
+float4 encodeVoxelDisplay(float3 linear) {
+    // IEC 61966-2-1. The target is plain UNORM.
+    return float4(select(linear <= 0.0031308, 12.92 * linear, 1.055 * pow(linear, 1.0 / 2.4) - 0.055), 1);
+}
+
+float3 linearVoxelColor(float4 diffuseAndRoughness, float4 emissionAndGloss, float3 normal, float3 towardEye) {
+    const float3 reflected = sampleReflectedRadiance(diffuseAndRoughness.rgb, diffuseAndRoughness.a,
+                                                    emissionAndGloss.a, normal, towardEye);
+    return linearVoxelDisplay(emissionAndGloss.rgb, reflected);
 }
 
 float4 shadeVoxel(float4 diffuseAndRoughness, float4 emissionAndGloss, float3 normal, float3 towardEye) {
-    const float3 reflected = sampleReflectedRadiance(diffuseAndRoughness.rgb, diffuseAndRoughness.a,
-                                                    emissionAndGloss.a, normal, towardEye);
-    return displayVoxel(emissionAndGloss.rgb, reflected);
+    return encodeVoxelDisplay(linearVoxelColor(diffuseAndRoughness, emissionAndGloss, normal, towardEye));
 }

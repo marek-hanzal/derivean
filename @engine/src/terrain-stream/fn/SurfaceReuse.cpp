@@ -4,6 +4,7 @@
 #include "terrain-stream/constant/SurfaceBudget.hpp"
 #include "voxel-grid/fn/VoxelBoxLayout.hpp"
 #include <algorithm>
+#include <unordered_set>
 
 namespace derivean::engine::terrainStream {
 namespace {
@@ -31,6 +32,9 @@ SurfaceSet::Tile reuseSurface(const SurfaceSet& previous, voxelGrid::VoxelIndex 
         return {};
     }
     const auto& tile = **found;
+    if (!tile.geometry || !source.matter || !source.material || !source.material->belongsTo(source.matter->fields)) {
+        return {};
+    }
     if (tile.source == source) {
         return *found;
     }
@@ -46,10 +50,37 @@ SurfaceSet::Tile reuseSurface(const SurfaceSet& previous, voxelGrid::VoxelIndex 
     if (changedInside(before, after, halo) || changedInside(after, before, halo)) {
         return {};
     }
-    // The mask and exposure areas are geometric. The renderer must read the new material and thermal state.
-    auto rebound = std::make_shared<terrainDetail::SurfaceTile>(tile);
-    rebound->source = source;
-    return rebound;
+    // S04 remains revision-specific. An exposure ordinal must still name the same geometry in both columns.
+    for (const auto& exposure : tile.geometry->exposures) {
+        const auto point = exposure.point;
+        if (point >= before.fields->extents.size() || point >= after.fields->extents.size() ||
+            point >= source.material->size() ||
+            before.fields->extents[point].cornersMeters != after.fields->extents[point].cornersMeters) {
+            return {};
+        }
+    }
+    return std::make_shared<const terrainDetail::SurfaceTile>(source, tile.box, tile.geometry, tile.faceCount,
+                                                              tile.storageBytes, tile.singlePlane);
+}
+
+std::size_t uniqueSurfaceBytes(std::span<const SurfaceSet* const> sets) {
+    std::unordered_set<const terrainDetail::SurfaceTile*> wrappers;
+    std::unordered_set<const terrainDetail::SurfaceGeometry*> payloads;
+    std::size_t bytes = 0;
+    for (const auto* set : sets) {
+        if (!set) {
+            continue;
+        }
+        for (const auto& tile : set->tiles) {
+            if (wrappers.insert(tile.get()).second) {
+                bytes += sizeof(*tile);
+                if (payloads.insert(tile->geometry.get()).second) {
+                    bytes += tile->storageBytes - sizeof(*tile);
+                }
+            }
+        }
+    }
+    return bytes;
 }
 
 bool addSurface(SurfaceSet& set, SurfaceSet::Tile tile, std::size_t preferredHits) {
