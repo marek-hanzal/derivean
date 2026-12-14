@@ -156,6 +156,16 @@ void verifyLocalTerrainDesktop(const Player& player) {
         world::subtractVectors(terrain.focusMeters, entry.status.snapshot->reference.centerOfMassMeters));
     require(std::abs(world::computeDotProduct(sideTerrain.projection->towardCamera, outward)) < 1e-8,
             "four downward arrow steps from the initial orbit did not reach a side view");
+    // Looking along Z at this moving equatorial site fills the central strip with matter.
+    // Turn the side view by 30° in azimuth, keeping the focus, scale and elevation fixed.
+    resized.key(SDLK_RIGHT);
+    resized.key(SDLK_RIGHT);
+    const auto oblique = resized.update();
+    const auto& outline = localFrame(oblique);
+    require(outline.focusMeters == sideTerrain.focusMeters && outline.spanMeters == sideTerrain.spanMeters &&
+                std::abs(world::computeDotProduct(outline.projection->towardCamera, outward)) < 1e-8 &&
+                outline.projection->towardCamera != sideTerrain.projection->towardCamera,
+            "turning to the silhouette changed the focus, scale or side elevation");
     verifySilhouettePick(resized);
 
     resized.key(SDLK_RIGHT, false, SDL_KMOD_SHIFT);
