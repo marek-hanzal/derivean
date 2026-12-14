@@ -4,6 +4,7 @@
 #include "material-geometry/fn/ScaledInteger.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-field/fn/ExactMaterialField.hpp"
+#include "matter-field/fn/MaterialField.hpp"
 #include "matter-refinement/schema/MatterPartitionChange.hpp"
 #include "matter-refinement/schema/MatterRefinement.hpp"
 #include "matter-refinement/schema/MatterRefinementLimits.hpp"
@@ -53,37 +54,50 @@ std::expected<MatterRefinement, std::string> refineMatter(const MatterView& sour
         return result;
     }
 
-    const auto tolerance = rationalCoordinate(limits.relativeTolerance);
-    const auto origin = exactMaterialFieldPosition(limits.angularMomentumOriginMeters);
-    std::vector<MaterialPointInput> children;
-    children.reserve(2 * selected.size());
-    result.changes.reserve(selected.size());
-    for (const auto owner : selected) {
-        const auto& parent = fields.extents[owner];
-        const auto extents = bisectMaterialVolume(parent);
-        if (!extents) {
-            return std::unexpected("owner " + std::to_string(owner) + ": " + extents.error());
+    auto snapshot = std::make_shared<MatterSnapshot>();
+    snapshot->layout = source->layout;
+    {
+        const auto tolerance = rationalCoordinate(limits.relativeTolerance);
+        const auto origin = exactMaterialFieldPosition(limits.angularMomentumOriginMeters);
+        std::vector<MaterialPointInput> children;
+        children.reserve(2 * selected.size());
+        result.changes.reserve(selected.size());
+        for (const auto owner : selected) {
+            const auto& parent = fields.extents[owner];
+            const auto extents = bisectMaterialVolume(parent);
+            if (!extents) {
+                return std::unexpected("owner " + std::to_string(owner) + ": " + extents.error());
+            }
+            auto restricted = restrictMaterialFields(fields, owner, *extents, origin, tolerance);
+            if (!restricted) {
+                return std::unexpected("owner " + std::to_string(owner) + ": " + restricted.error());
+            }
+            const auto appendedPoint = static_cast<std::uint32_t>(fields.extents.size() + result.changes.size());
+            result.changes.push_back({owner, {owner, appendedPoint}, volumeBounds(parent)});
+            for (auto& child : *restricted) {
+                children.push_back(std::move(child));
+            }
         }
-        auto restricted = restrictMaterialFields(fields, owner, *extents, origin, tolerance);
-        if (!restricted) {
-            return std::unexpected("owner " + std::to_string(owner) + ": " + restricted.error());
-        }
-        const auto appendedPoint = static_cast<std::uint32_t>(fields.extents.size() + result.changes.size());
-        result.changes.push_back({owner, {owner, appendedPoint}, volumeBounds(parent)});
-        for (auto& child : *restricted) {
-            children.push_back(std::move(child));
-        }
-    }
 
-    const auto validated = assembleMaterialFields(children, fields.revision);
-    if (!validated) {
-        return std::unexpected("refinement child inventory: " + validated.error());
+        const auto validated = assembleMaterialFields(children, fields.revision);
+        if (!validated) {
+            return std::unexpected("refinement child inventory: " + validated.error());
+        }
+        for (std::uint32_t child = 0; child < children.size(); ++child) {
+            // Affine traces are checked by assembly. Uniform inventory can be valid even when a density is unreadable.
+            if (children[child].fieldGradients.empty()) {
+                const auto trace =
+                    sampleMaterialField(**validated, child, children[child].extent.cornersMeters.front());
+                if (!trace) {
+                    return std::unexpected("refinement child " + std::to_string(child) + " trace: " + trace.error());
+                }
+            }
+        }
+        snapshot->fields = buildRefinedInventory(fields, selected, **validated);
+        result.work.childrenValidated = children.size();
     }
     // The exact in-edge split proves that every new support is a subset of its already validated parent.
     // Rebuild the derived index using that proof, without rerunning pairwise overlap tests on unrelated owners.
-    auto snapshot = std::make_shared<MatterSnapshot>();
-    snapshot->fields = buildRefinedInventory(fields, selected, **validated);
-    snapshot->layout = source->layout;
     auto indexed = rebuildIndex(std::move(snapshot), source->layout);
     if (!indexed) {
         return std::unexpected("refinement index: " + indexed.error());
@@ -91,7 +105,6 @@ std::expected<MatterRefinement, std::string> refineMatter(const MatterView& sour
 
     result.matter = std::move(*indexed);
     result.work.parentsSplit = selected.size();
-    result.work.childrenValidated = children.size();
     result.work.indexReferencesBuilt = result.matter->entries.size();
     result.work.copiedFieldBytes = fieldPayloadBytes(fields);
     result.work.candidateFieldBytes = materialStorageBytes(*result.matter->fields);
