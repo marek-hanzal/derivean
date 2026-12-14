@@ -2,11 +2,20 @@
 #include "material-geometry/fn/RoundRational.hpp"
 #include "matter-field/fn/ExactMaterialField.hpp"
 #include "matter-field/fn/MaterialField.hpp"
+#include "matter-field/schema/ExactMaterialFieldGeometry.hpp"
+#include "matter-field/schema/MaterialFieldGradient.hpp"
 #include "matter-field/schema/MaterialFieldQuantity.hpp"
+#include "matter-field/schema/MaterialFieldSample.hpp"
 #include "matter/fn/MaterialFields.hpp"
+#include "matter/schema/MaterialFields.hpp"
 #include "world-vector/schema/Vector3Double.hpp"
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <span>
+#include <string>
 
 namespace derivean::world {
 namespace {

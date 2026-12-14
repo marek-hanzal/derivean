@@ -182,14 +182,18 @@ std::expected<MaterialFieldSample, std::string> readSectionTrace(const SectionRe
     }
     const ExactSectionCoordinate exactCoordinate{rationalCoordinate(coordinate.horizontal),
                                                  rationalCoordinate(coordinate.vertical)};
+    const auto frame = exactFrame(section.plane);
+    if (frame.normal == ExactPosition{}) {
+        return std::unexpected("section trace requires two independent spans");
+    }
+    const auto position = exactSectionPosition(frame, exactCoordinate);
     if (!hasMaterialFieldGradients(*section.fields)) {
         if (!containsLegacyPatch(patch, exactCoordinate)) {
             return std::unexpected("section coordinate is outside the selected patch");
         }
         // The selected S01 side is uniform even within the rounded contact band.
-        return sampleMaterialField(*section.fields, patch.point, section.plane.originMeters);
+        return sampleExactMaterialField(*section.fields, patch.point, position);
     }
-    const auto frame = exactFrame(section.plane);
     const auto& owner = section.fields->extents[patch.point];
     const bool contains = visitSectionInequalities(
         owner, frame, [&](const auto& offset, const auto& horizontal, const auto& vertical, const auto& side) {
@@ -201,6 +205,6 @@ std::expected<MaterialFieldSample, std::string> readSectionTrace(const SectionRe
     if (!contains) {
         return std::unexpected("section coordinate is outside the selected owner's exact support");
     }
-    return sampleExactMaterialField(*section.fields, patch.point, exactSectionPosition(frame, exactCoordinate));
+    return sampleExactMaterialField(*section.fields, patch.point, position);
 }
 } // namespace derivean::world

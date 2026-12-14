@@ -1,11 +1,25 @@
 #include "matter/fn/MaterialFields.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "material-geometry/schema/MaterialVolume.hpp"
 #include "matter-field/fn/MaterialFieldAssembly.hpp"
 #include "matter-field/schema/MaterialFieldGradient.hpp"
 #include "matter-field/schema/MaterialFieldGradientRange.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "matter/schema/ComponentMass.hpp"
+#include "matter/schema/MaterialFields.hpp"
+#include "matter/schema/MaterialPointInput.hpp"
+#include "matter/schema/PointProperties.hpp"
+#include "world-vector/fn/Vector3DoubleOperations.hpp"
+#include "world-vector/schema/Vector3Double.hpp"
 #include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
 #include <limits>
+#include <memory>
+#include <span>
+#include <string>
 
 namespace derivean::world {
 

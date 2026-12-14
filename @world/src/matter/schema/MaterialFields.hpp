@@ -3,6 +3,9 @@
 #include "matter-field/schema/MaterialFieldGradient.hpp"
 #include "matter-field/schema/MaterialFieldGradientRange.hpp"
 #include "matter/schema/ComponentMass.hpp"
+#include "world-vector/schema/Vector3Double.hpp"
+#include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace derivean::world {

@@ -2,12 +2,21 @@
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-field/fn/ExactMaterialField.hpp"
 #include "matter-field/fn/SampleAffineMaterialField.hpp"
+#include "matter-field/schema/ExactMaterialFieldGeometry.hpp"
+#include "matter-field/schema/MaterialFieldGradient.hpp"
 #include "matter-field/schema/MaterialFieldGradientRange.hpp"
+#include "matter-field/schema/MaterialFieldQuantity.hpp"
+#include "matter-field/schema/MaterialFieldSample.hpp"
 #include "matter/fn/MaterialFields.hpp"
-#include "world-vector/fn/Vector3DoubleOperations.hpp"
+#include "matter/schema/MaterialFields.hpp"
+#include "world-vector/schema/Vector3Double.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <expected>
+#include <span>
+#include <string>
 #include <utility>
 
 namespace derivean::world {
@@ -33,20 +42,6 @@ Vector3Double fieldGradient(std::span<const MaterialFieldGradient> gradients, Ma
     const auto gradient = std::ranges::lower_bound(gradients, key, {}, gradientKey);
     return gradient != gradients.end() && gradientKey(*gradient) == key ? gradient->derivativePerMeter
                                                                         : Vector3Double{};
-}
-
-Vector3Double materialFieldCentroidOffsetMeters(const MaterialVolume& extent) {
-    const auto& corners = extent.cornersMeters;
-    Vector3Double offset{};
-    for (const auto& corner : corners) {
-        offset = addVectors(offset, scaleVector(subtractVectors(corner, corners.front()), 0.25));
-    }
-    return offset;
-}
-
-Vector3Double materialFieldOffsetMeters(const MaterialVolume& extent, Vector3Double positionMeters) {
-    return subtractVectors(subtractVectors(positionMeters, extent.cornersMeters.front()),
-                           materialFieldCentroidOffsetMeters(extent));
 }
 
 namespace {

@@ -7,7 +7,7 @@
 #include "matter/fn/CommitMatter.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/schema/MaterialPointInput.hpp"
-#include "spatial-index/schema/MatterSnapshot.hpp"
+#include "spatial-index/fn/SpatialIndex.hpp"
 #include "spatial-index/schema/SpatialLayout.hpp"
 #include "world-vector/schema/Vector3Double.hpp"
 #include <array>
@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <exception>
 #include <format>
 #include <limits>
 #include <span>
@@ -69,7 +70,6 @@ void checkRamp(world::Vector3Double origin) {
     requireExact(world::pointComponents(fields, 0).front().kilograms, 0.75, "committed mass (kg)");
     requireExact(fields.internalEnergyJoules.front(), -1.5, "committed signed internal energy (J)");
     requireExact(fields.momentumKilogramMetersPerSecond.front().coordinateY, 1.5, "committed Y momentum (kg m/s)");
-    requireExact(world::materialFieldCentroidOffsetMeters(input.extent).coordinateZ, 0.75, "local centroid (m)");
 
     const auto boundary = world::sampleMaterialField(fields, 0, origin);
     require(boundary.has_value(), boundary ? "" : boundary.error());
@@ -87,6 +87,8 @@ void checkRamp(world::Vector3Double origin) {
 
     const auto geometry = world::exactMaterialFieldGeometry(input.extent);
     const auto exactOrigin = world::exactMaterialFieldPosition(origin);
+    require(geometry.centroidMeters[2] - exactOrigin[2] == world::ExactMaterialFieldNumber{3, 4},
+            "local geometric centroid must be at 0.75 m even after translation");
     auto exactPosition = exactOrigin;
     exactPosition[2] += world::ExactMaterialFieldNumber{1, 3};
     const auto exactSample = world::sampleExactMaterialField(fields, 0, exactPosition);
