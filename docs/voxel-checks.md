@@ -67,8 +67,10 @@ its state and check its run, revision, exact clock and view against the query.
 
 Run the short engine controls with `mise run test-engine`. The independent
 [visit replay](../@app/test/voxel-replay/VoxelVisitTestsMain.cpp) uses one
-Deep Time step. It visits the settled k = 1 partition in both orders and
-restores its v2 archive between the pole and meridian visits. It compares the
+Deep Time step. It visits k = 0 in both orders and compares the state with
+the unvisited run before taking the step that can refine the partition.
+It repeats both routes at k = 1 and restores the v2 archive between the pole
+and meridian visits. It compares the
 whole in-memory state, a refined owner outside the streamed site, every
 streamed voxel's occupancy, contributions and texture, and the center ray pick. It
 checks the Day Time entry and the first 1/128 s interval against the
@@ -83,8 +85,9 @@ source across a change of partition and the replacement of the run during
 restoration. The visit replay uses 1, 2 and 4 workers. The
 [S09g control](adaptive-replay.md#affine-control) reverses work order and
 checks a subsequent transfer that depends on the restored detail. With both
-seed and refinement omitted, the runner includes both seeds at every supported initial resolution and the
-standard resolution at zero mixing amplitude. Add `42 2` to repeat one configuration.
+seed and refinement omitted, the runner includes both seeds at every supported
+initial resolution and the standard resolution at zero mixing amplitude.
+Add `42 2` to repeat one configuration.
 
 ```sh
 mise -C @app exec -- xmake build -j 2 derivean-voxel-visit-tests

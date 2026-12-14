@@ -116,6 +116,9 @@ void run(const std::filesystem::path& directory, Configuration configuration, Ro
     voxelStream::RegionStream stream;
     const bool record = route == Route::unvisited;
     advance(status, workers);
+    planetChecks::checkTime(status.snapshot->sample->time, 0, deepTimeSteps);
+    visit(directory / "initial-visits", status, route, stream);
+    observe(directory, "after-initial-visits", status, record);
     const auto original = status.snapshot;
     advance(status, workers);
     planetChecks::checkTime(status.snapshot->sample->time, 1, deepTimeSteps);
@@ -168,9 +171,10 @@ void verifyCase(const std::filesystem::path& evidenceRoot, Configuration configu
                                                  static_cast<int>(route), threads, failure.what()));
         }
     }
-    std::printf("S09h voxel visits | seed %llu | refinement %u | mixing %.3g | unvisited and opposite routes match "
-                "through mid-route Deep Time restore, Day Time entry and Day Time restore\n",
-                static_cast<unsigned long long>(seed), refinement, amplitude);
+    std::printf(
+        "S09h voxel visits | seed %llu | refinement %u | mixing %.3g | unvisited and opposite routes match "
+        "before and after refinement, through mid-route Deep Time restore, Day Time entry and Day Time restore\n",
+        static_cast<unsigned long long>(seed), refinement, amplitude);
     std::fflush(stdout);
 }
 
