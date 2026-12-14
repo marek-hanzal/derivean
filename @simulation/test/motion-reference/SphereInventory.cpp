@@ -5,23 +5,25 @@
 
 namespace derivean::simulation::test::motionReference {
 namespace {
-// Powell and Abel, Eq. 3.3. Integrate the quadratic before storing a cell average.
-double meanSquaredRadiusMetersSquared(const world::MaterialVolume& extent) {
-    world::Vector3Double sum{};
+// Map each equal-volume radial level to its planar faces. Within a sector the fractional
+// radius is affine in barycentric coordinates. Integrate its square with Powell and Abel, Eq. 3.3.
+double meanSquaredFraction(const world::MaterialVolume& extent, double circumradiusMeters) {
+    double sum = 0;
     double squaredLengths = 0;
     for (const auto& corner : extent.cornersMeters) {
-        sum = addVectors(sum, corner);
-        squaredLengths += computeVectorLengthSquared(corner);
+        const double fraction = computeVectorLength(corner) / circumradiusMeters;
+        sum += fraction;
+        squaredLengths += fraction * fraction;
     }
-    return (squaredLengths + computeVectorLengthSquared(sum)) / 20;
+    return (squaredLengths + sum * sum) / 20;
 }
 
-world::MaterialPointInput initialPoint(const SphereInventory& inventory, const world::MaterialVolume& extent) {
+world::MaterialPointInput initialPoint(const SphereInventory& inventory, double circumradiusMeters,
+                                       const world::MaterialVolume& extent) {
     const double volumeCubicMeters = materialVolumeCubicMeters(extent);
     const double kilograms = densityKilogramsPerCubicMeter * volumeCubicMeters;
     const double pressurePascals =
-        inventory.pressureMultiplier * centralPressurePascals *
-        (1 - meanSquaredRadiusMetersSquared(extent) / (initialRadiusMeters * initialRadiusMeters));
+        inventory.pressureMultiplier * centralPressurePascals * (1 - meanSquaredFraction(extent, circumradiusMeters));
     if (!(pressurePascals > 0)) {
         throw std::runtime_error("Sphere tessellation cannot represent the prescribed positive mean pressure");
     }
@@ -38,6 +40,7 @@ world::MatterView initialSphere(const SphereInventory& inventory) {
     std::vector<world::MaterialPointInput> points;
     for (const auto& sector : sectors) {
         const auto& [center, first, second, third] = sector.cornersMeters;
+        const double circumradiusMeters = computeVectorLength(first);
         // The global corner order from S05 gives matching diagonals on adjacent sector walls.
         world::Vector3Double innerFirst{}, innerSecond{}, innerThird{};
         for (unsigned layer = 1; layer <= inventory.radialLayers; ++layer) {
@@ -46,10 +49,13 @@ world::MatterView initialSphere(const SphereInventory& inventory) {
             const auto outerSecond = scaleVector(second, fraction);
             const auto outerThird = scaleVector(third, fraction);
             if (layer > 1) {
-                points.push_back(initialPoint(inventory, {{innerFirst, innerSecond, innerThird, outerFirst}}));
-                points.push_back(initialPoint(inventory, {{innerSecond, innerThird, outerFirst, outerSecond}}));
+                points.push_back(
+                    initialPoint(inventory, circumradiusMeters, {{innerFirst, innerSecond, innerThird, outerFirst}}));
+                points.push_back(
+                    initialPoint(inventory, circumradiusMeters, {{innerSecond, innerThird, outerFirst, outerSecond}}));
             }
-            points.push_back(initialPoint(inventory, {{innerThird, outerFirst, outerSecond, outerThird}}));
+            points.push_back(
+                initialPoint(inventory, circumradiusMeters, {{innerThird, outerFirst, outerSecond, outerThird}}));
             innerFirst = outerFirst;
             innerSecond = outerSecond;
             innerThird = outerThird;
