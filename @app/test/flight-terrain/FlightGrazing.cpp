@@ -1,7 +1,7 @@
 #include "flight-terrain/FlightControls.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
-#include "voxel-grid/fn/UniqueVolumePoint.hpp"
+#include "voxel-material/fn/SelectVoxelMaterial.hpp"
 #include "voxel-stream/schema/Frame.hpp"
 #include <cmath>
 #include <cstdio>
@@ -60,9 +60,10 @@ void sideMiss(GraphicsDevice& graphics, bool inside) {
 }
 
 // Build true parallel slabs in (X,Z) with an affine shear of every tetrahedron.
-void incline(ControlPoints& points, double sine, double intersection, double minimum, double maximum, double bottom) {
+void incline(ControlPoints& points, double sine, double intersection, double minimum, double maximum, double bottom,
+             double top) {
     const auto offset = points.size();
-    addBox(points, {minimum, -0.5, bottom}, {maximum, 0.5, 4});
+    addBox(points, {minimum, -0.5, bottom}, {maximum, 0.5, top});
     for (auto& point : std::span(points).subspan(offset)) {
         for (auto& corner : point.extent.cornersMeters) {
             corner.coordinateX =
@@ -74,13 +75,13 @@ void incline(ControlPoints& points, double sine, double intersection, double min
 void grazing(GraphicsDevice& graphics, bool inside, bool foreground) {
     ControlPoints points;
     if (inside) {
-        addBox(points, {-0.5, -0.5, 0.5}, {0.5, 0.5, 1.025});
-        incline(points, 0.15, 1.5, 0, 0.75, 1.05);
+        addBox(points, {-0.5, -0.5, 0.95}, {0.5, 0.5, 1.025});
+        incline(points, 0.15, 1.5, 0, 0.5, 1.05, 2);
     } else {
         if (foreground) {
-            incline(points, 0.12, 2.92, 0, 0.005, 2.75);
+            incline(points, 0.12, 2.92, 0, 0.005, 2.75, 3.5);
         }
-        incline(points, 0.12, 2.92, 0.01116, 0.75, 2.25);
+        incline(points, 0.12, 2.92, 0.01116, 0.5, 2, 3.5);
     }
     const auto source = makeSource(points, 1);
     const auto coverage = checked(buildCoverage(source));
@@ -114,8 +115,12 @@ void grazing(GraphicsDevice& graphics, bool inside, bool foreground) {
         require(!foreground || part.point >= 6, "foreground contributed volume to the rear voxel");
         occupied += part.occupiedCubicMeters;
     }
+    const auto selected =
+        checked(render::selectVoxelMaterial(grid::exposedContributions(geometry, *voxel), *source.material));
+    require(selected && (inside || foreground || (crossings.front().point == 5 && selected->sourcePoint == 3)),
+            "expected the grazing control to cross the triangulation seam");
     requireNear(occupied / 0.001953125, inside ? 0.58070870 : 0.52437211, 1e-7, "grazing voxel occupancy");
-    const render::VoxelLighting illumination{200000, inside ? Vector3Double{0, 0, 1} : Vector3Double{-1, 0, 0}, 10000,
+    const render::VoxelLighting illumination{200000, inside ? Vector3Double{0, 0, 1} : Vector3Double{0, 0, -1}, 10000,
                                              0, true};
     const auto sample = [&](const auto& terrain) {
         return pixel(renderImage(graphics, view, *terrain, illumination), 544, 362);
@@ -123,10 +128,10 @@ void grazing(GraphicsDevice& graphics, bool inside, bool foreground) {
     const auto coarse = sample(prepare(coverage));
     const auto native = sample(checked(render::prepareFlightTerrain(coverage, {}, &frame)));
     const auto actual = sample(prepare(coverage, &frame));
-    std::printf("[flight-terrain] grazing | inside %d foreground %d | S01 %.6f m Jolt %.6f m | owner %u | "
+    std::printf("[flight-terrain] grazing | inside %d foreground %d | S01 %.6f m Jolt %.6f m | owner %u native %u | "
                 "contributions %zu | red coarse %d native %d combined %d\n",
                 inside, foreground, crossings[0].distanceMeters, hit.contact->distanceMeters, crossings[0].point,
-                voxel->volumeContributionCount, coarse[0], native[0], actual[0]);
+                selected->sourcePoint, voxel->volumeContributionCount, coarse[0], native[0], actual[0]);
     require(coarse != native && native != Color{}, "indistinguishable grazing controls");
     requireSameColor(actual, foreground ? coarse : native, 0, "wrong layer at grazing incidence");
     checkSelection(frame, view, !foreground);
