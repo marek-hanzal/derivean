@@ -3,10 +3,10 @@
 ## Boundaries and units
 
 [PlanetModel](../@engine/src/planet-run/fn/PlanetModel.cpp) starts from the
-[S08 publication](seeded-graph.md) on the selected grid. It evaluates
-`advanceMotion(matter, revision, 0)` for the instantaneous pressure and
-gravity columns and verifies that the matter handle and time are unchanged.
-Restoration evaluates the same instant. Each positive
+[S08 publication](seeded-graph.md) on the selected grid. It calls
+[evaluateStage](../@simulation/src/planet-motion-stage/fn/EvaluateStage.cpp)
+for instantaneous pressure and gravity on the same immutable matter.
+Restoration uses this stage through `advanceMotion(matter, revision, 0)`. Each positive
 [Deep Time or Day Time interval](intervals.md#deep-time-and-day-time)
 uses one [S02 plan](../@simulation/src/motion-graph/fn/MotionGraph.hpp)
 and one private S03 store. Changing the clock mode alone retains the

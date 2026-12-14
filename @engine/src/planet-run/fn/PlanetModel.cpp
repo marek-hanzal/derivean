@@ -1,7 +1,7 @@
 #include "planet-run/schema/PlanetModel.hpp"
 #include "motion-graph/fn/MotionBoundary.hpp"
 #include "planet-interval/fn/RecordCommittedInterval.hpp"
-#include "planet-motion/fn/AdvanceMotion.hpp"
+#include "planet-motion-stage/fn/EvaluateStage.hpp"
 #include "planet-run/fn/CheckConfiguration.hpp"
 #include "planet-run/fn/PlanetDerivation.hpp"
 #include "planet-run/schema/PlanetBindings.hpp"
@@ -103,25 +103,30 @@ PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::ui
         return std::unexpected("S08 published an unexpected initial planet count");
     }
 
-    auto instant =
-        motion::advanceMotion(matter, matter->fields->revision, 0, motion::recoverMotionMaterial, cancellation);
+    // S08 has joined its final batch. S05 can borrow the same queue for the initial forces.
+    const auto gravityBatch = [&workers](std::size_t count, const auto& evaluate) {
+        workers.runBatch(count, evaluate);
+    };
+    auto instant = motion::evaluateStage(matter, motion::recoverMotionMaterial, cancellation, gravityBatch);
     if (!instant) {
         const auto& error = instant.error();
         const auto location = error.point ? std::format("point {}", *error.point) : "whole body";
         return std::unexpected(std::format("Motion at 0 s, {}. {}", location, error.reason));
     }
-    if (instant->matter != matter || instant->report.substeps != 0 || instant->report.elapsedSeconds != 0) {
+    if (instant->matter != matter) {
         return std::unexpected("Motion evaluation changed the initial S08 boundary");
     }
+    auto report = std::make_shared<motion::MotionReport>();
+    report->acceleration = std::move(instant->forces.averages);
     return describe({runIdentity,
                      std::move(initial->sample),
-                     std::move(instant->material),
-                     std::move(instant->mechanics),
+                     std::move(instant->material.states),
+                     std::move(instant->gravity.mechanics),
                      std::move(initial->layerByPoint),
                      {},
                      initial->version,
                      std::nullopt,
-                     std::make_shared<const motion::MotionReport>(std::move(instant->report))});
+                     std::move(report)});
 } catch (const std::exception& failure) {
     return std::unexpected(failure.what());
 }

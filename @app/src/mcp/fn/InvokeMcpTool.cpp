@@ -79,7 +79,7 @@ PlanetControl::Result command(PlanetControl& planet, const std::string& name, co
         return advance(planet, arguments);
     }
     if (name == "game_set_view") {
-        return editPlanetView(planet, arguments);
+        return editPlanetView(planet, arguments, planet.read().snapshot);
     }
     return std::unexpected("Operation unavailable.");
 }

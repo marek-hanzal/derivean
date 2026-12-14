@@ -1,6 +1,7 @@
 #include "planet-motion-stage/fn/StepResolution.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include <algorithm>
+#include <format>
 #include <limits>
 #include <numeric>
 
@@ -88,8 +89,9 @@ double storageResolution(world::Vector3Double endpoint, world::Vector3Double nor
     return allowance;
 }
 
-double pressureError(const MotionStage& start, const MotionStage& middle, const MotionStage& end, std::size_t point,
-                     double seconds, double spatialRate, double work) {
+std::expected<double, MotionError> pressureError(const MotionStage& start, const MotionStage& middle,
+                                                 const MotionStage& end, std::size_t point, double seconds,
+                                                 double spatialRate, double work) {
     const auto& volume = start.matter->fields->extents[point];
     const auto& nextVolume = end.matter->fields->extents[point];
     const auto planes = volumePlanes(middle.matter->fields->extents[point]);
@@ -106,20 +108,35 @@ double pressureError(const MotionStage& start, const MotionStage& middle, const 
     const double change = volumeChange(volume, nextVolume, displacement);
     const double pressure = middle.material.states[point].pressurePascals;
     const double geometricWork = -pressure * change;
-    if (!std::isfinite(geometricWork) || !std::isfinite(work) || !std::isfinite(resolution) ||
-        (geometricWork > 0) != (work > 0) || (geometricWork < 0) != (work < 0)) {
+    if (!std::isfinite(geometricWork) || !std::isfinite(work) || !std::isfinite(resolution) || !std::isfinite(swept) ||
+        !std::isfinite(pressure * resolution)) {
         return std::numeric_limits<double>::infinity();
     }
     const double error = std::abs(change - swept);
     if (pressure == 0) {
-        return error / materialVolumeCubicMeters(volume);
+        return work == 0 ? error / materialVolumeCubicMeters(volume) : std::numeric_limits<double>::infinity();
     }
     const double reversal = reversalError(start, end, point, seconds);
+    if ((change < 0) != (work > 0) || (change > 0) != (work < 0)) {
+        // A genuine turn can hide large compression and expansion in one trial. Retry it.
+        // On a single stroke below coordinate resolution, shortening loses still more motion.
+        if (reversal == 0 && std::abs(change) <= resolution && std::abs(work) <= pressure * resolution) {
+            return std::unexpected(MotionError{
+                std::format("Pressure work {} J conflicts with volume change {} m^3 at {} Pa below coordinate "
+                            "resolution {} m^3",
+                            work, change, pressure, resolution),
+                point, seconds});
+        }
+        return std::numeric_limits<double>::infinity();
+    }
     if (change == 0) {
         return reversal;
     }
     // Only the projection of the coordinate spacing can excuse a difference between the
     // compatible work (kinetic identity) and the work of the actually stored displacements.
+    if (geometricWork == 0) {
+        return std::numeric_limits<double>::infinity();
+    }
     const double mismatch = std::max(0., std::abs(work + pressure * swept) - pressure * resolution);
     const double mean =
         std::midpoint(start.material.states[point].pressurePascals, end.material.states[point].pressurePascals);
@@ -151,10 +168,11 @@ LocatedValue stableDuration(const MotionStage& stage) {
     return limit;
 }
 
-LocatedValue motionError(const MotionStage& start, const MotionStage& middle, const MotionStage& end,
-                         double durationSeconds, std::span<const MotionWork> work) {
+std::expected<LocatedValue, MotionError> motionError(const MotionStage& start, const MotionStage& middle,
+                                                     const MotionStage& end, double durationSeconds,
+                                                     std::span<const MotionWork> work) {
     if (work.size() != start.mesh.nodes.size()) {
-        return {std::numeric_limits<double>::infinity(), work.size()};
+        return std::unexpected(MotionError{"Missing local pressure work", {}, durationSeconds});
     }
     LocatedValue worst{};
     for (std::size_t point = 0; point < start.mesh.nodes.size(); ++point) {
@@ -175,12 +193,15 @@ LocatedValue motionError(const MotionStage& start, const MotionStage& middle, co
                 computeVectorLength(subtractVectors(last, first)) * durationSeconds * durationSeconds / 12;
             relative = std::max({relative, impulse / velocityScale, position * spatialRate});
         }
-        const double workError =
+        auto workError =
             pressureError(start, middle, end, point, durationSeconds, spatialRate, work[point].pressureWorkJoules);
-        relative = std::max(relative, workError);
-        if (!std::isfinite(relative) || !std::isfinite(workError)) {
-            return {std::numeric_limits<double>::infinity(), point};
+        if (!workError) {
+            return std::unexpected(std::move(workError.error()));
         }
+        if (!std::isfinite(relative) || !std::isfinite(*workError)) {
+            return LocatedValue{std::numeric_limits<double>::infinity(), point};
+        }
+        relative = std::max(relative, *workError);
         if (relative > worst.first) {
             worst = {relative, point};
         }
