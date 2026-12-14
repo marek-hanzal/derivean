@@ -21,3 +21,16 @@ load acceptance. On success the run swaps the candidate under its command
 lock and pauses at the recovered boundary. A fresh start supersedes a pending
 load. Advancing the same run while a load is being prepared is allowed.
 Once replaced, a late result of the old run can no longer publish.
+
+Each accepted request gets a monotonically increasing number within the
+controller. `savePlanet(path)` and `loadPlanet(path)` return that number.
+`read()` observes the run and its latest operation together. An operation is
+pending until the worker finishes, followed by either success or an error.
+A failure during load leaves the current run active. The caller can retry
+by submitting another request after the operation settles.
+
+The first available local identity is the superseded run's identity plus one.
+When it equals the archive's origin identity, the decoder skips it using
+`planetRun::restoredRunIdentity(firstAvailable, originRunIdentity)`. It
+constructs the snapshot under the resulting local identity. The separate
+`origin` record retains the identity that originally committed the file.
