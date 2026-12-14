@@ -1,0 +1,57 @@
+# Verify native voxel visits
+
+Run the production game privately through the [local socket](planet-control.md).
+Use the [S09a restart isolation](planet-restart.md) for all saves. The test owns
+its application support directory and never opens a player slot. The writer must
+exit before the restart process opens its archive. Save and load preserve the
+physical boundary. Reopen local terrain explicitly from the restored matter.
+
+## Production comparison
+
+Treat every seed and surface refinement as a separate planet. For each of seeds
+42 and 43, start fresh 16-step runs and stop at step 5 (1,427,500,000 Julian
+years). Prepare two repeatable sites from globe surface picks, one on the
+unlit side and one at the north pole. Keep the globe camera, section plane and
+scale, viewport, local camera and exposure fixed for comparisons of each site.
+Retain the PNG and the matching MCP observations. Open the frame before reading
+its state and check its run, revision, exact clock and view against the query.
+
+- Compare the normal globe, local detail and the section at the same site.
+  Measure the matter in fixed planet XYZ before and after the visit. Keep that
+  S01 reading separate from the voxel picked on the local frame. Record signed
+  height, depth, temperature, phase, voxel coordinates, exposed matter, texture,
+  collision and support. In the unlit view require positive emission from
+  exposed hot matter at the reported exposure. An occupied liquid selection can
+  have no support. Independent control bodies cover nontrivial support and the
+  quantitative equality of the rendered and collision surfaces.
+- Move the local camera to view the surface from the side. Move across a native
+  region boundary and record both region keys. Leave local terrain and require
+  the original globe or section to return, including the section axes and center.
+  Reenter at the exact original site. Compare readings and voxel identity against
+  the first visit and after restoring the archived sample in a new process.
+- Compare a run with no local visits, a run visiting the equatorial site then
+  the pole, and a run in the opposite order. Compare serialized physical state
+  at the visit boundary and at subsequent confirmed boundaries. Exercise local
+  terrain in Day Time and compare the result of an explicit next interval. The
+  [archive format](planet-archive.md#binary-layout-version-1) defines the byte
+  ranges included. Ignore only the process-local writer identity and validate
+  the checksum before comparing the payload. Whole-field comparisons in memory,
+  full per-coordinate region comparisons and delayed changes of occupancy belong
+  to the independent native tests.
+
+## Measurements
+
+Record the build commit, binary digest, platform, seed, refinement, physical
+boundary, viewport and route. Keep identical camera commands on the first pass
+and return. Record the observed time from entry to the first ready screenshot,
+the ready-state observation and the separately reported internal times for
+geometry, collision and rendering. Log region and face counts. Sample frame
+times over the camera sweep and keep the raw values. Report peak resident bytes
+per normally exited game process using the S09a OS resource path.
+
+Client times include dispatch, the socket round trip and polling delay. The
+screenshot round trip includes image production and transfer of the reply. The
+PNG copy and decode are separate test costs. Report only timings exposed by the
+production path and identify missing measurements. A headless screenshot sweep
+measures the offscreen path, while an interactive frame-time claim requires a
+visible-window run. Record graphics backend and host conditions with results.

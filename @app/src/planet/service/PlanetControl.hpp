@@ -76,6 +76,9 @@ class PlanetControl final {
     [[nodiscard]] Result requestStorage(engine::planetStorage::OperationKind kind,
                                         std::optional<std::string_view> slot);
     void resetView(std::uint64_t runIdentity);
+    void updateLocalTerrain(const std::shared_ptr<const engine::planetRun::Snapshot>& snapshot);
+    [[nodiscard]] Result pickLocalTerrainFrame(const std::shared_ptr<const LocalTerrainFrame>& frame,
+                                               double horizontal, double vertical);
     engine::planetRun::PlanetRun run_;
     engine::planetStorage::PlanetStorage storage_;
     std::expected<PlanetSlotDirectories, std::string> directories_ = std::unexpected("Planet storage is unavailable");
