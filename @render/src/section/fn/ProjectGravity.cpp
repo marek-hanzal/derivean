@@ -3,6 +3,7 @@
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "section/fn/OrthographicFrame.hpp"
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <numbers>
 
@@ -22,6 +23,23 @@ std::expected<Vector3Double, std::string> arrowMeters(const ThermalProjection& p
         return std::unexpected("gravity arrow needs a finite positive scale and representable length");
     }
     return offset;
+}
+
+// sectionPosition rounds the final addition to the stored origin on each planet axis.
+// Only the part of that rounding interval parallel to the normal can change plane distance.
+double planeDistanceToleranceMeters(Vector3Double position, Vector3Double relative, Vector3Double unitNormal) {
+    const auto contribution = [](double coordinate, double normalComponent) {
+        if (normalComponent == 0) {
+            return 0.0;
+        }
+        const double magnitude = std::abs(coordinate);
+        const double spacing = std::nextafter(magnitude, std::numeric_limits<double>::infinity()) - magnitude;
+        return 0.5 * spacing * std::abs(normalComponent);
+    };
+    return contribution(position.coordinateX, unitNormal.coordinateX) +
+           contribution(position.coordinateY, unitNormal.coordinateY) +
+           contribution(position.coordinateZ, unitNormal.coordinateZ) +
+           32 * std::numeric_limits<double>::epsilon() * world::computeVectorLength(relative);
 }
 
 // Coordinates within the viewport, in pixels down from the top left. The arrow head and shaft share
@@ -48,7 +66,7 @@ bool drawArrow(double column, double row, double depth, double across, double do
         const double start = std::min(5.0, shoulder);
         if (!vertex(start, halfWidth) || !vertex(start, -halfWidth) || !vertex(shoulder, halfWidth) ||
             !vertex(shoulder, halfWidth) || !vertex(start, -halfWidth) || !vertex(shoulder, -halfWidth) ||
-            !vertex(shoulder, -headLength * 0.6) || !vertex(shoulder, headLength * 0.6) || !vertex(length, 0)) {
+            !vertex(shoulder, headLength * 0.6) || !vertex(shoulder, -headLength * 0.6) || !vertex(length, 0)) {
             return false;
         }
     }
@@ -142,7 +160,7 @@ std::expected<std::vector<SDL_Vertex>, std::string> projectGravitySection(const 
     const auto normal = world::orientedAreaVector(plane.horizontalSpanMeters, plane.verticalSpanMeters);
     const double area = world::computeVectorLength(normal);
     const auto unitNormal = scaleVector(normal, 1 / area);
-    const double tolerance = 32 * std::numeric_limits<double>::epsilon() * world::computeVectorLength(relative);
+    const double tolerance = planeDistanceToleranceMeters(probe.positionMeters, relative, unitNormal);
     if (!(std::abs(computeDotProduct(unitNormal, relative)) <= tolerance) || !std::isfinite(tolerance)) {
         return std::unexpected("gravity probe outside the section plane");
     }
