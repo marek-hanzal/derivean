@@ -1,4 +1,6 @@
 #include "terrain-stream/constant/CoverageBudget.hpp"
+#include "terrain-stream/constant/SurfaceBudget.hpp"
+#include "terrain-stream/fn/SurfaceReuse.hpp"
 #include "terrain-stream/service/TerrainStreamState.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include "voxel-stream/fn/PlanFlightRegions.hpp"
@@ -96,26 +98,53 @@ void TerrainStream::State::prepare(Request request, const std::shared_ptr<const 
     }
     auto plan = requireResult(
         voxelStream::planFlightRegions(selection.nativeRegions, request.view.eyeMeters, request.displacementMeters));
+    SurfaceSet surface;
+    surface.requestedCount = selection.surfaceTiles.size();
+    surface.budgetExceeded = selection.surfaceTileBudgetExceeded || surface.requestedCount > maximumSurfaceTiles;
+    const auto count = std::min(maximumSurfaceTiles, surface.requestedCount);
+    surface.tiles.reserve(count);
+    std::vector<voxelGrid::VoxelIndex> missing;
+    missing.reserve(count);
+    for (const auto lower : std::span(selection.surfaceTiles).first(count)) {
+        if (stop.stop_requested()) {
+            return;
+        }
+        auto retained = previous && previous->surface ? reuseSurface(*previous->surface, lower, source) : nullptr;
+        if (!retained) {
+            missing.push_back(lower);
+        } else if (addSurface(surface, std::move(retained))) {
+            ++surface.reusedCount;
+        }
+    }
+
     auto next = std::make_shared<TerrainFrame>(TerrainFrame{std::move(request.snapshot),
                                                             std::move(request.view),
-                                                            std::move(coverage),
+                                                            coverage,
                                                             std::move(selection.visibleRegions),
                                                             std::move(plan.visible),
                                                             {},
+                                                            sortedSurface(surface),
                                                             buildMilliseconds,
                                                             elapsedMilliseconds(request.submitted)});
-    const std::lock_guard lock(mutex);
-    if (stop.stop_requested()) {
-        return;
+    {
+        const std::lock_guard lock(mutex);
+        if (stop.stop_requested()) {
+            return;
+        }
+        if (next->nativeRegions.empty()) {
+            native.deactivate();
+        } else if (auto submitted =
+                       native.request(source, source.revision.runIdentity, next->nativeRegions, plan.ahead);
+                   !submitted) {
+            throw std::runtime_error(submitted.error());
+        }
+        status.frame = std::move(next);
+        status.error.clear();
+        refreshNative();
+        if (queued && latest->snapshot != status.frame->snapshot) {
+            return;
+        }
     }
-    if (next->nativeRegions.empty()) {
-        native.deactivate();
-    } else if (auto submitted = native.request(source, source.revision.runIdentity, next->nativeRegions, plan.ahead);
-               !submitted) {
-        throw std::runtime_error(submitted.error());
-    }
-    status.frame = std::move(next);
-    status.error.clear();
-    refreshNative();
+    refine(*coverage, std::move(surface), missing, stop);
 }
 } // namespace derivean::engine::terrainStream

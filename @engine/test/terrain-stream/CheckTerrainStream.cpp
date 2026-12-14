@@ -4,6 +4,7 @@
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include "terrain-stream/CheckDistantSequence.hpp"
+#include "terrain-stream/CheckSurfaceStream.hpp"
 #include "terrain-stream/constant/CoverageBudget.hpp"
 #include "terrain-stream/service/TerrainStream.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
@@ -65,7 +66,7 @@ terrainDetail::Selection nearWindow(const Coverage& coverage, const camera::Flig
                                     std::span<const voxelStream::RegionCoordinate>) {
     std::vector<std::size_t> visible(coverage.regions.size());
     std::iota(visible.begin(), visible.end(), 0);
-    return {std::move(visible), {{0, 0, 0}, {1, 0, 0}}, 900};
+    return {std::move(visible), {{0, 0, 0}, {1, 0, 0}}, 900, {{0, 0, 0}}};
 }
 
 void checkStanding() {
@@ -93,6 +94,14 @@ void checkStanding() {
                     frame->coverage->regions.front()->bounds.lowerMeters.coordinateX == left &&
                     frame->coverage->regions.front()->bounds.upperMeters.coordinateX == left + 1,
                 "distant geometry retained a vacated region or omitted the new one");
+        require(frame->surface && frame->surface->tiles.size() == 1 && frame->surface->faceCount > 0 &&
+                    frame->surface->tiles.front()->source == frame->coverage->source &&
+                    std::ranges::all_of(frame->surface->tiles.front()->cells,
+                                        [left](const auto& cell) {
+                                            return cell.offsetX >= left * voxelGrid::VoxelsPerMeter &&
+                                                   cell.offsetX < (left + 1) * voxelGrid::VoxelsPerMeter;
+                                        }),
+                "native display faces survived at the wrong end of a move");
         for (const double location : {0.75, 2.75}) {
             const auto ray = frame->nativeFrame->collision->castRay({location, 0.5, 1.5}, {location, 0.5, 0.1});
             const bool occupied = (location < 2) == (revision % 2 == 1);
@@ -105,7 +114,8 @@ void checkStanding() {
         accept(stream.request(snapshot, project(snapshot, 0.125)));
         const auto moved = settled(stream);
         require(moved.frame && moved.frame->coverage == frame->coverage &&
-                    moved.frame->nativeFrame == frame->nativeFrame && builds.load() == revision,
+                    moved.frame->nativeFrame == frame->nativeFrame &&
+                    moved.frame->surface->tiles == frame->surface->tiles && builds.load() == revision,
                 "camera-only movement rebuilt an unchanged terrain window");
     }
 }
@@ -211,5 +221,6 @@ void checkTerrainStream() {
     checkRejection();
     checkContinuous();
     checkDistantSequence();
+    checkSurfaceStream();
 }
 } // namespace derivean::engine::test

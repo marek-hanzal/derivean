@@ -24,6 +24,8 @@ struct TerrainStream::State {
     void work();
     void prepare(Request request, const std::shared_ptr<const TerrainFrame>& previous, std::stop_token stop);
     void refreshNative();
+    void refine(const terrainDetail::Coverage& coverage, SurfaceSet surface,
+                std::span<const voxelGrid::VoxelIndex> missing, std::stop_token stop);
 
     CoverageBuilder build;
     DetailSelector select;
