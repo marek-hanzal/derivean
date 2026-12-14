@@ -132,7 +132,7 @@ Use `game_set_view` to select a site on the globe or cut. Call
 | `enabled` | `true` enters at the retained site. `false` restores the previous globe or cut. |
 | `positionMeters` | Enter at a fixed planet XYZ position in meters. |
 | `orbitRadians` | Rotate by `[horizontal, vertical]` radians around the local focus. |
-| `zoomFactor` | Multiply the orbit distance by a positive factor. Values below one move closer. |
+| `zoomFactor` | Magnify the orthographic view by a positive factor. Values above one show a smaller span. |
 | `panMeters` | Move the local focus by `[right, up]` meters in the camera plane. |
 | `daylight` | Enable or disable direct sunlight for the local view. |
 | `screen` | Select the native voxel at normalized viewport coordinates. |
@@ -146,6 +146,31 @@ Safe integer JSON numbers from −9007199254740991 through 9007199254740991 also
 Output indices are signed decimal strings. The index identifies the same 0.125 m
 planet-aligned cube across camera movements and local render origin changes.
 
-Continue to use `game_query` with `positionMeters` for a physical point reading.
+While the local mode is open, use `game_query` with `positionMeters` for a physical
+point reading, or `game_query_local` for a viewport ray. Leave the local mode to
+edit the retained globe or cut with `game_set_view`.
+
+`game_get_state.localTerrain` describes the active request. The `phase` is `pending`,
+`ready`, `stale` or `failed`. Poll for `ready`. Compare `requestedRevision` to the
+`runIdentity` and `revision` of the retained sample. A captured or presented frame has
+its own `localTerrain` and viewport. Match the `frameNumber` when comparing a visible
+frame with a local query. The headless CPU query can run without a submitted image.
+
+- `localTerrain` reports `focusMeters`, `spanMeters`, `voxelEdgeMeters` and `daylight`.
+  `camera` describes the orthographic origin, relative center, basis, width, height,
+  depth, pixel dimensions and `metersPerPixel` of the available projection.
+- `localTerrain.regions` contains the stream's `selection` identity, `regionCount`,
+  `readyRegionCount`, `reusedRegionCount` and `surfaceFaceCount`, with `geometryMilliseconds`,
+  `collisionMilliseconds`, `firstReadyMilliseconds` and `completeMilliseconds` where available.
+- A screen query gives the ray with `originMeters`, `direction` and `maximumDistanceMeters`.
+  `selection`, `collision`, `support` and `matter` report `status` independently.
+  Statuses include `unavailable`, `miss` and `hit`. A collision or support hit carries
+  `voxelCoordinates`, `face`, `positionMeters`, `distanceMeters` and `hasVerifiedSupport`.
+  The physical ray hit gives `reading` with the S01 position, material, height and depth.
+- A selected or requested voxel has `voxel.status` of `unavailable`, `empty` or `occupied`.
+  Occupied voxels have `coordinates`, `exposedFaces`, `volumeContributions` and
+  `exposedContributions`. `texture`, when present, gives the one texture `identifier`,
+  the source material and the S04 channel values used by the renderer.
+
 Compare the fixed XYZ reading, local projection and collision using the same
 confirmed run identity and revision. View actions leave the physical sample unchanged.
