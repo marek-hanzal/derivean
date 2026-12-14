@@ -1,5 +1,6 @@
-// 406 lines. The contact checks share one inventory fixture, observation helpers, and balance tolerance.
+// 407 lines. The contact checks share one inventory fixture, observation helpers, and balance tolerance.
 #include "TransferChecks.hpp"
+#include "PartitionBudgetChecks.hpp"
 #include "interval/fn/Intervals.hpp"
 #include "material-geometry/schema/MaterialVolume.hpp"
 #include "material-geometry/schema/SpaceBox.hpp"
@@ -397,7 +398,7 @@ bool checkTransfers() {
         checkPartiallyOverlappingFootprints();
         checkImpulseEnergy();
         checkZeroRateBoundaries();
-        return true;
+        return checkPartitionBudget();
     } catch (const std::exception& error) {
         std::cerr << "Contact transfer checks: " << error.what() << '\n';
         return false;
