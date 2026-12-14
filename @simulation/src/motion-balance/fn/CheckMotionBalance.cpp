@@ -46,6 +46,13 @@ std::expected<MotionBalance, MotionError> checkMotionBalance(const gravity::Grav
         return failure("motion balance requires a work entry for every persistent material owner");
     }
 
+    // Retest finite-duration quadrature errors on a shorter drift. An impulse has no such interval.
+    const auto residual = [&](const std::string& reason, std::optional<std::size_t> point = {}) {
+        return std::unexpected(MotionError{.reason = reason,
+                                           .point = point,
+                                           .elapsedSeconds = durationSeconds,
+                                           .shorterStepMayHelp = durationSeconds > 0});
+    };
     detail::MotionIntegralSums motion;
     detail::MomentumAccounting momentum;
     detail::EnergyAccounting energy;
@@ -89,12 +96,12 @@ std::expected<MotionBalance, MotionError> checkMotionBalance(const gravity::Grav
         if (auto local = detail::recordEnergy(energy, *initial, *final, before.internalEnergyJoules[point],
                                               after.internalEnergyJoules[point], exchange);
             !local) {
-            return failure(local.error(), point);
+            return residual(local.error(), point);
         }
         if (auto local =
                 detail::recordMomentum(momentum, before, after, point, *initial, *final, exchange, durationSeconds);
             !local) {
-            return failure(local.error(), point);
+            return residual(local.error(), point);
         }
     }
 
@@ -106,12 +113,12 @@ std::expected<MotionBalance, MotionError> checkMotionBalance(const gravity::Grav
     result.angularMomentumResidualKilogramSquareMetersPerSecond = change->angularMomentumKilogramSquareMetersPerSecond;
     if (auto vectors = detail::checkMomentum(result, momentum, before.extents.front().cornersMeters.front());
         !vectors) {
-        return failure(vectors.error());
+        return residual(vectors.error());
     }
     if (auto scalar = detail::checkEnergy(result, energy, motion.kineticEnergy, start.potentialEnergyJoules,
                                           end.potentialEnergyJoules);
         !scalar) {
-        return failure(scalar.error());
+        return residual(scalar.error());
     }
     return result;
 } catch (const std::exception& exception) {

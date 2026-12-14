@@ -43,7 +43,8 @@ std::expected<std::vector<MotionContact>, MotionError> firstMotionContacts(const
         }
         if (!std::ranges::all_of(end[point].cornersMeters, world::finitePosition) ||
             !world::moving::preservesOrientation(initial[point], end[point])) {
-            return std::unexpected(MotionError{"singular or invalid tetrahedron trajectory", point});
+            return std::unexpected(MotionError{
+                .reason = "singular or invalid tetrahedron trajectory", .point = point, .shorterStepMayHelp = true});
         }
         bounds.push_back(sweptBounds(initial[point], end[point]));
     }
@@ -79,7 +80,10 @@ std::expected<std::vector<MotionContact>, MotionError> firstMotionContacts(const
             }
             const auto hit = world::moving::sweptContact(paths, components[first] == components[second]);
             if (!hit) {
-                return std::unexpected(MotionError{hit.error() + " with owner " + std::to_string(second), first});
+                // A shorter chord can resolve a hit too close to the start. Storage failures throw here.
+                return std::unexpected(MotionError{.reason = hit.error() + " with owner " + std::to_string(second),
+                                                   .point = first,
+                                                   .shorterStepMayHelp = true});
             }
             if (*hit) {
                 const MotionContact contact{(*hit)->timeFraction, first, second,

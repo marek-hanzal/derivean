@@ -52,7 +52,8 @@ std::expected<void, MotionError> reflect(const MotionContact& contact, const Con
         }
     }
     if (!elastic(massesKilograms, velocities, *response)) {
-        return std::unexpected(MotionError{"unresolved elastic impact energy", contact.firstPoint});
+        return std::unexpected(MotionError{
+            .reason = "unresolved elastic impact energy", .point = contact.firstPoint, .shorterStepMayHelp = true});
     }
     velocities.swap(*response);
     return {};
@@ -125,7 +126,9 @@ std::expected<void, MotionError> resolveMotionContacts(const world::MatterView& 
         }
         return {};
     }
-    return std::unexpected(MotionError{"contact normal iterations did not converge", contacts.front().firstPoint});
+    return std::unexpected(MotionError{.reason = "contact normal iterations did not converge",
+                                       .point = contacts.front().firstPoint,
+                                       .shorterStepMayHelp = true});
 } catch (const std::bad_alloc&) {
     return std::unexpected(MotionError{"insufficient storage for contact impulse"});
 } catch (const std::length_error&) {

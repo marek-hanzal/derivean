@@ -93,7 +93,10 @@ std::expected<std::vector<ContactPatch>, MotionError> closedContacts(
             auto rows =
                 contactConstraints(matter, impact, trajectoryEnd, mesh.components[first] == mesh.components[second]);
             if (!rows || rows->empty()) {
-                return std::unexpected(rows ? MotionError{"contact requires a shorter drift", first} : rows.error());
+                return std::unexpected(rows ? MotionError{.reason = "contact requires a shorter drift",
+                                                          .point = first,
+                                                          .shorterStepMayHelp = true}
+                                            : rows.error());
             }
             patches.push_back({impact, std::move(*rows), true});
         }
@@ -137,7 +140,9 @@ std::expected<std::vector<ContactPatch>, MotionError> closedContacts(
         if (std::ranges::none_of(patches, [&](const ContactPatch& patch) {
                 return samePair(patch.contact, impact);
             })) {
-            return std::unexpected(MotionError{"impact requires closed material support", impact.firstPoint});
+            return std::unexpected(MotionError{.reason = "impact requires closed material support",
+                                               .point = impact.firstPoint,
+                                               .shorterStepMayHelp = true});
         }
     }
     if (!trajectoryEnd.empty()) {
