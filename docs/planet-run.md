@@ -121,6 +121,44 @@ result or error from a superseded run is discarded even if work finished
 before noticing cancellation. Destruction wakes and joins the coordinator
 before releasing the queue and model. See the [C++ thread and mutex contract](credits.md#sample-execution-and-transfers).
 
+## Failed motion trials
+
+[TrialMotion](../@simulation/src/planet-motion-step/fn/TrialMotion.cpp) may
+request a shorter duration only for an [explicit reason](../@simulation/src/planet-motion/fn/CanShorten.hpp).
+A physical cut supplies a duration. An unsupported S04 trial or a numerical
+limit on the drift can request a half step. Storage failures, cancellation
+and unclassified errors terminate the attempt. The original boundary
+remains published. A technical failure on the last retry also takes
+precedence over a preceding unsupported material state.
+
+Run the [motionBalance controls](../@simulation/test/motion-balance/MotionDomainTests.cpp)
+with `mise run test-core --only motionBalance`. On a 0.25 s trial, the same
+failure text at 0.125 or 0.25 s leads to a 0.125 s cut only when the material
+provider reports a domain limit. A translating 4 kg owner also checks a
+terminal failure after 24 cuts at the same starting boundary.
+
+For the macOS arm64 release CPU check, restore revision 1 of seed 42,
+200 owners, amplitude 0.01 and 10 s roots. Use one participant and inject
+one `std::bad_alloc` during the first advance. Select the first matching
+allocation by function on the stack and byte size in each independent run.
+For functions also run on the opening state, select the second match.
+
+| Function | Bytes | Match |
+| --- | ---: | ---: |
+| `makeMatterView` | 9,600 | 1 |
+| `storeMotion` | 35,200 | 1 |
+| `evaluateMotionGravity` | 20,800 | 2 |
+| `firstMotionContacts` | 9,600 | 1 |
+| `motionVelocities` | 19,200 | 2 |
+| `recoverMotionMaterial` | 16,000 | 2 |
+
+At `43315978` the first five faults produced two accepted steps and
+2.6561267640014332 × 10²⁸ J at owner zero. The clean step took one interval
+and gave 2.6561268011218838 × 10²⁸ J. At `56b6d70f` all six faults rejected
+the advance and re-encoding the source reproduced every byte of the opening
+v2 archive. Retrying without a fault reproduced the clean closing archive.
+The allocation sizes depend on the build and platform.
+
 ## Initial force evaluation
 
 On the S07/S08 inventory at `7b912916`, use a release CPU build on macOS
