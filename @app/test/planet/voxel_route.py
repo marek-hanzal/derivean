@@ -4,10 +4,10 @@ import math
 import time
 
 from boundaries import sample
-from voxel_observation import REGION_VOXELS_PER_EDGE, VOXEL_EDGE_METERS, inspect_local_frame
+from voxel_observation import inspect_local_frame
+from voxel_surface import exterior_plane, region_of
 
 CENTER = [0.5, 0.5]
-REGION_EDGE_METERS = REGION_VOXELS_PER_EDGE * VOXEL_EDGE_METERS
 READY_TIMEOUT_SECONDS = 30
 POLL_SECONDS = 0.02
 
@@ -30,7 +30,7 @@ def pixel(frame, color, screen):
     return color(column, row)
 
 
-def ready_frame(game, state, label, day_seconds, action, *, fixed_matter=None):
+def ready_frame(game, state, label, day_seconds, action, *, fixed_matter=None, surface=None):
     started = time.monotonic()
     accepted = game.call("game_set_local_view", **action)
     acknowledged = game.last_reply
@@ -58,7 +58,8 @@ def ready_frame(game, state, label, day_seconds, action, *, fixed_matter=None):
     presented = game.call("game_get_state")["presented"]
     same_view(state, presented, day_seconds, label)
     evidence, native_metrics = inspect_local_frame(
-        game, current, frame, presented, pixel(frame, color, CENTER), day_seconds, require_hit=bool(fixed_matter)
+        game, current, frame, presented, pixel(frame, color, CENTER), day_seconds,
+        initial_probe=fixed_matter is not None, surface=surface,
     )
     if fixed_matter:
         measured = game.call("game_query", positionMeters=fixed_matter["positionMeters"])
@@ -77,34 +78,41 @@ def ready_frame(game, state, label, day_seconds, action, *, fixed_matter=None):
     return evidence
 
 
-def region_of(position):
-    # Floor matches the half-open planet-aligned regions, including negative positions.
-    return tuple(math.floor(coordinate / REGION_EDGE_METERS) for coordinate in position)
-
-
 def route_pass(game, state, site, label, day_seconds, fixed_matter):
-    entry = ready_frame(game, state, f"{label}-entry", day_seconds, {"enabled": True}, fixed_matter=fixed_matter)
-    surface = state["view"]["positionMeters"]
+    position = state["view"]["positionMeters"]
+    surface = exterior_plane(position, fixed_matter["cornersMeters"]) if site == "unlit" else None
+    entry = ready_frame(
+        game, state, f"{label}-entry", day_seconds, {"enabled": True}, fixed_matter=fixed_matter, surface=surface
+    )
     # Projecting a retained physical site back to depth zero may round in planet XYZ.
-    tolerance = 8 * math.ulp(max(map(abs, surface)))
-    assert math.dist(surface, entry["focusMeters"]) <= tolerance, (label, surface, entry["focusMeters"])
+    tolerance = 8 * math.ulp(max(map(abs, position)))
+    assert math.dist(position, entry["focusMeters"]) <= tolerance, (label, position, entry["focusMeters"])
     if site == "unlit":
         assert not entry["daylight"] and any(entry["centralColor"]), (label, entry)
-        radial = [value - origin for value, origin in zip(surface, fixed_matter["centerOfMassMeters"])]
+        radial = [value - origin for value, origin in zip(position, fixed_matter["centerOfMassMeters"])]
         assert math.fsum(component * light for component, light in zip(radial, entry["towardLight"])) < 0, (label, entry)
     if site == "pole":
         return {"entry": entry}
 
-    nearer = ready_frame(game, state, f"{label}-zoom", day_seconds, {"zoomFactor": 1.25})
+    nearer = ready_frame(game, state, f"{label}-zoom", day_seconds, {"zoomFactor": 1.25}, surface=surface)
     assert nearer["spanMeters"] < entry["spanMeters"], (label, entry, nearer)
     sweep = [
-        ready_frame(game, state, f"{label}-orbit-{index}", day_seconds, {"orbitRadians": [0.15, -0.30]})
+        ready_frame(game, state, f"{label}-orbit-{index}", day_seconds, {"orbitRadians": [0.15, -0.30]}, surface=surface)
         for index in range(1, 4)
     ]
     assert len({tuple(evidence["camera"]["towardCamera"]) for evidence in (nearer, *sweep)}) == 4, (label, sweep)
-    moved = ready_frame(game, state, f"{label}-pan", day_seconds, {"panMeters": [3.5, 0]})
+    moved = ready_frame(game, state, f"{label}-pan", day_seconds, {"panMeters": [3.5, 0]}, surface=surface)
     assert region_of(sweep[-1]["focusMeters"]) != region_of(moved["focusMeters"]), (label, sweep[-1], moved)
-    return {"entry": entry, "zoom": nearer, "orbit": sweep, "moved": moved}
+    # Raise the camera at the new focus so the ray crosses a known patch beyond the streamed edge.
+    across = ready_frame(game, state, f"{label}-across", day_seconds, {"orbitRadians": [0, 0.90]}, surface=surface)
+    expected = across["planarCheck"]
+    assert expected["expectedStatus"] == {"matter": "hit", "collision": "hit"}, (label, across)
+    lower, upper = expected["possibleRegionRange"]
+    assert lower == upper, (label, across)
+    region = across["voxel"]["regionCoordinates"]
+    assert region == list(map(str, lower)) and region != sweep[-1]["voxel"]["regionCoordinates"], (label, sweep[-1], across)
+    assert across["focusMeters"] == moved["focusMeters"], (label, moved, across)
+    return {"entry": entry, "zoom": nearer, "orbit": sweep, "moved": moved, "across": across}
 
 
 def leave(game, state, label, day_seconds):

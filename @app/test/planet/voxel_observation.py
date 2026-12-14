@@ -4,12 +4,13 @@ import math
 
 from boundaries import sample
 from readings import check_height
+from voxel_surface import REGION_VOXELS_PER_EDGE, VOXEL_EDGE_METERS, check_surface_ray, coordinate_tolerance, point_on_ray
 
-VOXEL_EDGE_METERS = 0.125
-REGION_VOXELS_PER_EDGE = 16
 CAMERA_FIELDS = ("focusMeters", "spanMeters", "voxelEdgeMeters", "daylight", "camera")
 REGION_TIMINGS = ("geometryMilliseconds", "collisionMilliseconds", "firstReadyMilliseconds", "completeMilliseconds")
 LIGHT_FIELDS = ("irradianceWattsPerSquareMeter", "halfResponseWattsPerSquareMeterSteradian")
+BACKGROUND_COLOR = (12, 16, 21)  # DrawDesktop.cpp clear color in the UNORM8 screenshot.
+FACES = ("negativeX", "positiveX", "negativeY", "positiveY", "negativeZ", "positiveZ")
 
 
 def canonical_coordinates(coordinates):
@@ -25,6 +26,35 @@ def region_coordinates(coordinates):
 def check_distance(contact, ray):
     distance = contact["distanceMeters"]
     assert math.isfinite(distance) and 0 <= distance <= ray["maximumDistanceMeters"], (contact, ray)
+    position = contact["positionMeters"]
+    projected = point_on_ray(ray, distance)
+    assert math.dist(position, projected) <= coordinate_tolerance(position, projected), (contact, ray, projected)
+
+
+def check_voxel_face(contact, coordinates):
+    position = contact["positionMeters"]
+    lower = [int(value) * VOXEL_EDGE_METERS for value in coordinates]
+    tolerance = coordinate_tolerance(position, lower)
+    assert all(-tolerance <= value - edge <= VOXEL_EDGE_METERS + tolerance for value, edge in zip(position, lower)), (
+        contact, lower, tolerance
+    )
+    face = FACES.index(contact["face"])
+    axis, side = divmod(face, 2)
+    assert abs(position[axis] - (lower[axis] + side * VOXEL_EDGE_METERS)) <= tolerance, (contact, lower, tolerance)
+
+
+def check_camera_ray(camera, screen, ray):
+    horizontal, vertical = screen
+    origin = [
+        math.fsum((base, center, toward * camera["depthMeters"] / 2,
+                   right * (horizontal - 0.5) * camera["widthMeters"], up * (0.5 - vertical) * camera["heightMeters"]))
+        for base, center, toward, right, up in zip(
+            camera["originMeters"], camera["centerRelativeMeters"], camera["towardCamera"], camera["right"], camera["up"]
+        )
+    ]
+    assert math.dist(ray["originMeters"], origin) <= coordinate_tolerance(origin), (ray, origin, camera)
+    assert ray["direction"] == [-value for value in camera["towardCamera"]], (ray, camera)
+    assert ray["maximumDistanceMeters"] == camera["depthMeters"], (ray, camera)
 
 
 def night_pixels(texture, half_response):
@@ -38,7 +68,7 @@ def night_pixels(texture, half_response):
     )
 
 
-def inspect_local_frame(game, state, frame, presented, center_color, day_seconds, *, require_hit):
+def inspect_local_frame(game, state, frame, presented, center_color, day_seconds, *, initial_probe, surface):
     local = frame["localTerrain"]
     camera = {key: local[key] for key in CAMERA_FIELDS}
     frame_number = frame["frameNumber"]
@@ -59,8 +89,6 @@ def inspect_local_frame(game, state, frame, presented, center_color, day_seconds
     face_count = int(regions["surfaceFaceCount"])
     assert region_count > 0 and int(regions["readyRegionCount"]) == region_count, regions
     assert 0 <= int(regions["reusedRegionCount"]) <= region_count and face_count >= 0, regions
-    if require_hit:
-        assert face_count > 0, regions
     metrics = {
         "regionCount": region_count,
         "reusedRegionCount": int(regions["reusedRegionCount"]),
@@ -94,17 +122,24 @@ def inspect_local_frame(game, state, frame, presented, center_color, day_seconds
     assert observed["localTerrain"]["selectionIdentity"] == local["selectionIdentity"], observed
     if not state["headless"]:
         assert observed["frameNumber"] == frame_number, (frame, observed)
-    probe = check_local_query(game, state, observed, day_seconds, require_hit)
-    if require_hit and lighting["irradianceWattsPerSquareMeter"] == 0:
-        expected = night_pixels(probe["voxel"]["texture"], lighting["halfResponseWattsPerSquareMeterSteradian"])
-        assert any(expected) and all(abs(pixel - reference) <= 1 for pixel, reference in zip(center_color, expected)), (
-            "night pixel", center_color, expected, probe["voxel"]
-        )
+    check_camera_ray(camera["camera"], screen, observed["ray"])
+    probe = check_local_query(game, state, observed, day_seconds, initial_probe)
+    if surface:
+        probe["planarCheck"] = check_surface_ray(probe, surface)
+    if probe["collision"]["status"] == "hit":
+        assert face_count > 0, regions
+        if lighting["irradianceWattsPerSquareMeter"] == 0:
+            expected = night_pixels(probe["voxel"]["texture"], lighting["halfResponseWattsPerSquareMeterSteradian"])
+            assert any(expected) and all(abs(pixel - reference) <= 1 for pixel, reference in zip(center_color, expected)), (
+                "night pixel", center_color, expected, probe["voxel"]
+            )
+    elif surface and lighting["irradianceWattsPerSquareMeter"] == 0:
+        assert center_color == BACKGROUND_COLOR, ("voxel miss pixel", center_color, probe)
     evidence = {**camera, **lighting, **probe, "centralColor": center_color}
     return evidence, metrics
 
 
-def check_local_query(game, state, observed, day_seconds, require_hit):
+def check_local_query(game, state, observed, day_seconds, initial_probe):
     probe = {key: observed[key] for key in ("ray", "matter", "selection", "collision", "support")}
     ray = probe["ray"]
     assert abs(math.hypot(*ray["direction"]) - 1) <= 8 * math.ulp(1.0), ray
@@ -113,7 +148,7 @@ def check_local_query(game, state, observed, day_seconds, require_hit):
     for key in ("matter", "selection", "collision", "support"):
         status = probe[key]["status"]
         assert status in ("hit", "miss"), (key, probe)
-        if key in ("matter", "selection") and require_hit:
+        if key in ("matter", "selection") and initial_probe:
             assert status == "hit", (key, probe)
     if probe["matter"]["status"] == "hit":
         check_distance(probe["matter"], ray)
@@ -130,6 +165,7 @@ def check_local_query(game, state, observed, day_seconds, require_hit):
         assert not probe["collision"]["hasVerifiedSupport"], probe["collision"]
         coordinates = canonical_coordinates(probe["selection"]["voxelCoordinates"])
         assert probe["collision"]["voxelCoordinates"] == coordinates, probe
+        check_voxel_face(probe["collision"], coordinates)
         voxel = observed["voxel"]
         assert voxel["status"] == "occupied" and voxel["coordinates"] == coordinates, voxel
         assert voxel["regionCoordinates"] == region_coordinates(coordinates), voxel
@@ -146,7 +182,7 @@ def check_local_query(game, state, observed, day_seconds, require_hit):
         if probe["matter"]["status"] == "hit":
             probe["voxelMinusMatterDistanceMeters"] = probe["collision"]["distanceMeters"] - probe["matter"]["distanceMeters"]
         probe["voxel"] = voxel
-    if require_hit:
+    if initial_probe:
         origin = ray["originMeters"]
         empty_coordinates = [str(math.floor(value / VOXEL_EDGE_METERS)) for value in origin]
         empty = game.call("game_query_local", voxelCoordinates=empty_coordinates)
