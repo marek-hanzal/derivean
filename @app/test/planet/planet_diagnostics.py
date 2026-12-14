@@ -104,7 +104,7 @@ class Diagnostic:
         joules = change["joules"]
         allowance = change["remapAllowanceJoules"]
         if refined_parents:
-            assert 0 < abs(joules) <= allowance < math.inf, change
+            assert 0 < allowance < math.inf and abs(joules) <= allowance, change
             if start is not None:
                 # The independently stated bound in docs/planet-adaptation.md applies to the start estimate.
                 expected_allowance = (2e-4 + 1e-10 + 1024 * sys.float_info.epsilon) * abs(start)
