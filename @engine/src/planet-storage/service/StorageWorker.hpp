@@ -41,20 +41,24 @@ auto StorageController<Model>::requestOperation(std::filesystem::path path, Oper
         return std::unexpected("Planet storage operation number exhausted");
     }
 
-    auto base = run.read();
-    StorageRequest<State> accepted{std::move(path), base.runIdentity, {}};
+    StorageRequest<State> accepted{std::move(path), 0, {}};
     Operation next{operation ? operation->number + 1 : 1, kind, OperationPhase::pending, {}, {}};
     if (kind == OperationKind::save) {
+        auto base = run.read();
         if (!base.snapshot) {
             return std::unexpected("No committed planet to save");
         }
+        accepted.runIdentity = base.runIdentity;
         next.revision = planetRun::describeRevision(*base.snapshot);
         const auto step = next.revision->time.step;
         base.configuration.targetStep = step;
         accepted.saved = planetRun::RunStatus<State>{
             base.runIdentity, base.configuration, step, planetRun::Phase::paused, {}, std::move(base.snapshot)};
-    } else if (base.runIdentity == maximum) {
-        return std::unexpected("Planet run identity exhausted");
+    } else {
+        accepted.runIdentity = run.readIdentity();
+        if (accepted.runIdentity == maximum) {
+            return std::unexpected("Planet run identity exhausted");
+        }
     }
     request = std::move(accepted);
     operation = std::move(next);

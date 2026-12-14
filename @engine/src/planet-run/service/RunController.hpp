@@ -125,6 +125,11 @@ template <class Model> class RunController final {
   private:
     friend class planetStorage::StorageController<Model>;
 
+    [[nodiscard]] std::uint64_t readIdentity() const {
+        const std::lock_guard lock(mutex);
+        return status.runIdentity;
+    }
+
     CommandResult installRestored(std::uint64_t replacedIdentity, RunStatus<State>& restored,
                                   std::stop_source& replacement) {
         {
