@@ -1,0 +1,84 @@
+#include "CheckSurfacePage.hpp"
+#include "TerrainControls.hpp"
+#include "terrain-surface/fn/SurfacePage.hpp"
+#include "voxel-grid/schema/VoxelFace.hpp"
+#include <cstring>
+#include <limits>
+#include <span>
+
+namespace derivean::engine::test::terrainChecks {
+namespace {
+using terrainDetail::packSurfaceFace;
+using terrainDetail::surfacePageOrigin;
+using voxelGrid::VoxelFace;
+using voxelGrid::VoxelIndex;
+constexpr std::array faces{VoxelFace::negativeX, VoxelFace::positiveX, VoxelFace::negativeY,
+                           VoxelFace::positiveY, VoxelFace::negativeZ, VoxelFace::positiveZ};
+
+bool matches(std::uint32_t word, VoxelIndex page, VoxelIndex index, VoxelFace face, std::uint32_t slot) {
+    // Independent mixed-radix decode with the CPU face enumeration, without the encoder masks.
+    const VoxelIndex decoded{page.coordinateX + word % 64, page.coordinateY + (word / 64) % 64,
+                             page.coordinateZ + (word / 4096) % 64};
+    const auto ordinal = (word / 262144) % 8;
+    return index == decoded && ordinal < faces.size() && faces[ordinal] == face && word / 2097152 == slot;
+}
+} // namespace
+
+void checkSurfacePage() {
+    constexpr auto low = std::numeric_limits<std::int64_t>::min();
+    constexpr auto high = std::numeric_limits<std::int64_t>::max();
+    constexpr VoxelIndex page{low, -64, high - 63};
+    require(surfacePageOrigin({low, -1, high}) == page, "inconsistent signed page origin");
+    for (const auto slot : {0U, 1U, 255U, 256U, 1023U, 1024U, 2047U}) {
+        for (std::uint32_t ordinal = 0; ordinal < faces.size(); ++ordinal) {
+            for (std::int64_t offset = 0; offset < 64; ++offset) {
+                const VoxelIndex index{low + offset, -1 - offset, high - (offset * 13) % 64};
+                const auto word = packSurfaceFace(page, index, ordinal, slot);
+                require(word && matches(*word, page, index, faces[ordinal], slot), "surface page round trip failed");
+            }
+        }
+    }
+    require(!packSurfaceFace(page, {high, -1, high}, 0, 0) && !packSurfaceFace(page, {low, 0, high}, 0, 0) &&
+                !packSurfaceFace(page, {low, -1, high - 64}, 0, 0) && !packSurfaceFace({1, 0, 0}, {1, 0, 0}, 0, 0) &&
+                !packSurfaceFace(page, page, 6, 0) && !packSurfaceFace(page, page, 0, 2048),
+            "invalid page, coordinate, face or material was truncated");
+}
+
+void checkSurfaceWords(VoxelIndex page, const terrainDetail::SurfaceTile& tile) {
+    const auto lower = tile.box.lower;
+    const auto column = static_cast<unsigned>(lower.coordinateX - page.coordinateX);
+    const auto row = static_cast<unsigned>(lower.coordinateY - page.coordinateY);
+    const auto layer = static_cast<unsigned>(lower.coordinateZ - page.coordinateZ);
+    // Stress all eight page octants and the high bits of the material slot.
+    const auto slot = 2047U - (column / 32 + row / 16 + layer / 8);
+    std::vector<std::uint32_t> packed;
+    packed.reserve(tile.faceCount);
+    const auto position = [lower](const auto& cell) {
+        return VoxelIndex{lower.coordinateX + cell.offsetX, lower.coordinateY + cell.offsetY,
+                          lower.coordinateZ + cell.offsetZ};
+    };
+    for (const auto& cell : tile.geometry->cells) {
+        for (std::uint32_t ordinal = 0; ordinal < faces.size(); ++ordinal) {
+            if (cell.exposedFaces & (1U << ordinal)) {
+                const auto word = packSurfaceFace(page, position(cell), ordinal, slot);
+                require(word.has_value(), "valid wall rejected by surface packing");
+                packed.push_back(*word);
+            }
+        }
+    }
+    auto bytes = std::as_bytes(std::span(packed));
+    require(bytes.size() == tile.faceCount * 4, "packed face stride changed");
+    for (const auto& cell : tile.geometry->cells) {
+        for (const auto face : faces) {
+            if (cell.exposedFaces & static_cast<unsigned>(face)) {
+                std::uint32_t word;
+                require(bytes.size() >= sizeof(word), "short surface payload");
+                std::memcpy(&word, bytes.data(), sizeof(word));
+                require(matches(word, page, position(cell), face, slot), "packed face or material changed");
+                bytes = bytes.subspan(sizeof(word));
+            }
+        }
+    }
+    require(bytes.empty(), "trailing surface payload");
+}
+} // namespace derivean::engine::test::terrainChecks

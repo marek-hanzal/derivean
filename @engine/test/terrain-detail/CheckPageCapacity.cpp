@@ -1,53 +1,19 @@
 #include "CheckPageCapacity.hpp"
+#include "CheckSurfacePage.hpp"
 #include "TerrainControls.hpp"
 #include "terrain-stream/fn/SurfaceReuse.hpp"
-#include "terrain-surface/fn/BuildSurfaceTile.hpp"
+#include "terrain-surface/fn/SurfacePage.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <map>
 
 namespace derivean::engine::test::terrainChecks {
-namespace {
 using voxelGrid::VoxelIndex;
-constexpr auto pageSide = 2 * terrainDetail::surfaceEdgeVoxels;
-static_assert(pageSide == 64);
-
-VoxelIndex pageOf(VoxelIndex lower) {
-    const auto anchor = [](auto index) {
-        return index - (index % pageSide + pageSide) % pageSide;
-    };
-    return {anchor(lower.coordinateX), anchor(lower.coordinateY), anchor(lower.coordinateZ)};
-}
-
-// Each isolated plane contributes one owner, at most eight in a 2×2×2 page.
-// Exercise the high texture bits as well as both ends of all signed global axes.
-void checkWord(VoxelIndex page, const terrainDetail::SurfaceTile& tile) {
-    const auto lower = tile.box.lower;
-    const auto column = static_cast<unsigned>(lower.coordinateX - page.coordinateX);
-    const auto row = static_cast<unsigned>(lower.coordinateY - page.coordinateY);
-    const auto layer = static_cast<unsigned>(lower.coordinateZ - page.coordinateZ);
-    const auto slot = 2047U - (column / 32 + row / 16 + layer / 8);
-    for (const auto& cell : tile.geometry->cells) {
-        const auto horizontal = column + cell.offsetX;
-        const auto vertical = row + cell.offsetY;
-        const auto depth = layer + cell.offsetZ;
-        for (unsigned face = 0; face < 6; ++face) {
-            if (!(cell.exposedFaces & (1U << face))) {
-                continue;
-            }
-            const std::uint32_t word = horizontal | (vertical << 6U) | (depth << 12U) | (face << 18U) | (slot << 21U);
-            require((word & 63U) == horizontal && ((word >> 6U) & 63U) == vertical && ((word >> 12U) & 63U) == depth &&
-                        ((word >> 18U) & 7U) == face && (word >> 21U) == slot,
-                    "page compression changed a native corner, face or texture slot");
-        }
-    }
-}
-} // namespace
 
 void checkPageCapacity(const terrainStream::TerrainFrame& frame, const terrainDetail::Selection& selection) {
     std::map<VoxelIndex, std::vector<VoxelIndex>> groups;
     for (auto lower : selection.surfaceTiles) {
-        groups[pageOf(lower)].push_back(lower);
+        groups[terrainDetail::surfacePageOrigin(lower)].push_back(lower);
     }
     std::size_t faces = 0, tiles = 0, storage = 0, compactFaces = 0, activePages = 0, atlasBytes = 0;
     for (const auto& [page, origins] : groups) {
@@ -66,7 +32,7 @@ void checkPageCapacity(const terrainStream::TerrainFrame& frame, const terrainDe
             cells += tile->geometry->cells.size();
             if (tile->singlePlane && !tile->geometry->cells.empty()) {
                 require(tile->geometry->exposures.size() == 1, "isolated plane lost its material owner");
-                checkWord(page, *tile);
+                checkSurfaceWords(page, *tile);
             } else if (!tile->geometry->cells.empty()) {
                 simple = false;
             }

@@ -1,5 +1,6 @@
+#include "CheckSurfacePage.hpp"
 #include "TerrainControls.hpp"
-#include "terrain-surface/fn/BuildSurfaceTile.hpp"
+#include "terrain-surface/fn/SurfacePage.hpp"
 #include "voxel-grid/fn/VoxelBoxLayout.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
 #include <algorithm>
@@ -27,6 +28,7 @@ std::size_t compareNative(const SurfaceTile& tile) {
                                          tile.geometry->cells.capacity() * sizeof(terrainDetail::SurfaceCell) +
                                          tile.geometry->exposures.capacity() * sizeof(voxelGrid::ExposedContribution),
             "missing surface geometry or incorrect allocation accounting");
+    checkSurfaceWords(terrainDetail::surfacePageOrigin(tile.box.lower), tile);
     const auto reference = checked(voxelGrid::buildGeometry(tile.source.matter, tile.box));
     std::vector<bool> visited(reference->voxelIndices.size());
     std::size_t faces = 0;
@@ -61,6 +63,7 @@ std::size_t compareNative(const SurfaceTile& tile) {
 } // namespace
 
 void checkSurfaceTile() {
+    checkSurfacePage();
     constexpr std::array origins{Vector3Double{}, Vector3Double{-6371000, 0, 20}, Vector3Double{0, 6371000, -24}};
     std::size_t total = 0;
     for (unsigned index = 0; index < origins.size(); ++index) {
