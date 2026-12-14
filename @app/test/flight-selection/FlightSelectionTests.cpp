@@ -34,8 +34,8 @@ LocalTerrainControl::Snapshot snapshotFor(ControlPoints points, std::uint64_t re
 }
 
 LocalTerrainControl::Frame submit(LocalTerrainControl& terrain, const LocalTerrainControl::Snapshot& snapshot,
-                                  SDL_Rect viewport, double eyeY) {
-    const engine::camera::FlightState pose{{0.0625, eyeY, 6371001.0625}, {1, 0, 0}, {0, 0, 1}, 0, 1024};
+                                  SDL_Rect viewport, double eyeY, double sign = 1) {
+    const engine::camera::FlightState pose{{0.0625, eyeY, 6371001.0625}, {sign, 0, 0}, {0, 0, 1}, 0, 1024};
     const auto deadline = std::chrono::steady_clock::now() + 30s;
     do {
         terrain.update(snapshot, viewport, pose);
@@ -49,7 +49,11 @@ LocalTerrainControl::Frame submit(LocalTerrainControl& terrain, const LocalTerra
         }
         std::this_thread::sleep_for(1ms);
     } while (std::chrono::steady_clock::now() < deadline);
-    throw std::runtime_error("native selection publication timed out");
+    const auto frame = terrain.frame();
+    throw std::runtime_error(std::format("Publication timed out for eye Y {} m, sign {}, revision {}, phase {}, "
+                                         "native {}, exterior {}",
+                                         eyeY, sign, frame->requestedRevision, static_cast<int>(frame->phase),
+                                         frame->terrain != nullptr, frame->flightTerrain != nullptr));
 }
 
 json readScreen(const LocalTerrainFrame& frame, double horizontal, double vertical) {
@@ -90,12 +94,52 @@ void checkDistantSelection() {
                 "a ray leaving coverage reported a clear path");
     }
 }
+
+void checkBoundary(double sign, double foreground, bool inside, bool detached) {
+    // Match the reversed-depth layer controls in flight-terrain/FlightForeground.cpp.
+    ControlPoints points;
+    const auto slab = [&](double lower, double upper) {
+        addBox(points, {-1, sign > 0 ? lower : -upper, 6370999}, {1, sign > 0 ? upper : -lower, 6371002});
+    };
+    if (detached) {
+        slab(foreground, foreground + 0.03125);
+        slab(2, 3);
+    } else {
+        slab(inside ? 0 : 1.953125, inside ? 2.078125 : 3);
+    }
+    const double origin = detached ? (inside ? foreground + 0.00390625 : 0) : 1;
+    LocalTerrainControl terrain;
+    constexpr SDL_Rect screen{0, 0, 1089, 725};
+    terrain.enter({{0, sign, 6371001}, {0, 0, 1}, {}}, screen, true).value();
+    const auto frame = submit(terrain, snapshotFor(std::move(points), 1), screen, sign * origin, sign);
+    const auto ray = checked(engine::camera::pixelRay(*frame->flight, 544, 362));
+    const auto data = readScreen(*frame, 0.5, 0.5);
+    const double first = detached ? foreground + (inside ? 0.03125 : 0) : inside ? 2.078125 : 1.953125;
+    const double native = !detached && inside ? 2.125 : 2;
+    compare(data.at("matter").at("distanceMeters"), first - origin - 0.015625, "first physical boundary (m)", 1e-10);
+    compare(data.at("collision").at("distanceMeters"), native - origin - 0.015625, "Jolt boundary (m)", 1e-10);
+    const bool picked = terrain.pick(frame, ray).has_value();
+    const bool selected = data.at("selection").at("status") == "hit";
+    std::printf("eye Y %g m, sign %g, S01 %g m, native %g m, visible %d, picked %d, MCP %d\n", sign * origin, sign,
+                first, native, !detached, picked, selected);
+    std::fflush(stdout);
+    require(picked == !detached && selected == picked && data.contains("voxel") == picked && data.contains("reading"),
+            std::format("Physical {} m, native {} m, sign {}, inside {}, detached {}, pick {}, readback {}", first,
+                        native, sign, inside, detached, picked, selected));
+}
 } // namespace
 } // namespace derivean::application::test
 
 int main() {
     try {
         derivean::application::test::checkDistantSelection();
+        for (const double sign : {1., -1.}) {
+            derivean::application::test::checkBoundary(sign, 1., false, true);
+            derivean::application::test::checkBoundary(sign, 1.875, false, true);
+            derivean::application::test::checkBoundary(sign, 1.875, true, true);
+            derivean::application::test::checkBoundary(sign, 0, false, false);
+            derivean::application::test::checkBoundary(sign, 0, true, false);
+        }
         std::puts("Flight selection passed");
         return 0;
     } catch (const std::exception& failure) {
