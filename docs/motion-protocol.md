@@ -26,11 +26,13 @@ a physical step and further reads until another frame is submitted. The client t
 checks a new view at `(0, 0, 20000000) m`. This vacuum site retains its S05 field
 and has no material velocity or owner work.
 
-The shorter clock isolates the transport check. The separate 100 s control
-uses `N = 1441551168000000`. In a 200-volume run the team observed the second
-interval reach the S04 pressure limit of 170 GPa near 110.842 s of physical time.
-A rejection must leave the preceding accepted boundary intact. A successful
-10 s sample provides no evidence of coverage beyond that limit.
+The socket check explicitly selects the [default division](architecture.md#desktop-lifecycle).
+The player can specify another `N` to change the duration per main step. In the
+separate 100 s control with `N = 1441551168000000` and 200 initial volumes,
+the second step was rejected when pressure exceeded the
+[S04 limit of 170 GPa](forsterite.md#range-and-purpose) near 110.842 s of
+physical time. The published boundary must remain at 100 s. Observing the
+first 10 s leaves the initial imbalance and the pressure limit unresolved.
 
 ## Cross-checks on one revision
 
