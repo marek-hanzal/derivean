@@ -17,5 +17,7 @@ struct RadialLayer {
     std::vector<thermodynamics::LiquidMassFraction> liquidMassFractions{};
     std::optional<double> specificInternalEnergyJoulesPerKilogram{};
     ShellSpacing spacing = ShellSpacing::uniformMass;
+    // When present, temperatureKelvin is the reference temperature only.
+    std::optional<double> specificEntropyJoulesPerKilogramKelvin{};
 };
 } // namespace derivean::simulation::hydrostatic

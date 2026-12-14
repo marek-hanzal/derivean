@@ -1,5 +1,6 @@
 #include "hydrostatic/fn/Radial.hpp"
 #include "hydrostatic/fn/PhaseBranches.hpp"
+#include "hydrostatic/fn/ShellMaterial.hpp"
 #include "hydrostatic/fn/ShellMechanics.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include <algorithm>
@@ -40,11 +41,12 @@ std::expected<void, RadialError> integrateVolume(RadialIteration& iteration, std
             if (request.constraints.internalEnergyJoules && !std::isfinite(*request.constraints.internalEnergyJoules)) {
                 return std::unexpected(shellError(shell, diagnostics, "Unrepresentable energy constraint in J"));
             }
-            auto material = iteration.input.material(request);
+            auto material = evaluateShellMaterial(iteration, shell, request);
             if (!material) {
-                auto failure = shellError(shell, diagnostics, material.error().reason, RadialFailure::materialFailure);
-                failure.materialError = std::move(material.error());
-                return std::unexpected(std::move(failure));
+                return std::unexpected(std::move(material.error()));
+            }
+            if (request.specificEntropyJoulesPerKilogramKelvin) {
+                shell.temperatureKelvin = *material->temperatureKelvin;
             }
 
             // A constrained equilibrium can lie off the trial isobar. Both half-shell checks must
@@ -145,6 +147,9 @@ std::expected<bool, RadialError> integratePressure(RadialIteration& iteration, s
     if (interior && diagnostics.surfacePressurePascals == 0 && diagnostics.relativeMassError <= tolerance &&
         diagnostics.maximumRelativeComponentMassError <= tolerance && maximumPressureError <= tolerance &&
         maximumBalanceError <= tolerance) {
+        if (auto coverage = checkInteriorFaces(iteration, trials); !coverage) {
+            return std::unexpected(std::move(coverage.error()));
+        }
         return checkPhaseBranches(iteration, trials);
     }
     if (diagnostics.iterations >= iteration.input.maximumIterations) {
@@ -164,16 +169,15 @@ std::expected<bool, RadialError> sweep(RadialIteration& iteration) try {
     }
     ++iteration.solution.diagnostics.iterations;
     std::vector<ShellTrial> trials(iteration.solution.shells.size());
-    if (auto result = integrateVolume(iteration, trials); !result) {
-        const auto& failure = result.error().materialError;
-        if (iteration.phaseReference && failure &&
-            failure->failure == thermodynamics::ThermodynamicFailure::unsupportedState) {
-            // An auxiliary branch leaving coverage supplies no second admissible equilibrium.
-            return finishBranchTrial(iteration);
-        }
-        return std::unexpected(std::move(result.error()));
+    auto result = integrateVolume(iteration, trials).and_then([&] {
+        return integratePressure(iteration, trials);
+    });
+    if (!result && iteration.phaseReference && result.error().materialError &&
+        result.error().materialError->failure == thermodynamics::ThermodynamicFailure::unsupportedState) {
+        // An auxiliary branch leaving coverage supplies no second admissible equilibrium.
+        return finishBranchTrial(iteration);
     }
-    return integratePressure(iteration, trials);
+    return result;
 } catch (const std::bad_alloc&) {
     return std::unexpected(RadialError{RadialFailure::numericalFailure, "Radial sweep allocation failed"});
 } catch (const std::length_error&) {

@@ -11,8 +11,9 @@ namespace derivean::simulation::hydrostatic {
         constraints.internalEnergyJoules =
             world::componentMassKilograms(shell.components) * *layer.specificInternalEnergyJoulesPerKilogram;
     }
-    return {shell.components, std::midpoint(shell.innerMassFraction, shell.outerMassFraction), shell.pressurePascals,
-            shell.temperatureKelvin, constraints};
+    return {shell.components,      std::midpoint(shell.innerMassFraction, shell.outerMassFraction),
+            shell.pressurePascals, shell.temperatureKelvin,
+            constraints,           layer.specificEntropyJoulesPerKilogramKelvin};
 }
 
 [[nodiscard]] std::expected<bool, RadialError> checkPhaseBranches(RadialIteration& iteration,
