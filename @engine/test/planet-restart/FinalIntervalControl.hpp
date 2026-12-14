@@ -4,20 +4,22 @@
 #include "planet-run/service/PlanetRun.hpp"
 
 namespace derivean::engine::test::planetRestart {
-// Independent test initial condition for the final 100 s. Copy the moving k=4 inventory, never
-// mutate a published sample. The reference does not invoke the archive or simulate the intervening ages.
-[[nodiscard]] inline planetRun::Status finalIntervalControl(planetRun::Status status) {
+namespace detail {
+// Independent test initial condition only. Copy the moving inventory and bind all columns to the
+// new source. The reference does not invoke the archive or simulate the intervening ages.
+[[nodiscard]] inline planetRun::Status boundaryControl(planetRun::Status status, std::uint64_t sourceStep,
+                                                       std::uint64_t remainingSteps) {
     constexpr std::uint64_t stepCount = 1'441'551'168'000'000;
     require(status.phase == planetRun::Phase::paused && status.snapshot && status.snapshot->motion &&
                 status.snapshot->sample && status.configuration.stepCount == stepCount &&
-                status.snapshot->sample->time == simulation::time::deepTimeBoundary(4, stepCount).value(),
-            "expected the four-step initial condition for the mode transition");
+                status.snapshot->sample->time == simulation::time::deepTimeBoundary(sourceStep, stepCount).value(),
+            std::format("expected step {} for the mode transition control", sourceStep));
+    const auto time = simulation::time::deepTimeBoundary(stepCount - remainingSteps, stepCount).value();
     const auto& source = *status.snapshot;
     auto fields = std::make_shared<world::MaterialFields>(*source.sample->matter->fields);
-    fields->revision = stepCount;
+    fields->revision = time.step + 1;
     auto matter = std::make_shared<world::MatterSnapshot>(*source.sample->matter);
     matter->fields = fields;
-    const auto time = simulation::time::deepTimeBoundary(stepCount - 1, stepCount).value();
     auto sample =
         std::make_shared<const seededPlanet::Store::Sample>(seededPlanet::Store::Sample{std::move(matter), time, {}});
     auto mechanics = source.mechanics;
@@ -33,5 +35,14 @@ namespace derivean::engine::test::planetRestart {
     status.origin.reset();
     status.targetStep = status.configuration.targetStep = time.step;
     return status;
+}
+} // namespace detail
+
+[[nodiscard]] inline planetRun::Status finalIntervalControl(planetRun::Status status) {
+    return detail::boundaryControl(std::move(status), 4, 1);
+}
+
+[[nodiscard]] inline planetRun::Status finalBoundaryControl(const planetRun::Status& status) {
+    return detail::boundaryControl(status, 1, 0);
 }
 } // namespace derivean::engine::test::planetRestart
