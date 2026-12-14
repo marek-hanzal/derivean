@@ -4,6 +4,7 @@
 #include "material-geometry/fn/BoxBounds.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "terrain-surface/fn/BuildSurfaceTile.hpp"
+#include "terrain-surface/fn/SurfaceVolumePoint.hpp"
 #include "voxel-grid/fn/VoxelBoxLayout.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
 #include <algorithm>
@@ -119,9 +120,9 @@ void appendCells(SurfaceTile& tile, SurfaceGeometry& projection, const world::Lo
                     break;
                 }
                 offsets[axis] = reversed ? edge - 1 - level : level;
-                projection.cells.push_back({static_cast<std::uint8_t>(offsets[0]),
-                                            static_cast<std::uint8_t>(offsets[1]),
-                                            static_cast<std::uint8_t>(offsets[2]), mask, 0, 1});
+                projection.cells.push_back(
+                    {static_cast<std::uint8_t>(offsets[0]), static_cast<std::uint8_t>(offsets[1]),
+                     static_cast<std::uint8_t>(offsets[2]), mask, 0, 1, surfaceVolumePointPlusOne(volume.point)});
             }
         }
     }
