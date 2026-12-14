@@ -12,6 +12,7 @@
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include "world-vector/schema/Vector3Double.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -78,8 +79,12 @@ std::string validateMaterialPoint(const MaterialFields& fields, std::uint32_t po
     if (!(mass > 0) || !std::isfinite(mass) || !std::isfinite(mass / volume) || !(mass / volume > 0)) {
         return "material points require positive finite mass and density";
     }
-    if (!finitePosition(pointProperties(fields, point).velocityMetersPerSecond)) {
-        return "unrepresentable point velocity";
+    const std::array coordinates{momentum.coordinateX, momentum.coordinateY, momentum.coordinateZ};
+    for (const double coordinate : coordinates) {
+        const double velocity = coordinate / mass;
+        if (!std::isfinite(velocity) || (velocity == 0 && coordinate != 0)) {
+            return "unrepresentable point velocity";
+        }
     }
     return {};
 }
