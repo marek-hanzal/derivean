@@ -28,6 +28,15 @@ PlanetControl::Result selectCenter(PlanetControl& planet, View view) {
 }
 
 PlanetControl::Result viewAction(PlanetControl& planet, Rml::ElementDocument& document, const std::string& action) {
+    if (planet.localTerrainActive()) {
+        if (action == "daylight") {
+            if (const auto terrain = planet.localTerrain()) {
+                return planet.setLocalTerrainDaylight(!terrain->daylight);
+            }
+            return std::unexpected("Wait for the local view.");
+        }
+        return std::unexpected("Return to the globe or section to use that control.");
+    }
     auto view = planet.view();
     if (action == "surface") {
         view.section.reset();
@@ -141,6 +150,20 @@ void DiagnosticHud::activate(const std::string& action) {
                 label(*document_, "validation", started.error());
             }
         }
+    } else if (action == "localTerrain") {
+        if (!planet_ || helpVisible_) {
+            return;
+        }
+        if (planet_->localTerrainActive()) {
+            planet_->leaveLocalTerrain();
+            feedback_.clear();
+        } else {
+            const auto result = planet_->enterLocalTerrain();
+            feedback_ = result ? "" : result.error();
+        }
+        dragOrigin_.reset();
+        document_->Focus();
+        updateFeedback();
     } else if (planet_) {
         if (action == "zoomIn" || action == "zoomOut") {
             zoom(action == "zoomIn" ? 1.25 : 0.8);
@@ -158,46 +181,4 @@ void DiagnosticHud::activate(const std::string& action) {
     }
 }
 
-void DiagnosticHud::zoom(double factor) {
-    if (!planet_ || !globeAvailable_) {
-        return;
-    }
-    auto view = planet_->view();
-    auto& magnification = view.section ? view.section->zoom : view.zoom;
-    magnification =
-        std::clamp(magnification * factor, engine::planetView::minimumZoom, engine::planetView::maximumZoom);
-    const auto result = planet_->setView(view);
-    feedback_ = result ? "" : result.error();
-    updateFeedback();
-}
-
-void DiagnosticHud::rotate(double horizontalRadians, double verticalRadians) {
-    if (!planet_ || !globeAvailable_) {
-        return;
-    }
-    auto view = planet_->view();
-    constexpr double halfTurn = std::numbers::pi;
-    view.longitudeRadians = std::remainder(view.longitudeRadians + horizontalRadians, 2 * halfTurn);
-    view.latitudeRadians = std::clamp(view.latitudeRadians + verticalRadians, -halfTurn / 2, halfTurn / 2);
-    const auto result =
-        view.section ? planet_->setSection(std::remainder(view.section->angleRadians + horizontalRadians, 2 * halfTurn))
-                     : planet_->setView(view);
-    feedback_ = result ? "" : result.error();
-    updateFeedback();
-}
-
-void DiagnosticHud::selectPlace(float horizontal, float vertical) {
-    if (!planet_ || !globeAvailable_) {
-        return;
-    }
-    // A queued inspector toggle can change the next projection before this click reaches us.
-    const double density = displayDensityScale_;
-    const auto result = planet_->pickPixel(horizontal * density, vertical * density);
-    feedback_ = result ? "" : result.error();
-    updateFeedback();
-    if (result) {
-        field(*document_, "depth").SetValue("");
-        showInspector(true);
-    }
-}
 } // namespace derivean::application::ui

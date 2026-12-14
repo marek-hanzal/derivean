@@ -8,23 +8,39 @@ namespace derivean::application {
 namespace {
 using nlohmann::json;
 
-std::optional<std::uint64_t> unsignedInteger(const json& value) {
-    if (value.is_number_unsigned() && value <= 9007199254740991ULL) {
-        return value.get<std::uint64_t>();
+template <typename Integer> std::optional<Integer> decimalInteger(const json& value) {
+    const auto& digits = value.get_ref<const std::string&>();
+    if ((digits.size() > 1 && digits.front() == '0') || digits.starts_with("-0")) {
+        return {};
     }
-    if (value.is_string()) {
-        const auto& digits = value.get_ref<const std::string&>();
-        if (digits.size() > 1 && digits.front() == '0') {
-            return {};
-        }
-        std::uint64_t parsed{};
-        const auto* end = digits.data() + digits.size();
-        const auto result = std::from_chars(digits.data(), end, parsed);
-        if (result.ec == std::errc{} && result.ptr == end) {
-            return parsed;
-        }
+    Integer parsed{};
+    const auto* end = digits.data() + digits.size();
+    const auto result = std::from_chars(digits.data(), end, parsed);
+    if (result.ec == std::errc{} && result.ptr == end) {
+        return parsed;
     }
     return {};
+}
+
+bool normalizeInteger(const json& range, json& value) {
+    const bool signedRange = range.at("minimum") < 0;
+    if (value.is_string()) {
+        if (signedRange) {
+            if (const auto parsed = decimalInteger<std::int64_t>(value)) {
+                value = *parsed;
+                return true;
+            }
+        } else if (const auto parsed = decimalInteger<std::uint64_t>(value)) {
+            value = *parsed;
+            return true;
+        }
+        return false;
+    }
+    if (value.is_number_unsigned()) {
+        return value.get<std::uint64_t>() <= range.at("maximum").get<std::uint64_t>();
+    }
+    return signedRange && value.is_number_integer() &&
+           value.get<std::int64_t>() >= range.at("minimum").get<std::int64_t>();
 }
 
 bool finiteNumber(const json& input) {
@@ -32,22 +48,26 @@ bool finiteNumber(const json& input) {
 }
 
 // Only the primitive shapes declared by the native tools are permitted. Normalize
-// unsigned decimal strings before any game command can observe the arguments.
+// decimal integer strings before any game command can observe the arguments.
 bool normalize(const json& property, json& value) {
     if (property.contains("oneOf")) {
-        const auto parsed = unsignedInteger(value);
-        if (!parsed) {
-            return false;
-        }
-        value = *parsed;
-        return true;
+        return normalizeInteger(property.at("oneOf").at(1), value);
     }
     const auto& type = property.at("type");
     if (type == "array") {
-        return value.is_array() && value.size() == property.at("minItems") && std::ranges::all_of(value, finiteNumber);
+        return value.is_array() && value.size() == property.at("minItems") &&
+               std::ranges::all_of(value, [&](json& item) {
+                   return normalize(property.at("items"), item);
+               });
     }
     if (type == "number") {
-        return finiteNumber(value);
+        if (!finiteNumber(value)) {
+            return false;
+        }
+        const auto numeric = value.get<double>();
+        return (!property.contains("minimum") || numeric >= property.at("minimum").get<double>()) &&
+               (!property.contains("maximum") || numeric <= property.at("maximum").get<double>()) &&
+               (!property.contains("exclusiveMinimum") || numeric > property.at("exclusiveMinimum").get<double>());
     }
     if (type == "boolean") {
         return value.is_boolean();
@@ -82,14 +102,18 @@ std::expected<nlohmann::json, std::string> parseMcpArguments(nlohmann::json argu
             }
         }
     }
-    if (arguments.contains("screen")) {
-        if (arguments.contains("positionMeters")) {
-            return std::unexpected("Choose either positionMeters or screen.");
-        }
-        for (const auto& coordinate : arguments.at("screen")) {
-            if (coordinate < 0 || coordinate > 1) {
-                return std::unexpected("Screen coordinates must be between 0 and 1.");
-            }
+    if (schema.contains("minProperties") && arguments.size() < schema.at("minProperties")) {
+        return std::unexpected("Provide at least one view property.");
+    }
+    if (schema.contains("maxProperties") && arguments.size() > schema.at("maxProperties")) {
+        return std::unexpected("Choose exactly one view action.");
+    }
+    if (schema.contains("not")) {
+        const auto& pair = schema.at("not").at("required");
+        const auto& first = pair.at(0).get_ref<const std::string&>();
+        const auto& second = pair.at(1).get_ref<const std::string&>();
+        if (arguments.contains(first) && arguments.contains(second)) {
+            return std::unexpected("Choose either " + first + " or " + second + ".");
         }
     }
     return arguments;

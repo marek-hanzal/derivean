@@ -27,6 +27,7 @@
             <button id="zoomOut">−</button><button id="zoomIn">+</button>
             <button id="resetView" class="quiet">Reset</button>
             <button id="daylight" class="quiet">Daylight</button>
+            <button id="localTerrain" class="quiet">Local terrain [V]</button>
         </div>
         <div id="legend">
             <div id="legendTitle" class="caption"></div>
@@ -34,6 +35,7 @@
             <div id="colors" class="line"></div>
             <div class="split number"><div id="low"></div><div id="middle"></div><div id="high"></div></div>
         </div>
+        <div id="localTerrainStatus" class="caption"></div>
         <div id="feedback"></div>
     </div>
 
@@ -162,6 +164,12 @@
             <div class="split"><div>Zoom</div><span>Wheel / + −</span></div>
             <div class="split"><div>Daylight</div><span>D</span></div>
             <div class="split"><div>Reset camera</div><span>R</span></div>
+        </div>
+        <div class="group">
+            <div class="split"><div>Local terrain</div><span>V</span></div>
+            <div class="split"><div>Pan local terrain</div><span>Shift + Drag / Arrows</span></div>
+            <div class="split"><div>Return to globe or section</div><span>Esc / V</span></div>
+            <div class="note">Select a place, then press V. Drag to orbit and view the terrain from the side. Zoom in to see individual 0.125 m voxels. Click a face to select it.</div>
         </div>
         <div class="group">
             <div class="split"><div>Surface / section</div><span>S</span></div>

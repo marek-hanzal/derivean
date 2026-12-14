@@ -174,18 +174,6 @@ SectionInequality preciseSectionInequality(const BoundaryPlane& boundary, Vector
     return result;
 }
 
-SectionInequality preciseCartesianInequality(const std::array<Vector3Double, 3>& face, Vector3Double origin,
-                                             int interiorOrientation) {
-    const Vector3Double across{1, 0, 0};
-    const int exponent = commonExponent({face[0], face[1], face[2], origin, across});
-    const auto normal =
-        exactNormal(relativePosition(face[1], face[0], exponent), relativePosition(face[2], face[0], exponent));
-    const auto coefficientScale = relativePosition(across, {}, exponent)[0];
-    const auto offset = projection(normal, relativePosition(origin, face[0], exponent));
-    return scaledInequality({offset, normal[0] * coefficientScale, normal[1] * coefficientScale},
-                            normal[2] * coefficientScale, interiorOrientation);
-}
-
 bool containsPosition(const MaterialVolume& volume, Vector3Double position) {
     const auto& corners = volume.cornersMeters;
     const auto orientation = side(corners[0], corners[1], corners[2], corners[3]);

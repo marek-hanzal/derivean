@@ -2,6 +2,7 @@
 #include "planet-run/service/PlanetRun.hpp"
 #include "planet-storage/schema/Operation.hpp"
 #include "planet-view/fn/PlanetView.hpp"
+#include "planet/schema/LocalTerrainFrame.hpp"
 #include <SDL3/SDL_rect.h>
 
 namespace derivean::application {
@@ -15,5 +16,6 @@ struct PlanetFrame {
     double aspectRatio = 1.6;
     bool inspectorVisible = false;
     std::optional<engine::planetStorage::Operation> storageOperation;
+    std::shared_ptr<const LocalTerrainFrame> localTerrain{};
 };
 } // namespace derivean::application

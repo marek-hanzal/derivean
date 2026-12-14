@@ -1,6 +1,7 @@
 #include "mcp/fn/DescribePlanet.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "mcp/constant/PlanetLayers.hpp"
+#include "mcp/fn/DescribeLocalTerrain.hpp"
 #include "mcp/fn/DescribeReading.hpp"
 #include "mcp/schema/McpTools.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
@@ -136,9 +137,20 @@ nlohmann::json describePlanet(const engine::planetRun::Status& status, const eng
     return data;
 }
 
-nlohmann::json describePlanetFrame(const PlanetFrame& frame) {
+nlohmann::json describePlanetFrame(const PlanetFrame& frame, std::optional<std::uint64_t> frameNumber) {
     auto data = describePlanet(frame.status, frame.view);
     data["inspectorVisible"] = frame.inspectorVisible;
+    if (frame.localTerrain) {
+        if (frameNumber) {
+            data["frameNumber"] = std::to_string(*frameNumber);
+        }
+        data["localTerrain"] = describeLocalTerrain(*frame.localTerrain);
+        data["aspectRatio"] = frame.aspectRatio;
+        data["viewport"] = {{"x", frame.viewport.x},
+                            {"y", frame.viewport.y},
+                            {"width", frame.viewport.w},
+                            {"height", frame.viewport.h}};
+    }
     if (frame.projection) {
         data["aspectRatio"] = frame.aspectRatio;
         if (frame.projection->section) {
@@ -166,9 +178,12 @@ nlohmann::json describePlanetState(const McpTools& tools) {
     data["inspectorVisible"] = tools.planet.inspectorVisible();
     if (status.snapshot) {
         addTotals(data, *status.snapshot->sample->matter->fields);
+        if (const auto local = tools.planet.localTerrain()) {
+            data["localTerrain"] = describeLocalTerrain(*local);
+        }
         const auto* frame = tools.planet.presented();
         if (frame && frame->status.runIdentity == status.runIdentity && frame->status.snapshot) {
-            data["presented"] = describePlanetFrame(*frame);
+            data["presented"] = describePlanetFrame(*frame, tools.planet.presentedFrameNumber());
         }
     }
     return data;
