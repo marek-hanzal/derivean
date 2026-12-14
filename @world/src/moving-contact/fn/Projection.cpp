@@ -1,0 +1,122 @@
+#include "moving-contact/fn/Projection.hpp"
+#include "moving-contact/constant/ContactAxes.hpp"
+#include "moving-contact/fn/SweptContact.hpp"
+#include <algorithm>
+#include <limits>
+
+namespace derivean::world::moving {
+namespace {
+DirectedSegment segment(const CornerPaths& paths, Edge edge, std::size_t time) {
+    return {paths[edge[0]][time], paths[edge[1]][time]};
+}
+
+// Each coefficient is a positive combination of endpoint triple products.
+// A sign disagreement just sends the axis to the exact polynomial test.
+bool consistent(const CornerPaths& paths, ContactAxis axis, Edge offset, bool allowBoundary, int& direction) {
+    for (unsigned choice : {7, 0, 1, 2, 3, 4, 5, 6}) {
+        const int sign =
+            orientationSign(segment(paths, axis.first, choice & 1), segment(paths, axis.second, (choice >> 1) & 1),
+                            segment(paths, offset, choice >> 2));
+        if (sign == 0) {
+            if (choice == 7 && !allowBoundary) {
+                return false;
+            }
+        } else if (direction == -sign) {
+            return false;
+        } else {
+            direction = sign;
+        }
+    }
+    return true;
+}
+
+bool separates(const CornerPaths& paths, ContactAxis axis, bool knownTouch) {
+    int direction = 0;
+    for (std::size_t from = 0; from < 4; ++from) {
+        if (axis.representative(from) != from) {
+            continue;
+        }
+        for (std::size_t to = 4; to < 8; ++to) {
+            if (axis.representative(to) != to) {
+                continue;
+            }
+            if (knownTouch && paths[from] == paths[to]) {
+                continue;
+            }
+            if (!consistent(paths, axis, {from, to}, knownTouch, direction)) {
+                return false;
+            }
+        }
+    }
+    return direction != 0;
+}
+
+bool regular(const Cubic& values, int sign, unsigned depth) {
+    if (values.front().sign() != sign || values.back().sign() != sign) {
+        return false;
+    }
+    if (values[1].sign() != -sign && values[2].sign() != -sign) {
+        return true;
+    }
+    return depth > 0 && regular(halfInterval(values, false), sign, depth - 1) &&
+           regular(halfInterval(values, true), sign, depth - 1);
+}
+} // namespace
+
+Cubic projectedDistance(const CornerPaths& paths, ContactAxis axis, Edge offset) {
+    int exponent = std::numeric_limits<int>::max();
+    for (auto edge : {axis.first, axis.second, offset}) {
+        for (auto index : edge) {
+            exponent = std::min(exponent, commonExponent({paths[index][0], paths[index][1]}));
+        }
+    }
+    const auto difference = [&](Edge edge, std::size_t time) {
+        return relativePosition(paths[edge[1]][time], paths[edge[0]][time], exponent);
+    };
+    const auto first = difference(axis.first, 0), second = difference(axis.second, 0);
+    const auto lastFirst = difference(axis.first, 1), lastSecond = difference(axis.second, 1);
+    const auto start = difference(offset, 0), end = difference(offset, 1);
+    const auto initial = exactNormal(first, second), final = exactNormal(lastFirst, lastSecond);
+    auto mixed = exactNormal(first, lastSecond);
+    const auto other = exactNormal(lastFirst, second);
+    for (std::size_t coordinate = 0; coordinate < mixed.size(); ++coordinate) {
+        mixed[coordinate] += other[coordinate];
+    }
+    return {3 * projection(initial, start), projection(initial, end) + projection(mixed, start),
+            projection(final, start) + projection(mixed, end), 3 * projection(final, end)};
+}
+
+Cubic halfInterval(const Cubic& values, bool right) {
+    const auto& first = values[right ? 3 : 0];
+    const auto& second = values[right ? 2 : 1];
+    const auto& third = values[right ? 1 : 2];
+    const auto& fourth = values[right ? 0 : 3];
+    // Exact de Casteljau at one half, scaled by eight.
+    Cubic result{8 * first, 4 * (first + second), 2 * (first + 2 * second + third),
+                 first + 3 * (second + third) + fourth};
+    if (right) {
+        std::ranges::reverse(result);
+    }
+    return result;
+}
+
+bool preservesOrientation(const MaterialVolume& start, const MaterialVolume& end) {
+    CornerPaths paths{};
+    for (std::size_t corner = 0; corner < 4; ++corner) {
+        paths[corner] = {start.cornersMeters[corner], end.cornersMeters[corner]};
+    }
+    constexpr Edge offset{0, 3};
+    constexpr auto axis = contactAxes.front();
+    const int sign =
+        orientationSign(segment(paths, axis.first, 0), segment(paths, axis.second, 0), segment(paths, offset, 0));
+    int direction = sign;
+    return sign != 0 && (consistent(paths, axis, offset, false, direction) ||
+                         regular(projectedDistance(paths, axis, offset), sign, std::numeric_limits<double>::digits));
+}
+
+bool separatedThroughout(const CornerPaths& paths, bool knownTouch) {
+    return std::ranges::any_of(contactAxes, [&](ContactAxis axis) {
+        return separates(paths, axis, knownTouch);
+    });
+}
+} // namespace derivean::world::moving
