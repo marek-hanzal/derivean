@@ -1,7 +1,9 @@
 #include "planet-run/schema/PlanetModel.hpp"
 #include "matter-field/fn/MaterialField.hpp"
+#include "planet-interval/fn/RecordCommittedInterval.hpp"
 #include "planet-run/fn/CheckConfiguration.hpp"
 #include "planet-run/fn/CompositionRefinement.hpp"
+#include "planet-run/fn/GravitationalRemapAllowance.hpp"
 #include "planet-run/fn/PlanetDerivation.hpp"
 #include "planet-run/fn/RefinedPlanetLayers.hpp"
 #include "planet-run/schema/PlanetBindings.hpp"
@@ -11,10 +13,13 @@
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include <cmath>
 #include <limits>
+#include <optional>
 
 namespace derivean::engine::planetRun {
 namespace {
-PlanetModel::Result describe(Snapshot state) {
+PlanetModel::Result describe(Snapshot state, const Snapshot* previous = nullptr,
+                             const execution::ExecutionCounts& counts = {},
+                             std::optional<double> remapAllowanceJoules = std::nullopt) {
     const auto& matter = state.sample->matter;
     const auto count = matter->fields->extents.size();
     if (!state.material.belongsTo(matter->fields) || state.material.size() != count ||
@@ -27,11 +32,16 @@ PlanetModel::Result describe(Snapshot state) {
         return std::unexpected(std::move(reference.error()));
     }
     state.reference = std::move(*reference);
-    return std::make_shared<const Snapshot>(std::move(state));
+    auto snapshot = std::make_shared<Snapshot>(std::move(state));
+    if (previous) {
+        planetInterval::recordCommittedInterval(*previous, *snapshot, counts, remapAllowanceJoules);
+    }
+    return snapshot;
 }
 
 PlanetModel::Result describeRefinement(const Snapshot& base, seededPlanet::Store::View sample,
-                                       simulation::gravity::GravityView field, const PlanetBindings& derived) {
+                                       simulation::gravity::GravityView field, const PlanetBindings& derived,
+                                       const execution::ExecutionCounts& counts) {
     if (!derived.material || !derived.gravity) {
         return std::unexpected("Missing required S04 or S05 result for the refined inventory");
     }
@@ -51,7 +61,8 @@ PlanetModel::Result describeRefinement(const Snapshot& base, seededPlanet::Store
                      std::move(*layers),
                      {},
                      base.version,
-                     base.initialPointCount});
+                     base.initialPointCount},
+                    &base, counts, gravitationalRemapAllowanceJoules(base.mechanics.potentialEnergyJoules));
 }
 } // namespace
 
@@ -151,7 +162,7 @@ PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation:
             candidate.extents.size() - pointCount < compositionInterfaceOwners) {
             return std::unexpected("Planet refinement must partition both sides of one composition interface");
         }
-        return describeRefinement(base, std::move(sample), std::move(*field), attempt.bindings);
+        return describeRefinement(base, std::move(sample), std::move(*field), attempt.bindings, attempt.counts);
     }
 
     // The S09e no-flux projection copies its validated fields verbatim. Check the S04 inputs and S05 source
@@ -165,10 +176,9 @@ PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation:
     if (auto same = seededPlanet::verifyGravitySources(*base.mechanics.field, **field); !same) {
         return std::unexpected(std::move(same.error()));
     }
-    auto next = base;
-    next.sample = std::move(sample);
+    Snapshot next{base, std::move(sample)};
     next.material.source = next.sample->matter->fields;
     next.mechanics.field = std::move(*field);
-    return describe(std::move(next));
+    return describe(std::move(next), &base, attempt.counts);
 }
 } // namespace derivean::engine::planetRun

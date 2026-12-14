@@ -39,14 +39,13 @@ bool drawFlightTerrain(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* c
         return SDL_SetError("Flight draw requires a valid projection, viewport and matching committed revision");
     }
     auto& resources = graphics.voxelTerrainResources();
-    const bool native = terrain.native && !terrain.native->faces.empty();
+    resources.local().clear();
     auto* depthTarget = graphics.prepareDepthTarget(widthPixels, heightPixels);
     auto* pipeline =
         graphics.acquireCachedGraphicsPipeline("flight/exterior", graphics.swapchainFormat(), [&](SDL_GPUDevice*) {
             return createPipeline(graphics);
         });
-    if (!depthTarget || !pipeline || !resources.flight().update(handle, terrain, view, widthPixels, heightPixels) ||
-        !resources.updateNative(handle, terrain.native)) {
+    if (!depthTarget || !pipeline || !resources.flight().update(handle, terrain, view, widthPixels, heightPixels)) {
         return false;
     }
     auto* pass = beginOpaquePass(commands, image, depthTarget, DepthOrder::nearAtOne);
@@ -72,7 +71,6 @@ bool drawFlightTerrain(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* c
         SDL_DrawGPUPrimitives(pass, 3, buffer.count, 0, 0);
     }
     SDL_EndGPURenderPass(pass);
-    return !native ||
-           compositeFlightVoxels(graphics, commands, image, widthPixels, heightPixels, view, terrain.native, lighting);
+    return compositeFlightVoxels(graphics, commands, image, widthPixels, heightPixels, view, terrain, lighting);
 }
 } // namespace derivean::render

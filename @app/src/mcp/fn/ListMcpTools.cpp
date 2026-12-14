@@ -41,6 +41,19 @@ json definitions() {
         layer["enum"].push_back(entry.second);
     }
     add("game_get_state", "Read worldAvailable, the committed sample, requested target and last presented image.");
+    const json previousDiagnosticsCursor{
+        {"type", "object"},
+        {"additionalProperties", false},
+        {"required", {"runIdentity", "revision", "timeMode"}},
+        {"properties",
+         {{"runIdentity", integer},
+          {"revision", integer},
+          {"timeMode", {{"type", "string"}, {"enum", {"deepTime", "dayTime"}}}}}},
+        {"description", "Optional cursor returned by the preceding diagnostic read on this game instance."}};
+    add("game_get_planet_diagnostics",
+        "Read the current committed inventory and latest confirmed physical interval. "
+        "Pass the prior cursor as previous to detect any gap. This does not advance the run.",
+        {{"previous", previousDiagnosticsCursor}}, true);
     add("game_screenshot",
         "Save the submitted image and its own sample identity. Open the local PNG before reading state.");
     auto& start =

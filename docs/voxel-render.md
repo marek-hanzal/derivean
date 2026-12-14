@@ -78,3 +78,78 @@ leaving the local mode releases the old device resources. The application
 keeps ownership of frame submission and capture. Slang compiles both shaders
 at build time for Metal or D3D12 and the resource table embeds them in the
 executable.
+
+## Perspective flight
+
+[FlightPass](../@render/src/voxel-render/fn/FlightPass.cpp) uses the submitted
+flight camera and its drawable rectangle. The native-only entry point also
+works without distant data. Perspective rays use the camera's right, up and
+forward vectors. At positive forward distance `d`, the clip divisor is `d`.
+The vertical scale is the reciprocal of the half-angle tangent. Multiply by
+the viewport height divided by its width for the horizontal scale. The
+rectangle's top left is applied by the viewport and scissor, once.
+
+For near and far distances `n` and `f`, the only affine clip numerator
+that maps the near plane to 1 and the far plane to 0 is
+`n(f − d)/(f − n)`. Both passes clear D32 to zero and keep greater or
+equal depth. This uses the distribution of floating-point depth described
+by Nathan Reed in [Visualizing Depth Precision](https://developer.nvidia.com/blog/visualizing-depth-precision/).
+For an interior normal binary32 depth, a relative storage error of at most
+2⁻²⁴ translates to approximately `d × (1 − d/f) × 2⁻²⁴` metres to first
+order. At 8192 m this contribution is below 0.49 mm. Vertex arithmetic,
+raster coverage and the physical accuracy of S01 are separate errors.
+The perspective fragment shader evaluates the specular direction at the
+actual surface point. Both flight passes use the S09b radiance response.
+
+### Exterior precision and reuse
+
+Each visible exterior region supplies true 3D triangles, with outward
+normals and a point binding into the matching S04 column. The material of
+one point uses the same component ranking as a single exposed voxel patch.
+An instance takes 80 bytes including its three regional corners and two
+material texels. The camera translation subtracts the working origin in
+binary64. On a large interface close to the eye, even the regional
+coordinates can lose a visible feature before that translation.
+
+[ClipFlightRegion](../@render/src/voxel-render/fn/ClipFlightRegion.cpp)
+estimates this cancellation using four binary32 epsilons times the largest
+regional coordinate magnitude. Multiply by the focal length in pixels
+and the maximum corner ray length per unit forward depth, then divide by
+the larger of the near distance and the distance to the region box divided
+by that ray length. The factor four allows for the two component roundings
+and their addition. This is a conservative screening estimate, with an
+eighth of a pixel reserved for cancellation. Above it, clip the original
+triangle to the frustum in eye-relative binary64 before casting. Use the
+[credited Sutherland and Hodgman algorithm](credits.md#geometry-and-numerical-methods)
+with the inside endpoint first on shared edges and a 16-epsilon guard
+band around the GPU clip planes. The resulting triangles still lie on the
+source interface.
+
+[FlightResources](../@render/src/voxel-render/service/FlightResources.cpp)
+retains just the latest selected products. Reuse an immutable region only
+when the coverage builder retained its identity, including geometry, point
+bindings and optical inputs. Clipped buffers also depend on eye, basis,
+frustum and viewport. A change to light alone only affects uniforms.
+The resident payload limit is 256 MiB and the exterior has at most 16384
+region buffers. The optional second D32 and the native payload count
+against this limit. The device's existing primary D32, transfer staging
+and driver allocations are additional. During replacement, old and new
+sets can coexist and SDL may defer resource release until queued draws
+finish. An error stops submission of the replacement as a complete frame.
+
+### Coverage at a native boundary
+
+Draw the complete selected exterior first, including internal passages and
+disconnected volumes. Preserve its depth. Native faces use a second
+reversed D32 for their own ordering. A point-sampled comparison against
+the exterior rejects a native fragment when the nearest true surface
+along that ray is more than one voxel diagonal in front of it. Compare
+at the same physical pixel by multiplying the fragment's drawable position
+by the reciprocal target dimensions. Leave both actual depths unchanged.
+The allowance comes from the one-way [native face bound](voxel-grid.md#geometric-error).
+It is a display rule limiting the tolerated axial disagreement along a
+ray. The bound proves proximity to some interface, and does not guarantee
+a matching intersection along a grazing ray. At such a disagreement the
+foreground exterior can remain visible. Pixels with no native fragment
+retain their true exterior, including subvoxel details. The renderer never
+extends an edge, caps a hole or advances a time sample.

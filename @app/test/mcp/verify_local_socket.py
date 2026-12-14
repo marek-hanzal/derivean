@@ -42,6 +42,28 @@ def verify_storage_refusals(client, schemas):
     client.call("game_save_planet", expect_error=True)
 
 
+def verify_diagnostics_discovery(client, schemas):
+    tool = "game_get_planet_diagnostics"
+    schema = schemas[tool]
+    assert "required" not in schema and set(schema["properties"]) == {"previous"}, schema
+    previous = schema["properties"]["previous"]
+    keys = {"runIdentity", "revision", "timeMode"}
+    assert previous["type"] == "object" and previous["additionalProperties"] is False, previous
+    assert set(previous["properties"]) == set(previous["required"]) == keys, previous
+    assert previous["properties"]["timeMode"]["enum"] == ["deepTime", "dayTime"], previous
+    assert previous["properties"]["runIdentity"]["oneOf"] == previous["properties"]["revision"]["oneOf"]
+
+    cursor = {"runIdentity": MAXIMUM, "revision": 1, "timeMode": "deepTime"}
+    expected = {"worldAvailable": False, "continuity": {"status": "gap", "reason": "noWorld"},
+                "lastInterval": {"availability": "unavailable", "reason": "noWorld"}}
+    assert client.call(tool) == client.call(tool, {"previous": cursor}) == expected
+    for invalid in (None, [], {}, {"runIdentity": "1", "revision": "1"}, {**cursor, "extra": False},
+                    {**cursor, "runIdentity": str(2**64)}, {**cursor, "revision": "01"},
+                    {**cursor, "revision": 2**53}, {**cursor, "timeMode": "unknown"}):
+        client.call(tool, {"previous": invalid}, expect_error=True)
+    client.call(tool, cursor, expect_error=True)
+
+
 def verify_discovery(binary):
     invalid = subprocess.run([binary, "--headless"], capture_output=True, timeout=5,
                              env=dict(os.environ, SDL_VIDEO_DRIVER="invalid"))
@@ -73,6 +95,7 @@ def verify_discovery(binary):
             assert client.request("tools/list")["error"]["code"] == -32000
             schemas = discover(client)
             verify_storage_refusals(client, schemas)
+            verify_diagnostics_discovery(client, schemas)
             for name, arguments in (("game_get_state", []), ("game_screenshot", None), ("game_pause", 42)):
                 response = client.request("tools/call", {"name": name, "arguments": arguments})
                 assert response["error"]["code"] == -32602, response
@@ -154,7 +177,7 @@ def verify_start(binary, headless, inspect):
                 message = result["content"][0]["text"]
                 assert result["isError"] and "no planet" in message and "structuredContent" not in result
                 assert "Unknown game tool" in message and "tools/list" in message and "game_start_planet" not in message
-            handled_without_run = {"game_get_state", "game_screenshot", "game_start_planet",
+            handled_without_run = {"game_get_state", "game_get_planet_diagnostics", "game_screenshot", "game_start_planet",
                                    "game_save_planet", "game_load_planet"}
             for name in NATIVE_TOOLS - handled_without_run:
                 result = client.request("tools/call", {"name": name})["result"]

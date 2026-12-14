@@ -1,7 +1,9 @@
 #include "voxel-render/fn/PrepareFlightTerrain.hpp"
 #include "terrain-detail/schema/Coverage.hpp"
 #include "voxel-material/fn/SelectVoxelMaterial.hpp"
+#include "voxel-render/fn/PrepareFlightPages.hpp"
 #include "voxel-render/fn/PrepareVoxelTerrain.hpp"
+#include "voxel-render/fn/VoxelAtlas.hpp"
 #include "voxel-stream/schema/Frame.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
@@ -44,7 +46,7 @@ std::expected<std::shared_ptr<const FlightRegion>, std::string> prepareRegion(
             if (!selected) {
                 return std::unexpected(selected.error());
             }
-            if (!*selected) {
+            if (!*selected || !validTexture((**selected).texture)) {
                 return std::unexpected("Flight terrain surface has no optical material");
             }
             material->second = (**selected).texture;
@@ -87,7 +89,8 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> prepareNative(co
 
 std::expected<std::shared_ptr<const FlightTerrain>, std::string> prepareFlightTerrain(
     const engine::terrainDetail::Coverage& coverage, std::span<const std::size_t> visibleRegions,
-    const engine::voxelStream::Frame* nativeFrame, const FlightTerrain* previous) {
+    const engine::voxelStream::Frame* nativeFrame, const FlightTerrain* previous,
+    std::span<const FlightTile> surfaceTiles) {
     const auto& source = coverage.source;
     if (!source.matter || !source.matter->fields || !source.material ||
         source.matter->fields->revision != source.revision.revision ||
@@ -129,6 +132,9 @@ std::expected<std::shared_ptr<const FlightTerrain>, std::string> prepareFlightTe
             return std::unexpected(prepared.error());
         }
         terrain->native = std::move(*prepared);
+    }
+    if (const auto pages = prepareFlightPages(*terrain, coverage, surfaceTiles, nativeFrame, previous); !pages) {
+        return std::unexpected(pages.error());
     }
     return terrain;
 }
