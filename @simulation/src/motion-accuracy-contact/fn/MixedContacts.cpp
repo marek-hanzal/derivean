@@ -1,13 +1,18 @@
 #include "motion-accuracy-contact/fn/MixedContacts.hpp"
 #include "material-geometry/fn/BoxBounds.hpp"
+#include "material-geometry/fn/Orientation.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter-contact/fn/ContactPolygon.hpp"
 #include "matter-contact/fn/ReadMatterContacts.hpp"
 #include "matter-field/fn/ExactMaterialField.hpp"
 #include "matter-field/fn/MaterialField.hpp"
 #include "matter-field/fn/UniformComponentDensities.hpp"
-#include "planet-motion/fn/MotionVelocities.hpp"
+#include "matter-section/fn/ExactPlaneGeometry.hpp"
+#include "planet-motion-mesh/fn/ConnectMotion.hpp"
 #include "planet-motion/schema/MotionLimits.hpp"
+#include "refinement-numerics/fn/OutwardRounding.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <span>
@@ -22,35 +27,72 @@ bool varying(const CornerVectors& velocities) {
     });
 }
 
-// Local velocity scale in m/s. Its difference form excludes the bulk frame velocity.
-double velocitySpan(const CornerVectors& first, const CornerVectors& second) {
-    auto lower = first.front();
-    auto upper = lower;
-    for (const auto* owner : {&first, &second}) {
-        for (const auto velocity : *owner) {
-            for (const auto axis : world::coordinateAxes) {
-                lower.*axis = std::min(lower.*axis, velocity.*axis);
-                upper.*axis = std::max(upper.*axis, velocity.*axis);
+// A joined face has the same three nodal velocities. A distinct contact needs at least three
+// coplanar corners of another owner. Leave positive area and both traces to S09d.
+bool potentialContact(const world::MatterSnapshot& matter, const MotionMesh& mesh, std::uint32_t point) {
+    const auto& volume = matter.fields->extents[point];
+    for (std::size_t opposite = 0; opposite < volume.cornersMeters.size(); ++opposite) {
+        if (mesh.neighbors[point][opposite]) {
+            continue;
+        }
+        const auto& corners = volume.cornersMeters;
+        const std::array face{corners[(opposite + 1) % 4], corners[(opposite + 2) % 4], corners[(opposite + 3) % 4]};
+        const auto bounds = world::volumeBounds({{face[0], face[1], face[2], face[0]}});
+        const auto side = [&](Vector3Double position) {
+            return std::ranges::find(face, position) != face.end()
+                       ? 0
+                       : world::orientationSign({face[0], face[1]}, {face[0], face[2]}, {face[0], position});
+        };
+        const auto interior = side(corners[opposite]);
+        for (const auto other : world::closedCandidates(matter, bounds)) {
+            const auto& adjacent = matter.fields->extents[other];
+            if (other == point || !world::boxesOverlap(bounds, volumeBounds(adjacent), true)) {
+                continue;
+            }
+            unsigned onPlane = 0;
+            for (const auto corner : adjacent.cornersMeters) {
+                const auto direction = side(corner);
+                if (direction == interior) {
+                    onPlane = 0;
+                    break;
+                }
+                onPlane += direction == 0;
+            }
+            if (onPlane == 3) {
+                return true;
             }
         }
     }
-    const auto difference = subtractVectors(upper, lower);
-    return std::hypot(difference.coordinateX, difference.coordinateY, difference.coordinateZ);
+    return false;
 }
 
-std::expected<Vector3Double, std::string> velocityAtVertex(const world::MaterialFields& fields,
-                                                           const CornerVectors& velocities, std::uint32_t point,
-                                                           Vector3Double position, const world::ExactPosition& exact) {
-    const auto& corners = fields.extents[point].cornersMeters;
-    const auto found = std::ranges::find(corners, position);
-    if (found != corners.end() && world::exactMaterialFieldPosition(position) == exact) {
-        return velocities[static_cast<std::size_t>(found - corners.begin())];
+// Use the very same nodal velocities as the next drift. Partial contact vertices can be
+// non-binary intersections of face edges, so retain all barycentric weights as exact fractions.
+world::ExactPosition velocityAtVertex(const world::MaterialVolume& owner, const CornerVectors& velocities,
+                                      const world::ExactPosition& position) {
+    std::array<world::ExactPosition, 4> corners;
+    for (std::size_t corner = 0; corner < corners.size(); ++corner) {
+        corners[corner] = world::exactMaterialFieldPosition(owner.cornersMeters[corner]);
+        if (corners[corner] == position) {
+            return world::exactMaterialFieldPosition(velocities[corner]);
+        }
     }
-    const auto trace = world::sampleExactMaterialField(fields, point, exact);
-    if (!trace || !trace->velocityMetersPerSecond) {
-        return std::unexpected(trace ? "undefined contact velocity" : trace.error());
+    const auto offset = [&](std::size_t corner) {
+        return world::faceDifference(corners[corner], corners[0]);
+    };
+    const auto origin = world::exactMaterialFieldPosition(velocities[0]);
+    auto result = origin;
+    for (std::size_t corner = 1; corner < corners.size(); ++corner) {
+        const auto normal = world::faceCrossProduct(offset(corner % 3 + 1), offset((corner + 1) % 3 + 1));
+        const world::ExactMaterialFieldNumber weight =
+            world::faceDotProduct(normal, world::faceDifference(position, corners[0])) /
+            world::faceDotProduct(normal, offset(corner));
+        const auto increment = world::faceDifference(world::exactMaterialFieldPosition(velocities[corner]), origin);
+        for (std::size_t axis = 0; axis < result.size(); ++axis) {
+            result[axis] += weight * increment[axis];
+        }
     }
-    return *trace->velocityMetersPerSecond;
+    return result;
 }
 
 std::expected<void, std::string> inspectContact(std::vector<MixedContact>& output,
@@ -62,38 +104,33 @@ std::expected<void, std::string> inspectContact(std::vector<MixedContact>& outpu
     if (second < first && varying(velocities[second])) {
         return {};
     }
-    if (!world::hasOnlyNonMassGradients(world::pointFieldGradients(*contacts.fields, second))) {
-        return std::unexpected("mixed contact requires affine velocity on both sides");
-    }
-    double closing = 0;
-    double opening = 0;
-    for (std::size_t vertex = 0; vertex < patch.polygonMeters.size(); ++vertex) {
+    const auto& polygon = contacts.exactPolygonsMeters[index];
+    const auto normal = world::twiceContactAreaVector(polygon);
+    world::ExactMaterialFieldNumber closing = 0;
+    world::ExactMaterialFieldNumber opening = 0;
+    for (const auto& vertex : polygon) {
         const auto read = [&](std::uint32_t point) {
-            return velocityAtVertex(*contacts.fields, velocities[point], point, patch.polygonMeters[vertex],
-                                    contacts.exactPolygonsMeters[index][vertex]);
+            return velocityAtVertex(contacts.fields->extents[point], velocities[point], vertex);
         };
-        const auto left = read(first);
-        const auto right = read(second);
-        if (!left || !right) {
-            return std::unexpected(!left ? left.error() : right.error());
-        }
-        const double rate = computeDotProduct(subtractVectors(*left, *right), patch.outwardUnitNormal);
-        if (!std::isfinite(rate)) {
-            return std::unexpected("unrepresentable normal contact speed");
-        }
+        // The common normal magnitude cancels from the dimensionless error. Do the sign tests
+        // before rounding the normal or subtracting a large shared tangential velocity.
+        const auto rate = world::faceDotProduct(world::faceDifference(read(first), read(second)), normal);
         closing = std::max(closing, rate);
-        opening = std::max(opening, -rate);
+        opening = std::max(opening, world::ExactMaterialFieldNumber(-rate));
     }
-    // Distance in the maximum norm to either one-sign cone. See docs/motion-adapt.md.
-    const double opposite = std::min(closing, opening);
+    const auto& opposite = std::min(closing, opening);
     if (opposite > 0) {
-        const double scale = velocitySpan(velocities[first], velocities[second]);
-        if (!(scale > 0 && std::isfinite(scale))) {
-            return std::unexpected("unrepresentable contact velocity span");
+        // Distance to the nearest single-sign normal trace, relative to its range. See docs/planet-adaptation.md.
+        const auto error = refinement::finiteOutwardBound(opposite / (closing + opening), true);
+        if (!error) {
+            return std::unexpected("unrepresentable relative normal contact error");
         }
-        const double error = opposite / scale;
-        if (error > MotionLimits{}.maximumRelativeError) {
-            output.push_back({first, second, opposite, error});
+        if (*error > MotionLimits{}.maximumRelativeError) {
+            const double speed = world::roundFaceRoot(opposite * opposite / world::faceDotProduct(normal, normal));
+            if (!(speed > 0 && std::isfinite(speed))) {
+                return std::unexpected("unrepresentable opposing normal speed");
+            }
+            output.push_back({first, second, speed, *error});
         }
     }
     return {};
@@ -103,24 +140,26 @@ std::expected<void, std::string> inspectContact(std::vector<MixedContact>& outpu
 std::expected<std::vector<MixedContact>, std::string> mixedContacts(const world::MatterView& matter,
                                                                     std::stop_token cancellation) {
     const auto& fields = *matter->fields;
-    // Two uniform traces have a constant normal rate on every common polygon.
-    if (fields.fieldGradients.empty()) {
+    // A resting inventory remains at rest under node sharing. For moving owners, use the canonical
+    // velocities after sharing even when all incoming traces were individually uniform.
+    if (fields.fieldGradients.empty() && std::ranges::all_of(fields.momentumKilogramMetersPerSecond, [](auto momentum) {
+            return momentum == Vector3Double{};
+        })) {
         return {};
     }
-    const auto velocities = motionVelocities(fields);
-    if (!velocities) {
-        return std::unexpected(velocities.error().reason);
+    const auto mesh = connectMotion(fields);
+    if (!mesh) {
+        return std::unexpected(mesh.error().reason);
     }
     std::vector<MixedContact> output;
-    for (const auto& range : fields.fieldGradientRanges) {
-        const auto point = range.point;
+    for (std::uint32_t point = 0; point < fields.extents.size(); ++point) {
         if (cancellation.stop_requested()) {
             return std::unexpected("motion contact inspection cancelled");
         }
         if (!world::hasOnlyNonMassGradients(world::pointFieldGradients(fields, point))) {
             return std::unexpected(std::format("owner {} has no affine velocity guarantee for contact", point));
         }
-        if (!varying((*velocities)[point])) {
+        if (!varying(mesh->velocities[point]) || !potentialContact(*matter, *mesh, point)) {
             continue;
         }
         const auto contacts = world::readMatterContactsWithExactCentroids(matter, point, matter->layout.coverage);
@@ -129,7 +168,7 @@ std::expected<std::vector<MixedContact>, std::string> mixedContacts(const world:
         }
         for (std::size_t index = 0; index < contacts->patches.size(); ++index) {
             if (const auto other = contacts->patches[index].oppositePoint) {
-                if (auto result = inspectContact(output, *velocities, *contacts, index); !result) {
+                if (auto result = inspectContact(output, mesh->velocities, *contacts, index); !result) {
                     return std::unexpected(std::format("contact {} and {}: {}", point, *other, result.error()));
                 }
             }
