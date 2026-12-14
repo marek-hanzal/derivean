@@ -4,7 +4,7 @@
 #include "planet-motion/schema/MotionWork.hpp"
 
 namespace derivean::simulation::motion {
-struct MotionTrial {
+struct MotionStepTrial {
     MotionStage end;
     MotionBalance balance;
     std::vector<MotionWork> work;

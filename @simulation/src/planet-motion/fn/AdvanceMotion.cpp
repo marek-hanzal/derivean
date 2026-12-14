@@ -15,7 +15,7 @@ MotionResult finish(MotionStage&& stage, MotionReport&& report) {
             std::move(report)};
 }
 
-void includeTrial(MotionReport& report, const MotionTrial& trial, double seconds) {
+void includeTrial(MotionReport& report, const MotionStepTrial& trial, double seconds) {
     for (std::size_t point = 0; point < report.work.size(); ++point) {
         auto& accumulated = report.work[point];
         const auto& addition = trial.work[point];

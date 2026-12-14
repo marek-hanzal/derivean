@@ -76,10 +76,10 @@ std::expected<MotionStage, MotionError> finishDrift(const MotionStage& start, st
     return evaluateStage(*candidate, material, cancellation);
 }
 
-std::expected<MotionTrial, MotionError> moveFromBoundary(const MotionStage& start, std::uint64_t revision,
-                                                         double durationSeconds, MaterialProvider material,
-                                                         std::stop_token cancellation, double maximumRelativeError,
-                                                         const Volumes& predictor) {
+std::expected<MotionStepTrial, MotionError> moveFromBoundary(const MotionStage& start, std::uint64_t revision,
+                                                             double durationSeconds, MaterialProvider material,
+                                                             std::stop_token cancellation, double maximumRelativeError,
+                                                             const Volumes& predictor) {
     const auto predicted = predictMiddle(start, revision, predictor, material, cancellation);
     if (!predicted) {
         return shorten(predicted.error(), durationSeconds);
@@ -115,13 +115,13 @@ std::expected<MotionTrial, MotionError> moveFromBoundary(const MotionStage& star
     if (!balance) {
         return shorten(balance.error(), durationSeconds);
     }
-    return MotionTrial{std::move(*end), *balance, std::move(work), error};
+    return MotionStepTrial{std::move(*end), *balance, std::move(work), error};
 }
 } // namespace
 
-std::expected<MotionTrial, MotionError> trialMotion(const MotionStage& start, std::uint64_t revision,
-                                                    double durationSeconds, MaterialProvider material,
-                                                    std::stop_token cancellation, double maximumRelativeError) {
+std::expected<MotionStepTrial, MotionError> trialMotion(const MotionStage& start, std::uint64_t revision,
+                                                        double durationSeconds, MaterialProvider material,
+                                                        std::stop_token cancellation, double maximumRelativeError) {
     std::optional<MotionStage> afterImpact;
     std::vector<MotionWork> impulses(start.mesh.nodes.size());
     for (std::size_t events = 0; events <= 4 * start.mesh.nodes.size(); ++events) {
