@@ -29,7 +29,8 @@ std::unexpected<RadialError> exhausted(const RadialShell& shell, RadialDiagnosti
 
 // Search strictly inside the pressure interval. The face can lie outside the occupied
 // domain even though the material point and a nearby alternate branch are supported.
-std::optional<double> probePressure(const ShellTrial& trial, const MaterialRequest& request, double face) {
+std::pair<double, PhaseProbe> probePressure(const ShellTrial& trial, const MaterialRequest& request, double face) {
+    std::pair<double, PhaseProbe> supported{request.pressurePascals, PhaseProbe::unavailable};
     const double current = request.pressurePascals;
     const bool constrained =
         request.constraints.internalEnergyJoules.has_value() || !request.constraints.liquidMassFractions.empty();
@@ -39,16 +40,19 @@ std::optional<double> probePressure(const ShellTrial& trial, const MaterialReque
     for (;;) {
         const double probe = std::midpoint(current, face);
         if (probe == current || probe == face) {
-            return {};
+            return supported;
         }
         const auto result = trial.differentPhase(request, probe);
         if (result == PhaseProbe::alternative) {
-            return probe;
+            return {probe, result};
+        }
+        if (result == PhaseProbe::unchanged && supported.second == PhaseProbe::unavailable) {
+            supported = {probe, result};
         }
         // A constrained equilibrium may exist at only one isobar. Do not bisect
         // all the way back to that same pressure looking for an auxiliary trial.
         if (!first && (result == PhaseProbe::unchanged || constrained)) {
-            return {};
+            return supported;
         }
         first = false;
         face = probe;
@@ -117,36 +121,50 @@ std::expected<bool, RadialError> checkPhaseBranches(RadialIteration& iteration, 
         return compareEquilibria(iteration);
     }
     auto& solution = iteration.solution;
+    // Changing one shell alone leaves its neighbours at the original compression. The next
+    // gravity sweep can then return to the first branch before the neighbours respond.
     bool inward = false;
+    bool outward = false;
+    std::vector<std::pair<std::size_t, double>> inwardProbes;
+    std::vector<std::pair<std::size_t, double>> outwardProbes;
     for (std::size_t index = 0; index < trials.size(); ++index) {
         const auto& trial = trials[index];
         if (!trial.differentPhase) {
             continue;
         }
-        auto& shell = solution.shells[index];
+        const auto& shell = solution.shells[index];
         const auto request = shellRequest(shell, *trial.layer);
-        const auto inner = probePressure(trial, request, shell.innerPressurePascals);
-        const auto outer = probePressure(trial, request, shell.outerPressurePascals);
-        if (!inner && !outer) {
-            continue;
+        const auto [innerPressure, inner] = probePressure(trial, request, shell.innerPressurePascals);
+        const auto [outerPressure, outer] = probePressure(trial, request, shell.outerPressurePascals);
+        if (inner != PhaseProbe::unavailable) {
+            inwardProbes.emplace_back(index, innerPressure);
         }
-        if (solution.diagnostics.iterations >= iteration.input.maximumIterations) {
+        if (outer != PhaseProbe::unavailable) {
+            outwardProbes.emplace_back(index, outerPressure);
+            // Report the transition that required this replay if the inward solve exhausts the budget.
+            if (!outward && outer == PhaseProbe::alternative) {
+                std::swap(outwardProbes.front(), outwardProbes.back());
+            }
+        }
+        inward = inward || inner == PhaseProbe::alternative;
+        outward = outward || outer == PhaseProbe::alternative;
+        if ((inward || outward) && solution.diagnostics.iterations >= iteration.input.maximumIterations) {
             return exhausted(shell, solution.diagnostics);
         }
-        if (!iteration.phaseReference) {
-            iteration.phaseReference = solution;
-        }
-        if (inner) {
-            shell.pressurePascals = *inner;
-            inward = true;
-        }
-        if (outer) {
-            iteration.outwardProbes.emplace_back(index, *outer);
-        }
     }
-    if (!inward && iteration.phaseReference) {
+    if (!inward && !outward) {
+        return true;
+    }
+    iteration.phaseReference = solution;
+    if (outward) {
+        iteration.outwardProbes = std::move(outwardProbes);
+    }
+    if (!inward) {
         return finishBranchTrial(iteration);
     }
-    return !iteration.phaseReference;
+    for (const auto& [index, pressurePascals] : inwardProbes) {
+        solution.shells[index].pressurePascals = pressurePascals;
+    }
+    return false;
 }
 } // namespace derivean::simulation::hydrostatic
