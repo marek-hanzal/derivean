@@ -44,6 +44,7 @@ std::optional<double> unresolvedIntersection(double pressurePascals) {
     return {};
 }
 
+constexpr double intersectionResolutionKelvin = 1.e-6;
 constexpr auto triplePointReason = "three coexisting phases require more than two endpoints";
 
 constexpr Transition coldCubic{bodyCentered, faceCentered, 298.15, 1300.};
@@ -104,9 +105,7 @@ std::expected<TemperatureRange, ThermodynamicError> temperatureRange(double pres
     if (!maximum) {
         return std::unexpected(maximum.error());
     }
-    if (const auto intersection = unresolvedIntersection(pressurePascals)) {
-        return error(ThermodynamicFailure::unsupportedState, triplePointReason, pressurePascals, *intersection);
-    }
+    const auto intersection = unresolvedIntersection(pressurePascals);
     TemperatureRange range{minimumTemperatureKelvin, *maximum};
     auto& boundaries = range.transitionTemperaturesKelvin;
     for (const auto* transition : transitions(pressurePascals)) {
@@ -121,10 +120,24 @@ std::expected<TemperatureRange, ThermodynamicError> temperatureRange(double pres
         if (*temperature > *maximum) {
             break;
         }
+        if (intersection && std::abs(*temperature - *intersection) <= intersectionResolutionKelvin) {
+            continue;
+        }
         if (!boundaries.empty() && *temperature - boundaries.back() <= 1.e-8) {
             return error(ThermodynamicFailure::unsupportedState, triplePointReason, pressurePascals, *temperature);
         }
         boundaries.push_back(*temperature);
+    }
+    if (intersection) {
+        // Put both supported limits in the ordered search. No interior trial can cross the gap
+        // because evaluate rejects every representable temperature strictly between them.
+        for (const double offset : {-intersectionResolutionKelvin, intersectionResolutionKelvin}) {
+            double limit = *intersection + offset;
+            if (std::abs(limit - *intersection) <= intersectionResolutionKelvin) {
+                limit = std::nextafter(limit, limit + offset);
+            }
+            boundaries.insert(std::ranges::lower_bound(boundaries, limit), limit);
+        }
     }
     return range;
 }
@@ -158,7 +171,7 @@ std::expected<ComponentEquilibrium, ThermodynamicError> evaluate(double pressure
     }
 
     if (const auto intersection = unresolvedIntersection(pressurePascals);
-        intersection && std::abs(*intersection - temperatureKelvin) <= 1.e-6) {
+        intersection && std::abs(*intersection - temperatureKelvin) <= intersectionResolutionKelvin) {
         return error(ThermodynamicFailure::unsupportedState, triplePointReason, pressurePascals, temperatureKelvin);
     }
     const auto sequence = transitions(pressurePascals);
