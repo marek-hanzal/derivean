@@ -32,7 +32,11 @@ void awaitStep(const PlanetControl& planet, std::uint64_t step) {
     });
 }
 
-void checkReturn(bool alreadyPrepared) {
+enum class Departure { prepared, delayed, speedChange };
+
+void checkReturn(Departure departure) {
+    const bool alreadyPrepared = departure == Departure::prepared;
+    const bool speedChange = departure == Departure::speedChange;
     std::promise<void> blocked, release, completed, firstSubmitted;
     auto started = blocked.get_future();
     auto released = release.get_future();
@@ -76,9 +80,17 @@ void checkReturn(bool alreadyPrepared) {
     require(initial->selection && initial->reading, "missing submitted marker");
     const auto camera = engine::camera::flightState(*initial->flight);
     require(camera.speedMetersPerSecond == 1024 && initial->appearance, "expected a native departure at 1024 m/s");
+    if (speedChange) {
+        planet.moveFlight({.speedDoublings = 1}).value();
+        planet.advance(1).value();
+        awaitStep(planet, 1);
+    }
+    const auto intermediate = planet.read().snapshot;
     hold = true;
-    planet.moveFlight({.outward = 1, .elapsedSeconds = 0.0625}).value();
-    until("expected the new exterior 64 m above the original eye", [&] {
+    if (!speedChange) {
+        planet.moveFlight({.outward = 1, .elapsedSeconds = 0.0625}).value();
+    }
+    until("expected the unsubmitted flight build", [&] {
         planet.pumpLocalTerrain();
         return started.wait_for(0s) == std::future_status::ready;
     });
@@ -95,19 +107,27 @@ void checkReturn(bool alreadyPrepared) {
                     planet.presented()->localTerrain == initial,
                 "expected a prepared flight which never reached the screen");
     }
+    if (speedChange) {
+        const auto boundary = engine::planetRun::describeRevision(*intermediate);
+        planet.advance(1, boundary.runIdentity, boundary.revision).value();
+        awaitStep(planet, 2);
+    }
     planet.toggleMap().value();
     const auto map = submit();
     if (!alreadyPrepared) {
         finish();
     }
-    require(exterior && map->mapObserver && map->mapObserver->originMeters == camera.eyeMeters &&
+    require((speedChange || exterior) && map->mapObserver && map->mapObserver->originMeters == camera.eyeMeters &&
                 map->mapObserver->direction == initial->flight->forward && !map->localTerrain,
             "the map lost the last submitted flight");
-    planet.advance(1).value();
-    awaitStep(planet, 1);
+    if (!speedChange) {
+        planet.advance(1).value();
+        awaitStep(planet, 1);
+    }
     const auto destination = planet.read().snapshot;
     const auto latest = engine::planetRun::describeRevision(*destination);
-    require(latest.revision == initial->flight->revision.revision + 1, "expected one physical commit during the map");
+    require(latest.revision == engine::planetRun::describeRevision(*intermediate).revision + 1,
+            "expected a newer physical commit");
     returningFromMap = true;
     planet.resizeViewport(548, 708, 1);
     planet.toggleMap().value();
@@ -115,6 +135,9 @@ void checkReturn(bool alreadyPrepared) {
         require(local && local->flight && local->snapshot && local->flightTerrain && local->error.empty(),
                 "no covered terrain on map return");
         const auto& view = *local->flight;
+        require(view.speedMetersPerSecond == camera.speedMetersPerSecond,
+                std::format("map return at revision {} showed {} m/s, expected {} m/s", view.revision.revision,
+                            view.speedMetersPerSecond, camera.speedMetersPerSecond));
         require(engine::camera::flightState(view) == camera && view.forward == initial->flight->forward,
                 std::format("map return phase {} eye X = {} m, expected {} m from the last submission",
                             static_cast<int>(local->phase), view.eyeMeters.coordinateX, camera.eyeMeters.coordinateX));
@@ -133,13 +156,21 @@ void checkReturn(bool alreadyPrepared) {
     const auto first = submit();
     firstSubmitted.set_value();
     verify(first->localTerrain);
-    require(first->localTerrain->phase == LocalTerrainPhase::stale && first->status.snapshot == initial->snapshot &&
-                first->localTerrain->flightTerrain == initial->flightTerrain &&
-                first->localTerrain->flightSource == initial->flightSource &&
-                first->localTerrain->terrain == initial->terrain && first->localTerrain->selection &&
-                first->localTerrain->selection->voxel == initial->selection->voxel && first->localTerrain->reading &&
-                first->localTerrain->reading->positionMeters == initial->reading->positionMeters,
-            "the first return must retain the previously submitted terrain");
+    require(first->localTerrain->phase == LocalTerrainPhase::stale && first->status.snapshot == intermediate,
+            "first return must use the last complete physical revision");
+    if (speedChange) {
+        planet.toggleMap().value();
+        planet.toggleMap().value();
+        verify(planet.localTerrain());
+    } else {
+        require(first->localTerrain->flightTerrain == initial->flightTerrain &&
+                    first->localTerrain->flightSource == initial->flightSource &&
+                    first->localTerrain->terrain == initial->terrain && first->localTerrain->selection &&
+                    first->localTerrain->selection->voxel == initial->selection->voxel &&
+                    first->localTerrain->reading &&
+                    first->localTerrain->reading->positionMeters == initial->reading->positionMeters,
+                "the first return must retain the previously submitted terrain");
+    }
     until("returned flight did not settle on the new revision", [&] {
         const auto submitted = submit();
         const auto& local = submitted->localTerrain;
@@ -158,7 +189,8 @@ void checkReturn(bool alreadyPrepared) {
 } // namespace
 
 void checkFlightMapReturn() {
-    checkReturn(true);
-    checkReturn(false);
+    checkReturn(Departure::speedChange);
+    checkReturn(Departure::prepared);
+    checkReturn(Departure::delayed);
 }
 } // namespace derivean::application::test
