@@ -32,7 +32,7 @@ All branches use that last identity once. On heating at equality, ΔU + pΔV = T
 
 ## Compression and expansion
 
-The reduction uses pressure powers `(1+p/a)^−n` with analytic integrals and linear thermal expansion. Use the same 195 J/(mol K) heat capacity for solids and 245 J/(mol K) for the homogeneous liquid. These represent typical calculated values near melting (approximately 188–214 for solids and 231–254 for liquid), ignoring their variation. This makes solid Gibbs differences affine in T. The lower envelope supplies the stable branch and every solid crossing. At melting a bracketed Newton solve compares this envelope with the minimized liquid potential. Its equality residual is below 10⁻⁸ J/mol. Within 10⁻⁶ J/mol recompute that same crossing to distinguish the exact returned double from either neighbour. No finite band of arbitrary coexistence is introduced. If three states coincide exactly, both queries return `unsupportedState` because two endpoints cannot describe that equilibrium.
+The reduction uses pressure powers `(1+p/a)^−n` with analytic integrals and linear thermal expansion. Use the same 195 J/(mol K) heat capacity for solids and 245 J/(mol K) for the homogeneous liquid. These represent typical calculated values near melting (approximately 188–214 for solids and 231–254 for liquid), ignoring their variation. This makes solid Gibbs differences affine in T. The lower envelope supplies the stable branch and every solid crossing. At melting a bracketed Newton solve compares this envelope with the minimized liquid potential. Its equality residual is below 10⁻⁸ J/mol. Within 10⁻⁶ J/mol recompute that same crossing to distinguish the exact returned double from either neighbour. No finite band of arbitrary coexistence is introduced. The [deep intersection](#solid-transition-at-melting-onset) supplies a third endpoint. Other exact three-state coincidences remain unsupported.
 
 For the pressure fits, use GPa and cm³/mol here. The [coefficients in code](../@simulation/src/forsterite/fn/Isobars.cpp) convert to Pa and m³/mol.
 
@@ -80,6 +80,16 @@ For each solid transition add `ΔV [p − pTransition(T)]` to the parent Gibbs e
 | Post-perovskite, 160 GPa and 5200 K | 85.53% melt, onset 5153 K | Solid, onset 5238 K |
 
 The 24 GPa comparison reverses buoyancy relative to the modeled liquid. The two shallower steps change density by more than the solid to melt contrast of about 1.8% at 99.1 GPa onset. The 160 GPa result illustrates sensitivity in the extended region, not experimental confirmation of that phase split.
+
+## Solid transition at melting onset
+
+The deep solid branches differ by ΔV times the distance in pressure from their [transition line](../@simulation/src/forsterite/constant/PostPerovskite.hpp). Evaluate the line directly as `T = 2750 + (p − 125 × 10⁹)/(7.5 × 10⁶)` in K with p in Pa. Subtracting the large shared Gibbs energies loses enough digits to reverse the branch order near melting.
+
+[Locate the intersection](../@simulation/src/forsterite/fn/Melting.cpp) once by bisecting the difference between minimized melt and solid Gibbs energy on that line from 2163 to 6000 K. Require the two stable solids on the envelope. Of the adjacent pressures bracketing the sign change, use the smaller absolute residual. The occupied law checks both solid equalities at this single pressure and temperature to the same 10⁻⁸ J/mol as melting elsewhere. The three endpoints in order of increasing entropy are post-perovskite plus periclase, bridgmanite plus periclase, and the minimized melt with residual periclase. Each has the same bulk Mg₂SiO₄ composition.
+
+When the temperature separation of the two transitions times the melting entropy jump falls below the existing Gibbs cancellation guard of 10⁻⁶ J/mol, evaluate the local melting temperature from the crossing with [Clapeyron](credits.md#equilibrium-of-condensed-mixtures), `dT/dp = Δv/Δs`. Use the solid stable at onset on that side and recheck the actual Gibbs residual at the requested pressure. The slopes are about 18.07 and 22.84 K/GPa, both below the solid transition's 133.33 K/GPa. Only the exact intersection has three endpoints. A sweep over 32,768 adjacent binary64 pressures on each side found two distinct jumps below it and one above it, plus loss of residual periclase in both cases.
+
+[Tsuchiya et al. (2004), abstract](credits.md#condensed-magnesium-silicate) calculate a 7.5 ± 0.3 MPa/K slope and about 1.5% volume change for MgSiO₃ near 125 GPa and 2750 K. Extending that line to the modeled Mg₂SiO₄ solidus is a game assumption. Holding the volume step, anchor and all other coefficients fixed, repeat the root calculation with 7.2, 7.5 and 7.8 MPa/K. The intersections are respectively 139.48224, 140.17999 and 140.88708 GPa at 4761.422, 4773.999 and 4786.806 K. The liquid mass fractions of the hot endpoint are 0.81184, 0.81281 and 0.81381. These sensitivities give no experimental uncertainty interval at onset. Independent measurements of this intersection and its phase splits are missing. The [S04 calibration limits](https://github.com/marek-hanzal/derivean/issues/468) still apply.
 
 ## Verification and limits
 
