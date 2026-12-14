@@ -96,6 +96,20 @@ void checkPair(int& failures, Vector3Double translation) {
         addVectors(orbital, addVectors(first.torqueAboutCentroidNewtonMeters, second.torqueAboutCentroidNewtonMeters)),
         {}, 1e-13 * forceScale, "N m");
 
+    for (const int exponent : {-300, -263, 300}) {
+        const double factor = std::ldexp(1.0, exponent);
+        const auto scaled = evaluate(failures, {{skew, firstKilograms * factor}, {other, secondKilograms * factor}});
+        const auto inputs = std::format("mass factor 2^{} removed from", exponent);
+        const double inverseSquare = 1 / (factor * factor);
+        compare((inputs + " force").c_str(), scaleVector(scaled.volumes[0].forceNewtons, inverseSquare),
+                first.forceNewtons, 1e-13 * forceScale, "N");
+        compare((inputs + " torque").c_str(),
+                scaleVector(scaled.volumes[0].torqueAboutCentroidNewtonMeters, inverseSquare),
+                first.torqueAboutCentroidNewtonMeters, 1e-13 * forceScale, "N m");
+        check((inputs + " energy").c_str(), scaled.potentialEnergyJoules * inverseSquare, result.potentialEnergyJoules,
+              1e-14, "J");
+    }
+
     const auto reverse = evaluate(failures, {{other, secondKilograms}, {skew, firstKilograms}});
     check("exchanged energy", reverse.potentialEnergyJoules, result.potentialEnergyJoules, 1e-14, "J");
     for (std::size_t index = 0; index < 2; ++index) {

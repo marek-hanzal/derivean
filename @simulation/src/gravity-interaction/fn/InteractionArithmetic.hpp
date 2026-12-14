@@ -4,6 +4,7 @@
 #include "gravity-interaction/schema/QuadratureNode.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include <algorithm>
+#include <limits>
 
 namespace derivean::simulation::gravity {
 template <std::size_t cornerCount>
@@ -45,15 +46,17 @@ inline double interactionDifference(GravityInteraction coarse, const GravityInte
     if (&first == &second) {
         return energyChange;
     }
-    const double forceScale = computeVectorLength(scale.forceOnFirstNewtons);
+    // Squaring a valid force or residual can overflow or underflow before the ratio is formed.
+    const auto magnitude = [](world::Vector3Double vector) {
+        return std::hypot(vector.coordinateX, vector.coordinateY, vector.coordinateZ);
+    };
+    const double forceScale = magnitude(scale.forceOnFirstNewtons);
     if (!std::isnormal(forceScale)) {
-        return INFINITY;
+        return std::numeric_limits<double>::infinity();
     }
-    const double forceChange = computeVectorLength(coarse.forceOnFirstNewtons) / forceScale;
-    const double firstTorqueChange =
-        computeVectorLength(coarse.firstTorqueNewtonMeters) / forceScale / first.radiusMeters;
-    const double secondTorqueChange =
-        computeVectorLength(coarse.secondTorqueNewtonMeters) / forceScale / second.radiusMeters;
+    const double forceChange = magnitude(coarse.forceOnFirstNewtons) / forceScale;
+    const double firstTorqueChange = magnitude(coarse.firstTorqueNewtonMeters) / forceScale / first.radiusMeters;
+    const double secondTorqueChange = magnitude(coarse.secondTorqueNewtonMeters) / forceScale / second.radiusMeters;
     return std::max({energyChange, forceChange, firstTorqueChange, secondTorqueChange});
 }
 
