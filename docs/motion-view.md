@@ -236,14 +236,13 @@ focused run including view, volume and repeated contact checks took
 memory with Clang at `-O1`. These measurements belong to this initialization
 and build. They are separate from physical acceptance criteria.
 
-For the [desktop silhouette check](../@app/test/ui/LocalTerrainDesktopTests.cpp),
-seed 0, mixing 0.01 and 200 volumes at 20 s give a different local outline.
-Use the cut pick at normalized coordinates (0.645, 0.379), return to the
-surface, open the local view and lower the elevation to zero. On the
-2160 × 998 px viewport the CPU collision query found pixel (720, 399)
-covered at its center and clear at its top-left corner. In the historical
-`2c4bae91` initialization the central strip was filled along that heading.
-Turning 30 degrees in azimuth exposed the same kind of subpixel boundary
-at (720, 358). Both checks use a 2 m horizontal span and real 0.125 m
-voxel faces. The desktop test still requires an actual click to hit the
-predicted face and both continuous corner queries to miss.
+## Desktop silhouette
+
+For the [desktop check](../@app/test/ui/LocalTerrainDesktopTests.cpp)
+use seed 0, mixing 0.01 and 200 volumes at 20 s. Pick (0.645, 0.379) on
+the cut, return to the surface, open the 2160 × 998 px local view and
+lower the elevation to zero. Sample six headings 30 degrees apart with
+a fixed focus, 2 m span and 0.125 m voxels. On `b524d013` the first four
+headings filled the test strip. At 120 degrees pixel (1331, 252) had a
+covered center and an empty top-left corner. The desktop click must hit
+that exact voxel, face and position. Both continuous corner picks must miss.

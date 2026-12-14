@@ -24,7 +24,7 @@ PlanetControl::Result selectCenter(PlanetControl& planet, View view) {
         selection.centerDirection = world::normalizeVector(world::subtractVectors(selection.positionMeters, center));
         selection.positionMeters = center;
     }
-    return planet.setView(view);
+    return planet.setView(std::move(view), displayed->status.snapshot);
 }
 
 PlanetControl::Result viewAction(PlanetControl& planet, Rml::ElementDocument& document, const std::string& action) {
