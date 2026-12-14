@@ -4,6 +4,7 @@
 30% Fe and 70% Mg₂SiO₄ by mass, with a potential temperature of 2,400 K.
 The [JPL Earth mass](credits.md#planetary-astronomy-tidal-spin-evolution--insolation) is M⊕ = 5.97217 × 10²⁴ kg.
 The default and [three variants](#sensitivity-of-the-default-planet) pass on the same four-shell grid.
+These tables cover S06. See [the S07 column and first stage](motion-startproof.md) for the published state.
 
 ## Reproduction
 
@@ -66,8 +67,8 @@ S06 solution on the selected N shells. All ten central pressures below meet the 
 that grid. The [S07 coverage check](../@simulation/src/initial-planet/fn/VerifyCoverage.hpp) then
 decides whether refinement leaves enough evidence to use the selected solution.
 A rejection stops publication. Passing this check still requires the separate [3D checks](initial-graph.md).
-Only the selected solution can supply the 3D state. The tests compare the component inventories,
-geometry, pressure, temperature, energy, totals and diagnostics before and after the call for exact equality.
+The refined profiles only check coverage. S07 reconstructs the isentrope on the selected shells.
+The tests require exact equality of inventory, geometry, p, T, energy, totals and diagnostics across the call.
 
 | Mass | Fe / silicate | Potential T (K) | N | Selected center (GPa) | S07 coverage | Median check (ms) |
 | --- | --- | ---: | ---: | ---: | --- | ---: |
