@@ -1,5 +1,6 @@
 #pragma once
 #include "voxel-stream/schema/Source.hpp"
+#include <optional>
 
 namespace derivean::engine::voxelStream {
 // The alias of the material column keeps the entire committed snapshot alive.

@@ -34,7 +34,8 @@ std::array<VoxelIndex, faces.size()> faceNeighbors(VoxelIndex index) {
 
 std::expected<std::vector<ExposedContribution>, std::string> displayedExposure(const world::LocalMatter& matter,
                                                                                const Voxel& voxel) {
-    auto exposure = world::readLocalExposure(matter, singleVoxelSpaceBox(voxel.index));
+    const auto sourceBox = singleVoxelSpaceBox(voxel.index);
+    auto exposure = world::readLocalExposure(matter, sourceBox);
     if (!exposure || !exposure->empty()) {
         return exposure;
     }
@@ -45,7 +46,8 @@ std::expected<std::vector<ExposedContribution>, std::string> displayedExposure(c
         if (!hasFace(voxel, faces[face])) {
             continue;
         }
-        auto neighborExposure = world::readLocalExposure(matter, singleVoxelSpaceBox(neighbors[face]));
+        const auto neighborExposure =
+            world::readConnectedLocalExposure(matter, sourceBox, singleVoxelSpaceBox(neighbors[face]));
         if (!neighborExposure) {
             return std::unexpected(neighborExposure.error());
         }
