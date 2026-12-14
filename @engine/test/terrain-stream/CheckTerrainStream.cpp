@@ -3,6 +3,7 @@
 #include "planet-run/RunExpectations.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "planet-run/schema/Snapshot.hpp"
+#include "terrain-stream/CheckDistantSequence.hpp"
 #include "terrain-stream/constant/CoverageBudget.hpp"
 #include "terrain-stream/service/TerrainStream.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
@@ -209,5 +210,6 @@ void checkTerrainStream() {
     checkReplacement();
     checkRejection();
     checkContinuous();
+    checkDistantSequence();
 }
 } // namespace derivean::engine::test
