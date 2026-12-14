@@ -1,5 +1,6 @@
 #include "SimulationTestSupport.hpp"
 #include "hydrostatic-material/fn/Material.hpp"
+#include "hydrostatic/fn/Radial.hpp"
 #include "initial-planet/ControlInputs.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
@@ -64,17 +65,55 @@ void checkPhaseProbe(int& failures) {
             std::format("84 GPa, 2400 K reference, 30/70 | {}",
                         response ? "missing temperature or phase probe" : response.error().reason));
     }
-    for (const double pressure : {84.e9, 84.001e9}) {
+    using enum hydrostatic::PhaseProbe;
+    const auto name = [](hydrostatic::PhaseProbe result) {
+        return result == alternative ? "alternative" : result == unavailable ? "unavailable" : "unchanged";
+    };
+    const auto probe = [&](double pressure, hydrostatic::PhaseProbe expected) {
         const auto result = response->differentPhase(request, pressure);
         requireSimulationCondition(
-            failures, result == hydrostatic::PhaseProbe::unchanged,
-            std::format("30/70 at 84 GPa, reference {} K, local {} K, probe {} Pa | expected unchanged, got {}",
-                        request.temperatureKelvin, *response->temperatureKelvin, pressure,
-                        result == hydrostatic::PhaseProbe::alternative   ? "alternative"
-                        : result == hydrostatic::PhaseProbe::unavailable ? "unavailable"
-                                                                         : "unchanged")
+            failures, result == expected,
+            std::format("30/70 at 84 GPa, reference {} K, local {} K, probe {} Pa | expected {}, got {}",
+                        request.temperatureKelvin, *response->temperatureKelvin, pressure, name(expected), name(result))
                 .c_str());
-    }
+    };
+    probe(84.e9, unchanged);
+    probe(84.001e9, unchanged);
+    probe(1.e5, alternative);
+    probe(0, unavailable);
+}
+
+void checkConflictingInputs(int& failures) {
+    const auto reject = [&](const char* description, const auto& change) {
+        auto input = prepareControl(original, shellCount);
+        auto& layer = input.layers.at(0);
+        change(layer);
+        const auto material = hydrostatic::evaluateMaterial(
+            {input.inventory,
+             0.5,
+             84.e9,
+             layer.temperatureKelvin,
+             {layer.liquidMassFractions, layer.specificInternalEnergyJoulesPerKilogram.transform([](double value) {
+                  return value * original.massKilograms;
+              })},
+             layer.specificEntropyJoulesPerKilogramKelvin});
+        const auto iteration = hydrostatic::initializeRadial(std::move(input));
+        requireSimulationCondition(
+            failures, !material && material.error().failure == ThermodynamicFailure::invalidInput,
+            std::format("84 GPa, 2400 K reference, 30/70 material rejects {}", description).c_str());
+        requireSimulationCondition(
+            failures, !iteration && iteration.error().failure == hydrostatic::RadialFailure::invalidInput,
+            std::format("2400 K reference, 30/70 initialization rejects {}", description).c_str());
+    };
+    reject("nonfinite entropy", [](auto& layer) {
+        layer.specificEntropyJoulesPerKilogramKelvin = std::numeric_limits<double>::quiet_NaN();
+    });
+    reject("entropy and prescribed 1 MJ/kg", [](auto& layer) {
+        layer.specificInternalEnergyJoulesPerKilogram = 1.e6;
+    });
+    reject("entropy and prescribed Fe liquid fraction", [](auto& layer) {
+        layer.liquidMassFractions = {{thermodynamics::ironComponent, 1}};
+    });
 }
 
 void checkRejections(int& failures) {
@@ -116,6 +155,7 @@ int runInitialInventoryTests() {
     }
     checkRejections(failures);
     checkPhaseProbe(failures);
+    checkConflictingInputs(failures);
     return failures;
 }
 } // namespace derivean::simulation::test
