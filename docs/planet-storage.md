@@ -8,10 +8,14 @@ identifies the matter revision, clock mode and exact time. A pending simulation
 step, target and retry are command state. The saved physical fields come from
 the snapshot.
 
-The storage worker encodes and writes the retained state or reads, verifies
-and reconstructs a candidate. The game and the continuation tests use the same
-worker and file path. The codec supplies the physical schema and reconstruction
-for its snapshot type. For loading, the worker supplies the candidate's new
+The game and local MCP use the same storage worker. It encodes and writes
+the retained state or reads, verifies and reconstructs a candidate.
+The [energy-transfer restart tests](../@engine/test/planet-restart) use the
+production archive and file functions directly. [`checkPlanetStorage`](../@engine/test/planet-storage/CheckPlanetStorage.cpp)
+exercises the controller and worker with a test codec.
+
+The codec supplies the physical schema and reconstruction for its snapshot
+type. For loading, the worker supplies the candidate's new
 local run identity. The decoder returns that identity in both the status and the
 snapshot. The decoder also returns the file's source identity, revision and
 exact clock in `RunStatus::origin`. An accepted save reports the retained revision
@@ -49,8 +53,9 @@ under the run lock. The storage worker retires the superseded state and requests
 cooperative cancellation after publication. This keeps reconstruction and
 destruction of the previous snapshot outside desktop locks. A prepared load
 keeps its operation pending until the pump either installs or rejects it.
-The completed operation includes the byte count on success. On shutdown
-the worker finishes an accepted save and discards any unpublished load.
+The completed operation includes the byte count on success. During orderly
+shutdown, the controller waits for an accepted save to succeed or fail and
+discards any unpublished load.
 
 The application prepares its storage directories and passes an absolute,
 validated slot path to the controller. Standalone tests pass paths under an
