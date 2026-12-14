@@ -25,6 +25,7 @@ std::expected<ThermalVolumeReading, std::string> readThermalVolume(const world::
         return result;
     }
     const auto& fields = *material.fields;
+    const bool singleContributor = result.matter.contributions.size() == 1;
     const double totalMass = world::totalMassKilograms(result.matter);
     if (!world::occupiedMeanDensityKilogramsPerCubicMeter(result.matter)) {
         return std::unexpected("integrated occupied density exceeds numeric range");
@@ -43,7 +44,8 @@ std::expected<ThermalVolumeReading, std::string> readThermalVolume(const world::
             return std::unexpected(std::move(valid.error()));
         }
         const double pointMass = world::componentMassKilograms(world::pointComponents(fields, point));
-        const double massWeight = fraction * pointMass / totalMass;
+        // For one homogeneous source, the normalized mass weight is exactly one.
+        const double massWeight = singleContributor ? 1 : fraction * pointMass / totalMass;
         const double volumeWeight = occupiedVolume / result.matter.occupiedCubicMeters;
         if (!(massWeight > 0 && std::isfinite(massWeight) && volumeWeight > 0)) {
             return std::unexpected("thermal volume weight exceeds numeric range");
@@ -62,7 +64,7 @@ std::expected<ThermalVolumeReading, std::string> readThermalVolume(const world::
     result.massWeightedTemperatureKelvin = world::combined(temperature);
     result.volumeWeightedPressurePascals = world::combined(pressure);
     if (!(*result.massWeightedTemperatureKelvin > 0 && std::isfinite(*result.massWeightedTemperatureKelvin) &&
-          *result.volumeWeightedPressurePascals > 0 && std::isfinite(*result.volumeWeightedPressurePascals))) {
+          *result.volumeWeightedPressurePascals >= 0 && std::isfinite(*result.volumeWeightedPressurePascals))) {
         return std::unexpected("integrated temperature or pressure exceeds numeric range");
     }
     result.liquidComponents.reserve(result.matter.components.size());
