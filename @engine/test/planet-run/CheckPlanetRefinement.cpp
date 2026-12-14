@@ -6,10 +6,10 @@
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-refinement/fn/RefineMatter.hpp"
 #include "matter/fn/MaterialFields.hpp"
-#include "planet-run/fn/CompositionRefinement.hpp"
+#include "planet-run/fn/PlanetDerivation.hpp"
+#include "planet-run/fn/RefinedPlanetLayers.hpp"
 #include "planet-run/schema/PlanetBindings.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
-#include "thermodynamics/constant/ComponentKeys.hpp"
 #include <algorithm>
 #include <array>
 #include <limits>
@@ -29,77 +29,17 @@ static_assert(projectsSpatialFields<planetRun::PlanetGraph, planetRun::PlanetBin
 static_assert(!projectsSpatialFields<RefinementGraph, planetRun::PlanetBindings>);
 static_assert(!projectsSpatialFields<planetRun::PlanetGraph, refinement::RefinementBindings>);
 
-using Partitions = std::map<std::uint32_t, std::vector<std::uint32_t>>;
-
-Partitions dividedOwners(const world::MaterialFields& coarse, const world::MaterialFields& refined) {
-    Partitions result;
-    for (std::uint32_t owner = 0; owner < refined.extents.size(); ++owner) {
-        const auto& extent = refined.extents[owner];
-        if (owner < coarse.extents.size() && extent.cornersMeters == coarse.extents[owner].cornersMeters) {
-            continue;
-        }
-        const auto center = world::volumeCentroid(extent);
-        const auto parent = std::ranges::find_if(coarse.extents, [&](const world::MaterialVolume& source) {
-            return world::containsPosition(source, center);
-        });
-        require(parent != coarse.extents.end(), "refined centroid left its original support");
-        result[static_cast<std::uint32_t>(parent - coarse.extents.begin())].push_back(owner);
-    }
-    return result;
-}
-
-double ironFraction(const world::MaterialFields& fields, std::uint32_t owner) {
-    double iron = 0;
-    double mass = 0;
-    for (const auto& component : world::pointComponents(fields, owner)) {
-        mass += component.kilograms;
-        if (component.component == simulation::thermodynamics::ironComponent) {
-            iron = component.kilograms;
-        }
-    }
-    return iron / mass;
-}
-
-bool shareFace(const world::MaterialVolume& first, const world::MaterialVolume& second) {
-    const auto common = std::ranges::count_if(first.cornersMeters, [&](world::Vector3Double corner) {
-        return std::ranges::find(second.cornersMeters, corner) != second.cornersMeters.end();
-    });
-    return common == 3;
-}
-
-void checkSelection(const planetRun::Snapshot& coarse, const Partitions& partitions) {
-    const auto& fields = *coarse.sample->matter->fields;
-    const auto first = partitions.begin()->first;
-    const auto second = partitions.rbegin()->first;
-    require(coarse.layerByPoint[first] == coarse.layerByPoint[second] &&
-                shareFace(fields.extents[first], fields.extents[second]),
-            "the selected volumes do not enclose one composition interface in a shell");
-    double largest = 0;
-    for (std::uint32_t owner = 0; owner < fields.extents.size(); ++owner) {
-        for (std::uint32_t neighbor = 0; neighbor < owner; ++neighbor) {
-            if (coarse.layerByPoint[owner] == coarse.layerByPoint[neighbor] &&
-                shareFace(fields.extents[owner], fields.extents[neighbor])) {
-                largest = std::max(largest, std::abs(ironFraction(fields, owner) - ironFraction(fields, neighbor)));
-            }
-        }
-    }
-    const double jump = std::abs(ironFraction(fields, first) - ironFraction(fields, second));
-    require(jump > 64 * std::numeric_limits<double>::epsilon(), "selected composition traces coincide");
-    compare(jump, largest, "iron mass fraction contrast", 8 * std::numeric_limits<double>::epsilon());
-    std::printf("S09f | interface owners %u and %u, Fe mass fraction jump %.17g\n", first, second, jump);
-}
-
-void checkConservativeChildren(const planetRun::Snapshot& coarse, const planetRun::Snapshot& refined,
-                               std::uint32_t parent, const std::vector<std::uint32_t>& children) {
+void checkConservativeChildren(const planetRun::Snapshot& coarse, const world::MaterialFields& output,
+                               std::span<const std::size_t> layers, std::uint32_t parent,
+                               const world::MatterChildPoints& children) {
     const auto& source = *coarse.sample->matter->fields;
-    const auto& output = *refined.sample->matter->fields;
     const auto totals = world::pointProperties(source, parent);
     std::map<std::uint32_t, double> kilograms;
     double totalVolume = 0;
     double totalJoules = 0;
     double largestVolume = 0;
     for (const auto child : children) {
-        require(refined.layerByPoint[child] == coarse.layerByPoint[parent], "a child changed its S08 shell");
+        require(layers[child] == coarse.layerByPoint[parent], "a child changed its S08 shell");
         const auto properties = world::pointProperties(output, child);
         largestVolume = std::max(largestVolume, properties.volumeCubicMeters);
         totalVolume += properties.volumeCubicMeters;
@@ -120,18 +60,16 @@ void checkConservativeChildren(const planetRun::Snapshot& coarse, const planetRu
         compare(kilograms.at(component.component), component.kilograms, "source constituent kg",
                 component.kilograms * 1e-10);
     }
-    require(largestVolume <= 0.75 * totals.volumeCubicMeters, "largest child support exceeds the precision allowance");
+    require(largestVolume < totals.volumeCubicMeters, "a child did not reduce its parent support");
     std::printf("S09f | owner %u, occupied %.17g m³ conserved, largest child %.17g m³\n", parent,
                 totals.volumeCubicMeters, largestVolume);
 }
 
-void checkMeanGravity(const planetRun::Snapshot& coarse, const planetRun::Snapshot& refined, std::uint32_t parent,
-                      const std::vector<std::uint32_t>& children) {
-    const auto& source = coarse.mechanics;
-    const auto& output = refined.mechanics;
+void checkMeanGravity(const gravity::GravityMechanics& source, const gravity::GravityMechanics& output,
+                      std::uint32_t parent, const world::MatterChildPoints& children) {
     double coarseError = 0;
     double refinedError = 0;
-    const auto& fields = *refined.sample->matter->fields;
+    const auto& fields = *output.field->fields;
     for (const auto child : children) {
         const auto center = world::volumeCentroid(fields.extents[child]);
         // The analytic point field on the undivided body supplies a common reference on the same sample sites.
@@ -159,51 +97,58 @@ void checkMeanGravity(const planetRun::Snapshot& coarse, const planetRun::Snapsh
                 refinedRootMeanSquare);
 }
 
-void checkRequestBounds(const planetRun::Snapshot& coarse, const Partitions& partitions) {
-    const auto& matter = coarse.sample->matter;
-    const auto pointCount = matter->fields->extents.size();
-    const auto interval = simulation::time::prepareDeepTimeSample(coarse.sample->time).value();
-    const auto root = simulation::interval::rootInterval(matter->fields->revision);
-    const simulation::graph::CalculationContext context{1, root, interval.physical, 0};
-
-    const auto roomyLimit = pointCount + 2 * planetRun::maximumAddedCompositionPoints;
-    const auto shortLayers = std::span(coarse.layerByPoint).first(pointCount - 1);
-    const auto badLayers = planetRun::compositionRefinement(matter, shortLayers, roomyLimit)(matter, context);
-    require(!badLayers && badLayers.error().contains("layer mapping"), "refinement accepted a short source layer map");
-    const auto requests = planetRun::compositionRefinement(matter, coarse.layerByPoint, roomyLimit);
-    require(checked(requests(matter, context)).size() == planetRun::compositionInterfaceOwners,
-            "original view did not produce both composition requests");
-    const std::array owners{partitions.begin()->first, partitions.rbegin()->first};
-    const auto repaired = checked(world::refineMatter(matter, owners));
-    require(repaired.matter->fields->revision == matter->fields->revision &&
-                repaired.matter->fields->extents.size() > pointCount,
-            "a private repair must change owner count within the source revision");
-    require(checked(requests(repaired.matter, context)).empty(), "a changed view read the source layer ordering again");
-
-    WorkQueue queue{1};
-    auto changed = coarse;
-    for (const auto invalidInitialCount : {pointCount + 2, pointCount - planetRun::maximumAddedCompositionPoints - 1,
-                                           std::numeric_limits<std::size_t>::max()}) {
-        changed.initialPointCount = invalidInitialCount;
-        const auto result = planetRun::PlanetModel::advance(changed, interval, queue);
-        require(!result && result.error().contains("point count"), "invalid initial count admitted a physical step");
+// Isolate the S09e remap at zero elapsed time. Comparing moved children to the original
+// supports would mix pressure work and gravitational work into a remeshing check.
+void checkPartition(const planetRun::Snapshot& coarse) {
+    const auto count = coarse.material.size();
+    const auto& source = coarse.sample->matter;
+    const std::array owners{std::uint32_t{0}, static_cast<std::uint32_t>(count - 1)};
+    const auto partition = checked(world::refineMatter(source, owners));
+    const auto& fields = partition.matter->fields;
+    require(partition.changes.size() == owners.size() && fields->revision == source->fields->revision &&
+                fields->extents.size() > count,
+            "private remap lost an owner or advanced the revision");
+    auto layers = coarse.layerByPoint;
+    accept(planetRun::extendPlanetLayers(layers, partition.changes, fields->extents.size()));
+    const auto original = checked(gravity::gravityMechanics(coarse.mechanics.field));
+    const auto projected = checked(gravity::gravityMechanics(checked(gravity::assembleGravityField(fields))));
+    for (const auto& change : partition.changes) {
+        checkConservativeChildren(coarse, *fields, layers, change.ancestorPoint, change.childPoints);
+        checkMeanGravity(original, projected, change.ancestorPoint, change.childPoints);
     }
+    const auto& first = partition.changes.front();
+    auto invalid = first;
+    invalid.ancestorPoint = static_cast<std::uint32_t>(layers.size());
+    require(!planetRun::extendPlanetLayers(layers, std::array{invalid}, layers.size()),
+            "layer extension accepted a nonexistent parent");
 }
-
 } // namespace
 
 void checkPlanetRefinement(const planetRun::Snapshot& coarse, const planetRun::Snapshot& refined) {
-    const auto& source = *coarse.sample->matter->fields;
-    const auto& output = *refined.sample->matter->fields;
-    require(refined.initialPointCount == coarse.initialPointCount && coarse.initialPointCount == source.extents.size(),
-            "partition changed the initial point count");
-    const auto partitions = dividedOwners(source, output);
-    require(partitions.size() == 2, "did not divide two volumes on the selected interface");
-    checkSelection(coarse, partitions);
-    checkRequestBounds(coarse, partitions);
-    for (const auto& [parent, children] : partitions) {
-        checkConservativeChildren(coarse, refined, parent, children);
-        checkMeanGravity(coarse, refined, parent, children);
+    const auto& source = coarse.sample->matter;
+    const auto count = coarse.initialPointCount;
+    const auto limits = planetRun::planetRefinementLimits(count);
+    require(count == source->fields->extents.size() && refined.initialPointCount == count &&
+                refined.material.size() >= count && refined.material.size() <= limits.matter.maximumResultPoints &&
+                refined.lastInterval && refined.lastInterval->materialVolumesBefore == count &&
+                refined.lastInterval->materialVolumesAfter == refined.material.size(),
+            "spatial repair changed the initial count or escaped the production point limit");
+    const auto interval = simulation::time::prepareDeepTimeSample(coarse.sample->time).value();
+    const auto root = simulation::interval::rootInterval(source->fields->revision);
+    const simulation::graph::CalculationContext context{1, root, interval.physical, 0};
+    const auto inputs =
+        planetRun::planetRefinementInputs(planetRun::planetDerivation(coarse), limits.matter.maximumResultPoints);
+    const std::array<world::MatterView, 2> invalidViews{nullptr, std::make_shared<const world::MatterSnapshot>()};
+    for (const auto& invalid : invalidViews) {
+        require(!inputs.requests(invalid, context), "motion accuracy accepted an empty candidate");
     }
+    WorkQueue queue{1};
+    for (auto invalidCount : {std::size_t{0}, count + 1, std::numeric_limits<std::size_t>::max()}) {
+        auto changed = coarse;
+        changed.initialPointCount = invalidCount;
+        const auto result = planetRun::PlanetModel::advance(changed, interval, queue);
+        require(!result && result.error().contains("point count"), "invalid initial count admitted a step");
+    }
+    checkPartition(coarse);
 }
 } // namespace derivean::engine::test::planetChecks
