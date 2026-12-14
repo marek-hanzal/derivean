@@ -18,7 +18,7 @@ Ages are in Julian years. Vectors are arrays in planet X, Y, Z order.
 | --- | --- | --- |
 | `game_get_state` | none | Current state and last presented frame, if any. |
 | `game_screenshot` | none | Local PNG and metadata of that submitted frame. |
-| `game_start_planet` | `seed`, `surfaceRefinements` (number 0, 1 or 2), `stepCount`, `targetStep` | Start a new four-shell run at 200, 800 or 3200 volumes. |
+| `game_start_planet` | `seed`, `surfaceRefinements` (0, 1 or 2), `stepCount`, `targetStep`, optional `mixingAmplitude` (number from 0 to 1) | Start a new four-shell run with 200, 800 or 3200 initial volumes. |
 | `game_save_planet` | optional `slot` | Save the committed boundary observed at acceptance. |
 | `game_load_planet` | optional `slot` | Open an archived boundary in a new paused run. Available before starting a planet and while a run is active. |
 | `game_advance` | `runIdentity`, `revision`, `steps` | Request a positive number of main steps, capped at the end of Deep Time. |
@@ -36,6 +36,11 @@ Successful commands return a state observation. Poll `game_get_state` until the 
 boundary is confirmed. Supply the observed `runIdentity` and `revision` on relative advances
 so that retries and pipelined requests cannot advance twice from the same observation.
 Never infer completion from an accepted command, an image, or the passage of wall time.
+
+The dimensionless `mixingAmplitude` defaults to 0.01. Set it to 0 for an unmixed
+planet at the selected resolution. It specifies the initial composition together
+with the seed and stays fixed for the run, including after saving and loading.
+The desktop new-planet form uses the same input.
 
 ## Saving and loading
 
@@ -65,8 +70,8 @@ game instance. A single storage operation can be pending at a time.
 
 Before any run or storage request, state has exactly `worldAvailable: false`, `headless` and `inspectorVisible`.
 The original screenshot keys are `path`, `width`, `height` and `inspectorVisible`.
-An active request adds `runIdentity`, `seed`, `surfaceRefinements`, `stepCount`, `targetStep`
-and `phase` (`initializing`, `running`, `pauseRequested`, `paused` or `failed`). Failures
+An active request adds `runIdentity`, `seed`, `surfaceRefinements`, `mixingAmplitude`,
+`stepCount`, `targetStep` and `phase` (`initializing`, `running`, `pauseRequested`, `paused` or `failed`). Failures
 include `error`. While no committed world exists, measurements and physical time are absent.
 
 A committed state, query and rendered planet share the following top-level keys.
@@ -74,8 +79,10 @@ Compare them on the same instance before comparing readings.
 
 - `runIdentity`, `revision`, `step`, `stepCount`, `timeMode` (`deepTime` or `dayTime`),
   `elapsedSeconds` and `ageYears` identify the committed sample.
-- `worldAvailable` is true. `pointCount` counts actual material volumes.
-  Record `seed` together with `initializationVersion`, the numeric mixing algorithm
+- `worldAvailable` is true. `initialPointCount` is the starting resolution established
+  by `surfaceRefinements`. `pointCount` counts the material volumes in this revision.
+  The inspector calls them **Initial volumes** and **Active volumes**. Record `seed`
+  and `mixingAmplitude` with `initializationVersion`, the numeric mixing algorithm
   version retained by this run. It is absent until a committed snapshot exists.
   `view` describes the camera and selection. `targetStep` is the requested boundary.
   The state also totals `massKilograms` and `internalEnergyJoules` over the entire inventory.

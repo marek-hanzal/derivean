@@ -1,6 +1,7 @@
 #pragma once
 #include "gravity/schema/GravitySample.hpp"
 #include "matter/schema/PointProperties.hpp"
+#include "planet-view/schema/NeighborhoodReading.hpp"
 #include "surface-height/schema/SurfaceCrossing.hpp"
 #include "surface-height/schema/SurfaceReference.hpp"
 #include "thermodynamics/schema/ThermodynamicState.hpp"
@@ -20,5 +21,6 @@ struct Reading {
     simulation::gravity::GravitySample gravity;
     double gravityMetersPerSecondSquared;
     std::vector<world::SurfaceCrossing> crossings;
+    std::vector<NeighborhoodReading> neighborhoods;
 };
 } // namespace derivean::engine::planetView

@@ -122,7 +122,7 @@
                     <div class="note">Repeat a seed to revisit its starting conditions.</div>
                 </div>
                 <div class="field">
-                    <div>Total volumes</div>
+                    <div>Initial volumes</div>
                     <div id="resolution" class="line">
                         <button id="coarse">200</button><button id="standard">800</button><button id="fine">3 200</button>
                     </div>
@@ -139,6 +139,13 @@
                     <label for="targetStep">Target step</label>
                     <input id="targetStep" type="text"/>
                     <div class="note">Choose 0 to explore from formation.</div>
+                </div>
+            </div>
+            <div class="formRow split">
+                <div class="field">
+                    <label for="mixingAmplitude">Mixing amplitude</label>
+                    <input id="mixingAmplitude" type="text"/>
+                    <div class="note">Choose 0 for an unmixed planet. Range 0 to 1.</div>
                 </div>
             </div>
             <div id="confirmation" class="split">

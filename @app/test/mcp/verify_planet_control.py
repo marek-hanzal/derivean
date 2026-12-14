@@ -25,13 +25,17 @@ def verify_deep_time(state):
     assert isinstance(state["worldAvailable"], bool), state
     if not state["worldAvailable"]:
         unavailable = {"step", "revision", "timeMode", "ageYears", "elapsedSeconds", "initializationVersion",
-                       "pointCount", "reading", "presented", "massKilograms", "internalEnergyJoules", "view"}
+                       "initialPointCount", "pointCount", "reading", "presented", "massKilograms",
+                       "internalEnergyJoules", "view"}
         assert unavailable.isdisjoint(state) and state["phase"] in ("initializing", "pauseRequested"), state
         return
     step, count = int(state["step"]), int(state["stepCount"])
     assert 0 <= step <= int(state["targetStep"]) <= count, state
     assert state["step"] == str(step) and state["revision"] == str(step + 1), state
-    assert state["pointCount"] == 200 * 4 ** state["surfaceRefinements"], state
+    assert state["initialPointCount"] == 200 * 4 ** state["surfaceRefinements"], state
+    assert state["pointCount"] >= state["initialPointCount"], state
+    if state["mixingAmplitude"] == 0:
+        assert state["pointCount"] == state["initialPointCount"], state
     assert type(state["initializationVersion"]) is int and state["initializationVersion"] > 0, state
     age = Fraction(step * 4_568_000_000, count)
     assert state["timeMode"] == "deepTime" and state["ageYears"] == str(age), state
@@ -42,6 +46,7 @@ def start_planet(client, request):
     accepted = client.call("game_start_planet", request)
     assert accepted["surfaceRefinements"] == request["surfaceRefinements"], accepted
     assert all(accepted[key] == str(request[key]) for key in ("seed", "stepCount", "targetStep")), accepted
+    assert accepted["mixingAmplitude"] == request.get("mixingAmplitude", 0.01), accepted
     assert "presented" not in accepted, accepted
     verify_deep_time(accepted)
     if accepted["worldAvailable"]:
@@ -88,6 +93,8 @@ def invalid_restarts(client, expected):
     for change in ({"stepCount": 0}, {"targetStep": 9}, {"surfaceRefinements": -1},
                    {"surfaceRefinements": "0"}, {"surfaceRefinements": 3}, {"unknown": 1}):
         client.call("game_start_planet", {**START, **change}, expect_error=True)
+    for amplitude in (-0.01, 1.01, True, None, [], {}, "0"):
+        client.call("game_start_planet", {**START, "mixingAmplitude": amplitude}, expect_error=True)
     client.call("game_start_planet", {"seed": 1}, expect_error=True)
     client.send({"method": "tools/call", "params": {"name": "game_start_planet", "arguments": START}})
     assert client.call("game_get_state") == expected
@@ -160,7 +167,11 @@ def verify_precision(binary):
         schemas = discover(client)
         assert set(schemas) == NATIVE_TOOLS and all(not schema["additionalProperties"] for schema in schemas.values())
         verify_local_schemas(schemas)
-        assert set(schemas["game_start_planet"]["required"]) == set(START)
+        start_schema = schemas["game_start_planet"]
+        assert set(start_schema["required"]) == set(START)
+        amplitude = start_schema["properties"]["mixingAmplitude"]
+        assert (amplitude["type"], amplitude["minimum"], amplitude["maximum"], amplitude["default"]) == (
+            "number", 0, 1, 0.01)
         assert set(schemas["game_advance"]["required"]) == {"runIdentity", "revision", "steps"}
         original = client.call("game_get_state")
         invalid_restarts(client, original)
@@ -169,11 +180,12 @@ def verify_precision(binary):
         client.call("game_query_local", expect_error=True)
         client.call("game_set_local_view", {"enabled": True}, expect_error=True)
         previous_run = interrupt_run(client)
-        replacement = start_planet(client, {**START, "stepCount": MAXIMUM})
+        replacement = start_planet(client, {**START, "stepCount": MAXIMUM, "mixingAmplitude": 0})
         run = replacement["runIdentity"]
         assert run != previous_run
         state = paused(client, run, 0)
-        assert state["seed"] == "0" and state["stepCount"] == MAXIMUM and state["pointCount"] == 200
+        assert state["seed"] == "0" and state["stepCount"] == MAXIMUM
+        assert state["pointCount"] == state["initialPointCount"] == 200 and state["mixingAmplitude"] == 0
         assert state["ageYears"] == state["elapsedSeconds"] == "0" and "presented" not in state
         client.call("game_screenshot", expect_error=True)
         verify_queries(client, state)

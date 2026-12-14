@@ -206,7 +206,9 @@ void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, 
     }
     markup(document, "readings", report);
     auto planetDetails = row("Seed", std::to_string(frame.status.configuration.seed)) +
-                         row("Volumes", std::to_string(fields.extents.size())) +
+                         row("Mixing amplitude", std::format("{}", frame.status.configuration.mixingAmplitude)) +
+                         row("Initial volumes", std::to_string(snapshot.initialPointCount)) +
+                         row("Active volumes", std::to_string(fields.extents.size())) +
                          row("Run", std::to_string(frame.status.runIdentity)) +
                          row("Revision", std::to_string(fields.revision));
     if (frame.status.origin) {
