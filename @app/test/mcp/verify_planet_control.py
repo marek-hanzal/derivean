@@ -7,13 +7,14 @@ from pathlib import Path
 import time
 
 from mcp_client import connected, discover, game_process
+from verify_local_terrain import verify_local_schemas, verify_local_terrain
 from verify_section import verify_orientation, verify_section
 
 
 NATIVE_TOOLS = {
     "game_get_state", "game_screenshot", "game_start_planet", "game_advance", "game_run_to",
     "game_save_planet", "game_load_planet", "game_pause", "game_resume", "game_enter_day_time",
-    "game_advance_day_time", "game_set_view", "game_query",
+    "game_advance_day_time", "game_set_view", "game_query", "game_set_local_view", "game_query_local",
 }
 IDENTITY = ("runIdentity", "revision", "step", "stepCount", "timeMode", "elapsedSeconds", "ageYears")
 MAXIMUM = str(2**64 - 1)
@@ -158,12 +159,15 @@ def verify_precision(binary):
     with game_process(binary, environment=environment) as (_, endpoint), connected(endpoint) as client:
         schemas = discover(client)
         assert set(schemas) == NATIVE_TOOLS and all(not schema["additionalProperties"] for schema in schemas.values())
+        verify_local_schemas(schemas)
         assert set(schemas["game_start_planet"]["required"]) == set(START)
         assert set(schemas["game_advance"]["required"]) == {"runIdentity", "revision", "steps"}
         original = client.call("game_get_state")
         invalid_restarts(client, original)
         assert original["worldAvailable"] is False, original
         client.call("game_query", {"positionMeters": [0, 0, 0]}, expect_error=True)
+        client.call("game_query_local", expect_error=True)
+        client.call("game_set_local_view", {"enabled": True}, expect_error=True)
         previous_run = interrupt_run(client)
         replacement = start_planet(client, {**START, "stepCount": MAXIMUM})
         run = replacement["runIdentity"]
@@ -173,6 +177,7 @@ def verify_precision(binary):
         assert state["ageYears"] == state["elapsedSeconds"] == "0" and "presented" not in state
         client.call("game_screenshot", expect_error=True)
         verify_queries(client, state)
+        verify_local_terrain(client)
         jump = {**boundary(state), "steps": 1}
         for change in ({"steps": 0}, {"revision": MAXIMUM}, {"runIdentity": previous_run}):
             client.call("game_advance", {**jump, **change}, expect_error=True)
