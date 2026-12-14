@@ -8,7 +8,6 @@
 #include "matter-field/fn/MaterialField.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
 #include "planet-restoration/fn/PlanetRestoration.hpp"
-#include "planet-restoration/fn/RestoreInventory.hpp"
 #include "planet-run/RunExpectations.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
@@ -20,6 +19,7 @@
 #include "thermodynamics/fn/Mixture.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
 #include <array>
+#include <bit>
 #include <cstdio>
 #include <exception>
 #include <stdexcept>
@@ -135,20 +135,45 @@ void checkExecution(const MatterView& uniform, const MatterView& motion, const c
     check(uniform, false, {});
 }
 
-void checkArchiveAndPublication(const MatterView& uniform, const MatterView& varying, const clock::SampleTime& time,
-                                const thermal::ThermodynamicView& moving) {
+void checkArchive(const MatterView& matter, const clock::SampleTime& time) {
+    const auto& fields = *matter->fields;
     const planetArchive::Metadata metadata{runIdentity, configuration.seed, simulation::initialMixing::algorithmVersion,
-                                           0};
-    planetArchive::Archive archive{metadata, uniform->fields, time, {0}, {}};
+                                           0, configuration.mixingAmplitude};
+    const planetArchive::Archive archive{metadata, matter->fields, time, {0}, {}};
     const auto bytes = checked(planetArchive::encodeArchive(archive));
     const auto restored = checked(planetArchive::decodeArchive(bytes));
-    compareMatter(*restored.matter, *uniform->fields);
-    require(checked(planetArchive::encodeArchive(restored)) == bytes, "homogeneous archive changed on re-encode");
-    archive.matter = varying->fields;
-    rejected(planetArchive::encodeArchive(archive), "cannot preserve spatial material gradients", "archive encoding");
-    rejected(planetRestoration::restoreInventory(*varying->fields), "cannot preserve spatial material gradients",
-             "inventory restoration");
+    compareMatter(*restored.matter, fields);
+    const auto& ranges = fields.fieldGradientRanges;
+    const auto& gradients = fields.fieldGradients;
+    require(restored.matter->fieldGradientRanges.size() == ranges.size() &&
+                restored.matter->fieldGradients.size() == gradients.size(),
+            "archive v2 lost a gradient or its owning range");
+    for (std::size_t index = 0; index < ranges.size(); ++index) {
+        const auto& [point, offset, count] = ranges[index];
+        const auto& [restoredPoint, restoredOffset, restoredCount] = restored.matter->fieldGradientRanges[index];
+        require(point == restoredPoint && offset == restoredOffset && count == restoredCount,
+                std::format("archive v2 changed gradient range {}", index));
+    }
+    const auto derivativeBits = [](world::Vector3Double value) {
+        return std::array{std::bit_cast<std::uint64_t>(value.coordinateX),
+                          std::bit_cast<std::uint64_t>(value.coordinateY),
+                          std::bit_cast<std::uint64_t>(value.coordinateZ)};
+    };
+    for (std::size_t index = 0; index < gradients.size(); ++index) {
+        const auto& [quantity, component, derivative] = gradients[index];
+        const auto& [restoredQuantity, restoredComponent, restoredDerivative] = restored.matter->fieldGradients[index];
+        require(
+            quantity == restoredQuantity && component == restoredComponent &&
+                derivativeBits(derivative) == derivativeBits(restoredDerivative),
+            std::format("archive v2 changed gradient {} (quantity {}, component {}, derivative per meter: {}, {}, {})",
+                        index, static_cast<int>(quantity), component, derivative.coordinateX, derivative.coordinateY,
+                        derivative.coordinateZ));
+    }
+    require(checked(planetArchive::encodeArchive(restored)) == bytes, "archive v2 changed on re-encode");
+}
 
+void checkPublication(const MatterView& varying, const clock::SampleTime& time,
+                      const thermal::ThermodynamicView& moving) {
     const auto candidate =
         std::make_shared<const seededPlanet::Store::Sample>(seededPlanet::Store::Sample{varying, time, {}});
     const auto mechanics = checked(gravity::gravityMechanics(checked(gravity::assembleGravityField(varying->fields))));
@@ -170,7 +195,7 @@ void checkArchiveAndPublication(const MatterView& uniform, const MatterView& var
 
     rejected(planetRun::verifyPublication<Publication>(std::make_shared<const Publication>(runIdentity, candidate),
                                                        runIdentity, revision, time),
-             "cannot retain spatial gradients", "planet publication");
+             "requires homogeneous S04 and S05 sources", "planet publication");
     rejected(planetView::project({varying, *moving->states.value, mechanics, surface}, {}, 1),
              "homogeneous material fields", "legacy planet projection");
 }
@@ -235,13 +260,16 @@ void checkConsumers(const thermal::PointLaws& laws) {
     checkGeometry(uniform, mass);
     const auto time = clock::deepTimeBoundary(0, configuration.stepCount).value();
     checkExecution(uniform, motion, time);
-    checkArchiveAndPublication(uniform, motion, time, moving);
+    for (const auto& matter : {uniform, mass, energy, motion}) {
+        checkArchive(matter, time);
+    }
+    checkPublication(motion, time, moving);
 }
 } // namespace
 
 bool checkSpatialLegacy() try {
     checkConsumers(thermal::PointLaws{{material::ironLaw()}});
-    std::puts("S09d legacy consumers | same-revision gradients, stale columns and homogeneous controls PASS");
+    std::puts("S09d legacy consumers | archive v2 gradients, stale columns and homogeneous controls PASS");
     return true;
 } catch (const std::exception& failure) {
     std::fprintf(stderr, "S09d legacy consumers failed | %s\n", failure.what());
