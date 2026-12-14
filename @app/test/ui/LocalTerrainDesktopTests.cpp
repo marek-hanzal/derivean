@@ -163,7 +163,7 @@ void verifyLocalTerrainDesktop(const Player& player) {
         // This strip can be completely filled along Z. Turn in azimuth only, keeping the same location and scale.
         resized.key(SDLK_RIGHT);
         resized.key(SDLK_RIGHT);
-        const auto oblique = resized.update();
+        const auto& oblique = resized.update();
         const auto& outline = localFrame(oblique);
         require(outline.focusMeters == sideTerrain.focusMeters && outline.spanMeters == sideTerrain.spanMeters &&
                     std::abs(world::computeDotProduct(outline.projection->towardCamera, outward)) < 1e-8 &&
