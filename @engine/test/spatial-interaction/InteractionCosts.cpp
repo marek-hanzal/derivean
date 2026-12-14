@@ -1,4 +1,4 @@
-// One workload owns the fixture, equality checks and timings on the same immutable view (310 lines).
+// One workload owns the fixture, equality checks and timings on the same immutable view (313 lines).
 
 #include "InteractionCosts.hpp"
 
@@ -22,7 +22,6 @@
 #include <expected>
 #include <format>
 #include <numeric>
-#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -140,9 +139,9 @@ std::size_t sharedPatchCount(const MatterContactReading& reading) {
     });
 }
 
-std::vector<transfer::RefinementFluxPoint> settle(
-    const MatterView& view, const MatterContactReading& reading,
-    const std::optional<transfer::RefinementContactSelection>& selection = std::nullopt) {
+std::vector<transfer::RefinementFluxPoint> settle(const transfer::RefinementContactSelection& selection,
+                                                  const MatterContactReading& reading) {
+    const auto& view = selection.source;
     const auto root = interval::rootInterval(view->fields->revision);
     std::vector<transfer::RefinementFlux> fluxes;
     for (const auto& patch : reading.patches) {
@@ -179,16 +178,21 @@ bool sameContacts(const MatterContactReading& direct, const MatterContactReading
            });
 }
 
-double checkTransfer(const MatterView& view, const MatterContactReading& direct,
+double checkTransfer(const transfer::RefinementContactSelection& selection, const MatterContactReading& direct,
                      const simulation::InteractionNeighborhood& searched, double expectedArea) {
-    if (searched.matter != view || !sameContacts(direct, searched.contacts)) {
+    const auto& view = selection.source;
+    if (searched.matter != view || searched.query.supportMeters.lowerMeters != selection.region.lowerMeters ||
+        searched.query.supportMeters.upperMeters != selection.region.upperMeters ||
+        !sameContacts(direct, searched.contacts)) {
         throw std::runtime_error("direct and sphere-assisted reads disagree on contact area, topology, or traces");
     }
-    const auto directChanges = settle(view, direct);
-    const auto sphereChanges = settle(
-        view, searched.contacts, transfer::RefinementContactSelection{searched.matter, searched.query.supportMeters});
+    const auto directChanges = settle(selection, direct);
+    const auto sphereChanges = settle(selection, searched.contacts);
     if (!std::ranges::equal(directChanges, sphereChanges, [](const auto& first, const auto& second) {
             return first.point == second.point &&
+                   first.material.extent.cornersMeters == second.material.extent.cornersMeters &&
+                   first.material.components == second.material.components &&
+                   first.material.momentumKilogramMetersPerSecond == second.material.momentumKilogramMetersPerSecond &&
                    first.material.internalEnergyJoules == second.material.internalEnergyJoules &&
                    std::ranges::equal(first.material.fieldGradients, second.material.fieldGradients,
                                       [](const auto& left, const auto& right) {
@@ -196,7 +200,7 @@ double checkTransfer(const MatterView& view, const MatterContactReading& direct,
                                                  left.derivativePerMeter == right.derivativePerMeter;
                                       });
         })) {
-        throw std::runtime_error("direct and sphere-assisted settlements disagree on energy stocks or gradients");
+        throw std::runtime_error("direct and sphere-assisted settlements disagree on material replacements");
     }
     double area = 0;
     double receiverEnergyGain = 0;
@@ -231,6 +235,7 @@ double checkTransfer(const MatterView& view, const MatterContactReading& direct,
 void measureFixture(const char* label, const MatterView& view, double expectedArea) {
     const simulation::InteractionNeighborhoodQuery query{0, addVectors(originMeters, {1, 1, -0.75}), 3,
                                                          volumeBounds(view->fields->extents[0])};
+    const transfer::RefinementContactSelection selection{view, query.supportMeters};
     const auto readDirect = [&] {
         return checked(readMatterContactsWithExactCentroids(view, query.owner, query.supportMeters));
     };
@@ -243,10 +248,11 @@ void measureFixture(const char* label, const MatterView& view, double expectedAr
     const auto direct = readDirect();
     const auto searched = readWithSphere();
     const auto sphere = readSphere();
-    if (sphere.hits.size() <= 1) {
-        throw std::runtime_error("cost fixture did not search both banks");
+    if (sphere.hits.size() != view->fields->extents.size() ||
+        !std::ranges::all_of(sphere.hits, &MatterSphereHit::positiveVolume)) {
+        throw std::runtime_error("cost fixture sphere must cover every owner");
     }
-    const double energyError = checkTransfer(view, direct, searched, expectedArea);
+    const double energyError = checkTransfer(selection, direct, searched, expectedArea);
     const double indexMicroseconds = measureMicroseconds([&] {
         return checked(rebuildIndex(view, view->layout))->entries.size();
     });
@@ -263,13 +269,10 @@ void measureFixture(const char* label, const MatterView& view, double expectedAr
         return readWithSphere().contacts.patches.size();
     });
     const double directTransferMicroseconds = measureMicroseconds([&] {
-        return settle(view, readDirect()).size();
+        return settle(selection, readDirect()).size();
     });
     const double sphereTransferMicroseconds = measureMicroseconds([&] {
-        const auto neighborhood = readWithSphere();
-        return settle(view, neighborhood.contacts,
-                      transfer::RefinementContactSelection{neighborhood.matter, neighborhood.query.supportMeters})
-            .size();
+        return settle(selection, readWithSphere().contacts).size();
     });
     std::printf("interaction costs %s | owners %zu, candidates direct %zu sphere %zu (%zu volume/touch hits), "
                 "occupied patches %zu, area %.17g m², maximum transfer error %.3g J, material/index %zu/%zu bytes, "
