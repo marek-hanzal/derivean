@@ -6,8 +6,8 @@
 
 namespace derivean::simulation::motion {
 // A positive time can use the current position only after proving the collision and its spatial resolution.
-[[nodiscard]] bool withinMotionContactResolution(const world::MatterView& start, const MotionContact& contact,
-                                                 std::span<const world::MaterialVolume> trajectoryEnd);
+[[nodiscard]] std::expected<bool, MotionError> withinMotionContactResolution(
+    const world::MatterView& start, const MotionContact& contact, std::span<const world::MaterialVolume> trajectoryEnd);
 
 // Supply the validated impact geometry, or the start and full predictor for an unresolved displacement.
 [[nodiscard]] std::expected<void, MotionError> resolveMotionContact(
