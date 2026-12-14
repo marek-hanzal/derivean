@@ -35,9 +35,13 @@ Reject unresolved contributions, nonnegative potential from a positive finite so
 
 Check field identity, cardinality, centroids, finite mechanical outputs and energy signs before returning the complete result. The [volume integration contract](gravity-interaction.md) defines refinement, tolerances and rejection. Integration failure has no partial output. This calculation neither applies forces nor updates the geometry, momentum, clock or temperature.
 
+For mechanics, the [spatial traversal](gravity-tree.md) can evaluate separated groups together and return forces and couples on the original volumes. Close interactions and self energies retain direct evaluation. Within one traversal [exactly repeated near geometry](gravity-near.md) can reuse an integral subject to matching displacement, shape and mass scaling. Dense unresolved groups can still require quadratic pair work. See the [scaling measurements](gravity-scaling.md) for counts, timing and accuracy on the same inventories.
+
+[Direct pairs](gravity-interaction.md#quadrature-and-rejection) include separate integration rules for [crossing slender volumes](gravity-slender.md) and [thin volumes with similar thickness directions](gravity-contact.md). Each uses the S01 corners and masses. The rules change integration coordinates and keep the same physical law and result units. Unsupported geometry leaves the decision to the next rule. A failed accuracy or range check in a selected rule propagates to the caller.
+
 ## Adaptive interaction error
 
-For each [adaptive face or volume integral](gravity-interaction.md#quadrature-and-rejection), let wᵢ be region i’s fraction of the original area or volume. Each region retains both quadrature estimates. Write Δ for their difference before weighting. Form the total energy U and force **F** of this integral by summing the current finer estimates with weights wᵢ. Use the same weights for the two torques. With enclosing radii Rₐ and Rᵦ, the dimensionless stopping indicator is
+For each [adaptive face or volume integral using longest-edge bisection](gravity-interaction.md#quadrature-and-rejection), let wᵢ be region i’s fraction of the original area or volume. Each region retains both quadrature estimates. Write Δ for their difference before weighting. Form the total energy U and force **F** of this integral by summing the current finer estimates with weights wᵢ. Use the same weights for the two torques. With enclosing radii Rₐ and Rᵦ, the dimensionless stopping indicator is
 
 **Σᵢ wᵢ max( |ΔUᵢ| / |U|, |ΔFᵢ| / |F|, |Δτᵢₐ| / (Rₐ |F|), |Δτᵢᵦ| / (Rᵦ |F|) ).**
 
@@ -47,7 +51,7 @@ With n final regions the solver evaluates n(n+1)/2 regional indicators, includin
 
 ### Crossing volumes
 
-The [regression](../@simulation/test/gravity/GravityRefinementTests.cpp) uses two disjoint 1 kg tetrahedra. In metres their corners are
+The perpendicular [crossing controls](../@simulation/test/gravity/SlenderGravityTests.cpp) use two disjoint 1 kg tetrahedra. In metres their corners are
 
 - A at (±Lₐ,0,0), (0,h,0), (0,0,−h).
 - B at (0,±Lᵦ,g), (h,0,g), (0,0,g+h).
@@ -59,9 +63,9 @@ A coarse sampling of the long axes can put excessive weight on the crossing. Che
 
 Set d = zᵦ − zₐ > 0. The mixed derivative in p,q of atan2(pq, d√(p²+q²+d²)) equals d/(p²+q²+d²)³ᐟ². The rectangle integral is the sum of that angle at the four combinations p = Lₐa ± xᵦ and q = Lᵦb ± yₐ by oddness in each argument. The transverse Jacobian in A is h²(1−a) and its volume is Lₐh²/3, with corresponding factors for B. Integrate the sum of angles times 9(1−a)(1−b)/(LₐLᵦ) over a,b,s,t to obtain Fₐ,z/(Gmₐmᵦ) in m⁻².
 
-Use [Gauss–Legendre quadrature](credits.md#gravity-of-one-uniform-tetrahedron) on [0,1] for s,t. For a,b start with [0,h/L] for the corresponding half-length L, then double the upper endpoint of each successive panel up to 1. At Lₐ = 1 m, Lᵦ = 1.01 m, h = 1.5 mm and g = 0.15 mm, orders 8, 12 and 16 per panel give 13.713182452378, 13.713182452344 and 13.7131824523438 m⁻². The test requires the vertical force within 10⁻⁴ relative of 9.15258936417 × 10⁻¹⁰ N or explicit rejection of this pair at the refinement limit. The current budget rejects it.
+Use [Gauss–Legendre quadrature](credits.md#gravity-across-a-prescribed-displacement) on [0,1] for s,t. For a,b start with [0,h/L] for the corresponding half-length L, then double the upper endpoint of each successive panel up to 1. At Lₐ = 1 m, Lᵦ = 1.01 m, h = 1.5 mm and g = 0.15 mm, orders 8, 12 and 16 per panel give 13.713182452378, 13.713182452344 and 13.7131824523438 m⁻². The reference vertical force is 9.15258936417 × 10⁻¹⁰ N. The [filament integral](gravity-slender.md) gives 9.15258247687 × 10⁻¹⁰ N.
 
-The slower checks keep Lₐ = 1 m. With Lᵦ = 1 m, h = 0.1 mm and g = 0.01 mm the reference is 14.1088785622165 m⁻² at both orders 12 and 16. Increasing Lᵦ by 10⁻¹² m gives 14.1088785622024 m⁻² at order 16. Both cases exhaust the budget. A more extreme check with Lᵦ = 1.000000000001 m, h = 1 μm and g = 0.1 μm gives 14.1367293327003 m⁻² at order 10, within 10⁻¹² m⁻² of order 6. This slower case also exhausts the budget.
+The thinner cases keep Lₐ = 1 m. With Lᵦ = 1 m, h = 0.1 mm and g = 0.01 mm the reference is 14.1088785622165 m⁻² at both orders 12 and 16. Increasing Lᵦ by 10⁻¹² m gives 14.1088785622024 m⁻² at order 16. A more extreme check with Lᵦ = 1.000000000001 m, h = 1 μm and g = 0.1 μm gives 14.1367293327003 m⁻² at order 10, within 10⁻¹² m⁻² of order 6. All these controls require a complete result through the public mechanics calculation. The [independent one-axis check](gravity-slender.md#independent-checks) also covers mutual energy, lateral forces and both intrinsic moments.
 
 ## Independent cube control
 
