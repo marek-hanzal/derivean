@@ -163,7 +163,7 @@ std::expected<HydrostaticBalance, BalanceError> assessHydrostaticBalance(
     if (!diagnostics) {
         return std::unexpected(diagnostics.error());
     }
-    return HydrostaticBalance{std::move(*mechanics), std::move(*forces), *diagnostics};
+    return HydrostaticBalance{std::move(*mechanics), std::move(*forces), std::move(gravityForcesNewtons), *diagnostics};
 } catch (const std::bad_alloc&) {
     return std::unexpected(BalanceError{"hydrostatic balance allocation failed"});
 } catch (const std::length_error&) {
