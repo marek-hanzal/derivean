@@ -111,3 +111,82 @@ the actual S01 intersection and the S09b half-volume tie rule. Compare adjacent 
 to recover the exposed face mask. All material weights then have one owner and may
 share a normalized unit weight for texture selection. General tiles copy the actual
 S09b exposure records, including contacts and mixtures.
+
+## CPU verification
+
+From the repository root, `mise run test-engine` runs the deterministic controls.
+Then `.out/engine/derivean-engine-tests --measure-terrain-detail` runs the longer
+[seeded series](../@engine/test/terrain-detail/MeasureTerrainDetail.cpp).
+These checks exercise CPU geometry and projected coordinates. [Stream](voxel-stream.md)
+and [renderer](voxel-render.md) measurements cover publication and actual pixels.
+
+- The boundary checks include a 3 m cube with a 1 m cavity, partial contact, an
+  overhang, stacked and detached bodies, and a one-spacing gap. A 3.125 cm sheet
+  retains all 12 exterior triangles while the native majority projection is empty.
+- Compare 24 isolated planes at three origins (including −6,371,000 and +6,371,000 m)
+  in both directions and four complex shapes against S09b. Every one of 42,401 face
+  bits and the corresponding S04 owners matched. Mixed exposure weights matched too.
+- A piecewise linear ridge and two detached bodies move 256 m per committed sample
+  for six samples then return. Thirteen snapshots, pause and disappearance are checked
+  against S01 rays from a fixed camera and during an orbit with 1×, 2× and 1× zoom.
+  The expected signed screen displacement at 1440 × 900 is ±256 f / 8000 pixels
+  per moving sample. No wall-clock speed is inferred from this control.
+- At 448 m, 3456 × 2168 and 2× zoom, partitioning an aligned 256 × 256 × 0.125 m slab
+  into 256 strips formerly changed 8,712 requests to zero. Counting distinct addresses
+  gives the identical 8,712 addresses and priority order. At 1× both select zero. A
+  40,000 × 40,000 viewport exercises actual overflow and retains a 2,000 m centre hit.
+
+The seeded run uses Apple M3 Max, macOS 27.0.1 arm64, release, seed 42, refinement 1,
+revision 1 and step 0/8. Choose point 565 at the centroid of the first exposed triangle
+in address order. Look along the face with the camera right axis along its first edge,
+eye (−4741199.832061915, −1776065.441685917, −3608619.276149482) m 1.5 m above
+the face. The default field of view is 62° vertically. The 2× control halves the tangent
+of its half angle. The entry control calls `beginFlight` on the radial view of that site.
+
+At 2880 × 1800 a 12.5 cm transverse edge at image centre reaches 1 px at 187.23 m
+of forward depth. At 3456 × 2168 the depth is 225.51 m. The conservative corner
+bounds at 1× are 283.04 and 340.40 m respectively, before native displacement padding.
+At 2× they become 430.44 and 518.11 m. The actual three world axes can retire earlier.
+
+At 8,192 m directly above the face, looking down at 1440 × 900, nine rays across a
+visible 8 × 8 km square agreed with S01 to within 9.83 × 10⁻¹¹ m. The local planar
+patch covers the square. A horizontal view from the same eye put the centre-column
+horizon at row 453.505293047 in both queries, within two 32-step bisection intervals
+(4.20 × 10⁻⁷ px). Half a pixel below it the S01 crossing was 1,531,795.232 m away.
+This horizon belongs to the actual faceted seed. It depends on the selected world grid.
+
+The approach crosses 22 heights from 1.5 to 8,192 m at pitches 0, −0.55 and −π/2,
+with two magnifications and four drawables. None of the 528 views exceeded the distinct
+selection limit. On the default window 26/132 views exceeded 4,096 requested tiles.
+On the fullscreen drawable 38/132 did. At 448 m looking down in fullscreen, the corrected
+selection requested zero tiles at 1× and 7,238 at 2×. Its 1× peak was 12,163 tiles at
+224 m. Both default entry views requested four tiles.
+
+| Horizontal at 1.5 m | Window 2880 × 1800 | Fullscreen 3456 × 2168 |
+| --- | ---: | ---: |
+| Frustum corner bound only, tile count | 9,136 | 13,079 |
+| Per-axis bound, tile count | 4,989 | 7,057 |
+| Native faces before | 8,547,844 | 12,206,663 |
+| Native faces after | 4,661,543 | 6,583,674 |
+| Display tile bytes after | 34,118,416 | 48,185,256 |
+| At 16 bytes per instance after | 74,584,688 | 105,338,784 |
+| First excluded tile after a 3,145,728-face prefix | 3,372nd | 3,373rd |
+| Largest full camera-facing S09b edge in that tile | 0.972024 px | 1.165760 px |
+
+In fullscreen the first excluded lower corner was (−37929856, −14209728, −28868000)
+in global voxel indices. These edge lengths precede occlusion. The prefix control
+illustrates a possible loss of resolvable edges under a separate admission limit.
+The table counts all requests before stream admission, native overlap removal and
+page reuse. Tile bytes sum object sizes and vector capacities. Instance bytes exclude
+textures. These are workload sizes, independent of device submissions or process peaks.
+
+In the initial CPU pass, preparing the 80 exterior triangles in 32 regions took
+0.722 ms cold and 0.00013 ms for an identical source, retaining 15,552 bytes.
+For the tile at (−37929600, −14208544, −28868960), the complete S09b geometry
+took 7.2481 ms and 3,031,200 bytes. The single-plane display path produced 2,065
+faces in 0.0157 ms and 12,576 bytes. The 8 km square movement control has 64
+detached 960 × 960 × 10 m blocks at 1 km pitch. Moving 0, 1 or 64 blocks by 100 m
+gave cold times of 0.8020, 0.8217 and 0.8070 ms and incremental times of 0.0103,
+0.0313 and 0.7981 ms. The retained coverage was 117,440 bytes, with 64, 63 and
+zero reused regions respectively. These are medians of 11 calls. The per-axis
+request change leaves the single-tile and coverage builders unchanged.
