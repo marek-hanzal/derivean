@@ -4,6 +4,7 @@
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-exposure/fn/SubtractCoveredFace.hpp"
 #include "matter-section/fn/SectionClipping.hpp"
+#include <cmath>
 
 namespace derivean::world {
 namespace {
@@ -176,7 +177,10 @@ double clippedExposure(const ExposedMatterSurface& surface, SpaceBox planetBox) 
 
     if (surface.planetBounds.lowerMeters.*height != surface.planetBounds.upperMeters.*height) {
         const auto& elevation = surface.heightMeters;
-        if (elevation.horizontal == 0 && elevation.vertical == 0) {
+        // A rounded subnormal slope can move a cut across the entire footprint.
+        if ((elevation.horizontal == 0 && elevation.vertical == 0) ||
+            std::fpclassify(elevation.horizontal) == FP_SUBNORMAL ||
+            std::fpclassify(elevation.vertical) == FP_SUBNORMAL) {
             return preciseExposedArea(surface, planetBox);
         }
         const auto lowerHeight = projectedBoxSide(
