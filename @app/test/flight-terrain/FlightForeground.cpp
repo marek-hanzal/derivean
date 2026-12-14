@@ -15,38 +15,10 @@ namespace grid = engine::voxelGrid;
 namespace collision = engine::voxelCollision;
 namespace streaming = engine::voxelStream;
 
-streaming::Frame nativeFrame(const streaming::Source& source, double sign) {
+streaming::Frame foregroundFrame(const streaming::Source& source, double sign) {
     const grid::VoxelBox box{*grid::voxelIndexAt({-0.25, sign > 0 ? 0.75 : -2.25, 6371000.75}),
                              *grid::voxelIndexAt({0.375, sign > 0 ? 2.25 : -0.75, 6371001.375})};
-    auto product = std::make_shared<streaming::RegionProduct>();
-    product->geometry = checked(grid::buildGeometry(source.matter, box));
-    streaming::Frame frame{};
-    frame.source = source;
-    frame.regions.push_back({{}, streaming::RegionStatus::ready, product, {}});
-    frame.collision = checked(
-        collision::CollisionSnapshot::build(collision::acquireJoltLibrary(), std::array{product->geometry}, box.lower));
-    return frame;
-}
-
-void checkSelection(const streaming::Frame& frame, const FlightView& view, bool visible) {
-    const auto& source = frame.source;
-    using Sample = engine::seededPlanet::Store::Sample;
-    LocalTerrainFrame local{};
-    local.snapshot = std::make_shared<const engine::planetRun::Snapshot>(
-        view.revision.runIdentity, std::make_shared<const Sample>(Sample{source.matter, view.revision.time, {}}),
-        engine::planetRun::MaterialColumn::States(source.material->begin(), source.material->end()),
-        simulation::gravity::GravityMechanics{}, std::vector<std::size_t>(source.material->size()),
-        world::SurfaceReference{});
-    local.flight = view;
-    const auto ray = checked(engine::camera::pixelRay(view, 544, 362));
-    const auto coarse = readLocalTerrainRay(local, ray);
-    require(coarse.matter && !coarse.matter->crossings.empty() && !coarse.selection.contact &&
-                coarse.selection.status == collision::CollisionStatus::unavailable,
-            "coarse exterior supplied a native pick");
-    local.terrain = std::make_shared<const streaming::Frame>(frame);
-    const auto combined = readLocalTerrainRay(local, ray);
-    require(combined.collision.contact && combined.selection.contact.has_value() == visible,
-            "CPU selection differs from the authored first interface");
+    return nativeFrame(source, box);
 }
 
 void behind(GraphicsDevice& graphics, double foreground, double sign, bool inside = false, double rearEntry = 2) {
@@ -81,7 +53,7 @@ void behind(GraphicsDevice& graphics, double foreground, double sign, bool insid
         requireNear(physical.crossings[1].distanceMeters, first + 0.03125, 1e-10, "foreground exit (m)");
     }
 
-    const auto frame = nativeFrame(source, sign);
+    const auto frame = foregroundFrame(source, sign);
     const auto contact = frame.collision->castRay(ray.originMeters, {0.0625, sign * 2.25, 6371001.0625});
     require(contact.contact && contact.contact->voxel.coordinateY == (sign > 0 ? 16 : -17),
             "expected the rear native wall");
@@ -135,7 +107,7 @@ void diagonal(GraphicsDevice& graphics, Aperture aperture) {
     source.matter = checked(world::makeMatterView(front, 1, source.matter->layout));
     source.material = engine::test::voxelControl::ironColumn(source.matter);
     const auto coverage = checked(buildCoverage(source));
-    const auto frame = nativeFrame(source, 1);
+    const auto frame = foregroundFrame(source, 1);
     constexpr double axis = std::numbers::sqrt2 / 2;
     const auto view = checked(engine::camera::projectFlight(
         {{-2.015625, 0, 6371001.0625}, {axis, -axis, 0}, {0, 0, 1}, 0, 1024}, source.revision, {0, 0, 1089, 725}));
@@ -180,7 +152,7 @@ void displacement(GraphicsDevice& graphics, bool inside) {
     addBox(points, {-1, first, 6370999}, {1, last, 6371002});
     const auto source = makeSource(points, 1, 1800);
     const auto coverage = checked(buildCoverage(source));
-    const auto frame = nativeFrame(source, 1);
+    const auto frame = foregroundFrame(source, 1);
     const auto view = checked(engine::camera::projectFlight({{0.0625, 1, 6371001.0625}, {1, 0, 0}, {0, 0, 1}, 0, 1024},
                                                             source.revision, {0, 0, 1089, 725}));
     const auto ray = checked(engine::camera::pixelRay(view, 544, 362));
@@ -203,6 +175,38 @@ void displacement(GraphicsDevice& graphics, bool inside) {
     std::printf("[flight-terrain] accepted first wall | inside %d | shift 0.046875 m | red %d\n", inside, actual[0]);
 }
 } // namespace
+
+streaming::Frame nativeFrame(const streaming::Source& source, grid::VoxelBox box) {
+    auto product = std::make_shared<streaming::RegionProduct>();
+    product->geometry = checked(grid::buildGeometry(source.matter, box));
+    streaming::Frame frame{};
+    frame.source = source;
+    frame.regions.push_back({{}, streaming::RegionStatus::ready, product, {}});
+    frame.collision = checked(
+        collision::CollisionSnapshot::build(collision::acquireJoltLibrary(), std::array{product->geometry}, box.lower));
+    return frame;
+}
+
+void checkSelection(const streaming::Frame& frame, const FlightView& view, bool visible, bool hasCrossing) {
+    const auto& source = frame.source;
+    using Sample = engine::seededPlanet::Store::Sample;
+    LocalTerrainFrame local{};
+    local.snapshot = std::make_shared<const engine::planetRun::Snapshot>(
+        view.revision.runIdentity, std::make_shared<const Sample>(Sample{source.matter, view.revision.time, {}}),
+        engine::planetRun::MaterialColumn::States(source.material->begin(), source.material->end()),
+        simulation::gravity::GravityMechanics{}, std::vector<std::size_t>(source.material->size()),
+        world::SurfaceReference{});
+    local.flight = view;
+    const auto ray = checked(engine::camera::pixelRay(view, 544, 362));
+    const auto coarse = readLocalTerrainRay(local, ray);
+    require(coarse.matter && hasCrossing == !coarse.matter->crossings.empty() && !coarse.selection.contact &&
+                coarse.selection.status == collision::CollisionStatus::unavailable,
+            "coarse exterior supplied a native pick");
+    local.terrain = std::make_shared<const streaming::Frame>(frame);
+    const auto combined = readLocalTerrainRay(local, ray);
+    require(combined.collision.contact && combined.selection.contact.has_value() == visible,
+            "CPU selection differs from the authored first interface");
+}
 
 void checkDiagonal(GraphicsDevice& graphics) {
     for (const auto aperture : {Aperture::firstWall, Aperture::open, Aperture::closed}) {

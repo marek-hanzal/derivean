@@ -51,6 +51,10 @@ void comparePacking(GraphicsDevice& graphics, const Coverage& coverage, const en
                     const render::FlightTile& tile, const FlightView& view, const render::VoxelLighting& lighting);
 void measureDepth(GraphicsDevice& graphics, const FlightView& view, unsigned column, unsigned row);
 void checkOptics(GraphicsDevice& graphics);
+engine::voxelStream::Frame nativeFrame(const engine::voxelStream::Source& source, engine::voxelGrid::VoxelBox box);
+void checkSelection(const engine::voxelStream::Frame& frame, const FlightView& view, bool visible,
+                    bool hasCrossing = true);
+void checkGrazing(GraphicsDevice& graphics);
 void checkDiagonal(GraphicsDevice& graphics);
 void checkForeground(GraphicsDevice& graphics);
 void checkPageCorner(GraphicsDevice& graphics);
