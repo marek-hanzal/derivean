@@ -6,6 +6,7 @@
 #include "planet-diagnostics/fn/ReadPlanetMaterialChange.hpp"
 #include "planet-diagnostics/fn/SumVector.hpp"
 #include <cmath>
+#include <exception>
 #include <map>
 #include <new>
 #include <stdexcept>
@@ -117,5 +118,7 @@ std::expected<PlanetMaterialChange, std::string_view> readPlanetMaterialChange(
     return std::unexpected("Insufficient memory for the S01 endpoint comparison");
 } catch (const std::length_error&) {
     return std::unexpected("Too many S01 components for the endpoint comparison");
+} catch (const std::exception&) {
+    return std::unexpected("Could not evaluate the exact S01 endpoint comparison");
 }
 } // namespace derivean::engine::planetDiagnostics

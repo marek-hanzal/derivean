@@ -13,16 +13,18 @@ inline void accumulate(EndpointSum& sum, double amount) {
     }
     static_assert(std::numeric_limits<double>::is_iec559 && std::numeric_limits<double>::digits == 53 &&
                   std::numeric_limits<double>::max_exponent == 1024);
-    constexpr int fractionBits = std::numeric_limits<double>::digits - 1;
-    constexpr int exponentBits = std::numeric_limits<std::uint64_t>::digits - fractionBits - 1;
+    constexpr auto fractionBits = static_cast<unsigned>(std::numeric_limits<double>::digits) - 1U;
+    constexpr auto exponentBits = static_cast<unsigned>(std::numeric_limits<std::uint64_t>::digits) - fractionBits - 1U;
     constexpr std::uint64_t implicitBit = std::uint64_t{1} << fractionBits;
     constexpr std::uint64_t exponentMask = (std::uint64_t{1} << exponentBits) - 1;
     const auto bits = std::bit_cast<std::uint64_t>(amount);
     const auto exponent = (bits >> fractionBits) & exponentMask;
-    EndpointSum::Integer contribution = bits & (implicitBit - 1);
+    const auto fraction = bits & (implicitBit - 1);
+    EndpointSum::Integer contribution = fraction;
     if (exponent != 0) {
-        contribution += implicitBit;
-        contribution <<= exponent - 1;
+        contribution = 0;
+        boost::multiprecision::bit_set(contribution, static_cast<unsigned>(exponent - 1));
+        contribution *= implicitBit + fraction;
     }
     if (std::signbit(amount)) {
         sum.units -= contribution;
