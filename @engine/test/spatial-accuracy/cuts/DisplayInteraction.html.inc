@@ -5,7 +5,7 @@ R"CUTS(<script>
   const detail = element('detail');
   const descriptions = {
     inclined: 'Přerušovaná svislice vyznačuje hranici buněk indexu na X = 1 m. Vrstva má ve směru Z tloušťku 0,05 m na obou stranách. Uvnitř tělesa je průřez podél Y stejný.',
-    gap: 'Mezi vrstvami je ve směru Z mezera 0,50 m (od Z = 0,25 do 0,75 m). Tmavá plocha uvnitř obdélníku je změřené prázdno.',
+    gap: 'Mezi vrstvami je ve směru Z mezera 0,50 m (od Z = 0,25 do 0,75 m). Tmavá plocha uvnitř obdélníku je změřené prázdno. Přerušovaná svislice vyznačuje hranici buněk indexu na X = 0,5 m.',
     sphere: 'Plocha přesného řezu proti kruhu ukazuje odchylku uloženého tvaru v této rovině. Vpravo jsou buňky obarvené podle obsazenosti jejich středů. Přepnutí hustoty mění pouze odhad vpravo.'
   };
   const previous = new Map();
