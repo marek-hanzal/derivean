@@ -35,7 +35,7 @@ class LocalTerrainControl final {
     using FlightResult = std::expected<FlightTerrain, std::string>;
     void prepareFlightAppearance(const FlightFrame& frame);
     void finishFlightAppearance();
-    [[nodiscard]] engine::camera::FlightView presentedFlight() const;
+    [[nodiscard]] engine::camera::FlightView presentedFlight();
     using Regions = std::vector<engine::voxelStream::RegionCoordinate>;
     [[nodiscard]] Result changeFlight(const Snapshot& snapshot, SDL_Rect viewport,
                                       const engine::camera::FlightState& flight);
@@ -52,6 +52,7 @@ class LocalTerrainControl final {
     std::uint64_t selectionIdentity_ = 0;
     std::shared_ptr<const engine::voxelView::Projection> projection_;
     std::optional<engine::camera::FlightView> flight_;
+    std::optional<engine::camera::FlightView> coveredFlight_;
     std::optional<engine::terrainStream::TerrainStream> flightStream_;
     FlightFrame completeFlightSource_;
     FlightFrame preparingFlightSource_;

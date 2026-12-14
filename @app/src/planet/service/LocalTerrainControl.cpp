@@ -77,6 +77,7 @@ void LocalTerrainControl::setDaylight(bool daylight) {
 
 void LocalTerrainControl::clearRequest() {
     flight_.reset();
+    coveredFlight_.reset();
     if (flightStream_) {
         flightStream_->reset();
     }

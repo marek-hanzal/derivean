@@ -1,9 +1,39 @@
 #include "camera/fn/FlightProjection.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "planet/service/LocalTerrainControl.hpp"
+#include "terrain-selection/fn/Visibility.hpp"
+#include "voxel-stream/fn/RegionCoordinates.hpp"
 #include <algorithm>
 
 namespace derivean::application {
+namespace {
+bool coversMotion(const engine::terrainStream::TerrainFrame& frame, const engine::camera::FlightView& requested) {
+    if (frame.view == requested) {
+        return true;
+    }
+    if (frame.view.viewport != requested.viewport || frame.view.revision != requested.revision ||
+        engine::voxelStream::regionContaining(frame.view.eyeMeters) !=
+            engine::voxelStream::regionContaining(requested.eyeMeters)) {
+        return false;
+    }
+    const auto frustum = engine::terrainDetail::visibility(requested);
+    if (!frustum) {
+        return false;
+    }
+    // A small camera move can immediately use the current exterior only if no omitted patch enters view.
+    const auto& regions = frame.coverage->regions;
+    auto selected = frame.visibleRegions.begin();
+    for (std::size_t index = 0; index < regions.size(); ++index) {
+        if (selected != frame.visibleRegions.end() && *selected == index) {
+            ++selected;
+        } else if (engine::terrainDetail::visible(*frustum, regions[index]->bounds)) {
+            return false;
+        }
+    }
+    return true;
+}
+} // namespace
+
 LocalTerrainControl::Result LocalTerrainControl::changeFlight(const Snapshot& snapshot, SDL_Rect viewport,
                                                               const engine::camera::FlightState& flight) {
     if (viewport.x < 0 || viewport.y < 0 || viewport.w <= 0 || viewport.h <= 0) {
@@ -37,8 +67,14 @@ LocalTerrainControl::Result LocalTerrainControl::changeFlight(const Snapshot& sn
     return {};
 }
 
-engine::camera::FlightView LocalTerrainControl::presentedFlight() const {
-    auto view = completeFlightSource_->view;
+engine::camera::FlightView LocalTerrainControl::presentedFlight() {
+    if (coversMotion(*completeFlightSource_, *flight_)) {
+        coveredFlight_ = *flight_;
+    } else if (!coveredFlight_ || !frame_ || frame_->flightTerrain != completeFlightTerrain_) {
+        coveredFlight_ = completeFlightSource_->view;
+    }
+    // Always crop from the last covered projection so consecutive resizes do not accumulate a narrower view.
+    auto view = *coveredFlight_;
     if (view.viewport != flight_->viewport) {
         // Until the wider frustum has been selected, show only rays inside the retained coverage.
         const auto aspect = [](engine::camera::FlightViewport viewport) {

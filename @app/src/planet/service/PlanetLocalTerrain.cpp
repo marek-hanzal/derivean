@@ -1,3 +1,5 @@
+#include "camera/fn/FlightProjection.hpp"
+#include "planet-run/fn/DescribeRevision.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "voxel-view/fn/VoxelView.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
@@ -34,6 +36,7 @@ PlanetControl::Result PlanetControl::enterLocalTerrain(std::optional<world::Vect
     if (auto entered = localTerrain_.enter(*camera, viewport(), view_.daylight); !entered) {
         return entered;
     }
+    flight_.reset();
     prepared_.reset();
     submitted_.reset();
     updateLocalTerrain(status.snapshot);
@@ -42,6 +45,7 @@ PlanetControl::Result PlanetControl::enterLocalTerrain(std::optional<world::Vect
 
 void PlanetControl::leaveLocalTerrain() {
     if (localTerrainActive()) {
+        flight_.reset();
         localTerrain_.leave();
         prepared_.reset();
         submitted_.reset();
@@ -56,6 +60,9 @@ PlanetControl::Result PlanetControl::editLocalTerrainCamera(
     const std::expected<engine::voxelView::View, std::string>& camera) {
     if (!camera) {
         return std::unexpected(camera.error());
+    }
+    if (flight_) {
+        return std::unexpected("Leave flight before editing the orthographic view.");
     }
     auto changed = localTerrain_.changeCamera(*camera, viewport());
     if (changed) {
@@ -103,6 +110,9 @@ PlanetControl::Result PlanetControl::pickLocalTerrain(double horizontal, double 
 
 PlanetControl::Result PlanetControl::pickLocalTerrainFrame(const std::shared_ptr<const LocalTerrainFrame>& frame,
                                                            double horizontal, double vertical) {
+    if (frame && frame->flight) {
+        return pickLocalTerrainRay(frame, engine::camera::cameraRay(*frame->flight, horizontal, vertical));
+    }
     if (!frame || !frame->projection) {
         return std::unexpected("Local terrain is unavailable.");
     }
@@ -111,6 +121,11 @@ PlanetControl::Result PlanetControl::pickLocalTerrainFrame(const std::shared_ptr
 
 PlanetControl::Result PlanetControl::pickLocalTerrainRay(const std::shared_ptr<const LocalTerrainFrame>& frame,
                                                          const std::expected<localView::Ray, std::string>& ray) {
+    if (frame->flight && (!flightActive() || !frame->appearance || !frame->snapshot ||
+                          frame->snapshot->runIdentity != viewRunIdentity_ ||
+                          frame->flight->revision != engine::planetRun::describeRevision(*frame->snapshot))) {
+        return std::unexpected("The displayed flight view has changed.");
+    }
     if (!ray) {
         return std::unexpected(ray.error());
     }
@@ -129,7 +144,7 @@ void PlanetControl::pumpLocalTerrain() {
 
 void PlanetControl::updateLocalTerrain(const std::shared_ptr<const engine::planetRun::Snapshot>& snapshot) {
     if (snapshot && localTerrainActive()) {
-        localTerrain_.update(snapshot, viewport());
+        localTerrain_.update(snapshot, viewport(), flight_);
     } else {
         localTerrain_.finishAppearance();
     }

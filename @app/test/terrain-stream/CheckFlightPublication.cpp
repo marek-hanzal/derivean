@@ -63,7 +63,8 @@ void checkFlightPublication() {
     engine::camera::FlightState camera{{0, -1, 1}, {1, 0, 0}, {0, 0, 1}};
     const auto first = settle(terrain, snapshot, camera);
     camera.eyeMeters.coordinateX += 0.125;
-    const auto moved = settle(terrain, snapshot, camera);
+    terrain.update(snapshot, viewport, camera);
+    const auto moved = terrain.frame();
     require(first->appearance && first->terrain && first->terrain->collision && moved && moved->flight &&
                 moved->flight->eyeMeters == camera.eyeMeters && moved->terrain == first->terrain &&
                 moved->appearance == first->appearance &&

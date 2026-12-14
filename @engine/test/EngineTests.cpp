@@ -2,6 +2,7 @@
 #include "calculation-execution/CheckActivation.hpp"
 #include "calculation-execution/CheckExecution.hpp"
 #include "camera/fn/CameraOperations.hpp"
+#include "flight-camera/CheckFlightCamera.hpp"
 #include "gravity-graph/CheckGravityGraph.hpp"
 #include "hydrostatic-graph/CheckHydrostaticGraph.hpp"
 #include "initial-planet/CheckInitialPlanet.hpp"
@@ -76,7 +77,7 @@ int main(int argumentCount, char* arguments[]) {
         applyCurrentThreadQualityOfService(ThreadQualityOfService::PerformanceCore);
     });
     worker.join();
-    const bool camera = checkCamera();
+    const bool camera = checkCamera() && derivean::engine::test::checkFlightCamera();
     const bool initialized = checkJolt();
     const bool registration = initialized && checkJolt();
     std::printf("Worker joined, camera %s, Jolt registration and shutdown %s\n", camera ? "PASS" : "FAIL",

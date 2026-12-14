@@ -1,4 +1,5 @@
 #include "ui/PlanetDesktopTests.hpp"
+#include "flight/CheckFlightDesktop.hpp"
 #include "ui/LocalTerrainDesktopTests.hpp"
 #include "ui/NeighborhoodDesktopTests.hpp"
 #include "ui/PlanetSetupTests.hpp"
@@ -204,6 +205,7 @@ bool verifyPlanetDesktop(render::device::GraphicsDevice& graphics, const input::
             checkInputs(player);
             checkSection(player);
             verifyLocalTerrainDesktop(player);
+            checkFlightDesktop(player);
             checkTime(player);
             checkStorageReceipts(player);
             checkQuitAfterSave(player);
