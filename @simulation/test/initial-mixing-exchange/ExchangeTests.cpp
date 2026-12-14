@@ -115,6 +115,42 @@ void checkRange(int& failures) {
     checkExact(failures, "Opposite extreme energies", signedEnergy[1], {1, 0, largest});
 }
 
+void checkRoundingBoundaries(int& failures) {
+    constexpr double spacing = std::numeric_limits<double>::epsilon();
+    const auto reject = [&](double iron, double silicate, double kilograms) {
+        for (std::size_t source : {0U, 1U}) {
+            Inventory inventories[]{{iron, silicate, 0, 0, 0}, {0, kilograms, 0, 0, 0}};
+            if (source == 1) {
+                std::swap(inventories[0].ironKilograms, inventories[0].silicateKilograms);
+                std::swap(inventories[1].ironKilograms, inventories[1].silicateKilograms);
+            }
+            const Request requests[]{{source, 1 - source, kilograms}};
+            const auto result = initialMixing::exchange(inventories, requests);
+            const auto outcome = result ? std::format("returned {} kg Fe, {} kg silicate", result->at(0).ironKilograms,
+                                                      result->at(0).silicateKilograms)
+                                        : result.error();
+            requireSimulationCondition(
+                failures, !result && result.error().contains("Point 0 cannot represent Fe change"),
+                std::format("Point 0, {} kg Fe and {} kg silicate, {} kg from {} | expected rejection, {}",
+                            inventories[0].ironKilograms, inventories[0].silicateKilograms, kilograms, source, outcome)
+                    .c_str());
+        }
+    };
+    reject(0.625 * spacing, 1, 0.25 * spacing);
+    reject(1, 1 + spacing, 0.5 * spacing);
+
+    constexpr Inventory unequal[]{{1.e17, 1.e17, 0, 0, 0}, {1.e22, 1.e22, 0, 0, 0}};
+    constexpr Request lost[]{{0, 1, 32}};
+    const auto failed = initialMixing::exchange(unequal, lost);
+    requireSimulationCondition(failures, !failed && failed.error().contains("Point 1"),
+                               "32 kg changes the smaller 1e17 kg stocks but vanishes at 1e22 kg");
+    constexpr double amount = 0x1p23;
+    constexpr Request visible[]{{0, 1, amount}};
+    const auto exchanged = settle(unequal, visible);
+    checkExact(failures, "2^23 kg at 1e17 kg", exchanged[0], {1.e17 - amount, 1.e17 + amount, 0});
+    checkExact(failures, "2^23 kg at 1e22 kg", exchanged[1], {1.e22 + amount, 1.e22 - amount, 0});
+}
+
 void checkFailures(int& failures) {
     constexpr double infinity = std::numeric_limits<double>::infinity();
     constexpr double undefined = std::numeric_limits<double>::quiet_NaN();
@@ -151,6 +187,7 @@ int runMixingExchangeTests() {
     checkOverlap(failures);
     checkEmptyStocks(failures);
     checkRange(failures);
+    checkRoundingBoundaries(failures);
     checkFailures(failures);
     return failures;
 }
