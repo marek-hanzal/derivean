@@ -48,6 +48,14 @@ Normalize displacements by R in the surface calculation and by D in quadrature. 
 
 Cancellation in the face formula worsens as the source flattens or the probe recedes. Let B = max(R, D). An edge term has scale R at distance B, while the acceleration sum has characteristic scale V/B². The potential sum has an extra factor of B in both. Use 6V/(RB²) as a conditioning indicator. Below 2⁻¹⁸ recompute the full surface integral from the input corners with [113 significand bits](credits.md#gravity-of-one-uniform-tetrahedron). The binary64 path thus budgets about 18 bits for volume and distance cancellation before factors from geometry and logarithms. This is an engineering filter. It cannot certify every sliver or recover geometric detail already lost in binary64 input. The wider calculation has a substantially higher cost.
 
+### Thin faces
+
+Let k = 6V/R³ and α = 2A/R² for one face. A small normalized cross product can amplify rounding in its unit normal by order 1/α. A second amplification by 1/k occurs in the field sum. In a tetrahedron k ≤ 2α because the opposite vertex lies within 2R of the plane. Thus the product of the two amplification factors can reach order 1/k². Use extra precautions when k < 2⁻⁹, the square root of the volume filter at B = R. All 113-bit probes also take these precautions. The thresholds select arithmetic without changing the source or displacing the probe.
+
+- In binary64 recover both edge subtraction residuals with [TwoSum](credits.md#geometry-and-numerical-methods). Compute the raw area with S01’s [Kahan determinants](credits.md#geometry-and-numerical-methods) before scaling. For edges a + δa and b + δb add a × δb + δa × b to a × b. Only the second-order residual product is omitted from this expansion. Apply the same rule to the two probe rays in the near-segment branch, where the edge logarithm amplifies small transverse errors.
+- With 113-bit arithmetic, rebuild a face with α < 2⁻²⁶ from the original vertices at [50 decimal digits](credits.md#gravity-of-one-uniform-tetrahedron) before rounding the area vector. Otherwise losing up to 26 bits in a face still leaves about 42 after allowing 45 bits for volume cancellation at the secondary geometry floor. The higher precision applies to the cross product alone.
+- The solid-angle denominator divided by abc is S = 1 + **u**·**v** + **v**·**w** + **w**·**u** for unit rays. Four terms near unity can sum to a number of second order in the transverse offsets. For |S| < 1/4, use S = (**u** + **v**)·(**u** + **w**), by **u**·**u** = 1. Choose **v** and **w** with largest mutual dot product. This minimizes the sum of squared lengths of the two factors. When they are almost opposite to **u**, both sums are small before multiplication. The absolute error of the factored product scales with the lengths of those sums plus second-order rounding. Outside this branch the original four-term sum has a cancellation factor of at most 16. At a vertex h = 0 already excludes the angular product.
+
 ## Independent checks
 
 Run `mise run test-core --only gravityKernel` on the integrated tree. [The suite](../@simulation/test/gravity-kernel/GravityKernelTests.cpp) uses the wedge 0 ≤ z ≤ y ≤ x ≤ 1 m of density 1 kg/m³. The expected numbers factor out the independently read CODATA constant. Absolute tolerances include zero components.
@@ -69,10 +77,40 @@ For the probes at P_z = ±10⁻⁸ m, the bottom cone needs an extra radial inte
 - Tangential acceleration uses **s** (asinh(L/|Z|) − L/W)/L³.
 - Normal acceleration along +Z uses −Z (1/|Z| − 1/W)/L².
 
-Using [Gauss–Legendre integration](credits.md#gravity-of-one-uniform-tetrahedron) in 51 decimal digits, with 80 then 128 nodes per remaining interval, the largest change in any expected value divided by G was 2.59 × 10⁻¹⁸ or less. Without resolving the bottom cone it reached 1.24 × 10⁻⁷ near the face. The 2 × 10⁻¹⁴ absolute budget for the unit wedge allows rounding in a small number of transcendentals and their weighted sums. At the edge and vertex, a displacement of order 2⁻⁴⁶ m permits a 4 × 10⁻¹² acceleration difference for the logarithmic limit. At the distance switch D = √350 m, the two probes differ by 10⁻¹¹ m from the tabulated location. The tolerances include this displacement and cancellation on the surface side. Beyond the switch the larger-distance controls use about 5 × 10⁻¹⁴ of the characteristic fields to allow for summing 46 terms. The two exponent-range tests exercise arithmetic only.
+Using [Gauss–Legendre integration](credits.md#gravity-across-a-prescribed-displacement) in 51 decimal digits, with 80 then 128 nodes per remaining interval, the largest change in any expected value divided by G was 2.59 × 10⁻¹⁸ or less. Without resolving the bottom cone it reached 1.24 × 10⁻⁷ near the face. The 2 × 10⁻¹⁴ absolute budget for the unit wedge allows rounding in a small number of transcendentals and their weighted sums. At the edge and vertex, a displacement of order 2⁻⁴⁶ m permits a 4 × 10⁻¹² acceleration difference for the logarithmic limit. At the distance switch D = √350 m, the two probes differ by 10⁻¹¹ m from the tabulated location. The tolerances include this displacement and cancellation on the surface side. Beyond the switch the larger-distance controls use about 5 × 10⁻¹⁴ of the characteristic fields to allow for summing 46 terms. The two exponent-range tests exercise arithmetic only.
+
+### Independent thin-face values
+
+For every face, draw a signed triangle from the perpendicular foot of P to each oriented edge. Write s for the coordinate along the line measured from its closest point to P, p for the signed conormal distance from the foot, d² = p² + h² and r² = d² + s². Radial integration from foot to edge gives the integrand p/(r + |h|) in s. An antiderivative is
+
+    p asinh(s/d) − |h| atan2(p s, d² + |h| r).
+
+For p = 0 take zero. Sum the differences at the edge ends to obtain I. This reference avoids the triangle solid angle altogether. Evaluating with the exact input doubles at 65 then 95 decimal digits changed the normalized values by less than 4 × 10⁻⁵¹. The test uses absolute tolerances after factoring out G of 10⁻⁹ on the 2⁻¹⁸ wedge to allow edge logarithms and binary64 volume cancellation, and 10⁻¹³ for the wider arithmetic with conversion back to binary64. The rotated controls triple lengths at fixed mass and use one third of those tolerances.
+
+At fixed mass 1/6 kg, absolute component errors divided by G were measured against those independent values. The last two probes subtract (1,0,0) m from all corners before adding the offset to zero. At x = 1 m the same offset would round away.
+
+| Thickness in m | Probe in m | Component | Before | After |
+| --- | --- | --- | --- | --- |
+| 2⁻¹⁸ | (1, 0.5, 2⁻²⁰), then rotate and triple as in the suite | Z | 2.88 × 10⁻⁷ | 2.56 × 10⁻¹¹ |
+| 2⁻¹⁸ | (1 + 10⁻¹⁰, 0.3, 0) | X | 4.00 × 10⁻⁶ | 1.71 × 10⁻¹⁵ |
+| 2⁻⁴² | (10⁻²⁰, 0.3, 0) | X | 6.83 × 10⁻¹⁰ | 5.10 × 10⁻¹⁶ |
+| 2⁻⁴⁴ | (10⁻²⁰, 0.3, 0) | X | 2.18 × 10⁻⁸ | 1.20 × 10⁻¹⁵ |
+
+S01 accepts the 2⁻⁴² wedge. The 2⁻⁴⁴ wedge passes the kernel’s secondary radius check but fails S01’s stronger bounding-diagonal check. It exercises only the arithmetic. The suite also moves the edge midpoint to zero before rotation and exercises four cyclic vertex orders.
 
 ## Conditioning and cost
 
-A separate local sensitivity check compared the result with the same surface law evaluated in 113 bits in metres, without length normalization. This measures rounding and the change of numerical method. The signed-cone and closed-form controls above check the law independently. For 100 orientations at each perpendicular height of 1, 10⁻², 10⁻³, 10⁻⁴, 10⁻⁵, 10⁻⁶, 10⁻¹⁰ and 10⁻¹² m, take a right triangle of unit legs and place the fourth vertex above a point with both local coordinates in [−1,1] m. Probe a vertex, edge midpoint, base interior and rays from C at D/R = 0, 0.1, 0.9, 1, 2, 5, 10, 19.999, 20.001, 25 and 10⁵. In 11,200 evaluations with seed 469 the maximum differences were 1.58 × 10⁻¹⁰ in units of GM/B and 1.71 × 10⁻⁹ in units of GM/B², both at height 10⁻⁵ m. These are sample maxima. They do not bound absolute errors for arbitrary geometry.
+A separate local sensitivity check compared the result with the same surface law evaluated with the original four-term angle in metres at 237 bits, without length normalization. This measures rounding and the change of numerical method. The signed-cone and closed-form controls above check the law independently. For 100 orientations at each perpendicular height of 1, 10⁻², 10⁻³, 10⁻⁴, 10⁻⁵, 10⁻⁶, 10⁻¹⁰ and 10⁻¹² m, take a right triangle of unit legs and place the fourth vertex above a point with both local coordinates in [−1,1] m. Probe a vertex, edge midpoint, base interior and rays from C at D/R = 0, 0.1, 0.9, 1, 2, 5, 10, 19.999, 20.001, 25 and 10⁵. In 11,200 evaluations with seed 469 the maximum differences were 1.80 × 10⁻¹⁰ in units of GM/B and 1.97 × 10⁻⁹ in units of GM/B², both at height 10⁻⁵ m. These are sample maxima. They do not bound absolute errors for arbitrary geometry.
 
-The calculation uses fixed local storage and reuses the six edge vectors and six pairwise ray products within one call. On macOS arm64 with release optimization, compare against the original evaluation on the unit wedge and its 2⁻⁴⁰ variant. Use mass 1/6 kg and P = (0.5, (index modulo 256)/256, 0.125) m. Alternating the two builds for 21 batches, then taking the median of three runs of the median process CPU time per call gave 171.1 → 152.1 ns for 150,000 ordinary calls per batch and 72.15 → 69.26 µs for 300 wide calls per batch. A separate comparison found identical result bits on 100,000 ordinary and 1,500 thin probes. Whole-inventory cost depends on how many sources require wide arithmetic.
+A second sweep used 20 random orientations per thickness (seed 469), alternating the fourth corner between (1,1,δ) and (1,0.5,δ) m. Probes started at (1,0.5,0) and (1,0.5,δ/4) m with X offsets 0, ±10⁻¹⁵, ±10⁻¹⁰ and 10⁻⁷ m. Four cyclic vertex orders and thicknesses 0.01, 0.0012, 0.0011, 0.001, 10⁻⁴, 10⁻⁵, 2⁻¹⁸, 2.1 × 10⁻⁶, 1.8 × 10⁻⁶, 10⁻¹⁰ and 2⁻⁴² m gave 10,560 comparisons. The maximum acceleration error in units of GM/R² fell from 5.07 × 10⁻⁵ to 2.47 × 10⁻⁹. Maximum potential error in units of GM/R fell from 2.21 × 10⁻¹⁰ to 2.06 × 10⁻¹⁰. These tests cover the two conditioning filters and the right and obtuse thin faces.
+
+The kernel uses fixed local storage. Median single-thread process CPU times on macOS arm64 with release optimization used nine alternating batches against the pre-correction build. The wedge probes use mass 1/6 kg and P = (0.5, (index modulo 256)/256, 0.125) m. For the crossing load use a 1 kg source with vertices (±1,0,0), (0,h,0), (0,0,h) m and sweep P = (0, (index modulo 256)/128 − 1, 1.1h) m. These are individual calls along the perpendicular axis. The cost of the full mechanical integration depends on its refinement.
+
+| Source | Calls per batch | Before | After |
+| --- | --- | --- | --- |
+| Unit wedge | 150,000 | 148 ns | 151 ns |
+| Wedge δ = 2⁻¹⁸ m | 10,000 | 143 ns | 200 ns |
+| Wedge δ = 2⁻⁴⁰ m | 100 | 66.6 µs | 77.3 µs |
+| Crossing h = 0.0015 m | 1,500 | 133 ns | 188 ns |
+| Crossing h = 10⁻⁴ m | 150 | 44.3 µs | 45.0 µs |
+| Crossing h = 10⁻⁶ m | 150 | 40.7 µs | 41.4 µs |
