@@ -10,6 +10,11 @@ VoxelTerrainResources::~VoxelTerrainResources() {
 }
 
 void VoxelTerrainResources::clear() noexcept {
+    flightResources.clear();
+    clearNative();
+}
+
+void VoxelTerrainResources::clearNative() noexcept {
     if (owner) {
         if (faceBuffer) {
             SDL_ReleaseGPUBuffer(owner, faceBuffer);
@@ -29,10 +34,15 @@ void VoxelTerrainResources::clear() noexcept {
 }
 
 bool VoxelTerrainResources::update(SDL_GPUDevice* device, const std::shared_ptr<const VoxelTerrain>& terrain) {
+    flightResources.clear();
+    return updateNative(device, terrain);
+}
+
+bool VoxelTerrainResources::updateNative(SDL_GPUDevice* device, const std::shared_ptr<const VoxelTerrain>& terrain) {
     if (device == owner && terrain && cached.lock() == terrain) {
         return true;
     }
-    clear();
+    clearNative();
     if (!terrain || terrain->faces.empty()) {
         return true;
     }
@@ -57,7 +67,7 @@ bool VoxelTerrainResources::update(SDL_GPUDevice* device, const std::shared_ptr<
         nearestSampler = SDL_CreateGPUSampler(device, &sampler);
     }
     if (!nearestSampler) {
-        clear();
+        clearNative();
         return false;
     }
     cached = terrain;
