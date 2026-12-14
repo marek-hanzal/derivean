@@ -1,5 +1,6 @@
 #include "voxel-terrain/Contracts.hpp"
 #include "voxel-terrain/ControlMaterial.hpp"
+#include "voxel-terrain/GeometryEvidence.hpp"
 #include "voxel-terrain/TerrainImage.hpp"
 
 #include "surface-height/fn/SurfaceHeight.hpp"
@@ -141,6 +142,8 @@ void checkSlope(render::device::GraphicsDevice& graphics) {
                                       addVectors(translation, {1, -2, 3}), "slope-across-region");
     requireSameImage(side, rebased);
     saveImage(rebased, "slope-across-region", graphics);
+    checkRotation(graphics);
+    checkCurvedSphere(graphics);
 }
 
 void checkOverhang(render::device::GraphicsDevice& graphics) {
@@ -154,20 +157,29 @@ void checkOverhang(render::device::GraphicsDevice& graphics) {
         const Vector3Double shift{0, 0, double(vertical)};
         const auto material = readMaterial(control::commit(physicalLayers, shift));
         const auto base = *grid::voxelIndexAt(shift);
-        const std::array regions{
-            checked(grid::buildGeometry(material.matter, {{0, 0, base.coordinateZ}, {8, 8, base.coordinateZ + 8}}))};
+        const std::array regions{checked(
+            grid::buildGeometry(material.matter, {{-8, -4, base.coordinateZ - 6}, {16, 12, base.coordinateZ + 14}}))};
         const auto terrain = checked(render::prepareVoxelTerrain(regions, *material.column));
-        const auto shapes =
-            checked(collision::CollisionSnapshot::build(collision::acquireJoltLibrary(), regions, base));
+        // S09b supplies verified support only for this prescribed passage control.
+        std::vector<grid::VoxelIndex> verifiedSupport;
+        for (const auto& voxel : regions.front()->voxels) {
+            verifiedSupport.push_back(voxel.index);
+        }
+        const auto shapes = checked(
+            collision::CollisionSnapshot::build(collision::acquireJoltLibrary(), regions, base, verifiedSupport));
         const auto side =
             draw(graphics, terrain, controlProjection(addVectors(shift, {0.5, 0.5, 0.5}), 2), testLighting);
         const auto background = pixel(side, 0, 0);
         const auto column = SideProfile::column(0.5);
+        int gapRows = 0;
         for (int row = SideProfile::row(1); row < SideProfile::row(0); ++row) {
             const bool insideGap = row >= SideProfile::row(0.75) && row < SideProfile::row(0.25);
-            require((pixel(side, column, row) == background) == insideGap,
+            const bool backgroundRow = pixel(side, column, row) == background;
+            require(backgroundRow == insideGap,
                     std::format("overhang side row {} | expected {}", row, insideGap ? "gap" : "matter"));
+            gapRows += backgroundRow;
         }
+        checkOverhangPassage(material.matter, *shapes, shift.coordinateZ, gapRows * pixelSizeMeters);
         for (const int direction : {1, -1}) {
             // Keep the witness clear of shared voxel edges and the face's triangle diagonal.
             const auto eye = addVectors(shift, {0.53125, 0.578125, 0.5});
