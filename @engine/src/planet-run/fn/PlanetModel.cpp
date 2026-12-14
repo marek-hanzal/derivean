@@ -3,12 +3,14 @@
 #include "planet-run/fn/CheckConfiguration.hpp"
 #include "planet-run/fn/CompositionRefinement.hpp"
 #include "planet-run/fn/RefinedPlanetLayers.hpp"
-#include "planet-run/schema/InitializationQueue.hpp"
+#include "planet-run/schema/PlanetQueue.hpp"
 #include "refinement-execution/fn/BeginRefinementSample.hpp"
 #include "seeded-planet/fn/InitializePlanet.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include <algorithm>
 #include <cmath>
+#include <format>
+#include <limits>
 
 namespace derivean::engine::planetRun {
 namespace {
@@ -29,7 +31,7 @@ PlanetModel::Result describe(Snapshot state) {
 }
 
 PlanetModel::Result describeRefinement(const Snapshot& base, seededPlanet::Store::View sample,
-                                       simulation::gravity::GravityView field, WorkQueue& queue) {
+                                       simulation::gravity::GravityView field, PlanetQueue& queue) {
     auto layers = refinedPlanetLayers(base, sample->matter);
     if (!layers) {
         return std::unexpected(std::move(layers.error()));
@@ -38,9 +40,20 @@ PlanetModel::Result describeRefinement(const Snapshot& base, seededPlanet::Store
     if (!material) {
         return std::unexpected(std::move(material.error()));
     }
-    auto mechanics = simulation::gravity::gravityMechanics(field);
+    auto mechanics = simulation::gravity::gravityMechanicsWithDiagnostics(field, queue.cancellation);
     if (!mechanics) {
-        return std::unexpected(std::move(mechanics.error()));
+        return std::unexpected(std::move(mechanics.error().reason));
+    }
+    // A partition preserves the binding field. Allow two S05 integration tolerances plus the
+    // S09e restriction tolerance and reduction rounding (docs/planet-adaptation.md).
+    constexpr double relativeEnergyAllowance = 2e-4 + 1e-10 + 1024 * std::numeric_limits<double>::epsilon();
+    const double originalJoules = base.mechanics.potentialEnergyJoules;
+    const double candidateJoules = mechanics->potentialEnergyJoules;
+    const double allowedJoules = relativeEnergyAllowance * std::abs(originalJoules);
+    if (!(std::abs(candidateJoules - originalJoules) <= allowedJoules)) {
+        return std::unexpected(
+            std::format("S05 binding energy changed from {} J to {} J after subdivision (limit {} J)", originalJoules,
+                        candidateJoules, allowedJoules));
     }
     return describe({base.runIdentity,
                      std::move(sample),
@@ -63,7 +76,7 @@ PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::ui
     const auto refinements = configuration.surfaceRefinements;
     const auto maximumRelativeForceResidual = std::ldexp(1. / 3, -static_cast<int>(refinements));
     seededPlanet::Store store;
-    InitializationQueue workers{queue, cancellation};
+    PlanetQueue workers{queue, cancellation};
     auto initial = seededPlanet::initializePlanet(store, {}, workers, configuration.stepCount, {}, shellCount,
                                                   refinements, 0, maximumRelativeForceResidual,
                                                   {configuration.seed, configuration.mixingAmplitude}, cancellation);
@@ -86,7 +99,7 @@ PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::ui
 }
 
 PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation::time::PreparedSample& prepared,
-                                         WorkQueue& queue) {
+                                         WorkQueue& queue, std::stop_token cancellation) {
     if (!base.sample || !base.sample->matter || !base.sample->matter->fields) {
         return std::unexpected("Planet step requires a committed sample");
     }
@@ -115,7 +128,8 @@ PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation:
     limits.budget.work = 3 * maximumPoints + 2 * base.sample->matter->layout.maximumReferences + 16;
     auto attempt = refinement::beginRefinementSample(store, store.read(), prepared, root,
                                                      {compositionRefinement(base.layerByPoint, pointLimit)}, limits);
-    const auto outcome = execution::executeSample(attempt, queue);
+    PlanetQueue workers{queue, cancellation};
+    const auto outcome = execution::executeSample(attempt, workers);
     if (!outcome) {
         return std::unexpected(outcome.error().reason);
     }
@@ -135,7 +149,7 @@ PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation:
             candidate.extents.size() > original.extents.size() + maximumAddedCompositionPoints) {
             return std::unexpected("Planet refinement must partition both sides of one composition interface");
         }
-        return describeRefinement(base, std::move(sample), std::move(*field), queue);
+        return describeRefinement(base, std::move(sample), std::move(*field), workers);
     }
 
     // The S09e no-flux projection copies its validated fields verbatim. Check the S04 inputs and S05 source

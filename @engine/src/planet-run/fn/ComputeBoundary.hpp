@@ -64,8 +64,8 @@ BoundaryResult<State> computeBoundary(auto& model, WorkQueue& queue, const RunSt
     if (revision == std::numeric_limits<std::uint64_t>::max()) {
         return std::unexpected("Matter revision exhausted");
     }
-    return verifyPublication<State>(model.advance(*previous, *prepared, queue), base.runIdentity, revision + 1,
-                                    prepared->after);
+    return verifyPublication<State>(model.advance(*previous, *prepared, queue, cancellation), base.runIdentity,
+                                    revision + 1, prepared->after);
 } catch (const std::exception& failure) {
     return std::unexpected(failure.what());
 } catch (...) {
