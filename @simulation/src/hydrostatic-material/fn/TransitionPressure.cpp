@@ -14,7 +14,7 @@ using thermodynamics::ThermodynamicError;
 using thermodynamics::ThermodynamicFailure;
 using thermodynamics::ThermodynamicState;
 constexpr auto occupied = thermodynamics::EvaluationPurpose::occupiedVolume;
-constexpr unsigned localSearchSteps = 1024;
+constexpr unsigned localSearchSteps = 16;
 constexpr unsigned maximumNeighborSteps = 4096;
 
 std::vector<TransitionSample> transitions(const ComponentLaw& law, double pressure, bool includeSolids) {
@@ -139,11 +139,27 @@ std::optional<double> solveBracket(const ComponentLaw& law, const MaterialReques
         const double increment = std::max(pressureSpacing, temperatureSpacing * std::abs(slope) / 8);
         if (std::abs(next - current.pressurePascals) <= localSearchSteps * increment ||
             upper.pressurePascals - lower.pressurePascals <= increment) {
+            // An energy outside the jump cannot resolve this branch. Ask S04 at the nearby
+            // computed boundary before enumerating pressures with an exactly matching temperature.
+            if (request.constraints.internalEnergyJoules && request.constraints.liquidMassFractions.empty()) {
+                auto crossing = request;
+                crossing.pressurePascals = current.pressurePascals;
+                crossing.temperatureKelvin = current.temperatureKelvin;
+                const auto check = evaluateMaterialState(crossing);
+                if (!check && check.error().failure == ThermodynamicFailure::invalidInput) {
+                    return {};
+                }
+            }
             if (auto match = exactNeighbor(law, request, next, increment)) {
                 return match;
             }
             if (increment > pressureSpacing) {
-                return exactNeighbor(law, request, next, std::max(pressureSpacing, increment / 4));
+                if (auto match = exactNeighbor(law, request, next, std::max(pressureSpacing, increment / 4))) {
+                    return match;
+                }
+                if (increment > 4 * pressureSpacing) {
+                    return exactNeighbor(law, request, next, pressureSpacing);
+                }
             }
             return {};
         }
@@ -151,12 +167,11 @@ std::optional<double> solveBracket(const ComponentLaw& law, const MaterialReques
                                     ? next
                                     : std::midpoint(lower.pressurePascals, upper.pressurePascals);
         const auto candidates = transitions(law, pressure, !current.changesLiquidFraction);
-        const auto middle = std::ranges::find_if(candidates, [&](const auto& candidate) {
-            return sameBranch(candidate, current) &&
-                   candidate.temperatureKelvin >= std::min(lower.temperatureKelvin, upper.temperatureKelvin) &&
-                   candidate.temperatureKelvin <= std::max(lower.temperatureKelvin, upper.temperatureKelvin);
+        const auto middle = std::ranges::min_element(candidates, {}, [&](const auto& candidate) {
+            return sameBranch(candidate, current) ? std::abs(candidate.temperatureKelvin - temperature)
+                                                  : std::numeric_limits<double>::infinity();
         });
-        if (middle == candidates.end()) {
+        if (middle == candidates.end() || !sameBranch(*middle, current)) {
             return {};
         }
         if ((middle->temperatureKelvin < temperature) == (lower.temperatureKelvin < temperature)) {

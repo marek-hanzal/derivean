@@ -67,6 +67,56 @@ void checkTransition(int& failures, const thermodynamics::ComponentLaw& law, dou
     }
 }
 
+void checkMultiplePressures(int& failures) {
+    constexpr std::array components{world::ComponentMass{thermodynamics::ironComponent, 1}};
+    const auto law = thermodynamics::ironLaw();
+    constexpr double pressure = 2.e9;
+    const double temperature = law.temperatureRange(pressure, occupied).value().transitionTemperaturesKelvin.front();
+    const auto phases = law.evaluate(pressure, temperature, occupied).value();
+    const double energy = (phases.lower.specificInternalEnergyJoulesPerKilogram +
+                           phases.upper.value().specificInternalEnergyJoulesPerKilogram) /
+                          2;
+    for (double multiplier : {0.99, 1., 1.01}) {
+        const hydrostatic::MaterialRequest request{components, 0.5, pressure * multiplier, temperature, {{}, energy}};
+        const auto result = hydrostatic::evaluateMaterial(request);
+        requireSimulationCondition(
+            failures, !result && result.error().failure == thermodynamics::ThermodynamicFailure::ambiguousState,
+            std::format("Fe at {} K, {} J/kg and trial {} Pa fits both 2 and 10.55 GPa", temperature, energy,
+                        request.pressurePascals)
+                .c_str());
+    }
+}
+
+void checkTurningPoint(int& failures) {
+    constexpr std::array components{world::ComponentMass{thermodynamics::forsteriteComponent, 1.8304312490246627e24}};
+    const auto law = thermodynamics::forsteriteLaw();
+    constexpr double pressure = 15.e9;
+    const double temperature = law.temperatureRange(pressure, occupied).value().transitionTemperaturesKelvin.at(1);
+    const auto phases = law.evaluate(pressure, temperature, occupied).value();
+    const double fraction = phases.upper.value().liquidMassFraction / 2;
+    const std::array fractions{thermodynamics::LiquidMassFraction{law.component, fraction}};
+    hydrostatic::MaterialRequest request{components, 0.5, pressure, temperature, {fractions}};
+    const auto reference = hydrostatic::evaluateMaterialState(request).value();
+    for (double multiplier : {0.99, 1., 1.01}) {
+        request.pressurePascals = pressure * multiplier;
+        request.constraints.internalEnergyJoules.reset();
+        const auto unresolved = hydrostatic::evaluateMaterial(request);
+        requireSimulationCondition(
+            failures, !unresolved && unresolved.error().failure == thermodynamics::ThermodynamicFailure::ambiguousState,
+            "Mg2SiO4 partial melt at 15 GPa admits more than one pressure with a fixed liquid fraction alone");
+        request.constraints.internalEnergyJoules = reference.internalEnergyJoules;
+        const auto result = hydrostatic::evaluateMaterial(request);
+        const auto description = std::format("Mg2SiO4 under {} Pa trial with liquid fraction {} and {} J",
+                                             request.pressurePascals, fraction, reference.internalEnergyJoules);
+        requireSimulationCondition(failures, result.has_value(), description.c_str());
+        if (result) {
+            requireSimulationNear(failures, description.c_str(),
+                                  result->pressurePascals.value_or(request.pressurePascals), pressure,
+                                  1.e-12 * pressure, "Pa");
+        }
+    }
+}
+
 void checkRoundedCrossing(int& failures) {
     constexpr std::array components{world::ComponentMass{thermodynamics::ironComponent, 1.e23}};
     constexpr std::array fractions{thermodynamics::LiquidMassFraction{thermodynamics::ironComponent, 0.5}};
@@ -94,5 +144,7 @@ void checkHydrostaticTransitions(int& failures) {
     checkTransition(failures, thermodynamics::forsteriteLaw(), 10.e9, 0);
     checkTransition(failures, thermodynamics::forsteriteLaw(), 24.e9, 0);
     checkRoundedCrossing(failures);
+    checkMultiplePressures(failures);
+    checkTurningPoint(failures);
 }
 } // namespace derivean::simulation::test
