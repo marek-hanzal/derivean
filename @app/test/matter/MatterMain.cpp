@@ -2,6 +2,7 @@
 #include "SectionReport.hpp"
 #include "ThermalViews.hpp"
 #include "hydrostatic/Report.hpp"
+#include "initial-planet/Report.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -21,7 +22,13 @@ int main(int count, char** arguments) {
             std::fprintf(stderr, "Expected two PNG destinations and video support. %s\n", SDL_GetError());
             return 1;
         }
-        if (std::string_view(arguments[1]) == "--hydrostatic-refined") {
+        const std::string_view mode(arguments[1]);
+        if (mode == "--initial" || mode == "--initial-refined") {
+            const bool saved = saveInitialPlanetReport(arguments[2], mode == "--initial" ? 1 : 2);
+            SDL_Quit();
+            return saved ? 0 : 1;
+        }
+        if (mode == "--hydrostatic-refined") {
             const bool saved = saveHydrostaticReport(arguments[2], 2);
             SDL_Quit();
             return saved ? 0 : 1;
