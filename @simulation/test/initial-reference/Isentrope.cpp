@@ -58,6 +58,41 @@ Isentrope referenceIsentrope(initialPlanet::Parameters parameters) {
             iron * atZero(thermodynamics::ironLaw()) + silicate * atZero(thermodynamics::forsteriteLaw())};
 }
 
+// These paths meet the vapor guard in a unique liquid mixture. Locate the first accessible entropy directly.
+double surfacePressureLimit(Isentrope isentrope) {
+    constexpr auto purpose = EvaluationPurpose::occupiedVolume;
+    const auto iron = thermodynamics::ironLaw();
+    const auto silicate = thermodynamics::forsteriteLaw();
+    const auto covered = [&](double pressure) {
+        const auto temperature =
+            std::min(checked(iron.temperatureRange(pressure, purpose)).maximumTemperatureKelvin,
+                     checked(silicate.temperatureRange(pressure, purpose)).maximumTemperatureKelvin);
+        const auto entropy = [&](const thermodynamics::ComponentLaw& law) {
+            const auto state = checked(law.evaluate(pressure, temperature, purpose));
+            if (state.upper || state.lower.liquidMassFraction != 1) {
+                throw std::runtime_error(std::format("Unexpected phase at {} Pa and {} K", pressure, temperature));
+            }
+            return state.lower.specificEntropyJoulesPerKilogramKelvin;
+        };
+        return isentrope.ironMassFraction * entropy(iron) + isentrope.silicateMassFraction * entropy(silicate) >=
+               isentrope.specificEntropyJoulesPerKilogramKelvin;
+    };
+    double lower = 1000;
+    double upper = 5000;
+    if (covered(lower) || !covered(upper)) {
+        throw std::runtime_error("Vapor screen outside the 1000 to 5000 Pa test bracket");
+    }
+    while (upper - lower > 1.e-6) {
+        const double trial = std::midpoint(lower, upper);
+        if (covered(trial)) {
+            upper = trial;
+        } else {
+            lower = trial;
+        }
+    }
+    return upper;
+}
+
 Point occupiedPoint(Isentrope isentrope, double pressurePascals) {
     constexpr auto purpose = EvaluationPurpose::occupiedVolume;
     const auto metal = thermodynamics::ironLaw();

@@ -9,4 +9,5 @@ struct Isentrope {
 };
 
 [[nodiscard]] Isentrope referenceIsentrope(initialPlanet::Parameters parameters);
+[[nodiscard]] double surfacePressureLimit(Isentrope isentrope);
 } // namespace derivean::simulation::test::initialReference
