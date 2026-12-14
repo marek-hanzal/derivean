@@ -48,7 +48,10 @@ right and up. On a zoom change the shared control calls
 For each axis keep `(site coordinate − offset) × zoom` constant so the
 selected site stays under the same screen position. Returning to unit
 zoom recenters the whole cut. Clicking elsewhere on an enlarged cut leaves
-the camera fixed. An explicit depth traversal keeps its new site in view.
+the camera fixed. The cut pick remembers its initial XYZ to distinguish
+a click from a later move to C. A move to C or a new explicit XYZ target
+centers the enlarged cut on that target. A depth traversal keeps its new
+site at the screen coordinates it would have on the full cut.
 
 - On the globe, [pick](../@engine/src/planet-view/fn/Select.cpp) traces from
   P + 2 B towardCamera along −towardCamera. A miss returns an error. The first

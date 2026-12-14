@@ -39,7 +39,7 @@ planetView::Reading directReading(const planetRun::Snapshot& snapshot, const pla
     result.gravity = checked(simulation::gravity::gravityAt(mechanics.field, position));
     result.gravityMetersPerSecondSquared =
         world::computeVectorLength(result.gravity.accelerationMetersPerSecondSquared);
-    if (selection.surfaceRay && selection.surfaceAnchorMeters == position) {
+    if (selection.surfaceRay && selection.anchorMeters == position) {
         const auto& ray = *selection.surfaceRay;
         auto hits = checked(world::readSurfaceRay(matter, ray.originMeters, ray.direction));
         require(hits.fields == fields && !hits.crossings.empty() && hits.crossings.front().positionMeters == position,

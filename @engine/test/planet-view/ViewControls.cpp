@@ -32,6 +32,37 @@ void checkDepthAnchor(const planetView::Source& source) {
             "depth zero failed to restore the one-sided surface reading");
 }
 
+void checkSectionTargets(const planetView::Source& source, const planetView::View& full, double aspectRatio) {
+    using namespace planetView;
+    auto zoomed = full;
+    zoomed.section->zoom = 4;
+    adjustSectionZoom(source, full, zoomed);
+    const auto camera = checked(makeCamera(source, zoomed, aspectRatio));
+    require(zoomed.section->offsetMeters.vertical > camera.heightMeters / 2, "center should start outside the cut");
+    auto clicked = zoomed;
+    clicked.selection = checked(pick(source, zoomed, aspectRatio, 0.5, 0.5));
+    adjustSectionZoom(source, zoomed, clicked);
+    require(!clicked.selection->surfaceRay && clicked.section->offsetMeters == zoomed.section->offsetMeters,
+            "a click on the enlarged cut moved the camera");
+
+    const auto center = source.reference.centerOfMassMeters;
+    auto button = *clicked.selection;
+    button.centerDirection = world::normalizeVector(world::subtractVectors(button.positionMeters, center));
+    button.positionMeters = center;
+    const auto opposite = world::addVectors(center, world::scaleVector(camera.up, -0.25));
+    for (const auto& target : {button, Selection{center}, Selection{opposite}}) {
+        auto edited = clicked;
+        edited.selection = target;
+        edited.section = checked(makeSection(source, edited, edited.section->angleRadians));
+        adjustSectionZoom(source, clicked, edited);
+        const auto frame = checked(makeCamera(source, edited, aspectRatio));
+        const auto relative = world::subtractVectors(target.positionMeters, frame.centerMeters);
+        require(std::abs(world::computeDotProduct(relative, frame.right)) <= frame.widthMeters / 2 &&
+                    std::abs(world::computeDotProduct(relative, frame.up)) <= frame.heightMeters / 2,
+                std::format("explicit target outside the cut at offset {} m", edited.section->offsetMeters.vertical));
+    }
+}
+
 void checkOffsetSection(const planetView::Source& source) {
     using namespace planetView;
     constexpr double aspectRatio = 1.6;
@@ -39,6 +70,7 @@ void checkOffsetSection(const planetView::Source& source) {
     view.selection = checked(pick(source, view, aspectRatio, 0.53, 0.44));
     view.section = checked(makeSection(source, view, 0.75));
     const auto full = view;
+    checkSectionTargets(source, full, aspectRatio);
     view.section->zoom = 2;
     adjustSectionZoom(source, full, view);
     const auto initial = *view.section;

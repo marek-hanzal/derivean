@@ -16,9 +16,11 @@ void adjustSectionZoom(const Source& source, const View& previous, View& next) {
     const auto radius = world::subtractVectors(selection.positionMeters, source.reference.centerOfMassMeters);
     const auto across = world::computeDotProduct(radius, section.right);
     const auto above = world::computeDotProduct(radius, section.up);
-    // Keep an explicit depth traversal in view. An ordinary pick on the cut never moves the camera.
-    if (selection.surfaceRay && previous.selection && selection.positionMeters != previous.selection->positionMeters) {
-        section.offsetMeters = {across * (1 - 1 / section.zoom), above * (1 - 1 / section.zoom)};
+    // A cut click already lies in the viewport. Center and explicit XYZ edits can move beyond it.
+    const bool cutPick = !selection.surfaceRay && selection.anchorMeters == selection.positionMeters;
+    if (!cutPick && (!previous.selection || selection.positionMeters != previous.selection->positionMeters)) {
+        const double factor = selection.surfaceRay ? 1 - 1 / section.zoom : 1;
+        section.offsetMeters = {across * factor, above * factor};
         return;
     }
     const double previousZoom = previous.section ? std::max(previous.section->zoom, 1.) : 1;

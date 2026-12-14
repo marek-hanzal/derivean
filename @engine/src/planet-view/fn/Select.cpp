@@ -22,13 +22,13 @@ std::expected<Selection, std::string> firstBoundary(const Source& source, const 
 }
 
 std::expected<Selection, std::string> depthOrigin(const Source& source, const Selection& selection) {
-    if (selection.surfaceRay && selection.surfaceAnchorMeters) {
+    if (selection.surfaceRay && selection.anchorMeters) {
         const auto& ray = *selection.surfaceRay;
         const auto reading = world::readSurfaceRay(source.matter, ray.originMeters, ray.direction);
         if (!reading) {
             return std::unexpected(reading.error());
         }
-        const auto anchor = *selection.surfaceAnchorMeters;
+        const auto anchor = *selection.anchorMeters;
         if (std::ranges::find(reading->crossings, anchor, &world::SurfaceCrossing::positionMeters) !=
             reading->crossings.end()) {
             return Selection{anchor, ray, selection.centerDirection, anchor};
@@ -65,7 +65,7 @@ std::expected<Selection, std::string> pick(const Source& source, const View& vie
     if (!world::finitePosition(position)) {
         return std::unexpected("section selection exceeds representable coordinates");
     }
-    return Selection{position, {}, camera->up};
+    return Selection{position, {}, camera->up, position};
 }
 
 std::expected<Selection, std::string> atDepth(const Source& source, const Selection& selection, double depthMeters) {
