@@ -119,8 +119,8 @@ def restored(binary, directory, archives, checkpoints, states, diagnostic):
 
 @contextmanager
 def reconnect(game):
-    game.client.close()
     disconnected_at = time.monotonic()
+    game.client.close()
     # Leave the endpoint unconnected long enough for the native loop to observe EOF.
     time.sleep(0.05)
     with connected(game.endpoint) as client:
