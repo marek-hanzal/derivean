@@ -51,7 +51,7 @@ scrollbarvertical sliderbar:hover { background-color: #8addca; }
 #brand { font-size: 18dp; font-weight: bold; }
 #identity { margin-left: 18dp; font-size: 13dp; color: #a4b8c5; }
 #storageNotice {
-    min-width: 0; max-width: 44%; max-height: 54dp; overflow-y: auto;
+    flex: 1; min-width: 0; max-width: 44%; max-height: 54dp; overflow-y: auto;
     padding: 5dp 10dp; text-align: center; word-break: break-word; font-size: 13dp;
     border: 1dp #334351; border-radius: 5dp; background-color: #111922; color: #dce8f0;
 }

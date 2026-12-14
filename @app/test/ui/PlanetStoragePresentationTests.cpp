@@ -61,7 +61,9 @@ void checkStorageReceipts(const Player& player) {
     require(bounds.x >= 0 && bounds.y >= 0 && bounds.x + notice.GetOffsetWidth() <= player.desktop.widthPixels() &&
                 bounds.y + notice.GetOffsetHeight() <= 64 * player.density &&
                 notice.GetScrollHeight() <= notice.GetClientHeight(),
-            "the save receipt is clipped or overlaps the planet viewport");
+            std::format("save receipt at ({}, {}), {} × {} pixels, scroll height {} and client height {}", bounds.x,
+                        bounds.y, notice.GetOffsetWidth(), notice.GetOffsetHeight(), notice.GetScrollHeight(),
+                        notice.GetClientHeight()));
 
     player.key(SDLK_N);
     player.update();
