@@ -80,9 +80,8 @@ ContactTriangle exactTriangle(const FaceCorners& corners) {
 }
 
 std::expected<void, std::string> appendPatch(MatterContactReading& reading, ContactPolygon&& polygon,
-                                             std::optional<std::uint32_t> opposite, Vector3Double outwardNormal,
-                                             int outward, bool retainExactGeometry) {
-    const auto twiceArea = twiceContactAreaVector(polygon);
+                                             const ExactPosition& twiceArea, std::optional<std::uint32_t> opposite,
+                                             Vector3Double outwardNormal, int outward, bool retainExactGeometry) {
     const double area = roundFaceRoot(faceDotProduct(twiceArea, twiceArea) / 4);
     if (!(area > 0) || !std::isfinite(area)) {
         return std::unexpected("unrepresentable positive contact area");
@@ -155,12 +154,19 @@ std::expected<void, std::string> appendFace(MatterContactReading& reading, const
         }
         const auto cover = exactTriangle(*opposite);
         auto overlap = intersectContactPolygon(cropped, cover);
-        if (twiceContactAreaVector(overlap) == ExactPosition{}) {
+        const auto overlapArea = twiceContactAreaVector(overlap);
+        if (overlapArea == ExactPosition{}) {
             continue;
         }
-        if (auto appended = appendPatch(reading, std::move(overlap), other, normal, outward, retainExactGeometry);
+        if (auto appended =
+                appendPatch(reading, std::move(overlap), overlapArea, other, normal, outward, retainExactGeometry);
             !appended) {
             return appended;
+        }
+        // The clipped convex overlap is contained in the crop. Equal exact area leaves no exposed area.
+        if (overlapArea == croppedArea) {
+            exposed.clear();
+            continue;
         }
         std::vector<ContactPolygon> remainder;
         for (const auto& piece : exposed) {
@@ -169,7 +175,9 @@ std::expected<void, std::string> appendFace(MatterContactReading& reading, const
         exposed = std::move(remainder);
     }
     for (auto& piece : exposed) {
-        if (auto appended = appendPatch(reading, std::move(piece), std::nullopt, normal, outward, retainExactGeometry);
+        const auto twiceArea = twiceContactAreaVector(piece);
+        if (auto appended =
+                appendPatch(reading, std::move(piece), twiceArea, std::nullopt, normal, outward, retainExactGeometry);
             !appended) {
             return appended;
         }
