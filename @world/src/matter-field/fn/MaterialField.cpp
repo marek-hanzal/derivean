@@ -6,6 +6,7 @@
 #include "matter/fn/MaterialFields.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <utility>
 
@@ -49,6 +50,10 @@ Vector3Double materialFieldOffsetMeters(const MaterialVolume& extent, Vector3Dou
 }
 
 namespace {
+bool representableQuotient(double numerator, double quotient) {
+    return std::isfinite(quotient) && (quotient != 0 || numerator == 0);
+}
+
 std::expected<MaterialFieldSample, std::string> sampleUniformField(const MaterialFields& fields, std::uint32_t point) {
     const auto properties = pointProperties(fields, point);
     const double volume = properties.volumeCubicMeters;
@@ -61,14 +66,27 @@ std::expected<MaterialFieldSample, std::string> sampleUniformField(const Materia
                                                          momentum.coordinateZ / volume},
         .velocityMetersPerSecond = properties.velocityMetersPerSecond,
     };
-    if (!std::isfinite(result.internalEnergyJoulesPerCubicMeter) ||
-        !finitePosition(result.momentumKilogramMetersPerSecondPerCubicMeter)) {
-        return std::unexpected("unrepresentable uniform energy or momentum density");
+    if (!representableQuotient(fields.internalEnergyJoules[point], result.internalEnergyJoulesPerCubicMeter)) {
+        return std::unexpected("unrepresentable uniform internal energy density");
+    }
+    const std::array axes{&Vector3Double::coordinateX, &Vector3Double::coordinateY, &Vector3Double::coordinateZ};
+    for (const auto coordinate : axes) {
+        if (!representableQuotient(momentum.*coordinate,
+                                   result.momentumKilogramMetersPerSecondPerCubicMeter.*coordinate)) {
+            return std::unexpected("unrepresentable uniform momentum density");
+        }
+        if (!representableQuotient(momentum.*coordinate, properties.velocityMetersPerSecond.*coordinate)) {
+            return std::unexpected("unrepresentable uniform material velocity");
+        }
     }
     const auto components = pointComponents(fields, point);
     result.components.reserve(components.size());
     for (const auto& component : components) {
-        result.components.push_back({component.component, component.kilograms / volume});
+        const double density = component.kilograms / volume;
+        if (!representableQuotient(component.kilograms, density)) {
+            return std::unexpected("unrepresentable uniform component density");
+        }
+        result.components.push_back({component.component, density});
     }
     return result;
 }

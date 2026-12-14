@@ -123,7 +123,7 @@ void checkInclinedLayer(const world::MatterView& view, world::Vector3Double tran
     requireShapeNear(volume.components[1].kilograms,
                      layerLengthMeters * verticalSeparationMeters * layerDensityKilogramsPerCubicMeter, 1e-10,
                      "thin layer mass", "kg");
-    std::printf("S09d inclined layer tiles at %.2f m cells: full %.12f m^2, crop %.12f m^2, tiled %.12f m^2; "
+    std::printf("S09d inclined layer tiles at %.3f m cells: full %.12f m^2, crop %.12f m^2, tiled %.12f m^2; "
                 "maximum normal displacement %.3g m\n",
                 view->layout.cellWidthMeters, fullArea, cropArea, tiledArea, positionError);
 }
@@ -135,8 +135,9 @@ void checkGap(const world::MatterView& view, world::Vector3Double translation, d
     const auto point = shapeReading(world::readPosition(view, position), "known vacuum in gap");
     const auto volume = shapeReading(world::readVolume(view, gapBox), "known vacuum box in gap");
     const auto section = shapeReading(world::readSection(view, gapPlane), "known vacuum section in gap");
-    const auto beyondCoverage = shapeReading(world::readPosition(view, view->layout.coverage.upperMeters),
-                                             "known vacuum beyond the complete inventory");
+    const auto beyondCoverageMeters = world::addVectors(view->layout.coverage.upperMeters, {1, 0, 0});
+    const auto beyondCoverage =
+        shapeReading(world::readPosition(view, beyondCoverageMeters), "known vacuum beyond the complete inventory");
     requireShapeCondition(point.fields == view->fields && volume.fields == view->fields &&
                               section.fields == view->fields && !point.material && !beyondCoverage.material &&
                               !volume.occupiedCubicMeters && volume.components.empty() && section.patches.empty(),
@@ -177,7 +178,7 @@ void checkGap(const world::MatterView& view, world::Vector3Double translation, d
         requireShapeCondition(ray.crossings[crossing].entering == (crossing % 2 == 0),
                               "gap ray entry/exit orientation");
     }
-    std::printf("S09d gap at %.2f m cells: %.2f m vacuum between two %.2f m^2 section slabs, %.2f m^3 box empty; "
+    std::printf("S09d gap at %.3f m cells: %.2f m vacuum between two %.2f m^2 section slabs, %.2f m^3 box empty; "
                 "missing source unavailable\n",
                 view->layout.cellWidthMeters, ray.crossings[2].distanceMeters - ray.crossings[1].distanceMeters,
                 layerAreas.front(), volume.queryCubicMeters);
