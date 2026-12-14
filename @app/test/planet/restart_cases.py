@@ -47,7 +47,7 @@ def fail_load(game, slot, before, diagnostic=None):
     expected_readings = location_readings(game, before)
     _, afterward, _ = operation(game, "load", slot, expected_phase="failed")
     error = afterward["storage"]["error"].strip()
-    assert error and (diagnostic is None or diagnostic in error.lower()), afterward
+    assert error and (diagnostic is None or diagnostic in error.lower()), (slot, error, diagnostic)
     assert boundary(afterward) == boundary(before), afterward
     assert afterward["phase"] == before["phase"] and afterward["view"] == before["view"], afterward
     match(slot, location_readings(game, afterward), expected_readings)
@@ -149,7 +149,7 @@ def verify_pair(binary, directory, seed, refinement, archives, *, negative_cases
     with observe(binary, directory / "reader", **session_options) as reader:
         distinct_process(writer, reader)
         restored, timings["load-five"] = load(reader, slots["five"], five)
-        assert "localTerrain" not in restored and "positionMeters" not in restored["view"], restored
+        assert not restored["inspectorVisible"], restored
         compare_readback(reader, "five", restored, "step-5")
         current = reader.call("game_get_state")
         match("restored interface", read_interface(reader, current, geometry), checkpoints["interface"])
@@ -193,12 +193,12 @@ def verify_pair(binary, directory, seed, refinement, archives, *, negative_cases
     }
 
 
-def compare_save_cost(binary, directory, archives):
+def compare_save_cost(binary, directory, archives, seed, refinement):
     session_options = dict(required_tools=STORAGE_TOOLS, environment=archives.environment)
     results = {}
     for name in ("withSave", "withoutSave"):
         with observe(binary, directory / name, **session_options) as game:
-            five = start(game, count=STEP_COUNT, target=5)
+            five = start(game, seed=seed, refinement=refinement, count=STEP_COUNT, target=5)
             initial = inspect(game, five, "before")
             if name == "withSave":
                 results[name] = save(game, archives.slots["five"], five)

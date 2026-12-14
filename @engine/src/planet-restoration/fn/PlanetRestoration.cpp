@@ -2,6 +2,7 @@
 #include "gravity/fn/Gravity.hpp"
 #include "matter-field/fn/MaterialField.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
+#include "planet-restoration/fn/ArchivedLayout.hpp"
 #include "planet-restoration/fn/RestoreInventory.hpp"
 #include "planet-run/fn/CheckConfiguration.hpp"
 #include "planet-run/fn/InitialPointCount.hpp"
@@ -68,8 +69,16 @@ std::expected<std::vector<std::byte>, std::string> encode(const planetRun::Statu
     if (initialPointCount != planetRun::initialPointCounts[surfaceRefinements]) {
         return std::unexpected("Planet snapshot and run configuration disagree about the initial point count");
     }
-    if (auto valid = checkLayerReferences(fields->extents.size(), layers); !valid) {
-        return std::unexpected(std::move(valid.error()));
+    const auto layout = archivedLayout(*fields, layers, initialPointCount, clock.step != 0 && mixingAmplitude != 0);
+    if (!layout) {
+        return std::unexpected(layout.error());
+    }
+    const auto& liveLayout = matter->layout;
+    if (layout->coverage.lowerMeters != liveLayout.coverage.lowerMeters ||
+        layout->coverage.upperMeters != liveLayout.coverage.upperMeters ||
+        layout->cellWidthMeters != liveLayout.cellWidthMeters ||
+        layout->maximumReferences != liveLayout.maximumReferences) {
+        return std::unexpected("Live planet index layout does not match the layout recoverable from the archive");
     }
     if (!material.belongsTo(fields) || material.size() != fields->extents.size() || !mechanics.field ||
         mechanics.field->fields != fields || mechanics.volumes.size() != fields->extents.size() ||
@@ -116,10 +125,12 @@ std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> 
     if (auto valid = checkBoundary(clock, revision); !valid) {
         return std::unexpected(std::move(valid.error()));
     }
-    if (auto valid = checkLayerReferences(fields->extents.size(), layers); !valid) {
-        return std::unexpected(std::move(valid.error()));
+    const auto initialPointCount = planetRun::initialPointCounts[configuration.surfaceRefinements];
+    auto layout = archivedLayout(*fields, layers, initialPointCount, clock.step != 0 && metadata.mixingAmplitude != 0);
+    if (!layout) {
+        return std::unexpected(std::move(layout.error()));
     }
-    auto matter = restoreInventory(*fields);
+    auto matter = restoreInventory(*fields, *layout);
     if (!matter) {
         return std::unexpected("Invalid restored S01 inventory. " + matter.error());
     }
@@ -145,8 +156,7 @@ std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> 
         seededPlanet::Store::Sample{std::move(*matter), clock, ProductionContinuation{}});
     auto snapshot = std::make_shared<const planetRun::Snapshot>(
         *runIdentity, std::move(sample), std::move(*material), std::move(*mechanics), std::move(layers),
-        std::move(*reference), metadata.initializationVersion,
-        planetRun::initialPointCounts[configuration.surfaceRefinements]);
+        std::move(*reference), metadata.initializationVersion, initialPointCount);
     return planetRun::Status{*runIdentity,
                              configuration,
                              configuration.targetStep,

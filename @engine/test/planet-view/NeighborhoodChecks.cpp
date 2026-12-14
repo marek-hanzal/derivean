@@ -152,11 +152,15 @@ void checkNeighborhoods() {
     require(!inspect(wrongColumn, {gap}, halfWidths) && !inspect(wrongGravity, {gap}, halfWidths) &&
                 !readNeighborhoods(wrongColumn, gap, halfWidths) && !readNeighborhoods(wrongGravity, gap, halfWidths),
             "equal revision numbers must not permit material or gravity from a differently ordered inventory");
-    auto movedColumn = column;
-    const auto retainedColumn = std::move(movedColumn);
-    require(!inspect({matter, movedColumn, mechanics, reference}, {gap}, halfWidths) &&
-                inspect({matter, retainedColumn, mechanics, reference}, {gap}, halfWidths),
-            "an emptied binding must fail without dereferencing a moved-from S04 column");
+    const Source withoutThermodynamics{matter, Source::MaterialStates{}, mechanics, reference};
+    const auto geometric = checked(inspect(withoutThermodynamics, {gap}, halfWidths));
+    const auto& occupied = geometric.neighborhoods.front();
+    require(occupied.volume.fields == matter->fields &&
+                occupied.volume.occupiedCubicMeters == original.neighborhoods.front().volume.occupiedCubicMeters &&
+                occupied.volume.occupiedCubicMeters > 0 && !occupied.massWeightedTemperatureKelvin &&
+                !occupied.occupiedVolumeWeightedPressurePascals && !occupied.liquidMassKilograms &&
+                !occupied.liquidMassPercent && occupied.liquidComponents.empty(),
+            "intentionally omitting S04 must preserve occupied geometry and leave thermal readings unavailable");
     checkInterface({reordered, otherColumn, otherMechanics, otherReference}, otherColumn);
 }
 } // namespace derivean::engine::test::planetChecks

@@ -20,9 +20,14 @@ The driver checks the two screenshot probes against exact screen queries
 and verifies the inspector uses the same point and both box integrals as the
 fixed CPU queries. The half-widths are 100,000 m and 500,000 m. Carry the open
 inspector through the physical step to check the presented revision, and reject
-a second command against the consumed revision. Record the signed height of the
-vacuum gap along A and verify zero mass and undefined intensive values in a
-cube farther out.
+a second command against the consumed revision. Zoom the cut while keeping the
+same selection. Require the point and both box integrals to remain exact, and
+compare the globe ray crossings and sampled depths at steps 0 and 5. Record the
+signed height of a vacuum point beyond the actual surface along A. Use the
+gap midpoint when the equal-volume sphere lies outside that surface and
+otherwise sample 50 km beyond the surface. The 800-volume reference keeps
+its negative signed height. Verify zero mass and undefined intensive values
+in a cube farther out.
 
 The test reads the corners in the committed archives at step 0 and step 5.
 For a mixed planet it locates the common face of the two partitioned parents
@@ -31,7 +36,7 @@ and samples the two interiors toward their opposite vertices, at one part in
 beyond roundoff. Record the local extrema of the two probes and the integrals
 of cubes centered on the common face. Also visit the nearest appended child's
 centroid to A and verify the point belongs to an appended volume. In the zero
-amplitude control the count stays at its initial value. Comparing the complete
+amplitude control the count and archived material tables stay identical. Comparing the complete
 archive payload before and after the visits verifies that camera movement,
 screenshots and point and box queries leave physical state identical.
 

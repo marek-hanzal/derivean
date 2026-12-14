@@ -2,39 +2,69 @@
 
 [The engine adapter](../@engine/src/planet-restoration/fn/PlanetRestoration.hpp)
 captures one retained S09 status. The sample supplies S01 fields and S03 time
-together. The snapshot supplies the ordered shell relationships and the mixing
-algorithm version. The run supplies the original seed and selected surface
-refinement. The archive identifies the run that produced the saved revision.
-Targets, errors and the status of work in progress are transient. The
-production graph has a `std::monostate` continuation and uses the empty
-continuation representation of its archive schema. A change to this type
-requires a codec and a continuation check.
+together. The snapshot supplies each owner's layer and the mixing algorithm
+version. The run supplies its seed, initial refinement and mixing amplitude.
+The archive identifies the run that produced the saved revision. Targets,
+errors and work in progress are transient. The production graph uses
+`std::monostate` continuation with an empty archive representation. A change to
+that type requires its own codec and validation.
 
-The production graph currently retains the four-shell S09 partition.
-The refinement determines point count. Central points follow their base face
-order. Each subsequent shell has three tetrahedra per face in S06 order.
-The adapter verifies the recorded shell relationships and matching interface
-corners without regenerating the planet. The production schema constrains
-these relationships. The archive's ordinary S01 representation also supports
-unrelated geometries for other graph schemas.
+## Validate the saved boundary
 
 Recovery uses the exact S03 clock. A Deep Time boundary at step k has matter
-revision k + 1. The entry to Day Time retains that revision at the same instant.
-Each accepted positive Day Time interval requires a newer revision and moves
-the exact clock. The elapsed duration permits an arbitrary positive partition
-into committed intervals. Seed and the required nonzero initialization version
-are provenance. Recovery uses the archived refinement independently of current
-game settings.
+revision k + 1. Entry to Day Time keeps that revision and instant. Each accepted
+positive Day Time interval requires a newer revision and moves the exact clock.
+The file records the original configuration. Recovery never performs S06
+initialization or generates S08 mixing regions.
 
-Using the archived point order and revision, S01 reconstructs its zero-margin
-index from the greatest corner radius, widest point bounding span and capacity
-of 27 references per point. The S01 constructor validates column values, coverage,
-and overlaps. S04 recovers each point from its component masses, volume and
-internal energy with the same Fe and forsterite laws as the S08 handoff. S05
-integrates the same ordered tetrahedra and total masses. S08 reused the original
-mechanical results only after verifying these inputs bit for bit. The S09
-surface reference is measured on the resulting inventory. These quantities
-have the same owners and inputs as in the running simulation.
+The production graph begins with 200, 800 or 3200 supports. It can partition
+the two incident supports of a composition interface within its configured
+point allowance. The saved actual tetrahedra supply the authoritative geometry
+and their order defines S01 point identities. At initial time and with zero mixing
+amplitude, the actual count must match the initial count. At a later boundary,
+the count must fit the declared resolution and the graph's subdivision budget.
+
+For an expanded inventory, the adapter infers the two parent supports from
+the stored children and checks every corner against the exact S09e subdivision
+rule. It checks that the completed partitions share an original face in the same
+layer. Within each partition it checks the child volume limit, inherited layer
+and component keys, and uniform component and internal energy densities. For the
+density comparison it cross-multiplies the binary64 integrals by their exact
+tetrahedral volumes. If each child can differ from its source by a relative
+fraction r, their difference can be at most 2r/(1−r) times the larger absolute
+value. Here r is the existing S09e restriction budget.
+
+Production layer references must also match the adjacent radial boundaries
+of the verified support. Layer counts follow from one central tetrahedron
+and three per outer shell for every S06 face. These checks use the saved
+geometry and allow any order of the undivided supports or layers. The inferred
+coarse supports exist only while validating the file and deriving the index
+layout. Generic v2 graphs and spatial controls can use other geometries and
+affine fields. The production decoder reports an unsupported continuation
+when it encounters spatial gradients, including gradients of momentum alone.
+
+S01 checks dimensions, physical column values and overlapping interiors.
+Recovery rejects missing children, wrong layer references, sibling inventories
+that cannot come from a common uniform parent, and occupied states outside S04.
+CRC detects a damaged envelope. A new valid CRC cannot make these failures
+valid, but CRC provides no authentication of edits that satisfy the physical
+and structural checks.
+
+## Rebuild and publish
+
+S09e preserves the original spatial layout during subdivision. The adapter
+uses the verified original support extents to derive that same layout. Its
+coverage uses the greatest corner radius, its cell width uses the widest
+support bounding span, and it reserves 27 references per original support.
+The run uses this capacity in its work budget. S01 rebuilds the entries for
+the actual stored tetrahedra, keeping their order. Contacts and vacuum follow
+from the actual geometry when read.
+
+S04 recovers each occupied point from its component masses, volume and
+internal energy with the Fe and forsterite laws selected by S08. S05 integrates
+the same ordered tetrahedra and total masses. The S09 surface reference is
+measured on the resulting inventory. Each derived column keeps the same
+fields handle, so point numbers cannot bind results from a different revision.
 
 The returned status remains private until the run owner accepts it. Its new
 identity skips the archived origin when the next local identity would collide.

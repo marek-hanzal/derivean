@@ -1,6 +1,7 @@
 """Check the material and thermal integrals exposed for two cubes in one revision."""
 
 import math
+from fractions import Fraction
 
 from boundaries import query_reply
 
@@ -34,7 +35,8 @@ def check_integral(position, neighborhood, point_count):
     # Reconstruct the binary64 box edges in planet XYZ before subtracting them.
     lower, upper = [[value + direction * half_width for value in position] for direction in (-1, 1)]
     assert neighborhood["lowerMeters"] == lower and neighborhood["upperMeters"] == upper, (position, neighborhood)
-    query_volume = math.prod(end - start for start, end in zip(lower, upper))
+    # S09d multiplies the exact differences of those binary64 edges and rounds the volume once.
+    query_volume = float(math.prod(Fraction(end) - Fraction(start) for start, end in zip(lower, upper)))
     occupied = neighborhood["occupiedCubicMeters"]
     assert neighborhood["queryCubicMeters"] == query_volume, (position, neighborhood, query_volume)
     assert 0 <= occupied <= query_volume + 128 * math.ulp(query_volume), (position, neighborhood)
