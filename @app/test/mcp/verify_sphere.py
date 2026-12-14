@@ -2,6 +2,8 @@
 
 import math
 
+from verify_neighborhoods import vacuum_position
+
 
 def verify_sphere_schema(schemas):
     radius = schemas["game_query"]["properties"]["radiusMeters"]
@@ -31,7 +33,7 @@ def verify_sphere_queries(client, state, screen, surface):
     assert sphere["candidates"] == sorted(set(sphere["candidates"])) and owner in sphere["candidates"], sphere
     assert sphere["hits"] == [{"point": owner, "positiveVolume": True}], sphere
 
-    empty_position = {"positionMeters": [0, 0, 20_000_000]}
+    empty_position = {"positionMeters": vacuum_position(surface["reading"])}
     vacuum = client.call("game_query", {**empty_position, **radius})
     assert not vacuum["reading"]["occupied"], vacuum
     assert vacuum["sphere"] == {"radiusMeters": 1, "candidates": [], "hits": []}, vacuum
