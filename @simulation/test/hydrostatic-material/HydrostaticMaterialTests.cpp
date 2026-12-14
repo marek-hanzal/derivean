@@ -25,6 +25,20 @@ constexpr double kilograms = 2.5;
 constexpr std::array iron{world::ComponentMass{ironComponent, kilograms}};
 constexpr std::array halfLiquid{thermodynamics::LiquidMassFraction{ironComponent, 0.5}};
 
+void checkBranchProbe(int& failures, double pressure, double otherPressure, double temperature) {
+    const hydrostatic::MaterialRequest request{iron, 0.5, pressure, temperature, {}};
+    const auto response = evaluateMaterial(request);
+    if (!response || !response->differentPhase) {
+        throw std::runtime_error(std::format("Missing branch probe for Fe at {} Pa and {} K", pressure, temperature));
+    }
+    const auto description = std::format("Fe at {} K from {} Pa", temperature, pressure);
+    const auto probe = response->differentPhase;
+    requireSimulationCondition(failures, probe(request, otherPressure),
+                               std::format("{} must probe the branch at {} Pa", description, otherPressure).c_str());
+    requireSimulationCondition(failures, !probe(request, pressure) && !probe(request, 0.),
+                               (description + " must skip the same pressure and unsupported vacuum").c_str());
+}
+
 void checkShellConstraints(int& failures, double temperatureKelvin) {
     const auto unresolved = evaluateMaterial({iron, 0.5, pressurePascals, temperatureKelvin, {}});
     requireSimulationCondition(failures,
@@ -152,6 +166,10 @@ int runHydrostaticMaterialTests() {
         throw std::runtime_error("Expected a melting boundary for Fe at 10 GPa");
     }
     const double temperatureKelvin = range->transitionTemperaturesKelvin.back();
+    // Cross both solid transitions and melting at 10 GPa without probing exact coexistence.
+    for (double transition : range->transitionTemperaturesKelvin) {
+        checkBranchProbe(failures, pressurePascals * 0.99, pressurePascals * 1.01, transition);
+    }
     checkShellConstraints(failures, temperatureKelvin);
     checkStoredStates(failures, temperatureKelvin);
     checkHydrostaticCoexistence(failures, pressurePascals, temperatureKelvin);

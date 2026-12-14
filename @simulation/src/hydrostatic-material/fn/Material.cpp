@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <compare>
 #include <format>
 #include <stdexcept>
 
@@ -17,29 +18,36 @@ using thermodynamics::ThermodynamicError;
 using thermodynamics::ThermodynamicFailure;
 using thermodynamics::ThermodynamicState;
 
+const auto& componentLaws() {
+    static const std::array laws{thermodynamics::ironLaw(), thermodynamics::forsteriteLaw()};
+    return laws;
+}
+
 bool differentPhase(const MaterialRequest& request, double otherPressurePascals) {
     auto other = request;
     other.pressurePascals = otherPressurePascals;
-    const auto first = evaluateMaterialState(request);
-    const auto second = evaluateMaterialState(other);
-    if (!first || !second || first->components.size() != second->components.size()) {
+    if (!evaluateMaterialState(request) || !evaluateMaterialState(other)) {
         return false;
     }
-    // Both evaluations use the same positive masses in key order. Two partial melts need not be distinct branches.
-    for (std::size_t index = 0; index < first->components.size(); ++index) {
-        const auto& original = first->components[index];
-        const auto& alternative = second->components[index];
-        if ((original.solidMassKilograms == 0 && alternative.liquidMassKilograms == 0) ||
-            (original.liquidMassKilograms == 0 && alternative.solidMassKilograms == 0)) {
+    // A solid-to-solid transition leaves both liquid fractions zero. A changed set of boundaries also
+    // warrants another start. Only the radial solver can establish two distinct equilibria.
+    constexpr auto occupied = thermodynamics::EvaluationPurpose::occupiedVolume;
+    const auto sameSide = [temperature = request.temperatureKelvin](double first, double second) {
+        return (temperature <=> first) == (temperature <=> second);
+    };
+    for (const auto& law : componentLaws()) {
+        if (std::ranges::find(request.components, law.component, &world::ComponentMass::component) ==
+            request.components.end()) {
+            continue;
+        }
+        const auto first = law.temperatureRange(request.pressurePascals, occupied);
+        const auto second = law.temperatureRange(otherPressurePascals, occupied);
+        if (first && second &&
+            !std::ranges::equal(first->transitionTemperaturesKelvin, second->transitionTemperaturesKelvin, sameSide)) {
             return true;
         }
     }
     return false;
-}
-
-const auto& componentLaws() {
-    static const std::array laws{thermodynamics::ironLaw(), thermodynamics::forsteriteLaw()};
-    return laws;
 }
 
 MaterialRecoveryError pointFailure(std::size_t point, std::span<const world::ComponentMass> components,
