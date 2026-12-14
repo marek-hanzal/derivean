@@ -23,7 +23,7 @@ def digest(path):
 
 
 def compare_window(actual, expected):
-    for key in ("start", "checkpoints", "end"):
+    for key in ("start", "checkpoints", "continuation", "end"):
         assert actual[key] == expected[key], (key, actual[key], expected[key])
     for boundary in ("initial", "refined"):
         for key in ("readings", "empty"):
@@ -69,7 +69,7 @@ def main():
     report["visual"] = game.metrics
     if not options.window_from:
         with observe(binary, directory / "control", render=False) as control:
-            no_display(control, player["refined"]["readings"])
+            no_display(control, player)
         report["control"] = control.metrics
         compare_engine(options.engine.resolve(), directory, player["start"], player["initial"]["readings"][0])
     (directory / "results.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
