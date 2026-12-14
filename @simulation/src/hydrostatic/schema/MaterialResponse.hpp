@@ -15,6 +15,8 @@ struct MaterialResponse {
     std::optional<double> pressurePascals{};
     // Compare against this response’s validated state. Only a hint for choosing another start.
     PhaseProbe (*differentPhase)(const MaterialRequest& request, double otherPressurePascals){};
+    // Required at fixed entropy. The specific properties refer to this local temperature.
+    std::optional<double> temperatureKelvin{};
 };
 
 using MaterialLaw =
