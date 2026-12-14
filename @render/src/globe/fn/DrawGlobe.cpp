@@ -4,6 +4,8 @@
 #include "planet-view/schema/Source.hpp"
 #include "section/fn/ProjectThermalSurface.hpp"
 #include "section/fn/ThermalColor.hpp"
+#include "sky/constant/ReflectionExposure.hpp"
+#include "sky/fn/ProjectStar.hpp"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -43,7 +45,8 @@ bool sameTemperatures(const Source& source, const GlobeCache& cache) {
 }
 
 std::expected<OpaqueSurface, std::string> projectGlobe(const Source& source, const Camera& camera, SDL_Rect viewport,
-                                                       bool daylight, GlobeCache& cache) {
+                                                       const engine::planetaryLight::PlanetaryLight* daylight,
+                                                       GlobeCache& cache) {
     if (!sameTemperatures(source, cache)) {
         auto projection = projectTemperatures(source.matter->fields, source.material);
         if (!projection) {
@@ -57,10 +60,18 @@ std::expected<OpaqueSurface, std::string> projectGlobe(const Source& source, con
         cache.projection = std::move(*projection);
     }
     // S08 camera response and grey surface assumption, docs/seeded-display.md.
-    const ThermalLighting lighting{0.5, daylight ? 600000.0 : 0.0, {-1, 0, 0}, 100000};
+    const ThermalLighting lighting{0.5, daylight ? daylight->irradianceWattsPerSquareMeter : 0,
+                                   daylight ? daylight->towardStar : camera.towardCamera, 100000,
+                                   stellarReflectionExposure};
     const OrthographicView view{camera.centerMeters, camera.towardCamera, camera.up, camera.heightMeters,
                                 camera.depthMeters};
-    return projectThermalSurface(cache.projection, lighting, view, viewport, &cache.boundary);
+    auto surface = projectThermalSurface(cache.projection, lighting, view, viewport, &cache.boundary);
+    if (surface && daylight) {
+        if (const auto star = appendStar(*surface, camera, *daylight); !star) {
+            return std::unexpected(star.error());
+        }
+    }
+    return surface;
 }
 
 void markSelection(OpaqueSurface& surface, world::SectionCoordinate marker, float pixelDensity) {
@@ -109,8 +120,9 @@ SDL_FColor sectionColor(const engine::planetView::Scale& scale, double value) {
 
 std::expected<OpaqueSurface, std::string> prepareGlobe(const engine::planetView::Source& source,
                                                        const engine::planetView::Projection& projection,
-                                                       SDL_Rect viewport, bool daylight, float pixelDensity,
-                                                       GlobeCache& cache) {
+                                                       SDL_Rect viewport,
+                                                       const engine::planetaryLight::PlanetaryLight* daylight,
+                                                       float pixelDensity, GlobeCache& cache) {
     if (!source.matter || !projection.fields || projection.fields != source.matter->fields) {
         return std::unexpected("globe projection requires the same committed inventory as the source");
     }

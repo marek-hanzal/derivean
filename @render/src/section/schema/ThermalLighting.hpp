@@ -9,5 +9,6 @@ struct ThermalLighting {
     double irradianceWattsPerSquareMeter;
     world::Vector3Double towardLight;
     double halfResponseWattsPerSquareMeterSteradian;
+    double reflectionExposure = 1;
 };
 } // namespace derivean::render
