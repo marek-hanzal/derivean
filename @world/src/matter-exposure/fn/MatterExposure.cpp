@@ -11,8 +11,8 @@ struct Face {
     std::size_t volumeIndex;
     std::size_t boundaryIndex;
     const BoundaryPlane* boundary;
+    const LocalMatterPlane* plane;
     SpaceBox bounds;
-    std::size_t heightAxis;
 };
 
 bool coplanar(const BoundaryPlane& first, const BoundaryPlane& second) {
@@ -24,9 +24,9 @@ bool coplanar(const BoundaryPlane& first, const BoundaryPlane& second) {
 }
 
 bool couldCover(const Face& source, const Face& other, SpaceBox region) {
-    const auto height = coordinateAxes[source.heightAxis];
+    const auto height = coordinateAxes[source.plane->dominantAxis];
     if (source.volumeIndex == other.volumeIndex ||
-        (source.boundary->inward.*height > 0) == (other.boundary->inward.*height > 0) ||
+        (source.plane->inward.*height > 0) == (other.plane->inward.*height > 0) ||
         !boxesOverlap(source.bounds, other.bounds, true)) {
         return false;
     }
@@ -65,15 +65,16 @@ LocalMatterBoundary localMatterBoundary(std::span<const LocalMatterVolume> volum
             const auto& corners = boundary.cornersMeters;
             const auto bounds = volumeBounds({{corners[0], corners[1], corners[2], corners[0]}});
             if (boxesOverlap(bounds, region, true)) {
-                faces.push_back({volumeIndex, index, &boundary, bounds, volume.localPlanes[index].dominantAxis});
+                faces.push_back({volumeIndex, index, &boundary, &volume.localPlanes[index], bounds});
             }
         }
     }
     LocalMatterBoundary result;
     std::vector<const BoundaryPlane*> oppositeFaces;
     for (const auto& face : faces) {
-        if (!ownsBoundary(region, face.bounds, face.heightAxis,
-                          face.boundary->inward.*coordinateAxes[face.heightAxis])) {
+        const auto heightAxis = face.plane->dominantAxis;
+        const double inwardHeight = face.plane->inward.*coordinateAxes[heightAxis];
+        if (!ownsBoundary(region, face.bounds, heightAxis, inwardHeight)) {
             continue;
         }
         oppositeFaces.clear();
@@ -100,8 +101,8 @@ LocalMatterBoundary localMatterBoundary(std::span<const LocalMatterVolume> volum
             oppositeFaces.push_back(other.boundary);
         }
         if (!fullyCovered) {
-            auto surface = subtractCoveredFace(volumes[face.volumeIndex].point, *face.boundary, face.bounds,
-                                               face.heightAxis, region, oppositeFaces);
+            auto surface = subtractCoveredFace(volumes[face.volumeIndex].point, *face.boundary, face.bounds, heightAxis,
+                                               inwardHeight, region, oppositeFaces);
             if (!surface.polygons.empty()) {
                 result.exposed.push_back(std::move(surface));
             }
@@ -128,21 +129,35 @@ double clippedExposure(const ExposedMatterSurface& surface, SpaceBox planetBox, 
     const double heightScale = std::abs(elevation.offset) + std::abs(elevation.horizontal) * (upper.*across) +
                                std::abs(elevation.vertical) * (upper.*up) + upper.*height;
     const double heightRoundoff = 16 * std::numeric_limits<double>::epsilon() * heightScale;
-    if (sectionValue(elevation, minimum) - upper.*height > heightRoundoff ||
-        lower.*height - sectionValue(elevation, maximum) > heightRoundoff) {
+    const double minimumHeight = sectionValue(elevation, minimum);
+    const double maximumHeight = sectionValue(elevation, maximum);
+    if (minimumHeight - upper.*height > heightRoundoff || lower.*height - maximumHeight > heightRoundoff) {
         return 0;
     }
-    const std::array<SectionInequality, 6> cuts{
-        SectionInequality{-(lower.*across), 1, 0, 0},
-        {-(lower.*up), 0, 1, 0},
-        {upper.*across, -1, 0, 0},
-        {upper.*up, 0, -1, 0},
-        {elevation.offset - lower.*height, elevation.horizontal, elevation.vertical, 0},
-        {upper.*height - elevation.offset, -elevation.horizontal, -elevation.vertical, 0}};
+    std::array<SectionInequality, 6> cuts{SectionInequality{-(lower.*across), 1, 0, 0},
+                                          {-(lower.*up), 0, 1, 0},
+                                          {upper.*across, -1, 0, 0},
+                                          {upper.*up, 0, -1, 0}};
+    std::size_t cutCount = 4;
+    if (surface.planetBounds.lowerMeters.*height != surface.planetBounds.upperMeters.*height) {
+        if (elevation.horizontal == 0 && elevation.vertical == 0) {
+            return preciseExposedArea(surface, planetBox);
+        }
+        // Height cuts close to the plane need its offset relative to the exact crop boundary.
+        // Subtracting separately rounded heights can erase the full cut on a shallow face.
+        if (minimumHeight - lower.*height <= heightRoundoff) {
+            cuts[cutCount++] = {preciseHeightAbove(surface, planetBox.lowerMeters.*height), elevation.horizontal,
+                                elevation.vertical, 0};
+        }
+        if (upper.*height - maximumHeight <= heightRoundoff) {
+            cuts[cutCount++] = {-preciseHeightAbove(surface, planetBox.upperMeters.*height), -elevation.horizontal,
+                                -elevation.vertical, 0};
+        }
+    }
     double area = 0;
     for (const auto& polygon : surface.polygons) {
         auto clipped = polygon;
-        for (const auto& cut : cuts) {
+        for (const auto& cut : std::span{cuts.data(), cutCount}) {
             clipped = clipSectionPolygon(clipped, cut);
             if (clipped.empty()) {
                 break;

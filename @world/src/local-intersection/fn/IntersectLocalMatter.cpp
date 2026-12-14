@@ -7,8 +7,11 @@
 
 namespace derivean::world {
 namespace {
-LocalMatterPlane localPlane(const BoundaryPlane& boundary, Vector3Double originMeters) {
-    const auto inequality = preciseSectionInequality(boundary, originMeters, {1, 0, 0}, {0, 1, 0}, {0, 0, 1});
+LocalMatterPlane localPlane(const BoundaryPlane& boundary, Vector3Double opposite, Vector3Double originMeters) {
+    const auto& corners = boundary.cornersMeters;
+    const int interiorOrientation =
+        orientationSign({corners[0], corners[1]}, {corners[0], corners[2]}, {corners[0], opposite});
+    const auto inequality = preciseCartesianInequality(corners, originMeters, interiorOrientation);
     const Vector3Double inward{inequality.horizontal, inequality.vertical, inequality.changePerMeter};
     std::size_t dominant = 0;
     for (std::size_t axis = 1; axis < coordinateAxes.size(); ++axis) {
@@ -16,10 +19,15 @@ LocalMatterPlane localPlane(const BoundaryPlane& boundary, Vector3Double originM
             dominant = axis;
         }
     }
-    const double scale = std::abs(inward.*coordinateAxes[dominant]);
+    const auto coordinate = coordinateAxes[dominant];
+    const double scale = std::abs(inward.*coordinate);
+    const bool coordinatePlane =
+        corners[0].*coordinate == corners[1].*coordinate && corners[0].*coordinate == corners[2].*coordinate;
     return {{inward.coordinateX / scale, inward.coordinateY / scale, inward.coordinateZ / scale},
             inequality.offset / scale,
-            dominant};
+            dominant,
+            interiorOrientation,
+            coordinatePlane};
 }
 
 double evaluationRoundoff(const LocalMatterPlane& plane, Vector3Double point) {
@@ -29,17 +37,9 @@ double evaluationRoundoff(const LocalMatterPlane& plane, Vector3Double point) {
     return 16 * std::numeric_limits<double>::epsilon() * scale;
 }
 
-using Coordinate = decltype(coordinateAxes)::value_type;
-
-std::array<Coordinate, 2> transverseCoordinates(const LocalMatterPlane& plane) {
-    return {coordinateAxes[(plane.dominantAxis + 1) % coordinateAxes.size()],
-            coordinateAxes[(plane.dominantAxis + 2) % coordinateAxes.size()]};
-}
-
 int boxCornerSide(const LocalMatterPlane& plane, const BoundaryPlane& boundary, Vector3Double localCorner,
                   Vector3Double planetCorner) {
-    const auto transverse = transverseCoordinates(plane);
-    if (plane.inward.*transverse[0] == 0 && plane.inward.*transverse[1] == 0) {
+    if (plane.coordinatePlane) {
         const auto coordinate = coordinateAxes[plane.dominantAxis];
         const double value =
             plane.inward.*coordinate * (planetCorner.*coordinate - boundary.cornersMeters[0].*coordinate);
@@ -50,11 +50,8 @@ int boxCornerSide(const LocalMatterPlane& plane, const BoundaryPlane& boundary, 
         return value > 0 ? 1 : -1;
     }
     const auto& corners = boundary.cornersMeters;
-    const auto canonicalNormal =
-        orientedAreaVector(subtractVectors(corners[1], corners[0]), subtractVectors(corners[2], corners[0]));
-    const auto coordinate = coordinateAxes[plane.dominantAxis];
-    const int direction = (canonicalNormal.*coordinate > 0) == (plane.inward.*coordinate > 0) ? 1 : -1;
-    return direction * orientationSign({corners[0], corners[1]}, {corners[0], corners[2]}, {corners[0], planetCorner});
+    return plane.interiorOrientation *
+           orientationSign({corners[0], corners[1]}, {corners[0], corners[2]}, {corners[0], planetCorner});
 }
 
 Vector3Double extremalCorner(const LocalMatterPlane& plane, SpaceBox box, bool maximum) {
@@ -72,9 +69,9 @@ LocalMatterVolume localMatterVolume(std::uint32_t point, const MaterialVolume& v
                                     Vector3Double originMeters) {
     const auto boundaries = volumePlanes(volume);
     std::array<LocalMatterPlane, 4> localPlanes;
-    std::ranges::transform(boundaries, localPlanes.begin(), [&](const BoundaryPlane& face) {
-        return localPlane(face, originMeters);
-    });
+    for (std::size_t index = 0; index < boundaries.size(); ++index) {
+        localPlanes[index] = localPlane(boundaries[index], volume.cornersMeters[index], originMeters);
+    }
     return {point, bounds, materialVolumeCubicMeters(volume), boundaries, localPlanes};
 }
 
@@ -112,8 +109,7 @@ double intersectLocalMatter(const LocalMatterVolume& prepared, const MaterialVol
         return intersection;
     }
     // Edge axes can prove disjointness even when no individual face does (Eberly, credits.md).
-    if (intersection <= limit * (64 * std::numeric_limits<double>::epsilon()) &&
-        separatedByBoxEdge(volume, planetBox)) {
+    if (intersection <= roundoffVolume && separatedByBoxEdge(volume, planetBox)) {
         return 0;
     }
     // A small positive fragment or a tangency may involve different supporting edges.
