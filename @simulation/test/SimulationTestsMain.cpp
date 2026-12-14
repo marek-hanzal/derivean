@@ -1,4 +1,4 @@
-// 252 lines. Keep CPU registrations and their group selection together to assign each check exactly once.
+// 258 lines. Keep CPU registrations and their group selection together to assign each check exactly once.
 #include "SimulationTestSupport.hpp"
 #include "thermal-limits/ThermalLimitsTests.hpp"
 
@@ -32,6 +32,7 @@ int runHydrostaticReferenceTests();
 int runHydrostaticRejectionTests();
 int runHydrostaticResolutionTests();
 int runHydrostaticSpatialTests();
+int runHydrostaticSpatialStudy();
 int runHydrostaticThermalTests();
 int runHydrostaticVolumeTests();
 int runInsolationTests();
@@ -73,6 +74,7 @@ struct SimulationTestSuite {
     const char* name;
     TestFunction core = nullptr;
     TestFunction integration = nullptr;
+    bool explicitOnly = false;
 };
 
 constexpr SimulationTestSuite simulationTestSuites[]{
@@ -96,6 +98,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "hydrostaticRejection", .integration = runHydrostaticRejectionTests},
     {.name = "hydrostaticResolution", .integration = runHydrostaticResolutionTests},
     {.name = "hydrostaticSpatial", .integration = runHydrostaticSpatialTests},
+    {.name = "hydrostaticSpatialStudy", .integration = runHydrostaticSpatialStudy, .explicitOnly = true},
     {.name = "hydrostaticThermal", .integration = runHydrostaticThermalTests},
     {.name = "hydrostaticVolume", .integration = runHydrostaticVolumeTests},
     {.name = "insolation", .core = runInsolationTests},
@@ -161,6 +164,9 @@ int main(int argumentCount, char* argumentValues[]) try {
 
     std::vector<SimulationTestSuite> scheduledSuites;
     for (auto suite : simulationTestSuites) {
+        if (suite.explicitOnly && requestedNames.empty()) {
+            continue;
+        }
         if (!requestedNames.empty() && std::ranges::find(requestedNames, suite.name) == requestedNames.end()) {
             continue;
         }
