@@ -67,7 +67,7 @@ void verifyTarget(const PlanetFrame& frame, const MapSurfaceTarget& target) {
 } // namespace
 
 void verifyMapBoundary() {
-    const engine::planetRun::Configuration configuration{42, 0, 16, 0};
+    const engine::planetRun::Configuration configuration{42, 0, 14'415'511'680'000'000, 0};
     PlanetControl planet;
     PlanetControl control;
     planet.start(configuration).value();
