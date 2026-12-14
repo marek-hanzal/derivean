@@ -50,7 +50,8 @@ PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::ui
                      std::move(initial->material),
                      std::move(initial->mechanics),
                      std::move(initial->layerByPoint),
-                     {}});
+                     {},
+                     initial->version});
 }
 
 PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation::time::PreparedSample& prepared,

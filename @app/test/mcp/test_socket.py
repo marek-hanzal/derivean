@@ -1,4 +1,4 @@
-"""Start the shipping game without a world and verify the local interface."""
+"""Verify local control before and after starting a planet in the shipping game."""
 
 from argparse import ArgumentParser
 from pathlib import Path

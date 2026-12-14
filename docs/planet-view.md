@@ -51,14 +51,21 @@ physical spans W and H in metres, the point on the image plane is
   On polygon edges, numerical clipping and raster edge ownership can differ
   from an exact point query. Compare interior pixel centers. Very thin polygons
   can collapse at display precision.
-- Use `makeSection` to open or redirect a cut. With a selection, the radial
-  line through it forms the vertical axis. At C the retained outward direction
+- Use `makeSection` to open or redirect a cut. On opening a cut through
+  a selection, its radial line forms the vertical axis. At C the retained outward direction
   supplies this axis. Angle zero uses screen right projected onto the tangent
   plane, falling back to projected screen up when the first projection loses
   more than half its squared length. With no selection, angle zero follows
-  the globe image plane. Positive angles rotate screen right about the
-  vertical axis. Picking in a cut leaves its axes and zoom intact. Resetting
-  `View.section` restores the globe camera.
+  the globe image plane. Picking within the cut preserves its axes and zoom.
+  A subsequent turn rotates both axes about the selected radius, keeping
+  its projection fixed. Resolve each axis vector into its parallel part
+  and a perpendicular part v. Keep the parallel part and rotate v to
+  `cos(angle change) v + sin(angle change) (axis × v)`. The starting axes
+  and angle stay fixed for that turn, so returning to the starting angle
+  restores both axes exactly. A new point outside the plane reopens the
+  cut through that point. The dot product of the radial and normal unit
+  vectors allows 64 binary64 machine epsilons for basis roundoff.
+  Resetting `View.section` restores the globe camera.
 - A marker must lie in the viewport, on the cut or visible past the nearest
   globe surface. Its projection allows 128 binary64 machine epsilons times the
   full camera depth for round trips through the screen basis. This tolerance

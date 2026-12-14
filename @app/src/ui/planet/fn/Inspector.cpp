@@ -1,5 +1,6 @@
 #include "ui/planet/fn/Inspector.hpp"
 #include "globe/fn/DrawGlobe.hpp"
+#include "matter/fn/MaterialFields.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include <algorithm>
@@ -55,10 +56,11 @@ std::string materialReport(const engine::planetView::Reading& reading) {
                                       : "Unavailable");
     std::string composition;
     std::string phases;
+    for (const auto& component : world::pointComponents(*reading.reference.fields, material.point)) {
+        composition += row(componentName(component.component), massShare(component.kilograms, material.massKilograms));
+    }
     for (const auto& component : state.components) {
         const auto name = componentName(component.component);
-        const auto total = component.solidMassKilograms + component.liquidMassKilograms;
-        composition += row(name, massShare(total, material.massKilograms));
         phases += row(name + " solid", massShare(component.solidMassKilograms, material.massKilograms));
         phases += row(name + " liquid", massShare(component.liquidMassKilograms, material.massKilograms));
     }
@@ -78,7 +80,7 @@ std::string positionReport(const engine::planetView::Reading& reading) {
     values += row("Height", std::format("{:+.8g} m", reading.signedHeightMeters));
     values += row("Depth", reading.depthMeters ? std::format("{:.8g} m", *reading.depthMeters) : "—");
     values += row("Local gravity", std::format("{:.7g} m/s²", reading.gravityMetersPerSecondSquared));
-    values += row("Zero radius", std::format("{:.10g} m", reading.reference.radiusMeters));
+    values += row("Reference radius", std::format("{:.10g} m", reading.reference.radiusMeters));
     values += "<div class='note'>Height is zero on the equal-volume sphere around the center of mass. Depth starts at "
               "exposed matter.</div>";
     return group("Fixed position · planet axes", values);
@@ -103,7 +105,17 @@ std::string sectionTitle(Layer layer) {
 }
 } // namespace
 
-void displayScale(Rml::ElementDocument& document, const engine::planetView::Scale& scale) {
+void displayScale(Rml::ElementDocument& document, const engine::planetView::Projection& projection,
+                  const std::optional<engine::planetView::Reading>& reading) {
+    const auto& scale = projection.scale;
+    std::string value;
+    if (reading && reading->material) {
+        value = std::format("{:.8g} {}", projection.valuesByPoint.at(reading->material->point), scale.unit);
+    } else if (reading) {
+        value = "Vacuum";
+    }
+    label(document, "layerValue", value);
+    show(document, "layerValue", !value.empty());
     auto& bar = element(document, "colors");
     const auto key =
         std::format("{} {} {} {}", static_cast<int>(scale.layer), scale.minimum, scale.maximum, scale.unit);
@@ -118,8 +130,8 @@ void displayScale(Rml::ElementDocument& document, const engine::planetView::Scal
     std::string colors;
     constexpr int samples = 48;
     for (int index = 0; index < samples; ++index) {
-        const auto value = std::lerp(scale.minimum, scale.maximum, static_cast<double>(index) / (samples - 1));
-        const auto color = render::sectionColor(scale, value);
+        const auto sample = std::lerp(scale.minimum, scale.maximum, static_cast<double>(index) / (samples - 1));
+        const auto color = render::sectionColor(scale, sample);
         const auto channel = [](float component) {
             return std::lround(255 * std::clamp(component, 0.0f, 1.0f));
         };
