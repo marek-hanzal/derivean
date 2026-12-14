@@ -17,7 +17,7 @@ template <class Graph, class Time, class Continuation, class Prepared, class Bin
         return attempt;
     }
     if constexpr (decltype(attempt)::preservesSpatialFields) {
-        auto frame = attempt.bindings.validateFrame(prepared.physical, attempt.roots);
+        auto frame = std::as_const(attempt.bindings).validateFrame(prepared.physical, std::as_const(attempt.roots));
         if (!frame) {
             attempt.invalid = ExecutionFailure{attempt.current, frame.error()};
             return attempt;

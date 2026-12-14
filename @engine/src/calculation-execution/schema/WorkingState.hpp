@@ -7,7 +7,7 @@ namespace derivean::engine::execution {
 template <typename Continuation> struct WorkingState {
     std::vector<world::MaterialPointInput> points;
     Continuation continuation;
-    // The local refinement graph retains the immutable affine view instead of a uniform point projection.
+    // A spatial projection retains the full immutable view; the point projection uses points.
     world::MatterView matter{};
 };
 } // namespace derivean::engine::execution
