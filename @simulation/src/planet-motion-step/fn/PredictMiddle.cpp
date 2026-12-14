@@ -1,5 +1,6 @@
 #include "planet-motion-step/fn/PredictMiddle.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "motion-contact/fn/ConstrainMotionAcceleration.hpp"
 #include "planet-motion-step/fn/DisplaceMatter.hpp"
 #include <algorithm>
 
@@ -22,6 +23,17 @@ std::expected<std::optional<MotionStage>, MotionError> predictMiddle(const Motio
     if (!candidate) {
         return std::unexpected(candidate.error());
     }
-    return evaluateStage(*candidate, material, cancellation);
+    auto stage = evaluateStage(*candidate, material, cancellation);
+    if (!stage) {
+        return std::unexpected(stage.error());
+    }
+    // With slip, the patch at the midpoint can be smaller than the patch at the start of the chord.
+    // The drift must preserve unilateral support at the initial material coordinates as well.
+    if (auto reaction = constrainMotionAcceleration(
+            start.matter, start.mesh, stage->gravity.mechanics.field->massesKilograms, stage->forces, cancellation);
+        !reaction) {
+        return std::unexpected(reaction.error());
+    }
+    return std::move(*stage);
 }
 } // namespace derivean::simulation::motion

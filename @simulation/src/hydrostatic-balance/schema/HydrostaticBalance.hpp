@@ -1,6 +1,8 @@
 #pragma once
 #include "gravity/schema/GravityMechanics.hpp"
 #include "hydrostatic-balance/schema/BalanceDiagnostics.hpp"
+#include "hydrostatic-balance/schema/CornerResidual.hpp"
+#include <optional>
 
 namespace derivean::simulation::hydrostatic {
 struct HydrostaticBalance {
@@ -10,5 +12,7 @@ struct HydrostaticBalance {
     std::vector<world::Vector3Double> pressureForcesNewtons;
     std::vector<world::Vector3Double> gravityForcesNewtons;
     BalanceDiagnostics diagnostics;
+    // S07 has a moving mesh. S06 alone supplies no equation of motion at corners.
+    std::optional<CornerResidual> corners{};
 };
 } // namespace derivean::simulation::hydrostatic

@@ -173,6 +173,8 @@ void checkTransfers() {
 
 void checkMotionLayers() {
     layers::checkTransfers();
+    layers::checkClockRounding();
+    layers::checkContactCrossings();
     layers::checkEndpointContacts();
     layers::checkSlidingContact();
     layers::checkLayerDynamics();

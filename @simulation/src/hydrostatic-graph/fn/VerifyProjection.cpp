@@ -45,12 +45,13 @@ std::expected<ThermodynamicState, std::string> expectedShell(const RadialShell& 
 } // namespace
 
 std::string compareRecoveredPoint(const world::MaterialFields& fields, const world::PointProperties& properties,
-                                  const ThermodynamicState& actual, const RadialShell& shell,
+                                  const ThermodynamicState& actual,
+                                  std::span<const world::ComponentMass> sourceComponents,
                                   const ThermodynamicState& expected, double share, double expectedEnergyJoules) {
     const auto point = properties.point;
     const auto components = world::pointComponents(fields, point);
     const double volumeCubicMeters = properties.volumeCubicMeters;
-    if (components.size() != shell.components.size() || actual.components.size() != components.size() ||
+    if (components.size() != sourceComponents.size() || actual.components.size() != components.size() ||
         expected.components.size() != components.size() ||
         fields.momentumKilogramMetersPerSecond.at(point) != world::Vector3Double{}) {
         return "unexpected component count or initial momentum";
@@ -77,7 +78,7 @@ std::string compareRecoveredPoint(const world::MaterialFields& fields, const wor
                            expected.temperatureKelvin);
     }
     for (std::size_t index = 0; index < components.size(); ++index) {
-        const auto& source = shell.components[index];
+        const auto& source = sourceComponents[index];
         const auto& [key, kilograms] = components[index];
         const auto& phases = actual.components[index];
         const auto& reference = expected.components[index];
@@ -133,8 +134,8 @@ std::expected<void, std::string> verifyProjection(const world::MaterialFields& f
                 const auto properties = world::pointProperties(fields, static_cast<std::uint32_t>(point));
                 const double volume = properties.volumeCubicMeters;
                 const double share = volume / shell.volumeCubicMeters;
-                if (auto reason = compareRecoveredPoint(fields, properties, recovered[point], shell, *expected, share,
-                                                        share * shell.internalEnergyJoules);
+                if (auto reason = compareRecoveredPoint(fields, properties, recovered[point], shell.components,
+                                                        *expected, share, share * shell.internalEnergyJoules);
                     !reason.empty()) {
                     return std::unexpected(std::format("{} at point {} {}", reason, point, shellLocation(shell)));
                 }
