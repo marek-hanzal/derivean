@@ -9,9 +9,12 @@ namespace derivean::engine::seededPlanet {
 // The original radial graph reads the original S07 input. Only its converged projection is extended.
 template <class Queue> struct InitializationBindings {
     using State = hydrostatic::InitializationBindings::State;
-    hydrostatic::InitializationBindings radial;
-    Queue& queue;
-    Initialization& destination;
+
+    InitializationBindings(simulation::hydrostatic::RadialInput input, Queue& workers, Initialization& output)
+        : radial{std::move(input), output.surfaceRefinements, output.emptyMarginMeters,
+                 output.maximumRelativeForceResidual},
+          queue(workers), destination(output) {
+    }
 
     auto read(std::type_identity<hydrostatic::binding::Initial> input, const State& state,
               const execution::Occurrence& occurrence) const {
@@ -54,27 +57,45 @@ template <class Queue> struct InitializationBindings {
         if (!scenario) {
             return std::unexpected(std::move(scenario.error()));
         }
-        return redistribute(state.points, **source, *material, destination.settings);
+        if (auto settled = redistribute(state.points, **source, *material, destination.settings); !settled) {
+            return settled;
+        }
+        original = std::move(*source);
+        return {};
     }
 
     std::expected<void, std::string> validateInitialMatter(const world::MatterView& matter) {
         auto& result = radial.result;
-        const auto& source = result.balance.mechanics;
-        if (auto valid = simulation::initialMixing::verify(*source.field->fields, *matter->fields); !valid) {
+        auto& source = result.balance.mechanics;
+        if (!original || !source.field || source.field->fields != original ||
+            source.volumes.size() != original->extents.size()) {
+            return std::unexpected("Missing S05 mechanics for the verified S07 projection");
+        }
+        if (auto valid = simulation::initialMixing::verify(*original, *matter->fields); !valid) {
             return valid;
         }
         auto material = recoverMaterial(*matter->fields, result.layerByPoint, queue);
         if (!material) {
             return std::unexpected("After exchange. " + material.error());
         }
-        auto mechanics = verifyGravity(source, matter->fields);
-        if (!mechanics) {
-            return std::unexpected(std::move(mechanics.error()));
+        auto field = simulation::gravity::assembleGravityField(matter->fields);
+        if (!field) {
+            return std::unexpected(std::move(field.error()));
+        }
+        if (auto valid = verifyGravitySources(*source.field, **field); !valid) {
+            return valid;
         }
         destination.material = std::move(*material);
         destination.layerByPoint = std::move(result.layerByPoint);
-        destination.mechanics = std::move(*mechanics);
+        destination.mechanics = {std::move(*field), std::move(source.volumes), source.potentialEnergyJoules};
         return {};
     }
+
+  private:
+    // Only the validated radial solve in this attempt can supply the mechanics. Never accept them from a caller.
+    hydrostatic::InitializationBindings radial;
+    Queue& queue;
+    Initialization& destination;
+    mutable std::shared_ptr<const world::MaterialFields> original;
 };
 } // namespace derivean::engine::seededPlanet

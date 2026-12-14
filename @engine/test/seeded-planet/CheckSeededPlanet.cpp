@@ -3,7 +3,9 @@
 #include "calculation-acceptance/CompletionOrder.hpp"
 #include "initial-planet/fn/InitializePlanet.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
+#include "seeded-gravity/CheckGravitySources.hpp"
 #include "seeded-planet/fn/InitializePlanet.hpp"
+#include "seeded-replay/Continuation.hpp"
 #include <charconv>
 #include <chrono>
 #include <cstdio>
@@ -145,12 +147,14 @@ void study(Grid grid, std::size_t threads) {
 
 void checkSeededControls() {
     using namespace seededStudy;
+    checkGravitySources();
     constexpr Grid small{2, 0};
     const auto original = baseline(small);
     const auto mixed = measure(small, 2, {42}, &original);
     checkReintegratedGravity(mixed);
     checkReorderedExchange(original, mixed);
     measureVariation(mixed);
+    checkSeededContinuation();
 }
 
 bool checkSeededPlanet(std::span<char*> arguments) try {
