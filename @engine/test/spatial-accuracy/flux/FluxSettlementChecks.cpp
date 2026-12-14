@@ -1,6 +1,7 @@
 #include "FluxSettlementChecks.hpp"
 
 #include "FluxFixture.hpp"
+#include "FluxLeverChecks.hpp"
 #include "FluxReference.hpp"
 #include "interval/fn/Intervals.hpp"
 #include "matter-field/fn/MaterialField.hpp"
@@ -15,6 +16,7 @@
 #include <array>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace derivean::engine::test::spatialAccuracy::flux {
@@ -24,8 +26,10 @@ namespace interval = simulation::interval;
 namespace transfer = simulation::transfer;
 constexpr world::Vector3Double planetTranslationMeters{6'371'000.5, 1'250'000.125, -2'331'000.5};
 
-world::MatterView applyReplacements(const world::MatterView& view,
-                                    std::span<const transfer::RefinementFluxPoint> replacements) {
+} // namespace
+
+world::MatterView applyFluxReplacements(const world::MatterView& view,
+                                        std::span<const transfer::RefinementFluxPoint> replacements) {
     const auto& base = *view->fields;
     std::vector<world::MaterialPointInput> points;
     for (std::uint32_t point = 0; point < base.extents.size(); ++point) {
@@ -48,6 +52,7 @@ world::MatterView applyReplacements(const world::MatterView& view,
                    "commit independent settlement check");
 }
 
+namespace {
 void checkUnequalOverlap(const world::MatterView& view, const interval::Interval& root,
                          const simulation::time::PhysicalInterval& sample) {
     const auto middle = interval::subinterval(root, {1, 4}, {3, 4});
@@ -58,7 +63,7 @@ void checkUnequalOverlap(const world::MatterView& view, const interval::Interval
                                transfer::RefinementFlux{coarsePoint, finePoints[0], *middle, *last, {}, 1000}};
     const auto replacements = checked(transfer::resolveRefinementFluxes(view, root, sample, proposals),
                                       "integrate partly and barely touching time ranges");
-    const auto after = applyReplacements(view, replacements);
+    const auto after = applyFluxReplacements(view, replacements);
     const auto& fields = *after->fields;
     // [1, 3] intersects [0, 2] for one second and meets [3, 4] only at an endpoint.
     compare(fields.internalEnergyJoules.at(coarsePoint), internalStockJoules - 20, 0, "coarse heat (J)");
@@ -74,7 +79,7 @@ void checkSettlementInFrame(world::Vector3Double translationMeters) {
     for (const double direction : {1.0, -1.0}) {
         auto proposals = prescribedFluxes(root, direction);
         const auto accepted = checked(transfer::resolveRefinementFluxes(view, root, sample, proposals), "mixed flux");
-        const auto after = applyReplacements(view, accepted);
+        const auto after = applyFluxReplacements(view, accepted);
         checkFluxState(view, after, direction > 0 ? wholeWeightsSquareMeterSeconds : reverseWeightsSquareMeterSeconds,
                        translationMeters);
 
@@ -84,16 +89,17 @@ void checkSettlementInFrame(world::Vector3Double translationMeters) {
         }
         const auto reordered = checked(transfer::resolveRefinementFluxes(view, root, sample, proposals),
                                        "mixed flux in reversed order and representation");
-        requireSameFluxMatter(after, applyReplacements(view, reordered));
+        requireSameFluxMatter(after, applyFluxReplacements(view, reordered));
 
         proposals.push_back(proposals.front());
         reverseFluxRepresentation(proposals.back());
         const auto repeated = transfer::resolveRefinementFluxes(view, root, sample, proposals);
-        require(!repeated && !repeated.error().empty(), "duplicate space-time transfer was accepted");
+        require(!repeated && repeated.error().find("overlapping refinement flux proposals") != std::string::npos,
+                "duplicate space-time transfer was accepted");
         proposals.pop_back();
         const auto retried =
             checked(transfer::resolveRefinementFluxes(view, root, sample, proposals), "retry mixed flux");
-        requireSameFluxMatter(after, applyReplacements(view, retried));
+        requireSameFluxMatter(after, applyFluxReplacements(view, retried));
     }
     checkUnequalOverlap(view, root, sample);
 
@@ -108,5 +114,6 @@ void checkSettlementInFrame(world::Vector3Double translationMeters) {
 void checkFluxSettlements() {
     checkSettlementInFrame({});
     checkSettlementInFrame(planetTranslationMeters);
+    checkFluxLever();
 }
 } // namespace derivean::engine::test::spatialAccuracy::flux
