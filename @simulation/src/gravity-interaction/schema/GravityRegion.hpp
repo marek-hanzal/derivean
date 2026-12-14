@@ -7,7 +7,7 @@ namespace derivean::simulation::gravity {
 template <std::size_t cornerCount> struct GravityRegion {
     std::array<world::Vector3Double, cornerCount> cornersMeters;
     double fraction;
-    GravityInteraction integral;
-    double difference;
+    GravityInteraction coarse;
+    GravityInteraction fine;
 };
 } // namespace derivean::simulation::gravity
