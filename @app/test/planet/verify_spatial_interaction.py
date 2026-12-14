@@ -17,22 +17,22 @@ from voxel_surface import exterior_plane
 INTERIOR = [-2_496_000, 1_872_000, 2_340_000]
 INTERFACE = [-2_269_132.8125, 1_872_000, 2_340_000]
 VACUUM = [7_504_000, 1_872_000, 2_340_000]
+RADII = (0.0625, 0.5)
 
 
-def inspect_fixed(game, state, position, radii):
+def inspect_fixed(game, state, position, expected_points):
     point = query_reply(game, state, positionMeters=position)
     assert "sphere" not in point and point["reading"]["positionMeters"] == position, point
     spheres = []
-    previous = set()
-    for radius in radii:
+    for radius in RADII:
         probe = query_reply(game, state, positionMeters=position, radiusMeters=radius)
         sphere = probe.pop("sphere")
         assert probe == point and sphere["radiusMeters"] == radius, (point, probe, sphere)
         indices = [hit["point"] for hit in sphere["hits"]]
         candidates = sphere["candidates"]
-        assert indices == sorted(set(indices)) and candidates == sorted(set(candidates)), sphere
-        assert set(indices).issubset(candidates) and previous.issubset(indices), sphere
-        previous = set(indices)
+        assert tuple(indices) == expected_points, (position, radius, expected_points, sphere)
+        assert all(hit["positiveVolume"] is True for hit in sphere["hits"]), (position, sphere)
+        assert candidates == sorted(set(candidates)) and set(indices).issubset(candidates), (position, sphere)
         spheres.append(sphere)
     return {"reading": point["reading"], "spheres": spheres}
 
@@ -65,23 +65,32 @@ def inspect_views(game, state):
     position = surface["positionMeters"]
     radial = [value - center for value, center in zip(position, surface["centerOfMassMeters"])]
     inward = [value - component * 0.0625 / math.hypot(*radial) for value, component in zip(position, radial)]
-    material = inspect_fixed(game, globe, inward, (0.0625, 0.5))
-    assert material["reading"]["occupied"] and material["reading"]["depthMeters"] > 0, material
-    interface = inspect_fixed(game, globe, INTERFACE, (0.0625, 0.5))
+    material = inspect_fixed(game, globe, inward, (760,))
+    assert material["reading"]["point"] == 760 and material["reading"]["depthMeters"] > 0, material
+    interface = inspect_fixed(game, globe, INTERFACE, (402, 403))
 
     cut = game.call("game_set_view", positionMeters=INTERFACE, section=True, sectionAngleRadians=0.23, sectionZoom=1.25)
     same_boundary(state, cut, None, "interface cut")
     cut_image = capture_projection(game, cut, "509-cut", None)
     assert cut_image["reading"] == interface["reading"], (cut_image, interface)
-    assert inspect_fixed(game, cut, INTERFACE, (0.0625, 0.5)) == interface
+    assert inspect_fixed(game, cut, INTERFACE, (402, 403)) == interface
+    selected = query_reply(game, cut, radiusMeters=RADII[0])
+    assert selected["reading"] == interface["reading"] and selected["sphere"] == interface["spheres"][0], selected
+    cube = query_reply(game, cut, positionMeters=INTERFACE, halfWidthMeters=RADII[0])
+    combined = query_reply(game, cut, positionMeters=INTERFACE, halfWidthMeters=RADII[0], radiusMeters=RADII[0])
+    assert len(cube["neighborhoods"]) == 1 and cube["neighborhoods"][0]["halfWidthMeters"] == RADII[0], cube
+    combined_sphere = combined.pop("sphere")
+    assert combined_sphere == interface["spheres"][0], (combined_sphere, interface)
+    assert combined == cube, (combined, cube)
 
     cut = game.call("game_set_view", positionMeters=position)
-    assert inspect_fixed(game, cut, inward, (0.0625, 0.5)) == material
+    assert inspect_fixed(game, cut, inward, (760,)) == material
     exterior = exterior_plane(position, material["reading"]["cornersMeters"])
     local = ready_frame(game, cut, "509-local", None, {"enabled": True}, fixed_matter=material["reading"],
                         surface=exterior)
-    assert inspect_fixed(game, cut, inward, (0.0625, 0.5)) == material
-    assert inspect_fixed(game, cut, INTERFACE, (0.0625, 0.5)) == interface
+    assert inspect_fixed(game, cut, inward, (760,)) == material
+    assert inspect_fixed(game, cut, INTERFACE, (402, 403)) == interface
+    game.reject("game_query", radiusMeters=RADII[0])
     leave(game, cut, "509-local", None)
     return {"globe": globe_image, "section": cut_image, "local": local,
             "surfaceInterior": material, "interface": interface}
@@ -112,13 +121,10 @@ def verify(binary, destination, baseline):
         assert state["initialPointCount"] == 800 and state["pointCount"] == 802, state
         view = inspect_views(game, state)
         current = game.call("game_get_state")
-        interior = inspect_fixed(game, current, INTERIOR, (0.0625, 0.5))
-        vacuum = inspect_fixed(game, current, VACUUM, (0.0625, 0.5))
-        assert interior["reading"]["occupied"] and not vacuum["reading"]["occupied"], (interior, vacuum)
-        assert all(len(sphere["hits"]) == 1 for sphere in interior["spheres"]), interior
-        assert all(not sphere["hits"] for sphere in vacuum["spheres"]), vacuum
-        assert all({hit["point"] for hit in sphere["hits"] if hit["positiveVolume"]} == {402, 403}
-                   for sphere in view["interface"]["spheres"]), view["interface"]
+        interior = inspect_fixed(game, current, INTERIOR, (403,))
+        vacuum = inspect_fixed(game, current, VACUUM, ())
+        assert interior["reading"]["point"] == 403 and not vacuum["reading"]["occupied"], (interior, vacuum)
+        assert all(not sphere["candidates"] for sphere in vacuum["spheres"]), vacuum
         timings = time_queries(game, view["interface"], {"positionMeters": INTERFACE})
         assert game.call("game_get_state") == current
         receipt = {"sample": sample(state), "withSphere": True, "views": view, "interior": interior,
