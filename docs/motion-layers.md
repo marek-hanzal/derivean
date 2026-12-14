@@ -49,6 +49,8 @@ With the 0.5 m gap, advance 1/1,024 s. Pressure can drive expansion, but its net
 
 Run two impact sequences. Start the first in exact contact with incoming velocities and advance twice by 1/8,192 s. Start the second with a 1/1,024 m gap. Advance 1/8,192 s, then 1/4,096 s, then 1/8,192 s, always from the preceding result. Check the approach before impact, reopening and continued separation. The wide sweeps isolate collision detection from the dynamics. The shorter runs check integrated response.
 
+One more check isolates an impact in a moving frame. Place the same triangular faces at Z = 1 and 1 + 2⁻⁵² m, the two opposite vertices at (0, 0, 0) and (0, 0, 2) m, with 1 kg and 1 J internal energy per tetrahedron. Start with velocities +2 and −2 m/s along Z. The linear time to close one binary64 spacing is 2⁻⁵⁴ s. Repeat the 1/8,192 s advance after adding −4 or +4 m/s to both bodies. In the frame moving at this common velocity, all final corner positions and velocities and both internal energies must agree. Require repulsive, opposite impulses. A limit based on either body's absolute displacement would depend on the chosen frame.
+
 ## Measuring a deformed gap
 
 The layer surfaces can tilt or bend. Their height ranges can overlap at different horizontal coordinates while the actual gap is positive. [The independent distance check](../@simulation/test/motion-reference-layers/LayerClearance.cpp) brackets the distance for all 36 cross-layer tetrahedron pairs. The minimum of the lower bounds and the minimum of the upper bounds enclose the gap. It also checks that the two mass centres stay on their original sides.

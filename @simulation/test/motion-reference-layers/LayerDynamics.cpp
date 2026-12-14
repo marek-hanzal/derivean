@@ -5,6 +5,7 @@
 #include "planet-motion/fn/AdvanceMotion.hpp"
 #include "planet-motion/fn/EvaluateMotionGravity.hpp"
 #include "planet-motion/fn/FirstMotionContact.hpp"
+#include "planet-motion/fn/MotionVelocities.hpp"
 #include <algorithm>
 #include <cstdio>
 
@@ -60,6 +61,46 @@ void checkTriangularContact() {
     compare(contact->timeFraction, 0.25, rounding, "triangular contact fraction");
     compare(contact->positionMeters, {1.0 / 3, 1.0 / 3, 0}, rounding, "contact centroid (m)");
     compare(contact->unitNormalFromFirst, {0, 0, contact->firstPoint == 0 ? 1.0 : -1.0}, rounding, "triangle normal");
+}
+
+void checkMovingImpact() {
+    // At 1 m the gap is one binary64 spacing. Contact at 2^-54 s is independent of common drift.
+    constexpr double height = 1.0 + 0x1p-52;
+    constexpr double seconds = 1.0 / 8192;
+    constexpr world::MaterialVolume lower{{{{0, 0, 1}, {1, 0, 1}, {0, 1, 1}, {0, 0, 0}}}};
+    constexpr world::MaterialVolume upper{{{{0, 0, height}, {1, 0, height}, {0, 1, height}, {0, 0, 2}}}};
+    const auto impact = [&](double drift) {
+        const std::array pair{world::MaterialPointInput{lower, {{0, 1}}, 1, {0, 0, drift + 2}},
+                              world::MaterialPointInput{upper, {{0, 1}}, 1, {0, 0, drift - 2}}};
+        const auto start =
+            checked(world::makeMatterView(pair, 474, {{{0, 0, 0}, {1, 1, 2}}, 1, 100}), "store moving faces");
+        auto result = checked(motion::advanceMotion(start, 475, seconds, recoverReferenceGas),
+                              std::format("advance one-spacing impact with drift {} m/s", drift));
+        compare(result.report.elapsedSeconds, seconds, rounding * seconds, "moving impact interval (s)");
+        const auto impulse = result.report.work.at(0).pressureImpulseKilogramMetersPerSecond;
+        require(impulse.coordinateZ < 0, "missing repulsive contact impulse");
+        compare(world::addVectors(impulse, result.report.work.at(1).pressureImpulseKilogramMetersPerSecond), {},
+                rounding * 8, "opposing contact impulses (N s)");
+        return result.matter->fields;
+    };
+    const auto reference = impact(0);
+    const auto stationary = checked(motion::motionVelocities(*reference), "read reference velocities");
+    for (double drift : {-4., 4.}) {
+        const auto fields = impact(drift);
+        const auto velocities = checked(motion::motionVelocities(*fields), "read moving velocities");
+        for (std::size_t owner = 0; owner < 2; ++owner) {
+            compare(fields->internalEnergyJoules.at(owner), reference->internalEnergyJoules.at(owner), rounding,
+                    "moving impact internal energy (J)");
+            for (std::size_t corner = 0; corner < 4; ++corner) {
+                const auto position = reference->extents.at(owner).cornersMeters[corner];
+                compare(fields->extents.at(owner).cornersMeters[corner],
+                        world::addVectors(position, {0, 0, drift * seconds}), rounding * 2,
+                        "moving impact position (m)");
+                compare(velocities.at(owner)[corner], world::addVectors(stationary.at(owner)[corner], {0, 0, drift}),
+                        rounding * 8, "moving impact velocity (m/s)");
+            }
+        }
+    }
 }
 
 void checkSweep(const world::MatterView& closing) {
@@ -184,16 +225,19 @@ void checkLayerDynamics() {
     checkSweep(closing);
     checkFreeSurfaces(balancedStep(closing, 1.0 / 1024));
     constexpr double initialGapMeters = 1.0 / 1024;
-    const auto touching = facingLayers(0, 2);
-    const auto reflected = balancedStep(touching, initialGapMeters / 8);
-    checkReopening(reflected, balancedStep(reflected.matter, initialGapMeters / 8));
-    const auto start = facingLayers(initialGapMeters, 2);
-    const auto approaching = balancedStep(start, initialGapMeters / 8);
+    constexpr double approachMetersPerSecond = 2;
+    constexpr double nominalContactSeconds = initialGapMeters / (2 * approachMetersPerSecond);
+    const auto touching = facingLayers(0, approachMetersPerSecond);
+    const auto reflected = balancedStep(touching, nominalContactSeconds / 2);
+    checkReopening(reflected, balancedStep(reflected.matter, nominalContactSeconds / 2));
+    const auto start = facingLayers(initialGapMeters, approachMetersPerSecond);
+    const auto approaching = balancedStep(start, nominalContactSeconds / 2);
     const auto remaining = clearance(approaching.matter);
     require(remaining.lowerMeters > rounding && remaining.upperMeters < initialGapMeters - rounding,
             "layers failed to approach across a gap");
-    const auto rebound = balancedStep(approaching.matter, initialGapMeters / 4);
-    const auto separated = balancedStep(rebound.matter, initialGapMeters / 8);
+    const auto rebound = balancedStep(approaching.matter, nominalContactSeconds);
+    const auto separated = balancedStep(rebound.matter, nominalContactSeconds / 2);
     checkReopening(rebound, separated);
+    checkMovingImpact();
 }
 } // namespace derivean::simulation::test::motionReference::layers
