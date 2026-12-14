@@ -79,7 +79,7 @@ std::expected<MatterRefinement, std::string> refineMatter(const MatterView& sour
         auto nextAppendedPoint = fields.extents.size();
         for (const auto owner : selected) {
             const auto& parent = fields.extents[owner];
-            const auto subdivision = subdivideMaterialVolume(parent);
+            const auto subdivision = subdivideMaterialVolume(parent, pointFieldGradients(fields, owner));
             if (!subdivision) {
                 return std::unexpected("owner " + std::to_string(owner) + ": " + subdivision.error());
             }
