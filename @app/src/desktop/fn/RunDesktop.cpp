@@ -90,6 +90,10 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
             if (redraw || !connection) {
                 return nullptr;
             }
+            if (window && frame.identity() && frame.identity()->planet &&
+                frame.identity()->planet.get() != scene.planet.presented()) {
+                return nullptr;
+            }
             if (!window) {
                 if (!graphics &&
                     ((!SDL_WasInit(SDL_INIT_VIDEO) && !SDL_InitSubSystem(SDL_INIT_VIDEO)) || !initializeGraphics())) {
@@ -113,6 +117,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         }
         // Consume queued input against the current display before installing a completed load.
         synchronizeRun(scene.planet.pumpStorage());
+        scene.planet.pumpLocalTerrain();
         if (window) {
             redraw = redraw || scene.planet.needsRedraw();
             const auto flags = SDL_GetWindowFlags(window);
