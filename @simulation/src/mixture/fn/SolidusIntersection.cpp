@@ -39,9 +39,12 @@ Result<PressureTrial> solveSolidusIntersection(const Composition& composition, I
     if (!(below < between && between < above && std::isfinite(above - below))) {
         return failure(numericalFailure, "Unresolved solidus enthalpies in J");
     }
-    const auto direct = combineEndpoints(cold, hot, -below / (above - below));
-    const auto throughSolid = between >= 0 ? combineEndpoints(cold, middle, -below / (between - below))
-                                           : combineEndpoints(middle, hot, -between / (above - between));
+    // If only the energy section is available, start its search at the
+    // melt vertex. Neither enthalpy lever can extrapolate past that vertex.
+    const auto direct = above < 0 ? hot : combineEndpoints(cold, hot, -below / (above - below));
+    const auto throughSolid = above < 0      ? hot
+                              : between >= 0 ? combineEndpoints(cold, middle, -below / (between - below))
+                                             : combineEndpoints(middle, hot, -between / (above - between));
     const auto directBalance = at(direct);
     const auto solidBalance = at(throughSolid);
     if (!directBalance || !solidBalance) {
@@ -58,7 +61,10 @@ Result<PressureTrial> solveSolidusIntersection(const Composition& composition, I
         middle.specificInternalEnergyJoulesPerKilogram - cold.specificInternalEnergyJoulesPerKilogram;
     const double meltEnergyChange =
         hot.specificInternalEnergyJoulesPerKilogram - cold.specificInternalEnergyJoulesPerKilogram;
-    if (solidVolumeChange * meltEnergyChange == meltVolumeChange * solidEnergyChange && below != 0 && above != 0) {
+    const double firstProduct = solidVolumeChange * meltEnergyChange;
+    const double secondProduct = meltVolumeChange * solidEnergyChange;
+    const double determinant = firstProduct - secondProduct;
+    if (determinant == 0 && below != 0 && above != 0) {
         trial.ambiguousComponents.push_back(composition.constituents[componentIndex].law->component);
     }
     // Outside the section keep the physical endpoint and its signed pressure residual.
@@ -95,7 +101,20 @@ Result<PressureTrial> solveSolidusIntersection(const Composition& composition, I
     // on that edge's admissible side. Never widen the energy interval.
     double lower = 0.;
     double higher = hot.liquidMassFraction;
-    double fraction = selected.liquidMassFraction;
+    // A small energy difference between the solids amplifies the last
+    // rounding error of the enthalpy levers. Solve the same two linear
+    // equations once for the remaining interior volume and energy errors.
+    double initialFraction = selected.liquidMassFraction;
+    if (std::min(first, second) < target && target < std::max(first, second) && determinant != 0) {
+        const double meltCorrectionKilograms = (solidVolumeChange * (energy - balance->internalEnergyJoules) -
+                                                solidEnergyChange * (target - balance->volumeCubicMeters)) /
+                                               determinant;
+        const double refined = initialFraction + hot.liquidMassFraction * (meltCorrectionKilograms / kilograms);
+        if (refined >= lower && refined <= higher) {
+            initialFraction = refined;
+        }
+    }
+    double fraction = initialFraction;
     std::optional<ComponentEquilibrium> feasible;
     while (true) {
         const double reported = intersectionLiquidKilograms(kilograms, fraction) / kilograms;
@@ -109,11 +128,11 @@ Result<PressureTrial> solveSolidusIntersection(const Composition& composition, I
             std::minmax(firstLimit->internalEnergyJoules, secondLimit->internalEnergyJoules);
         if (minimum < maximum && minimum <= energy && energy <= maximum) {
             feasible = equilibrium;
-            if (fraction == selected.liquidMassFraction) {
+            if (fraction == initialFraction) {
                 break;
             }
         }
-        if (maximum < energy || (minimum < maximum && minimum <= energy && fraction < selected.liquidMassFraction)) {
+        if (maximum < energy || (minimum < maximum && minimum <= energy && fraction < initialFraction)) {
             lower = fraction;
         } else {
             higher = fraction;
