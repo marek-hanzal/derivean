@@ -1,7 +1,7 @@
 #include "Inventory.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
-#include "matter-field/fn/MaterialField.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "motion-balance/fn/IntegrateMotion.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include <limits>
 #include <print>
@@ -44,10 +44,9 @@ Inventory measureInventory(const world::MatterView& matter, std::span<const Ther
     require(mechanics.field && mechanics.field->fields == matter->fields && mechanics.volumes.size() == count &&
                 material.size() == count,
             "inventory must use the exact retained physical publication");
-    require(!world::hasMaterialFieldGradients(fields), "uniform force and momentum accounting requires S05 homogeneous "
-                                                       "volume inventories");
-    CompensatedSum iron{}, silicate{}, volume{}, internal{}, kinetic{};
-    VectorSum momentum, angularMomentum, force, torque;
+    const auto resolved = checked(simulation::motion::integrateMotion(fields));
+    CompensatedSum iron{}, silicate{}, volume{}, internal{}, torqueScale{};
+    VectorSum momentum, force, torque;
     for (std::size_t point = 0; point < count; ++point) {
         for (const auto& component : world::pointComponents(fields, point)) {
             require(component.component == ironComponent || component.component == forsteriteComponent,
@@ -56,21 +55,29 @@ Inventory measureInventory(const world::MatterView& matter, std::span<const Ther
         }
         const auto& gravity = mechanics.volumes[point];
         const auto volumeMomentum = fields.momentumKilogramMetersPerSecond[point];
-        require(volumeMomentum == Vector3Double{}, "initialization changed a local momentum from rest");
+        if (fields.revision == 1) {
+            require(volumeMomentum == Vector3Double{} && resolved.kineticEnergyJoules == 0,
+                    "initialization changed a local momentum from rest");
+        }
         momentum.add(volumeMomentum);
-        angularMomentum.add(computeCrossProduct(gravity.centroidMeters, volumeMomentum));
         force.add(gravity.forceNewtons);
+        // Roundoff occurs before the nearly radial cross product cancels.
+        accumulate(torqueScale,
+                   computeVectorLength(gravity.centroidMeters) * computeVectorLength(gravity.forceNewtons) +
+                       computeVectorLength(gravity.torqueAboutCentroidNewtonMeters));
         torque.add(addVectors(computeCrossProduct(gravity.centroidMeters, gravity.forceNewtons),
                               gravity.torqueAboutCentroidNewtonMeters));
-        accumulate(kinetic, computeVectorLengthSquared(volumeMomentum) / (2 * mechanics.field->massesKilograms[point]));
         accumulate(volume, materialVolumeCubicMeters(fields.extents[point]));
         accumulate(internal, fields.internalEnergyJoules[point]);
     }
-    const Inventory result{
-        combined(iron),   combined(silicate), combined(volume), combined(internal), mechanics.potentialEnergyJoules,
-        combined(kinetic)};
+    const Inventory result{combined(iron),
+                           combined(silicate),
+                           combined(volume),
+                           combined(internal),
+                           mechanics.potentialEnergyJoules,
+                           resolved.kineticEnergyJoules};
     const double forceBudget = 64 * epsilon * combined(force.magnitudes);
-    const double torqueBudget = 64 * epsilon * combined(torque.magnitudes);
+    const double torqueBudget = 64 * epsilon * combined(torqueScale);
     compare(force.length(), 0, "isolated S05 force sum N", forceBudget);
     compare(torque.length(), 0, "isolated S05 torque sum N m", torqueBudget);
     compare(result.ironKilograms, parameters.ironMassFraction * parameters.massKilograms, "inventory Fe kg",
@@ -83,8 +90,9 @@ Inventory measureInventory(const world::MatterView& matter, std::span<const Ther
                  fields.revision, count, world::materialStorageBytes(fields), world::indexStorageBytes(*matter),
                  materialColumnBytes(material), count * (sizeof(mechanics.volumes.front()) + sizeof(double)),
                  result.ironKilograms, result.silicateKilograms, result.volumeCubicMeters, result.internalJoules,
-                 result.potentialJoules, result.kineticJoules, momentum.length(), angularMomentum.length(),
-                 force.length(), forceBudget, torque.length(), torqueBudget);
+                 result.potentialJoules, result.kineticJoules, momentum.length(),
+                 computeVectorLength(resolved.angularMomentumKilogramSquareMetersPerSecond), force.length(),
+                 forceBudget, torque.length(), torqueBudget);
     return result;
 }
 
@@ -98,9 +106,7 @@ void compareInventory(const Inventory& current, const Inventory& control) {
     compare(current.internalJoules, control.internalJoules, "internal energy change J",
             64 * epsilon * std::abs(control.internalJoules));
     compare(current.kineticJoules, control.kineticJoules, "kinetic energy change J");
-    std::println("inventory-delta dU-J={:.12g} dOmega-J={:.12g} dEnergy-J={:.12g}",
-                 current.internalJoules - control.internalJoules, current.potentialJoules - control.potentialJoules,
-                 (current.internalJoules - control.internalJoules) +
-                     (current.potentialJoules - control.potentialJoules));
+    std::println("initial-inventory dU-J={:.12g} gravity-solver-offset-J={:.12g}",
+                 current.internalJoules - control.internalJoules, current.potentialJoules - control.potentialJoules);
 }
 } // namespace derivean::engine::test::planetReference

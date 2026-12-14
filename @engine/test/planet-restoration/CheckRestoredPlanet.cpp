@@ -120,10 +120,9 @@ void checkWrongMatter(const planetArchive::Archive& archive) {
     fields->components[fields->componentOffsets[201]].kilograms -= movedKilograms;
     rejects(faulty, "Inconsistent S09e layer or composition");
     *fields = *archive.matter;
-    const auto transfer = fields->components[fields->componentOffsets[199]].kilograms / 1024;
-    fields->components[fields->componentOffsets[199]].kilograms -= transfer;
-    fields->components[fields->componentOffsets[100]].kilograms += transfer;
-    rejects(faulty, "S08 layer 2 retained");
+    fields->internalEnergyJoules[100] += 1e35;
+    fields->internalEnergyJoules[199] -= 1e35;
+    rejects(faulty, "Restored motion point 100");
     *fields = *archive.matter;
     fields->extents.back().cornersMeters[0].coordinateX += 0.125;
     rejects(faulty, "Incomplete S09e motion edge");

@@ -5,6 +5,7 @@ import time
 
 from boundaries import advance, complete, query, sample, start
 from readings import FIRST, check_height, probes, vacuum
+from surface_color import display_color, globe_emission
 
 LONGITUDE = math.atan2(-4, -3)
 
@@ -47,8 +48,8 @@ def capture(game, state, label, *, day_seconds=None):
             scale = (29.75, 30.25, "%") if layer == "iron" else (0, 160e9, "Pa")
             assert frame["scale"] == dict(zip(("minimum", "maximum", "unit"), scale)), frame["scale"]
         else:
-            assert 0 <= frame["scale"]["minimum"] < frame["scale"]["maximum"] < math.inf, frame["scale"]
-            assert frame["scale"]["unit"], frame["scale"]
+            maximum, unit = (1000, "m/s") if layer == "speed" else (10, "m/s²")
+            assert frame["scale"] == {"minimum": 0, "maximum": maximum, "unit": unit}, frame["scale"]
         assert all(0 <= coordinate <= 1 for coordinate in frame["marker"]), frame
     if "reading" in frame:
         assert frame["reading"] == query(game, state, day_seconds=day_seconds), label
@@ -63,10 +64,10 @@ def iron_color(percent):
     return tuple(round(middle + weight * (end - middle)) for middle, end in zip((242, 240, 224), endpoint))
 
 
-def pressure_color(pascals):
-    # docs/seeded-display.md and @app/test/matter/seeded-planet/Scale.hpp, linear pressure at 0/80/160 GPa.
-    weight = min(1, abs(pascals - 80e9) / 80e9)
-    endpoint = (43, 27, 85) if pascals < 80e9 else (242, 242, 136)
+def section_color(value, maximum):
+    # docs/seeded-display.md linear pressure palette, also used by all four motion layers.
+    weight = min(1, abs(2 * value / maximum - 1))
+    endpoint = (43, 27, 85) if value < maximum / 2 else (242, 242, 136)
     return tuple(round(middle + weight * (end - middle)) for middle, end in zip((39, 154, 165), endpoint))
 
 
@@ -87,22 +88,18 @@ def check_pixels(game, frame, color, layer, *, day_seconds=None):
             assert entry["entering"] and not exit_crossing["entering"], reading
             assert entry["distanceMeters"] < exit_crossing["distanceMeters"], reading
             assert entry["positionMeters"] == reading["positionMeters"] and entry["point"] == reading["point"], reading
-            # docs/seeded-display.md, Metal emission-only readback for the unlit S08 exterior at fixed exposure.
-            expected = (168, 124, 78) if frame["step"] == "0" else None
+            assert not frame["view"]["daylight"], frame["view"]
+            expected = display_color(globe_emission(reading["temperatureKelvin"]))
         else:
             assert reading["depthMeters"] > 0, reading
             expected = (
                 iron_color(reading["ironMassPercent"])
                 if layer == "iron"
-                else pressure_color(reading["pressurePascals"])
+                else section_color(reading["pressurePascals"], 160e9)
             )
         actual = color(*pixel)
         game.record(pixel=pixel, point=reading["point"], actual=actual, expected=expected)
-        if expected is not None:
-            assert all(abs(first - second) <= 1 for first, second in zip(actual, expected)), (pixel, actual, expected)
-        else:
-            # At later times compare with the exposed owner's actual emission in motion_views.surface_probe.
-            assert reading["temperatureKelvin"] > 0 and actual != (12, 16, 21), (pixel, actual, reading)
+        assert all(abs(first - second) <= 1 for first, second in zip(actual, expected)), (pixel, actual, expected)
         colors.append(actual)
     return colors
 

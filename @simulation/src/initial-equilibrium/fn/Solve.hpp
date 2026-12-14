@@ -1,0 +1,12 @@
+#pragma once
+#include "initial-equilibrium/schema/Solution.hpp"
+#include "initial-planet/schema/Parameters.hpp"
+#include <cstddef>
+#include <expected>
+#include <string>
+
+namespace derivean::simulation::initialEquilibrium {
+// Construct the unmixed S07 inventory before any exchange. No evolution forces enter this solve.
+[[nodiscard]] std::expected<Solution, std::string> solve(initialPlanet::Parameters parameters, std::size_t shellCount,
+                                                         unsigned surfaceRefinements, double emptyMarginMeters);
+} // namespace derivean::simulation::initialEquilibrium

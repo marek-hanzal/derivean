@@ -12,6 +12,8 @@ struct SourceGeometry {
     std::array<world::Vector3Double, 6> edgeTangents{};
     std::array<double, 6> edgeLengthsMeters{};
     double volumeCubicMeters{};
+    double inverseVolumePerCubicMeter{};
+    double orientation{};
     double meanSquaredRadiusSquareMeters{};
 };
 } // namespace derivean::simulation::gravity::affine

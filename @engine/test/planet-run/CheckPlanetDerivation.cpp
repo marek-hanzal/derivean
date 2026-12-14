@@ -29,7 +29,7 @@ enum class Fault {
 
 // Prescribe a local resolution demand on a conforming edge for the S09h transaction test.
 // S10's separate accuracy fixture exercises the actual velocity criterion.
-simulation::refinement::RefinementRequestLaw repairOnce(world::MatterView source, std::size_t limit) {
+simulation::refinement::RefinementRequestLaw repairOnce(const world::MatterView& source, std::size_t limit) {
     return [source, limit](const world::MatterView& current, const simulation::graph::CalculationContext& context)
                -> std::expected<std::vector<simulation::refinement::RefinementCandidate>, std::string> {
         if (current != source) {
@@ -147,10 +147,9 @@ void checkPlanetDerivation(const planetRun::Snapshot& coarse) {
     const auto result = execution::executeSample(control, queue);
     require(result == execution::ExecutionStatus::committed && control.published && store.read() == control.published &&
                 control.published->matter->fields->revision == unrefined->matter->fields->revision + 1 &&
-                control.published->time == control.targetTime && control.bindings.endpoint &&
-                control.bindings.endpoint->result.material.size() ==
-                    control.published->matter->fields->extents.size() &&
-                control.bindings.endpoint->result.mechanics.volumes.size() == control.bindings.layerByPoint.size() &&
+                control.published->time == control.targetTime && control.bindings.stage &&
+                control.bindings.stage->material.states.size() == control.published->matter->fields->extents.size() &&
+                control.bindings.stage->gravity.mechanics.volumes.size() == control.bindings.layerByPoint.size() &&
                 control.bindings.remapAllowanceJoules.has_value(),
             result ? "surviving planet attempt did not publish the sample and both derived columns"
                    : result.error().reason);

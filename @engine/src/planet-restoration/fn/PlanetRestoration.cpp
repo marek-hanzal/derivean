@@ -82,8 +82,7 @@ std::expected<std::vector<std::byte>, std::string> encode(const planetRun::Statu
     if (!layout) {
         return std::unexpected(layout.error());
     }
-    if (auto valid = checkProductionMatter(*fields, snapshot.layerByPoint, snapshot.initialPointCount, mixingAmplitude);
-        !valid) {
+    if (auto valid = checkProductionMatter(*fields, snapshot.initialPointCount, mixingAmplitude); !valid) {
         return std::unexpected(std::move(valid.error()));
     }
     const auto& liveLayout = matter->layout;
@@ -95,6 +94,7 @@ std::expected<std::vector<std::byte>, std::string> encode(const planetRun::Statu
     }
     if (!snapshot.material.belongsTo(fields) || snapshot.material.size() != fields->extents.size() ||
         !snapshot.mechanics.field || snapshot.mechanics.field->fields != fields ||
+        snapshot.mechanics.field->massesKilograms.size() != fields->extents.size() ||
         snapshot.mechanics.volumes.size() != fields->extents.size() || snapshot.reference.fields != fields ||
         !snapshot.motion || snapshot.motion->acceleration.size() != fields->extents.size()) {
         return std::unexpected("Selected planet run has incomplete or unrelated S04, S05, motion or surface columns");
@@ -140,7 +140,7 @@ std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> 
     if (!layout) {
         return std::unexpected(std::move(layout.error()));
     }
-    if (auto valid = checkProductionMatter(*fields, layers, initialPointCount, metadata.mixingAmplitude); !valid) {
+    if (auto valid = checkProductionMatter(*fields, initialPointCount, metadata.mixingAmplitude); !valid) {
         return std::unexpected(std::move(valid.error()));
     }
     auto matter = restoreInventory(*fields, *layout);

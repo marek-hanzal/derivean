@@ -12,6 +12,7 @@ struct Projection {
     std::vector<double> surfaceRadiiMeters;
 };
 
+[[nodiscard]] std::vector<double> measureRadii(const world::MatterView& matter, std::span<const OccupiedShell> shells);
 [[nodiscard]] Projection compareProjection(const world::MatterView& reference, const GravityMechanics& referenceGravity,
                                            std::span<const OccupiedShell> shells, const world::MatterView& matter,
                                            std::span<const ThermodynamicState> material,

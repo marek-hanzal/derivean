@@ -13,15 +13,19 @@ DirectedSegment segment(const CornerPaths& paths, Edge edge, std::size_t time) {
 // Each coefficient is a positive combination of endpoint triple products.
 // A sign disagreement just sends the axis to the exact polynomial test.
 bool consistent(const CornerPaths& paths, ContactAxis axis, Edge offset, bool allowBoundary, int& direction) {
+    bool zeroAtEnd = false;
     for (unsigned choice : {7, 0, 1, 2, 3, 4, 5, 6}) {
         const int sign =
-            orientationSign(segment(paths, axis.first, choice & 1), segment(paths, axis.second, (choice >> 1) & 1),
-                            segment(paths, offset, choice >> 2));
+            orientationSign(segment(paths, axis.first, choice & 1U), segment(paths, axis.second, (choice >> 1U) & 1U),
+                            segment(paths, offset, choice >> 2U));
         if (sign == 0) {
-            if (choice == 7 && !allowBoundary) {
-                return false;
+            if (choice == 7) {
+                if (!allowBoundary) {
+                    return false;
+                }
+                zeroAtEnd = true;
             }
-        } else if (direction == -sign) {
+        } else if (zeroAtEnd || direction == -sign) {
             return false;
         } else {
             direction = sign;
@@ -33,11 +37,11 @@ bool consistent(const CornerPaths& paths, ContactAxis axis, Edge offset, bool al
 bool separates(const CornerPaths& paths, ContactAxis axis, bool knownTouch) {
     int direction = 0;
     for (std::size_t from = 0; from < 4; ++from) {
-        if (axis.representative(from) != from) {
+        if (representative(axis, from) != from) {
             continue;
         }
         for (std::size_t to = 4; to < 8; ++to) {
-            if (axis.representative(to) != to) {
+            if (representative(axis, to) != to) {
                 continue;
             }
             if (knownTouch && paths[from] == paths[to]) {
@@ -84,6 +88,23 @@ Cubic projectedDistance(const CornerPaths& paths, ContactAxis axis, Edge offset)
     }
     return {3 * projection(initial, start), projection(initial, end) + projection(mixed, start),
             projection(final, start) + projection(mixed, end), 3 * projection(final, end)};
+}
+
+Cubic prefixInterval(const Cubic& values, const boost::multiprecision::cpp_rational& end) {
+    const Integer scale = denominator(end);
+    const Integer right = numerator(end);
+    const Integer left = scale - right;
+    // de Casteljau on [0,end], clearing the common denominator cubed.
+    Cubic result = values;
+    for (std::size_t level = 1; level < result.size(); ++level) {
+        for (std::size_t index = result.size() - 1; index >= level; --index) {
+            result[index] = left * result[index - 1] + right * result[index];
+        }
+        for (std::size_t index = 0; index < level; ++index) {
+            result[index] *= scale;
+        }
+    }
+    return result;
 }
 
 Cubic halfInterval(const Cubic& values, bool right) {

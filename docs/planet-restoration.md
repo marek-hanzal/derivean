@@ -1,93 +1,93 @@
 # Restoring a production planet
 
 [The engine adapter](../@engine/src/planet-restoration/fn/PlanetRestoration.hpp)
-captures one retained S09 status. The sample supplies S01 fields and S03 time
-together. The snapshot supplies each owner's layer and the mixing algorithm
-version. The run supplies its seed, initial refinement and mixing amplitude.
-The archive identifies the run that produced the saved revision. Targets,
-errors and work in progress are transient. The production graph uses
-`std::monostate` continuation with an empty archive representation. A change to
-that type requires its own codec and validation.
+captures one retained status. Its sample supplies the S01 fields and S03 time
+together. The snapshot supplies each owner's layer of origin and the mixing
+algorithm version. The run supplies its seed, initial refinement and mixing
+amplitude. The [v2 archive](planet-archive.md) records the producing run.
+Gameplay requires physics graph 3 and an empty continuation. A change to
+the continuation type requires an explicit codec and validation.
 
 ## Validate the saved boundary
 
-Recovery uses the exact S03 clock. A Deep Time boundary at step k has matter
-revision k + 1. Entry to Day Time keeps that revision and instant. Each accepted
-positive Day Time interval requires a newer revision and moves the exact clock.
-The file records the original configuration. Recovery never performs S06
-initialization or generates S08 mixing regions.
+At Deep Time step k the matter revision is k + 1. Entry to Day Time keeps that
+revision and exact instant. A positive Day Time interval requires a newer
+revision and later exact time. The saved clock retains N. Recovery never runs
+S06 initialization, S08 mixing or a positive physical interval.
 
-The production graph begins with 200, 800 or 3200 supports. It can partition
-the two incident supports of a composition interface within its configured
-point allowance. The saved actual tetrahedra supply the authoritative geometry
-and their order defines S01 point identities. At initial time and with zero mixing
-amplitude, the actual count must match the initial count. At a later boundary,
-the count must fit the declared resolution and the graph's subdivision budget.
-Zero amplitude also requires the uniform Fe and forsterite fractions of
-[S07](initial-planet.md) at every point. The check allows
-eight binary64 epsilons of absolute roundoff for the two mass products, sum,
-quotient and subtraction. A false zero-amplitude claim cannot carry the
-composition contrast that would trigger subdivision at the next boundary.
+The production graph begins with 200, 800 or 3,200 tetrahedra. Both capture and
+recovery check the actual count against the initial count and the run's
+[refinement allowance](../@engine/src/planet-run/fn/PlanetDerivation.cpp).
+At k = 0 the counts must match. The initial corners span the origin and four
+radial bands. The radius comparison allows 32 binary64 epsilons for direction
+normalization, scaling and the two endpoint norms. Each tetrahedron must span
+the adjacent pair associated with its layer. The initial momentum vanishes
+point by point and no local field gradients are present.
 
-For an expanded inventory, the adapter infers the two parent supports from
-the stored children and checks every corner against the exact S09e subdivision
-rule. S09e retains the first child in its parent's slot and appends the remaining
-groups in ascending parent index, independent of request order. The adapter
-checks that the completed partitions share an original face in the same layer. Within each partition it checks the child volume limit, inherited layer
-and component keys, and uniform component and internal energy densities. For the
-density comparison it cross-multiplies the binary64 integrals by their exact
-tetrahedral volumes. If each child can differ from its source by a relative
-fraction r, their difference can be at most 2r/(1−r) times the larger absolute
-value. Here r is the existing S09e restriction budget.
+After motion, a layer records material origin. The original S06 slots contain
+one central tetrahedron per face and three per outer shell per face. S09e
+retains the first child in that slot. Each additional child inherits its
+parent's layer and component fractions. [Motion archive validation](motion-archive.md)
+explains how the adapter checks the ordered edge partitions even after
+the inserted vertices leave their original segments. Current volume,
+pressure, energy density and radial distance can differ among descendants.
 
-Production layer references must also match the adjacent radial boundaries
-of the verified support. Layer counts follow from one central tetrahedron
-and three per outer shell for every S06 face. These checks use the saved
-geometry and allow any order of the undivided supports or layers. The inferred
-coarse supports exist only while validating the file and deriving the index
-layout. Generic v2 graphs and spatial controls can use other geometries and
-affine fields. The production decoder reports an unsupported continuation
-when it encounters spatial gradients, including gradients of momentum alone.
+For every mixing amplitude the adapter sums Fe and Mg₂SiO₄ individually with
+compensated arithmetic. Each must match its [S07](initial-planet.md) mass.
+Each tetrahedron carries its own constituent masses and internal energy.
+The S07 radial mass coordinates describe the sampling of the initial profile.
+A layer label supplies no additional mass or energy. S08 exchange retains
+the total mass of each owner. Material motion preserves it and subdivision
+redistributes it within the same origin layer.
 
-For every mixing amplitude, production capture and recovery sum each
-constituent with compensated arithmetic. The Fe and Mg₂SiO₄ masses must agree
-individually with the two mass products specified by [S07](initial-planet.md).
-Composition exchange preserves both amounts. The relative allowance per
-constituent is 2⁻⁴⁰ + 32 binary64 epsilons. This includes the enforced S07
-projection allowance of 2⁻⁴⁰ and the S08 exchange allowance of 16 epsilons.
-The last 16 epsilons cover one S09e partition of positive uniform inventories
-by exact volume shares, rounding each child integral once, the compensated
-reductions, and composition of the relative allowances. A shift from one
-constituent to the other fails this check even when the total mass agrees.
+The [S07 solution](../@simulation/src/initial-equilibrium/schema/Solution.hpp)
+distinguishes the pressure at an individual unmixed tetrahedron from the
+pressure at a shell's half-mass location. The former can be checked against
+unmixed S04 recovery at initialization. After S08 exchange the actual
+composition, volume and energy supply S04. Even at k = 0 the archive stores
+only the resulting S01 inventory. The reader never adds the radial profile
+or a second copy of the pre-exchange inventory. Its S04 material column
+checks every owner's volume, density, energy and phase masses against S01.
+S05 uses those same owners and masses. Capture rejects a different source
+object even when the fields have identical values.
 
-Both production capture and recovery check that every tetrahedron has zero
-momentum before proceeding. The graph at this version introduces no physical
-motion, and opposite local impulses can sum to zero while carrying kinetic
-energy and angular momentum. The general archive carries momentum for other
-graphs. S01 checks dimensions, physical column values and overlapping interiors.
-Recovery rejects missing children, wrong layer references, sibling inventories
-that cannot come from a common uniform parent, and occupied states outside S04.
-CRC detects a damaged envelope. A new valid CRC cannot make these failures
-valid, but CRC provides no authentication of edits that satisfy the physical
-and structural checks.
+Let ε denote binary64 epsilon and d the number of owners added. The relative
+mass allowance is 2⁻⁴⁰ + (32 + d) ε. It includes the enforced S07 projection
+allowance of 2⁻⁴⁰, S08 exchange allowance of 16 ε and 16 ε for compensated
+reductions, conversion and composition of the bounds. Each generation rounds a
+positive restricted mass once from its exact share. At most d generations
+contribute along one lineage. Even at 9,600 added owners the product of those
+half-epsilon errors differs from unity by less than d ε for d > 0.
+Zero mixing amplitude also requires the S07 fractions at every point within
+(8 + d) ε absolute for the two mass products, sum, quotient, comparison and
+restriction. A global stock check alone would miss a local exchange.
+
+The moving graph accepts affine momentum, with uniform component and internal
+energy densities within each owner. It checks that the motion integrals are
+representable. S01 checks the actual volumes, affine extrema and overlapping
+interiors. A valid checksum alone cannot authorize an invalid state. A single
+boundary cannot establish the history of energy and impulse transfers.
 
 ## Rebuild and publish
 
-S09e preserves the original spatial layout during subdivision. The adapter
-uses the verified original support extents to derive that same layout. Its
-coverage uses the greatest corner radius, its cell width uses the widest
-support bounding span, and it reserves 27 references per original support.
-The run uses this capacity in its work budget. S01 rebuilds the entries for
-the actual stored tetrahedra, keeping their order. Contacts and vacuum follow
-from the actual geometry when read.
+At k = 0 the S08 index uses the maximum corner radius for cubic coverage.
+At every later boundary [the motion layout](../@simulation/src/planet-motion-field/fn/MotionLayout.cpp)
+uses the actual axis-aligned bounds of all current corners. In each case the
+cell width is the largest axis span of a current support, with up to 27
+references per current owner. Capture checks the live layout against this
+rule. Recovery rebuilds entries in stored owner order and checks overlaps
+through S01. It keeps every actual child, including its contacts and gaps.
 
-S04 recovers each occupied point from its component masses, volume and
-internal energy with the Fe and forsterite laws selected by S08. S05 integrates
-the same ordered tetrahedra and total masses. The S09 surface reference is
-measured on the resulting inventory. Each derived column keeps the same
-fields handle, so point numbers cannot bind results from a different revision.
+A zero-duration call to the production motion evaluator recovers S04 material
+states, S05 mechanics and the two instantaneous acceleration contributions.
+A separate read measures the surface reference. Both consume the same
+validated S01 view. The snapshot retains these fields together. Previous
+interval work, balances, retry state and pending commands are transient.
+The [restart checks](planet-restart.md) compare the derived columns and
+continuation in a separate process.
 
-The returned status remains private until the run owner accepts it. Its new
-identity skips the archived origin when the next local identity would collide.
-The status is paused, with both targets at the saved boundary and a separate
-origin containing the saved run identity, matter revision and exact clock.
+The candidate remains private until [storage](planet-storage.md) publishes
+it. Its new local identity skips the archived origin when the next identity
+would collide. It is paused, with both targets at the saved boundary and
+a separate origin containing the saved run identity, matter revision and
+exact clock. A rejected load leaves the current run active.

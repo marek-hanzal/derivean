@@ -46,7 +46,8 @@ at ½ by de Casteljau, clearing the common denominator eight.
 [Min Tang, Ruofeng Tong, Zhendong Wang and Dinesh Manocha (2014), ACM Transactions on Graphics 33(6), article 186, §3.4, Eq. 11 and supplementary coplanarity proof](https://wangzhendong619.github.io/papers/BSC.pdf#page=3)
 give the moving face polynomial. The triple product expansion also covers
 edge axes. Midpoint subdivision avoids the inflection formula issue in
-[Bolun Wang, Zachary Ferguson, Teseo Schneider, Xin Jiang, Marco Attene and Daniele Panozzo (2021), ACM Transactions on Graphics 40(5), article 188, Appendix C](https://continuous-collision-detection.github.io/tight_inclusion/CCD-benchmark-paper-350ppi.pdf#page=16).
+[Wang et al. (2021)](credits.md#moving-contact),
+[Appendix C](https://continuous-collision-detection.github.io/tight_inclusion/CCD-benchmark-paper-350ppi.pdf#page=16).
 The solver uses neither a minimum distance in metres nor a coplanarity tolerance.
 
 Use the same cubic for a tetrahedron's determinant, requiring the original
@@ -57,7 +58,20 @@ discards only intervals with a separating axis and rejects an unresolved
 ordering within one representable spacing or beyond 128 bisections.
 At a bracketed encounter the secant gives the feature location, exact for
 relative translation. The lower time bounds an unrepresentable collision.
-The contact impulse requires its own check of the actual impact geometry.
+If both adjacent binary64 times are separated, a rational grazing instant
+may still exist between them. Accept that instant only when the two feature
+locations coincide, no axis strictly separates at the instant and an axis
+certifies strict separation on the preceding open interval. Restrict its
+cubic to the prefix ending at the rational secant by de Casteljau.
+An unresolved bracket fails the trial.
+
+A persistent edge or vertex can close into a face at the very end. For
+initially touching trajectories with weak separation throughout, inspect
+the first nonzero term of each cubic at `1+h` for positive infinitesimal
+`h`. Its sign is that of the last nonzero ordinate multiplied by `(−1)ᵏ`
+for distance `k` from the last ordinate. Loss of every separating axis
+there requires a closing constraint at 1. This computes a one-sided sign
+at the endpoint without advancing the simulation beyond it.
 
 ### Whole mesh certificate
 
@@ -97,7 +111,7 @@ S01 inventory and index validation before S03 can commit it.
 At impact, read the exact common polygon and centroid using the
 [S09i material contact](spatial-interaction.md) of the validated view.
 A zero-area encounter can constrain penetration through a point or edge.
-It has no pressure area. A gap yields no constraint. The interface has no
+It has no pressure area. A gap alone supplies no impulse. The interface has no
 friction, tension or retained bonds. At a contact position `r` with unit
 normal `n` from the first side, let `J` have entries `−Nᵢ(r)n` on the
 first side and `+Nᵢ(r)n` on the second, where `Nᵢ` are the dimensionless
@@ -132,3 +146,90 @@ allowance is 4096 binary64 epsilons times the sum of absolute product bounds
 in the polarized quadratic form. This allows eight times the mass solve's
 512-epsilon row residual for the two traces, velocity update and reduction.
 The interval's independent balances still apply.
+
+### Impact at the resolution of the input positions
+
+Positive impact times normally require a cut and a fresh drift. Recomputing
+the forces for a shorter interval changes its endpoint. Even adjacent
+binary64 durations can give a gap on one side and penetration on the other.
+For a collision already at spatial resolution, use its material sites on
+the current geometry. This approximation moves the impulse within that
+resolution. No corner is snapped and no pressure patch is added.
+
+1. Recompute the swept pair from the complete predictor. Require the same
+   impact fraction, normal and position. A stationary or opening gap fails
+   this check irrespective of its width.
+2. At the rational event time interpolate each corner exactly. Use each
+   side's actual support to obtain the barycentric weights. Transport the
+   weights back to the initial positions to get material sites `a,b`. Keep
+   the residual vector between the two supports at the secant time.
+3. For each site set `w(a) = Σⱼ |nⱼ| ulp(aⱼ)` in metres. Use the spacing
+   above the absolute rounded coordinate, or the inward spacing at the
+   largest finite value. Rounding to nearest on each side contributes
+   half a spacing to the projected position. Require both `‖b−a‖` and
+   the norm of the secant residual to be at most `(w(a)+w(b))/2`.
+   Compare the squared values as rationals at the centroid and every
+   extreme point. Otherwise require a shorter drift.
+
+The relative lever arm is unchanged by a common velocity. Its full norm
+also bounds the tangential offset. An impulse `p` can therefore incur at
+most `|p| (w(a)+w(b))/2` angular impulse error in kg·m²/s from this
+placement. Independent energy, momentum and angular momentum checks still
+apply. This criterion supplies neither a distance for adhesion nor a
+time tolerance. Any failure leaves the prior state unchanged.
+
+## Reproduction and limits
+
+The following focused checks used the release CPU libraries on macOS arm64.
+Times are local measurements. The two kinematic checks isolate collision
+geometry from force integration.
+
+* For translation, independently intersect the time intervals of overlap
+  of the two projected segments on every fixed axis. Draw 5,000 pairs
+  with `std::mt19937(474)`. For each coordinate use the next output modulo
+  `2r+1` minus `r`. Draw four vertices per owner with `r=5`, adding
+  `(16,0,0)` m to owner two. Skip a pair with a zero volume. Add a common
+  displacement with `r=8` and a relative displacement with `r=14` plus
+  `(−32,0,0)` m on owner two. All 4,869 regular pairs agreed, including
+  2,272 contacts and 14 isolated grazes. Every sampled support residual
+  was exactly zero. The time bound differed by at most one binary64
+  epsilon in normalized time, allowing for the lower bracket and rounding
+  the independent quotient. The first non-dyadic graze was at `2/5`.
+* Build four equal shells with `buildHydrostaticGeometry`, each of volume
+  2×10²⁰ m³, component 1 mass 10²⁴ kg and energy 10³⁰ J, angular refinement
+  1 and margin 10⁵ m. For each vertex in metres propose
+  `x₁ = x₀ (1.00001 + 10⁻⁶ sin(10⁻⁵ x + 10⁻⁵ y)) + (0.01,0.03,−0.05)`,
+  where `x,y` are initial coordinates and the sine argument is in radians.
+  Time five calls to `firstMotionContact` for these 800 owners in one
+  component. The pair search alone and the whole mesh certificate both
+  returned no contact. Median time fell from 5.763 s to 0.292 ms.
+  Whole-process maximum resident memory including the harness was
+  5,521,408 and 5,488,640 bytes respectively. Non-star-shaped boundaries
+  can still require the full pair search.
+* At a whole triangular face let the two isolated owners each have
+  mass 750 kg, with uniform normal velocities +2 and −2 m/s.
+  The inverse of a single element's consistent mass is
+  `(20/m)(I−11ᵀ/5)`. For the centroid weights `(⅓,⅓,⅓,0)` the combined
+  inverse effective mass is `16/(3m)`, predicting 1,125 N·s. The result
+  was 1,125.0000000000005 N·s, with 3,000 J of kinetic energy before
+  and after. Reversing the initial velocities gave zero impulse.
+* Use a unit right triangle at Z = 1 m and its copy one binary64 spacing
+  above. Put the opposite vertices on the Z axis at 0 and 2 m. At 1 kg
+  and 1 J per tetrahedron and vertical velocities +2 and −2 m/s, a free
+  drift reaches contact after 2⁻⁵⁴ s. With `recoverReferenceGas` and
+  `advanceMotion` for 1/8192 s the gap at the first corner reopened to
+  0.000488082365617593 m. Adding ±4 m/s to both changed the measured gap
+  by at most 1.12×10⁻¹⁶ m from the unboosted case. The largest absolute
+  energy residual was 6.52×10⁻¹⁶ J or less. Static and receding predictors
+  across one spacing at both 1 and 6,371,000.5 m gave no event.
+* For the S01 `separatedLayers()` fixture move each layer toward the
+  other by `(0.5−1/1024)/2` m. Reverse the initial velocities, exchange
+  the two component masses on the upper side and divide each energy by
+  1,024. Advance the reference gas by 1/8192, 1/4096 and 1/8192 s.
+  For each opposing pair take the largest positive projected gap over
+  the unit separation axes, then the minimum over the 36 pairs. This
+  lower bound on distance was 0.487315, 0.130339 and 0.256751 mm.
+  Intersect the actual tetrahedra with the vertical line through
+  X = Y = 0.5 m to measure local reopening from 0.145684 to 0.288270 mm.
+  Global extrema of Z can occur at different horizontal positions and
+  give overlapping projections even when all pairs are strictly separated.

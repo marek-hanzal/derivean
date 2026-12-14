@@ -1,7 +1,6 @@
 """Exercise the production planet diagnostics MCP tool in private headless macOS games."""
 
 from argparse import ArgumentParser
-from contextlib import contextmanager
 from fractions import Fraction
 import hashlib
 import json
@@ -13,34 +12,23 @@ import sys
 import tempfile
 import time
 
-from boundaries import advance, origin, sample, start, wait_for
-from diagnostic_archives import close_inventory, inventory
+from boundaries import SHORT_STEP_COUNT, SHORT_STEP_SECONDS, advance, origin, sample, start, wait_for
+from diagnostic_archives import checkpoint, inventory
 from planet_diagnostics import TOOL, Diagnostic, cursor
 from restart_archives import Archives
 from restart_cases import day_steps, enter_day
 from restart_storage import STORAGE_TOOLS, load
-from session import connected, discover, observe
+from session import observe, reconnect
+from terminal_boundary import enter_terminal, terminal_option
 from verify import digest
 from verify_restart import ROOT, write_report
 from views import capture
-from voxel_archives import compare, retain
+from voxel_archives import compare
 
-STEP_COUNT = 16
-
-
-def checkpoint(game, archives, route, name, state, checkpoints):
-    slot = f"{route}-{name}"
-    checkpoints[name] = retain(game, archives, slot, state)
-    reference = inventory(archives.path(slot).read_bytes())
-    for field in ("elapsedSeconds", "pointCount"):
-        assert state[field] == reference[field], (name, field, state[field], reference[field])
-    for field in ("massKilograms", "internalEnergyJoules"):
-        close_inventory(name, field, state[field], reference[field])
-    game.record(checkpoint=name, archiveInventory=reference)
-    return reference
+LAST_STEP = 6
 
 
-def controlled(binary, directory, archives, route, diagnostic=None):
+def controlled(binary, directory, archives, route, terminal, diagnostic=None):
     required = (*STORAGE_TOOLS, TOOL) if diagnostic else STORAGE_TOOLS
     with observe(binary, directory, required_tools=required, environment=archives.environment) as game:
         if diagnostic:
@@ -50,15 +38,15 @@ def controlled(binary, directory, archives, route, diagnostic=None):
         states = {}
         deep_durations = []
         previous_inventory = None
-        for step in range(STEP_COUNT + 1):
+        for step in range(LAST_STEP + 1):
             name = f"deep-{step}"
             began = time.monotonic()
-            state = start(game, count=STEP_COUNT) if previous is None else advance(game, previous, 1)
+            state = start(game, refinement=0, count=SHORT_STEP_COUNT) if previous is None else advance(game, previous, 1)
             assert int(state["step"]) == step, state
             command_duration = time.monotonic() - began
             if step in (0, 5):
                 capture(game, state, name)
-                assert (state["initialPointCount"], state["pointCount"]) == (800, 800 if step == 0 else 802), state
+                assert state["initialPointCount"] == 200 and state["elapsedSeconds"] == str(step * SHORT_STEP_SECONDS), state
             began = time.monotonic()
             if diagnostic:
                 diagnostic.boundary(game, state, previous)
@@ -70,10 +58,16 @@ def controlled(binary, directory, archives, route, diagnostic=None):
             previous, previous_inventory = state, reference
 
         if diagnostic:
-            diagnostic.bad_cursors(game, state, states["deep-0"], states["deep-15"])
+            diagnostic.bad_cursors(game, state, states["deep-0"], states["deep-5"])
 
         day_durations = []
-        for interval in range(3):
+        if terminal:
+            previous = enter_terminal(game, archives, terminal, route, state)
+            previous_inventory = inventory(terminal.read_bytes())
+            if diagnostic:
+                diagnostic.restored(game, previous, state)
+                diagnostic.inventory("terminal", previous_inventory)
+        for interval in range(3 if terminal else 0):
             name = f"day-{interval}"
             began = time.monotonic()
             state = enter_day(game, previous) if interval == 0 else day_steps(game, previous, interval - 1, interval)
@@ -94,8 +88,11 @@ def controlled(binary, directory, archives, route, diagnostic=None):
 def restored(binary, directory, archives, checkpoints, states, diagnostic):
     with observe(binary, directory, required_tools=(*STORAGE_TOOLS, TOOL), environment=archives.environment) as game:
         diagnostic.worldless(game)
-        previous = start(game, seed=43, count=STEP_COUNT)
-        for saved, continued, day_seconds in (("deep-5", "deep-6", None), ("day-1", "day-2", Fraction(1, 128))):
+        previous = start(game, seed=43, refinement=0)
+        routes = [("deep-5", "deep-6", None)]
+        if "day-1" in states:
+            routes.append(("day-1", "day-2", Fraction(1, 128)))
+        for saved, continued, day_seconds in routes:
             state, _ = load(game, archives.slots[f"observed-{saved}"], states[saved], day_seconds)
             diagnostic.restored(game, state, previous)
             actual = {}
@@ -109,7 +106,7 @@ def restored(binary, directory, archives, checkpoints, states, diagnostic):
             diagnostic.inventory(continued, reference, saved_inventory)
             compare(f"continued {continued}", checkpoints[continued], actual[continued])
             previous = successor
-        replacement = start(game, seed=43, count=STEP_COUNT)
+        replacement = start(game, seed=43, refinement=0)
         diagnostic.replaced(game, replacement, successor)
         game.reject("game_advance", **origin(successor), steps=1)
         assert sample(game.call("game_get_state")) == sample(replacement)
@@ -117,32 +114,18 @@ def restored(binary, directory, archives, checkpoints, states, diagnostic):
     return game.metrics
 
 
-@contextmanager
-def reconnect(game):
-    disconnected_at = time.monotonic()
-    game.client.close()
-    # Leave the endpoint unconnected long enough for the native loop to observe EOF.
-    time.sleep(0.05)
-    with connected(game.endpoint) as client:
-        reconnected_at = time.monotonic()
-        assert TOOL in discover(client)
-        game.client = client
-        game.last_reply = time.monotonic()
-        yield disconnected_at, reconnected_at
-
-
-def slow_reader(binary, directory, archives, checkpoints, states, diagnostic, control_steps):
-    hold_seconds = max(1, 1.5 * sum(control_steps))
+def slow_reader(binary, directory, archives, checkpoints, states, diagnostic, control_steps, terminal):
+    hold_seconds = max(1, 1.5 * control_steps[0])
     assert hold_seconds + 0.1 < 8, ("Control workload leaves insufficient time to measure backpressure", hold_seconds)
     # Require the first read well before the full measured remap step could fit after disconnection.
     first_read_limit = control_steps[0] / 4
     with observe(binary, directory, required_tools=(*STORAGE_TOOLS, TOOL), environment=archives.environment) as game:
-        zero = start(game, count=STEP_COUNT)
+        zero = start(game, refinement=0, count=SHORT_STEP_COUNT)
         diagnostic.boundary(game, zero)
         connection = game.client.connection
         connection.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-        accepted = game.call("game_advance", **origin(zero), steps=STEP_COUNT)
-        assert accepted["runIdentity"] == zero["runIdentity"] and accepted["targetStep"] == str(STEP_COUNT), accepted
+        accepted = game.call("game_advance", **origin(zero), steps=LAST_STEP)
+        assert accepted["runIdentity"] == zero["runIdentity"] and accepted["targetStep"] == str(LAST_STEP), accepted
         unread_since = game.last_reply
         queued_requests = 32
         for _ in range(queued_requests):
@@ -172,15 +155,22 @@ def slow_reader(binary, directory, archives, checkpoints, states, diagnostic, co
             assert unread_seconds < 8 and game.last_reply - unread_since < 10, (
                 "Backpressure observation exceeded its deadline", unread_seconds, game.last_reply - unread_since)
             assert disconnect_to_first_read < first_read_limit, ("Late first read", disconnect_to_first_read, first_read_limit)
-            assert final["phase"] == "paused" and final["step"] == str(STEP_COUNT), ("Jump incomplete at first read", final)
-            interval_start = {**states["deep-15"], "runIdentity": zero["runIdentity"]}
+            assert int(final["step"]) > buffered_step, ("No progress under backpressure", final)
+            final = wait_for(game, accepted)
+            assert final["step"] == str(LAST_STEP), final
+            interval_start = {**states["deep-5"], "runIdentity": zero["runIdentity"]}
             diagnostic.gap(game, final, cursor(zero), "revisionsSkipped", interval_start)
             actual = {}
-            reference = checkpoint(game, archives, "slow", "deep-16", final, actual)
-            diagnostic.inventory("deep-16", reference)
-            compare("slow client, final Deep Time", checkpoints["deep-16"], actual["deep-16"])
-            entered = enter_day(game, final)
-            diagnostic.boundary(game, entered, final)
+            reference = checkpoint(game, archives, "slow", "deep-6", final, actual)
+            diagnostic.inventory("deep-6", reference)
+            compare("slow client, Deep Time k6", checkpoints["deep-6"], actual["deep-6"])
+            if not terminal:
+                game.metrics["diagnosticRoundTrips"] = diagnostic.timings()
+                return game.metrics
+            loaded = enter_terminal(game, archives, terminal, "slow", final)
+            diagnostic.restored(game, loaded, final)
+            entered = enter_day(game, loaded)
+            diagnostic.boundary(game, entered, loaded)
             accepted = game.call("game_advance_day_time", **origin(entered), numerator="1", denominator="128")
             assert accepted["runIdentity"] == entered["runIdentity"], accepted
 
@@ -206,21 +196,24 @@ def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=ROOT / ".out/app/derivean")
     parser.add_argument("--revision", required=True, help="commit used to build the game binary")
-    parser.add_argument("--baseline-only", action="store_true", help="capture the matching route on a pre-diagnostics build")
+    parser.add_argument("--baseline-only", action="store_true", help="capture the matching route without diagnostics")
     parser.add_argument("--baseline", type=Path, help="compare v2 checkpoints with a prior baseline-only results.json")
+    terminal_option(parser)
     options = parser.parse_args()
     binary = options.binary.resolve(strict=True)
     revision = subprocess.check_output(
         ["git", "rev-parse", "--verify", f"{options.revision}^{{commit}}"], cwd=ROOT, text=True
     ).strip()
     report = {"revision": revision, "gameSha256": digest(binary), "platform": platform.platform()}
+    report["dayTime"] = bool(options.terminal_archive)
     output = ROOT / ".out" / "planet-diagnostics"
     output.mkdir(parents=True, exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix="mcp-", dir=output))
     print(directory, flush=True)
     with tempfile.TemporaryDirectory(prefix="profiles-", dir=directory) as home:
         profiles = Path(home)
-        control, _, metrics = controlled(binary, directory / "control", Archives(profiles / "control"), "control")
+        terminal = options.terminal_archive
+        control, _, metrics = controlled(binary, directory / "control", Archives(profiles / "control"), "control", terminal)
         report["physicalArchiveSha256"] = {name: hashlib.sha256(value).hexdigest() for name, value in control.items()}
         report["metrics"] = {"control": metrics}
         if options.baseline:
@@ -229,7 +222,7 @@ def main():
         if not options.baseline_only:
             diagnostic = Diagnostic()
             archives = Archives(profiles / "observed")
-            observed, states, metrics = controlled(binary, directory / "observed", archives, "observed", diagnostic)
+            observed, states, metrics = controlled(binary, directory / "observed", archives, "observed", terminal, diagnostic)
             assert observed.keys() == control.keys()
             for name in observed:
                 compare(name, control[name], observed[name])
@@ -239,7 +232,7 @@ def main():
             )
             control_steps = report["metrics"]["control"]["deepBoundarySeconds"][1:]
             report["metrics"]["slowReader"] = slow_reader(
-                binary, directory / "slow", Archives(profiles / "slow"), control, states, diagnostic, control_steps
+                binary, directory / "slow", Archives(profiles / "slow"), control, states, diagnostic, control_steps, terminal
             )
     write_report(directory, "results.json", report)
     print("Verified v2 checkpoints and continued state", flush=True)

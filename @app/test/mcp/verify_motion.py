@@ -26,6 +26,12 @@ def checked_vector(record, field):
     return vector
 
 
+def verify_length(magnitude, expected):
+    # Independent norms can round products, additions and the square root differently.
+    assert finite_number(magnitude) and magnitude >= 0, magnitude
+    assert math.isclose(magnitude, expected, rel_tol=4 * math.ulp(1.0)), (magnitude, expected)
+
+
 def verify_vectors(reading):
     assert reading["occupied"], reading
     for field in (*OWNER_VECTORS, "velocityMetersPerSecond", "accelerationMetersPerSecondSquared"):
@@ -131,6 +137,12 @@ def verify_interval(client, start, end, initial_report):
     duration = Fraction(end["elapsedSeconds"]) - Fraction(start["elapsedSeconds"])
     assert motion["durationSeconds"] == str(duration) and motion["coveredSeconds"] == float(duration), motion
     assert 0 < motion["shortestSubstepSeconds"] <= motion["longestSubstepSeconds"] <= motion["coveredSeconds"], motion
+    displacement = motion["maximumCornerDisplacement"]
+    assert displacement["availability"] == "available", displacement
+    assert 0 <= displacement["corner"] < 4 and 0 <= displacement["point"] < end["pointCount"], displacement
+    distance = math.dist(checked_vector(displacement, "startMeters"), checked_vector(displacement, "endMeters"))
+    assert distance > 0, displacement
+    verify_length(displacement["distanceMeters"], distance)
     totals = motion["work"]
     verify_work(totals, "committedOwnerIntegrals")
     for field, magnitude in WORK_FIELDS.items():
@@ -142,18 +154,31 @@ def verify_interval(client, start, end, initial_report):
     return report
 
 
+def verify_maxima(client, state, motion):
+    # The peak of each quantity can belong to a different owner. Resolve each independently.
+    for field in (*MAXIMUM_FIELDS, "cornerVelocityMetersPerSecond"):
+        maximum = motion[field]
+        vector = checked_vector(maximum, "vector")
+        verify_length(maximum["magnitude"], math.hypot(*vector))
+        probe = client.call("game_query", {"positionMeters": checked_vector(maximum, "centroidMeters")})
+        assert all(probe[key] == state[key] for key in IDENTITY), probe
+        reading = probe["reading"]
+        assert reading["point"] == maximum["point"], (field, reading, maximum)
+        if field in MAXIMUM_FIELDS:
+            assert reading[field] == vector, (field, reading, maximum)
+        else:
+            # At a shared vertex a direct XYZ query could legitimately return another owner.
+            corner = maximum["corner"]
+            assert type(corner) is int and 0 <= corner < 4, maximum
+            assert reading["cornersMeters"][corner] == checked_vector(maximum, "cornerMeters"), (reading, maximum)
+
+
 def verify_motion_layers(client, state, report):
     client.call("game_set_view", {"screen": [0.5, 0.5], "section": True, "inspectorVisible": True})
     selected = client.call("game_query")
     assert all(selected[key] == state[key] for key in IDENTITY), selected
     verify_owner_work(client, selected, report["lastInterval"])
-    # The peak of each quantity can belong to a different owner. Resolve each independently.
-    for field in MAXIMUM_FIELDS:
-        maximum = report["instant"]["inventory"]["motion"][field]
-        probe = client.call("game_query", {"positionMeters": maximum["centroidMeters"]})
-        assert all(probe[key] == state[key] for key in IDENTITY), probe
-        assert probe["reading"]["point"] == maximum["point"], (field, probe, maximum)
-        assert probe["reading"][field] == checked_vector(maximum, "vector"), (field, probe, maximum)
+    verify_maxima(client, state, report["instant"]["inventory"]["motion"])
     for layer, unit in LAYERS.items():
         client.call("game_set_view", {"layer": layer})
         image = client.call("game_screenshot")
