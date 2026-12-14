@@ -9,7 +9,6 @@
 #include <format>
 #include <limits>
 #include <map>
-#include <ranges>
 #include <tuple>
 #include <vector>
 
@@ -79,61 +78,53 @@ VoxelMaterial selectedMaterial(VoxelMaterialSource source, VoxelMaterialTexture 
             source.point, source.temperatureKelvin,   source.liquidVolumeFraction};
 }
 
-bool earlierSource(const VoxelMaterialSource& left, const VoxelMaterialSource& right) {
-    return std::tie(left.temperatureKelvin, left.liquidVolumeFraction) <
-           std::tie(right.temperatureKelvin, right.liquidVolumeFraction);
-}
-
-struct TextureExposure {
+struct AppearanceGroup {
+    VoxelMaterialSource representative;
     world::CompensatedSum areaSquareMeters;
-    VoxelMaterialSource source;
 };
 
-std::expected<VoxelMaterial, std::string> representative(std::uint32_t key, const ComponentExposure& component) {
+VoxelMaterialSource representativeSource(std::uint32_t key, const ComponentExposure& component) {
     const auto sourceFor = [key](const OpticalState& state, const OpticalExposure& exposure) {
         const auto [temperatureKelvin, liquidVolumeFraction] = state;
         return VoxelMaterialSource{key, exposure.largestPoint, temperatureKelvin, liquidVolumeFraction};
     };
     const auto firstSource = sourceFor(component.firstState, component.firstExposure);
-    const auto firstTexture = materialTexture(firstSource);
-    if (!firstTexture) {
-        return std::unexpected(firstTexture.error());
-    }
     if (component.otherStates.empty()) {
-        return selectedMaterial(firstSource, *firstTexture);
+        return firstSource;
     }
 
-    // These are the complete finite texels that the renderer will upload, in the two texels.
-    const auto textureOrder = [](const VoxelMaterialTexture& left, const VoxelMaterialTexture& right) {
-        return std::tie(left.reflectanceAndRoughness, left.emissionAndGloss) <
-               std::tie(right.reflectanceAndRoughness, right.emissionAndGloss);
-    };
-    std::map<VoxelMaterialTexture, TextureExposure, decltype(textureOrder)> textures;
-    textures.emplace(*firstTexture, TextureExposure{component.firstExposure.areaSquareMeters, firstSource});
+    // Allow measured S04 recovery roundoff before any texture channel rounds.
+    constexpr double relativeTemperatureResolution = 256 * std::numeric_limits<double>::epsilon();
+    constexpr double liquidFractionResolution = 64 * std::numeric_limits<double>::epsilon();
+    std::vector<AppearanceGroup> groups;
+    groups.reserve(component.otherStates.size() + 1);
+    groups.push_back({firstSource, component.firstExposure.areaSquareMeters});
     for (const auto& [state, exposure] : component.otherStates) {
         const auto source = sourceFor(state, exposure);
-        const auto texture = materialTexture(source);
-        if (!texture) {
-            return std::unexpected(texture.error());
-        }
-        auto& accumulated = textures.try_emplace(*texture, TextureExposure{{}, source}).first->second;
-        world::accumulate(accumulated.areaSquareMeters, world::combined(exposure.areaSquareMeters));
-        if (earlierSource(source, accumulated.source)) {
-            accumulated.source = source;
+        const auto nearTemperature = std::ranges::partition_point(groups, [&](const auto& group) {
+            const double referenceKelvin = group.representative.temperatureKelvin;
+            return source.temperatureKelvin - referenceKelvin > relativeTemperatureResolution * referenceKelvin;
+        });
+        // Only fixed representatives participate in matching, so intermediate states cannot bridge groups.
+        const auto compatible = std::ranges::find_if(nearTemperature, groups.end(), [&](const auto& group) {
+            return std::abs(source.liquidVolumeFraction - group.representative.liquidVolumeFraction) <=
+                   liquidFractionResolution;
+        });
+        if (compatible == groups.end()) {
+            groups.push_back({source, exposure.areaSquareMeters});
+        } else {
+            world::accumulate(compatible->areaSquareMeters, world::combined(exposure.areaSquareMeters));
         }
     }
-    const auto area = [](const auto& entry) {
-        return world::combined(entry.second.areaSquareMeters);
+
+    const auto area = [](const AppearanceGroup& group) {
+        return world::combined(group.areaSquareMeters);
     };
-    const auto strongest = std::ranges::max_element(textures, {}, area);
-    const double maximumSquareMeters = area(*strongest);
-    auto eligible = textures | std::views::filter([&](const auto& entry) {
-                        return maximumSquareMeters - area(entry) <= relativeAreaRoundoff * maximumSquareMeters;
-                    });
-    const auto selected = std::ranges::min_element(eligible, [](const auto& left, const auto& right) {
-        return earlierSource(left.second.source, right.second.source);
+    const double maximumSquareMeters = area(*std::ranges::max_element(groups, {}, area));
+    const auto strongest = std::ranges::find_if(groups, [&](const auto& group) {
+        return maximumSquareMeters - area(group) <= relativeAreaRoundoff * maximumSquareMeters;
     });
-    return selectedMaterial(selected->second.source, selected->first);
+    return strongest->representative;
 }
 } // namespace
 
@@ -205,7 +196,7 @@ std::expected<std::optional<VoxelMaterial>, std::string> selectVoxelMaterial(
                                                std::map<OpticalState, OpticalExposure>{})
                                   .first->second;
             world::accumulate(component.areaSquareMeters, componentAreaSquareMeters);
-            // Keep the first state inline, and add texture areas in physical value order.
+            // Keep the first state inline. A mixed exposure visits the other states in physical value order.
             if (opticalState < component.firstState) {
                 component.otherStates.emplace(component.firstState, component.firstExposure);
                 component.firstState = opticalState;
@@ -236,10 +227,11 @@ std::expected<std::optional<VoxelMaterial>, std::string> selectVoxelMaterial(
         return strongestAreaSquareMeters - world::combined(entry.second.areaSquareMeters) <=
                relativeAreaRoundoff * strongestAreaSquareMeters;
     });
-    auto appearance = representative(selected->first, selected->second);
-    if (!appearance) {
-        return std::unexpected(std::move(appearance.error()));
+    const auto source = representativeSource(selected->first, selected->second);
+    const auto texture = materialTexture(source);
+    if (!texture) {
+        return std::unexpected(texture.error());
     }
-    return *appearance;
+    return selectedMaterial(source, *texture);
 }
 } // namespace derivean::render

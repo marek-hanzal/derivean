@@ -44,10 +44,78 @@ void checkRecoveredSubdivision() {
             std::format("recovering material at {} and {} K changed the {} K texture to {} K", first.temperatureKelvin,
                         second.temperatureKelvin, (*original)->temperatureKelvin, (*recovered)->temperatureKelvin));
 }
+
+void checkRecoveredTextureBoundary() {
+    using voxelGrid::ExposedContribution;
+    constexpr double faceAreaSquareMeters = voxelGrid::VoxelEdgeMeters * voxelGrid::VoxelEdgeMeters;
+    constexpr double pressurePascals = 1e9;
+    constexpr double boundaryTemperatureKelvin = 2450.0000225440563;
+    const std::array laws{ironLaw()};
+    const std::array fullMass{world::ComponentMass{ironComponent, 1}};
+    const std::array halfMass{world::ComponentMass{ironComponent, 0.5}};
+    const auto cool = evaluateAtPressureAndTemperature(fullMass, laws, pressurePascals, 2200);
+    const auto hot = evaluateAtPressureAndTemperature(fullMass, laws, pressurePascals, boundaryTemperatureKelvin);
+    require(cool.has_value() && hot.has_value(), "cannot prepare the S04 texture boundary");
+    const double halfVolume = hot->volumeCubicMeters / 2;
+    const double halfEnergy = hot->internalEnergyJoules / 2;
+    const auto first = recoverFromVolumeAndEnergy(halfMass, laws, halfVolume, halfEnergy);
+    const auto second = recoverFromVolumeAndEnergy(halfMass, laws, std::nextafter(halfVolume, 1), halfEnergy);
+    require(first.has_value() && second.has_value(), "cannot recover the S04 texture boundary");
+
+    // On macOS arm64 the roundoff in the two recoveries straddles the red channel's binary32 rounding boundary.
+    const std::array patches{ExposedContribution{0, 0.375 * faceAreaSquareMeters},
+                             ExposedContribution{1, 0.5 * faceAreaSquareMeters},
+                             ExposedContribution{2, 0.375 * faceAreaSquareMeters}};
+    const std::array single{ExposedContribution{0, faceAreaSquareMeters}};
+    const auto& representative = first->temperatureKelvin <= second->temperatureKelvin ? *first : *second;
+    const auto expected = render::selectVoxelMaterial(single, std::array{representative});
+    const auto selected = render::selectVoxelMaterial(patches, std::array{*first, *cool, *second});
+    require(expected && *expected && selected && *selected, "recovered children have no material projection");
+    require((*selected)->temperatureKelvin == representative.temperatureKelvin &&
+                (*selected)->texture == (*expected)->texture &&
+                (*selected)->textureIdentifier == (*expected)->textureIdentifier,
+            std::format("rounding between children at {:.17g} and {:.17g} K let the {:.17g} K patch win",
+                        first->temperatureKelvin, second->temperatureKelvin, (*selected)->temperatureKelvin));
+}
+
+void checkFixedRepresentative() {
+    using voxelGrid::ExposedContribution;
+    constexpr double faceAreaSquareMeters = voxelGrid::VoxelEdgeMeters * voxelGrid::VoxelEdgeMeters;
+    ThermodynamicState solid{};
+    solid.purpose = EvaluationPurpose::occupiedVolume;
+    solid.volumeCubicMeters = 1;
+    solid.temperatureKelvin = 2048;
+    solid.components = {{ironComponent, 1, 0, 1, 0, 0}};
+    const double temperatureSpacing = std::nextafter(solid.temperatureKelvin, 4096) - solid.temperatureKelvin;
+    auto intermediate = solid;
+    intermediate.temperatureKelvin += 192 * temperatureSpacing;
+    auto hotter = solid;
+    hotter.temperatureKelvin += 384 * temperatureSpacing;
+
+    // Consecutive differences are inside the display allowance. The endpoints are separated by 384 ULP.
+    const std::array chain{ExposedContribution{1, 0.25 * faceAreaSquareMeters},
+                           ExposedContribution{2, 0.125 * faceAreaSquareMeters},
+                           ExposedContribution{0, 0.5 * faceAreaSquareMeters}};
+    const auto separated = render::selectVoxelMaterial(chain, std::array{hotter, solid, intermediate});
+    require(separated && *separated && (*separated)->sourcePoint == 0 &&
+                (*separated)->temperatureKelvin == hotter.temperatureKelvin,
+            "an intermediate temperature bridged two distinct appearance groups");
+
+    auto liquid = solid;
+    liquid.components = {{ironComponent, 0, 1, 0, 1, 0}};
+    const std::array phases{ExposedContribution{0, 0.25 * faceAreaSquareMeters},
+                            ExposedContribution{1, 0.375 * faceAreaSquareMeters},
+                            ExposedContribution{2, 0.25 * faceAreaSquareMeters}};
+    const auto phase = render::selectVoxelMaterial(phases, std::array{solid, liquid, intermediate});
+    require(phase && *phase && (*phase)->sourcePoint == 0 && (*phase)->liquidVolumeFraction == 0,
+            "an intervening liquid state split numerically equivalent solid states");
+}
 } // namespace
 
 void checkMaterialSubdivision() {
     checkRecoveredSubdivision();
+    checkRecoveredTextureBoundary();
+    checkFixedRepresentative();
     using namespace simulation::thermodynamics;
     using voxelGrid::ExposedContribution;
     constexpr double faceAreaSquareMeters = voxelGrid::VoxelEdgeMeters * voxelGrid::VoxelEdgeMeters;

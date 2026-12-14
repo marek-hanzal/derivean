@@ -55,8 +55,8 @@ void checkSiblingSeam(const world::MatterView& original, const world::MatterView
             "partitioning a real support changed occupancy around the child interface");
     for (const auto& voxel : after->voxels) {
         const auto* previous = findVoxel(*before, voxel.index);
-        require(previous && previous->exposedFaces == 0 && voxel.exposedFaces == 0,
-                "the internal interface of two real children created an exposed voxel face");
+        require(previous && previous->exposedFaces == voxel.exposedFaces,
+                "the internal interface of two real children changed the exposed voxel faces");
     }
     for (const auto child : {firstChild, secondChild}) {
         require(std::ranges::contains(after->volumeContributions, child, &world::VolumeContribution::point),

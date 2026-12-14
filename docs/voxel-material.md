@@ -19,21 +19,33 @@ exposed points. The largest estimated area wins. Areas within 32 binary64 epsilo
 the largest, relative to that area, tie by the smaller stable S04 component key. This
 roundoff allowance is below the resolution of the projected area.
 
-For the winning component, project each distinct pair of S04 temperature and
-component liquid volume fraction *Vliquid / (Vsolid + Vliquid)* into a texture.
-Sum the exposed areas of optical states with equal values in all eight binary32
-channels. The largest area wins. For the representative reading of each texture,
-prefer lower temperature, then smaller liquid volume fraction. At an identical
-pair, use the point with the largest contribution to that pair, preferring the
-lower point index for this diagnostic. Apply the same area roundoff allowance
-used for components to the largest texture area. Choose among ties by the
-representative temperature and liquid volume fraction.
-Dividing an exposed point preserves its weight when its parts have the same texture.
-The projection preserves the underlying S04 readings, including temperatures and
-phase fractions that differ below the resolution of the texels. If a hotter point
-has no true exposed contribution, it supplies neither a color nor emission. A thin
-minority layer can disappear in the voxel image while remaining in the S01 query
-and cut.
+For the winning component, visit the distinct pairs of S04 temperature and
+component liquid volume fraction *Vliquid / (Vsolid + Vliquid)* in ascending
+temperature, then fraction. Compare each pair with the existing group
+representatives in that order. Assign the area to the first representative
+within 256 binary64 epsilons times its temperature and 64 binary64 epsilons
+of absolute liquid volume fraction. An unmatched pair starts a new group
+and remains its fixed representative. Comparing directly with that source
+keeps an intermediate pair from joining groups across a wider interval.
+At an identical pair, use the point with the largest contribution to that
+pair, preferring the lower point index for this diagnostic. Use the existing
+area roundoff allowance and the same temperature and fraction order for ties
+between groups. Project and hash the winning representative's actual S04 values.
+
+The temperature allowance is 1.39 × 10⁻¹⁰ K at 2450 K. Even at 1000 K it
+covers twice the largest temperature discrepancy in the [S04 recovery
+sweep](mixture.md#numerical-scope). The fraction allowance is 1.42 × 10⁻¹⁴
+of the full fraction, over ten times the largest difference measured among
+the independently recovered children of the initial planets in the voxel
+replay (9.99 × 10⁻¹⁶). The allowance also covers the sum and division
+of the phase volumes. These are display allowances for numerical equivalence
+in the checked states. S04 retains and reports its own values. Near a rounding
+boundary a representative's texture can change by a final binary32 rounding
+bit. In the 2450.0000225440563 K iron control at 1 GPa, independently recovered
+half masses straddle a red channel boundary. Their joint area still outweighs
+the 2200 K patch. If a hotter point has no true exposed contribution, it
+supplies neither a color nor emission. A thin minority layer can disappear
+in the voxel image while remaining in the S01 query and cut.
 
 The result contains the source point, component key, temperature and liquid volume
 fraction for display diagnostics. The texture has two linear four-channel binary32
