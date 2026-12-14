@@ -2,6 +2,7 @@
 #include "gravity-contact/fn/ContactInteraction.hpp"
 #include "gravity-interaction/constant/GravityQuadrature.hpp"
 #include "gravity-interaction/fn/IntegrateRegion.hpp"
+#include "gravity-slender/fn/SlenderInteraction.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "gravity/fn/TetrahedronGravity.hpp"
 #include "matter/fn/MaterialTotals.hpp"
@@ -207,12 +208,14 @@ InteractionResult bodyInteraction(const GravityBody& first, const GravityBody& s
             return fine;
         }
     }
-    const auto contact = contactInteraction(first, second);
-    if (!contact) {
-        return std::unexpected(contact.error());
-    }
-    if (*contact) {
-        return **contact;
+    for (const auto evaluate : {slenderInteraction, contactInteraction}) {
+        const auto pair = evaluate(first, second);
+        if (!pair) {
+            return std::unexpected(pair.error());
+        }
+        if (*pair) {
+            return **pair;
+        }
     }
     // Integrate over the smaller body, resolving the larger source continuously.
     if (second.radiusMeters * (1 + geometryTieMargin) < first.radiusMeters) {
