@@ -19,7 +19,4 @@ using DirectedSegment = std::array<Vector3Double, 2>;
 [[nodiscard]] SectionInequality preciseSectionInequality(const BoundaryPlane& boundary, Vector3Double origin,
                                                          Vector3Double horizontal, Vector3Double vertical,
                                                          Vector3Double direction);
-
-// Coefficients for the three coordinate axes, oriented by the original opposite vertex.
-
 } // namespace derivean::world
