@@ -187,6 +187,9 @@ void LocalTerrainControl::publish(const Snapshot& snapshot, std::string projecti
     if (flight_ && withinWindow && covered) {
         completeFlight_ = flight_;
         completeFlight_->revision = complete_->source.revision;
+    } else if (flight_ && covered) {
+        // The native cube is independent of aspect ratio. Reproject its original eye into the current drawable.
+        completeFlight_->viewport = flight_->viewport;
     }
     const auto flight = covered ? completeFlight_ : flight_;
     const auto terrain = covered ? complete_ : nullptr;
