@@ -160,7 +160,6 @@ void LocalTerrainControl::update(const Snapshot& snapshot, SDL_Rect viewport,
         clearRequest();
     }
     if (flight) {
-        finishAppearance();
         if (const auto changed = changeFlight(snapshot, viewport, *flight); !changed) {
             projectionError = changed.error();
         }

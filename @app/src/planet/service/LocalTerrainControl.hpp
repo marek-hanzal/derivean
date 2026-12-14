@@ -3,10 +3,12 @@
 #include "planet/schema/LocalTerrainAppearance.hpp"
 #include "planet/schema/LocalTerrainFrame.hpp"
 #include "terrain-stream/service/TerrainStream.hpp"
+#include "voxel-render/fn/PrepareFlightTerrain.hpp"
 #include "voxel-stream/service/RegionStream.hpp"
 #include "voxel-view/schema/Ray.hpp"
 #include "voxel-view/schema/View.hpp"
 #include <SDL3/SDL_rect.h>
+#include <functional>
 #include <future>
 
 namespace derivean::application {
@@ -16,6 +18,9 @@ class LocalTerrainControl final {
     using Snapshot = std::shared_ptr<const engine::planetRun::Snapshot>;
     using Frame = std::shared_ptr<const LocalTerrainFrame>;
     using Result = std::expected<void, std::string>;
+    using FlightBuilder = std::function<decltype(render::prepareFlightTerrain)>;
+
+    explicit LocalTerrainControl(FlightBuilder build = render::prepareFlightTerrain);
 
     [[nodiscard]] const std::optional<engine::voxelView::View>& camera() const;
     [[nodiscard]] Frame frame() const;
@@ -33,6 +38,7 @@ class LocalTerrainControl final {
     using FlightFrame = std::shared_ptr<const engine::terrainStream::TerrainFrame>;
     using FlightTerrain = std::shared_ptr<const render::FlightTerrain>;
     using FlightResult = std::expected<FlightTerrain, std::string>;
+    [[nodiscard]] bool retainFlightOver(const FlightFrame& candidate) const;
     void prepareFlightAppearance(const FlightFrame& frame);
     void finishFlightAppearance();
     [[nodiscard]] engine::camera::FlightView presentedFlight();
@@ -54,6 +60,7 @@ class LocalTerrainControl final {
     std::optional<engine::camera::FlightView> flight_;
     std::optional<engine::camera::FlightView> coveredFlight_;
     std::optional<engine::terrainStream::TerrainStream> flightStream_;
+    FlightBuilder buildFlight_;
     FlightFrame completeFlightSource_;
     FlightFrame preparingFlightSource_;
     FlightTerrain completeFlightTerrain_;
