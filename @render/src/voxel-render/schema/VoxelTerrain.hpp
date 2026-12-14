@@ -1,5 +1,6 @@
 #pragma once
 #include "voxel-grid/schema/VoxelIndex.hpp"
+#include "voxel-render/constant/VoxelTextureLayout.hpp"
 #include "voxel-render/schema/VoxelFaceInstance.hpp"
 #include <cstddef>
 #include <cstdint>
@@ -13,6 +14,8 @@ struct VoxelTerrain {
     std::vector<float> materialTexels;
     // Exclusive with faces. Only an aligned flight page can use six-bit coordinates.
     std::vector<std::uint32_t> pageFaces;
+
+    std::uint32_t materialTextureWidth = VoxelTextureWidth;
 
     bool operator==(const VoxelTerrain&) const = default;
 };

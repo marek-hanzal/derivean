@@ -18,7 +18,8 @@ bool finiteComponents(std::array<float, 4> vector) {
 }
 
 std::optional<VoxelPassLighting> makeVoxelLighting(const VoxelLighting& light, world::Vector3Double towardCamera,
-                                                   std::uint32_t textureHeight, LightReceiver receiver) {
+                                                   std::uint32_t textureHeight, LightReceiver receiver,
+                                                   std::uint32_t textureWidth) {
     const auto [lightX, lightY, lightZ] = light.towardLight;
     const double lightScale = std::max({std::abs(lightX), std::abs(lightY), std::abs(lightZ)});
     // Leave room for the narrowest normalized specular lobe and the independent signed S04 emission.
@@ -37,7 +38,7 @@ std::optional<VoxelPassLighting> makeVoxelLighting(const VoxelLighting& light, w
     const bool occluded = receiver == LightReceiver::local && light.occluded;
     VoxelPassLighting lighting{passComponents(lightDirection, occluded ? 0 : light.irradianceWattsPerSquareMeter),
                                {static_cast<float>(light.halfResponseWattsPerSquareMeterSteradian),
-                                static_cast<float>(VoxelTextureWidth), 1.0f / static_cast<float>(textureHeight),
+                                static_cast<float>(textureWidth), 1.0f / static_cast<float>(textureHeight),
                                 static_cast<float>(light.reflectionExposure)},
                                passComponents(towardCamera, 0)};
     if (!finiteComponents(lighting.directionAndIrradiance) || !finiteComponents(lighting.towardCamera)) {
