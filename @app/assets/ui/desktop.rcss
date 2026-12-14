@@ -70,9 +70,9 @@ scrollbarvertical sliderbar:hover { background-color: #8addca; }
 #colors { gap: 0; margin: 6dp 0 4dp; }
 #colors div { flex: 1; height: 6dp; }
 #localTerrainStatus {
-    position: absolute; left: 22dp; bottom: 14dp; padding: 6dp 10dp;
-    max-width: 90%; background-color: #0c1118ed; border-radius: 5dp;
-    color: #e6edf2; pointer-events: none;
+    position: absolute; left: 22dp; bottom: 14dp; display: inline-block;
+    padding: 6dp 10dp; white-space: nowrap; background-color: #0c1118ed;
+    border-radius: 5dp; color: #e6edf2; pointer-events: none;
 }
 #feedback {
     position: absolute; top: 66dp; left: 4%; width: 92%; max-width: 600dp; max-height: 52%; overflow-y: auto;

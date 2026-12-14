@@ -192,6 +192,22 @@ bool hasSharedFaceArea(const BoundaryPlane& first, const BoundaryPlane& second, 
 
 double preciseExposedArea(const ExposedMatterSurface& surface, SpaceBox box) {
     const auto& exact = *surface.exact;
+    if (exact.height.across != 0 || exact.height.up != 0) {
+        const auto across = coordinateAxes[(surface.heightAxis + 1) % coordinateAxes.size()];
+        const auto up = coordinateAxes[(surface.heightAxis + 2) % coordinateAxes.size()];
+        const auto height = coordinateAxes[surface.heightAxis];
+        const auto atCorner = [&](bool maximum) {
+            const auto acrossBound = (exact.height.across > 0) == maximum ? box.upperMeters : box.lowerMeters;
+            const auto upBound = (exact.height.up > 0) == maximum ? box.upperMeters : box.lowerMeters;
+            return valueAt(exact.height, {Rational(acrossBound.*across) - Rational(exact.originMeters.*across),
+                                          Rational(upBound.*up) - Rational(exact.originMeters.*up)});
+        };
+        // At an oblique extremum the box and plane can share only a point or an edge.
+        if (atCorner(true) <= Rational(box.lowerMeters.*height) - Rational(exact.originMeters.*height) ||
+            atCorner(false) >= Rational(box.upperMeters.*height) - Rational(exact.originMeters.*height)) {
+            return 0;
+        }
+    }
     Rational area = 0;
     for (const auto& polygon : exact.polygons) {
         const auto clipped = cropToBox(polygon, exact.height, box, exact.originMeters, surface.heightAxis);
