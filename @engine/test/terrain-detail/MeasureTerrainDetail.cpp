@@ -166,12 +166,12 @@ void measurePlanet() {
                 eye.coordinateY, eye.coordinateZ, ray.crossings.front().distanceMeters - 1.5);
     for (const auto viewport : {camera::FlightViewport{0, 0, 1440, 900}, camera::FlightViewport{0, 0, 2880, 1800},
                                 camera::FlightViewport{0, 0, 3456, 2234}}) {
+        measureApproach(coverage, viewport, center, right, triangle.outward);
         measureProjection(
             coverage, checked(camera::projectFlight({eye, right, triangle.outward, 0.}, source.revision, viewport)));
     }
     for (const double altitude : {8192., 16000000.}) {
         const auto above = world::addVectors(center, world::scaleVector(triangle.outward, altitude));
-        measureApproach(coverage, viewport, center, right, triangle.outward);
         measureProjection(coverage,
                           checked(camera::projectFlight({above, right, triangle.outward, -std::numbers::pi / 2},
                                                         source.revision, {0, 0, 1440, 900})));
