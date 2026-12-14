@@ -9,6 +9,7 @@
 #include "refinement-flux/schema/ContactFluxTransfer.hpp"
 #include "refinement-flux/schema/RefinementFlux.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
+#include "sample-time/schema/ExactSeconds.hpp"
 #include "sample-time/schema/PhysicalInterval.hpp"
 #include "spatial-index/fn/SpatialIndex.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
@@ -38,14 +39,11 @@ bool finiteRates(const RefinementFlux& flux) {
 } // namespace
 
 std::expected<std::vector<ContactFluxTransfer>, std::string> readContactFluxes(const world::MatterView& base,
-                                                                               const interval::Interval& root,
+                                                                               std::uint64_t rootIdentity,
                                                                                const time::PhysicalInterval& sample,
+                                                                               const time::PhysicalInterval& active,
                                                                                std::span<const RefinementFlux> fluxes) {
-    const auto rootBounds = interval::intervalBounds(root);
-    if (!base || !base->fields || !rootBounds || rootBounds->parent || sample.durationSeconds <= 0 ||
-        sample.beginSeconds < 0) {
-        return std::unexpected("refinement flux requires a matter view and a positive, complete sample root");
-    }
+    const auto activeEnd = active.beginSeconds + active.durationSeconds;
     std::vector<ContactFluxTransfer> transfers;
     std::map<std::uint32_t, world::MatterContactReading> contacts;
     for (const auto& flux : fluxes) {
@@ -55,8 +53,8 @@ std::expected<std::vector<ContactFluxTransfer>, std::string> readContactFluxes(c
         }
         const auto firstBounds = interval::intervalBounds(flux.firstInterval);
         const auto secondBounds = interval::intervalBounds(flux.secondInterval);
-        if (!firstBounds || !secondBounds || firstBounds->rootIdentity != rootBounds->rootIdentity ||
-            secondBounds->rootIdentity != rootBounds->rootIdentity) {
+        if (!firstBounds || !secondBounds || firstBounds->rootIdentity != rootIdentity ||
+            secondBounds->rootIdentity != rootIdentity) {
             return std::unexpected("refinement flux intervals must belong to the sample root");
         }
         const auto firstTime = time::physicalInterval(sample, flux.firstInterval);
@@ -64,9 +62,9 @@ std::expected<std::vector<ContactFluxTransfer>, std::string> readContactFluxes(c
         if (!firstTime || !secondTime) {
             return std::unexpected("invalid physical interval for refinement flux");
         }
-        const auto begin = std::max(firstTime->beginSeconds, secondTime->beginSeconds);
-        const auto end = std::min(firstTime->beginSeconds + firstTime->durationSeconds,
-                                  secondTime->beginSeconds + secondTime->durationSeconds);
+        const auto begin = std::max({firstTime->beginSeconds, secondTime->beginSeconds, active.beginSeconds});
+        const auto end = std::min({firstTime->beginSeconds + firstTime->durationSeconds,
+                                   secondTime->beginSeconds + secondTime->durationSeconds, activeEnd});
         auto components = flux.components;
         std::ranges::sort(components, {}, &ComponentFluxDensity::component);
         if (std::ranges::adjacent_find(components, {}, &ComponentFluxDensity::component) != components.end()) {

@@ -7,5 +7,7 @@ struct AffineFluxChange {
     world::ExactMaterialFieldNumber absoluteContributions{};
     world::ExactPosition gradient{};
     world::ExactPosition firstMoment{};
+
+    bool operator==(const AffineFluxChange&) const = default;
 };
 } // namespace derivean::simulation::transfer::detail
