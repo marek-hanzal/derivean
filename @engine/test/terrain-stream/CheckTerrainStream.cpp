@@ -97,7 +97,7 @@ void checkStanding() {
                 "distant geometry retained a vacated region or omitted the new one");
         require(frame->surface && frame->surface->tiles.size() == 1 && frame->surface->faceCount > 0 &&
                     frame->surface->tiles.front()->source == frame->coverage->source &&
-                    std::ranges::all_of(frame->surface->tiles.front()->cells,
+                    std::ranges::all_of(frame->surface->tiles.front()->geometry->cells,
                                         [left](const auto& cell) {
                                             return cell.offsetX >= left * voxelGrid::VoxelsPerMeter &&
                                                    cell.offsetX < (left + 1) * voxelGrid::VoxelsPerMeter;
