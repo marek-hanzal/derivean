@@ -4,7 +4,7 @@ DeRivean is a desktop voxel game. [V5 #463](https://github.com/marek-hanzal/deri
 
 ## Desktop lifecycle
 
-[`main.cpp`](../@app/src/main.cpp) validates arguments before starting local control or opening a window. Both checkpoint options fail before any file access. The game starts without a planet. Choose a seed, angular refinement, positive main step count and target from zero through the last step. The game shows the age at that target before launch. The inspector opens with **I**, its on-screen button or `--inspect`. Opening it leaves the calculation unchanged.
+[`main.cpp`](../@app/src/main.cpp) validates arguments before starting local control or opening a window. Both checkpoint options fail before any file access. The game starts without a planet. Choose a seed, initial angular refinement, mixing amplitude, positive main step count and target from zero through the last step. The game shows the age at that target before launch. The inspector opens with **I**, its on-screen button or `--inspect`. Opening it leaves the calculation unchanged.
 
 ### Run and view ownership
 
@@ -140,6 +140,8 @@ Check the [material balances](seeded-matter.md) and recover local equilibrium af
 The production graph takes the settled S08 inventory as homogeneous within each tetrahedron. Resolved composition contrasts can trigger bounded deterministic subdivision through the [S09e refinement executive](refinement-execution.md). The children cover the parent support and retain its homogeneous densities within the remapping tolerances. The zero-amplitude control keeps its initial partition. Subdivision preserves the occupied outline and uses the existing composition contrast at material interfaces.
 
 Point, section and volume queries all retain one committed inventory. Derived thermodynamic states and gravity sources must match the exact inventory and its point order. The homogeneous children use the same S04 equilibrium and S05 gravity laws as their parents. Camera movement, inspection and voxel projection are read-only with respect to the physical partition.
+
+For a box that crosses homogeneous pieces, the [S04 volume read](../@simulation/src/spatial-thermal/fn/ReadThermalVolume.cpp) uses the S01 clipped geometry. It weights temperature by occupied mass and pressure by occupied volume, and adds each component's liquid mass over the intersected pieces. The calculation takes local phase amounts before averaging. A [thermal point read](../@simulation/src/spatial-thermal/fn/ReadThermalPoint.cpp) can evaluate S04 from locally sampled affine component mass and internal energy densities where the material law admits the state. The box integration reports an error for an intersected gradient in either quantity.
 
 ### Compiled calculation graph
 
