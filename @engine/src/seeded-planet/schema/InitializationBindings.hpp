@@ -10,10 +10,12 @@ namespace derivean::engine::seededPlanet {
 template <class Queue> struct InitializationBindings {
     using State = hydrostatic::InitializationBindings::State;
 
-    InitializationBindings(simulation::hydrostatic::RadialInput input, Queue& workers, Initialization& output)
+    InitializationBindings(simulation::hydrostatic::RadialInput input, Queue& workers, Initialization& output,
+                           std::stop_token cancellation = {})
         : radial{std::move(input), output.surfaceRefinements, output.emptyMarginMeters,
                  output.maximumRelativeForceResidual},
           queue(workers), destination(output) {
+        radial.cancellation = cancellation;
     }
 
     auto read(std::type_identity<hydrostatic::binding::Initial> input, const State& state,

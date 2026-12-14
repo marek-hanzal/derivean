@@ -7,7 +7,8 @@ template <class Queue>
 [[nodiscard]] inline std::expected<Initialization, execution::ExecutionFailure> initializePlanet(
     Store& store, const Store::View& base, Queue& queue, std::uint64_t deepTimeStepCount,
     simulation::initialPlanet::Parameters parameters, std::size_t shellCount, unsigned surfaceRefinements,
-    double emptyMarginMeters, double maximumRelativeForceResidual, simulation::initialMixing::Settings settings) {
+    double emptyMarginMeters, double maximumRelativeForceResidual, simulation::initialMixing::Settings settings,
+    std::stop_token cancellation = {}) {
     auto input = initialPlanet::prepareScenario(parameters, shellCount);
     if (!input) {
         return std::unexpected(std::move(input.error()));
@@ -24,7 +25,7 @@ template <class Queue>
                                .surfaceRefinements = surfaceRefinements,
                                .emptyMarginMeters = emptyMarginMeters,
                                .maximumRelativeForceResidual = maximumRelativeForceResidual};
-    InitializationBindings<Queue> bindings{std::move(*input), queue, destination};
+    InitializationBindings<Queue> bindings{std::move(*input), queue, destination, cancellation};
     auto attempt = execution::beginInitialization<hydrostatic::binding::InitializationGraph>(
         store, base, deepTimeStepCount, std::move(bindings), limit);
     if (auto status = execution::executeSample(attempt, queue); !status) {
