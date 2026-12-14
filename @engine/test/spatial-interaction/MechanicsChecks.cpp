@@ -1,5 +1,7 @@
 #include "MechanicsChecks.hpp"
 
+#include "MechanicsMotion.hpp"
+
 #include "interval/fn/Intervals.hpp"
 #include "material-geometry/schema/MaterialVolume.hpp"
 #include "material-geometry/schema/SpaceBox.hpp"
@@ -68,6 +70,7 @@ void checkPrescribedPressure() {
 
 bool checkMechanics() try {
     checkPrescribedPressure();
+    checkMechanicsMotion();
     return true;
 } catch (const std::exception& failure) {
     std::fprintf(stderr, "spatial interaction mechanics | %s\n", failure.what());
