@@ -1,15 +1,44 @@
 #include "CornerComparison.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "planet-motion-force/fn/SolveInertia.hpp"
 #include "planet-motion-stage/fn/EvaluateStage.hpp"
 #include <print>
 
 namespace derivean::engine::test::planetReference {
 namespace {
-std::vector<Vector3Double> accelerations(const world::MatterView& initial) {
+std::vector<Vector3Double> accelerations(const world::MatterView& initial, const world::MatterView& sample,
+                                         double amplitude, std::size_t step) {
     namespace motion = simulation::motion;
-    const auto stage = motion::evaluateStage(initial, motion::recoverMotionMaterial, {});
+    const auto stage = motion::evaluateStage(sample, motion::recoverMotionMaterial, {});
     if (!stage) {
         throw std::runtime_error(stage.error().reason);
+    }
+    if (initial->fields->extents.size() == 200) {
+        const auto gravity = motion::solveInertia(stage->mesh, stage->gravity.mechanics.field->massesKilograms,
+                                                  stage->gravity.cornerForcesNewtons);
+        if (!gravity) {
+            throw std::runtime_error(gravity.error().reason);
+        }
+        // Secondary diagnostic on the same initial ray. Use the fixed initial normal for all times.
+        for (std::size_t owner : {82U, 142U}) {
+            const auto start = initial->fields->extents[owner].cornersMeters[3];
+            const auto normal = normalizeVector(start);
+            const auto direction = [&](Vector3Double value) {
+                return computeDotProduct(value, normal);
+            };
+            const auto acceleration = stage->forces.accelerationMetersPerSecondSquared[owner][3];
+            const auto gravitational = (*gravity)[owner][3];
+            const auto displacement = subtractVectors(sample->fields->extents[owner].cornersMeters[3], start);
+            std::println("ray-history amplitude={} step={} owner={} radial-m={:.12g} radial-m/s={:.12g} "
+                         "pressure-radial-m/s^2={:.12g} gravity-radial-m/s^2={:.12g} total-radial-m/s^2={:.12g} "
+                         "tangent-m/s^2={:.12g}",
+                         amplitude, step, owner, direction(displacement), direction(stage->mesh.velocities[owner][3]),
+                         direction(subtractVectors(acceleration, gravitational)), direction(gravitational),
+                         direction(acceleration), computeVectorLength(projectOntoTangentPlane(acceleration, normal)));
+        }
+        if (step != 0) {
+            return {};
+        }
     }
     std::vector<Vector3Double> result;
     for (const auto& corners : stage->forces.accelerationMetersPerSecondSquared) {
@@ -31,7 +60,11 @@ void compareCorners(CornerComparison& comparison, const world::MatterView& initi
                 fields.components == original.components,
             "paired corner histories require unchanged material identities");
     if (step == 1) {
-        (amplitude == 0 ? comparison.originalAccelerations : comparison.mixedAccelerations) = accelerations(initial);
+        (amplitude == 0 ? comparison.originalAccelerations : comparison.mixedAccelerations) =
+            accelerations(initial, initial, amplitude, 0);
+    }
+    if (fields.extents.size() == 200) {
+        accelerations(initial, current, amplitude, step);
     }
     std::vector<Vector3Double> shifts;
     for (std::size_t point = 0; point < fields.extents.size(); ++point) {

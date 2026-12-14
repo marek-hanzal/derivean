@@ -1,3 +1,4 @@
+#include "Conservation.hpp"
 #include "Evolution.hpp"
 #include "motion-balance/fn/IntegrateMotion.hpp"
 #include "planet-motion/fn/AdvanceMotion.hpp"
@@ -6,7 +7,8 @@
 #include <ctime>
 
 namespace derivean::engine::test::motionReference {
-MotionResult measureInterval(const world::MatterView& initial, double startSeconds, double maximumSeconds) {
+MotionResult measureInterval(const world::MatterView& initial, double initialPotential, double startSeconds,
+                             double maximumSeconds) {
     namespace motion = simulation::motion;
     const auto& fields = *initial->fields;
     const auto clock = std::chrono::steady_clock::now();
@@ -42,16 +44,15 @@ MotionResult measureInterval(const world::MatterView& initial, double startSecon
     if (!integral) {
         throw std::runtime_error(integral.error());
     }
-    compare(balance.energyResidualJoules, 0, "accepted energy balance J", balance.energyAllowanceJoules);
-    require(integral->kineticEnergyJoules > 0 && balance.energyExchangeJoules > 0, "motion interval was inert");
+    conservation::check(fields, initialPotential, current, result->mechanics.potentialEnergyJoules, intervalSeconds,
+                        &report);
     std::println("start-s={} covered-s={} substeps={} rejected={} shortest-s={} longest-s={} wall-s={:.9g} "
-                 "cpu-s={:.9g} material-index-B={} kinetic-J={:.12g} energy-error-J={:.12g} error/exchange={:.12g} "
+                 "cpu-s={:.9g} material-index-B={} kinetic-J={:.12g} energy-error-J={:.12g} exchange-J={:.12g} "
                  "linear-error-kg*m/s={:.12g} angular-error-kg*m^2/s={:.12g} center-error-m={:.12g}",
                  startSeconds, report.elapsedSeconds, report.substeps, report.rejectedSubsteps,
                  report.shortestSubstepSeconds, report.longestSubstepSeconds, wallSeconds, processorSeconds,
                  world::materialStorageBytes(current) + world::indexStorageBytes(*matter),
-                 integral->kineticEnergyJoules, balance.energyResidualJoules,
-                 balance.energyResidualJoules / balance.energyExchangeJoules,
+                 integral->kineticEnergyJoules, balance.energyResidualJoules, balance.energyExchangeJoules,
                  computeVectorLength(balance.momentumResidualKilogramMetersPerSecond),
                  computeVectorLength(balance.angularMomentumResidualKilogramSquareMetersPerSecond),
                  computeVectorLength(balance.centerOfMassResidualMeters));

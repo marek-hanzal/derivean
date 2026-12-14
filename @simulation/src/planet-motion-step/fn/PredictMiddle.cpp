@@ -1,18 +1,20 @@
 #include "planet-motion-step/fn/PredictMiddle.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "motion-contact/fn/ConstrainMotionAcceleration.hpp"
+#include "motion-contact/fn/ConstrainMotionDrift.hpp"
 #include "planet-motion-step/fn/DisplaceMatter.hpp"
 #include <algorithm>
 
 namespace derivean::simulation::motion {
-std::expected<std::optional<MotionStage>, MotionError> predictMiddle(const MotionStage& start, std::uint64_t revision,
-                                                                     std::span<const world::MaterialVolume> volumes,
-                                                                     MaterialProvider material,
-                                                                     std::stop_token cancellation) {
+namespace {
+std::expected<MotionStage, MotionError> middleStage(const MotionStage& start, std::uint64_t revision,
+                                                    std::span<const world::MaterialVolume> volumes,
+                                                    MaterialProvider material, std::stop_token cancellation) {
     const auto& original = start.matter->fields->extents;
     if (std::ranges::equal(original, volumes, {}, &world::MaterialVolume::cornersMeters,
                            &world::MaterialVolume::cornersMeters)) {
-        return std::nullopt;
+        // The finite contact reaction belongs only to this trial, even for an unchanged midpoint.
+        return start;
     }
     std::vector<MotionWork> prediction(volumes.size());
     for (std::size_t point = 0; point < volumes.size(); ++point) {
@@ -34,6 +36,22 @@ std::expected<std::optional<MotionStage>, MotionError> predictMiddle(const Motio
         !reaction) {
         return std::unexpected(reaction.error());
     }
-    return std::move(*stage);
+    return stage;
+}
+} // namespace
+
+std::expected<MotionStage, MotionError> predictMiddle(const MotionStage& start, std::uint64_t revision,
+                                                      double durationSeconds,
+                                                      std::span<const world::MaterialVolume> volumes,
+                                                      MaterialProvider material, std::stop_token cancellation) {
+    auto stage = middleStage(start, revision, volumes, material, cancellation);
+    if (!stage) {
+        return std::unexpected(stage.error());
+    }
+    // A rotating support can close later on the chord even with zero initial normal acceleration.
+    if (auto reaction = constrainMotionDrift(start, durationSeconds, stage->forces, cancellation); !reaction) {
+        return std::unexpected(reaction.error());
+    }
+    return stage;
 }
 } // namespace derivean::simulation::motion

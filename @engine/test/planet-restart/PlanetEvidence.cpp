@@ -51,7 +51,7 @@ void observePlanet(FieldEvidence& evidence, const planetRun::Snapshot& snapshot)
     require(gravitySource == matter->fields && snapshot.material.size() == count &&
                 snapshot.layerByPoint.size() == count && gravityByPoint.size() == count && masses.size() == count,
             "incomplete, unrelated or misaligned physical columns");
-    require(snapshot.motion && snapshot.motion->acceleration.size() == count,
+    require(snapshot.hasBoundMotion() && snapshot.motion->acceleration.size() == count,
             "missing instantaneous accelerations for the confirmed inventory");
     evidence.field("initialPointCount", "regions", snapshot.initialPointCount);
     evidence.field("initializationVersion", "version", snapshot.version);

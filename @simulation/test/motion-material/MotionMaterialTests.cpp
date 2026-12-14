@@ -2,6 +2,7 @@
 #include "isentropic/fn/Isentropic.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "motion-material/AdiabaticChecks.hpp"
+#include "motion-material/IsentropicVolumeChecks.hpp"
 #include "planet-motion/fn/RecoverMotionMaterial.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
@@ -206,6 +207,7 @@ int runMotionMaterialTests() {
     checkHotMixture(failures, laws);
     checkPhaseBoundary(failures, laws);
     checkRejections(failures, laws);
+    checkIsentropicVolumes(failures);
     return failures;
 }
 } // namespace derivean::simulation::test

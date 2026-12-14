@@ -18,10 +18,14 @@ S06 initialization, S08 mixing or a positive physical interval.
 The production graph begins with 200, 800 or 3,200 tetrahedra. Both capture and
 recovery check the actual count against the initial count and the run's
 [refinement allowance](../@engine/src/planet-run/fn/PlanetDerivation.cpp).
-At k = 0 the counts must match. The initial corners span the origin and four
-radial bands. The radius comparison allows 32 binary64 epsilons for direction
-normalization, scaling and the two endpoint norms. Each tetrahedron must span
-the adjacent pair associated with its layer. The initial momentum vanishes
+At k = 0 the counts must match. The [connectivity check](../@engine/src/planet-restoration/fn/ArchivedLayout.cpp)
+uses the ordered [S06 faces](../@simulation/src/hydrostatic-geometry/fn/ShellSurface.cpp)
+as vertex identities. All central tetrahedra share the coordinate origin.
+Each inner face (a, b, c) joins an outer face (A, B, C) through the three
+ordered tetrahedra (a, b, c, A), (b, c, A, B) and (c, A, B, C). Repeated
+occurrences of one vertex must have identical coordinates and distinct
+vertices must stay distinct. The actual relaxed S07 positions come entirely
+from the archive and need no common radius. The initial momentum vanishes
 point by point and no local field gradients are present.
 
 After motion, a layer records material origin. The original S06 slots contain
@@ -52,7 +56,10 @@ only the resulting S01 inventory. The reader never adds the radial profile
 or a second copy of the pre-exchange inventory. Its S04 material column
 checks every owner's volume, density, energy and phase masses against S01.
 S05 uses those same owners and masses. Capture rejects a different source
-object even when the fields have identical values.
+object even when the fields have identical values. It also checks
+[the snapshot binding](../@engine/src/planet-run/schema/Snapshot.hpp) of
+the motion report to these fields. Replacing the report by a copy with
+identical accelerations breaks that binding and prevents capture.
 
 Let ε denote binary64 epsilon and d the number of owners added. The relative
 mass allowance is 2⁻⁴⁰ + (32 + d) ε. It includes the enforced S07 projection
@@ -73,9 +80,8 @@ boundary cannot establish the history of energy and impulse transfers.
 
 ## Rebuild and publish
 
-At k = 0 the S08 index uses the maximum corner radius for cubic coverage.
-At every later boundary [the motion layout](../@simulation/src/planet-motion-field/fn/MotionLayout.cpp)
-uses the actual axis-aligned bounds of all current corners. In each case the
+At every boundary including k = 0, [the motion layout](../@simulation/src/planet-motion-field/fn/MotionLayout.cpp)
+uses the actual axis-aligned bounds of all current corners. The
 cell width is the largest axis span of a current support, with up to 27
 references per current owner. Capture checks the live layout against this
 rule. Recovery rebuilds entries in stored owner order and checks overlaps
@@ -83,8 +89,10 @@ through S01. It keeps every actual child, including its contacts and gaps.
 
 A zero-duration call to the production motion evaluator recovers S04 material
 states, S05 mechanics and the two instantaneous acceleration contributions.
-A separate read measures the surface reference. Both consume the same
-validated S01 view. The snapshot retains these fields together. Previous
+A separate read measures [the surface reference](../@world/src/surface-height/fn/SurfaceHeight.cpp)
+from the mass-weighted centroids and total occupied volume. Neither the
+coordinate origin nor any reference shell sets that center or radius.
+Both reads consume the same validated S01 view. The snapshot retains these fields together. Previous
 interval work, balances, retry state and pending commands are transient.
 The [restart checks](planet-restart.md) compare the derived columns and
 continuation in a separate process.

@@ -10,10 +10,61 @@
 #include "seeded-replay/SameMaterial.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include <array>
+#include <bit>
 #include <cstdio>
+#include <limits>
 
 namespace derivean::engine::test::planetChecks {
 namespace {
+bool sameBits(double first, double second) {
+    return std::bit_cast<std::uint64_t>(first) == std::bit_cast<std::uint64_t>(second);
+}
+
+bool sameVector(world::Vector3Double first, world::Vector3Double second) {
+    return sameBits(first.coordinateX, second.coordinateX) && sameBits(first.coordinateY, second.coordinateY) &&
+           sameBits(first.coordinateZ, second.coordinateZ);
+}
+
+void compareMotion(const simulation::motion::MotionReport& actual, const simulation::motion::MotionReport& expected) {
+    require(actual.substeps == expected.substeps && actual.rejectedSubsteps == expected.rejectedSubsteps &&
+                sameBits(actual.elapsedSeconds, expected.elapsedSeconds) &&
+                sameBits(actual.shortestSubstepSeconds, expected.shortestSubstepSeconds) &&
+                sameBits(actual.longestSubstepSeconds, expected.longestSubstepSeconds) &&
+                sameBits(actual.maximumRelativeError, expected.maximumRelativeError),
+            "motion coverage changed during replay");
+    require(std::ranges::equal(
+                actual.acceleration, expected.acceleration,
+                [](const auto& first, const auto& second) {
+                    return sameVector(first.pressureMetersPerSecondSquared, second.pressureMetersPerSecondSquared) &&
+                           sameVector(first.gravityMetersPerSecondSquared, second.gravityMetersPerSecondSquared);
+                }),
+            "motion acceleration changed during replay");
+    require(std::ranges::equal(actual.work, expected.work,
+                               [](const auto& first, const auto& second) {
+                                   return sameBits(first.pressureWorkJoules, second.pressureWorkJoules) &&
+                                          sameBits(first.gravityWorkJoules, second.gravityWorkJoules) &&
+                                          sameVector(first.pressureImpulseKilogramMetersPerSecond,
+                                                     second.pressureImpulseKilogramMetersPerSecond) &&
+                                          sameVector(first.gravityImpulseKilogramMetersPerSecond,
+                                                     second.gravityImpulseKilogramMetersPerSecond);
+                               }),
+            "motion work or impulse changed during replay");
+    const auto& first = actual.balance;
+    const auto& second = expected.balance;
+    require(
+        sameBits(first.internalEnergyChangeJoules, second.internalEnergyChangeJoules) &&
+            sameBits(first.kineticEnergyChangeJoules, second.kineticEnergyChangeJoules) &&
+            sameBits(first.potentialEnergyChangeJoules, second.potentialEnergyChangeJoules) &&
+            sameBits(first.energyResidualJoules, second.energyResidualJoules) &&
+            sameBits(first.energyExchangeJoules, second.energyExchangeJoules) &&
+            sameBits(first.energyAllowanceJoules, second.energyAllowanceJoules) &&
+            sameVector(first.momentumResidualKilogramMetersPerSecond, second.momentumResidualKilogramMetersPerSecond) &&
+            sameVector(first.angularMomentumResidualKilogramSquareMetersPerSecond,
+                       second.angularMomentumResidualKilogramSquareMetersPerSecond) &&
+            sameVector(first.centerOfMassResidualMeters, second.centerOfMassResidualMeters),
+        "motion balance changed during replay");
+}
+
 initialPlanet::Balance inventory(const planetRun::Snapshot& snapshot) {
     const auto& fields = *snapshot.sample->matter->fields;
     require(snapshot.sample->time.step != 0 || std::ranges::all_of(fields.momentumKilogramMetersPerSecond,
@@ -48,7 +99,9 @@ planetRun::Snapshot seededReference(Configuration configuration) {
             std::move(instant->mechanics),
             std::move(initial->layerByPoint),
             reference,
-            initial->version};
+            initial->version,
+            std::nullopt,
+            std::make_shared<const simulation::motion::MotionReport>(std::move(instant->report))};
 }
 
 void compareInventory(const planetRun::Snapshot& snapshot, const planetRun::Snapshot& reference, unsigned refinements,
@@ -79,6 +132,8 @@ void compareInventory(const planetRun::Snapshot& snapshot, const planetRun::Snap
                 snapshot.reference.centerOfMassMeters == reference.reference.centerOfMassMeters,
             std::format("revision {} changed the index, continuation, shell map or surface reference", revision));
     require(original.fields->revision == revision, "unrelated reference revision");
+    require(snapshot.hasBoundMotion() && reference.hasBoundMotion(), "missing or unrelated replay motion");
+    compareMotion(*snapshot.motion, *reference.motion);
     compareMatter(*current.fields, *original.fields);
     require(std::ranges::equal(current.fields->fieldGradientRanges, original.fields->fieldGradientRanges,
                                [](auto first, auto second) {
@@ -89,7 +144,7 @@ void compareInventory(const planetRun::Snapshot& snapshot, const planetRun::Snap
                                    [](auto first, auto second) {
                                        return first.quantity == second.quantity &&
                                               first.component == second.component &&
-                                              first.derivativePerMeter == second.derivativePerMeter;
+                                              sameVector(first.derivativePerMeter, second.derivativePerMeter);
                                    }),
             "affine gradients changed during replay");
     seededStudy::compareMechanics(snapshot.mechanics, reference.mechanics);
@@ -121,9 +176,13 @@ void checkForeignColumns(const planetRun::Snapshot& snapshot, const planetRun::S
         const auto candidate = planetRun::PlanetModel::advance(mixed, prepared, queue);
         require(!candidate && !candidate.error().empty(),
                 std::format("step {} accepted foreign {}", original.time.step, column));
-        const planetView::Source source{mixed.sample->matter, mixed.material, mixed.mechanics, mixed.reference};
+        const planetView::Source source{mixed};
         require(!planetView::project(source, {}, 1), std::format("projection accepted foreign {}", column));
     };
+    rejectMixed("S10 motion", [&](auto& mixed) {
+        mixed.motion = foreign.motion;
+        require(!mixed.hasBoundMotion(), "same-sized foreign report retained the source binding");
+    });
     rejectMixed("S05 gravity", [&](auto& mixed) {
         mixed.mechanics = foreign.mechanics;
     });
@@ -148,6 +207,12 @@ void checkForeignColumns(const planetRun::Snapshot& snapshot, const planetRun::S
     rejectState("S04 phases", [&](auto& state) {
         state.components = foreign.material.back().components;
     });
+    for (double invalid : {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
+                           std::numeric_limits<double>::max()}) {
+        rejectState("S04 component energy", [&](auto& state) {
+            state.components.front().specificInternalEnergyJoulesPerKilogram = invalid;
+        });
+    }
     const auto valid = checked(planetRun::PlanetModel::advance(snapshot, prepared, queue));
     require(valid->sample->time == prepared.after && valid->runIdentity == snapshot.runIdentity,
             "valid retry lost the original run or clock");

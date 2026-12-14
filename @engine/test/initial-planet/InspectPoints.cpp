@@ -7,6 +7,7 @@
 #include <boost/multiprecision/cpp_int.hpp>
 #include <cstdio>
 #include <limits>
+#include <numbers>
 
 namespace derivean::engine::test {
 namespace {
@@ -18,7 +19,8 @@ void checkClipping(const initialPlanet::Initialization& initial) {
     auto left = matter->layout.coverage;
     auto right = left;
     // Force the common plane through occupied tetrahedra away from the symmetry plane.
-    left.upperMeters.coordinateX = right.lowerMeters.coordinateX = initial.planet.radial.radiusMeters / 3;
+    left.upperMeters.coordinateX = right.lowerMeters.coordinateX =
+        initial.planet.balance.diagnostics.equivalentRadiusMeters / 3;
     const auto first = world::readVolume(matter, left);
     const auto second = world::readVolume(matter, right);
     require(first && second && first->occupiedCubicMeters < first->queryCubicMeters &&
@@ -104,8 +106,9 @@ std::pair<double, double> inspectPoints(const initialPlanet::Initialization& ini
             2 * epsilon * balance.silicateMassKilograms);
     compare(balance.internalEnergyJoules, energy.convert_to<double>(), "exact point energy J",
             2 * epsilon * std::abs(balance.internalEnergyJoules));
-    compare(volume.convert_to<double>(), planet.radial.volumeCubicMeters, "occupied volume m^3",
-            projectionTolerance * planet.radial.volumeCubicMeters);
+    const double radius = planet.balance.diagnostics.equivalentRadiusMeters;
+    const double occupied = 4 * std::numbers::pi * radius * radius * radius / 3;
+    compare(volume.convert_to<double>(), occupied, "occupied volume m^3", projectionTolerance * occupied);
     compare(balance.gravitationalEnergyJoules, planet.balance.mechanics.potentialEnergyJoules, "S05 binding energy J");
     require(planet.balance.mechanics.field->fields == planet.sample->matter->fields &&
                 balance.gravitationalEnergyJoules < 0 && planet.radial.shells.back().outerPressurePascals == 0 &&

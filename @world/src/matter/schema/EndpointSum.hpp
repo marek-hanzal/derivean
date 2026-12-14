@@ -12,5 +12,6 @@ struct EndpointSum {
     using Integer = boost::multiprecision::number<boost::multiprecision::cpp_int_backend<
         capacity, capacity, boost::multiprecision::signed_magnitude, boost::multiprecision::unchecked, void>>;
     Integer units;
+    bool finite = true;
 };
 } // namespace derivean::world

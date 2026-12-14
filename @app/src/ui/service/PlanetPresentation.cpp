@@ -66,7 +66,7 @@ void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame) {
     }
     show(document, "targetControls", !finished);
     show(document, "enterDayTime", finished && !day && stopped);
-    show(document, "oneSecond", day && stopped);
+    show(document, "oneSecond", day && (stopped || failed));
     const bool canAdvance = time && !finished && stopped;
     label(document, "playback", waiting ? "Pausing…" : failed ? "Retry" : stopped ? "Resume" : "Pause");
     element(document, "playback").SetClass("inactive", waiting || (stopped && time && time->step >= status.targetStep));

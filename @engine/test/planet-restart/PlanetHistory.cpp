@@ -38,8 +38,8 @@ void advancePlanet(Status& status, WorkQueue& workers,
     if (previous && !entering) {
         const auto& before = *previous->sample->matter->fields;
         const auto& after = *status.snapshot->sample->matter->fields;
-        require(status.snapshot->lastInterval && status.snapshot->motion && status.snapshot->motion->substeps > 0 &&
-                    !status.snapshot->motion->work.empty(),
+        require(status.snapshot->lastInterval && status.snapshot->hasBoundMotion() &&
+                    status.snapshot->motion->substeps > 0 && !status.snapshot->motion->work.empty(),
                 "accepted motion lost its interval evidence");
         require(!std::ranges::equal(before.extents, after.extents, {}, &world::MaterialVolume::cornersMeters,
                                     &world::MaterialVolume::cornersMeters) &&
@@ -102,7 +102,7 @@ void observeBoundary(const std::filesystem::path& directory, const Status& statu
                 name + " requires moving matter with nonzero affine coefficients");
     }
     if (restored) {
-        require(!snapshot.lastInterval && snapshot.motion && snapshot.motion->substeps == 0 &&
+        require(!snapshot.lastInterval && snapshot.hasBoundMotion() && snapshot.motion->substeps == 0 &&
                     snapshot.motion->work.empty(),
                 name + " exposed historical interval work on load");
     }

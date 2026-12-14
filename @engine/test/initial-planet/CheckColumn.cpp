@@ -1,11 +1,13 @@
 #include "CheckColumn.hpp"
+#include "CheckProjection.hpp"
 #include "calculation-acceptance/Expect.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "hydrostatic-geometry/constant/LayerVolumeTolerance.hpp"
-#include "initial-equilibrium/fn/Solve.hpp"
+#include "hydrostatic-geometry/fn/HydrostaticGeometry.hpp"
+#include "hydrostatic-material/fn/Material.hpp"
 #include "initial-planet/ControlInputs.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
-#include "matter-field/fn/MaterialField.hpp"
+#include "matter/fn/MaterialTotals.hpp"
 #include <array>
 #include <boost/multiprecision/cpp_dec_float.hpp>
 #include <cstdio>
@@ -77,8 +79,7 @@ struct ObservedShell {
     Groups mass{};
     Real iron{};
     Real silicate{};
-    Real energy{};
-    Real volume{};
+    Groups volume{};
 };
 
 std::size_t group(const world::MaterialVolume& volume, double inner, double outer) {
@@ -100,24 +101,24 @@ void checkColumn(const initialPlanet::Initialization& initial, unsigned refineme
     const auto& fields = *planet.sample->matter->fields;
     const auto count = radial.shells.size();
     const auto control = simulation::test::initialControls::prepareControl(initial.parameters, count);
-    const auto solved = simulation::initialEquilibrium::solve(initial.parameters, count, refinements, 0);
-    if (!solved) {
-        throw std::runtime_error(solved.error());
+    const double entropy = control.layers.front().specificEntropyJoulesPerKilogramKelvin.value();
+    std::vector<simulation::hydrostatic::GeometryLayer> layers;
+    for (const auto& shell : radial.shells) {
+        layers.push_back({shell.components, shell.volumeCubicMeters, shell.internalEnergyJoules});
     }
-    const auto rebuilt = world::assembleMaterialFields(solved->geometry.points, fields.revision);
-    require(rebuilt && !world::hasMaterialFieldGradients(fields) &&
-                solved->geometry.layerByPoint == planet.layerByPoint &&
-                solved->pressurePascalsByPoint.size() == fields.extents.size(),
-            "S07 projection lost uniform point fields, layer membership or pressures");
-    compareMatter(fields, **rebuilt);
-    require(!fields.extents.empty() && radial.diagnostics.iterations == solved->radial.diagnostics.iterations &&
-                radial.diagnostics.maximumRelativePressureError <= control.relativeTolerance &&
+    const auto reference = simulation::hydrostatic::buildHydrostaticGeometry(layers, refinements, 0);
+    if (!reference) {
+        throw std::runtime_error(reference.error().reason);
+    }
+    checkProjection(initial, *reference, refinements, entropy);
+    require(!fields.extents.empty() && radial.diagnostics.maximumRelativePressureError <= control.relativeTolerance &&
                 radial.diagnostics.maximumRelativeBalanceError <= control.relativeTolerance,
             "S07 equilibrium iteration count or residual differs from the solve contract");
     compare(radial.centralPressurePascals, radial.shells.front().innerPressurePascals, "S07 central Pa");
     compare(radial.shells.back().outerPressurePascals, 0, "S07 free surface Pa");
     compare(radial.radiusMeters, radial.shells.back().outerRadiusMeters, "S07 outer radius m");
-    const double scale = computeVectorLength(fields.extents.back().cornersMeters.back()) / radial.radiusMeters;
+    const double scale =
+        computeVectorLength(reference->points.back().extent.cornersMeters.back()) / radial.radiusMeters;
     std::vector<ObservedShell> shells(count);
     std::vector<std::size_t> groups;
     Real pressureVolume{};
@@ -125,7 +126,7 @@ void checkColumn(const initialPlanet::Initialization& initial, unsigned refineme
         const auto index = planet.layerByPoint.at(point);
         auto& current = shells.at(index);
         const auto& shell = radial.shells[index];
-        const auto& extent = fields.extents[point];
+        const auto& extent = reference->points.at(point).extent;
         const auto part = group(extent, scale * shell.innerRadiusMeters, scale * shell.outerRadiusMeters);
         groups.push_back(part);
         const auto components = world::pointComponents(fields, point);
@@ -133,19 +134,10 @@ void checkColumn(const initialPlanet::Initialization& initial, unsigned refineme
         current.mass[part] += Real(components.front().kilograms) + components.back().kilograms;
         current.iron += components.front().kilograms;
         current.silicate += components.back().kilograms;
-        current.energy += fields.internalEnergyJoules.at(point);
-        const auto volume = world::materialVolumeCubicMeters(extent);
-        current.volume += volume;
-        const auto& state = planet.material.at(point);
-        compare(state.specificEntropyJoulesPerKilogramKelvin,
-                control.layers.front().specificEntropyJoulesPerKilogramKelvin.value(),
-                std::format("S07 point {} entropy J/(kg K)", point), 1.e-9);
-        const double pressure = state.pressurePascals;
-        pressureVolume += Real(pressure) * volume;
-        compare(pressure, solved->pressurePascalsByPoint.at(point), std::format("S07 point {} Pa", point), 0.05);
+        current.volume[part] += world::materialVolumeCubicMeters(extent);
     }
     const double tolerance = control.relativeTolerance + 4 * projectionTolerance;
-    std::vector<Groups> expected(count);
+    std::vector<Groups> density(count);
     Real enclosed{}, binding{};
     for (std::size_t index = 0; index < count; ++index) {
         const auto& current = shells[index];
@@ -169,8 +161,20 @@ void checkColumn(const initialPlanet::Initialization& initial, unsigned refineme
         const double share = shell.outerMassFraction - shell.innerMassFraction;
         check(current.iron, share * control.inventory.front().kilograms, "Fe kg");
         check(current.silicate, share * control.inventory.back().kilograms, "Mg2SiO4 kg");
-        check(current.energy, shell.internalEnergyJoules, "J");
-        check(current.volume, shell.volumeCubicMeters, "m^3");
+        check(std::accumulate(current.volume.begin(), current.volume.end(), Real{}), shell.volumeCubicMeters, "m^3");
+        const auto recover = [&](double pressure) {
+            const auto response = simulation::hydrostatic::evaluateMaterialState(
+                {shell.components,
+                 std::midpoint(shell.innerMassFraction, shell.outerMassFraction),
+                 pressure,
+                 shell.temperatureKelvin,
+                 {},
+                 entropy});
+            if (!response) {
+                throw std::runtime_error(location + response.error().reason);
+            }
+            return *response;
+        };
         const Real outer = shell.outerRadiusMeters;
         const Real inner = Real(shell.innerRadiusMeters) / outer;
         const auto mass = cumulative(inner, enclosed, current.mass);
@@ -180,29 +184,41 @@ void checkColumn(const initialPlanet::Initialization& initial, unsigned refineme
         };
         compare(shell.innerPressurePascals, pressureAt(inner).convert_to<double>(), location + "inner Pa",
                 tolerance * shell.innerPressurePascals);
-        compare(shell.pressurePascals, pressureAt(halfMassRadius(mass, inner)).convert_to<double>(),
-                location + "half-mass Pa", tolerance * shell.pressurePascals);
+        // The spherical center and every occupied interface must themselves be covered by S04.
+        require(recover(shell.innerPressurePascals).temperatureKelvin > 0, location + "invalid interface K");
+        const double half = pressureAt(halfMassRadius(mass, inner)).convert_to<double>();
+        compare(shell.pressurePascals, half, location + "half-mass Pa", tolerance * shell.pressurePascals);
+        compare(shell.temperatureKelvin, recover(half).temperatureKelvin, location + "half-mass K", 1.e-6);
+        const double kilograms = world::componentMassKilograms(shell.components);
+        Real internal{};
         for (std::size_t part = index ? 0 : 2; part < 3; ++part) {
             Groups unit{};
             unit[part] = 1;
             const auto weight = cumulative(inner, 0, unit);
-            expected[index][part] = shell.outerPressurePascals + factor * integral(mass, weight, inner);
+            const Real pressure = shell.outerPressurePascals + factor * integral(mass, weight, inner);
+            const auto material = recover(pressure.convert_to<double>());
+            pressureVolume += pressure * current.volume[part];
+            density[index][part] = material.densityKilogramsPerCubicMeter;
+            internal += current.mass[part] * material.internalEnergyJoules / kilograms;
         }
+        compare(shell.internalEnergyJoules / kilograms, (internal / kilograms).convert_to<double>(),
+                location + "specific energy J/kg", 0.001);
         binding -= gravity * integral(mass, {0, 0, 0, 1}, inner) / outer;
         enclosed += current.iron + current.silicate;
     }
     double greatest = 0;
     for (std::size_t point = 0; point < groups.size(); ++point) {
-        const double pressure = expected.at(planet.layerByPoint[point])[groups[point]].convert_to<double>();
-        const double measured = solved->pressurePascalsByPoint[point];
-        compare(measured, pressure, std::format("S07 point {} mean Pa", point), tolerance * pressure);
-        greatest = std::max(greatest, std::abs(measured - pressure));
+        const double expected = density.at(planet.layerByPoint[point])[groups[point]].convert_to<double>();
+        const double kilograms = world::componentMassKilograms(world::pointComponents(fields, point));
+        const double volume = world::materialVolumeCubicMeters(reference->points[point].extent);
+        compare(kilograms, expected * volume, std::format("S07 point {} prescribed kg", point), 1.e-6 * volume);
+        greatest = std::max(greatest, std::abs(kilograms / volume - expected));
     }
     const double energy = binding.convert_to<double>();
     compare(radial.gravitationalEnergyJoules, energy, "S07 radial binding J", tolerance * std::abs(energy));
     const double residual = (3 * pressureVolume + binding).convert_to<double>();
-    compare(residual, 0, "S07 radial virial J", tolerance * std::abs(energy) + 3 * 0.05 * radial.volumeCubicMeters);
-    std::printf("S07 column | max pressure difference %.12g Pa, binding %.12g J, radial virial %.12g J (%.12g)\n",
+    compare(residual, 0, "S07 radial virial J", tolerance * std::abs(energy));
+    std::printf("S07 column | max density difference %.12g kg/m^3, binding %.12g J, radial virial %.12g J (%.12g)\n",
                 greatest, energy, residual, residual / -energy);
 }
 } // namespace derivean::engine::test

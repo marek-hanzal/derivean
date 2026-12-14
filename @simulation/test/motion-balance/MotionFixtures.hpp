@@ -1,4 +1,5 @@
 #pragma once
+#include "gravity/fn/Gravity.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <array>
@@ -28,5 +29,14 @@ inline std::shared_ptr<const world::MaterialFields> inventory(std::span<const wo
         throw std::runtime_error(result.error());
     }
     return *result;
+}
+
+inline gravity::GravityMechanics endpoint(std::span<const world::MaterialPointInput> owners,
+                                          double potentialJoules = -100) {
+    auto field = gravity::assembleGravityField(inventory(owners));
+    if (!field) {
+        throw std::runtime_error(field.error());
+    }
+    return {*field, std::vector<gravity::VolumeGravity>(owners.size()), potentialJoules};
 }
 } // namespace derivean::simulation::test::motionFixtures
