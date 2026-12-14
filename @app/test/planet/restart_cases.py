@@ -193,12 +193,12 @@ def verify_pair(binary, directory, seed, refinement, archives, *, negative_cases
     }
 
 
-def compare_save_cost(binary, directory, archives):
+def compare_save_cost(binary, directory, archives, seed, refinement):
     session_options = dict(required_tools=STORAGE_TOOLS, environment=archives.environment)
     results = {}
     for name in ("withSave", "withoutSave"):
         with observe(binary, directory / name, **session_options) as game:
-            five = start(game, count=STEP_COUNT, target=5)
+            five = start(game, seed=seed, refinement=refinement, count=STEP_COUNT, target=5)
             initial = inspect(game, five, "before")
             if name == "withSave":
                 results[name] = save(game, archives.slots["five"], five)

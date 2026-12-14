@@ -44,7 +44,7 @@ def projection(game, state, label, layer, day_seconds):
         for column in range(middle_column - radius, middle_column + radius)
         for component in color(column, row)
     )
-    return {
+    result = {
         "view": frame["view"],
         "viewport": viewport,
         "scale": frame.get("scale"),
@@ -55,6 +55,11 @@ def projection(game, state, label, layer, day_seconds):
         "centralSquarePixels": 2 * radius,
         "centralSquareSha256": hashlib.sha256(region).hexdigest(),
     }
+    if layer == "globe":
+        crossing = query(game, frame, day_seconds=day_seconds, screen=[0.5, 0.5])
+        assert len(crossing["crossings"]) == 2, crossing
+        result["surfaceCrossingsMeters"] = [item["positionMeters"] for item in crossing["crossings"]]
+    return result
 
 
 def inspect(game, state, label, *, day_seconds=None, near=FIRST, reverse=False):

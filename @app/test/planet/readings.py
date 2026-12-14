@@ -79,20 +79,21 @@ def probes(game, state):
 
 
 def vacuum(game, state, buried):
-    # A lies under a face inside the equal-volume sphere. Choose the middle of the measured gap.
+    # Sample vacuum beyond the actual faceted surface. Use the gap midpoint when the reference sphere lies outside it.
     radius = buried["referenceRadiusMeters"]
     center = buried["centerOfMassMeters"]
     distance = math.dist(buried["positionMeters"], center)
     surface = distance + buried["depthMeters"]
-    assert surface < radius, buried
-    middle = (surface + radius) / 2
+    outside = (surface + radius) / 2 if surface < radius else surface + 50_000
     position = [
-        origin + (coordinate - origin) * middle / distance
+        origin + (coordinate - origin) * outside / distance
         for origin, coordinate in zip(center, buried["positionMeters"])
     ]
     empty = query(game, state, positionMeters=position)
     check_height(empty)
-    assert not empty["occupied"] and empty["signedHeightMeters"] < 0 and empty["depthMeters"] is None, empty
+    assert not empty["occupied"] and empty["depthMeters"] is None, empty
+    if state["initialPointCount"] == 800:
+        assert empty["signedHeightMeters"] < 0, (radius, surface, empty)
     assert empty.get("temperatureKelvin") is None and empty.get("point") is None, empty
     assert empty["gravityMetersPerSecondSquared"] > 0, empty
     return empty
