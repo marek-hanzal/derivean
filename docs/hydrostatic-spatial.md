@@ -1,6 +1,6 @@
 # Spatial hydrostatic controls
 
-The [integration suite](../@simulation/test/hydrostatic-spatial/HydrostaticSpatialTests.cpp) takes the three [thermal inputs](../@simulation/test/hydrostatic-thermal/ThermalInput.hpp) at 10²² kg. It uses four shells equally spaced in the cube root of enclosed mass within each composition region, a 4 GPa initial estimate, a relative iteration tolerance of 10⁻¹² and at most 128 sweeps. Each of 20 triangular directions owns one central tetrahedron and three per subsequent shell. These isolated, stationary controls have no seed, atmosphere or evolution. See the [control scope](credits.md#hydrostatic-controls) and [limits of the material evidence](hydrostatic-evidence.md).
+The [integration suite](../@simulation/test/hydrostatic-spatial/HydrostaticSpatialTests.cpp) takes the three [thermal inputs](../@simulation/test/hydrostatic-thermal/ThermalInput.hpp) at 10²² kg. Each body has four shells in total. The layered body has two shells in each of its two composition regions. Within each region, shell boundaries are equally spaced in the cube root of enclosed mass. The solver uses a 4 GPa initial estimate, a relative iteration tolerance of 10⁻¹² and at most 128 sweeps. Each of 20 triangular directions owns one central tetrahedron and three per subsequent shell. These isolated, stationary controls have no seed, atmosphere or evolution. See the [control scope](credits.md#hydrostatic-controls) and [limits of the material evidence](hydrostatic-evidence.md).
 
 ## Material recovery and pressure continuity
 
