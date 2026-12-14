@@ -2,7 +2,8 @@
 #include "calculation-acceptance/Expect.hpp"
 #include "sample-time/schema/SampleTime.hpp"
 #include "spatial-index/fn/SpatialIndex.hpp"
-#include <cstring>
+#include <array>
+#include <bit>
 #include <filesystem>
 #include <fstream>
 
@@ -25,7 +26,8 @@ class FieldEvidence final {
             if (!stream) {
                 difference(name, unit, std::format("{}", actual), "missing");
             }
-            if (std::memcmp(&actual, &expected, sizeof(actual)) != 0) {
+            using Representation = std::array<std::byte, sizeof(Value)>;
+            if (std::bit_cast<Representation>(actual) != std::bit_cast<Representation>(expected)) {
                 difference(std::format("{}{}", name, coordinate), unit, std::format("{}", actual),
                            std::format("{}", expected));
             }
