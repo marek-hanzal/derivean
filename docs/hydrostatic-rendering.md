@@ -37,7 +37,10 @@ The free face has zero applied pressure. E has no material state.
 
 Each gravity magnitude uses all three components from S05. The table arrows use the
 sign of the X component at four decimal places. They require the transverse norm to
-fit within half of the last digit, 0.00005 m/s². The console retains the components.
+fit within half of the last digit, 0.00005 m/s². At A, require the full magnitude
+to be at most 10⁻¹² m/s², as in the [spatial check](../@simulation/test/hydrostatic-spatial/FieldChecks.hpp).
+The regression samples the same field at X = ±1 m. Both readings would display as zero
+but must fail the center test. The console retains the components.
 E is 184 pixels to the right of the origin, at (1,104, 0, 0) km in both images.
 The [S05 arrow](gravity-rendering.md) projects its measured acceleration, with a
 common scale per pair that gives 40 pixels at the cooler exterior probe. The rendering
@@ -85,6 +88,8 @@ Divide the greatest distance to any occupied corner of either body by 123.5 pixe
 round up to a whole kilometre per pixel. Both resolutions yield 6 km per pixel.
 The 265 × 265 surface view spans 1,590 km with twice that depth. The 393 × 265 section
 includes the exterior probe. Odd dimensions put the origin on a pixel center.
+[Compile-time checks](../@app/test/matter/hydrostatic/Layout.hpp) keep the 3D viewport
+(columns 52–316) and the cut (317–709) disjoint in each row.
 
 Production [opaque projection](../@render/src/section/fn/ProjectThermalSurface.cpp)
 and [gravity section](../@render/src/section/fn/ProjectGravity.cpp) consume the same

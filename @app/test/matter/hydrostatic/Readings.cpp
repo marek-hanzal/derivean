@@ -39,6 +39,14 @@ double findBoundaryMeters(const world::MatterView& matter, std::pair<int, int> s
     }
 }
 
+// Match the S06 spatial control at the center, including residuals too small for the table.
+constexpr double centerToleranceMetersPerSecondSquared = 1e-12;
+
+bool matchesAxialGravity(double distanceMeters, const render::GravityProbe& probe) {
+    return distanceMeters == 0 ? probe.magnitudeMetersPerSecondSquared <= centerToleranceMetersPerSecondSquared
+                               : probe.sample.accelerationMetersPerSecondSquared.coordinateX < 0;
+}
+
 Observation observe(const engine::hydrostatic::Initialization& body,
                     const simulation::thermal::ThermodynamicView& readings, double distanceMeters,
                     std::optional<std::size_t> layer) {
@@ -51,7 +59,11 @@ Observation observe(const engine::hydrostatic::Initialization& body,
     const auto location = std::format("S06 X {:.12g} m", distanceMeters);
     require(field->fields == reading.fields && reading.material.has_value() == layer.has_value(),
             location + " inconsistent sample or occupancy");
-    require(distanceMeters == 0 || acceleration.coordinateX < 0, location + " expected inward gravity");
+    require(matchesAxialGravity(distanceMeters, probe),
+            std::format("{} | gravity X {:.12g}, magnitude {:.12g} m/s², expected center magnitude ≤ {} m/s² or inward "
+                        "gravity away from center",
+                        location, acceleration.coordinateX, probe.magnitudeMetersPerSecondSquared,
+                        centerToleranceMetersPerSecondSquared));
     // A one-axis arrow is meaningful only if both transverse components round to zero in the table.
     compare(std::hypot(acceleration.coordinateY, acceleration.coordinateZ), 0, location + " transverse m/s²", 0.5e-4);
     std::puts(std::format("{} | gravity ({:.12g}, {:.12g}, {:.12g}) m/s², length {:.12g} m/s²", location,
@@ -121,6 +133,12 @@ Panel inspectBody(engine::hydrostatic::Initialization&& body, double metersPerPi
                           radius)
                   .c_str());
 
+    // Neither sign of a one-metre sampling error may pass as the central reading, even if it displays as zero.
+    for (double offsetMeters : {-1., 1.}) {
+        const auto displaced = checked(render::readGravityProbe(field, {offsetMeters, 0, 0}));
+        require(!matchesAxialGravity(0, displaced),
+                std::format("S06 accepted gravity at X {} m as the center reading", offsetMeters));
+    }
     const double outside = outsidePixels * metersPerPixel;
     std::array<double, directions.size()> surface{};
     for (std::size_t index = 0; index < directions.size(); ++index) {
