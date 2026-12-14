@@ -1,5 +1,6 @@
 #pragma once
 
+#include "opaque/schema/OpaqueSurface.hpp"
 #include "section/fn/ProjectSection.hpp"
 
 namespace derivean::application::test {
@@ -17,6 +18,7 @@ struct SectionImage {
     };
 
     std::vector<Witness> witnesses;
+    std::vector<render::OpaqueSurface> surfaces;
 };
 
 void appendSection(SectionImage& image, const world::SectionReading& reading, SDL_FRect viewport,

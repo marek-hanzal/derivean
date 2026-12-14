@@ -1,5 +1,6 @@
 #include "ExecutionSection.hpp"
 #include "SectionReport.hpp"
+#include "ThermalPanel.hpp"
 #include <cstdio>
 #include <format>
 #include <stdexcept>
@@ -181,6 +182,39 @@ std::string executionLabels(const ExecutionSection& before, const ExecutionSecti
     text(document, 64, 842, "accent", "Bilance vzorku");
     text(document, 264, 843, "number", balance);
     std::puts(balance.c_str());
+    return document + "</body></rml>";
+}
+
+std::string thermalLabels(const std::array<ThermalPanel, 3>& panels) {
+    auto document = startDocument();
+    text(document, 64, 32, "accent", "DeRivean   /   S04");
+    text(document, 62, 60, "title", "Žár pod neprůhlednou vrstvou");
+    text(document, 64, 116, "small", "Světlo dopadá shora a zepředu. Na pravém boku vidíš jen vlastní záření hmoty.");
+    text(document, 1030, 64, "accent", "Stejná expozice ve všech stavech");
+    text(document, 1030, 96, "number", "Šedý povrch   /   emisivita 0,37");
+    strip(document, 64, 154, 1312, 1, "#30404c");
+    constexpr std::array stages{"Před ohřevem", "Při tání", "Po ochlazení"};
+    for (std::size_t index = 0; index < panels.size(); ++index) {
+        const auto& panel = panels[index];
+        const int left = 64 + 448 * static_cast<int>(index);
+        text(document, left, 173, "panel", stages[index]);
+        text(document, left + 288, 180, "number", std::format("Revize {}", panel.revision));
+        text(document, left + 38, 521, "small", "Řez v Y = 0,5 m");
+        text(document, left + 236, 521, "small", "Pohled shora");
+        strip(document, left, 697, 402, 1, "#30404c");
+        text(document, left, 714, "panel", std::format("{:.1f} K", panel.temperatureKelvin));
+        text(document, left + 157, 722, "number", panel.composition);
+        text(document, left, 754, "reading",
+             std::format("{:.4g} MPa    {:.2f} kg/m³", panel.pressurePascals / 1e6,
+                         panel.densityKilogramsPerCubicMeter));
+        text(document, left, 788, "number",
+             std::format("Tavenina   {:.2f} % hm.   {:.2f} % obj.", 100 * panel.liquidMassFraction,
+                         100 * panel.liquidVolumeFraction));
+    }
+    strip(document, 64, 830, 1312, 1, "#30404c");
+    text(document, 64, 850, "accent", "Sonda v ohřívané vrstvě");
+    text(document, 330, 851, "number", "X = 0,37 m    Y = 0,50 m    Z = 0,61 m");
+    text(document, 867, 850, "small", "Mezera pod ní odděluje zdroj energie.");
     return document + "</body></rml>";
 }
 } // namespace derivean::application::test

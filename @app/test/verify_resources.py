@@ -28,4 +28,5 @@ if __name__ == "__main__":
     shaders = root / ".out" / "shaders" / ("metal" if sys.platform == "darwin" else "dxil")
     verify(executable, "RenderResources.cpp",
            {"shader/" + name: shaders / f"{name}.{extension}"
-            for name in ("ui/InterfaceOverlay.vert", "ui/InterfaceOverlay.frag")})
+            for name in ("ui/InterfaceOverlay.vert", "ui/InterfaceOverlay.frag",
+                         "matter/OpaqueSurface.vert", "matter/OpaqueSurface.frag")})

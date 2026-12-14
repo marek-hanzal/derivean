@@ -3,6 +3,7 @@
 
 #include "device/service/GraphicsDevice.hpp"
 #include "frame-capture/service/PresentedFrame.hpp"
+#include "opaque/fn/DrawOpaqueSurfaces.hpp"
 #include "ui/service/InterfaceFileBackend.hpp"
 #include "ui/service/InterfaceRenderBackend.hpp"
 #include "ui/service/InterfaceSystemBackend.hpp"
@@ -99,7 +100,8 @@ bool renderReport(render::device::GraphicsDevice& graphics, ui::InterfaceRenderB
     if (pass) {
         SDL_EndGPURenderPass(pass);
     }
-    if (!pass || !backend.uploadAndDrawFrame(commands, image)) {
+    if (!pass || !render::drawOpaqueSurfaces(graphics, commands, image, widthPixels, heightPixels, report.surfaces) ||
+        !backend.uploadAndDrawFrame(commands, image)) {
         SDL_CancelGPUCommandBuffer(commands);
         backend.finishFrameSubmission(false);
         return false;
@@ -111,10 +113,11 @@ bool renderReport(render::device::GraphicsDevice& graphics, ui::InterfaceRenderB
     }
     frame.publish({});
     const auto pixels = frame.download();
-    if (!pixels || !checkWitnessPixels(pixels.get(), report.witnesses) || !SDL_SavePNG(pixels.get(), destination)) {
+    if (!pixels || !checkWitnessPixels(pixels.get(), report.witnesses) ||
+        (destination && !SDL_SavePNG(pixels.get(), destination))) {
         return false;
     }
-    std::printf("Rendered %s with %s\n", destination, SDL_GetGPUDeviceDriver(device));
+    std::printf("Rendered %s with %s\n", destination ? destination : "calibration", SDL_GetGPUDeviceDriver(device));
     return true;
 }
 } // namespace
@@ -165,7 +168,7 @@ bool saveSectionImage(const SectionImage& report, const char* destination) {
     const std::unique_ptr<void, decltype(shutdown)> interfaceLifetime(&backend, shutdown);
     const bool rendered = renderReport(graphics, backend, report, destination);
     if (!rendered) {
-        std::fprintf(stderr, "Could not render %s: %s\n", destination, SDL_GetError());
+        std::fprintf(stderr, "Could not render %s: %s\n", destination ? destination : "calibration", SDL_GetError());
     }
     return rendered;
 }
