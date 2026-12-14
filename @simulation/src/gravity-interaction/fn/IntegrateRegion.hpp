@@ -33,7 +33,7 @@ std::expected<GravityInteraction, std::string> integrateRegion(
     const auto lessUncertain = [](const Region& left, const Region& right) {
         // The heap only schedules work. Keep equivalent refinements together when the
         // last bits of symmetric errors differ. The stopping test uses the full changes.
-        constexpr double prioritySpacing = integrationTolerance / (1U << 20);
+        constexpr double prioritySpacing = integrationTolerance * 0x1p-20;
         return std::round(left.difference / prioritySpacing) < std::round(right.difference / prioritySpacing);
     };
     std::priority_queue<Region, std::vector<Region>, decltype(lessUncertain)> pending;

@@ -1,6 +1,7 @@
 #pragma once
 #include "gravity-interaction/schema/QuadratureNode.hpp"
 #include <algorithm>
+#include <stdexcept>
 
 namespace derivean::simulation::gravity {
 // Witherden and Vincent, equations 14–15 and section 5 (docs/credits.md).
@@ -15,7 +16,7 @@ consteval auto symmetricRule(std::initializer_list<QuadratureNode<cornerCount>> 
         } while (std::ranges::next_permutation(generator.coordinates).found);
     }
     if (next != nodeCount) {
-        throw "Incomplete gravity quadrature";
+        throw std::logic_error("Incomplete gravity quadrature");
     }
     return nodes;
 }
