@@ -36,6 +36,9 @@ std::expected<std::shared_ptr<const MaterialColumn::States>, std::string> recove
 std::expected<std::shared_ptr<const simulation::gravity::GravityMechanics>, std::string> integrateRefinedGravity(
     const world::MatterView& source, double originalJoules, const world::MatterView& candidate,
     std::stop_token cancellation) {
+    if (!std::isfinite(originalJoules) || originalJoules >= 0) {
+        return std::unexpected("invalid gravitational potential energy in joules");
+    }
     if (candidate == source) {
         return {};
     }
