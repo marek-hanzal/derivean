@@ -18,6 +18,12 @@ A private refinement precedes both an evaluation-budget failure and a prescribed
 
 A read centered at local X = 1.5 m uses either a 0.375 m or a 0.875 m reach. Only the wider box touches the changed owners on the first metre. The check requires execution of the coarse proposal at the contact for 1 J and reevaluation from the refined support for 2 J. The accepted ledger must transfer exactly 2 J. A fresh calculation that rebuilds the refined spatial index must commit the same bits. The flux law also declares a box centered at local X = 3 m with a 1.25 m reach. A single read of that box locates both facing surfaces and contains 2.25 m³ of occupied material. A prescribed transfer between the two facing owners has no common contact through the 0.25 m gap. Each body bordering that gap still holds 600 J after the step.
 
+## Substep controls
+
+A spatial request is valid only from 1 to 2 s. A transfer across a 0.5 m² triangular face deposits 1 J in the upper tetrahedron during the first second. The tetrahedron has volume 1/3 m³, and the deposited energy has zero Z moment. These constraints determine the affine increment `(8 − 10 Z) J/m³` before the spatial repair. The final density at Z = 0.125 m must be 306.75 J/m³ for either request rank. The original executive on `f616c2f6` gave 311 J/m³ when space ranked first.
+
+A separate run applies transfers in both substeps. The test pauses after the first private result and measures the material and index payloads with the platform's storage functions. During second-substep settlement the base, first result, next matter and point arrays coexist. Their storage gives a lower bound using the platform's own type sizes. The executive must refuse a cap one byte below that bound and retain the original publication. On `f616c2f6` on macOS arm64, a cap of 2,863 B still committed while at least 2,864 B were live. The executive reported only 2,456 B.
+
 ## Reproduction and costs
 
 Run from the repository root.

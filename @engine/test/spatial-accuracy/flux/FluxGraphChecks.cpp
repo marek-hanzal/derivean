@@ -7,20 +7,32 @@
 #include "calculation-execution/service/SampleStore.hpp"
 #include "calculation-graph/schema/CalculationContext.hpp"
 #include "interval/fn/Intervals.hpp"
+#include "material-geometry/schema/MaterialVolume.hpp"
+#include "material-geometry/schema/SpaceBox.hpp"
+#include "matter/schema/MaterialPointInput.hpp"
+#include "refinement-budget/schema/RefinementCandidate.hpp"
+#include "refinement-evidence/schema/ActivitySource.hpp"
 #include "refinement-execution/fn/BeginRefinementSample.hpp"
+#include "refinement-graph/fn/RefinementGraph.hpp"
 #include "refinement-graph/schema/RefinementFluxBatch.hpp"
 #include "refinement-graph/schema/RefinementInputs.hpp"
+#include "refinement-request/schema/RefinementChange.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "sample-time/schema/SampleTime.hpp"
 #include "spatial-accuracy/SpatialReadingFixtures.hpp"
+#include "spatial-index/fn/SpatialIndex.hpp"
 #include "work-queue/service/WorkQueue.hpp"
+#include "world-vector/schema/Vector3Double.hpp"
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <format>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace derivean::engine::test::spatialAccuracy::flux {
 namespace {
@@ -93,6 +105,73 @@ Store::View executeFluxSample(const world::MatterView& view, bool retry, std::si
             "S03 did not publish exactly one new revision and the prepared clock together");
     return after;
 }
+
+void checkUnfundedMomentumReversal() {
+    constexpr world::SpaceBox whole{{0, 0, -1}, {1, 1, 2}};
+    const auto atRest = [](double apexHeightMeters) -> world::MaterialPointInput {
+        return {world::MaterialVolume{{world::Vector3Double{}, {1, 0, 0}, {0, 1, 0}, {0, 0, apexHeightMeters}}},
+                {{firstComponent, 1}},
+                100,
+                {}};
+    };
+    const std::array bodies{atRest(2), atRest(-1)};
+    const auto view = checked(world::makeMatterView(bodies, 41, {whole, 1, 200}), "commit stationary contact bodies");
+    const auto clock = time::enterDayTime(time::deepTimeBoundary(1, 1).value()).value();
+    const auto prepared = time::prepareDayTimeSample(clock, 2).value();
+    const auto root = interval::rootInterval(560);
+    const auto firstHalf = interval::intervalPart(root, 0, 2).value();
+    const auto secondHalf = interval::intervalPart(root, 1, 2).value();
+    const auto cut = interval::bindPosition(root, {1, 2}).value();
+    // The first impulse has magnitude 1 kg m/s on each 1 kg body, hence at least 0.5 J of resolved motion.
+    // The opposite impulse cancels the final momentum, so checking only the final state misses the unfunded motion.
+    const auto propose = [=](const world::MatterView&, const graph::CalculationContext&) {
+        return law::RefinementFluxBatch{{{coarsePoint, finePoints.front(), root, firstHalf, {}, 0, 0, {2, 0, 0}},
+                                         {coarsePoint, finePoints.front(), root, secondHalf, {}, 0, 0, {-2, 0, 0}}},
+                                        {}};
+    };
+    WorkQueue queue(1);
+    for (const bool subdivide : {true, false}) {
+        Store store({view, clock, 7});
+        const auto base = store.read();
+        law::RefinementInputs inputs{
+            .requests =
+                [=](const world::MatterView&, const graph::CalculationContext& context) {
+                    if (!subdivide || context.interval != root) {
+                        return std::vector<law::RefinementCandidate>{};
+                    }
+                    return std::vector{law::RefinementCandidate{
+                        {"momentum reversal",
+                         context.area,
+                         root,
+                         {whole, whole},
+                         {"duration", "s", "impulse", 0, 1},
+                         {law::ActivitySource::internalEvolution, 2, true, "prescribed midpoint of the reversal"},
+                         {law::RefinementAxis::time, cut},
+                         true},
+                        {1, 0},
+                        {}}};
+                },
+            .flux = propose};
+        auto attempt = refinement::beginRefinementSample(store, base, prepared, root, std::move(inputs));
+        const auto result = execution::executeSample(attempt, queue);
+        const auto observed = store.read();
+        const auto mode = subdivide ? "split interval" : "whole interval";
+        require(!result, std::format("{} accepted unfunded opposite impulses at revision {}", mode,
+                                     observed->matter->fields->revision));
+        const auto& failure = result.error();
+        const auto& nodes = law::RefinementGraph::plan.nodes;
+        require(failure.occurrence.node < nodes.size() &&
+                    nodes[failure.occurrence.node].name == "settleRefinementFluxes" &&
+                    failure.reason.find("kinetic energy") != std::string::npos,
+                std::format("{} must reject at flux settlement for missing kinetic energy, observed {}", mode,
+                            failure.reason));
+        require(attempt.counts.subdivisions == (subdivide ? 1U : 0U),
+                std::format("{} made {} cuts", mode, attempt.counts.subdivisions));
+        require(observed == base && observed->matter == view && observed->time == clock && observed->continuation == 7,
+                std::format("{} rejection changed the committed sample", mode));
+    }
+}
+
 } // namespace
 
 void checkFluxGraph() {
@@ -108,5 +187,6 @@ void checkFluxGraph() {
     const auto passed = executeFluxSample(separated, false, 1);
     requireSameFluxMatter(separated, passed->matter);
     checkFluxState(separated, passed->matter, gapWeightsSquareMeterSeconds);
+    checkUnfundedMomentumReversal();
 }
 } // namespace derivean::engine::test::spatialAccuracy::flux
