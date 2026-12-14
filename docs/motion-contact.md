@@ -62,7 +62,11 @@ If both adjacent binary64 times are separated, a rational grazing instant
 may still exist between them. Accept that instant only when the two feature
 locations coincide, no axis strictly separates at the instant and an axis
 certifies strict separation on the preceding open interval. Restrict its
-cubic to the prefix ending at the rational secant by de Casteljau.
+cubic to the prefix ending at the candidate by de Casteljau. For sign
+changes try the rational secant. A repeated root need not change sign.
+Eliminating powers between `a t³ + b t² + c t + d` and its derivative
+gives the candidate `(9ad−bc)/(2(b²−3ac))`, also valid for a quadratic.
+For a triple root try `−b/(3a)`. Require an exact zero at the candidate.
 An unresolved bracket fails the trial.
 
 A persistent edge or vertex can close into a face at the very end. For
@@ -195,6 +199,16 @@ geometry from force integration.
   was exactly zero. The time bound differed by at most one binary64
   epsilon in normalized time, allowing for the lower bracket and rounding
   the independent quotient. The first non-dyadic graze was at `2/5`.
+* Tilt the triangle with XY vertices (−2,−2), (6,−2), (−2,6) m from
+  Z = 0 to `Z = −9 X`, keeping its opposite vertex at (0,0,−1) m.
+  Move the other owner's lowest corner along `(s,0,1−6s)` m. Give its
+  remaining corners fixed offsets (1,0,2), (0,1,2), (0,0,3) m.
+  The vertical gap `(1−3s)²` vanishes only at ⅓. Increasing the initial
+  height by one spacing gave no contact. Decreasing it by one spacing
+  with the same final height gave an earlier crossing. Starting at 2 m
+  instead, with a 9 m drop, gave the first of the two roots ⅓ and ⅔.
+  Doubling the triangle's final Y coordinates multiplies the determinant
+  by `1+s`. This cubic gave the same results in all four cases.
 * Build four equal shells with `buildHydrostaticGeometry`, each of volume
   2×10²⁰ m³, component 1 mass 10²⁴ kg and energy 10³⁰ J, angular refinement
   1 and margin 10⁵ m. For each vertex in metres propose

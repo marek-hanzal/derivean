@@ -90,6 +90,31 @@ Cubic projectedDistance(const CornerPaths& paths, ContactAxis axis, Edge offset)
             projection(final, start) + projection(mixed, end), 3 * projection(final, end)};
 }
 
+std::optional<boost::multiprecision::cpp_rational> grazingFraction(const Cubic& values) {
+    using Fraction = boost::multiprecision::cpp_rational;
+    const auto& start = values.front();
+    const auto& end = values.back();
+    if (start.sign() == -end.sign() && start != 0) {
+        return Fraction{abs(start), abs(start - end)};
+    }
+    if (start == 0 || (values[1].sign() != -start.sign() && values[2].sign() != -start.sign())) {
+        return std::nullopt;
+    }
+    // Eliminate the cubic and quadratic terms between a polynomial and its derivative.
+    // The candidate still needs a zero ordinate and an exact separation certificate.
+    const Integer cubic = end - 3 * values[2] + 3 * values[1] - start;
+    const Integer quadratic = 3 * (values[2] - 2 * values[1] + start);
+    const Integer linear = 3 * (values[1] - start);
+    const Integer divisor = quadratic * quadratic - 3 * cubic * linear;
+    if (divisor != 0) {
+        return Fraction(9 * cubic * start - quadratic * linear) / (2 * divisor);
+    }
+    if (cubic != 0) {
+        return Fraction(-quadratic) / (3 * cubic);
+    }
+    return std::nullopt;
+}
+
 Cubic prefixInterval(const Cubic& values, const boost::multiprecision::cpp_rational& end) {
     const Integer scale = denominator(end);
     const Integer right = numerator(end);
