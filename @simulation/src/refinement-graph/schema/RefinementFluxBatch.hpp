@@ -8,4 +8,4 @@ struct RefinementFluxBatch {
     std::vector<transfer::RefinementFlux> fluxes;
     std::vector<transfer::RefinementEnergyExchange> energyExchanges;
 };
-}
+} // namespace derivean::simulation::refinement

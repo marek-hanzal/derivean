@@ -20,6 +20,19 @@ template <class Attempt> Evaluation collect(Attempt& attempt) {
         if (group.accepted) {
             continue;
         }
+        if constexpr (Attempt::preservesSpatialFields) {
+            auto repaired = attempt.bindings.repair(group, *attempt.working, attempt.counts);
+            if (!repaired) {
+                return std::unexpected(repaired.error());
+            }
+            if (*repaired) {
+                resetInterval(group);
+                if (auto result = startPass(group, attempt.bindings, attempt.counts); !result) {
+                    return result;
+                }
+                continue;
+            }
+        }
         auto result = group.cut ? split(group, attempt.limits, attempt.bindings, attempt.counts)
                                 : routeChanges(group, attempt.bindings, attempt.counts);
         if (!result) {
@@ -73,6 +86,9 @@ std::expected<ExecutionStatus, ExecutionFailure> run(Attempt& attempt, auto& que
     if (!attempt.working) {
         if constexpr (Attempt::initializing) {
             attempt.working.emplace();
+        } else if constexpr (Attempt::preservesSpatialFields) {
+            const auto& base = **attempt.lease;
+            attempt.working.emplace(typename decltype(attempt.working)::value_type{{}, base.continuation, base.matter});
         } else {
             const auto& base = **attempt.lease;
             attempt.working.emplace(workingCopy(*base.matter->fields, base.continuation));
@@ -93,7 +109,14 @@ std::expected<ExecutionStatus, ExecutionFailure> run(Attempt& attempt, auto& que
         if (!attempt.store.isActive(attempt.lease)) {
             return reject(attempt.current, "superseded sample or session");
         }
-        const auto count = std::min(budget, attempt.work.size() - attempt.next);
+        auto count = std::min(budget, attempt.work.size() - attempt.next);
+        if constexpr (Attempt::preservesSpatialFields) {
+            count = static_cast<std::size_t>(
+                std::min<std::uint64_t>(count, attempt.bindings.evaluationsRemaining(attempt.counts)));
+            if (!count) {
+                return reject(attempt.current, "sample refinement evaluation limit exhausted");
+            }
+        }
         queue.runBatch(count, [&](std::size_t index) {
             const auto& task = attempt.work[attempt.next + index];
             evaluateNode(attempt.groups[task.group], task.node, attempt.bindings, *attempt.working);
