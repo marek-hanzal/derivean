@@ -11,4 +11,9 @@ namespace derivean::render {
 [[nodiscard]] std::expected<std::vector<SDL_Vertex>, std::string> projectSection(const world::SectionReading& section,
                                                                                  SDL_FRect viewport,
                                                                                  std::span<const SDL_FColor> colors);
+
+// Opaque diagnostic colors in point order, bound to the same committed inventory as the cut.
+[[nodiscard]] std::expected<std::vector<SDL_Vertex>, std::string> projectFieldSection(
+    const world::SectionReading& section, SDL_FRect viewport, const world::MaterialFields& fields,
+    std::span<const SDL_FColor> colorsByPoint);
 } // namespace derivean::render
