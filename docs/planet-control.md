@@ -82,21 +82,24 @@ The available inventory groups use the following scopes.
 | --- | --- |
 | `material` | S01 committed material owners across the planet. Component masses and the total are in kilograms, internal energy in joules and linear momentum in kg·m/s. `componentMasses` is ordered by the same component keys as `game_query` (2 iron, 3 forsterite). |
 | `homogeneousMotion` | Kinetic energy of homogeneous material in joules and angular momentum in kg·m²/s about `angularMomentumOriginMeters: [0,0,0]`. |
-| `thermodynamics` | Range of the S04 estimates in committed occupied volumes, in kelvin and pascals. The extremes span the covered owners. The mean weights each owner by its S01 mass. `liquidMassFraction` divides the summed estimated liquid mass by `coveredMassKilograms`. The available group covers the complete material inventory. `measurementOrExtrapolation` is unavailable because the committed column lacks source-range classification for the estimates. |
-| `gravitationalPotentialEnergy` | Signed S05 potential in joules, including self energy and each unordered source pair once. |
+| `thermodynamics` | Range of the S04 estimates in committed occupied volumes, in kelvin and pascals. The extremes span the covered owners. The mean weights each owner by its S01 mass. `liquidMassFraction` divides the summed estimated liquid mass by `coveredMassKilograms`, the total S01 mass. The available group covers the complete material inventory. `measurementOrExtrapolation` is unavailable because the committed column lacks source-range classification for the estimates. |
+| `gravitationalPotentialEnergy` | Signed S05 numerical estimate in joules, including self energy and each unordered source pair once. The committed summary carries no global error estimate. |
 
 An available `lastInterval` carries complete `start` and `end` boundaries
 using the same exact time strings as `game_get_state`. It can cover the latest
 interval even when earlier revisions were skipped. At initialization, after
 restoration and immediately after entry to Day Time, it is unavailable with
-`initialBoundary`, `restoredBoundary` or `dayTimeBoundary` respectively.
+`initialBoundary`, `restoredBoundary` or `dayTimeBoundary` respectively. A
+missing interval at a later boundary reports `noConfirmedInterval`.
 
 `lastInterval.endpointBalance` reports signed changes from the start to the
 end of the whole homogeneous material inventory on the production
 retained-matter or conservative-remap path. It covers component mass, internal
 and resolved kinetic energy, linear momentum and angular momentum. Complete
 physical accounting also needs the applicable external work, potential energy
-and subinterval balances. The current production path supplies no active
+and subinterval balances. If the two homogeneous material endpoints cannot
+be reduced to a complete supported difference, the endpoint balance reports
+`homogeneousEndpointReductionFailed`. The current production path supplies no active
 contact transfer or external work mechanism. Potential energy change lies
 outside the endpoint balance. The accepted subinterval balances and attained
 spatial error estimates are unavailable. For each unavailable group,

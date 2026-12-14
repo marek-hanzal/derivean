@@ -3,6 +3,7 @@
 #include "mcp/fn/DescribeReading.hpp"
 #include "planet-diagnostics/fn/ReadPlanetInventory.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
+#include "sample-time/fn/SampleTimeOperations.hpp"
 #include <span>
 #include <string>
 #include <string_view>
@@ -66,7 +67,10 @@ std::string_view missingIntervalReason(const engine::planetRun::Status& status, 
         return "initialBoundary";
     }
     if (boundary.time.mode == simulation::time::TimeMode::DayTime) {
-        return "dayTimeBoundary";
+        const auto deepTimeEnd = simulation::time::deepTimeBoundary(boundary.time.stepCount, boundary.time.stepCount);
+        if (deepTimeEnd && deepTimeEnd->elapsedSeconds == boundary.time.elapsedSeconds) {
+            return "dayTimeBoundary";
+        }
     }
     return "noConfirmedInterval";
 }
@@ -105,6 +109,7 @@ json describeMotion(const engine::planetDiagnostics::HomogeneousMotion& motion) 
 json describeThermodynamics(const engine::planetDiagnostics::PlanetThermodynamics& thermodynamics) {
     return {{"availability", "available"},
             {"scope", "committedOccupiedVolumeEstimates"},
+            {"valueKind", "modelEstimate"},
             {"temperatureKelvin", describeRange(thermodynamics.temperatureKelvin)},
             {"pressurePascals", describeRange(thermodynamics.pressurePascals)},
             {"measurementOrExtrapolation", unavailable("provenanceNotRetained")},
@@ -122,9 +127,11 @@ json describeInventory(const engine::planetRun::Snapshot& snapshot) {
                                                               : unavailable(inventory.homogeneousMotion.error())},
             {"thermodynamics", inventory.thermodynamics ? describeThermodynamics(*inventory.thermodynamics)
                                                         : unavailable(inventory.thermodynamics.error())},
-            {"gravitationalPotentialEnergy",
-             potential ? json{{"availability", "available"}, {"scope", "wholePlanetS05Sources"}, {"joules", *potential}}
-                       : unavailable(potential.error())}};
+            {"gravitationalPotentialEnergy", potential ? json{{"availability", "available"},
+                                                              {"scope", "wholePlanetS05Sources"},
+                                                              {"valueKind", "numericalEstimate"},
+                                                              {"joules", *potential}}
+                                                       : unavailable(potential.error())}};
 }
 
 json describeExecution(const engine::execution::ExecutionCounts& counts) {
@@ -166,7 +173,7 @@ json describeInterval(const CommittedInterval& interval) {
             {"materialVolumesAfter", std::to_string(interval.materialVolumesAfter)},
             {"execution", describeExecution(interval.counts)},
             {"endpointBalance", interval.endpointBalance ? describeEndpointBalance(*interval.endpointBalance)
-                                                         : unavailable("endpointBalanceUnavailable")},
+                                                         : unavailable("homogeneousEndpointReductionFailed")},
             {"contactTransfers", unavailable("mechanismInactive")},
             {"externalWork", unavailable("mechanismInactive")},
             {"gravitationalPotentialEnergyChange", unavailable("outsideEndpointBalance")},
