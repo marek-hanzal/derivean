@@ -105,10 +105,11 @@ balances and attained spatial error estimates are unavailable. For each
 unavailable group, `reason` describes its coverage limit and the numeric
 fields are absent.
 
-`lastInterval.gravitationalPotentialEnergyChange` reports the signed difference
-of the endpoint S05 estimates in `joules`, with
-`valueKind: "numericalEstimateDifference"`. It is separate from the material
-endpoint balance. During a remap, `remapAllowanceJoules` is the magnitude
+`lastInterval.gravitationalPotentialEnergyChange` reports the whole-planet
+S05 estimate at the interval end minus the estimate at its start, in `joules`.
+The fields are `scope: "wholePlanetS05SourceEndpoints"`,
+`quantityKind: "endMinusStart"` and `valueKind: "numericalEstimateDifference"`.
+During a remap, `remapAllowanceJoules` is the magnitude
 allowed by the existing numerical S05 binding-energy check. This allowance
 describes numerical agreement across partitions. A measurement uncertainty
 would require independent evidence. Outside a remap the allowance is `null`.
