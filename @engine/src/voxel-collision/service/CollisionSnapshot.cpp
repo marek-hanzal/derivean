@@ -2,19 +2,18 @@
 #include "voxel-collision/fn/BuildCollisionMeshes.hpp"
 #include "voxel-collision/fn/CollisionCoordinates.hpp"
 #include "voxel-collision/fn/CollisionCoverage.hpp"
+#include "voxel-collision/fn/ReadRayContact.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 
-#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
-#include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Collision/TransformedShape.h>
 
 #include <algorithm>
-#include <array>
-#include <bit>
 #include <cmath>
 #include <tuple>
 
@@ -22,7 +21,6 @@ namespace derivean::engine::voxelCollision {
 
 struct CollisionSnapshot::State {
     std::shared_ptr<const jolt::JoltLibrary> library;
-    voxelGrid::VoxelIndex origin;
     world::Vector3Double originMeters;
     std::vector<world::SpaceBox> boxes;
     CollisionMeshes meshes;
@@ -63,53 +61,28 @@ namespace {
     return {CollisionStatus::hit, CollisionContact{face.voxel, face.face, position, distance, face.hasVerifiedSupport}};
 }
 
-constexpr std::array Coordinates{&world::Vector3Double::coordinateX, &world::Vector3Double::coordinateY,
-                                 &world::Vector3Double::coordinateZ};
-
-[[nodiscard]] auto faceCoordinate(voxelGrid::VoxelFace face) {
-    return Coordinates[std::countr_zero(static_cast<unsigned>(face)) / 2];
-}
-
-[[nodiscard]] double facePlane(voxelGrid::VoxelFace face, world::Vector3Double corner) {
-    const bool positive = std::countr_zero(static_cast<unsigned>(face)) % 2 != 0;
-    return corner.*faceCoordinate(face) + (positive ? voxelGrid::VoxelEdgeMeters : 0.0);
-}
-
-// Jolt identifies the native face. Use its uncompressed plane for the reported boundary.
-class NearestBoundary final : public JPH::CastRayCollector {
+// Gather the compressed triangles near the segment before testing the uncompressed native faces.
+class NearestBoundary final : public JPH::CollideShapeCollector {
   public:
-    NearestBoundary(const JPH::TransformedShape& mesh, std::span<const CollisionFace> faces,
-                    voxelGrid::VoxelIndex origin, world::Vector3Double start, world::Vector3Double direction)
-        : mesh(mesh), faces(faces), origin(origin), start(start), direction(direction) {
+    NearestBoundary(const JPH::TransformedShape& mesh, std::span<const CollisionFace> faces, world::Vector3Double start,
+                    world::Vector3Double direction, double length)
+        : mesh(mesh), faces(faces), start(start), direction(direction), length(length) {
     }
 
-    void AddHit(const JPH::RayCastResult& result) override {
-        const auto& candidate = faceForHit(mesh, faces, result.mSubShapeID2);
-        const auto coordinate = faceCoordinate(candidate.face);
-        if (direction.*coordinate == 0.0) {
-            return;
-        }
-        const auto corner = localCornerMeters(candidate.voxel, origin);
-        const double candidateFraction =
-            (facePlane(candidate.face, corner) - start.*coordinate) / (direction.*coordinate);
-        if (candidateFraction < 0.0 || candidateFraction > 1.0) {
-            return;
-        }
-        if (!face || candidateFraction < fraction ||
-            (candidateFraction == fraction &&
-             std::tie(candidate.voxel, candidate.face) < std::tie(face->voxel, face->face))) {
-            face = &candidate;
-            fraction = candidateFraction;
+    void AddHit(const JPH::CollideShapeResult& result) override {
+        const auto candidate = readRayContact(faceForHit(mesh, faces, result.mSubShapeID2), start, direction, length);
+        if (candidate && (!contact || std::tie(candidate->distanceMeters, candidate->voxel, candidate->face) <
+                                          std::tie(contact->distanceMeters, contact->voxel, contact->face))) {
+            contact = candidate;
         }
     }
 
     const JPH::TransformedShape& mesh;
     std::span<const CollisionFace> faces;
-    voxelGrid::VoxelIndex origin;
     world::Vector3Double start;
     world::Vector3Double direction;
-    const CollisionFace* face = nullptr;
-    double fraction = 1.0;
+    double length;
+    std::optional<CollisionContact> contact;
 };
 
 } // namespace
@@ -134,7 +107,6 @@ std::expected<std::shared_ptr<const CollisionSnapshot>, std::string> CollisionSn
 
     auto state = std::make_unique<State>();
     state->library = std::move(library);
-    state->origin = origin;
     state->originMeters = voxelGrid::voxelCornerMeters(origin);
     state->boxes.reserve(regions.size());
     const auto& matter = orderedRegions.front()->matter;
@@ -170,30 +142,33 @@ CollisionReading CollisionSnapshot::castRay(world::Vector3Double startMeters, wo
     const auto start = world::subtractVectors(startMeters, state_->originMeters);
     const auto end = world::subtractVectors(endMeters, state_->originMeters);
     if (!withinCoordinateLimit(start, MaximumQueryCoordinateMeters) ||
-        !withinCoordinateLimit(end, MaximumQueryCoordinateMeters) || start == end) {
+        !withinCoordinateLimit(end, MaximumQueryCoordinateMeters) || startMeters == endMeters) {
         return {CollisionStatus::invalid, std::nullopt};
     }
-    const auto direction = world::subtractVectors(end, start);
+    const auto direction = world::subtractVectors(endMeters, startMeters);
     const auto& shape = surface == CollisionSurface::verifiedSupport ? state_->meshes.support : state_->meshes.matter;
     if (shape) {
         const auto mesh = transformedMesh(shape.GetPtr());
-        // The small extension avoids dropping a closed endpoint when the codec moves a mesh vertex.
-        constexpr double RayDiscoveryExtensionMeters = 1.0 / 1024.0;
         const double length = std::hypot(direction.coordinateX, direction.coordinateY, direction.coordinateZ);
-        const auto extension = world::scaleVector(
-            {direction.coordinateX / length, direction.coordinateY / length, direction.coordinateZ / length},
-            RayDiscoveryExtensionMeters);
-        const JPH::RRayCast ray(preciseVector(world::subtractVectors(start, extension)),
-                                floatVector(world::addVectors(direction, world::scaleVector(extension, 2.0))));
-        JPH::RayCastSettings settings;
-        settings.mBackFaceModeTriangles = JPH::EBackFaceMode::CollideWithBackFaces;
-        NearestBoundary nearest(mesh, state_->meshes.faces, state_->origin, start, direction);
-        mesh.CastRay(ray, settings, nearest);
-        if (nearest.face) {
-            auto position = world::addVectors(startMeters, world::scaleVector(direction, nearest.fraction));
-            position.*faceCoordinate(nearest.face->face) =
-                facePlane(nearest.face->face, voxelGrid::voxelCornerMeters(nearest.face->voxel));
-            return hitReading(*nearest.face, position, length * nearest.fraction);
+        const auto unitDirection = world::Vector3Double{direction.coordinateX / length, direction.coordinateY / length,
+                                                        direction.coordinateZ / length};
+        // Compensate for Jolt's vertex encoding and float transforms in all directions, including at the endpoints.
+        constexpr float RayDiscoveryMarginMeters = 1.0f / 1024.0f;
+        const JPH::BoxShape probe(JPH::Vec3(RayDiscoveryMarginMeters, RayDiscoveryMarginMeters,
+                                            static_cast<float>(length / 2) + RayDiscoveryMarginMeters),
+                                  0.0f);
+        const auto probeAxis = floatVector(unitDirection).Normalized();
+        // The centered box has no front, so align it without a nearly antiparallel rotation.
+        const auto rotation = JPH::Quat::sFromTo(JPH::Vec3::sAxisZ(), probeAxis.GetZ() < 0.0f ? -probeAxis : probeAxis);
+        const auto center = world::addVectors(start, world::scaleVector(direction, 0.5));
+        const auto transform = JPH::RMat44::sRotationTranslation(rotation, preciseVector(center));
+        JPH::CollideShapeSettings settings;
+        settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
+        settings.mActiveEdgeMode = JPH::EActiveEdgeMode::CollideWithAll;
+        NearestBoundary nearest(mesh, state_->meshes.faces, startMeters, direction, length);
+        mesh.CollideShape(&probe, JPH::Vec3::sReplicate(1.0f), transform, settings, JPH::RVec3::sZero(), nearest);
+        if (nearest.contact) {
+            return {CollisionStatus::hit, nearest.contact};
         }
     }
 
@@ -233,8 +208,9 @@ CollisionReading CollisionSnapshot::castSupportSphere(world::Vector3Double start
         }
     }
 
-    return {coversSupportSweep(state_->boxes, start, end, radiusMeters) ? CollisionStatus::clear
-                                                                        : CollisionStatus::unavailable,
+    const double coverageRadius = std::max(radiusMeters, static_cast<double>(radius));
+    return {coversSupportSweep(state_->boxes, start, end, coverageRadius) ? CollisionStatus::clear
+                                                                          : CollisionStatus::unavailable,
             std::nullopt};
 }
 
