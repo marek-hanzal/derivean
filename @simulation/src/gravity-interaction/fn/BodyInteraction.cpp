@@ -1,0 +1,144 @@
+#include "gravity-interaction/fn/BodyInteraction.hpp"
+#include "gravity-interaction/constant/GravityQuadrature.hpp"
+#include "gravity-interaction/fn/IntegrateRegion.hpp"
+#include "gravity/constant/NewtonianGravitationalConstant.hpp"
+#include "gravity/fn/TetrahedronGravity.hpp"
+#include <optional>
+#include <tuple>
+
+namespace derivean::simulation::gravity {
+namespace {
+using world::Vector3Double;
+using InteractionResult = std::expected<GravityInteraction, std::string>;
+
+template <std::size_t nodeCount>
+GravityInteraction productRule(const GravityBody& first, const GravityBody& second,
+                               const std::array<QuadratureNode<4>, nodeCount>& nodes) {
+    const auto offset = subtractVectors(second.centroidMeters, first.centroidMeters);
+    const double strength =
+        newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared * first.massKilograms * second.massKilograms;
+    std::array<Vector3Double, nodeCount> secondPositions{};
+    for (std::size_t index = 0; index < nodes.size(); ++index) {
+        secondPositions[index] = quadraturePosition(second.centeredVolume.cornersMeters, nodes[index]);
+    }
+    GravityInteraction total{};
+    for (const auto& node : nodes) {
+        const auto firstArm = quadraturePosition(first.centeredVolume.cornersMeters, node);
+        const auto displacement = subtractVectors(offset, firstArm);
+        for (std::size_t index = 0; index < nodes.size(); ++index) {
+            const auto separation = addVectors(displacement, secondPositions[index]);
+            const double squaredDistance = computeVectorLengthSquared(separation);
+            const double attraction = strength * node.weight * nodes[index].weight / std::sqrt(squaredDistance);
+            const auto force = scaleVector(separation, attraction / squaredDistance);
+            total.energyJoules -= attraction;
+            total.forceOnFirstNewtons = addVectors(total.forceOnFirstNewtons, force);
+            total.firstTorqueNewtonMeters =
+                addVectors(total.firstTorqueNewtonMeters, computeCrossProduct(firstArm, force));
+            total.secondTorqueNewtonMeters =
+                addVectors(total.secondTorqueNewtonMeters, computeCrossProduct(force, secondPositions[index]));
+        }
+    }
+    return total;
+}
+
+template <std::size_t cornerCount>
+InteractionResult sampleSource(const GravityBody& target, const GravityBody& source,
+                               const std::array<Vector3Double, cornerCount>& corners, const auto& nodes,
+                               Vector3Double apex) {
+    const auto offset = subtractVectors(target.centroidMeters, source.centroidMeters);
+    GravityInteraction total{};
+    for (const auto& node : nodes) {
+        const auto position = quadraturePosition(corners, node);
+        const auto sample =
+            tetrahedronGravity(source.centeredVolume, source.massKilograms, addVectors(position, offset));
+        if (!sample) {
+            return std::unexpected(sample.error());
+        }
+        const double mass = target.massKilograms * node.weight;
+        // A common apex permits exact radial integration. See docs/gravity-interaction.md.
+        constexpr bool face = cornerCount == 3;
+        total.energyJoules += (face ? 0.6 : 1.0) * mass * sample->potentialJoulesPerKilogram;
+        if (&target == &source) {
+            continue;
+        }
+        const auto force = scaleVector(sample->accelerationMetersPerSecondSquared, (face ? 0.75 : 1.0) * mass);
+        const auto arm = face ? addVectors(apex, scaleVector(subtractVectors(position, apex), 0.8)) : position;
+        total.forceOnFirstNewtons = addVectors(total.forceOnFirstNewtons, force);
+        total.firstTorqueNewtonMeters = addVectors(total.firstTorqueNewtonMeters, computeCrossProduct(arm, force));
+        // Every central reaction from the continuous source passes through this same quadrature site.
+        total.secondTorqueNewtonMeters =
+            addVectors(total.secondTorqueNewtonMeters, computeCrossProduct(force, addVectors(arm, offset)));
+    }
+    return total;
+}
+
+InteractionResult oppositeFace(const GravityBody& target, const GravityBody& source, std::size_t opposite) {
+    const auto& corners = target.centeredVolume.cornersMeters;
+    const std::array face{corners[(opposite + 1) % 4], corners[(opposite + 2) % 4], corners[(opposite + 3) % 4]};
+    return integrateRegion(
+        target, source, face,
+        [&](const auto& vertices, const auto& nodes) {
+            return sampleSource(target, source, vertices, nodes, corners[opposite]);
+        },
+        faceDegreeFour, faceDegreeSix);
+}
+
+auto coordinates(Vector3Double point) {
+    return std::tuple{point.coordinateX, point.coordinateY, point.coordinateZ};
+}
+
+auto sharedVertex(const world::MaterialVolume& first, const world::MaterialVolume& second) {
+    std::optional<std::pair<std::size_t, std::size_t>> selected;
+    for (std::size_t firstIndex = 0; firstIndex < 4; ++firstIndex) {
+        const auto point = first.cornersMeters[firstIndex];
+        for (std::size_t secondIndex = 0; secondIndex < 4; ++secondIndex) {
+            if (point == second.cornersMeters[secondIndex] &&
+                (!selected || coordinates(point) < coordinates(first.cornersMeters[selected->first]))) {
+                selected.emplace(firstIndex, secondIndex);
+            }
+        }
+    }
+    return selected;
+}
+
+InteractionResult volumeIntegral(const GravityBody& target, const GravityBody& source) {
+    return integrateRegion(
+        target, source, target.centeredVolume.cornersMeters,
+        [&](const auto& vertices, const auto& nodes) {
+            return sampleSource(target, source, vertices, nodes, {});
+        },
+        volumeDegreeFive, volumeDegreeSix);
+}
+} // namespace
+
+InteractionResult bodyInteraction(const GravityBody& first, const GravityBody& second,
+                                  const world::MaterialVolume& firstExtent, const world::MaterialVolume& secondExtent) {
+    if (const auto apex = sharedVertex(firstExtent, secondExtent)) {
+        auto result = oppositeFace(first, second, apex->first);
+        if (!result || &first == &second) {
+            return result;
+        }
+        auto reverse = oppositeFace(second, first, apex->second);
+        if (!reverse) {
+            return std::unexpected(reverse.error());
+        }
+        accumulateInteraction(*result, exchanged(*reverse));
+        return result;
+    }
+    const auto separation = subtractVectors(second.centroidMeters, first.centroidMeters);
+    if (computeVectorLength(separation) > first.radiusMeters + second.radiusMeters) {
+        const auto coarse = productRule(first, second, volumeDegreeFive);
+        const auto fine = productRule(first, second, volumeDegreeSix);
+        if (resolvedNumbers(coarse) && resolvedNumbers(fine) &&
+            interactionDifference(coarse, fine, first, second, fine) <= integrationTolerance) {
+            return fine;
+        }
+    }
+    // Integrate over the smaller body, resolving the larger source continuously.
+    if (std::pair{first.radiusMeters, coordinates(first.centroidMeters)} <
+        std::pair{second.radiusMeters, coordinates(second.centroidMeters)}) {
+        return volumeIntegral(first, second);
+    }
+    return volumeIntegral(second, first).transform(exchanged);
+}
+} // namespace derivean::simulation::gravity
