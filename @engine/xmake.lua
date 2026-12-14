@@ -174,8 +174,8 @@ for _, name in ipairs({"planet-diagnostics", "motion-replay"}) do
         set_warnings("all", "extra")
         set_languages("cxx23")
         add_files("test/planet-diagnostics-replay/**.cpp", "test/motion-replay/Replay.cpp",
-            "test/motion-replay/Routes.cpp", "test/planet-restart/FieldEvidence.cpp",
-            "test/planet-restart/PlanetEvidence.cpp")
+            "test/motion-replay/Routes.cpp", "test/motion-replay/CheckReportedBalance.cpp",
+            "test/planet-restart/FieldEvidence.cpp", "test/planet-restart/PlanetEvidence.cpp")
         if name == "motion-replay" then
             remove_files("test/planet-diagnostics-replay/PlanetDiagnosticsReplayMain.cpp")
             add_files("test/motion-replay/MotionReplayMain.cpp", "test/motion-replay/DayTime.cpp",
