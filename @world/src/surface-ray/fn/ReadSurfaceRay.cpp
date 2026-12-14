@@ -1,5 +1,6 @@
 #include "material-geometry/fn/ExactVector.hpp"
 #include "material-geometry/fn/Orientation.hpp"
+#include "material-geometry/fn/RoundRational.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "surface-ray/schema/RayLimit.hpp"
@@ -99,32 +100,6 @@ std::optional<Interval> clipLine(const MaterialVolume& volume, std::uint32_t poi
     return Interval{std::move(*entry), std::move(*exit)};
 }
 
-// Round the exact signed ratio once to binary64, including subnormals and ties to even.
-double roundedMeters(const Integer& numerator, const Integer& denominator) {
-    if (numerator == 0) {
-        return 0;
-    }
-    constexpr int digits = std::numeric_limits<double>::digits;
-    constexpr int minimumSpacingExponent = std::numeric_limits<double>::min_exponent - digits;
-    const Integer magnitude = abs(numerator);
-    const int difference = static_cast<int>(boost::multiprecision::msb(magnitude)) -
-                           static_cast<int>(boost::multiprecision::msb(denominator));
-    // The binary exponent of the quotient is either difference or difference - 1.
-    int spacing = std::max(minimumSpacingExponent, difference - digits);
-    const Integer dividend = magnitude * powerOfTwo(std::max(-spacing, 0));
-    Integer divisor = denominator * powerOfTwo(std::max(spacing, 0));
-    if (dividend >= divisor * powerOfTwo(digits)) {
-        divisor *= 2;
-        ++spacing;
-    }
-    Integer significand = dividend / divisor;
-    const Integer twiceRemainder = 2 * (dividend - significand * divisor);
-    if (twiceRemainder > divisor || (twiceRemainder == divisor && boost::multiprecision::bit_test(significand, 0))) {
-        ++significand;
-    }
-    return numerator.sign() * std::ldexp(significand.convert_to<double>(), spacing);
-}
-
 bool appendCrossing(SurfaceRayReading& reading, const RayLimit& limit, bool entering, Vector3Double origin,
                     Vector3Double direction) {
     if (limit.numerator < 0) {
@@ -142,8 +117,8 @@ bool appendCrossing(SurfaceRayReading& reading, const RayLimit& limit, bool ente
     for (std::size_t axis = 0; axis < components.size(); ++axis) {
         const Integer movement = travel[axis] * limit.numerator;
         const Integer coordinate = start[axis] * limit.denominator + movement;
-        displacement.*components[axis] = roundedMeters(movement, denominator);
-        position.*components[axis] = roundedMeters(coordinate, denominator);
+        displacement.*components[axis] = roundRatioToBinary64(movement, denominator);
+        position.*components[axis] = roundRatioToBinary64(coordinate, denominator);
     }
     const double distance = std::hypot(displacement.coordinateX, displacement.coordinateY, displacement.coordinateZ);
     if (!finitePosition(position) || !std::isfinite(distance) || (distance == 0 && limit.numerator != 0)) {
