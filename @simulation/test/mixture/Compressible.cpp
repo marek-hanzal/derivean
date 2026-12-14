@@ -131,6 +131,22 @@ void checkPressureLimits(int& failures) {
             "Temperature floor with an intermediate pressure outside the enthalpy range");
 }
 
+void checkEnergyResolution(int& failures) {
+    constexpr world::ComponentMass second[]{{57, 1}};
+    // Evaluate the reduced solid equations at the midpoint between doubles bracketing U=0.
+    // In kJ, U = -100 - 9.25 q + 1.5 q² + (0.74875 - 0.005 q)(T - 2000).
+    ComponentLaw narrow[]{analyticLaw<true>()};
+    narrow[0].temperatureRange = [](double, EvaluationPurpose) -> std::expected<TemperatureRange, ThermodynamicError> {
+        return TemperatureRange{2127.5, 2132.5};
+    };
+    compare(failures, recoverFromVolumeAndEnergy(second, laws, 0.0001214003321003214, 1.04725145320117e-10), 1e5,
+            2130.12642006428, 0, "Solid B at 100 kPa, halfway between temperatures near zero energy");
+    compare(failures, recoverFromVolumeAndEnergy(second, laws, 0.00012140003920045227, 1.6492486793140416e-10), 2e5,
+            2130.1278400904534, 0, "Solid B at 200 kPa, halfway between temperatures near zero energy");
+    compare(failures, recoverFromVolumeAndEnergy(second, narrow, 0.00012140003920045227, 1.6492486793140416e-10), 2e5,
+            2130.1278400904534, 0, "Same 200 kPa state on a five kelvin branch");
+}
+
 void checkRestrictedRange(int& failures) {
     // At 0.75 GPa, 2050 K and x=0.4, the reduced equations give 256 cm³ and 198875 J.
     ComponentLaw restricted[]{analyticLaw<false>()};
@@ -176,6 +192,7 @@ void checkTrace(int& failures) {
 void checkCompressible(int& failures) {
     checkIsochore(failures);
     checkPressureLimits(failures);
+    checkEnergyResolution(failures);
     checkRestrictedRange(failures);
     checkAdditivity(failures);
     checkTrace(failures);

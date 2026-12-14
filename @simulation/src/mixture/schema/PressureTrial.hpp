@@ -9,6 +9,7 @@ struct PressureTrial {
     double temperatureKelvin;
     std::vector<ComponentEquilibrium> equilibria;
     Balance balance;
+    double adjacentEnthalpyResolutionJoules = 0;
     bool outsideTemperatureRange = false;
     std::vector<std::uint32_t> ambiguousComponents{};
 };

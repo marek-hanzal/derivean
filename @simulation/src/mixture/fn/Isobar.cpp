@@ -28,9 +28,8 @@ Result<PressureTrial> solveBranch(const Composition& composition, Inventory inve
     using enum ThermodynamicFailure;
     double negative = enthalpyResidual(lower.balance, inventory, pressurePascals);
     double positive = enthalpyResidual(upper.balance, inventory, pressurePascals);
-    // A reference shift can make U almost zero. When temperatures are adjacent, measure
-    // interpolation roundoff against the branch span. The final U balance is checked separately.
-    const double resolution = 16 * std::numeric_limits<double>::epsilon() * std::max(-negative, positive);
+    const double branchRoundoff = 16 * std::numeric_limits<double>::epsilon() * std::max(-negative, positive);
+    const double branchSlope = (positive - negative) / (upper.temperatureKelvin - lower.temperatureKelvin);
     for (unsigned iteration = 0; iteration < 224; ++iteration) {
         const double temperature =
             bracketTrial(lower.temperatureKelvin, upper.temperatureKelvin, negative, positive, iteration);
@@ -58,8 +57,15 @@ Result<PressureTrial> solveBranch(const Composition& composition, Inventory inve
         }
     }
     auto& nearest = -negative < positive ? lower : upper;
-    if (std::min(-negative, positive) <=
-        std::max(resolution, energyTolerance(nearest.balance, inventory, pressurePascals))) {
+    if (std::nextafter(lower.temperatureKelvin, upper.temperatureKelvin) == upper.temperatureKelvin) {
+        // A short branch can span few temperature steps. Bound the nearest residual by
+        // half the measured gap and cap it independently using the original branch.
+        const double stepKelvin = upper.temperatureKelvin - lower.temperatureKelvin;
+        const double resolution = std::max(branchRoundoff, branchSlope * stepKelvin);
+        nearest.adjacentEnthalpyResolutionJoules = std::min(resolution, (positive - negative) / 2);
+    }
+    if (std::min(-negative, positive) <= std::max(nearest.adjacentEnthalpyResolutionJoules,
+                                                  energyTolerance(nearest.balance, inventory, pressurePascals))) {
         return std::move(nearest);
     }
     return std::unexpected(ThermodynamicError{

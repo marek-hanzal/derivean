@@ -79,7 +79,25 @@ Result<PressureTrial> solveCoexistence(const Composition& composition, Inventory
             ThermodynamicError{ThermodynamicFailure::numericalFailure, "Unresolvable mixture enthalpy jump in J"});
     }
     if (transitions.size() == 1 || required == 0 || excess == 0) {
-        return applyShares(composition, std::move(trial), std::vector<double>(count, required / (required + excess)));
+        const double share = required / (required + excess);
+        const double lowerVolume = trial.balance.volumeCubicMeters;
+        const double upperVolume = upper.volumeCubicMeters;
+        // Try the volume lever only when the inner enthalpy tolerance alone could
+        // move the volume outside its budget. Still check both sums after interpolation.
+        const double shareResolution = energyTolerance(trial.balance, inventory, pressurePascals) / (required + excess);
+        if (transitions.size() == 1 &&
+            std::abs(upperVolume - lowerVolume) * shareResolution > volumeTolerance(inventory) &&
+            std::abs(std::lerp(lowerVolume, upperVolume, share) - inventory.volumeCubicMeters) >
+                volumeTolerance(inventory)) {
+            const double volumeShare = (inventory.volumeCubicMeters - lowerVolume) / (upperVolume - lowerVolume);
+            if (volumeShare >= 0 && volumeShare <= 1 && std::abs(volumeShare - share) <= 2 * shareResolution) {
+                auto candidate = applyShares(composition, trial, std::vector<double>(count, volumeShare));
+                if (candidate && withinResidualBudgets(*candidate, inventory, pressurePascals)) {
+                    return candidate;
+                }
+            }
+        }
+        return applyShares(composition, std::move(trial), std::vector<double>(count, share));
     }
 
     std::ranges::sort(transitions, {}, &Transition::cubicMetersPerJoule);
@@ -98,19 +116,24 @@ Result<PressureTrial> solveCoexistence(const Composition& composition, Inventory
     if (inventory.volumeCubicMeters >= higher && lower < higher && !tiedAtCut(transitions, maximumShares)) {
         return maximum;
     }
-    if (transitions.size() == 2 && lower < inventory.volumeCubicMeters && inventory.volumeCubicMeters < higher) {
+    // Preserve the residual direction outside the feasible interval. Inside, construct a
+    // matching allocation even if more than two shares leave the split underdetermined.
+    auto& candidate = inventory.volumeCubicMeters >= higher ? maximum : minimum;
+    if (lower < inventory.volumeCubicMeters && inventory.volumeCubicMeters < higher) {
         const double share = (inventory.volumeCubicMeters - lower) / (higher - lower);
         for (const auto& transition : transitions) {
             auto& current = minimumShares[transition.componentIndex];
             current = std::lerp(current, maximumShares[transition.componentIndex], share);
         }
-        return applyShares(composition, std::move(trial), minimumShares);
+        candidate = applyShares(composition, std::move(trial), minimumShares);
+        if (!candidate || transitions.size() == 2) {
+            return std::move(candidate);
+        }
     }
-    // Preserve the residual direction away from the solution. Only the pressure solve may publish an ambiguity.
-    auto& unresolved = inventory.volumeCubicMeters >= higher ? *maximum : *minimum;
     for (const auto& transition : transitions) {
-        unresolved.ambiguousComponents.push_back(composition.constituents[transition.componentIndex].law->component);
+        candidate->ambiguousComponents.push_back(composition.constituents[transition.componentIndex].law->component);
     }
-    return std::move(unresolved);
+    std::ranges::sort(candidate->ambiguousComponents);
+    return std::move(candidate);
 }
 } // namespace derivean::simulation::thermodynamics::mixture

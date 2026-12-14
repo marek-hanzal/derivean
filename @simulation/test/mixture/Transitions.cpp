@@ -44,6 +44,30 @@ constexpr world::ComponentMass point[]{{11, 1}};
 constexpr world::ComponentMass pair[]{{11, 1}, {22, 1}};
 constexpr LiquidMassFraction split[]{{11, 0.2}};
 
+template <int changeCubicCentimeters> constexpr ComponentLaw solidJump(std::uint32_t key) {
+    ComponentLaw jump = solid;
+    jump.component = key;
+    jump.evaluate = [](double, double, EvaluationPurpose) -> std::expected<ComponentEquilibrium, ThermodynamicError> {
+        // At 100 MPa each extra cm³ costs 100 J of the same 100 kJ latent enthalpy.
+        return ComponentEquilibrium{
+            {0, 100e-6, 0, 0, 0},
+            PhaseProperties{0, (100 + changeCubicCentimeters) * 1e-6, 0, 100000.0 - 100 * changeCubicCentimeters, 50}};
+    };
+    return jump;
+}
+
+void checkThreeTransitions(int& failures) {
+    constexpr ComponentLaw jumps[]{solidJump<10>(33), solidJump<20>(11), solidJump<30>(22)};
+    constexpr world::ComponentMass sample[]{{22, 1}, {33, 1}, {11, 1}};
+    // Both (1/2, 1/2, 1/2) and (1/4, 1, 1/4) add 30 cm³ and 150 kJ of enthalpy.
+    const auto result = recoverFromVolumeAndEnergy(sample, jumps, 330e-6, 147000);
+    rejected(failures, result, ThermodynamicFailure::ambiguousState, "Three transitions at 330 cm³ and 147 kJ");
+    requireSimulationCondition(failures, !result && result.error().components == std::vector<std::uint32_t>{11, 22, 33},
+                               "Identify all three unresolved components in key order");
+    rejected(failures, recoverFromVolumeAndEnergy(sample, jumps, 350e-6, 145000),
+             ThermodynamicFailure::unsupportedState, "350 cm³ exceeds 340 cm³ at the same enthalpy");
+}
+
 void checkSimultaneous(int& failures) {
     // ΔV = 30 x − 10 y cm³ and ΔU = 200 x + 100 y kJ. Solve for x=1/4 and y=1/2.
     const auto result = recoverFromVolumeAndEnergy(pair, laws, 402.5e-6, 100000);
@@ -77,6 +101,7 @@ void checkSimultaneous(int& failures) {
 
 void checkDiscontinuities(int& failures) {
     checkSimultaneous(failures);
+    checkThreeTransitions(failures);
     const auto first = evaluateAtPressureAndTemperature(point, laws, 1e8, 2000, {split});
     if (accepted(failures, first, "Liquid fraction 0.2 requires upper endpoint share 0.25")) {
         requireSimulationNear(failures, "Partial upper limit", first->internalEnergyJoules, 50000, 1e-9, "J");
