@@ -129,7 +129,7 @@ below the maximum channel difference between 5 nm and 1 nm sampling
 was below 1.07 × 10⁻⁶ of peak radiance. Both integrations gave the same
 8-bit values.
 
-## Measured boundaries
+## Historical boundaries before the S07 correction
 
 These are single observations on macOS arm64 with seed 42, mixing 0.01.
 The control used `c6c27ce5`, simulation version 2, N = 1441551168000000
@@ -160,7 +160,7 @@ temperature from 4169.978 to 4155.616 K. At step 5 the speed at A was
 75.398 m/s. The magnitude of the owner's mean velocity was 78.587 m/s.
 The resultant acceleration decreased from 1.629951 to 1.448799 m/s².
 
-The equal-volume radius went from 6295578.911 to 6298656.959 m.
+With the original S07 the equal-volume radius went from 6295578.911 to 6298656.959 m.
 The mass center moved less than 10⁻⁹ m from the origin. Independently,
 the central ray radius increased by 7740.625 m. The selected native voxel
 changed from (38550669, 28107860, 15282697) to (38598321, 28142604,
@@ -180,6 +180,45 @@ within 7.44819 × 10²⁵ and 8.80387 × 10²⁵ J respectively. The jump,
 single requests and restoration routes agreed byte for byte at shared
 boundaries. These checks cover consistency and continuation, without
 establishing the physical accuracy of the initial relaxation.
+
+## Corrected S07 on 200 volumes
+
+On macOS arm64, repeat the command above on `45c33794` with seed 42 and
+mixing 0.01. Change only `--step-seconds` to 100 for the second run.
+Both start at rest. The archive check verifies four [cube-root mass
+intervals](hydrostatic.md) with mass shares (1, 7, 19, 37)/64, 30% Fe
+and 70% forsterite globally. On each shell, compare mass per volume
+across angular faces separately for each projected depth class.
+Use the [2⁻⁴⁰ projection allowance](initial-graph.md) plus [16 binary64
+epsilons for component exchange](seeded-matter.md). Recompute the mass
+center, radii and depths for both visits. The independent CPU queries in
+`verify.py` repeat both historical XYZ probes for seeds 42 and 43, the
+seed 0 site and the optional 3200-volume site on their own grids.
+
+| Step | Start (s) | Jump (s) | Writer peak (bytes) | Radius change along the ray (m) | K after 5 steps (J) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 10 s | 1.381 | 7.268 | 116129792 | +22.256 | 2.277510 × 10²⁶ |
+| 100 s | 0.961 | 50.592 | 111771648 | +15878.729 | 5.595515 × 10²⁷ |
+
+Both start with equal-volume radius 6307097.577 m and measured surface
+radius 6273654.220 m. Compared with the [independent spherical reference](initial-reference.md),
+the four-shell radius error was −23216.839 m. The earlier −34735.505 m
+applies only to the original S07. At A the initial resultant was 0.140334 m/s².
+Pressure and temperature went from 76.928300 GPa and 4077.123 K to
+76.979690 GPa and 4077.810 K at 50 s. Owner 100 moved by (29.790,
+−85.176, 147.926) m. Its volume decreased by 7.82431 × 10¹⁴ m³.
+The center voxel went from (38621202, 28159288, 15310659) to (38621340,
+28159388, 15310713). Contact minus S01 distance went from +0.099070 to
+−0.046509 m. At 500 s in the second run, A read 76.580482 GPa and
+4072.471 K. Globe and native colors agreed at 0, 50 and 500 s with
+(129, 88, 47), (129, 89, 47) and (126, 86, 45). Support was absent.
+
+Both jumps, single-step replays and new-process restores agreed byte for
+byte at shared boundaries through 60 and 600 s respectively. Each 10 s
+interval took one substep. Each 100 s interval took seven accepted
+substeps with six rejected trials. Among the seven sampled boundaries
+of the 100 s run, the highest reported pressure was 155.447 GPa at 500 s.
+At 600 s the last energy residual was 7.5310 × 10²² J within 7.6617 × 10²⁵ J.
 
 ## Other production checks and limits
 
@@ -203,10 +242,8 @@ establishing the physical accuracy of the initial relaxation.
   the actual facet and voxel orientations, checks occlusion and compares
   with a split no-display run. With daylight disabled, flux is zero and
   the clock still determines the direction.
-- The [100 s control](motion-state.md) on seed 42 and 200 volumes reaches
-  the 170 GPa applicability limit at about 110.842 s in the second
-  interval. Its last accepted time is 100 s. Running the six-step probe
-  with `--step-seconds 100` must expose a rejection on that build.
-  Shorter intervals permit measuring the first minute. The initial force
-  imbalance and the pressure limit remain. The data above give no
-  long-history, Day Time, Windows or later stellar-build result.
+- The [earlier 100 s control](motion-protocol.md#historical-pressure-rejection)
+  on `588e5bbf` reached the 170 GPa applicability limit at about 110.842 s
+  and retained the 100 s boundary. That result belongs to the original
+  initial state. The corrected run still starts with a force imbalance.
+  Neither duration tests longer histories, Day Time or Windows.

@@ -1,5 +1,6 @@
 #include "planet-motion-stage/fn/EvaluateStage.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "motion-contact/fn/ConstrainMotionAcceleration.hpp"
 #include "planet-motion-force/fn/MotionForces.hpp"
 #include "planet-motion-mesh/fn/ConnectMotion.hpp"
 #include "planet-motion/fn/EvaluateMotionGravity.hpp"
@@ -46,6 +47,13 @@ std::expected<MotionStage, MotionError> evaluateStage(const world::MatterView& m
     auto forces = motionForces(*mesh, *material, *gravity);
     if (!forces) {
         return std::unexpected(forces.error());
+    }
+    // A sliding patch at zero normal speed can already support compressive load.
+    // Include its reaction at every stage, before estimating the trajectory and pressure work.
+    if (auto reaction =
+            constrainMotionAcceleration(matter, *mesh, mechanics.field->massesKilograms, *forces, cancellation);
+        !reaction) {
+        return std::unexpected(reaction.error());
     }
     return MotionStage{matter, std::move(*mesh), std::move(*material), std::move(*gravity), std::move(*forces)};
 }
