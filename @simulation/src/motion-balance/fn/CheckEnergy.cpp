@@ -61,20 +61,27 @@ std::expected<void, std::string> checkEnergy(MotionBalance& result, const Energy
     total.units += accounting.internalEnergyChange.units;
     total.units += potentialEnergyChange.units;
     result.energyResidualJoules = world::combined(total);
-    const auto gravityExchange = world::combined(accounting.absoluteGravityWork);
+    const double worldGravity = world::combined(accounting.absoluteGravityWork);
+    const double relativeGravity = world::combined(accounting.absoluteRelativeGravityWork);
+    if (!std::isfinite(worldGravity) || !std::isfinite(relativeGravity)) {
+        return std::unexpected("unrepresentable gravity work in J");
+    }
+    // Only the limit changes. Signed work, kinetic energy and every residual stay in the
+    // planet frame. A small or vanishing relative work cannot release a storage allowance.
+    const double gravityExchange = std::min(worldGravity, relativeGravity);
     const auto pressureExchange = world::combined(accounting.absolutePressureWork);
     result.energyExchangeJoules = std::max(pressureExchange, gravityExchange);
     constexpr double relativeWorkTolerance = MotionLimits{}.maximumRelativeError;
-    const auto gravityAllowance = gravityExchange > 0 ? relativeWorkTolerance * gravityExchange
-                                                      : (initialPotentialJoules == finalPotentialJoules
-                                                             ? 0
-                                                             : roundoff(initialPotentialJoules, finalPotentialJoules));
+    const auto gravityAllowance = worldGravity > 0 ? relativeWorkTolerance * gravityExchange
+                                                   : (initialPotentialJoules == finalPotentialJoules
+                                                          ? 0
+                                                          : roundoff(initialPotentialJoules, finalPotentialJoules));
     // For nonzero work, a physically unresolved exchange must fail even if rounding the
     // endpoints could explain it. With zero work only representation error remains.
-    const auto kineticAllowance = result.energyExchangeJoules > 0 ? relativeWorkTolerance * result.energyExchangeJoules
-                                                                  : accounting.kineticStorageAllowanceJoules;
-    result.energyAllowanceJoules =
-        result.energyExchangeJoules > 0 ? kineticAllowance : kineticAllowance + gravityAllowance;
+    const bool active = worldGravity > 0 || pressureExchange > 0;
+    const auto kineticAllowance =
+        active ? relativeWorkTolerance * result.energyExchangeJoules : accounting.kineticStorageAllowanceJoules;
+    result.energyAllowanceJoules = active ? kineticAllowance : kineticAllowance + gravityAllowance;
     if (auto thermal = checkResidual("sum of absolute pressure work discrepancies",
                                      world::combined(accounting.absoluteThermalResidual),
                                      relativeWorkTolerance * pressureExchange, "J");
