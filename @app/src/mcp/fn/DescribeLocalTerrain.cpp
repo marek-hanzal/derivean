@@ -1,8 +1,10 @@
 #include "mcp/fn/DescribeLocalTerrain.hpp"
 #include "camera/schema/FlightView.hpp"
 #include "mcp/fn/DescribeReading.hpp"
+#include "mcp/fn/LocalTerrainTools.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "voxel-grid/constant/VoxelScale.hpp"
+#include "voxel-render/schema/FlightTerrain.hpp"
 #include "voxel-stream/schema/Frame.hpp"
 #include "voxel-view/schema/Projection.hpp"
 
@@ -73,6 +75,18 @@ json describeRegions(const engine::voxelStream::Frame& terrain) {
 }
 } // namespace
 
+bool hasFlightImage(const LocalTerrainFrame& local) {
+    // Exterior coverage can be complete beyond the reach of all native voxel and collision products.
+    if (!local.flight || !local.flightTerrain || !local.snapshot || local.projection) {
+        return false;
+    }
+    const auto& revision = local.flight->revision;
+    return revision == engine::planetRun::describeRevision(*local.snapshot) &&
+           revision == local.flightTerrain->revision && local.flightTerrain->native == local.appearance &&
+           static_cast<bool>(local.terrain) == static_cast<bool>(local.appearance) &&
+           (!local.terrain || revision == local.terrain->source.revision);
+}
+
 nlohmann::json describeLocalTerrain(const LocalTerrainFrame& local) {
     json data{{"phase", phaseName(local.phase)},
               {"requestedRevision", std::to_string(local.requestedRevision)},
@@ -92,8 +106,7 @@ nlohmann::json describeLocalTerrain(const LocalTerrainFrame& local) {
     if (local.flight) {
         data.erase("spanMeters");
         data.erase("focusMeters");
-        if (local.appearance && local.snapshot &&
-            local.flight->revision == engine::planetRun::describeRevision(*local.snapshot)) {
+        if (hasFlightImage(local)) {
             data["camera"] = describeFlight(*local.flight);
         }
     } else if (local.projection) {
@@ -102,7 +115,7 @@ nlohmann::json describeLocalTerrain(const LocalTerrainFrame& local) {
     if (local.terrain) {
         data["regions"] = describeRegions(*local.terrain);
     }
-    if (local.appearance) {
+    if (local.appearance || local.flightTerrain) {
         data["appearanceMilliseconds"] = local.appearanceMilliseconds;
     }
     if (local.selection) {

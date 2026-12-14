@@ -78,6 +78,11 @@ def orbit(game, state, center, initial, render):
     game.call("game_set_local_view", speedDoublings=20)
     game.call("game_set_local_view", flySeconds=[0, 0, 8 - 8 / 2**20])
     high = ready(game, state)
+    distant = check_screen(game, high)
+    assert distant["matter"]["status"] == "hit" and "regions" not in distant["localTerrain"], distant
+    for field in ("selection", "collision", "support"):
+        assert distant[field]["status"] == "unavailable", (field, distant)
+    game.reject("game_set_local_view", screen=CENTER)
     if render:
         observe_distance(game, "orbital", high)
     game.call("game_set_local_view", lookRadians=[0, math.pi / 2])
