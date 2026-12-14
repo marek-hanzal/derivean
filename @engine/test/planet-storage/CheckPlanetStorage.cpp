@@ -208,7 +208,15 @@ void checkFailureAndFreshIdentity(const Directory& directory) {
     }
     std::vector<TransferStore::View> history;
     TransferRun run{TransferModel{history}};
-    TransferStorage storage{run, capture.codec()};
+    const auto commandThread = std::this_thread::get_id();
+    auto resolve = [commandThread](const std::filesystem::path& slot,
+                                   bool saving) -> std::expected<std::filesystem::path, std::string> {
+        if (saving || std::this_thread::get_id() == commandThread) {
+            return std::unexpected("Load slot must be resolved on the storage worker");
+        }
+        return slot;
+    };
+    TransferStorage storage{run, capture.codec(), resolve};
     const auto opened = finished(storage, checked(storage.loadPlanet(path))).run;
     checkTransfer(opened, 1);
     require(opened.origin && opened.origin->runIdentity == 1 && opened.runIdentity == 2,
