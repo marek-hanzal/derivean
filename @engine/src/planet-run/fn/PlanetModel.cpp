@@ -31,7 +31,7 @@ PlanetModel::Result describe(Snapshot state) {
 }
 
 PlanetModel::Result describeRefinement(const Snapshot& base, seededPlanet::Store::View sample,
-                                       simulation::gravity::GravityView field, PlanetQueue& queue) {
+                                       const simulation::gravity::GravityView& field, PlanetQueue& queue) {
     auto layers = refinedPlanetLayers(base, sample->matter);
     if (!layers) {
         return std::unexpected(std::move(layers.error()));
@@ -149,7 +149,7 @@ PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation:
             candidate.extents.size() > original.extents.size() + maximumAddedCompositionPoints) {
             return std::unexpected("Planet refinement must partition both sides of one composition interface");
         }
-        return describeRefinement(base, std::move(sample), std::move(*field), workers);
+        return describeRefinement(base, std::move(sample), *field, workers);
     }
 
     // The S09e no-flux projection copies its validated fields verbatim. Check the S04 inputs and S05 source
