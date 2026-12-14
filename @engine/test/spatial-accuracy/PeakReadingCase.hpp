@@ -25,5 +25,6 @@ inline constexpr double peakMassToleranceKilograms = 1e-10;
 void checkPeakIndexBoundary();
 void checkSpatialReadingNumerics();
 void checkPeakReadStability(const world::MatterView& source);
+void checkPeakAcceptance(const world::MatterView& source, double peakMeters);
 
 } // namespace derivean::engine::test::spatialAccuracy::fixtures

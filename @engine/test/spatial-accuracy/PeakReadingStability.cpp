@@ -80,14 +80,6 @@ double samplePeakDensity(const world::MatterView& view, double locationMeters) {
     return 0;
 }
 
-double sampleMaximum(const world::MatterView& view, unsigned divisions) {
-    double maximum = 0;
-    for (unsigned mark = 0; mark <= divisions; ++mark) {
-        maximum = std::max(maximum, samplePeakDensity(view, static_cast<double>(mark) / divisions));
-    }
-    return maximum;
-}
-
 double defaultApexBackgroundDensity(const world::MatterView& view) {
     constexpr world::Vector3Double apex{peakCoordinateMeters, 0.25, 0.5};
     const auto point = checked(world::readPosition(view, apex), "default discontinuity trace");
@@ -136,11 +128,17 @@ void checkPeakReadStability(const world::MatterView& source) {
     const auto before = authoritativeBits(*source->fields);
     const auto reference = stableReads(source);
     require(!source->fields->fieldGradients.empty(), "the stability check must exercise committed gradients");
-    compare(sampleMaximum(source, 4), 0, 0, "five coarse point samples (kg/m^3)");
-    compare(sampleMaximum(source, 100), 2, peakDensityToleranceKilogramsPerCubicMeter,
-            "101 dense point samples (kg/m^3)");
+    checkPeakAcceptance(source, peakCoordinateMeters);
     require(readBits(stableReads(source)) == readBits(reference),
-            "densifying observation changed bitwise results on the same source");
+            "observation and evaluation changed bitwise results on the same source");
+
+    constexpr double movedPeakMeters = 0.62;
+    const auto moved = checked(world::makeMatterView(peakInputs(movedPeakMeters, {}), peakRevision, peakLayout(0.25)),
+                               "commit moved peak for acceptance");
+    const auto movedBits = authoritativeBits(*moved->fields);
+    checkPeakAcceptance(moved, movedPeakMeters);
+    require(authoritativeBits(*moved->fields) == movedBits,
+            "the moved peak's stored fields changed with observation or evaluation");
 
     const auto finer = checked(world::rebuildIndex(source, peakLayout(0.125)), "rebuild peak index");
     require(finer->entries.size() != source->entries.size() && finer->fields == source->fields &&
@@ -172,8 +170,7 @@ void checkPeakReadStability(const world::MatterView& source) {
     parallel.get();
     require(authoritativeBits(*source->fields) == before && authoritativeBits(*finer->fields) == before,
             "reading or reindexing mutated persisted field columns");
-    std::printf(
-        "peak stability | 5/101 point samples, %zu/%zu index references, reversed input, two concurrent readers\n",
-        source->entries.size(), finer->entries.size());
+    std::printf("peak stability | %zu/%zu index references, reversed input, two concurrent readers\n",
+                source->entries.size(), finer->entries.size());
 }
 } // namespace derivean::engine::test::spatialAccuracy::fixtures
