@@ -35,11 +35,36 @@ void checkOverhang(int& failures) {
     }
     requireSimulationCondition(failures, !readPosition(view, ray.crossings.front().positionMeters).value().material,
                                "S01 fixed position at the upper face is vacuum");
+    requireSimulationCondition(failures, !readRadialDepth(view, reference, {0.5, 0.5, 1}).value(),
+                               "an excluded upper face has no fixed-position depth despite the ray hit");
+    const Vector3Double underside{0.5, 0.5, 0.75};
+    const auto entry = readSurfaceRay(view, underside, {0, 0, 1}).value();
+    requireSimulationCondition(failures,
+                               entry.crossings.size() == 2 && entry.crossings.front().entering &&
+                                   entry.crossings.front().distanceMeters == 0 &&
+                                   entry.crossings.back().distanceMeters == 0.25 &&
+                                   readRadialDepth(view, reference, underside).value().value() == 0,
+                               "an S01-owned entry at the origin has zero depth despite 0.25 m of matter outward");
+    const Vector3Double bottom{0.5, 0.5, 0};
+    const auto exit = readSurfaceRay(view, bottom, {0, 0, -1}).value();
+    requireSimulationCondition(failures,
+                               exit.crossings.size() == 1 && !exit.crossings.front().entering &&
+                                   exit.crossings.front().distanceMeters == 0 &&
+                                   readRadialDepth(view, reference, bottom).value().value() == 0,
+                               "an S01-owned exit at the origin has zero depth with vacuum immediately outward");
     requireSimulationCondition(failures, !readRadialDepth(view, reference, {0.5, 0.5, 0.5}).value(),
                                "gap has no depth");
     requireSimulationNear(failures, "depth to the upper face of the overhang",
                           readRadialDepth(view, reference, {0.5, 0.5, 0.8125}).value().value(), 0.1875, 1e-14, "m");
+    for (std::size_t point = 0; point < 6; ++point) {
+        layers[point].components = {{0, 15 * 375}};
+    }
     const auto other = makeMatterView(layers, 1, controlLayout).value();
+    const auto shifted = measureSurfaceReference(other).value();
+    requireSimulationNear(failures, "outward depth ends at first gap under the overhang",
+                          readRadialDepth(other, shifted, {0.5, 0.5, 0.2}).value().value(), 0.05, 1e-14, "m");
+    requireSimulationCondition(failures, shifted.radiusMeters == reference.radiusMeters,
+                               "changing mass alone leaves the occupied volume unchanged");
     requireSimulationCondition(failures, !readRadialDepth(other, reference, {0.5, 0.5, 0.5}),
                                "matching revision number cannot identify another inventory");
 }
@@ -106,6 +131,32 @@ void checkContacts(int& failures) {
     }
 }
 
+void checkRounding(int& failures) {
+    auto points = separatedLayers(true);
+    for (auto& point : points) {
+        for (auto& vertex : point.extent.cornersMeters) {
+            vertex.coordinateX += 1;
+        }
+    }
+    const auto view = makeMatterView(points, 1, controlLayout).value();
+    const auto entry = [&](double start, double rise) {
+        const auto ray = readSurfaceRay(view, {0, start, 0.25}, {2, rise, 0}).value();
+        return ray.crossings.at(0).positionMeters.coordinateY;
+    };
+    // At X = 1 m the exact displacement is half the rise. The even neighbour lies on either side.
+    constexpr double spacing = 0x1p-53;
+    requireSimulationCondition(failures,
+                               entry(0.5, spacing) == 0.5 && entry(0.5 + spacing, spacing) == 0.5 + 2 * spacing,
+                               "round exact midpoint to even in both directions");
+    constexpr double smallest = std::numeric_limits<double>::denorm_min();
+    requireSimulationCondition(failures, entry(0, smallest) == 0 && entry(0, 3 * smallest) == 2 * smallest,
+                               "subnormal coordinates retain the smallest binary64 spacing");
+    const auto tiny = readSurfaceRay(view, {0, 0.25, 0.25}, {smallest, 0, 0}).value();
+    const auto huge = readSurfaceRay(view, {0, 0.25, 0.25}, {std::numeric_limits<double>::max(), 0, 0}).value();
+    requireSimulationCondition(failures, tiny.crossings.size() == 2 && tiny.crossings == huge.crossings,
+                               "ray parameters may overflow or underflow while both metric endpoints are exact");
+}
+
 void checkInvalidQueries(int& failures) {
     const auto empty = makeMatterView({}, 1, controlLayout).value();
     const auto infinity = std::numeric_limits<double>::infinity();
@@ -125,6 +176,7 @@ int runSurfaceRayTests() {
     int failures = 0;
     checkInvalidQueries(failures);
     checkOverhang(failures);
+    checkRounding(failures);
     checkNarrowGap(failures);
     checkContacts(failures);
     return failures;

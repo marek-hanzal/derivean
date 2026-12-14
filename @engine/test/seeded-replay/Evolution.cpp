@@ -1,4 +1,5 @@
 #include "Evolution.hpp"
+#include "SameMaterial.hpp"
 #include "calculation-acceptance/Expect.hpp"
 #include "gravity/fn/Gravity.hpp"
 #include "hydrostatic-graph/HeatGraph.hpp"
@@ -109,25 +110,10 @@ void compareThermodynamics(const world::MaterialFields& first, const world::Mate
     };
     const auto reference = recover(first);
     const auto replay = recover(second);
-    const auto sameComponent = [](const auto& left, const auto& right) {
-        return left.component == right.component && left.solidMassKilograms == right.solidMassKilograms &&
-               left.liquidMassKilograms == right.liquidMassKilograms &&
-               left.solidVolumeCubicMeters == right.solidVolumeCubicMeters &&
-               left.liquidVolumeCubicMeters == right.liquidVolumeCubicMeters &&
-               left.specificInternalEnergyJoulesPerKilogram == right.specificInternalEnergyJoulesPerKilogram;
-    };
     require(reference.size() == first.extents.size() && replay.size() == reference.size(),
             "S08 replay lost material states");
     for (std::size_t point = 0; point < reference.size(); ++point) {
-        const auto& left = reference[point];
-        const auto& right = replay[point];
-        require(left.purpose == right.purpose && left.pressurePascals == right.pressurePascals &&
-                    left.temperatureKelvin == right.temperatureKelvin &&
-                    left.densityKilogramsPerCubicMeter == right.densityKilogramsPerCubicMeter &&
-                    left.volumeCubicMeters == right.volumeCubicMeters &&
-                    left.internalEnergyJoules == right.internalEnergyJoules &&
-                    left.specificEntropyJoulesPerKilogramKelvin == right.specificEntropyJoulesPerKilogramKelvin &&
-                    std::ranges::equal(left.components, right.components, sameComponent),
+        require(sameMaterial(reference[point], replay[point]),
                 std::format("S08 replay changed S04 state at point {}", point));
     }
 }

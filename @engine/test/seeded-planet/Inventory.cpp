@@ -8,7 +8,6 @@
 #include <cstdio>
 
 namespace derivean::engine::test::seededStudy {
-namespace {
 namespace thermal = simulation::thermodynamics;
 using Reference = boost::multiprecision::cpp_dec_float_100;
 
@@ -17,6 +16,8 @@ initialPlanet::Balance totals(const world::MaterialFields& matter, double gravit
     Reference metal{}, rock{}, energy{};
     for (const auto& component : matter.components) {
         require(component.kilograms >= 0 && std::isfinite(component.kilograms), "invalid S01 stock in kg");
+        require(component.component == thermal::ironComponent || component.component == thermal::forsteriteComponent,
+                "unexpected component in the dry planet");
         (component.component == thermal::ironComponent ? metal : rock) += component.kilograms;
     }
     for (const double joules : matter.internalEnergyJoules) {
@@ -26,6 +27,7 @@ initialPlanet::Balance totals(const world::MaterialFields& matter, double gravit
     return {metal.convert_to<double>(), rock.convert_to<double>(), energy.convert_to<double>(), gravityJoules};
 }
 
+namespace {
 void comparePhase(const thermal::ComponentPhases& actual, const thermal::ComponentPhases& expected,
                   std::string_view location) {
     require(actual.component == expected.component && actual.solidMassKilograms == expected.solidMassKilograms &&

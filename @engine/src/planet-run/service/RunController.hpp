@@ -1,6 +1,7 @@
 #pragma once
 #include "planet-run/fn/CheckConfiguration.hpp"
 #include "planet-run/fn/ComputeBoundary.hpp"
+#include "planet-run/schema/StepInput.hpp"
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -59,21 +60,24 @@ template <class Model> class RunController final {
         return {};
     }
 
-    [[nodiscard]] CommandResult advance(std::uint64_t steps) {
+    [[nodiscard]] CommandResult advance(const StepInput& steps) {
+        if (steps.value <= 0) {
+            return std::unexpected("Jump requires a positive step count");
+        }
         const std::lock_guard lock(mutex);
         if (!status.snapshot) {
             return std::unexpected("No committed planet");
         }
-        const auto target = simulation::time::deepTimeTarget(status.snapshot->sample->time, steps);
+        const auto target = simulation::time::deepTimeTarget(status.snapshot->sample->time, steps.value);
         if (!target) {
             return std::unexpected("Jump requires Deep Time");
         }
         return setTarget(*target);
     }
 
-    [[nodiscard]] CommandResult runTo(std::uint64_t targetStep) {
+    [[nodiscard]] CommandResult runTo(const StepInput& targetStep) {
         const std::lock_guard lock(mutex);
-        return setTarget(targetStep);
+        return setTarget(targetStep.value);
     }
 
     [[nodiscard]] CommandResult pause() {
@@ -119,7 +123,7 @@ template <class Model> class RunController final {
     CommandResult advanceDayTime(std::floating_point auto) = delete;
 
   private:
-    CommandResult setTarget(std::uint64_t targetStep) {
+    CommandResult setTarget(const boost::multiprecision::cpp_int& targetStep) {
         if (status.phase != Phase::paused && status.phase != Phase::failed) {
             return std::unexpected("Wait for a paused planet before changing the target");
         }
@@ -129,7 +133,7 @@ template <class Model> class RunController final {
         if (targetStep <= status.snapshot->sample->time.step || targetStep > status.configuration.stepCount) {
             return std::unexpected("Target must be ahead of the committed step and within the step count");
         }
-        status.targetStep = targetStep;
+        status.targetStep = static_cast<std::uint64_t>(targetStep);
         schedule();
         return {};
     }

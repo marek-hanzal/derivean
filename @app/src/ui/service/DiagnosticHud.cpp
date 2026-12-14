@@ -6,8 +6,10 @@
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/Event.h>
+#include <RmlUi/Core/ScrollTypes.h>
 #include <cmath>
 #include <cstdio>
+#include <format>
 #include <string>
 
 namespace derivean::application::ui {
@@ -68,6 +70,8 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
     }
     context_->SetDensityIndependentPixelRatio(displayDensityScale_);
 
+    // A paused planet redraws on input only, so a wheel tick must finish scrolling in one update.
+    context_->SetDefaultScrollBehavior(Rml::ScrollBehavior::Instant, 1);
     document_ = context_->LoadDocument(documentPath);
     if (document_ == nullptr) {
         std::fprintf(stderr, "[interface] Failed to load embedded %s.\n", documentPath);
@@ -75,6 +79,9 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
         return false;
     }
     const auto* driver = SDL_GetGPUDeviceDriver(graphicsDevice.deviceHandle());
+    label(*document_, "setupSystem",
+          std::format("Graphics driver   {}     /     Local MCP   {}", driver ? driver : "Unknown",
+                      localControl ? "Listening" : "Off"));
     label(*document_, "renderer", driver ? driver : "Unknown");
     label(*document_, "connection", localControl ? "Listening" : "Off");
     if (interactive_) {

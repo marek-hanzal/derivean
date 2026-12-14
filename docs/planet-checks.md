@@ -21,3 +21,23 @@ The worker blocks inside a selected model call. The test reader can then observe
 The arguments select seed, surface refinements, total steps, target step and planet coordinates X, Y, Z in metres. This example uses [S08 site A](seeded-display.md). The [query](../@engine/test/planet-view/QueryPlanet.cpp) starts the production run, waits for the requested boundary and prints one JSON object. Compare the top-level measurements with `game_query.reading` on a separately started run with the same configuration, step, revision and coordinates. Run identities are local to the two processes. The 64-bit integers are decimal strings. The exact seconds and Julian years are reduced rational strings.
 
 [Direct measurements](../@engine/test/planet-view/DirectReading.cpp) bypass the view, renderer and application. They use S01 position ownership and component masses, the committed S04 mixture and phases, S05 acceleration at that position, and the retained [surface reference](surface-height.md). Vacuum has null material and depth values. A fixed coordinate at a rounded boundary can have different ownership from a surface pick with its one-sided ray. Compare identical query types.
+
+## Whole-planet histories
+
+```sh
+.out/engine/derivean-engine-tests --planet-history
+```
+
+This opt-in test retains the year-zero sample and each of the first six steps. The [recorder](../@engine/test/planet-run/CheckPlanetHistory.cpp) delegates to the production model inside the run controller. A new call must use exactly the preceding result as its base. Each requested stop must expose the same handle. This captures intermediate results even if a reader never saw them on screen.
+
+For seed 42, four shells, refinement 1 and eight steps, compare a direct target of 5 with +5 from zero, +2/+2/+1 and five +1 commands. Follow each route with +1. At every boundary the [inventory comparison](../@engine/test/planet-run/PlanetInventory.cpp) checks the revision and exact clock, all S01 fields and index data, the continuation, shell map, surface reference, every S04 state and constituent phase, and every S05 mass and mechanical result. It also checks rest momentum and recomputes the [S08 totals](seeded-checks.md) at 100 decimal digits. The same-grid replay comparisons use exact equality. The independent prescribed mass checks use the S08 relative allowance of 16 binary64 epsilons.
+
+The test compares year zero for seeds 42 and 43 to the S08 initializer with a separate store and one worker. It runs the 16-step clock on 800 volumes and checks 200 and 3,200 volumes on their own grids. Each retains its own initial inventory while the graph has no law producing transfers. The short 10 J control above tests nontrivial changes.
+
+A separate production run starts at step 2, takes +1 and +2, runs to 7, then requests +5. The final Deep Time clock must still be exactly 4,568,000,000 Julian years. Explicit Day Time entry preserves the same matter handle. Each of 128 subsequent intervals adds exactly 1/128 s and one revision. Every accepted state is compared against the end of Deep Time.
+
+The [short view control](../@engine/test/planet-view/ViewControls.cpp) uses two S01 layers with no S04 measurements. A surface pick has zero depth, four ordered crossings, measured zero iron and no phase fraction. A position in the gap has negative height, no depth and a gravitational field. References and gravity from an unrelated inventory must fail even at the same revision number.
+
+## Step input regression
+
+[The shared input check](../@engine/test/planet-run/CheckStepInputs.hpp) exercises the paused controller at step 2 of 8 and at step 3 of 18,446,744,073,709,551,615. It requires a diagnostic and unchanged target, run, sample, clock and revision after `advance(-1)`, `advance(0)` and `runTo(-1)`. The large count makes an accidental conversion of −1 into an unsigned target observable. Compile-time checks require both commands to accept signed integers and unsigned 64-bit counts, and exclude boolean and floating-point arguments. The history test repeats the step 2 case with seed 42 on 200 and 800 volumes.

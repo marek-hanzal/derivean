@@ -10,11 +10,21 @@ TransferModel::Result TransferModel::initialize(Configuration configuration, std
         require(cancellation.stop_requested(), "superseded initialization never received cancellation");
         // Even a model returning a late success must not supersede its replacement.
     }
-    if (failInitialization && failInitialization->load()) {
+    const auto fault = initializationFault ? initializationFault->load() : InitializationFault::none;
+    if (fault == InitializationFault::failure) {
         return std::unexpected("controlled initialization failure");
     }
-    const auto time = simulation::time::deepTimeBoundary(0, configuration.stepCount).value();
-    TransferStore store{samples::startEvent(time)};
+    const auto time =
+        simulation::time::deepTimeBoundary(fault == InitializationFault::wrongTime ? 1 : 0, configuration.stepCount)
+            .value();
+    auto sample = samples::startEvent(time);
+    if (fault == InitializationFault::wrongRevision) {
+        sample.matter =
+            checked(world::makeMatterView(simulation::test::separatedLayers(), 2, simulation::test::controlLayout));
+    } else if (fault == InitializationFault::staleRun) {
+        --runIdentity;
+    }
+    TransferStore store{std::move(sample)};
     history.push_back(store.read());
     return std::make_shared<const Snapshot>(runIdentity, history.back());
 }

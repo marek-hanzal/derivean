@@ -1,6 +1,8 @@
 #include "CheckPlanetRun.hpp"
+#include "CheckStepInputs.hpp"
 #include "TransferModel.hpp"
 #include "calculation-samples/EventMatter.hpp"
+#include "planet-view/ViewChecks.hpp"
 #include <cstdio>
 #include <limits>
 
@@ -150,8 +152,8 @@ void checkCompetingRequests() {
 
 void checkInvalidAndLargeInputs() {
     History history;
-    std::atomic<bool> fail{false};
-    TransferRun run{TransferModel{history, nullptr, nullptr, nullptr, &fail}};
+    std::atomic<InitializationFault> fault{InitializationFault::none};
+    TransferRun run{TransferModel{history, nullptr, nullptr, nullptr, &fault}};
     reject(run.advance(1), "jump without a world");
     reject(run.start({.stepCount = 0}), "zero steps");
     require(run.read().phase == Phase::empty && !run.read().snapshot, "invalid start created a world");
@@ -159,6 +161,7 @@ void checkInvalidAndLargeInputs() {
     accept(run.start(wide));
     const auto before = settled(run);
     requireBoundary(before, 3, 3);
+    checkStepInputs(run);
     require(before.configuration == wide &&
                 checked(planetRun::ageYears(maximumInteger - 1, maximumInteger)) * maximumInteger ==
                     ExactSeconds{4'568'000'000} * (maximumInteger - 1),
@@ -170,14 +173,18 @@ void checkInvalidAndLargeInputs() {
     reject(run.advanceDayTime(1), "Day Time interval during generation");
     require(run.read().snapshot == before.snapshot && run.read().configuration == wide,
             "invalid input replaced the committed planet");
-    fail.store(true);
-    accept(run.start({.targetStep = 2}));
-    const auto failed = settled(run, Phase::failed);
-    require(!failed.snapshot && failed.runIdentity != before.runIdentity && failed.targetStep == 2,
-            "failed creation reused the former planet");
-    fail.store(false);
+    for (auto invalid : {InitializationFault::failure, InitializationFault::staleRun,
+                         InitializationFault::wrongRevision, InitializationFault::wrongTime}) {
+        fault.store(invalid);
+        accept(run.start({.targetStep = 2}));
+        const auto failed = settled(run, Phase::failed);
+        require(!failed.snapshot && failed.runIdentity != before.runIdentity && failed.targetStep == 2,
+                "failed or inconsistent publication exposed a planet");
+    }
+    fault.store(InitializationFault::none);
     accept(run.resume());
     requireBoundary(settled(run), 2, 2);
+    checkStepInputs(run);
     accept(run.advance(maximumInteger));
     requireBoundary(settled(run), 8, 8);
     reject(run.advance(1), "jump at final boundary");
@@ -198,7 +205,8 @@ bool checkPlanetControls() try {
     }
     checkCompetingRequests();
     checkInvalidAndLargeInputs();
-    std::puts("S09 | transfer 950/150 J at 5, 940/160 J at 6, pause, failure, retry and replacement PASS");
+    checkViewControls();
+    std::puts("S09 | transfer 950/150 J at 5, 940/160 J at 6, pause, retry, replacement and gaps PASS");
     return true;
 } catch (const std::exception& failure) {
     std::fprintf(stderr, "S09 controls failed | %s\n", failure.what());

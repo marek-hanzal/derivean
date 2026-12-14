@@ -44,7 +44,7 @@ void checkSurface(Graphics& graphics, const Source& source, std::vector<State>& 
     require(pixel(lit, centerColumn, centerRow - 35)[2] > 170, "missing reflection from the −X face");
     compareImages(dark, draw(graphics, prepare()));
 
-    // Zoom into the heat source, switch inventory with the same revision, then invalidate the optical state.
+    // Zoom into the gap, switch inventory at the same revision, then invalidate the optical state.
     projection.camera.heightMeters *= 0.25;
     projection.camera.widthMeters *= 0.25;
     const auto zoomed = draw(graphics, prepare());

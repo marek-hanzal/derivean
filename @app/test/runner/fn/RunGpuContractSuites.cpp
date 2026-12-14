@@ -26,6 +26,7 @@ constexpr GpuContractSuite suites[]{
     {"desktop", "desktop", runDeviceContract<verifyDesktop>},
     {"globe", "globe", runDeviceContract<verifyGlobe>},
     {"globe-occlusion", "globeOcclusion", runDeviceContract<verifyGlobeOcclusion>},
+    {"dry-basin", "dryBasin", runDeviceContract<verifyDryBasin>},
 };
 
 } // namespace
