@@ -1,7 +1,8 @@
 #include "ui/LocalTerrainDesktopTests.hpp"
 
 #include "ui/Player.hpp"
-#include "voxel-view/schema/Projection.hpp"
+#include "voxel-stream/schema/Frame.hpp"
+#include "voxel-view/fn/VoxelView.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <cmath>
 
@@ -24,6 +25,46 @@ void waitForLocalTerrain(const Player& player) {
         SDL_Delay(2);
     }
     throw std::runtime_error("local terrain did not become ready");
+}
+
+void verifySilhouettePick(const Player& player) {
+    namespace voxelView = engine::voxelView;
+    using engine::voxelCollision::CollisionStatus;
+    waitForLocalTerrain(player);
+    const auto& frame = player.update();
+    const auto& terrain = localFrame(frame);
+    require(terrain.terrain && terrain.terrain->collision, "ready local terrain is missing collision geometry");
+    const auto& projection = *terrain.projection;
+    const auto* collision = terrain.terrain->collision.get();
+    const auto width = projection.widthPixels;
+    const auto height = projection.heightPixels;
+
+    // Find a pixel at the side-view outline whose center is covered and top-left corner is empty.
+    for (auto column = width / 3; column < 2 * width / 3; column += width / 12) {
+        for (auto row = height / 4; row < 3 * height / 4; ++row) {
+            const auto center = voxelView::pick(voxelView::pixelRay(projection, column, row).value(), collision).matter;
+            if (!center.contact) {
+                continue;
+            }
+            const double horizontal = static_cast<double>(column) / width;
+            const double vertical = static_cast<double>(row) / height;
+            const auto corner =
+                voxelView::pick(voxelView::cameraRay(projection, horizontal, vertical).value(), collision);
+            if (corner.matter.status != CollisionStatus::clear) {
+                continue;
+            }
+
+            player.click(static_cast<float>(frame.viewport.x) + column, static_cast<float>(frame.viewport.y) + row);
+            const auto& picked = localFrame(player.update()).selection;
+            require(picked && picked->voxel == center.contact->voxel,
+                    std::format("desktop click on silhouette pixel ({}, {}) missed its covered center", column, row));
+            const auto continuous = player.planet.pickLocalTerrain(horizontal, vertical);
+            require(!continuous && continuous.error() == "No visible voxel at that location.",
+                    "the continuous local ray at the empty pixel corner did not miss");
+            return;
+        }
+    }
+    throw std::runtime_error("side-view fixture has no pixel with a covered center and empty corner");
 }
 
 void verifyHelpBlocksLocalTerrain(const Player& player) {
@@ -111,6 +152,7 @@ void verifyLocalTerrainDesktop(const Player& player) {
         world::subtractVectors(terrain.focusMeters, entry.status.snapshot->reference.centerOfMassMeters));
     require(std::abs(world::computeDotProduct(sideTerrain.projection->towardCamera, outward)) < 1e-8,
             "four downward arrow steps from the initial orbit did not reach a side view");
+    verifySilhouettePick(resized);
 
     resized.key(SDLK_RIGHT, false, SDL_KMOD_SHIFT);
     const auto panned = resized.update();
