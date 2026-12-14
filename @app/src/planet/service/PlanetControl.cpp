@@ -102,9 +102,10 @@ PlanetControl::Result PlanetControl::setSection(double angleRadians) {
     if (!section) {
         return std::unexpected(section.error());
     }
-    auto next = view_;
-    next.section = *section;
-    return setView(next);
+    // A drag can deliver many valid angles before one draw. Project and measure only the final angle.
+    view_.section = *section;
+    prepared_.reset();
+    return {};
 }
 
 PlanetControl::Result PlanetControl::setDepth(double depthMeters) {
