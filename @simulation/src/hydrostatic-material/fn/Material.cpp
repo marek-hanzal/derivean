@@ -32,13 +32,21 @@ MaterialRecoveryError pointFailure(std::size_t point, std::span<const world::Com
 }
 } // namespace
 
-std::expected<MaterialResponse, ThermodynamicError> evaluateMaterial(const MaterialRequest& request) try {
+std::expected<ThermodynamicState, ThermodynamicError> evaluateMaterialState(const MaterialRequest& request) try {
     // S04 applies any phase constraints to the entire shell, including its total internal energy in joules.
-    const auto state = thermodynamics::evaluateAtPressureAndTemperature(
+    return thermodynamics::evaluateAtPressureAndTemperature(
         request.components, componentLaws(), request.pressurePascals, request.temperatureKelvin, request.constraints,
         thermodynamics::EvaluationPurpose::occupiedVolume);
+} catch (const std::bad_alloc&) {
+    return std::unexpected(ThermodynamicError{ThermodynamicFailure::numericalFailure, "Material allocation failed"});
+} catch (const std::length_error&) {
+    return std::unexpected(ThermodynamicError{ThermodynamicFailure::numericalFailure, "Material storage exhausted"});
+}
+
+std::expected<MaterialResponse, ThermodynamicError> evaluateMaterial(const MaterialRequest& request) {
+    auto state = evaluateMaterialState(request);
     if (!state) {
-        return std::unexpected(state.error());
+        return std::unexpected(std::move(state.error()));
     }
     const double massKilograms = world::componentMassKilograms(request.components);
     const MaterialResponse response{state->volumeCubicMeters / massKilograms,
@@ -50,10 +58,6 @@ std::expected<MaterialResponse, ThermodynamicError> evaluateMaterial(const Mater
                                                   "Unrepresentable shell volume in m³/kg or energy in J/kg"});
     }
     return response;
-} catch (const std::bad_alloc&) {
-    return std::unexpected(ThermodynamicError{ThermodynamicFailure::numericalFailure, "Material allocation failed"});
-} catch (const std::length_error&) {
-    return std::unexpected(ThermodynamicError{ThermodynamicFailure::numericalFailure, "Material storage exhausted"});
 }
 
 std::expected<std::vector<ThermodynamicState>, MaterialRecoveryError> recoverMaterialStates(
