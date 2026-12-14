@@ -90,6 +90,15 @@ void checkFlightPublication() {
     const auto repeated = settle(terrain, snapshot, camera);
     require(repeated == distant, "paused image was republished");
     const auto next = sample(2);
+    terrain.update(next, {0, 0, 2880, 900}, camera);
+    auto restricted = *distant->flight;
+    restricted.viewport = {0, 0, 2880, 900};
+    restricted.tangentHalfVertical *= 0.5;
+    const auto resizing = terrain.frame();
+    require(resizing && resizing->phase == LocalTerrainPhase::stale && resizing->requestedRevision == 2 &&
+                resizing->snapshot == snapshot && resizing->flight == restricted &&
+                resizing->flightTerrain == distant->flightTerrain && resizing->flightSurface == distant->flightSurface,
+            "a wider viewport exposed unselected rays or mixed the waiting revision into the held image");
     const auto unchanged = settle(terrain, next, camera);
     require(unchanged->flightTerrain->regions == distant->flightTerrain->regions,
             "confirmed unchanged material lost shared exterior products");
