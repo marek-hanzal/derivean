@@ -94,7 +94,7 @@ void checkHotMixture(int& failures, std::span<const ComponentLaw> laws) {
                                 world::ComponentMass{forsteriteComponent, 1. - iron}};
         const auto reference =
             evaluateAtPressureAndTemperature(masses, laws, 0, 2400., {}, EvaluationPurpose::condensedReference).value();
-        for (double pressure : {27.246e9, 84.013e9, 125.787e9, 148.540e9}) {
+        for (double pressure : {15.520e9, 27.246e9, 31.219e9, 84.013e9, 125.787e9, 148.540e9}) {
             const auto state =
                 evaluateAtPressureAndEntropy(masses, laws, pressure, reference.specificEntropyJoulesPerKilogramKelvin)
                     .value();
