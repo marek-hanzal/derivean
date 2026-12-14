@@ -29,21 +29,22 @@ PlanetControl::Result PlanetControl::start(engine::planetRun::Configuration conf
     return result;
 }
 
-PlanetControl::Result PlanetControl::advance(std::uint64_t steps) {
+PlanetControl::Result PlanetControl::advance(const engine::planetRun::StepInput& steps) {
     if (!matchesScreen(presented(), read())) {
         return std::unexpected("Wait for a paused planet on screen.");
     }
     return run_.advance(steps);
 }
 
-PlanetControl::Result PlanetControl::advance(std::uint64_t steps, std::uint64_t runIdentity, std::uint64_t revision) {
+PlanetControl::Result PlanetControl::advance(const engine::planetRun::StepInput& steps, std::uint64_t runIdentity,
+                                             std::uint64_t revision) {
     if (!matchesBoundary(read(), runIdentity, revision)) {
         return std::unexpected("The requested planet boundary is no longer paused. Read the current step.");
     }
     return run_.advance(steps);
 }
 
-PlanetControl::Result PlanetControl::runTo(std::uint64_t targetStep) {
+PlanetControl::Result PlanetControl::runTo(const engine::planetRun::StepInput& targetStep) {
     return run_.runTo(targetStep);
 }
 
