@@ -5,6 +5,7 @@
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "terrain-detail/TerrainControls.hpp"
 #include "terrain-stream/fn/SurfaceReuse.hpp"
+#include "voxel-render/fn/VoxelFaceStorage.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
 #include "voxel-stream/fn/Source.hpp"
 #include <chrono>
@@ -65,8 +66,7 @@ void measure(LocalTerrainControl& terrain, const LocalTerrainControl::Snapshot& 
     std::size_t reused = 0, changedBytes = 0, pageBytes = 0;
     for (const auto& page : frame->flightTerrain->pages) {
         const auto& appearance = *page.appearance;
-        const auto bytes = appearance.faces.size() * sizeof(render::VoxelFaceInstance) +
-                           appearance.materialTexels.size() * sizeof(float);
+        const auto bytes = render::faceStorage(appearance).size() + appearance.materialTexels.size() * sizeof(float);
         pageBytes += bytes;
         if (cached.contains(page.appearance.get())) {
             ++reused;

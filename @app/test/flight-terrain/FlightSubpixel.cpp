@@ -1,0 +1,245 @@
+#include "flight-terrain/FlightSubpixel.hpp"
+#include "flight-terrain/FlightControls.hpp"
+#include "material/fn/BlackbodyRadiation.hpp"
+#include "surface-height/fn/SurfaceHeight.hpp"
+#include "voxel-material/constant/VoxelAppearance.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <limits>
+
+namespace derivean::application::test::flightTerrain {
+namespace {
+using Source = engine::voxelStream::Source;
+constexpr render::VoxelLighting emissionOnly{0, {0, -1, 0}, 10000};
+constexpr int middle = drawable.widthPixels / 2;
+constexpr int row = drawable.heightPixels / 2 - 1;
+constexpr int radius = 3;
+using Strip = std::array<double, 2 * radius>;
+
+Source scene(unsigned revision, std::optional<double> centerPixels) {
+    // At focal length 256 px the near face of this 19.2 m cube covers 0.6 x 0.6 px.
+    // The colder slab spans [0.4,1.6] px at its near face. Both are solid S01 volumes.
+    ControlPoints points;
+    addBox(points, {6.4, 4096, -16}, {25.6, 4100, 32});
+    engine::test::voxelControl::assignIron(points, 1800);
+    if (centerPixels) {
+        ControlPoints cube;
+        const double centerMeters = *centerPixels * 32;
+        addBox(cube, {centerMeters - 9.6, 8192, 6.4}, {centerMeters + 9.6, 8211.2, 25.6});
+        engine::test::voxelControl::assignIron(cube, 2700);
+        points.append_range(cube);
+    }
+    const world::SpatialLayout layout{{{-1024, 0, -1024}, {1024, 9216, 1024}}, 1024, 256};
+    const auto matter = checked(world::makeMatterView(points, revision, layout));
+    return {{517, revision, simulation::time::deepTimeBoundary(revision, 128).value()},
+            matter,
+            engine::test::voxelControl::ironColumn(matter)};
+}
+
+// Linear sRGB relative luminance, IEC 61966-2-1 and BT.709 (docs/credits.md).
+double luminance(double red, double green, double blue) {
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+}
+
+double fullPixel(const simulation::thermodynamics::ThermodynamicState& state) {
+    // Pure iron, no reflection. Apply the documented peak response before area integration.
+    const auto& phases = state.components.at(0);
+    const auto iron =
+        std::ranges::find(render::voxelAppearances, phases.component, &render::VoxelComponentAppearance::component);
+    require(iron != render::voxelAppearances.end(), "missing subpixel iron profile");
+    const double liquid =
+        phases.liquidVolumeCubicMeters / (phases.solidVolumeCubicMeters + phases.liquidVolumeCubicMeters);
+    const double emissivity = std::lerp(iron->solid.emissivity, iron->liquid.emissivity, liquid);
+    const auto radiation = simulation::material::blackbodyRadiance(state.temperatureKelvin);
+    require(radiation.has_value(), "invalid subpixel thermal control");
+    const double red = std::max(0., radiation->redChannel * emissivity);
+    const double green = std::max(0., radiation->greenChannel * emissivity);
+    const double blue = std::max(0., radiation->blueChannel * emissivity);
+    return luminance(red, green, blue) /
+           (emissionOnly.halfResponseWattsPerSquareMeterSteradian + std::max({red, green, blue}));
+}
+
+Strip readStrip(const Image& image) {
+    const auto linear = [](int code) {
+        const double channel = code / 255.;
+        return channel <= 0.04045 ? channel / 12.92 : std::pow((channel + 0.055) / 1.055, 2.4);
+    };
+    Strip result{};
+    for (int column = 0; column < 2 * radius; ++column) {
+        const auto color = pixel(image, drawable.leftPixels + middle - radius + column, drawable.topPixels + row);
+        result[column] = luminance(linear(color[0]), linear(color[1]), linear(color[2]));
+    }
+    return result;
+}
+
+struct Reference {
+    Strip visible{};
+    Strip foreground{};
+    double hidden = 0;
+};
+
+Reference integrate(const Source& source, const FlightView& view, int subdivisions) {
+    Reference result;
+    const double weight = 1. / (subdivisions * subdivisions);
+    for (int column = 0; column < 2 * radius; ++column) {
+        for (int vertical = 0; vertical < subdivisions; ++vertical) {
+            for (int horizontal = 0; horizontal < subdivisions; ++horizontal) {
+                const auto ray = checked(engine::camera::cameraRay(
+                    view, (middle - radius + column + (horizontal + 0.5) / subdivisions) / drawable.widthPixels,
+                    (row + (vertical + 0.5) / subdivisions) / drawable.heightPixels));
+                const auto reading = checked(world::readSurfaceRay(source.matter, ray.originMeters, ray.direction));
+                if (reading.crossings.empty()) {
+                    continue;
+                }
+                const auto& first = reading.crossings.front();
+                require(first.entering, "subpixel camera inside control matter");
+                if (first.positionMeters.coordinateY >= 8192) {
+                    result.visible[column] += weight;
+                } else {
+                    result.foreground[column] += weight;
+                    if (reading.crossings.size() == 4) {
+                        result.hidden += weight;
+                    }
+                }
+            }
+        }
+    }
+    return result;
+}
+
+struct Signal {
+    double area = 0;
+    double center = 0;
+};
+
+Signal measure(const Strip& values) {
+    Signal signal;
+    for (int column = 0; column < 2 * radius; ++column) {
+        signal.area += values[column];
+        signal.center += (column - radius + 0.5) * values[column];
+    }
+    // Compare pixel-centre moments of both images. An empty footprint has no position.
+    signal.center = signal.area > 0 ? signal.center / signal.area : std::numeric_limits<double>::quiet_NaN();
+    return signal;
+}
+
+double difference(const Strip& first, const Strip& second) {
+    double sum = 0;
+    for (std::size_t column = 0; column < first.size(); ++column) {
+        sum += std::abs(first[column] - second[column]);
+    }
+    return sum;
+}
+} // namespace
+
+void checkSubpixel(GraphicsDevice& graphics) {
+    constexpr int turn = 16;
+    std::vector<Image> outward;
+    Image background{nullptr, SDL_DestroySurface};
+    std::optional<Coverage> coverage;
+    std::shared_ptr<const render::FlightTerrain> terrain;
+    Signal previous = measure({}), previousReference = measure({});
+    unsigned dropouts = 0, leaks = 0, reversals = 0;
+    double foregroundError = 0;
+    double minimumUncovered = 1, maximumUncovered = 0;
+    double worstArea = 0, worstPosition = 0, worstQuadrature = 0;
+    for (int frame = -1; frame <= 2 * turn + 1; ++frame) {
+        const int phase = turn - std::abs(frame - turn);
+        const auto center = phase < 0 ? std::nullopt : std::optional{phase * 0.25 - 2};
+        const auto source = scene(frame + 2, center);
+        coverage = checked(buildCoverage(source, coverage ? &*coverage : nullptr));
+        terrain = prepare(*coverage, nullptr, terrain.get());
+        auto view = side(*coverage, {});
+        view.tangentHalfVertical = drawable.heightPixels / 512.;
+        const auto coarse = integrate(source, view, 16);
+        const auto fine = integrate(source, view, 20);
+        const auto expected = measure(fine.visible);
+        const auto single = measure(integrate(source, view, 1).visible);
+        const double quadrature = difference(coarse.visible, fine.visible);
+        worstQuadrature = std::max(worstQuadrature, quadrature);
+        // All near-face edges lie on twentieth-pixel boundaries. Perspective adds under
+        // 2.3 * 19.2 / 8192 px horizontally and 0.8 * 19.2 / 8192 vertically, below half a cell.
+        requireNear(expected.area + fine.hidden, center ? 0.36 : 0, 1e-12,
+                    "S01 projected cube including hidden area (px^2)");
+        requireNear(measure(fine.foreground).area, 1.2, 1e-12, "S01 foreground coverage (px^2)");
+        auto image = renderImage(graphics, view, *terrain, emissionOnly);
+        if (!center) {
+            if (!background) {
+                background = std::move(image);
+                const double cold = fullPixel(source.material->at(0));
+                auto observed = readStrip(background);
+                for (auto& sample : observed) {
+                    sample /= cold;
+                }
+                foregroundError = difference(observed, fine.foreground);
+                std::printf("[flight-terrain] subpixel foreground observed/S01 %.5f/%.5f px^2\n",
+                            measure(observed).area, measure(fine.foreground).area);
+            } else {
+                requireSameImage(background, image);
+            }
+            continue;
+        }
+        const double hot = fullPixel(source.material->back());
+        // The moving volume only replaces vacuum in the first-crossing integral. Subtract
+        // the stationary foreground in linear light to isolate its visible contribution.
+        Strip observed = readStrip(image);
+        const Strip baseline = readStrip(background);
+        for (std::size_t column = 0; column < observed.size(); ++column) {
+            observed[column] = (observed[column] - baseline[column]) / hot;
+        }
+        const auto actual = measure(observed);
+        if (fine.hidden == 0) {
+            minimumUncovered = std::min(minimumUncovered, actual.area);
+            maximumUncovered = std::max(maximumUncovered, actual.area);
+        }
+        const double error = difference(observed, fine.visible);
+        worstArea = std::max(worstArea, error);
+        const double advance = actual.center - previous.center;
+        const double referenceAdvance = expected.center - previousReference.center;
+        if (expected.area > 0) {
+            if (!(actual.area > 0)) {
+                ++dropouts;
+            } else {
+                worstPosition = std::max(worstPosition, std::abs(actual.center - expected.center));
+                if (previousReference.area > 0 && previous.area > 0 && std::abs(referenceAdvance) > 0.25 &&
+                    advance * referenceAdvance <= 0) {
+                    ++reversals;
+                }
+            }
+        } else {
+            if (error != 0) {
+                ++leaks;
+            } else {
+                requireSameImage(background, image);
+            }
+        }
+        std::printf("[flight-terrain] subpixel revision %d x %.2f | area observed/S01 %.5f/%.5f hidden %.4f "
+                    "centre-only %.0f quadrature %.5f px^2 | centroid %.4f/%.4f dx %.4f/%.4f px | linear Y %.6f/%.6f\n",
+                    frame + 2, *center, actual.area, expected.area, fine.hidden, single.area, quadrature, actual.center,
+                    expected.center, advance, referenceAdvance, actual.area * hot, expected.area * hot);
+        previous = actual;
+        previousReference = expected;
+        if (frame == 2 || frame == 4) {
+            requireSameImage(image, renderImage(graphics, view, *terrain, emissionOnly));
+        }
+        if (frame <= turn) {
+            outward.push_back(std::move(image));
+        } else {
+            requireSameImage(outward[phase], image);
+        }
+    }
+    std::printf("[flight-terrain] subpixel | %u dropouts, %u leaks, %u stalled/reversed | worst area %.5f "
+                "quadrature %.5f px^2 position %.5f px | unoccluded range %.5f..%.5f px^2\n",
+                dropouts, leaks, reversals, worstArea, worstQuadrature, worstPosition, minimumUncovered,
+                maximumUncovered);
+    require(dropouts == 0 && leaks == 0 && reversals == 0, "subpixel visibility or direction disagrees with S01");
+    // Reserve one eighth of a pixel's area across the moving strip (one per static edge).
+    // This admits 0.25 or 0.4375 for 0.36, rejects half/double brightness and counts both
+    // omitted and misplaced light. Keep position error below the 0.25 px input increment.
+    requireNear(foregroundError, 0, 0.25, "subpixel foreground coverage at two edges (px^2)");
+    requireNear(worstArea, 0, 0.125, "subpixel absolute coverage error (px^2)");
+    requireNear(maximumUncovered - minimumUncovered, 0, 0.125, "subpixel modulation without occlusion (px^2)");
+    requireNear(worstPosition, 0, 0.2, "subpixel centroid error (px)");
+}
+} // namespace derivean::application::test::flightTerrain
