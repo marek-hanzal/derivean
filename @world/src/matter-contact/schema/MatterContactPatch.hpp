@@ -1,4 +1,5 @@
 #pragma once
+#include "matter-field/schema/MaterialFieldSample.hpp"
 #include "world-vector/schema/Vector3Double.hpp"
 #include <cstdint>
 #include <optional>
@@ -12,5 +13,8 @@ struct MatterContactPatch {
     Vector3Double positionMeters;
     Vector3Double outwardUnitNormal;
     double areaSquareMeters;
+    // Both traces are evaluated at the same exact area centroid, before the position is rounded.
+    MaterialFieldSample ownerState;
+    std::optional<MaterialFieldSample> oppositeState;
 };
 } // namespace derivean::world
