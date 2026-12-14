@@ -4,6 +4,7 @@
 #include "motion-graph/fn/MotionBoundary.hpp"
 #include "planet-diagnostics/fn/SumVector.hpp"
 #include "planet-motion/fn/MotionVelocities.hpp"
+#include "planet-motion/schema/MotionLimits.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include <cmath>
@@ -29,7 +30,8 @@ bool hasSource(const planetRun::Snapshot& snapshot) {
 bool validWork(const simulation::motion::MotionWork& work) {
     return std::isfinite(work.pressureWorkJoules) && std::isfinite(work.gravityWorkJoules) &&
            world::finitePosition(work.pressureImpulseKilogramMetersPerSecond) &&
-           world::finitePosition(work.gravityImpulseKilogramMetersPerSecond);
+           world::finitePosition(work.gravityImpulseKilogramMetersPerSecond) &&
+           world::finitePosition(work.gravityLoadImpulseKilogramMetersPerSecond);
 }
 } // namespace
 
@@ -107,6 +109,44 @@ std::expected<simulation::time::ExactSeconds, std::string_view> readMotionDurati
     return duration;
 }
 
+std::expected<simulation::motion::MotionBalance, std::string_view> readMotionBalance(
+    const planetRun::Snapshot& snapshot) {
+    if (auto duration = readMotionDuration(snapshot); !duration) {
+        return std::unexpected(duration.error());
+    }
+    const auto& balance = snapshot.motion->balance;
+    if (!std::isfinite(balance.internalEnergyChangeJoules) || !std::isfinite(balance.kineticEnergyChangeJoules) ||
+        !std::isfinite(balance.potentialEnergyChangeJoules) || !std::isfinite(balance.energyResidualJoules) ||
+        !std::isfinite(balance.energyExchangeJoules) || !std::isfinite(balance.energyAllowanceJoules) ||
+        !world::finitePosition(balance.momentumResidualKilogramMetersPerSecond) ||
+        !world::finitePosition(balance.angularMomentumResidualKilogramSquareMetersPerSecond) ||
+        !world::finitePosition(balance.centerOfMassResidualMeters)) {
+        return std::unexpected("nonfiniteMotionBalance");
+    }
+    // With no work the balance law uses a storage bound specific to the two endpoints.
+    const double exchange = balance.energyExchangeJoules;
+    const double allowance = balance.energyAllowanceJoules;
+    if (exchange < 0 || allowance < 0 ||
+        (exchange > 0 && allowance != simulation::motion::MotionLimits{}.maximumRelativeError * exchange)) {
+        return std::unexpected("invalidMotionEnergyAllowance");
+    }
+    if (std::abs(balance.energyResidualJoules) > allowance) {
+        return std::unexpected("motionEnergyResidualExceeded");
+    }
+    // With unchanged supports both reductions use the same signed endpoint sums. A remap
+    // starts the motion on different supports and has its own preceding conservation check.
+    const auto& interval = *snapshot.lastInterval;
+    if (!interval.counts.refinedParents && interval.endpointBalance) {
+        const auto& endpoints = *interval.endpointBalance;
+        if (balance.momentumResidualKilogramMetersPerSecond != endpoints.linearMomentumKilogramMetersPerSecond ||
+            balance.angularMomentumResidualKilogramSquareMetersPerSecond !=
+                endpoints.angularMomentumKilogramMetersSquaredPerSecond) {
+            return std::unexpected("inconsistentMotionMomentum");
+        }
+    }
+    return balance;
+}
+
 std::expected<simulation::motion::MotionWork, std::string_view> readOwnerWork(const planetRun::Snapshot& snapshot,
                                                                               std::size_t point) {
     if (auto duration = readMotionDuration(snapshot); !duration) {
@@ -137,6 +177,7 @@ std::expected<PlanetWork, std::string_view> readPlanetWork(const planetRun::Snap
     world::EndpointSum absoluteGravity;
     detail::VectorSum<world::EndpointSum> pressureImpulse;
     detail::VectorSum<world::EndpointSum> gravityImpulse;
+    detail::VectorSum<world::EndpointSum> gravityLoadImpulse;
     for (const auto& owner : work) {
         if (!validWork(owner)) {
             return std::unexpected("nonfiniteOwnerWork");
@@ -147,14 +188,17 @@ std::expected<PlanetWork, std::string_view> readPlanetWork(const planetRun::Snap
         world::accumulate(absoluteGravity, std::abs(owner.gravityWorkJoules));
         detail::accumulateVector(pressureImpulse, owner.pressureImpulseKilogramMetersPerSecond, 1);
         detail::accumulateVector(gravityImpulse, owner.gravityImpulseKilogramMetersPerSecond, 1);
+        detail::accumulateVector(gravityLoadImpulse, owner.gravityLoadImpulseKilogramMetersPerSecond, 1);
     }
     const PlanetWork result{{world::combined(pressure), world::combined(gravity),
-                             detail::combinedVector(pressureImpulse), detail::combinedVector(gravityImpulse)},
+                             detail::combinedVector(pressureImpulse), detail::combinedVector(gravityImpulse),
+                             detail::combinedVector(gravityLoadImpulse)},
                             world::combined(absolutePressure),
                             world::combined(absoluteGravity)};
     if (!std::isfinite(result.absolutePressureWorkJoules) || !std::isfinite(result.absoluteGravityWorkJoules) ||
         !world::finitePosition(result.total.pressureImpulseKilogramMetersPerSecond) ||
-        !world::finitePosition(result.total.gravityImpulseKilogramMetersPerSecond)) {
+        !world::finitePosition(result.total.gravityImpulseKilogramMetersPerSecond) ||
+        !world::finitePosition(result.total.gravityLoadImpulseKilogramMetersPerSecond)) {
         return std::unexpected("nonfiniteTotalWork");
     }
     return result;

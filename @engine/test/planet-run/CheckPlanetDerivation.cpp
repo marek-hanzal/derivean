@@ -22,6 +22,7 @@ enum class Fault {
     none,
     missingLayers,
     halfBindingEnergy,
+    undefinedBindingEnergy,
     negativeInfiniteBindingEnergy,
     positiveInfiniteBindingEnergy,
     cancelledAfterRepair,
@@ -77,6 +78,9 @@ auto beginDerivedAttempt(seededPlanet::Store& store, const planetRun::Snapshot& 
         break;
     case Fault::halfBindingEnergy:
         derivation.mechanics.potentialEnergyJoules *= 0.5;
+        break;
+    case Fault::undefinedBindingEnergy:
+        derivation.mechanics.potentialEnergyJoules = std::numeric_limits<double>::quiet_NaN();
         break;
     case Fault::negativeInfiniteBindingEnergy:
         derivation.mechanics.potentialEnergyJoules = -std::numeric_limits<double>::infinity();
@@ -146,9 +150,9 @@ void checkDerivedRejection(seededPlanet::Store& store, const planetRun::Snapshot
     const auto result = execution::executeSample(attempt, queue);
     require(!result && result.error().reason.contains(expectedReason),
             result ? "refinement accepted an invalid derived input" : result.error().reason);
-    require((afterRepair ? attempt.counts.spatialRepairs == 1 : attempt.counts.evaluations == 0) && !attempt.working &&
-                !attempt.lease && !attempt.published && attempt.counts.acceptedIntervals == 0 &&
-                store.read() == unrefined,
+    require(attempt.counts.spatialRepairs == (afterRepair ? 1U : 0U) &&
+                (afterRepair || attempt.counts.evaluations == 0) && !attempt.working && !attempt.lease &&
+                !attempt.published && attempt.counts.acceptedIntervals == 0 && store.read() == unrefined,
             "a rejected derived result did not preserve the expected repair or store boundary");
 }
 } // namespace
@@ -160,7 +164,8 @@ void checkPlanetDerivation(const planetRun::Snapshot& coarse) {
     checkDerivedRejection(store, coarse, queue, Fault::missingLayers, "layer mapping");
     checkDerivedRejection(store, coarse, queue, Fault::halfBindingEnergy, "Remap changed binding energy", true);
     checkDerivedRejection(store, coarse, queue, Fault::cancelledAfterRepair, "cancelled", true);
-    for (const auto invalidEnergy : {Fault::negativeInfiniteBindingEnergy, Fault::positiveInfiniteBindingEnergy}) {
+    for (const auto invalidEnergy :
+         {Fault::undefinedBindingEnergy, Fault::negativeInfiniteBindingEnergy, Fault::positiveInfiniteBindingEnergy}) {
         checkDerivedRejection(store, coarse, queue, invalidEnergy, "gravitational potential energy");
     }
 
@@ -169,8 +174,9 @@ void checkPlanetDerivation(const planetRun::Snapshot& coarse) {
     pauseAfterRepair(control, queue, unrefined);
     auto foreign = beginDerivedAttempt(store, coarse, Fault::foreignMatter);
     const auto rejected = execution::executeSample(foreign, queue);
-    require(!rejected && !rejected.error().reason.empty() && foreign.counts.evaluations == 0 && !foreign.published &&
-                store.read() == unrefined && store.isActive(control.lease),
+    require(!rejected && !rejected.error().reason.empty() && foreign.counts.evaluations == 0 &&
+                foreign.counts.spatialRepairs == 0 && !foreign.published && store.read() == unrefined &&
+                store.isActive(control.lease),
             "a foreign derivation source entered execution or displaced the paused attempt");
 
     const auto result = execution::executeSample(control, queue);
