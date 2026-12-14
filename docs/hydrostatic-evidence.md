@@ -37,7 +37,7 @@ For a separate low-pressure check of the outer material, Shuseki et al. measured
 
 ## Coexistence at 10 GPa
 
-The separate [single-shell control](hydrostatic-reference.md#rejection-and-multiple-equilibria) uses the S04 melting temperature of 2145.65 K at 10 GPa. In [Ezenwa and Fei, Table S1](credits.md#pure-iron-equilibrium), the last solid (W119, 1933 K) and first liquid (W124, 1973 K) give 1953 ± 20 K by midpoint and half-width. The model crossing is 193 K higher. Evaluate pure Fe at 10 GPa and the two run temperatures, then at 2053 K (W137, liquid). S04 returns solid in all three cases. This [known discrepancy](iron.md#the-unresolved-cooling-interval) limits the physical interpretation of the coexistence and rejection checks. All three 10²² kg profiles stay below 4 GPa, outside this experiment’s pressure range.
+The separate [constrained](hydrostatic-material.md#controls) and [unconstrained](hydrostatic-reference.md#rejection-and-multiple-equilibria) single-shell checks use the S04 melting temperature of 2145.65 K at 10 GPa. In [Ezenwa and Fei, Table S1](credits.md#pure-iron-equilibrium), the last solid (W119, 1933 K) and first liquid (W124, 1973 K) give 1953 ± 20 K by midpoint and half-width. The model crossing is 193 K higher. Evaluate pure Fe at 10 GPa and the two run temperatures, then at 2053 K (W137, liquid). S04 returns solid in all three cases. This [known discrepancy](iron.md#the-unresolved-cooling-interval) limits the physical interpretation of the coexistence and rejection checks. All three 10²² kg profiles stay below 4 GPa, outside this experiment’s pressure range.
 
 ## Unresolved surface band
 
