@@ -8,6 +8,7 @@
 #include "voxel-grid/fn/VoxelGrid.hpp"
 #include "voxel-render/fn/PrepareVoxelTerrain.hpp"
 #include "voxel-view/fn/VoxelView.hpp"
+#include "world-vector/fn/Vector3DoubleOperations.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -19,6 +20,7 @@ namespace {
 namespace control = engine::test::voxelControl;
 namespace grid = engine::voxelGrid;
 namespace collision = engine::voxelCollision;
+namespace view = engine::voxelView;
 constexpr double pixelSizeMeters = 2.0 / viewport.h;
 constexpr double collisionToleranceMeters = 2e-6;
 constexpr render::VoxelLighting testLighting{600000, {0, -std::numbers::sqrt2 / 2, std::numbers::sqrt2 / 2}};
@@ -90,7 +92,6 @@ Image measureSlope(render::device::GraphicsDevice& graphics, const ControlMateri
 }
 
 void saveLayeredOverhang(render::device::GraphicsDevice& graphics, const Terrain& terrain) {
-    namespace view = engine::voxelView;
     const auto initial = checked(view::makeView({0.5, 0.5, 0.5}, {0, 0, 1}));
     const auto turned =
         checked(view::orbit(initial, std::numbers::pi / 6, std::numbers::pi / 14 - initial.elevationRadians));
@@ -168,20 +169,39 @@ void checkOverhang(render::device::GraphicsDevice& graphics) {
                     std::format("overhang side row {} | expected {}", row, insideGap ? "gap" : "matter"));
         }
         for (const int direction : {1, -1}) {
-            const auto eye = addVectors(shift, {0.5, 0.5, 0.5});
-            const auto far = addVectors(eye, {0, 0, 4.0 * direction});
-            const auto hit = requireHit(shapes->castRay(eye, far), "overhang interior ray missed the layer");
+            // Keep the witness clear of shared voxel edges and the face's triangle diagonal.
+            const auto eye = addVectors(shift, {0.53125, 0.578125, 0.5});
+            // Place the orthographic near plane at the same point as the Jolt ray origin.
+            const auto camera = controlProjection(addVectors(eye, {0, 0, view::depthMeters * direction / 2}), 1.5,
+                                                  -direction * std::numbers::pi / 2);
+            const auto ray = checked(view::cameraRay(camera, 0.5, 0.5));
+            // The orbit uses binary64 trigonometry. Allow its rounding at the 4 m working scale.
+            constexpr double cameraTolerance = 1e-14;
+            requireNear(world::computeVectorLength(world::subtractVectors(ray.originMeters, eye)), 0, cameraTolerance,
+                        "interior camera near-plane position error (m)");
+            requireNear(world::computeVectorLength(world::subtractVectors(ray.direction, {0, 0, double(direction)})), 0,
+                        cameraTolerance, "interior camera direction error");
+            const auto far = addVectors(ray.originMeters, world::scaleVector(ray.direction, ray.maximumDistanceMeters));
+            const auto hit =
+                requireHit(shapes->castRay(ray.originMeters, far), "overhang interior ray missed the layer");
             requireNear(hit.distanceMeters, 0.25, collisionToleranceMeters, "overhang interior Jolt distance (m)");
             require(hit.face == (direction == 1 ? grid::VoxelFace::negativeZ : grid::VoxelFace::positiveZ),
                     "overhang interior ray hit the wrong face");
 
-            // The orthographic near plane passes through the center of the gap.
-            const auto camera =
-                controlProjection(addVectors(eye, {0, 0, 2.0 * direction}), 1.5, -direction * std::numbers::pi / 2);
-            const render::VoxelLighting light{600000, {0, 0, -double(direction)}};
+            // Rotate the front-view light with the viewing axis so incidence and highlight angles match.
+            auto light = testLighting;
+            light.towardLight = {testLighting.towardLight.coordinateZ, 0,
+                                 direction * testLighting.towardLight.coordinateY};
             const auto image = draw(graphics, terrain, camera, light);
-            require(pixelAt(image, camera, hit.positionMeters) != pixel(image, 0, 0),
-                    "the Jolt interior face is absent from the GPU image");
+            const auto expected = pixel(side, column, SideProfile::row(direction == 1 ? 0.875 : 0.125));
+            const auto actual = pixelAt(image, camera, hit.positionMeters);
+            const auto label = direction == 1 ? "forsterite underside" : "iron interior top";
+            const bool materialTone = direction == 1 ? expected[1] >= expected[2] + 12 : expected[2] >= expected[0] + 4;
+            require(materialTone, std::format("{} lit reference has the wrong material tone, RGB ({}, {}, {})", label,
+                                              expected[0], expected[1], expected[2]));
+            requireSameColor(actual, expected, 1, label);
+            std::printf("[voxel-terrain] %s | base z %d m | lit RGB (%d, %d, %d) | reference RGB (%d, %d, %d)\n", label,
+                        vertical, actual[0], actual[1], actual[2], expected[0], expected[1], expected[2]);
             if (vertical == 0) {
                 saveImage(image, direction == 1 ? "overhang-inside-up" : "overhang-inside-down", graphics);
             }
