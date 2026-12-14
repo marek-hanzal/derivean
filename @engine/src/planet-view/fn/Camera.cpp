@@ -3,6 +3,8 @@
 #include "planet-view/fn/PointValues.hpp"
 #include <algorithm>
 #include <limits>
+#include <numbers>
+#include <utility>
 
 namespace derivean::engine::planetView {
 namespace {
@@ -14,14 +16,29 @@ bool validGlobe(const View& view) {
     return std::isfinite(view.longitudeRadians) && std::isfinite(view.latitudeRadians) && validZoom(view.zoom);
 }
 
+std::pair<double, double> unitCircle(double angleRadians) {
+    // Exact quarter-turn controls must land on S01 contacts. A residual cosine at a pole
+    // would move the center ray to a different tetrahedron when only longitude changes.
+    constexpr double halfTurn = std::numbers::pi;
+    const double angle = std::remainder(angleRadians, 2 * halfTurn);
+    if (angle == 0 || std::abs(angle) == halfTurn) {
+        return {angle == 0 ? 1 : -1, 0};
+    }
+    if (std::abs(angle) == halfTurn / 2) {
+        return {0, std::copysign(1., angle)};
+    }
+    return {std::cos(angleRadians), std::sin(angleRadians)};
+}
+
 world::Vector3Double globeRight(const View& view) {
-    return {-std::sin(view.longitudeRadians), std::cos(view.longitudeRadians), 0};
+    const auto [cosine, sine] = unitCircle(view.longitudeRadians);
+    return {-sine, cosine, 0};
 }
 
 world::Vector3Double globeDirection(const View& view) {
-    const double horizontal = std::cos(view.latitudeRadians);
-    return {horizontal * std::cos(view.longitudeRadians), horizontal * std::sin(view.longitudeRadians),
-            std::sin(view.latitudeRadians)};
+    const auto [horizontal, vertical] = unitCircle(view.latitudeRadians);
+    const auto [cosine, sine] = unitCircle(view.longitudeRadians);
+    return {horizontal * cosine, horizontal * sine, vertical};
 }
 
 double enclosingRadiusMeters(const Source& source) {
@@ -62,9 +79,9 @@ std::expected<Section, std::string> makeSection(const Source& source, const View
         up = axis;
     }
     const auto perpendicular = world::computeCrossProduct(up, right);
-    return Section{world::addVectors(world::scaleVector(right, std::cos(angleRadians)),
-                                     world::scaleVector(perpendicular, std::sin(angleRadians))),
-                   up, angleRadians, zoom};
+    const auto [cosine, sine] = unitCircle(angleRadians);
+    return Section{world::addVectors(world::scaleVector(right, cosine), world::scaleVector(perpendicular, sine)), up,
+                   angleRadians, zoom};
 }
 
 std::expected<Camera, std::string> makeCamera(const Source& source, const View& view, double aspectRatio) {
