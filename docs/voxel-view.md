@@ -169,12 +169,16 @@ query uses the completed CPU publication.
 On macOS, `python3 @app/test/planet/verify_flight.py` runs the production
 socket checks in isolated profiles. Add `--render` for image checks or
 `--window` for the desktop. With Accessibility permission, `--fullscreen`
-also expands and restores the private game window on macOS. Compare
-the emission of the picked voxel with the actual pixel at each size
-and sample the upper and lower view on the horizon. See the [window
-checks](../@app/test/planet/flight_window.py).
-The control process takes the same physical
-steps without visiting the planet. Compare the archived physical bytes
-at step 5 of 16 and again at step 6 after a flight and a request during
-the next revision. The test also reloads the step 5 archive and replaces
-the run.
+also expands and restores the private game window on macOS. The [window
+checks](../@app/test/planet/flight_window.py) read submitted images during
+each transition and compare the center pixel with the picked voxel's
+emission at each settled size. The test samples the upper and lower image
+at the horizon. With the camera looking straight down it checks a physical
+intersection and a visible surface after climbing 8 m and 8,388,608 m.
+A build drawing only the native window will fail that visibility check.
+
+The control process takes the same physical steps without visiting the
+planet. Compare the archived physical bytes at step 5 of 16 and again at
+step 6 after a flight. The test also reloads the step 5 archive, climbs
+and returns to the initial view. A separate long run with zero mixing
+amplitude allows movement and turns while the worker is still running.
