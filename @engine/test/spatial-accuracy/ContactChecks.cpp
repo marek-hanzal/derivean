@@ -1,5 +1,6 @@
 #include "ContactChecks.hpp"
 #include "ContactSectionChecks.hpp"
+#include "ThinContactChecks.hpp"
 
 #include "material-geometry/schema/SpaceBox.hpp"
 #include "matter-contact/fn/ReadMatterContacts.hpp"
@@ -220,6 +221,7 @@ void checkInclinedContact() {
 bool checkSpatialContacts() try {
     checkInclinedContact();
     checkContactSectionPrecision();
+    checkThinContactStability();
     for (const auto origin : {world::Vector3Double{}, world::Vector3Double{6'371'000.5, 128, 6'371'000.5}}) {
         const auto view = assembleContact(origin, origin.coordinateZ);
         checkPartialContact(view, origin);
