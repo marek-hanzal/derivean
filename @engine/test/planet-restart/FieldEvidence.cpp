@@ -1,4 +1,5 @@
 #include "FieldEvidence.hpp"
+#include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-field/schema/MaterialFieldGradient.hpp"
 #include "matter-field/schema/MaterialFieldGradientRange.hpp"
 #include "matter/fn/MaterialFields.hpp"
@@ -160,6 +161,7 @@ void observeMatter(FieldEvidence& evidence, const world::MatterSnapshot& matter)
             evidence.vector("matter.corner", "m", corners[corner]);
         }
         evidence.member = 0;
+        evidence.field("matter.volume", "m^3", world::materialVolumeCubicMeters(extents[region]));
         evidence.field("matter.componentOffset", "index", componentOffsets[region]);
         for (const auto& [component, kilograms] : world::pointComponents(*fields, region)) {
             evidence.field("matter.component", "key", component);
