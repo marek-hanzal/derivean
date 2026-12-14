@@ -23,8 +23,7 @@ bool observe(MotionMaximum& maximum, std::size_t point, world::Vector3Double vec
 }
 
 bool hasSource(const planetRun::Snapshot& snapshot) {
-    return snapshot.sample && snapshot.sample->matter && snapshot.sample->matter->fields &&
-           !snapshot.sample->matter->fields->extents.empty() && snapshot.motion;
+    return snapshot.hasBoundMotion() && !snapshot.sample->matter->fields->extents.empty();
 }
 
 bool validWork(const simulation::motion::MotionWork& work) {

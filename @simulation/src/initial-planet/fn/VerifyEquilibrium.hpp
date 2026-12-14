@@ -8,7 +8,7 @@
 #include <string>
 
 namespace derivean::simulation::initialPlanet {
-// The projection has moved its points into S01. Recover material from those fields before this check.
+// Recover from S01 alone, then verify the private projection and its motion on the occupied geometry.
 [[nodiscard]] std::expected<hydrostatic::HydrostaticBalance, std::string> verifyEquilibrium(
     const std::shared_ptr<const world::MaterialFields>& fields, const hydrostatic::RadialInput& input,
     const initialEquilibrium::Solution& equilibrium, const motion::MotionMaterial& material,
