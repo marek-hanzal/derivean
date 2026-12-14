@@ -48,7 +48,7 @@ output { color: var(--thin); white-space: nowrap; }
 .chart svg { display: block; width: 100%; height: auto; }
 .chart svg text { fill: #b6c8cf; stroke: none; }
 .frame { fill: url(#unavailable); }
-.hatch { stroke: #4b626e; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.hatch { stroke: #4b626e; stroke-width: 0.003; }
 .known { fill: var(--empty); }
 .matter { fill: var(--matter); }
 .thin { fill: var(--thin); }
@@ -108,7 +108,7 @@ fieldset { display: flex; gap: 6px 12px; flex-wrap: wrap; margin: 0 0 10px; padd
     <h2 id="section-heading">Řez uloženou geometrií</h2>
     <fieldset id="detail-control" hidden>
       <legend>Zobrazení</legend>
-      <label><input id="detail" type="checkbox"> Zvětšit horní obrys</label>
+      <label><input id="detail" type="checkbox"> Detail horního obrysu · 12 × 4 cm</label>
     </fieldset>
     <div id="section-plot"></div>
     <div id="section-measurements" class="measurement"></div>
