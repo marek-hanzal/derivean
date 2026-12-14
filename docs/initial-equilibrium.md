@@ -1,11 +1,9 @@
 # Initial equilibrium on the moving tetrahedra
 
-[The S07 solve](../@simulation/src/initial-equilibrium/fn/Solve.cpp) constructs one dry, nonrotating
-inventory at time zero. It takes the [scenario](initial-planet.md) mass, component fractions, reference temperature
-and shell count. The [S06 graph](hydrostatic-graph.md) checks the pressure range independently before projection.
-The spherical reference assigns the initial component kilograms per tetrahedron. A 3D solve then moves
-the shared vertices and recovers internal energy at fixed entropy. Only its occupied fields pass to
-[initial mixing](seeded-matter.md) and then to motion. No equilibrium load or acceleration is saved.
+[S07](../@simulation/src/initial-equilibrium/fn/Solve.cpp) takes the dry, nonrotating [scenario](initial-planet.md) at time zero.
+The [S06 graph](hydrostatic-graph.md) independently checks pressure coverage. A spherical reference assigns each
+tetrahedron's component kilograms. A 3D solve moves shared vertices and recovers energy at fixed entropy.
+Only the occupied fields pass to [mixing](seeded-matter.md) and motion. No equilibrium load or acceleration is saved.
 
 ## Which pressure enters the work
 
@@ -15,22 +13,18 @@ is therefore Σₑ ∂Vₑ/∂**x**ᵥ p̄ₑ, with p̄ₑ = ∫ₑ p dV/Vₑ. T
 has units J. A shared pressure trace cancels between neighbors on assembly. Exterior traction is zero.
 An occupied tetrahedron next to the free face can have a positive mean pressure.
 
-A single half-mass pressure assigned throughout a shell omits the pressure differences between tetrahedra
-at different depths. The [S06 check](hydrostatic-balance.md) separately reconstructs a pressure for face
-integration. That reconstruction does not change the stored energy. In the 200-volume control below,
-reversing the diagonals inside all frusta preserves the pressure load at each shared vertex to within
-3.3 × 10⁻¹⁴ of the largest nodal load. It changes the mass matrix and the distribution of gravitational load
-over the basis functions. In central volume 3 the pressure contribution to V″/V changes from −3.3224 × 10⁻⁶
-to +1.1219 × 10⁻⁵ s⁻² after the mass solve. The gravitational contribution changes from −5.0901 × 10⁻⁶ to
-−5.1025 × 10⁻⁶ s⁻². Both triangulations have the same deficiency in integrated pressure support.
+A single half-mass pressure throughout a shell omits differences between tetrahedra at different depths.
+The [S06 check](hydrostatic-balance.md) separately reconstructs face pressure without changing the stored energy.
+In the 200-volume control below, reversing all inner frustum diagonals preserves each vertex pressure load to
+3.3 × 10⁻¹⁴ of the largest nodal load. It changes inertia and gravitational load distribution. In central volume 3
+the pressure contribution to V″/V changes from −3.3224 × 10⁻⁶ to +1.1219 × 10⁻⁵ s⁻² after the mass solve.
+The gravity contribution changes from −5.0901 × 10⁻⁶ to −5.1025 × 10⁻⁶ s⁻². Both have insufficient integrated pressure support.
 
 ## Distribution of occupied volume with depth
 
-Consider one [S06 shell](hydrostatic-geometry.md) with equivalent spherical radii a and b in m, thickness
-d = b − a and C = 4π/3. In each angular sector let t be the sum of barycentric coordinates of the corners
-on the outer triangle. The planes t = 0 and t = 1 are the inner and outer faces. Assign the equivalent
-radius r = a + d t. This coordinate maps similar polyhedra to equal-volume spheres. It is an approximation
-to distance from the center within each facet.
+In an [S06 shell](hydrostatic-geometry.md) of equivalent radii a and b in m let d = b − a and C = 4π/3.
+Sum the barycentric coordinates of the outer vertices to get t. The inner and outer faces have t = 0 and t = 1.
+The radius r = a + d t maps similar polyhedra to equal-volume spheres and approximates radial distance within each facet.
 
 Index the tetrahedra by their number of outer corners. Expanding their determinants and summing over all
 faces gives volumes in m³. Integrating slices below t gives cumulative volume fractions Fᵢ.
@@ -45,8 +39,7 @@ complementary simplices. Normalizing on [0,1] and integrating gives
 | 3 | C d b² | t³ |
 
 The central shell has only i = 3. Summing Vᵢ gives C(b³−a³). At every t, Σᵢ Vᵢ Fᵢ(t) = C(r³−a³).
-Thus one density per tetrahedron gives an angularly averaged density profile with an exact cumulative
-mass for this choice of depth. Angle-dependent gravity remains a property of the actual S05 geometry.
+The angular average preserves cumulative mass at each depth. S05 uses the actual geometry for gravity.
 
 ## Spherical reference for the component masses
 
@@ -91,11 +84,9 @@ mass for this choice of depth. Angle-dependent gravity remains a property of the
    check by the sum of absolute contributions. [Recover S04 and verify the projection](../@simulation/src/initial-planet/fn/VerifyEquilibrium.cpp)
    after the 3D solve, before publication.
 
-The radial calculation assumes one total mass, one composition and one entropy throughout. The condition
-h + Φ = constant for a smooth isentrope follows from dh = dp/ρ and hydrostatic balance
-([Grosheintz-Laval and Käppeli, equation 1.10](credits.md#motion-controls)). A discontinuous projection
-onto finite tetrahedra need not satisfy this identity pointwise. After exchange the composition and entropy
-can vary. Subsequent motion recomputes pressure and the self-field on the evolving material.
+A smooth isentrope of fixed composition has h + Φ = constant by dh = dp/ρ and hydrostatic balance
+([Grosheintz-Laval and Käppeli, equation 1.10](credits.md#motion-controls)). A discontinuous projection can violate
+this identity locally. Exchange can change entropy and composition. Motion recomputes pressure and gravity.
 
 ## Static solve on the actual mesh
 
@@ -107,11 +98,9 @@ Yamada, §2.1, equations 11–20](credits.md#planetary-motion) reduces to
     E(x) = Σₑ mₑ uₑ(mₑ/Vₑ(x), s₀) + W(x)
     δE = −Σₑ pₑ δVₑ + δW = −Σᵥ Fᵥ · δxᵥ.
 
-All terms are in joules. The material relation at fixed entropy is du = −p d(1/ρ). Each element has
-one occupied state. W is the [S10 potential](motion-gravity.md), including the self term of each
-volume. For this discretization the stationary condition is the zero of the **same** nodal loads used
-in motion. An energy extremum can be unstable. A small global virial alone can also hide large
-accelerations in opposite directions.
+E is in joules. At fixed entropy du = −p d(1/ρ). W is the [S10 potential](motion-gravity.md), including
+each volume's self term. Stationarity requires zero net load on each motion vertex. An extremum can be
+unstable. A small global virial alone can hide large accelerations in opposite directions.
 
 1. [Evaluate a trial](../@simulation/src/initial-equilibrium-trial/fn/Evaluate.cpp) by assigning the
    displacement to every copy of the corresponding shared node. Subtract a common translation to
@@ -157,55 +146,46 @@ accelerations in opposite directions.
    the layout from the actual corners and apply the requested empty margin. Report the spherical
    reference and its own iteration count separately from occupied totals and relaxation iterations.
 
-The line search, matrix shift and iteration limits are numerical choices. They give no theorem of
-convergence or uniqueness for this material or mesh. Failure to build the S01 index or evaluate
-the forces aborts the solve immediately. Index errors include allocation failures, so retrying
-with a smaller displacement could change the planet in response to memory pressure.
-No partial planet is published. Each gravity evaluation integrates all pairs of occupied volumes.
+The iteration limits, line search and matrix shift give no guarantee of convergence or uniqueness.
+A failed S01 index or force evaluation aborts without publication. Index errors include allocation
+failures, so retrying with a shorter displacement could change the planet in response to memory pressure.
 
 ### Dense solver capacity
 
-Each shell starts with 12 vertices and 20 triangular faces. Each refinement adds one midpoint
-per edge (3/2 times the face count) and quadruples the face count. With N shells at level L,
-including the center, the shared vertex count is n = 1 + N(10 × 4ᴸ + 2).
-The gravity tangent, pressure plus gravity tangent and Cholesky workspace together need
-3(3n)² binary64 values. The [desktop presets](../@engine/src/planet-run/fn/PlanetModel.cpp)
+Each shell starts with 12 vertices and 20 triangular faces. Each refinement adds a midpoint per edge
+(3/2 times the face count) and quadruples the face count. Including the center gives n = 1 + N(10 × 4ᴸ + 2)
+vertices for N shells at level L. The gravity tangent, combined tangent and Cholesky workspace for
+diagonal retries need 3(3n)² binary64 values. The [desktop presets](../@engine/src/planet-run/fn/PlanetModel.cpp)
 use four shells and n = 49, 169 or 649, so these matrices occupy 0.495, 5.883 or 86.765 MiB.
-The factorization costs O(n³). Its workspace preserves the assembled matrix for diagonal retries.
+Factorization costs O(n³). Each gravity evaluation integrates all pairs of occupied volumes.
 
-The [solver limit](../@simulation/src/initial-equilibrium-tangent/constant/MaximumTangentNodeCount.hpp)
-also covers the radial study below at N = 64, L = 0. Its 769 vertices require 121.82 MiB for the
-three arrays. Reject larger meshes before the radial solve and check the actual count before
-allocating the tangent. For example, 16 shells at level 3 would require 22,795,458,264 bytes.
-This storage budget applies only to the 3D solve. The S06 radial checks use separate storage.
+The [solver limit](../@simulation/src/initial-equilibrium-tangent/constant/MaximumTangentNodeCount.hpp) covers N = 64 at
+L = 0 in the radial study below. Its 769 vertices require 121.82 MiB for the three arrays. Reject larger meshes
+before solving and verify the actual count before allocating the tangent. N = 16 at L = 3 would require
+22,795,458,264 bytes. The separate S06 radial checks use their own storage.
 
 ## Reproduction and limits
 
-For the spherical projection alone, at revision `3b6ef743` on macOS arm64 with Apple Clang 21, call
-`initialEquilibrium::solve({}, 4, level, 0)` for levels 0, 1 and 2. Assemble S01 in returned order at revision one. Recover S04 from the fields.
-Compute the [S10 gravity](motion-gravity.md), connect the conforming motion mesh and evaluate both
-pressure and gravity accelerations. For the uniform-shell comparison use `initialPlanet::prepare({}, 4)`,
-`hydrostatic::solveRadial` and `hydrostatic::buildHydrostaticGeometry` with that solution's shell
-component masses, volumes and energies. Both controls use zero velocities, zero mixing and zero elapsed time.
-All comparisons use the same material law, tested separately in [the material checks](initial-evidence.md).
+For the spherical projection alone at `3b6ef743` on macOS arm64 with Apple Clang 21 call
+`initialEquilibrium::solve({}, 4, level, 0)` for levels 0, 1 and 2. Assemble S01 in returned order at revision one.
+Recover [S04](initial-evidence.md), compute [S10 gravity](motion-gravity.md), connect the motion mesh and evaluate both
+accelerations. For the uniform-shell comparison use `initialPlanet::prepare({}, 4)`, `hydrostatic::solveRadial` and
+`hydrostatic::buildHydrostaticGeometry` with that solution's shell component masses, volumes and energies.
+Both controls use zero velocities, zero mixing and zero elapsed time.
 
 At `3b6ef743` the 21 S07 sweeps gave R = 6,307,097.576799 m, central pressure 157.861746348 GPa,
 internal energy 1.842492019 × 10³¹ J, spherical W = −1.686958837 × 10³² J and relative radial virial
-error 4.08 × 10⁻¹³. S06 alone gives R = 6,295,578.911306 m and 155.523099761 GPa. Changing the
-initial representation changes the predicted volume and energy before any motion or exchange.
-Across the three meshes, the largest shell component mass error was 6.54 × 10⁻¹⁶ relative or less.
-Recovered pressure and specific entropy differed from their targets by at most 0.00744 Pa and
-1.15 × 10⁻¹⁰ J/(kg K). The largest initial occupied pressure was 151.169678612 GPa.
+error 4.08 × 10⁻¹³. S06 alone gives R = 6,295,578.911306 m and 155.523099761 GPa. Across meshes
+the maximum relative shell component mass error was ≤ 6.54 × 10⁻¹⁶. Recovered pressure and specific entropy
+errors were ≤ 0.00744 Pa and ≤ 1.15 × 10⁻¹⁰ J/(kg K). Peak pressure reached 151.169678612 GPa.
 The [silicate extension past 136 GPa](forsterite.md#range-and-purpose) remains an assumption.
 
-For a separate numerical reference use the same S04 inversion, start all pressures at 80 GPa, solve
-for b using a bracketed root on [a, 10⁷ m] and integrate in t using ρ(t) = (dm/dt)/(4π r² d).
-Use G m ρ d/r² for the weight integrand. At four shells, switching from 24 to 48 Gauss–Legendre
-nodes with a 10⁻¹³ relative fixed point threshold changed the pressures by at most 0.000092 Pa.
-The 48-node calculation and production pressures differed by at most 0.094 Pa, within the sum of
-the two iteration tolerances at the respective pressures. For a spatial sensitivity check change
-only shell count at angular level zero. The [independent pressure-coordinate reference](planet-reference.md#starting-measurements)
-uses the same S04, with 1,024 subdivisions.
+For a separate reference use the same S04 inversion. Start pressures at 80 GPa, bracket b on [a, 10⁷ m] and
+integrate G m ρ d/r² in t with ρ = (dm/dt)/(4π r² d). At four shells, switching from 24 to 48 Gauss–Legendre
+nodes with a 10⁻¹³ relative fixed point threshold changed pressures by at most 0.000092 Pa. The 48-node result
+and production pressures differed by at most 0.094 Pa, within the sum of the two iteration tolerances.
+Vary only shell count at angular level zero. The [pressure-coordinate reference](planet-reference.md#starting-measurements)
+uses the same S04 with 1,024 subdivisions.
 
 | Shells | Equivalent radius (m) | Central pressure (GPa) |
 | ---: | ---: | ---: |
@@ -227,31 +207,40 @@ root mean square of the **owner mean** tangential accelerations. The force resid
 | 800 | 15.1585 | 0.5944 | 0.05273 | 0.03450 | +0.000383 |
 | 3,200 | 14.8079 | 0.7687 | 0.04520 | 0.04003 | +0.000037 |
 
-The initial imbalance is smaller but finite. Angular refinement at fixed radial resolution does not
-monotonically reduce the worst corner acceleration. The free boundary remains faceted. Neither the
-radial virial nor an integrated force bound implies long-term stability.
+At fixed radial resolution angular refinement can increase the worst corner acceleration.
+The boundary remains faceted. Neither the radial virial nor an integrated force bound implies long-term stability.
 
 ## Three-dimensional check
 
-To isolate spatial error at the projected positions, assemble the consistent mass matrix M and the
-columns ∂Vₑ/∂x of the pressure load matrix B. Hold the masses fixed. With gravitational force f, minimize
-(Bp + f)ᵀ M⁻¹ (Bp + f) over unrestricted element pressures. Divide by total mass and take
-the square root. A Cholesky solve followed by a singular value decomposition with a relative cutoff
-of 10⁻¹² gives ranks 128, 458 and 1,778 for the three meshes. The smallest retained singular value
-exceeds 0.003 of the largest. Even this relaxation of S04 leaves 0.03650, 0.04531 and 0.05209 m/s².
-This diagnostic explains the need to vary the positions. Its fitted pressures never enter S07.
+At fixed projected positions and masses, assemble the consistent mass matrix M, pressure load matrix B with
+columns ∂Vₑ/∂x and gravity load f. Minimize (Bp + f)ᵀ M⁻¹ (Bp + f) over unrestricted pressures. Divide by total
+mass and take the square root. Cholesky followed by singular value decomposition with relative cutoff 10⁻¹²
+gives ranks 128, 458 and 1,778. The smallest retained singular value exceeds 0.003 of the largest. Residuals
+of 0.03650, 0.04531 and 0.05209 m/s² motivate moving the vertices. Fitted pressures never enter S07.
 
-For the full solve use the same four shells and levels at `a507b894`. Compare each final signed
-determinant with its own projected determinant. Sum actual tetrahedron volumes for the equivalent
-radius. Measure elapsed seconds for the solve alone with no batch callback on a shared M3 Max.
-The number of updates excludes the first force evaluation and rejected trials.
+For the full S07 solve on four shells at `a507b894`, divide final signed determinants by their projected values.
+Use actual total volume for equivalent radius. Time the solve without a batch callback on a shared M3 Max.
+Updates exclude rejected trials. Measure process peak resident memory with `/usr/bin/time -l`.
 
-| Volumes | Updates | Seconds | Peak (m/s²) | Radius (km) | V/V₀ min–max | Highest pressure (GPa) |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 200 | 12 | 6.64 | 3.252 × 10⁻⁶ | 6,309.825 | 0.98315–1.01797 | 160.8166 |
-| 800 | 21 | 56.57 | 8.216 × 10⁻⁶ | 6,307.881 | 0.97390–1.03342 | 165.0834 |
+| Volumes | Updates | Seconds | Peak MiB | Peak (m/s²) | Radius (km) | V/V₀ min–max | Highest pressure (GPa) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 200 | 12 | 6.64 | 4.59 | 3.252 × 10⁻⁶ | 6,309.825 | 0.98315–1.01797 | 160.8166 |
+| 800 | 21 | 56.57 | 18.92 | 8.216 × 10⁻⁶ | 6,307.881 | 0.97390–1.03342 | 165.0834 |
+| 3,200 | 90 | 2,168.86 | 106.89 | 7.982 × 10⁻⁶ | 6,306.903 | 0.97881–1.03688 | 162.1670 |
 
-At 200 volumes the signed virial ratio was −1.14 × 10⁻⁹. To check motion, start fresh from the same
+At 3,200 volumes `descentMeters` took 1.45% of elapsed solve time and 93 gravity evaluations took 84.1%.
+At `49c65889` recompute the four-shell projection. Reload saved positions and internal energies at unchanged
+component masses. Recover S04 and solve S10 inertia. The weakest gravity outside the central vertex was 2.851,
+2.517 and 2.474 m/s². Maximum corner ratios ‖a‖ / ‖g‖ were 1.140 × 10⁻⁶, 3.214 × 10⁻⁶ and 3.208 × 10⁻⁶.
+The central vertex uses GM/R² for the occupied volume. These ratios apply before mixing on these grids.
+
+For continuation, compare each point mass exactly with the saved mass. Recompute isentropic pressure, run S07
+verification and apply S08. On 3,200 volumes seeds 42 and 43 at amplitude 0.01 changed corner acceleration by
+up to 0.08920 and 0.20932 m/s² compared with the same unmixed corners. At 0.005 these maxima were 0.04462 and
+0.10720 m/s². With seed 42 at 0.01, `advanceMotion` for 10 s from S08 revision one moved corners by up to
+3.383, 3.904 and 4.441 m on the three grids. The finest grid took three substeps with one rejection.
+
+At `a507b894` and 200 volumes the signed virial ratio was −1.14 × 10⁻⁹. To check motion, restart from that
 solve for a 10 s root interval and for six successive 100 s root intervals. Use seed 42 with amplitude 0
 and seeds 42 and 43 with amplitude 0.01. Compare positions at matching material corners, then take the maximum.
 At 10, 100 and 600 s the unmixed displacements were 0.000163, 0.0113 and 0.272 m. The seeded
