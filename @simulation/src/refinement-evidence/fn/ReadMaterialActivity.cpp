@@ -39,6 +39,7 @@ std::expected<ActivityEvidence, std::string> readMaterialActivity(const world::M
         evidence.strictAssessment = ActivityAssessment::quiet;
         return evidence;
     }
+    // The exact threshold comparison precedes the binary64 endpoint conversion and its accuracy check.
     if (*maximumRepresentationError == 0) {
         if (reading->strictExceedance == world::StrictExceedance::yes) {
             evidence.strictAssessment = ActivityAssessment::active;

@@ -6,6 +6,7 @@
 #include "refinement-budget/schema/FrozenRefinement.hpp"
 #include "refinement-budget/schema/LocatedRefinement.hpp"
 #include "refinement-budget/schema/RefinementCandidate.hpp"
+#include "refinement-evidence/fn/ValidActivitySource.hpp"
 #include "refinement-request/fn/RefinementRegion.hpp"
 #include "refinement-request/schema/AccuracyRequest.hpp"
 #include "refinement-request/schema/AccuracyTolerance.hpp"
@@ -124,6 +125,12 @@ std::expected<std::vector<LocatedRefinement>, std::string> locateInOrder(
                 return dependency >= candidates.size();
             })) {
             return std::unexpected("invalid refinement request or dependency index");
+        }
+        if (!validActivitySource(request.evidence.source)) {
+            return std::unexpected("invalid refinement evidence source");
+        }
+        if (request.evidence.reason.empty()) {
+            return std::unexpected("refinement evidence requires a reason");
         }
         const auto rank = request.tolerance.classRank;
         const auto budget = budgetClass(request.tolerance);

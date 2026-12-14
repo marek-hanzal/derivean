@@ -35,19 +35,20 @@ function casePanel(kind, title, observations, reference, assessment, cells, tole
     number(position) + " m, " + number(density) + " kg/m³").join(". "));
   figure.append(canvas);
 
-  let reason = "Souvislá mez potvrzuje odchylku v toleranci.";
+  let reason = kind === "quiet" ? "V celém řezu je hustota sledované složky nulová."
+    : "Hrubý řez se i s vrcholem vejde do povolené chyby.";
   if (assessment.outcome === "refine") {
-    reason = "Ověřený vrchol překračuje toleranci " + number(tolerance) + " kg/m³. Jemnější úseky vznikly u něj.";
+    reason = "Kvůli vrcholu hrubý řez překračuje povolenou chybu " + number(tolerance) + " kg/m³. Výpočet zpřesnil jeho okolí.";
   } else if (assessment.outcome === "unknown") {
-    reason = "Čtení dávají svědky jen v pěti bodech. Chybí horní mez mezi nimi.";
+    reason = "Známe jen pět bodů. Co je mezi nimi, nevíme.";
   }
   const lower = number(assessment.lower, 10);
   const upper = number(assessment.upper, 10);
-  const bound = assessment.upper === null ? "Horní mez chybí"
+  const bound = assessment.upper === null ? "Maximum neznáme"
     : "Maximum " + (lower === upper ? upper : "[" + lower + "; " + upper + "]") + " kg/m³";
   const evidence = element("p", bound, "evidence");
   if (assessment.upper !== null) evidence.title =
-    "Výstup C++ [" + assessment.lower + "; " + assessment.upper + "] kg/m³";
+    "Přesné meze maxima [" + assessment.lower + "; " + assessment.upper + "] kg/m³";
   card.append(heading, figure, element("p", reason, "reason"), evidence);
   panels.append(card);
   densityChart(canvas, observations, reference, cells, display.axis);
@@ -66,7 +67,7 @@ function costRows(local, uniform, tolerance) {
   }
   const note = document.querySelector("#cost-note");
   note.textContent = "Oba řezy splnily toleranci " + number(tolerance) + " kg/m³. " +
-    "Rovnoměrný řez dostal nejjemnější krok místního řezu předem. Čas zahrnuje certifikované dotazy a sestavení řezu.";
+    "V rovnoměrném řezu jsou všechny úseky stejně široké jako nejjemnější místní úseky.";
 }
 
 function formatPartition(title, partition, footprints = []) {
@@ -74,15 +75,15 @@ function formatPartition(title, partition, footprints = []) {
   parent.append(element("h3", title));
   const parts = [
     "Objemy " + number(partition.beforePoints) + " → " + number(partition.afterPoints),
-    "t = " + number(partition.relativeSecond) + " s, revize " + partition.afterRevision,
-    number(partition.evaluations) + " vyhodnocení",
-    number(partition.retainedBytes) + " B uchováno",
-    number(partition.copiedFieldBytes) + " B kopírovaných polí",
-    number(partition.peakCandidateBytes) + " B špička kandidáta",
-    number(partition.milliseconds) + " ms"
+    "stav po " + number(partition.relativeSecond) + " s, revize " + partition.afterRevision,
+    number(partition.evaluations) + " dílčích výpočtů za krok",
+    number(partition.retainedBytes) + " B uloženého stavu",
+    number(partition.copiedFieldBytes) + " B zkopírováno",
+    "až " + number(partition.peakCandidateBytes) + " B pracovní paměti pro hmotu",
+    "krok trval " + number(partition.milliseconds) + " ms"
   ];
   if (footprints.length) {
-    parent.append(element("p", "Původní objemy na ose x " + footprints.map(([lower, upper]) =>
+    parent.append(element("p", "Rozdělené objemy pokrývaly na ose x " + footprints.map(([lower, upper]) =>
       number(lower) + "–" + number(upper) + " m").join(", ")));
   }
   parent.append(element("p", parts.join(" · ")));

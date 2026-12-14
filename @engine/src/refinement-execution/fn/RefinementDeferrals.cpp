@@ -1,6 +1,10 @@
 #include "refinement-execution/schema/RefinementBindings.hpp"
 
+#include "calculation-execution/schema/ExecutionCounts.hpp"
+#include "refinement-execution/schema/RefinementDeferral.hpp"
+#include "refinement-graph/schema/RefinementPlan.hpp"
 #include <cstdint>
+#include <expected>
 #include <string>
 
 namespace derivean::engine::refinement {

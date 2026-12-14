@@ -13,7 +13,7 @@ R"refinement(
   <section class="intro" id="evidence" aria-labelledby="page-title">
     <div>
       <h1 id="page-title">Kde fyzika <br>potřebuje detail</h1>
-      <p>Pět stejných čtení, tři různá rozhodnutí. Posuň vrchol a sleduj, co o poli prokážou jeho meze.</p>
+      <p>Pět stejných čtení, tři různá rozhodnutí. Posuň vrchol a sleduj, kde výpočet potřebuje jemnější řez.</p>
     </div>
     <div class="controls">
       <label for="peak-position">Poloha vrcholu <span>m</span></label>
@@ -24,8 +24,8 @@ R"refinement(
   </section>
   <div class="legend" aria-label="Legenda grafů">
     <span><i class="legend-observation"></i> Hrubé čtení</span>
-    <span><i class="legend-reference"></i> Nezávislá reference</span>
-    <span><i class="legend-approximation"></i> Místní aproximace</span>
+    <span><i class="legend-reference"></i> Nezávislý kontrolní výpočet</span>
+    <span><i class="legend-approximation"></i> Hustota po úsecích</span>
     <span><i class="legend-detail"></i> Jemnější úseky řezu</span>
   </div>
   <div class="panels" id="case-panels" aria-live="polite"></div>
@@ -33,13 +33,13 @@ R"refinement(
   <section class="section" id="cost" aria-labelledby="cost-title">
     <div class="section-heading">
       <h2 id="cost-title">Kolik stojí stejná přesnost</h2>
-      <p>Dvě aproximace stejného řezu a stejné zadání chyby. Počet dotazů i čas měří C++.</p>
+      <p>Výpočet už zná průběh hustoty z fyzikálního modelu. Tabulka ukazuje cenu čtení řezu. Pod ní je cena dělení uložené hmoty.</p>
     </div>
     <div class="table-scroll">
       <table>
         <caption class="visually-hidden">Náklady na lokální a rovnoměrné zpřesnění</caption>
         <thead><tr><th scope="col">Řez hustoty</th><th scope="col">Úseků</th><th scope="col">Dotazů</th>
-          <th scope="col">Mez chyby · kg/m³</th><th scope="col">Chyba proti referenci · kg/m³</th>
+          <th scope="col">Nejvyšší možná chyba · kg/m³</th><th scope="col">Chyba vůči kontrole · kg/m³</th>
           <th scope="col">Čas · ms</th></tr></thead>
         <tbody id="cost-results"></tbody>
       </table>

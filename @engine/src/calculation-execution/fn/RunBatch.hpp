@@ -2,6 +2,7 @@
 #include "calculation-execution/fn/AcceptIntervals.hpp"
 #include "calculation-execution/fn/EvaluateNode.hpp"
 #include "calculation-execution/fn/PrepareSample.hpp"
+#include <cstdint>
 
 namespace derivean::engine::execution::detail {
 // Finish a complete ready set before interpreting any output. Pausing mid-batch retains the same indexed slots.
@@ -21,7 +22,7 @@ template <class Attempt> Evaluation collect(Attempt& attempt) {
             continue;
         }
         if constexpr (Attempt::preservesSpatialFields) {
-            auto repaired = attempt.bindings.repair(group, *attempt.working, attempt.counts);
+            auto repaired = attempt.bindings.repair(group, attempt.working->matter, attempt.counts);
             if (!repaired) {
                 return std::unexpected(repaired.error());
             }
