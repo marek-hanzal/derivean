@@ -1,5 +1,5 @@
 #include "material-geometry/fn/Orientation.hpp"
-#include "material-geometry/fn/ScaledInteger.hpp"
+#include "material-geometry/fn/ExactVector.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include <algorithm>
 #include <initializer_list>
@@ -7,56 +7,6 @@
 
 namespace derivean::world {
 namespace {
-
-using ExactVector = std::array<Integer, 3>;
-
-int exponentOf(double coordinate) {
-    int exponent = 0;
-    std::frexp(coordinate, &exponent);
-    return exponent;
-}
-
-ExactVector relativePosition(Vector3Double point, Vector3Double origin, int minimumExponent) {
-    const auto exact = [&](double value) -> Integer {
-        if (value == 0) {
-            return 0;
-        }
-        int exponent = 0;
-        const double fraction = std::frexp(value, &exponent);
-        constexpr int digits = std::numeric_limits<double>::digits;
-        const int shift = exponent - minimumExponent;
-        if (shift <= std::numeric_limits<std::int64_t>::digits - digits) {
-            return static_cast<std::int64_t>(std::ldexp(fraction, digits + shift));
-        }
-        return powerOfTwo(shift) * static_cast<std::int64_t>(std::ldexp(fraction, digits));
-    };
-    return {exact(point.coordinateX) - exact(origin.coordinateX), exact(point.coordinateY) - exact(origin.coordinateY),
-            exact(point.coordinateZ) - exact(origin.coordinateZ)};
-}
-
-// All endpoints are binary64 values. Scaling them by one common power of two preserves
-// the sign of the determinant, even for adjacent or subnormal coordinates.
-int commonExponent(std::initializer_list<Vector3Double> endpoints) {
-    int minimumExponent = std::numeric_limits<int>::max();
-    for (const auto& point : endpoints) {
-        for (const auto coordinate : {point.coordinateX, point.coordinateY, point.coordinateZ}) {
-            if (coordinate != 0) {
-                minimumExponent = std::min(minimumExponent, exponentOf(coordinate));
-            }
-        }
-    }
-    return minimumExponent;
-}
-
-ExactVector exactNormal(const ExactVector& firstEdge, const ExactVector& secondEdge) {
-    return {firstEdge[1] * secondEdge[2] - firstEdge[2] * secondEdge[1],
-            firstEdge[2] * secondEdge[0] - firstEdge[0] * secondEdge[2],
-            firstEdge[0] * secondEdge[1] - firstEdge[1] * secondEdge[0]};
-}
-
-Integer projection(const ExactVector& normal, const ExactVector& offset) {
-    return normal[0] * offset[0] + normal[1] * offset[1] + normal[2] * offset[2];
-}
 
 int exactSign(const DirectedSegment& first, const DirectedSegment& second, const DirectedSegment& displacement,
               bool assignContact) {
@@ -70,13 +20,7 @@ int exactSign(const DirectedSegment& first, const DirectedSegment& second, const
     if (determinant != 0 || !assignContact) {
         return determinant.sign();
     }
-    // Exact contact is owned by an infinitesimal step toward +X, then +Y, then +Z.
-    for (const auto& component : normal) {
-        if (component != 0) {
-            return component.sign();
-        }
-    }
-    return 0;
+    return contactSign(normal);
 }
 
 double largestComponent(Vector3Double vector) {
