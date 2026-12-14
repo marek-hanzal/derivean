@@ -17,6 +17,7 @@ bool verifyVoxelTerrain(render::device::GraphicsDevice& graphics) {
         {"overhang", checkOverhang},
         {"inclined layer", checkInclinedLayer},
         {"material appearance", checkMaterialAppearance},
+        {"published revision", checkPublishedRevision},
     };
 
     bool passed = true;

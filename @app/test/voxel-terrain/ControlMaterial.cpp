@@ -37,7 +37,8 @@ void appendBox(ControlPoints& points, world::SpaceBox box, std::uint32_t compone
 } // namespace
 
 ControlPoints assignMaterial(ControlPoints points, bool heatComponentB) {
-    // All coordinates and composition ratios come from S01. Recover S04 from consistent mass, volume and energy.
+    // Keep the S01 control geometry and composition ratios. S04 is recovered from a stationary
+    // inventory with consistent mass, occupied volume and internal energy.
     for (auto& point : points) {
         const bool hot = heatComponentB && point.components.size() == 1 && point.components.front().component == 1;
         for (auto& component : point.components) {
@@ -59,6 +60,7 @@ ControlPoints assignMaterial(ControlPoints points, bool heatComponentB) {
             component.kilograms *= scale;
         }
         point.internalEnergyJoules = state->internalEnergyJoules * scale;
+        point.momentumKilogramMetersPerSecond = {};
     }
     return points;
 }
