@@ -102,7 +102,10 @@ Status visit(std::span<GravityNode> nodes, std::size_t first, std::size_t second
         return {};
     }
     if (left.left != 0 || right.left != 0) {
-        if (right.left != 0 && (left.left == 0 || right.radiusMeters > left.radiusMeters)) {
+        // Zero marks an unprepared node. Open it first, keeping the left side on ties.
+        const bool preferRight =
+            left.radiusMeters > 0 && (right.radiusMeters == 0 || right.radiusMeters > left.radiusMeters);
+        if (right.left != 0 && (left.left == 0 || preferRight)) {
             return visit(nodes, second, first, totals);
         }
         if (auto status = visit(nodes, left.left, second, totals); !status) {

@@ -75,6 +75,65 @@ void compareTraversal(int& failures) {
                           direct.potentialEnergyJoules, 1e-10, "J");
 }
 
+// Each 4 by 4 by 4 cluster divides evenly three times down to eight-volume
+// leaves. Only cross-cluster interactions meet the opening criterion.
+auto distantClusters() {
+    std::vector<world::MaterialPointInput> points;
+    for (double origin : {0.0, 96.0}) {
+        for (unsigned index = 0; index < 64; ++index) {
+            const unsigned layer = index / 16;
+            const world::Vector3Double position{origin + 3 * (index % 4), 3.0 * (index / 4 % 4), 3.0 * layer};
+            world::MaterialVolume extent{{position, addVectors(position, {1, 0, 0}), addVectors(position, {0, 1, 0}),
+                                          addVectors(position, {0, 0, 1})}};
+            points.push_back({extent, {{7, 1000}}, 0, {}});
+        }
+    }
+    return points;
+}
+
+void checkOpening(int& failures) {
+    auto points = distantClusters();
+    const auto check = [&](const char* description, std::size_t interactions, std::size_t represented) {
+        GravityStatistics statistics{};
+        const auto field = assembleCells(points);
+        const auto estimate = integrateGravityTree(field, GravityMethod::Automatic, statistics).value();
+        requireSimulationNear(failures, description, statistics.mutualInteractions, interactions, 0.5, "node pairs");
+        requireSimulationCondition(failures,
+                                   statistics.representedPairs == represented &&
+                                       statistics.directPairs + represented == 128 * 127 / 2 &&
+                                       statistics.selfInteractions == 128,
+                                   "distant clusters retain all distinct pairs and self interactions");
+        return estimate;
+    };
+    // A sub-threshold mass leaves one branch unprepared. Its three siblings
+    // can each interact with the complete opposite cluster.
+    check("both clusters prepared", 1, 64 * 64);
+    points.front().components.front().kilograms = 0x1p-101;
+    const auto left = check("open the unprepared left cluster first", 3, 56 * 64);
+    GravityStatistics statistics{};
+    const auto direct = integrateGravityTree(left.field, GravityMethod::Direct, statistics).value();
+    const auto maximumDifference = [&](auto component) {
+        double maximum = 0;
+        for (std::size_t index = 0; index < points.size(); ++index) {
+            const auto difference =
+                subtractVectors(left.volumes.at(index).*component, direct.volumes.at(index).*component);
+            maximum = std::max(maximum, computeVectorLength(difference));
+        }
+        return maximum;
+    };
+    // At 96 m the cross terms are well resolved. Allow rounding of the 128-volume reductions.
+    requireSimulationNear(failures, "one unprepared path, maximum force difference",
+                          maximumDifference(&gravity::VolumeGravity::forceNewtons), 0, 1e-17, "N");
+    requireSimulationNear(failures, "one unprepared path, maximum intrinsic couple difference",
+                          maximumDifference(&gravity::VolumeGravity::torqueAboutCentroidNewtonMeters), 0, 1e-17, "N m");
+    requireSimulationNear(failures, "one unprepared path, total energy", left.potentialEnergyJoules,
+                          direct.potentialEnergyJoules, 1e-15, "J");
+    points.back().components.front().kilograms = 0x1p-101;
+    check("both clusters unprepared, open both paths", 9, 56 * 56);
+    points.front().components.front().kilograms = 1000;
+    check("open the unprepared right cluster first", 3, 64 * 56);
+}
+
 void checkFallback(int& failures) {
     auto points = separatedCells();
     GravityStatistics statistics{};
@@ -101,6 +160,7 @@ int runGravityTreeTests() {
     int failures = 0;
     checkGravityMultipoles(failures);
     compareTraversal(failures);
+    checkOpening(failures);
     checkFallback(failures);
     return failures;
 }
