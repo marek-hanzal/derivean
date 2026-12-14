@@ -84,9 +84,10 @@ struct RefinementBindings {
 
     std::uint64_t evaluationsRemaining(const execution::ExecutionCounts& counts) const;
 
-    std::expected<bool, execution::ExecutionFailure> repair(
-        const execution::detail::ExecutionGroup<physical::RefinementGraph>& group, const world::MatterView& base,
-        world::MatterView& matter, execution::ExecutionCounts& counts);
+    template <class Graph>
+    std::expected<bool, execution::ExecutionFailure> repair(const execution::detail::ExecutionGroup<Graph>& group,
+                                                            const world::MatterView& base, world::MatterView& matter,
+                                                            execution::ExecutionCounts& counts);
 
     std::expected<bool, std::string> repairPlan(const physical::RefinementPlan& plan,
                                                 const physical::RefinementFluxBatch* flux,

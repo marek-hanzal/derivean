@@ -2,14 +2,14 @@
 #include "matter-field/fn/MaterialField.hpp"
 #include "planet-run/fn/CheckConfiguration.hpp"
 #include "planet-run/fn/CompositionRefinement.hpp"
+#include "planet-run/fn/PlanetDerivation.hpp"
 #include "planet-run/fn/RefinedPlanetLayers.hpp"
+#include "planet-run/schema/PlanetBindings.hpp"
 #include "planet-run/schema/PlanetQueue.hpp"
 #include "refinement-execution/fn/BeginRefinementSample.hpp"
 #include "seeded-planet/fn/InitializePlanet.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
-#include <algorithm>
 #include <cmath>
-#include <format>
 #include <limits>
 
 namespace derivean::engine::planetRun {
@@ -31,34 +31,23 @@ PlanetModel::Result describe(Snapshot state) {
 }
 
 PlanetModel::Result describeRefinement(const Snapshot& base, seededPlanet::Store::View sample,
-                                       const simulation::gravity::GravityView& field, PlanetQueue& queue) {
+                                       simulation::gravity::GravityView field, const PlanetBindings& derived) {
+    if (!derived.material || !derived.gravity) {
+        return std::unexpected("Missing required S04 or S05 result for the refined inventory");
+    }
     auto layers = refinedPlanetLayers(base, sample->matter);
     if (!layers) {
         return std::unexpected(std::move(layers.error()));
     }
-    auto material = seededPlanet::recoverMaterial(*sample->matter->fields, *layers, queue);
-    if (!material) {
-        return std::unexpected(std::move(material.error()));
+    if (auto same = seededPlanet::verifyGravitySources(*derived.gravity->field, *field); !same) {
+        return std::unexpected(std::move(same.error()));
     }
-    auto mechanics = simulation::gravity::gravityMechanicsWithDiagnostics(field, queue.cancellation);
-    if (!mechanics) {
-        return std::unexpected(std::move(mechanics.error().reason));
-    }
-    // A partition preserves the binding field. Allow two S05 integration tolerances plus the
-    // S09e restriction tolerance and reduction rounding (docs/planet-adaptation.md).
-    constexpr double relativeEnergyAllowance = 2e-4 + 1e-10 + 1024 * std::numeric_limits<double>::epsilon();
-    const double originalJoules = base.mechanics.potentialEnergyJoules;
-    const double candidateJoules = mechanics->potentialEnergyJoules;
-    const double allowedJoules = relativeEnergyAllowance * std::abs(originalJoules);
-    if (!(std::abs(candidateJoules - originalJoules) <= allowedJoules)) {
-        return std::unexpected(
-            std::format("S05 binding energy changed from {} J to {} J after subdivision (limit {} J)", originalJoules,
-                        candidateJoules, allowedJoules));
-    }
+    auto mechanics = *derived.gravity;
+    mechanics.field = std::move(field);
     return describe({base.runIdentity,
                      std::move(sample),
-                     std::move(*material),
-                     std::move(*mechanics),
+                     *derived.material,
+                     std::move(mechanics),
                      std::move(*layers),
                      {},
                      base.version,
@@ -137,9 +126,8 @@ PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation:
     limits.maximumSpatialRepairs = 1;
     limits.maximumRequestsPerInterval = compositionInterfaceOwners;
     limits.budget.work = pointWork + 2 * static_cast<std::uint64_t>(maximumReferences);
-    auto attempt = refinement::beginRefinementSample(
-        store, store.read(), prepared, root,
-        {compositionRefinement(base.sample->matter, base.layerByPoint, pointLimit)}, limits);
+    auto attempt = refinement::beginRefinementSample<PlanetGraph, PlanetBindings>(
+        store, store.read(), prepared, root, planetDerivation(base, pointLimit, cancellation), limits);
     PlanetQueue workers{queue, cancellation};
     const auto outcome = execution::executeSample(attempt, workers);
     if (!outcome) {
@@ -161,7 +149,7 @@ PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation:
             candidate.extents.size() - pointCount < compositionInterfaceOwners) {
             return std::unexpected("Planet refinement must partition both sides of one composition interface");
         }
-        return describeRefinement(base, std::move(sample), *field, workers);
+        return describeRefinement(base, std::move(sample), std::move(*field), attempt.bindings);
     }
 
     // The S09e no-flux projection copies its validated fields verbatim. Check the S04 inputs and S05 source

@@ -82,10 +82,12 @@ rounding of 1024 epsilons. This is a numerical consistency check on two
 integrations. S09e's exact partition and source-density bound carry the
 physical energy argument. No force or torque changes momentum at this step.
 
-With no change, the graph projects the ordered source through a clock
-boundary and rebinds the shared S04 values and verified S05 results.
-Publication replaces the matter, index, shell map, material, gravity and
-surface reference together. A failed refinement or integration retains the
+The [production graph](../@engine/src/planet-run/fn/PlanetGraph.hpp) declares
+the accepted S09e settlement as the input to both S04 and S05. Their validation
+decisions reach S03 before the interval can publish. An unchanged view takes
+the cache path, sharing S04 values and reusing verified S05 results at the new
+revision. Publication replaces the matter, index, shell map, material, gravity
+and surface reference together. A failed refinement or integration retains the
 previous boundary. The reader must keep the new sample handle even if an old
 selection's point number still exists. [Run ownership](planet-run.md) ·
 [Gravity source averages](gravity.md#mechanical-results)
