@@ -51,7 +51,7 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
             activate("start");
         }
     } else if (key == SDLK_I && (!setupVisible_ || !displayedRun_)) {
-        showInspector(!inspectorVisible_);
+        showInspector(!inspectorVisible());
     } else if (!setupVisible_ && !helpVisible_ && planet_) {
         constexpr double turn = std::numbers::pi / 12;
         // Number row positions also work on layouts with shifted digits.

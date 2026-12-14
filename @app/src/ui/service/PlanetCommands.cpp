@@ -118,7 +118,7 @@ void DiagnosticHud::activate(const std::string& action) {
     } else if (action == "help" || action == "closeHelp") {
         showHelp(!helpVisible_);
     } else if (action == "inspect") {
-        showInspector(!inspectorVisible_);
+        showInspector(!inspectorVisible());
     } else if (action == "newPlanet" || action == "cancel") {
         showSetup(action == "newPlanet");
     } else if (setupVisible_) {

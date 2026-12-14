@@ -48,7 +48,7 @@ class DiagnosticHud final : public Rml::EventListener {
     }
 
     [[nodiscard]] bool inspectorVisible() const noexcept {
-        return inspectorVisible_;
+        return inspectorVisible_ && !helpVisible_ && !(setupVisible_ && displayedRun_);
     }
 
     [[nodiscard]] bool setupVisible() const noexcept {
@@ -85,7 +85,6 @@ class DiagnosticHud final : public Rml::EventListener {
     bool interactive_ = false;
     bool setupVisible_ = false;
     bool helpVisible_ = false;
-    bool restoreInspector_ = false;
     bool globeAvailable_ = false;
     bool rotating_ = false;
     std::optional<SDL_FPoint> dragOrigin_;

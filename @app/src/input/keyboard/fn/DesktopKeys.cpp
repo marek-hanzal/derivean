@@ -31,8 +31,9 @@ Rml::Input::KeyIdentifier editingKey(SDL_Keycode key) {
 }
 
 int modifiers(SDL_Keymod keys) {
-    return ((keys & SDL_KMOD_SHIFT) ? Rml::Input::KM_SHIFT : 0) |
-           ((keys & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) ? Rml::Input::KM_CTRL : 0);
+    const unsigned shift = keys & SDL_KMOD_SHIFT ? Rml::Input::KM_SHIFT : 0u;
+    const unsigned control = keys & (SDL_KMOD_CTRL | SDL_KMOD_GUI) ? Rml::Input::KM_CTRL : 0u;
+    return static_cast<int>(shift | control);
 }
 
 bool editing(Rml::Context& context) {

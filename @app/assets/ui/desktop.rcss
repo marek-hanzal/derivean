@@ -169,7 +169,7 @@ scrollbarvertical sliderbar:hover { background-color: #8addca; }
 #boundaries div { position: absolute; top: 0; width: 1dp; height: 8dp; background-color: #607789; }
 #layerValue { margin-top: 3dp; color: #eaf3fa; font-size: 14dp; }
 .narrow #layerValue { font-size: 12dp; }
-.narrow #guide { bottom: 128dp; }
+.narrow #guide { bottom: 128dp; width: 270dp; padding: 12dp; }
 .narrow #guide.setupDetails { bottom: 0; }
 #clock { word-break: break-word; }
 #timeline.long #goal, #timeline.long #step { word-break: break-all; }
