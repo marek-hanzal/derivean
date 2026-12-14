@@ -61,10 +61,16 @@ std::expected<GravitySample, std::string> tetrahedronGravity(const world::Materi
     const double squaredDistance = computeVectorLengthSquared(displacement);
     // The omitted degree-nine tail and the face cancellation guard are derived in docs/gravity-kernel.md.
     const bool distant = squaredDistance >= 400 * squaredRadius;
-    const double lengthMeters = distant ? std::sqrt(squaredDistance) : radiusMeters;
+    // A representable force scale does not require either squared distance or G times mass to fit.
+    const double lengthMeters =
+        std::isinf(squaredDistance)
+            ? std::hypot(displacement.coordinateX, displacement.coordinateY, displacement.coordinateZ)
+            : (distant ? std::sqrt(squaredDistance) : radiusMeters);
     const double inverseLength = 1 / lengthMeters;
-    const double potentialScale =
-        newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared * massKilograms * inverseLength;
+    constexpr double gravitation = newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared;
+    const double gravitationalParameter = gravitation * massKilograms;
+    const double potentialScale = std::isnormal(gravitationalParameter) ? gravitationalParameter * inverseLength
+                                                                        : gravitation * inverseLength * massKilograms;
     const double accelerationScale = potentialScale * inverseLength;
     if (!std::isnormal(potentialScale) || !std::isnormal(accelerationScale)) {
         return std::unexpected("gravity scale outside normal floating-point range");
