@@ -1,3 +1,4 @@
+// This 257-line suite keeps the prescribed-profile checks with their common fixture and analytic reference.
 #include "ProfileChecks.hpp"
 
 #include "ProfileRepresentation.hpp"
@@ -8,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <optional>
+#include <utility>
 
 namespace derivean::engine::test::spatialAccuracy {
 namespace {
@@ -143,6 +145,11 @@ void checkQueries(ProfileAssertions& checks, const char* name, const Profile& pr
     checks.near(name, "peak", "kg/m^3", profileDomain, total.peakDensityKilogramsPerCubicMetre, expectedPeak);
     checks.near(name, "support mass", "kg", fixture.support, support.componentMassKilograms, expectedSupportMass);
     checks.near(name, "cropped mass", "kg", crop, cropped.componentMassKilograms, expectedCropMass);
+    const ProfileInterval peakPoint{fixture.peakMetres, fixture.peakMetres};
+    const auto peakPointReading = readProfileRegion(profile, peakPoint);
+    checks.near(name, "point interval peak", "kg/m^3", peakPoint, peakPointReading.peakDensityKilogramsPerCubicMetre,
+                readProfileDensity(profile, fixture.peakMetres));
+    checks.near(name, "point interval mass", "kg", peakPoint, peakPointReading.componentMassKilograms, 0.0);
     checkPartition(checks, name, profile, exact);
     std::printf("S09c profile accuracy | %s %s | mass %.12f kg | peak %.12f kg/m^3 | density at %.2f m %.12f kg/m^3 "
                 "| mass outside support %.12f kg | crop mass error %+.12f kg\n",
@@ -214,6 +221,20 @@ bool checkTriangle(const TriangleFixture& fixture) {
     ProfileAssertions checks{fixture};
     checkSparseEvidence(checks, linear);
     checkQueries(checks, "constant-aligned", aligned, 1.75, 0.1, 0.06875, false);
+
+    // In the original fixture these cells are [0.3125, 0.325] m and [0.3625, 0.375] m.
+    const std::array boundaryChecks{
+        std::pair{ProfileInterval{alignedBoundaries[2], alignedBoundaries[3]}, ProfileRegionReading{0.009375, 1.25}},
+        std::pair{ProfileInterval{alignedBoundaries[6], alignedBoundaries[7]}, ProfileRegionReading{0.015625, 1.75}},
+        std::pair{ProfileInterval{alignedBoundaries[3], alignedBoundaries[3]}, ProfileRegionReading{0.0, 1.25}},
+        std::pair{ProfileInterval{alignedBoundaries[6], alignedBoundaries[6]}, ProfileRegionReading{0.0, 1.75}}};
+    for (const auto& [interval, expected] : boundaryChecks) {
+        const auto reading = readProfileRegion(aligned, interval);
+        checks.near("constant-aligned", "closed boundary peak", "kg/m^3", interval,
+                    reading.peakDensityKilogramsPerCubicMetre, expected.peakDensityKilogramsPerCubicMetre);
+        checks.near("constant-aligned", "closed boundary mass", "kg", interval, reading.componentMassKilograms,
+                    expected.componentMassKilograms);
+    }
     // The uneven expectations integrate the overlapping fractions of the exact cell means.
     checkQueries(checks, "constant-uneven", uneven, 1.7207407407407407, 0.09559123123123123, 0.06279777777777777,
                  false);
