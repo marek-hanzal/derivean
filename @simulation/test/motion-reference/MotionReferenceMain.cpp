@@ -5,9 +5,19 @@
 #include <algorithm>
 #include <cstdio>
 #include <exception>
+#include <limits>
 
 namespace derivean::simulation::test::motionReference {
 namespace {
+void requireInvalidMotion(double multiplier, double seconds) {
+    try {
+        static_cast<void>(exactMotion(multiplier, seconds));
+    } catch (const std::invalid_argument&) {
+        return;
+    }
+    throw std::runtime_error("Analytical sphere accepted an invalid pressure multiplier or time");
+}
+
 void checkExactSolution(double multiplier) {
     const double halfPeriodSeconds = firstTurnSeconds(multiplier).value_or(*firstTurnSeconds(1.1));
     for (unsigned sample = 0; sample <= 128; ++sample) {
@@ -58,6 +68,17 @@ void compareSphereRuns(double multiplier) {
 int main() try {
     using namespace derivean::simulation::test::motionReference;
     checkMotionLayers();
+    for (double multiplier : {0., -0.1, 2., 2.1, std::numeric_limits<double>::quiet_NaN()}) {
+        requireInvalidMotion(multiplier, 10);
+    }
+    for (double seconds : {-1., std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+        requireInvalidMotion(1, seconds);
+        requireInvalidMotion(0.9, seconds);
+    }
+    for (double multiplier : {0.9, 1.1}) {
+        const double periodSeconds = 2 * *firstTurnSeconds(multiplier);
+        requireInvalidMotion(multiplier, std::nextafter(periodSeconds, std::numeric_limits<double>::infinity()));
+    }
     for (double multiplier : {1., 0.9, 1.1}) {
         checkExactSolution(multiplier);
         compareSphereRuns(multiplier);
