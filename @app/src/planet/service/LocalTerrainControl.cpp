@@ -154,9 +154,12 @@ void LocalTerrainControl::publish(const Snapshot& snapshot, std::string projecti
     if (projectionError.empty() && covers(requestedRegions_, visibleRegions_)) {
         projectionError = requestError_;
     }
-    const auto phase = covered              ? (boundary == snapshot ? LocalTerrainPhase::ready : LocalTerrainPhase::stale)
-                       : projectionError.empty() ? LocalTerrainPhase::pending
-                                                 : LocalTerrainPhase::failed;
+    auto phase = LocalTerrainPhase::pending;
+    if (!projectionError.empty()) {
+        phase = LocalTerrainPhase::failed;
+    } else if (covered) {
+        phase = boundary == snapshot ? LocalTerrainPhase::ready : LocalTerrainPhase::stale;
+    }
     if (frame_ && frame_->phase == phase && frame_->requestedRevision == revision && frame_->snapshot == boundary &&
         frame_->terrain == terrain && frame_->projection == projection && frame_->daylight == daylight_ &&
         frame_->error == projectionError && !selectionChanged_) {
