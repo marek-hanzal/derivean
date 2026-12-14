@@ -2,7 +2,16 @@
 
 import time
 
-from boundaries import advance, configuration, day_time, origin, sample, start, wait_for
+from boundaries import (
+    advance,
+    begin,
+    configuration,
+    day_time,
+    origin,
+    sample,
+    start,
+    wait_for,
+)
 from readings import FIRST, SECOND, probes, site
 from views import capture, edit
 
@@ -19,10 +28,7 @@ def no_display(game, expected):
 def running(game):
     maximum = 2**64 - 1
     request = configuration(seed=maximum, refinement=0, count=maximum, target=maximum - 1)
-    accepted = game.call("game_start_planet", **request)
-    assert request.items() <= accepted.items(), accepted
-    assert not accepted["worldAvailable"] and "elapsedSeconds" not in accepted, accepted
-    game.reject("game_query", positionMeters=FIRST)
+    accepted = begin(game, request)
     before = wait_for(game, accepted, "running")
     assert request.items() <= before.items(), before
     sample(before)
@@ -30,6 +36,9 @@ def running(game):
     turned = game.call("game_set_view", inspectorVisible=True, longitudeRadians=0.9, positionMeters=FIRST)
     assert turned["phase"] == "running" and turned["inspectorVisible"], turned
     frame, _, _ = game.capture("running")
+    current = game.call("game_get_state")
+    assert sample(current["presented"]) == sample(frame), current
+    assert current["presented"]["reading"] == frame["reading"], current
     result = game.call("game_query")
     paused = wait_for(game, game.call("game_pause"))
     # Calls are sequential. The next state may be newer than the retained frame.
@@ -83,6 +92,7 @@ def resolution(game, refined):
     if refined:
         state = start(game, refinement=2, target=5)
         reading = site(game, state)
+        # docs/seeded-display.md, site A at 3200 volumes, seed 42. Half a final digit plus conversion roundoff.
         assert int(reading["point"]) == 1615 and abs(reading["depthMeters"] - 2_399_006.789) <= 0.000501
         assert abs(reading["ironMassPercent"] - 29.983704) <= 0.000000501
         capture(game, state, "42-5-refined")

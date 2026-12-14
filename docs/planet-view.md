@@ -36,9 +36,19 @@ the radius used to measure height leaves projection and picking unchanged.
 In the planet viewport, normalized coordinates (x, y) run from the top left
 to the bottom right. Use ((column + 0.5) / width, (row + 0.5) / height) to
 sample a pixel center. For screen basis vectors **right** and **up** and
-physical spans W and H in metres, the point on the image plane is
+physical spans W and H in metres and image center O, the point on the image
+plane is
 
-`P = C + (x − 0.5) W right + (0.5 − y) H up`.
+`P = O + (x − 0.5) W right + (0.5 − y) H up`.
+
+O equals C on the globe and on the full cut. At magnifications above one
+the cut can pan within its plane. `Section.offsetMeters` gives O − C along
+right and up. On a zoom change the shared control calls
+[`adjustSectionZoom`](../@engine/src/planet-view/fn/SectionZoom.cpp) once.
+For each axis keep `(site coordinate − offset) × zoom` constant so the
+selected site stays under the same screen position. Returning to unit
+zoom recenters the whole cut. Clicking elsewhere on an enlarged cut leaves
+the camera fixed. An explicit depth traversal keeps its new site in view.
 
 - On the globe, [pick](../@engine/src/planet-view/fn/Select.cpp) traces from
   P + 2 B towardCamera along −towardCamera. A miss returns an error. The first
