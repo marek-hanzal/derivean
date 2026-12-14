@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-namespace derivean::engine::seededPlanet {
+namespace derivean::engine::initialPlanet {
 // S01 has already validated the columns. Neither the shell state nor a previous point supplies an initial guess.
 [[nodiscard]] inline std::expected<std::vector<simulation::thermodynamics::ThermodynamicState>, std::string>
 recoverMaterial(const world::MaterialFields& fields, std::span<const std::size_t> layerByPoint, auto& queue) {
@@ -50,4 +50,4 @@ recoverMaterial(const world::MaterialFields& fields, std::span<const std::size_t
     }
     return states;
 }
-} // namespace derivean::engine::seededPlanet
+} // namespace derivean::engine::initialPlanet

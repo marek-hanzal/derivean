@@ -12,7 +12,7 @@
 #include <string>
 
 namespace derivean::engine::initialPlanet {
-// S06 has already checked each point's exact projection, rest momentum and S04 recovery.
+// Check the private totals after verifying each occupied volume, its rest momentum and S04 recovery.
 // Sum the actual S01 columns once, irrespective of how much vacuum the spatial index covers.
 [[nodiscard]] inline std::expected<Balance, std::string> verifyBalance(
     const world::MaterialFields& fields, std::span<const world::ComponentMass> inventory,
