@@ -6,9 +6,12 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include <charconv>
+#include <cmath>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
+#include <stdexcept>
 #include <string_view>
 
 int main(int count, char** arguments) {
@@ -18,13 +21,26 @@ int main(int count, char** arguments) {
             measureIndex();
             return 0;
         }
-        if (count != 3 || !SDL_Init(SDL_INIT_VIDEO)) {
-            std::fprintf(stderr, "Expected two PNG destinations and video support. %s\n", SDL_GetError());
-            return 1;
+        const std::string_view mode = count > 1 ? arguments[1] : "";
+        const bool initial = mode == "--initial" || mode == "--initial-refined";
+        std::optional<double> originalMassFactor;
+        if (initial && count == 5 && std::string_view(arguments[3]) == "--mass-factor") {
+            const std::string_view value(arguments[4]);
+            double factor{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), factor);
+            if (error != std::errc{} || end != value.data() + value.size() || !std::isfinite(factor) || factor <= 0) {
+                throw std::invalid_argument("Expected a finite positive factor of the original S07 mass");
+            }
+            originalMassFactor = factor;
+        } else if (count != 3) {
+            throw std::invalid_argument(
+                "Expected two PNG paths or --initial[-refined] FILE.png [--mass-factor NUMBER]");
         }
-        const std::string_view mode(arguments[1]);
-        if (mode == "--initial" || mode == "--initial-refined") {
-            const bool saved = saveInitialPlanetReport(arguments[2], mode == "--initial" ? 1 : 2);
+        if (!SDL_Init(SDL_INIT_VIDEO)) {
+            throw std::runtime_error(SDL_GetError());
+        }
+        if (initial) {
+            const bool saved = saveInitialPlanetReport(arguments[2], mode == "--initial" ? 1 : 2, originalMassFactor);
             SDL_Quit();
             return saved ? 0 : 1;
         }

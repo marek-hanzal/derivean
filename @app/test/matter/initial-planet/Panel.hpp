@@ -4,6 +4,7 @@
 #include "section/schema/ThermalProjection.hpp"
 #include <SDL3/SDL_surface.h>
 #include <array>
+#include <optional>
 
 namespace derivean::application::test::initialPlanet {
 struct Panel {
@@ -16,6 +17,7 @@ struct Panel {
 };
 
 [[nodiscard]] Panel inspect(engine::initialPlanet::Initialization&& result, double metersPerPixel);
-[[nodiscard]] std::string labelsForPair(const std::array<Panel, 2>& panels, double metersPerPixel);
+[[nodiscard]] std::string labelsForPair(const std::array<Panel, 2>& panels, double metersPerPixel,
+                                        std::optional<double> originalMassFactor);
 void checkPixels(SDL_Surface* pixels, const std::array<Panel, 2>& panels, double metersPerPixel);
 } // namespace derivean::application::test::initialPlanet

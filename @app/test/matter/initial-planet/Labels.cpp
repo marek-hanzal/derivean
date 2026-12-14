@@ -22,11 +22,11 @@ void addRow(std::string& document, const Panel& panel, std::size_t index, double
     text(document, 148, top + 2, "small", "při 0 Pa");
     text(document, 351, top + 2, "small", "Neosvětlená strana");
     text(document, 612, top + 2, "small", "Řez XY    /    Z = 0 m");
-    text(document, 40, row + 133, "number", "Povrch ve 3D   /   světlo zleva");
+    text(document, 59, row + 133, "number", "3D   /   světlo zleva");
     text(document, 348, row + 133, "number", "Pouze vlastní záření");
-    text(document, 613, row + 133, "number", "A střed    D okraj    +X →");
+    text(document, 615, row + 133, "number", "A střed   D okraj   +X →");
 
-    constexpr std::array columns{885, 917, 1002, 1085, 1169, 1255, 1330};
+    constexpr std::array columns{884, 916, 1002, 1088, 1174, 1260, 1336};
     constexpr std::array quantities{"", "Poloha", "Teplota", "Tlak", "Hustota", "Fe", "Mg₂SiO₄"};
     constexpr std::array units{"", "km", "K", "GPa", "kg/m³", "%", "%"};
     for (std::size_t column = 1; column < columns.size(); ++column) {
@@ -63,17 +63,20 @@ void addRow(std::string& document, const Panel& panel, std::size_t index, double
 }
 } // namespace
 
-std::string labelsForPair(const std::array<Panel, 2>& panels, double metersPerPixel) {
+std::string labelsForPair(const std::array<Panel, 2>& panels, double metersPerPixel,
+                          std::optional<double> originalMassFactor) {
     const auto& [reference, warmer] = panels;
     const auto& balance = reference.balance;
     const double mass = balance.ironMassKilograms + balance.silicateMassKilograms;
     auto document = startDocument();
-    text(document, 40, 16, "accent", "DeRivean   /   S07     Rok nula");
+    const auto title =
+        originalMassFactor ? decimal(std::format("Diagnostika   {} M", *originalMassFactor)) : "Rok nula";
+    text(document, 40, 16, "accent", "DeRivean   /   S07     " + title);
     text(document, 38, 42, "title", "Žhavá kamenná planeta");
-    text(document, 560, 20, "number",
-         decimal(std::format("{:.6g} × 10²⁴ kg     {:.0f} % Fe     {:.0f} % Mg₂SiO₄", mass / 1e24,
+    text(document, 536, 20, "number",
+         decimal(std::format("{:.6g} × 10²⁴ kg   {:.0f} % Fe   {:.0f} % Mg₂SiO₄", mass / 1e24,
                              100 * balance.ironMassKilograms / mass, 100 * balance.silicateMassKilograms / mass)));
-    text(document, 560, 59, "number",
+    text(document, 536, 59, "number",
          std::format("{} čtyřstěnů     čas 0 s", reference.matter->fields->extents.size()));
     text(document, 1020, 19, "small", "Změna poloměru");
     text(document, 1020, 54, "panel",
@@ -93,11 +96,10 @@ std::string labelsForPair(const std::array<Panel, 2>& panels, double metersPerPi
     }
     text(document, 158, 858, "number", std::format("{:.0f} km", metersPerPixel / 10));
     text(document, 334, 825, "small",
-         "Teplota při 0 Pa určuje počáteční profil. Sonda D čte krajní objem pod volným povrchem.");
+         "Sondy čtou stav čtyřstěnů. Tlak v A se liší od tlaku ve středu, tlak v D od 0 Pa na volné hranici.");
     text(document, 334, 858, "small",
-         decimal(std::format("Optický test šedého tělesa s emisivitou {:.1f}. Poslední dva sloupce ukazují, kolik "
-                             "hmotnosti každé složky je kapalné.",
-                             lighting.emissivity)));
+         "Optický test šedého tělesa s emisivitou " + decimal(std::format("{:.1f}", lighting.emissivity)) +
+             ". Poslední dva sloupce udávají hmotnostní podíl taveniny v každé složce.");
     return document + "</body></rml>";
 }
 } // namespace derivean::application::test::initialPlanet
