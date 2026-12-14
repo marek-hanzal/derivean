@@ -18,6 +18,11 @@ std::expected<OpaqueSurface, std::string> projectThermalSurface(const ThermalPro
         !std::isfinite(view.heightMeters) || !(view.depthMeters > 0) || !std::isfinite(view.depthMeters)) {
         return std::unexpected("expected an orthographic frame with independent axes and finite positive dimensions");
     }
+    if (projection.blackbodyRadiances.empty()) {
+        if (const auto incidence = thermalIncidenceCosine(lighting, towardCamera); !incidence) {
+            return std::unexpected(incidence.error());
+        }
+    }
     const auto horizontal = world::scaleVector(right, (2.0 * viewport.h / viewport.w) / view.heightMeters);
     const auto vertical = world::scaleVector(up, 2 / view.heightMeters);
     const auto depth = world::scaleVector(towardCamera, 1 / view.depthMeters);

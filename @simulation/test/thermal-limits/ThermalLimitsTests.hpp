@@ -5,8 +5,39 @@
 #include <utility>
 
 namespace derivean::simulation::test::thermalLimits {
+inline void checkReferenceContinuity(int& failures, double ironFraction, const ThermodynamicState& reference,
+                                     const ThermodynamicState& occupied) {
+    // For 1 kg on the formal liquid branch at fixed T from 0 Pa, dG = dH - T dS = V dp.
+    // Positive compressibility bounds the integral by the endpoint volumes times pressure (docs/mixture.md).
+    // Maxwell gives dS = -alpha V dp. Assume |alpha T| <= 1 as in docs/thermal-limits.md.
+    const double temperatureKelvin = reference.temperatureKelvin;
+    const double minimumGibbsChange = occupied.pressurePascals * occupied.volumeCubicMeters;
+    const double maximumGibbsChange = occupied.pressurePascals * reference.volumeCubicMeters;
+    const double entropyChange =
+        occupied.specificEntropyJoulesPerKilogramKelvin - reference.specificEntropyJoulesPerKilogramKelvin;
+    const double enthalpyChange = occupied.internalEnergyJoules - reference.internalEnergyJoules +
+                                  occupied.pressurePascals * occupied.volumeCubicMeters;
+    const auto inputs =
+        std::format("Fe {} kg in 1 kg, {} K, 0 to {} Pa", ironFraction, temperatureKelvin, occupied.pressurePascals);
+    const double entropyLimit = maximumGibbsChange / temperatureKelvin;
+    requireSimulationCondition(failures, std::abs(entropyChange) <= entropyLimit,
+                               std::format("{} | expected absolute entropy change <= {} J/(kg K), change {} J/(kg K)",
+                                           inputs, entropyLimit, entropyChange)
+                                   .c_str());
+    const double minimumEnthalpyChange = minimumGibbsChange + temperatureKelvin * entropyChange;
+    const double maximumEnthalpyChange = maximumGibbsChange + temperatureKelvin * entropyChange;
+    requireSimulationCondition(failures,
+                               minimumEnthalpyChange <= enthalpyChange && enthalpyChange <= maximumEnthalpyChange,
+                               std::format("{} | expected enthalpy change in [{}, {}] J, actual {} J", inputs,
+                                           minimumEnthalpyChange, maximumEnthalpyChange, enthalpyChange)
+                                   .c_str());
+}
+
 inline void checkSurface(int& failures, const MaterialLaws& laws, double ironFraction) {
     const auto masses = composition(ironFraction);
+    constexpr double pressurePascals = 100000;
+    const auto cooler = sample(failures, laws, ironFraction, pressurePascals, 2400, EvaluationPurpose::occupiedVolume);
+    const auto warmer = sample(failures, laws, ironFraction, pressurePascals, 2500, EvaluationPurpose::occupiedVolume);
     std::optional<double> initialSpecificEntropy;
     for (const double temperatureKelvin : {2400., 2500.}) {
         const auto reference =
@@ -20,6 +51,10 @@ inline void checkSurface(int& failures, const MaterialLaws& laws, double ironFra
                                        reference->components[0].solidMassKilograms == 0 &&
                                            reference->components[1].solidMassKilograms == 0,
                                        "0 Pa hot condensed reference must be liquid");
+            const auto& occupied = temperatureKelvin == 2400 ? cooler : warmer;
+            if (occupied) {
+                checkReferenceContinuity(failures, ironFraction, *reference, *occupied);
+            }
             if (temperatureKelvin == 2400) {
                 initialSpecificEntropy = reference->specificEntropyJoulesPerKilogramKelvin;
             }
@@ -32,9 +67,6 @@ inline void checkSurface(int& failures, const MaterialLaws& laws, double ironFra
                 inputs);
         }
     }
-    constexpr double pressurePascals = 100000;
-    const auto cooler = sample(failures, laws, ironFraction, pressurePascals, 2400, EvaluationPurpose::occupiedVolume);
-    const auto warmer = sample(failures, laws, ironFraction, pressurePascals, 2500, EvaluationPurpose::occupiedVolume);
     if (!cooler || !warmer) {
         return;
     }
@@ -128,32 +160,31 @@ inline void compareIronMelting(int& failures, const ComponentLaw& law) {
     for (const auto& [pressurePascals, measuredKelvin, uncertaintyKelvin] :
          {std::array{20e9, 2210., 125.}, {37e9, 2500., 115.}, {50e9, 2650., 110.}, {82e9, 3025., 115.}}) {
         const auto range = law.temperatureRange(pressurePascals, EvaluationPurpose::occupiedVolume);
-        bool foundMelting = false;
+        const auto inputs = std::format("Fe at {} Pa, occupied volume", pressurePascals);
+        requireSimulationCondition(failures, range.has_value(), (inputs + " | expected a temperature range").c_str());
         if (!range) {
-            requireSimulationCondition(failures, range.error().failure == ThermodynamicFailure::unsupportedState,
-                                       range.error().reason.c_str());
-        } else {
-            for (double temperatureKelvin : range->transitionTemperaturesKelvin) {
-                const auto iron = law.evaluate(pressurePascals, temperatureKelvin, EvaluationPurpose::occupiedVolume);
-                if (!iron) {
-                    requireSimulationCondition(failures, false, iron.error().reason.c_str());
-                    continue;
-                }
-                if (iron->upper && iron->upper->liquidMassFraction > iron->lower.liquidMassFraction) {
-                    foundMelting = true;
-                    if (currentTest.verbose || std::abs(temperatureKelvin - measuredKelvin) > uncertaintyKelvin) {
-                        std::printf(
-                            "[COMPARISON] Fe %.9g Pa, measured %.0f +/- %.0f K, model %.6f K, difference %+.6f K\n",
-                            pressurePascals, measuredKelvin, uncertaintyKelvin, temperatureKelvin,
-                            temperatureKelvin - measuredKelvin);
-                    }
+            std::fprintf(stderr, "%s\n", range.error().reason.c_str());
+            continue;
+        }
+        bool foundMelting = false;
+        for (double temperatureKelvin : range->transitionTemperaturesKelvin) {
+            const auto iron = law.evaluate(pressurePascals, temperatureKelvin, EvaluationPurpose::occupiedVolume);
+            if (!iron) {
+                requireSimulationCondition(
+                    failures, false,
+                    std::format("{}, {} K | {}", inputs, temperatureKelvin, iron.error().reason).c_str());
+                continue;
+            }
+            if (iron->upper && iron->upper->liquidMassFraction > iron->lower.liquidMassFraction) {
+                foundMelting = true;
+                if (currentTest.verbose || std::abs(temperatureKelvin - measuredKelvin) > uncertaintyKelvin) {
+                    std::printf("[COMPARISON] Fe %.9g Pa, measured %.0f +/- %.0f K, model %.6f K, difference %+.6f K\n",
+                                pressurePascals, measuredKelvin, uncertaintyKelvin, temperatureKelvin,
+                                temperatureKelvin - measuredKelvin);
                 }
             }
         }
-        if (!foundMelting) {
-            std::printf("[UNCOVERED] Fe melting at %.9g Pa | %s\n", pressurePascals,
-                        range ? "No resolved jump in liquid mass" : range.error().reason.c_str());
-        }
+        requireSimulationCondition(failures, foundMelting, (inputs + " | expected a jump in liquid mass").c_str());
     }
 }
 

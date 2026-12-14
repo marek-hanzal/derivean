@@ -1,4 +1,5 @@
 #include "SimulationTestSupport.hpp"
+#include "forsterite/fn/Melting.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include <array>
 #include <format>
@@ -88,9 +89,49 @@ void checkResponse(int& failures, double pressurePascals, double temperatureKelv
                                inputs.c_str());
 }
 
+void checkTriplePoint(int& failures) {
+    // At this pressure Clang with -ffp-contract=off gives coincident crossings on macOS arm64.
+    // Fused operations can resolve them. Check the error category only for an exact tie.
+    constexpr double pressurePascals = 18002464769.158749;
+    const auto solids = forsterite::solidEnvelope(pressurePascals);
+    const auto onset = forsterite::solidus(solids, forsterite::liquidIsobar(pressurePascals), pressurePascals);
+    if (!onset || solids.count < 3) {
+        requireSimulationCondition(failures, false, "Expected two mineral crossings and melting near 18.0025 GPa");
+        return;
+    }
+    const double temperatureKelvin = solids.startsKelvin[2];
+    const bool coincident = temperatureKelvin == *onset;
+    const auto law = forsteriteLaw();
+    const auto range = law.temperatureRange(pressurePascals, occupied);
+    const auto state = law.evaluate(pressurePascals, temperatureKelvin, occupied);
+    constexpr auto unsupported = ThermodynamicFailure::unsupportedState;
+    const auto inputs =
+        std::format("Mg2SiO4 {} Pa mineral {} K solidus {} K", pressurePascals, temperatureKelvin, *onset);
+    requireSimulationCondition(failures,
+                               coincident ? !range && range.error().failure == unsupported : range.has_value(),
+                               (inputs + " range").c_str());
+    requireSimulationCondition(failures,
+                               coincident ? !state && state.error().failure == unsupported : state.has_value(),
+                               (inputs + " evaluation").c_str());
+}
+
 void checkDomain(int& failures) {
     const auto law = forsteriteLaw();
-    const auto reference = law.evaluate(0., 2163., EvaluationPurpose::condensedReference);
+    constexpr auto referencePurpose = EvaluationPurpose::condensedReference;
+    const auto referenceRange = law.temperatureRange(0., referencePurpose);
+    requireSimulationCondition(failures,
+                               referenceRange && referenceRange->minimumTemperatureKelvin == 1000. &&
+                                   referenceRange->maximumTemperatureKelvin == 3000.,
+                               "0 Pa condensed reference covers 1000 to 3000 K");
+    for (const double pressure : {1., 1.e5}) {
+        const auto range = law.temperatureRange(pressure, referencePurpose);
+        const auto state = law.evaluate(pressure, 2400., referencePurpose);
+        requireSimulationCondition(failures, !range && range.error().failure == ThermodynamicFailure::invalidInput,
+                                   std::format("reject reference range at {} Pa as invalid input", pressure).c_str());
+        requireSimulationCondition(failures, !state && state.error().failure == ThermodynamicFailure::invalidInput,
+                                   std::format("reject reference at {} Pa 2400 K as invalid input", pressure).c_str());
+    }
+    const auto reference = law.evaluate(0., 2163., referencePurpose);
     requireSimulationCondition(failures, reference && reference->upper,
                                "0 Pa 2163 K common condensed fusion reference");
     if (reference && reference->upper) {
@@ -134,6 +175,7 @@ void checkDomain(int& failures) {
 
 void checkForsteriteBoundaries(int& failures) {
     checkDomain(failures);
+    checkTriplePoint(failures);
     checkResponse(failures, 1.e8, 1900.);
     checkResponse(failures, 1.e8, 2400.);
     checkResponse(failures, 24.e9, 2764.);

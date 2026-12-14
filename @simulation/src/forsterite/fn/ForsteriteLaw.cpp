@@ -42,7 +42,10 @@ std::expected<CondensedRange, ThermodynamicError> temperatureLimit(double pressu
         (purpose != EvaluationPurpose::occupiedVolume && purpose != EvaluationPurpose::condensedReference)) {
         return error(ThermodynamicFailure::invalidInput, pressurePascals, "invalid pressure or evaluation purpose");
     }
-    if (purpose == EvaluationPurpose::condensedReference && pressurePascals == 0.) {
+    if (purpose == EvaluationPurpose::condensedReference) {
+        if (pressurePascals != 0.) {
+            return error(ThermodynamicFailure::invalidInput, pressurePascals, "condensed reference requires 0 Pa");
+        }
         return CondensedRange{liquidIsobar(0.), 3000., "zero-pressure reference"};
     }
     if (pressurePascals < minimumPressurePascals) {
@@ -85,7 +88,7 @@ std::expected<TemperatureRange, ThermodynamicError> temperatureRange(double pres
             continue;
         }
         if (temperature == *onset || (!transitions.empty() && transitions.back() == temperature)) {
-            return error(ThermodynamicFailure::ambiguousState, pressurePascals,
+            return error(ThermodynamicFailure::unsupportedState, pressurePascals,
                          std::format("three coexisting states at {} K", temperature));
         }
         transitions.push_back(temperature);
@@ -168,7 +171,7 @@ std::expected<ComponentEquilibrium, ThermodynamicError> evaluate(double pressure
     }
     if (mineralChange) {
         if (result.upper || (index + 2 < solids.count && solids.startsKelvin[index + 2] == temperatureKelvin)) {
-            return error(ThermodynamicFailure::ambiguousState, pressurePascals,
+            return error(ThermodynamicFailure::unsupportedState, pressurePascals,
                          std::format("three coexisting states at {} K", temperatureKelvin));
         }
         result.upper =

@@ -12,6 +12,34 @@ namespace {
 using engine::test::require;
 using simulation::material::blackbodyRadiance;
 
+void checkEmptyGeometry(const world::MatterView& matter, const render::ThermalProjection& projection) {
+    constexpr SDL_FRect rectangle{0, 0, 300, 300};
+    const auto gap = world::readSection(matter, {{0, 0, 0.5}, {1, 0, 0}, {0, 1, 0}}).value();
+    const auto empty = world::makeMatterView({}, 1, simulation::test::controlLayout).value();
+    const render::ThermalProjection vacant{empty->fields, {}};
+    const auto cut = render::projectThermalSection(projection, sampleLighting, gap, rectangle);
+    const auto surface = render::projectThermalSurface(vacant, sampleLighting, obliqueView, {0, 0, 300, 300});
+    require(gap.patches.empty() && cut && cut->empty() && surface && surface->triangles.empty(),
+            "a valid gap and an empty inventory must produce empty geometry");
+
+    auto badLighting = sampleLighting;
+    badLighting.emissivity = -0.5;
+    const auto invalidCut = render::projectThermalSection(projection, badLighting, gap, rectangle);
+    badLighting = sampleLighting;
+    badLighting.towardLight = {};
+    const auto invalidSurface = render::projectThermalSurface(vacant, badLighting, obliqueView, {0, 0, 300, 300});
+    auto invalidPlane = gap;
+    invalidPlane.plane.verticalSpanMeters = invalidPlane.plane.horizontalSpanMeters;
+    const auto parallel = render::projectThermalSection(projection, sampleLighting, invalidPlane, rectangle);
+    invalidPlane.plane.verticalSpanMeters.coordinateY = std::numeric_limits<double>::infinity();
+    const auto nonfinite = render::projectThermalSection(projection, sampleLighting, invalidPlane, rectangle);
+    require(!invalidCut && !invalidSurface && !parallel && !nonfinite,
+            std::format("empty geometry accepted invalid inputs: emissivity -0.5 {}, zero light direction {}, "
+                        "parallel spans {}, infinite span {}",
+                        invalidCut.has_value(), invalidSurface.has_value(), parallel.has_value(),
+                        nonfinite.has_value()));
+}
+
 void checkRadiance() {
     // Independent 1 nm references, docs/thermal-rendering.md. Compare to the nearest 8-bit channel.
     const auto melt = blackbodyRadiance(1811).value();
@@ -59,6 +87,7 @@ void checkThermalProjection() {
         const double temperature = world::volumeCentroid(extent).coordinateZ > 0.5 ? 1300 : 2400;
         projection.blackbodyRadiances.push_back(blackbodyRadiance(temperature).value());
     }
+    checkEmptyGeometry(matter, projection);
     constexpr SDL_FRect rectangle{80, 500, 300, 300};
     require(!render::projectThermalSection(projection, sampleLighting, foreign, rectangle),
             "equal revision number accepted for a different field object");
