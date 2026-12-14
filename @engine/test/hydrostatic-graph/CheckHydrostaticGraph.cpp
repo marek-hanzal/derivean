@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdio>
 #include <format>
+#include <limits>
 
 namespace derivean::engine::test {
 namespace hydrostaticControl {
@@ -141,6 +142,12 @@ void checkProjection(const hydrostatic::Initialization& initial, const model::Ra
     reject("Pa");
     point.temperatureKelvin += 1;
     reject("K");
+    point.densityKilogramsPerCubicMeter += 100;
+    reject("kg/m³");
+    point.components.front().liquidVolumeCubicMeters = std::numeric_limits<double>::quiet_NaN();
+    reject("phase");
+    point.components.front().liquidMassKilograms = std::numeric_limits<double>::quiet_NaN();
+    reject("phase");
     point.internalEnergyJoules *= 2;
     reject("inventory");
     point.components.front().component += 1;
@@ -148,6 +155,11 @@ void checkProjection(const hydrostatic::Initialization& initial, const model::Ra
     point.components.front().liquidMassKilograms += point.components.front().solidMassKilograms / 2;
     point.components.front().solidMassKilograms /= 2;
     reject("phase");
+
+    auto altered = initial.radial;
+    altered.shells.front().temperatureKelvin += 1;
+    auto check = model::binding::verifyProjection(fields, material, initial.layerByPoint, input, altered);
+    require(!check && check.error().contains("prescribed 1500 K at q=["), "unexpected radial temperature was accepted");
 }
 
 void run() {
