@@ -3,6 +3,7 @@
 #include "matter-field/fn/MaterialField.hpp"
 #include "matter-field/schema/MaterialFieldGradient.hpp"
 #include "matter-field/schema/MaterialFieldGradientRange.hpp"
+#include "matter-refinement/schema/MatterPartitionChange.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/schema/ComponentMass.hpp"
 #include "matter/schema/MaterialFields.hpp"
@@ -53,22 +54,34 @@ void appendOwner(MaterialFields& fields, const MaterialFields& children, std::ui
 } // namespace
 
 std::shared_ptr<const MaterialFields> buildRefinedInventory(const MaterialFields& source,
-                                                            std::span<const std::uint32_t> owners,
+                                                            std::span<const MatterPartitionChange> changes,
                                                             const MaterialFields& children) {
+    std::size_t replacedComponents = 0;
+    std::size_t retainedGradients = 0;
+    std::size_t retainedGradientRanges = 0;
+    for (const auto& change : changes) {
+        replacedComponents += pointComponents(source, change.ancestorPoint).size();
+        const auto gradients = pointFieldGradients(source, change.ancestorPoint);
+        retainedGradients += gradients.size();
+        retainedGradientRanges += !gradients.empty();
+    }
+    const auto additionalPoints = children.extents.size() - changes.size();
     auto fields = std::make_shared<MaterialFields>(MaterialFields{
         source.revision,
-        copyWithRoom(source.extents, owners.size()),
-        copyWithRoom(source.componentOffsets, owners.size()),
-        copyWithRoom(source.components, children.components.size() / 2),
-        copyWithRoom(source.internalEnergyJoules, owners.size()),
-        copyWithRoom(source.momentumKilogramMetersPerSecond, owners.size()),
-        copyWithRoom(source.fieldGradientRanges, children.fieldGradientRanges.size() / 2),
-        copyWithRoom(source.fieldGradients, children.fieldGradients.size() / 2),
+        copyWithRoom(source.extents, additionalPoints),
+        copyWithRoom(source.componentOffsets, additionalPoints),
+        copyWithRoom(source.components, children.components.size() - replacedComponents),
+        copyWithRoom(source.internalEnergyJoules, additionalPoints),
+        copyWithRoom(source.momentumKilogramMetersPerSecond, additionalPoints),
+        copyWithRoom(source.fieldGradientRanges, children.fieldGradientRanges.size() - retainedGradientRanges),
+        copyWithRoom(source.fieldGradients, children.fieldGradients.size() - retainedGradients),
     });
-    for (std::size_t index = 0; index < owners.size(); ++index) {
-        const auto first = static_cast<std::uint32_t>(2 * index);
-        replaceOwner(*fields, owners[index], children, first);
-        appendOwner(*fields, children, first + 1);
+    std::uint32_t child = 0;
+    for (const auto& change : changes) {
+        replaceOwner(*fields, change.ancestorPoint, children, child++);
+        for (std::size_t appended = 1; appended < change.childPoints.size(); ++appended) {
+            appendOwner(*fields, children, child++);
+        }
     }
     return fields;
 }

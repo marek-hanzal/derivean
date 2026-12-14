@@ -1,8 +1,8 @@
 #include "matter-refinement/fn/RefineMatter.hpp"
 #include "affine-restriction/fn/RestrictMaterialFields.hpp"
-#include "material-bisection/fn/BisectMaterialVolume.hpp"
 #include "material-geometry/fn/ScaledInteger.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "material-subdivision/fn/SubdivideMaterialVolume.hpp"
 #include "matter-field/fn/ExactMaterialField.hpp"
 #include "matter-field/fn/MaterialField.hpp"
 #include "matter-refinement/schema/MatterPartitionChange.hpp"
@@ -62,20 +62,29 @@ std::expected<MatterRefinement, std::string> refineMatter(const MatterView& sour
         std::vector<MaterialPointInput> children;
         children.reserve(2 * selected.size());
         result.changes.reserve(selected.size());
+        auto nextAppendedPoint = fields.extents.size();
         for (const auto owner : selected) {
             const auto& parent = fields.extents[owner];
-            const auto extents = bisectMaterialVolume(parent);
-            if (!extents) {
-                return std::unexpected("owner " + std::to_string(owner) + ": " + extents.error());
+            const auto subdivision = subdivideMaterialVolume(parent);
+            if (!subdivision) {
+                return std::unexpected("owner " + std::to_string(owner) + ": " + subdivision.error());
             }
-            auto restricted = restrictMaterialFields(fields, owner, *extents, origin, tolerance);
-            if (!restricted) {
+            const auto extents = subdivision->children();
+            const auto appendedCount = extents.size() - 1;
+            if (appendedCount > pointLimit - nextAppendedPoint) {
+                return std::unexpected("refinement point capacity exceeded");
+            }
+            const auto firstChild = children.size();
+            children.resize(firstChild + extents.size());
+            const auto output = std::span(children).subspan(firstChild);
+            if (const auto restricted = restrictMaterialFields(fields, owner, extents, output, origin, tolerance);
+                !restricted) {
                 return std::unexpected("owner " + std::to_string(owner) + ": " + restricted.error());
             }
-            const auto appendedPoint = static_cast<std::uint32_t>(fields.extents.size() + result.changes.size());
-            result.changes.push_back({owner, {owner, appendedPoint}, volumeBounds(parent)});
-            for (auto& child : *restricted) {
-                children.push_back(std::move(child));
+            auto& change = result.changes.emplace_back(MatterPartitionChange{
+                owner, {{owner}, static_cast<std::uint32_t>(extents.size())}, volumeBounds(parent)});
+            for (std::size_t child = 1; child < extents.size(); ++child) {
+                change.childPoints.points[child] = static_cast<std::uint32_t>(nextAppendedPoint++);
             }
         }
 
@@ -93,10 +102,10 @@ std::expected<MatterRefinement, std::string> refineMatter(const MatterView& sour
                 }
             }
         }
-        snapshot->fields = buildRefinedInventory(fields, selected, **validated);
+        snapshot->fields = buildRefinedInventory(fields, result.changes, **validated);
         result.work.childrenValidated = children.size();
     }
-    // The exact in-edge split proves that every new support is a subset of its already validated parent.
+    // Both exact partitions keep every new support inside its already validated parent.
     // Rebuild the derived index using that proof, without rerunning pairwise overlap tests on unrelated owners.
     auto indexed = rebuildIndex(std::move(snapshot), source->layout);
     if (!indexed) {
