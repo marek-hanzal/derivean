@@ -1,63 +1,45 @@
 #pragma once
 #include "gravity/fn/Gravity.hpp"
+#include <bit>
+#include <cstdint>
 #include <format>
-#include <string_view>
 
 namespace derivean::engine::seededPlanet {
-// S05 receives the same ordered tetrahedra and exactly the same S01 mass for each.
-// Recompute on the final owner and require the same deterministic reduction, including all self terms.
-[[nodiscard]] inline std::expected<simulation::gravity::GravityMechanics, std::string> verifyGravity(
-    const simulation::gravity::GravityMechanics& source, const std::shared_ptr<const world::MaterialFields>& fields) {
-    auto field = simulation::gravity::assembleGravityField(fields);
-    if (!field) {
-        return std::unexpected(std::move(field.error()));
+// S05 uses only the ordered tetrahedra and their total masses (docs/seeded-graph.md).
+// Verify every binary64 input, including signed zeros. An equal revision or equal density is insufficient.
+[[nodiscard]] inline std::expected<void, std::string> verifyGravitySources(
+    const simulation::gravity::GravityField& source, const simulation::gravity::GravityField& candidate) {
+    const auto count = source.massesKilograms.size();
+    if (count == 0 || count != candidate.massesKilograms.size() || count != source.fields->extents.size() ||
+        count != candidate.fields->extents.size()) {
+        return std::unexpected(std::format("Inconsistent S05 inputs. {} masses and {} volumes before exchange, "
+                                           "{} masses and {} volumes after",
+                                           count, source.fields->extents.size(), candidate.massesKilograms.size(),
+                                           candidate.fields->extents.size()));
     }
-    auto final = simulation::gravity::gravityMechanics(*field);
-    if (!final) {
-        return std::unexpected(std::move(final.error()));
-    }
-    if (!source.field || !final->field || final->field->fields != fields ||
-        final->volumes.size() != source.volumes.size() ||
-        source.field->massesKilograms.size() != source.volumes.size()) {
-        return std::unexpected("Missing or inconsistent S05 fields for initial exchange");
-    }
-    for (std::size_t point = 0; point < final->volumes.size(); ++point) {
-        const auto& before = source.volumes[point];
-        const auto& after = final->volumes[point];
-        const auto difference = [point](std::string_view quantity, world::Vector3Double first,
-                                        world::Vector3Double second) {
-            return std::unexpected(std::format("S05 {} changed at point {} from ({}, {}, {}) to ({}, {}, {})", quantity,
-                                               point, first.coordinateX, first.coordinateY, first.coordinateZ,
-                                               second.coordinateX, second.coordinateY, second.coordinateZ));
-        };
-        if (source.field->massesKilograms[point] != final->field->massesKilograms[point]) {
+    const auto identical = [](double first, double second) {
+        return std::bit_cast<std::uint64_t>(first) == std::bit_cast<std::uint64_t>(second);
+    };
+    for (std::size_t point = 0; point < count; ++point) {
+        if (!identical(source.massesKilograms[point], candidate.massesKilograms[point])) {
             return std::unexpected(std::format("S05 mass changed at point {} from {} kg to {} kg", point,
-                                               source.field->massesKilograms[point],
-                                               final->field->massesKilograms[point]));
+                                               source.massesKilograms[point], candidate.massesKilograms[point]));
         }
-        if (before.centroidMeters != after.centroidMeters) {
-            return difference("centroid (m)", before.centroidMeters, after.centroidMeters);
-        }
-        if (before.meanAccelerationMetersPerSecondSquared != after.meanAccelerationMetersPerSecondSquared) {
-            return difference("acceleration (m/s²)", before.meanAccelerationMetersPerSecondSquared,
-                              after.meanAccelerationMetersPerSecondSquared);
-        }
-        if (before.forceNewtons != after.forceNewtons) {
-            return difference("force (N)", before.forceNewtons, after.forceNewtons);
-        }
-        if (before.torqueAboutCentroidNewtonMeters != after.torqueAboutCentroidNewtonMeters) {
-            return difference("torque (N m)", before.torqueAboutCentroidNewtonMeters,
-                              after.torqueAboutCentroidNewtonMeters);
-        }
-        if (before.selfEnergyJoules != after.selfEnergyJoules) {
-            return std::unexpected(std::format("S05 self energy changed at point {} from {} J to {} J", point,
-                                               before.selfEnergyJoules, after.selfEnergyJoules));
+        const auto& before = source.fields->extents[point].cornersMeters;
+        const auto& after = candidate.fields->extents[point].cornersMeters;
+        for (std::size_t corner = 0; corner < before.size(); ++corner) {
+            const auto& first = before[corner];
+            const auto& second = after[corner];
+            if (!identical(first.coordinateX, second.coordinateX) ||
+                !identical(first.coordinateY, second.coordinateY) ||
+                !identical(first.coordinateZ, second.coordinateZ)) {
+                return std::unexpected(
+                    std::format("S05 point {} corner {} changed from ({}, {}, {}) m to ({}, {}, {}) m", point, corner,
+                                first.coordinateX, first.coordinateY, first.coordinateZ, second.coordinateX,
+                                second.coordinateY, second.coordinateZ));
+            }
         }
     }
-    if (final->potentialEnergyJoules != source.potentialEnergyJoules) {
-        return std::unexpected(std::format("S05 gravitational energy changed from {:.17g} J to {:.17g} J",
-                                           source.potentialEnergyJoules, final->potentialEnergyJoules));
-    }
-    return final;
+    return {};
 }
 } // namespace derivean::engine::seededPlanet
