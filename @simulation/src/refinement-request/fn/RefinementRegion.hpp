@@ -6,6 +6,7 @@
 
 namespace derivean::simulation::refinement {
 [[nodiscard]] bool validRefinementRegion(const RefinementRegion& region);
-[[nodiscard]] std::expected<RefinementRegion, std::string>
-makeRefinementRegion(world::Vector3Double centerMeters, double accuracyReachMeters, double readReachMeters);
+[[nodiscard]] std::expected<RefinementRegion, std::string> makeRefinementRegion(world::Vector3Double centerMeters,
+                                                                                double accuracyReachMeters,
+                                                                                double readReachMeters);
 } // namespace derivean::simulation::refinement

@@ -7,6 +7,6 @@
 #include <string>
 
 namespace derivean::simulation::refinement {
-[[nodiscard]] std::expected<RefinementSelection, std::string>
-selectRefinements(std::span<const RefinementCandidate> candidates, RefinementCost limit);
+[[nodiscard]] std::expected<RefinementSelection, std::string> selectRefinements(
+    std::span<const RefinementCandidate> candidates, RefinementCost limit);
 } // namespace derivean::simulation::refinement
