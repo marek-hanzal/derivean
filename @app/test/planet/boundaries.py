@@ -4,8 +4,11 @@ import time
 from fractions import Fraction
 
 
-def configuration(seed=42, refinement=1, count=8, target=0):
-    return {"seed": str(seed), "surfaceRefinements": refinement, "stepCount": str(count), "targetStep": str(target)}
+def configuration(seed=42, refinement=1, count=8, target=0, mixing_amplitude=None):
+    request = {"seed": str(seed), "surfaceRefinements": refinement, "stepCount": str(count), "targetStep": str(target)}
+    if mixing_amplitude is not None:
+        request["mixingAmplitude"] = mixing_amplitude
+    return request
 
 
 def sample(state, *, day_seconds=None):
@@ -24,20 +27,29 @@ def sample(state, *, day_seconds=None):
         "stepCount": str(count),
         "elapsedSeconds": str(elapsed),
         "ageYears": str(elapsed / 31_557_600),
-        "pointCount": 200 * 4 ** state["surfaceRefinements"],
+        "initialPointCount": 200 * 4 ** state["surfaceRefinements"],
     }
     if day_seconds is None:
         expected["revision"] = str(step + 1)
     for key, value in expected.items():
         assert state[key] == value, (key, state[key], value, state)
-    return {key: state[key] for key in (*expected, "revision", "runIdentity", "seed", "surfaceRefinements")}
+    assert state["pointCount"] >= state["initialPointCount"], state
+    assert 0 <= state["mixingAmplitude"] <= 1, state
+    if state["mixingAmplitude"] == 0:
+        assert state["pointCount"] == state["initialPointCount"], state
+    fields = (*expected, "pointCount", "mixingAmplitude", "revision", "runIdentity", "seed", "surfaceRefinements")
+    return {key: state[key] for key in fields}
+
+
+def query_reply(game, state, *, day_seconds=None, **arguments):
+    result = game.call("game_query", **arguments)
+    assert sample(result, day_seconds=day_seconds) == sample(state, day_seconds=day_seconds), (state, result)
+    assert result["view"] == state["view"] and result["targetStep"] == state["targetStep"], (state, result)
+    return result
 
 
 def query(game, state, **arguments):
-    result = game.call("game_query", **arguments)
-    assert sample(result) == sample(state), (state, result)
-    assert result["view"] == state["view"] and result["targetStep"] == state["targetStep"], (state, result)
-    return result["reading"]
+    return query_reply(game, state, **arguments)["reading"]
 
 
 def wait_for(game, accepted, phase="paused"):
@@ -73,6 +85,7 @@ def begin(game, request):
             "revision",
             "elapsedSeconds",
             "ageYears",
+            "initialPointCount",
             "pointCount",
             "reading",
             "presented",
@@ -82,13 +95,13 @@ def begin(game, request):
     return accepted
 
 
-def start(game, seed=42, refinement=1, count=8, target=0):
-    request = configuration(seed, refinement, count, target)
+def start(game, seed=42, refinement=1, count=8, target=0, *, mixing_amplitude=None):
+    request = configuration(seed, refinement, count, target, mixing_amplitude)
     began = time.monotonic()
     accepted = begin(game, request)
     state = complete(game, began, accepted, target)
     assert request.items() <= state.items(), state
-    label = f"{seed}-{state['pointCount']}-{count}-{target}"
+    label = f"{seed}-{state['initialPointCount']}-{count}-{target}"
     game.metrics[f"startSeconds-{label}"] = time.monotonic() - began
     return state
 

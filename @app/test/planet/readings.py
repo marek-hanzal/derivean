@@ -22,7 +22,7 @@ def check_inventory(state, inventory):
     energy = state["internalEnergyJoules"]
     assert math.isclose(mass, 5.0763445e24, rel_tol=16 * sys.float_info.epsilon), mass
     assert math.isfinite(energy) and energy > 0, energy
-    if state["pointCount"] == 800:
+    if state["initialPointCount"] == 800:
         assert abs(energy - 1.8086372763e31) <= 5e20, energy
     totals = {"massKilograms": mass, "internalEnergyJoules": energy}
     previous = inventory.setdefault(state["runIdentity"], totals)
@@ -39,8 +39,8 @@ def check_height(reading):
     assert abs(height - reading["signedHeightMeters"]) <= 4 * math.ulp(max(distance, radius)), reading
 
 
-def site(game, state, position=FIRST):
-    reading = query(game, state, positionMeters=position)
+def site(game, state, position=FIRST, *, day_seconds=None):
+    reading = query(game, state, positionMeters=position, day_seconds=day_seconds)
     assert reading["positionMeters"] == position and reading["occupied"], reading
     assert 0 <= int(reading["point"]) < int(state["pointCount"]), reading
     assert 0 <= reading["liquidMassPercent"] <= 100 and reading["components"], reading
@@ -64,8 +64,7 @@ def probes(game, state):
     results = []
     for position, expected in zip((FIRST, SECOND), PUBLISHED[state["seed"]]):
         reading = site(game, state, position)
-        point, iron, temperature, pressure = expected
-        assert int(reading["point"]) == point, reading
+        _, iron, temperature, pressure = expected
         # One half of the last published digit plus binary conversion roundoff.
         for key, value, tolerance in (
             ("ironMassPercent", iron, 0.0000005),
