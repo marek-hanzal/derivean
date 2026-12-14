@@ -12,6 +12,7 @@ namespace derivean::world::moving {
 using Cubic = std::array<Integer, 4>;
 // Bernstein coefficients multiplied by the same positive factor. See docs/motion-contact.md.
 [[nodiscard]] Cubic projectedDistance(const CornerPaths& paths, ContactAxis axis, Edge offset);
+[[nodiscard]] Cubic prefixInterval(const Cubic& values, const boost::multiprecision::cpp_rational& end);
 [[nodiscard]] Cubic halfInterval(const Cubic& values, bool right);
 [[nodiscard]] bool separatedThroughout(const CornerPaths& paths, bool knownTouch);
 } // namespace derivean::world::moving
