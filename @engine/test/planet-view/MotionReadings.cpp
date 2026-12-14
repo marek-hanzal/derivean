@@ -106,6 +106,13 @@ void checkMotionReadings() {
                 !vacuum.resultantMetersPerSecondSquared && !vacuum.trackedMaterial,
             "vacuum acquired a velocity, an acceleration or a material identity");
 
+    Selection filled{site};
+    filled.vacantOrigin = VacantOrigin{after.runIdentity, site};
+    require(!checked(inspect(Source{after}, filled)).trackedMaterial, "a filled gap began tracking its new occupant");
+    ++filled.vacantOrigin->runIdentity;
+    require(checked(inspect(Source{after}, filled)).trackedMaterial.has_value(),
+            "a vacant site from another run hid the current occupant");
+
     fixed.materialOrigin = first.trackedMaterial;
     const auto second = checked(inspect(Source{after}, fixed));
     require(second.material && second.material->point == 1 && second.trackedMaterial &&
