@@ -64,32 +64,6 @@ void checkShells(const SphereSample& first, const SphereInventory& inventory) {
     }
 }
 
-// Independent boundary-cell quadrature. The face radius follows from the sector's volume
-// moment, and the tetrahedron rule matches the barycentric first and second moments.
-double outerPressurePascals(const SphereSample& initial, const SphereInventory& inventory) {
-    const auto& extents = initial.state.matter->fields->extents;
-    const unsigned stride = 3 * inventory.radialLayers - 2;
-    double peak = 0;
-    for (std::size_t point = stride - 1; point < extents.size(); point += stride) {
-        const auto& cell = extents[point];
-        const auto& corners = cell.cornersMeters;
-        const auto sum = addVectors(addVectors(corners[1], corners[2]), corners[3]);
-        double squared = computeVectorLengthSquared(sum);
-        for (unsigned corner = 1; corner < 4; ++corner) {
-            squared += computeVectorLengthSquared(corners[corner]);
-        }
-        const double referenceSquared = squared / 12;
-        const auto center = volumeCentroid(cell);
-        double mean = 0;
-        for (const auto& corner : corners) {
-            const auto offset = scaleVector(subtractVectors(corner, center), 1 / std::sqrt(5.0));
-            mean += (1 - computeVectorLengthSquared(addVectors(center, offset)) / referenceSquared) / 4;
-        }
-        peak = std::max(peak, mean);
-    }
-    return peak * inventory.pressureMultiplier * centralPressurePascals();
-}
-
 void checkInitialAcceleration(const SphereSample& first, double multiplier) {
     const auto& extents = first.state.matter->fields->extents;
     double peakError = 0, peakAcceleration = 0;
@@ -110,6 +84,29 @@ void checkInitialAcceleration(const SphereSample& first, double multiplier) {
             "m/s^2");
 }
 
+void checkFirstInterval(const SphereReading& start, const SphereReading& reading, const ExactMotion& exact,
+                        const SphereProfile& profile) {
+    // At 150 s resolve the weaker signal from the two 10% pressure changes, including in the control.
+    const auto contraction = exactMotion(0.9, reading.seconds);
+    const auto expansion = exactMotion(1.1, reading.seconds);
+    const double displacement =
+        initialRadiusMeters() * std::min(1 - contraction.lengthFactor, expansion.lengthFactor - 1);
+    const double speed = initialRadiusMeters() * std::min(-contraction.ratePerSecond, expansion.ratePerSecond);
+    const double pressure = std::min(contraction.pressureFactor - 1, 1 - expansion.pressureFactor);
+    const double pressureRatio =
+        reading.internalJoules / start.internalJoules * std::pow(start.radiusMeters / reading.radiusMeters, 3);
+    std::printf("first pressure ratio %.9g error %.8g limits %.8g m %.8g m/s %.8g fraction\n", pressureRatio,
+                pressureRatio - exact.pressureFactor, 0.25 * displacement, 0.25 * speed, 0.25 * pressure);
+    compare("first radius", reading.radiusMeters, initialRadiusMeters() * exact.lengthFactor, 0.25 * displacement, "m");
+    compare("first radius speed", reading.speedMetersPerSecond, initialRadiusMeters() * exact.ratePerSecond,
+            0.25 * speed, "m/s");
+    compare("first volume mean pressure", pressureRatio, exact.pressureFactor, 0.25 * pressure, "fraction");
+    compare("first corner displacement error", profile.displacementErrorMeters, 0, 0.75 * displacement, "m");
+    compare("first corner velocity error", profile.velocityErrorMetersPerSecond, 0, 0.75 * speed, "m/s");
+    compare("first local pressure error", profile.relativePressureError, 0, 2 * pressure, "fraction");
+    compare("first surface pressure error", profile.signedBoundaryPressureError, 0, 2 * pressure, "fraction");
+}
+
 void checkEnergies(const SphereReading& reading, const SphereInventory& inventory, const ExactMotion& exact) {
     const double speedMetersPerSecond = initialRadiusMeters() * exact.ratePerSecond;
     const double kineticJoules = massKilograms * (0.3 * speedMetersPerSecond * speedMetersPerSecond +
@@ -128,10 +125,10 @@ void checkSphereProfiles(const SphereTrajectory& trajectory, const SphereInvento
     const double multiplier = inventory.pressureMultiplier;
     checkShells(initial, inventory);
     checkInitialAcceleration(initial, multiplier);
-    const double initialOuterPascals = outerPressurePascals(initial, inventory);
     double peakRadius = 0, peakSpeed = 0, peakPressure = 0, peakOffset = 0, peakVelocity = 0, peakDistortion = 0,
            peakTransverse = 0;
-    for (const auto& sample : trajectory) {
+    for (std::size_t sampleIndex = 0; sampleIndex < trajectory.size(); ++sampleIndex) {
+        const auto& sample = trajectory[sampleIndex];
         const auto& reading = sample.reading;
         const auto exact = exactMotion(multiplier, reading.seconds);
         const auto profile = measureProfile(initial, sample, inventory);
@@ -146,14 +143,17 @@ void checkSphereProfiles(const SphereTrajectory& trajectory, const SphereInvento
         peakTransverse = std::max(peakTransverse, profile.transverseSpeedMetersPerSecond);
         std::printf("t=%g s volume errors %.8g m %.8g m/s corner errors %.8g m %.8g m/s "
                     "mean pressure relative %.8g shape residual %.8g m central %.8g m/s transverse %.8g m/s "
-                    "raw surface error %.8g m inner trace %.8g Pa\n",
+                    "raw surface error %.8g m inner trace %.8g Pa worst signed trace error %.8g\n",
                     reading.seconds, radiusError, speedError, profile.displacementErrorMeters,
                     profile.velocityErrorMetersPerSecond, profile.relativePressureError, profile.deformationMeters,
                     profile.centralSpeedMetersPerSecond, profile.transverseSpeedMetersPerSecond,
-                    profile.absoluteSurfaceErrorMeters, profile.boundaryPressurePascals);
-        const double outerMeanPascals = initialOuterPascals * exact.pressureFactor;
-        compare("one-sided surface pressure", profile.boundaryPressurePascals, outerMeanPascals,
-                (reading.seconds == 0 ? 1e-13 : 0.4) * outerMeanPascals, "Pa");
+                    profile.absoluteSurfaceErrorMeters, profile.boundaryPressurePascals,
+                    profile.signedBoundaryPressureError);
+        compare("one-sided surface pressure error", profile.signedBoundaryPressureError, 0,
+                reading.seconds == 0 ? 1e-13 : 0.4, "fraction");
+        if (sampleIndex == 1) {
+            checkFirstInterval(initial.reading, reading, exact, profile);
+        }
         checkEnergies(reading, inventory, exact);
     }
     std::printf("peak errors R %.8g m radial speed %.8g m/s corner %.8g m %.8g m/s pressure relative %.8g "
