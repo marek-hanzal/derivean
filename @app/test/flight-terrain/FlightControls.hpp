@@ -51,6 +51,7 @@ void comparePacking(GraphicsDevice& graphics, const Coverage& coverage, const en
                     const render::FlightTile& tile, const FlightView& view, const render::VoxelLighting& lighting);
 void measureDepth(GraphicsDevice& graphics, const FlightView& view, unsigned column, unsigned row);
 void checkOptics(GraphicsDevice& graphics);
+void checkDiagonal(GraphicsDevice& graphics);
 void checkForeground(GraphicsDevice& graphics);
 void checkPageCorner(GraphicsDevice& graphics);
 void checkSurfaceTiles(GraphicsDevice& graphics);
