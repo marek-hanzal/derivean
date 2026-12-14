@@ -2,6 +2,7 @@
 #include "camera/fn/FlightProjection.hpp"
 #include "flight/CheckFlightInput.hpp"
 #include "flight/CheckFlightMouse.hpp"
+#include "mcp/fn/LocalTerrainTools.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "ui/Player.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
@@ -100,6 +101,46 @@ void checkQueuedShift(const Player& player, const engine::camera::FlightView& vi
             std::format("Shift after focus loss turned {} degrees, expected 18", normal));
     player.refocus();
 }
+
+void checkFlightMap(const Player& player) {
+    auto& planet = player.planet;
+    planet.moveFlight({.turnRightRadians = 0.125, .lookUpRadians = -1, .speedDoublings = 3}).value();
+    const auto visible = flightView(player);
+    require(visible.speedMetersPerSecond == 8 && visible.pitchRadians == -std::numbers::pi / 2,
+            "The map check requires a pitched-down flight and a non-default speed");
+    capturePointer(player, visible);
+    forward(player, 2'000'000'000);
+    relativeLook(player);
+    planet.moveFlight({.speedDoublings = -1, .outward = 1, .elapsedSeconds = 2}).value();
+    player.key(SDLK_TAB);
+    const auto& map = player.update();
+    require(map.mapObserver && !map.localTerrain && !planet.flightActive() &&
+                map.mapObserver->originMeters == visible.eyeMeters && map.mapObserver->direction == visible.forward,
+            "Tab used a pending move or the near plane instead of the submitted eye");
+    require(!SDL_GetWindowRelativeMouseMode(SDL_GetWindowFromID(player.window)) &&
+                !player.desktop.advanceFlight(2'050'000'000) && !editLocalTerrain(planet, false, {{"flight", false}}) &&
+                !editLocalTerrain(planet, false, {{"enabled", false}}) &&
+                !editLocalTerrain(planet, false, {{"speedDoublings", 1}}),
+            "The map retained flight input or accepted a hidden camera edit");
+    planet.pick(0.52, 0.5).value();
+    require(player.update().selection.has_value(), "The map lost its own surface inspection");
+    player.key(SDLK_TAB);
+    SDL_Event wheel{};
+    wheel.type = SDL_EVENT_MOUSE_WHEEL;
+    wheel.wheel.mouse_x = (visible.viewport.leftPixels + visible.viewport.widthPixels / 2.f) / player.density;
+    wheel.wheel.mouse_y = (visible.viewport.topPixels + visible.viewport.heightPixels / 2.f) / player.density;
+    wheel.wheel.y = 1;
+    player.desktop.handleEvent(wheel);
+    require(!player.desktop.advanceFlight(2'100'000'000) && visible == flightView(player),
+            "Returning from a pick moved the camera, changed speed, or kept a held key");
+    player.key(SDLK_TAB);
+    player.key(SDLK_TAB);
+    planet.moveFlight({.turnRightRadians = 0.4, .speedDoublings = 2}).value();
+    player.key(SDLK_TAB);
+    require(player.update().mapObserver.has_value(), "Rapid map reopen lost the submitted camera");
+    player.key(SDLK_ESCAPE);
+    require(visible == flightView(player), "A rapid map reopen lost the heading or speed at nadir");
+}
 } // namespace
 
 void checkFlightDesktop(const Player& player) {
@@ -143,6 +184,7 @@ void checkFlightDesktop(const Player& player) {
     resized.size(1440, 900, 2);
     require(flightView(resized) == moved, "Returning to the original drawable changed the camera");
     checkQueuedShift(player, moved);
+    checkFlightMap(player);
     player.key(SDLK_ESCAPE);
     const auto& restored = player.update();
     require(!restored.localTerrain && restored.status.snapshot == snapshot && restored.view.selection &&

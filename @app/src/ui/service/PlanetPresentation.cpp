@@ -1,3 +1,4 @@
+// 254 lines. Keep timeline, viewport and inspector updates together so a view change uses one submitted frame.
 #include "planet/service/PlanetControl.hpp"
 #include "ui/map/fn/MapPresentation.hpp"
 #include "ui/map/fn/ReleasePointer.hpp"

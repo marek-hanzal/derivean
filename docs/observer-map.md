@@ -33,8 +33,10 @@ without a local observer already provides the map controls.
 The observer is a fixed planetary XYZ in metres and a unit forward vector.
 The S09b orthographic camera uses the origin and direction of its central
 near-plane ray from the submitted frame. Its floating origin and the selected
-voxel are separate locations. A perspective camera can supply its actual eye
-and forward direction in the same frame.
+voxel are separate locations. The perspective camera supplies the eye
+and forward direction of its submitted [flight view](voxel-view.md). The
+return state retains its right axis, radial direction, pitch and speed,
+including when a straight-down heading has no projected chevron.
 
 [The HUD](../@app/src/ui/map/fn/MapPresentation.cpp) reads the snapshot,
 [projection](planet-view.md#camera-cut-and-cursor) and drawable pixel rectangle
