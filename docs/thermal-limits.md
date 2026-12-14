@@ -5,11 +5,11 @@
 
 ## Which states can be used?
 
-[The scenario](https://github.com/marek-hanzal/derivean/issues/471) chooses
-5.97217 × 10²⁴ kg, 30% Fe and 70% Mg₂SiO₄ by mass everywhere. This uses the
-present JPL Earth mass scale (±0.00028 × 10²⁴ kg), the proportions in Dou et al.
-and one example potential temperature in Nikolaou et al. The uniform mixture
-and dry initial state are game assumptions.
+The [approved S07 scenario](initial-planet.md#what-is-prescribed) uses
+0.85 M⊕ = 5.0763445 × 10²⁴ kg, 30% Fe and 70% Mg₂SiO₄ by mass at 2,400 K
+potential temperature. The mass factor and dry uniform mixture are game
+choices. [Input evidence](initial-evidence.md#inventory-and-thermal-condition)
+distinguishes them from the present Earth mass scale M⊕ = 5.97217 × 10²⁴ kg.
 
 - **Boundary.** The vacuum supplies zero normal load at the free face.
   No mass, temperature or vapor inventory belongs to that mathematical face.
@@ -46,6 +46,10 @@ a uniform sphere of density `d` has central pressure `3A` and exact band
 fraction `1 − (1 − x/3)^(3/2)`. The comparison script checks this against the
 bound using logarithms to retain small differences. It uses nominal
 `G = 6.67430 × 10⁻¹¹ m³ kg⁻¹ s⁻²` (CODATA uncertainty 0.00015 in the mantissa).
+
+The uniform-sphere comparisons and the pressure-band table below use
+the original 1 M⊕ reference.
+For the approved 0.85 M⊕ body, see the [S07 pressure bands](initial-controls.md#low-pressure-coverage).
 
 The 2,000 kg/m³ condition leaves margin below the liquid silicate density scale
 of about 2,434 kg/m³ from de Koker et al. (57.8 ± 0.3 cm³/mol at 3,000 K,
@@ -140,13 +144,14 @@ to verify in the mixture. Never integrate this estimate through melting
 or replace the exact zero-pressure reference with a different pressure.
 
 The [CPU checks](../@simulation/test/thermal-limits/ThermalLimitsTests.hpp)
-require the production component laws and mixture solver. Once integrated,
-run `.out/simulation/simulation-tests --only thermalLimits --verbose`
+probe the S04 laws and mixture solver independently of the S07 profile.
+Run `.out/simulation/simulation-tests --only thermalLimits --verbose`
 for values and uncovered inputs.
 
 - At 0 and 100 kPa, vary 30/70 to 31/69 and 2,400 to 2,500 K independently.
-  One percentage point moves 5.97217 × 10²² kg from silicate to metal in
-  the scenario. At 1 bar the table-based heating increment drops from
+  One percentage point moves 5.0763445 × 10²² kg from silicate to metal
+  in S07 and 5.97217 × 10²² kg in the 1 M⊕ control.
+  At 1 bar the table-based heating increment drops from
   126.729 to 126.095 kJ/kg. The comparison uses `ΔU + p ΔV` and cancels
   the energy origins. To estimate the initial isentropic temperature shift,
   divide the entropy difference between the reference and 1 bar at 2,400 K

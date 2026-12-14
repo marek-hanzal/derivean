@@ -234,6 +234,7 @@ On `5a6b3c98` the old default produced nine input failures, then both selected i
 171.635952 GPa. After `be625505`, the combined revision `42479f5b` passed 56 core and 2,837 integration checks
 in `initialPlanet`, 33 in `initialCoverage` and 1,850 in `isentropic`. The standard CPU run took 3.95 s for
 26,161 checks. The separate `initialReference` study took 7.76 s for 15,998 checks. Both include incremental build.
+The [expanded reference study](initial-reference.md#numerical-checks-and-cost) runs 19,645 checks.
 
 For the Apple M3 Max measurements (macOS arm64, Apple Clang 21 release), each verbose command ran under `/usr/bin/time -l`.
 Five serial runs reproduced all 174 measurement and rejection rows and 11 coverage rows, excluding elapsed time.

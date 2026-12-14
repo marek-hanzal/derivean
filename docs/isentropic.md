@@ -158,8 +158,9 @@ Run `mise run test-core --only isentropic --only iron --only mixture`, then
   13179826554.598827 Pa the first temperature above the liquidus gives
   4.070 × 10⁻¹², below the step of 5.912 × 10⁻¹² and cap of 4.963 × 10⁻¹².
   Check the branch side and forward entropy with both entropy origins.
-  For a rejection control use 2351 K and 13124430443.113264 Pa. At target
-  zero, the first interior temperature above 2745.0465201734082 K gives
+  Only 2352 and 2353 K are automated here. For a manual negative control
+  use 2351 K and 13124430443.113264 Pa. At target zero, the first
+  interior temperature above 2745.0465201734082 K gives
   5.082156917524117 × 10⁻¹² J/(kg K), greater than the secant cap of
   4.961123131753894 × 10⁻¹². Return `numericalFailure` there. Rounding
   and the location of these last temperature steps can vary by platform.

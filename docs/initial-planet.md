@@ -199,16 +199,17 @@ including local temperature, coexistence and low-pressure conditions, on every
 solve. Before accepting each isentropic solve, [S06 checks the inner
 face](../@simulation/src/hydrostatic/fn/ShellMaterial.cpp) of every shell,
 including q = 0 at the integrated central pressure. For successive central
-pressures in Pa at K, 2K and 4K shells, compute
+pressures in Pa at K, 2K and 4K shells, let A(K) = relativeTolerance × p(K).
+Either of the following two criteria suffices (logical OR).
 
 ```text
 d₁ = |p(2K) − p(K)|
 d₂ = |p(4K) − p(2K)|
-require d₂ ≤ d₁ / 2
-require L − p(4K) > d₂ + relativeTolerance × p(4K)
+contraction     = d₂ ≤ d₁ / 2 AND L − p(4K) > d₂ + A(4K)
+iteration scale = d₁ ≤ A(2K) AND d₂ ≤ A(4K) AND L − p(4K) > 2 A(4K)
 ```
 
-This numerical criterion asks for at least first-order decay of the observed
+The contraction criterion asks for at least first-order decay of the observed
 pressure changes under doubling. If the same contraction continues, the sum
 of all further absolute changes is at most d₂(1/2 + 1/4 + …) = d₂. Use the
 latest change as a conditional allowance for remaining spatial error. Reserve
@@ -220,17 +221,8 @@ conditioning estimate.
 The geometric sum uses absolute changes, so a change of sign by itself
 does not invalidate the estimate. At the iteration scale, adjacent binary64
 pressures can alternate indefinitely without halving their difference.
-Allow a second way to pass only when both successive changes are at or below
-their respective iteration allowances. With A(K) = relativeTolerance × p(K),
-require all three conditions together.
-
-```text
-d₁ ≤ A(2K)
-d₂ ≤ A(4K)
-L − p(4K) > 2 A(4K)
-```
-
-This reserves a full allowance for unresolved spatial changes and another
+Only the iteration-scale criterion requires the double margin 2 A(4K).
+It reserves a full allowance for unresolved spatial changes and another
 for the iteration, even if the last difference is zero. It assumes further
 spatial drift stays within that first allowance. Two small changes alone
 cannot prove this.
@@ -256,6 +248,29 @@ prove continuous coverage or determine the accuracy of the selected radius,
 melt fractions, surface state or energy. Keep the [independent pressure
 integration](../@simulation/test/initial-reference/Profile.cpp), material
 comparisons and [3D verification](initial-graph.md) separate.
+
+### Low pressure inside the surface shell
+
+The central pressure check cannot resolve the low-pressure band next to
+vacuum. As a separate diagnostic at `e2fb0fb0`, call [initializePlanet](../@engine/src/initial-planet/fn/InitializePlanet.hpp)
+with `{2e17, 0, 1, 3000}`, four shells, one surface refinement, zero empty
+margin and force limit 1/6. This 2 × 10¹⁷ kg body of pure Mg₂SiO₄ is a
+resolution test. Its outer midpoint at q = 0.7109375 passes at 125,887 Pa
+and 3,000.006 K. The eight- and sixteen-shell radial checks pass and the
+graph publishes the 800 selected volumes.
+
+Requesting 32 shells puts the outer midpoint at q = 0.9545745849609375.
+On the first sweep, 18,884 Pa allows at most 2,969.384 K under the
+[silicate vapor screen](forsterite.md#range-and-purpose). The prescribed
+entropy exceeds that endpoint. S04 rejects the trial before publication
+and the previous sample remains intact.
+
+Bisect the same isentrope between 10.4 and 100,000 Pa to locate the lower
+pressure limit near 23,261.16 Pa. The four-shell mean density is 2,484 kg/m³.
+With d = 2,000 kg/m³ and `p* = 23,262 Pa` the [spherical bound](thermal-limits.md#how-much-material-could-the-surface-approximation-affect)
+gives at most 1.567 × 10¹⁶ kg in that pressure band. The rejected 32-shell
+trial reports the entire outer shell, 1.817 × 10¹⁶ kg. Neither quantity
+measures vapor loss.
 
 ### Pressure margin of the approved initial state
 
