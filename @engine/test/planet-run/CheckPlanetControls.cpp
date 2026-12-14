@@ -13,7 +13,7 @@ using History = std::vector<TransferStore::View>;
 using TransferStatus = planetRun::RunStatus<TransferSnapshot>;
 constexpr auto maximumInteger = std::numeric_limits<std::uint64_t>::max();
 
-void checkTransfer(const TransferStore::View& sample, std::uint64_t step, std::uint64_t count = 8) {
+void checkTransfer(const TransferStore::View& sample, std::uint64_t step, std::uint64_t count) {
     checkTime(sample->time, step, count);
     require(sample->matter->fields->revision == step + 1, "transfer skipped a revision");
     const auto energies = eventEnergies(sample->matter);
@@ -29,7 +29,7 @@ void compareHistory(const History& history, const History& reference) {
     for (std::size_t step = 0; step < history.size(); ++step) {
         const auto& sample = history[step];
         const auto& expected = reference[step];
-        checkTransfer(sample, step);
+        checkTransfer(sample, step, Configuration{}.stepCount);
         compareMatter(*sample->matter->fields, *expected->matter->fields);
         require(sample->time == expected->time && sample->continuation == expected->continuation &&
                     sample->matter->entries == expected->matter->entries,
@@ -169,7 +169,7 @@ void checkInvalidAndLargeInputs() {
                     ExactSeconds{4'568'000'000} * (maximumInteger - 1),
             "64-bit age preview, seed or division lost precision");
     reject(run.start({.surfaceRefinements = 3}), "unsupported refinement");
-    reject(run.start({.targetStep = 9}), "target beyond end");
+    reject(run.start({.stepCount = 8, .targetStep = 9}), "target beyond end");
     reject(run.runTo(2), "backward movement");
     reject(run.enterDayTime(), "early Day Time");
     reject(run.advanceDayTime(1), "Day Time interval during generation");
@@ -178,7 +178,7 @@ void checkInvalidAndLargeInputs() {
     for (auto invalid : {InitializationFault::failure, InitializationFault::staleRun,
                          InitializationFault::wrongRevision, InitializationFault::wrongTime}) {
         fault.store(invalid);
-        accept(run.start({.targetStep = 2}));
+        accept(run.start({.stepCount = 8, .targetStep = 2}));
         const auto failed = settled(run, Phase::failed);
         require(!failed.snapshot && failed.runIdentity != before.runIdentity && failed.targetStep == 2,
                 "failed or inconsistent publication exposed a planet");

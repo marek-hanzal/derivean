@@ -7,6 +7,7 @@
 #include "calculation-execution/schema/SpatialFieldProjectionFor.hpp"
 #include "calculation-execution/schema/WorkingState.hpp"
 #include "interval/schema/IntervalPosition.hpp"
+#include "matter-refinement/schema/MatterPartitionChange.hpp"
 #include "refinement-execution/schema/RefinementDeferral.hpp"
 #include "refinement-execution/schema/RefinementLimits.hpp"
 #include "refinement-graph/fn/RefinementGraph.hpp"
@@ -88,15 +89,16 @@ struct RefinementBindings {
     std::uint64_t evaluationsRemaining(const execution::ExecutionCounts& counts) const;
 
     template <class Graph>
-    std::expected<bool, execution::ExecutionFailure> repair(const execution::detail::ExecutionGroup<Graph>& group,
-                                                            const world::MatterView& base, world::MatterView& matter,
-                                                            execution::ExecutionCounts& counts);
+    std::expected<bool, execution::ExecutionFailure> repair(
+        const execution::detail::ExecutionGroup<Graph>& group, const world::MatterView& base, world::MatterView& matter,
+        execution::ExecutionCounts& counts, std::vector<world::MatterPartitionChange>* changes = nullptr);
 
     std::expected<bool, std::string> repairPlan(const physical::RefinementPlan& plan,
                                                 const physical::RefinementFluxBatch* flux,
                                                 const simulation::interval::IntervalPosition* cut,
                                                 const world::MatterView& base, world::MatterView& matter,
-                                                execution::ExecutionCounts& counts);
+                                                execution::ExecutionCounts& counts,
+                                                std::vector<world::MatterPartitionChange>* changes = nullptr);
     std::expected<void, std::string> rememberDeferrals(const physical::RefinementPlan& plan,
                                                        const world::MatterView& base,
                                                        execution::ExecutionCounts& counts);

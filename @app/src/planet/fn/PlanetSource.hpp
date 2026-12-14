@@ -4,6 +4,6 @@
 
 namespace derivean::application {
 [[nodiscard]] inline engine::planetView::Source planetSource(const engine::planetRun::Snapshot& snapshot) {
-    return {snapshot.sample->matter, snapshot.material, snapshot.mechanics, snapshot.reference};
+    return engine::planetView::Source{snapshot};
 }
 } // namespace derivean::application
