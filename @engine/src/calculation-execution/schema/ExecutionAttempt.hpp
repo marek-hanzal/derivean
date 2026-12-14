@@ -9,7 +9,9 @@
 #include <unordered_map>
 
 namespace derivean::engine::execution {
-template <class Graph, class Time, class Continuation, class Bindings> struct ExecutionAttempt {
+template <class Graph, class Time, class Continuation, class Bindings, bool initialization = false>
+struct ExecutionAttempt {
+    static constexpr bool initializing = initialization;
     using Plan = Graph;
     SampleStore<Time, Continuation>& store;
     typename SampleStore<Time, Continuation>::Lease lease;

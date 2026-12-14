@@ -14,13 +14,8 @@ template <class Graph, class Time, class Continuation, class Prepared, class Bin
         store, {}, prepared.after, std::move(bindings), std::move(roots), limits};
     if (!base || !validatePreparedSample(base->time, prepared)) {
         attempt.invalid = ExecutionFailure{attempt.current, "invalid sample time transition"};
-    } else if (auto result = detail::prepare(attempt, *base); !result) {
+    } else if (auto result = detail::prepare(attempt, base); !result) {
         attempt.invalid = result.error();
-    } else {
-        attempt.lease = store.begin(base);
-        if (!attempt.lease) {
-            attempt.invalid = ExecutionFailure{attempt.current, "superseded sample or session"};
-        }
     }
     return attempt;
 }
