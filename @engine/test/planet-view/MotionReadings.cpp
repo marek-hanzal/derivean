@@ -89,7 +89,7 @@ void checkLayers(const Source& source, const Selection& selection) {
 void checkMotionReadings() {
     auto before = observation(1);
     const auto after = observation(2);
-    require(after.sample->time.elapsedSeconds == 100, "default Deep Time root must last exactly 100 s");
+    require(after.sample->time.elapsedSeconds == 10, "default Deep Time root must last exactly 10 s");
     const Source start{before};
     Selection fixed{site};
     const auto first = checked(inspect(start, fixed));

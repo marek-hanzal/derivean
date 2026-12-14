@@ -61,9 +61,9 @@ std::expected<engine::planetRun::Configuration, std::string> readForm(Rml::Eleme
     if (!seed) {
         return std::unexpected(seed.error());
     }
-    const auto steps = readWholeNumber(field(document, "stepCount").GetValue(), "Main steps");
+    const auto steps = readWholeNumber(field(document, "stepCount").GetValue(), "Total steps");
     if (!steps || !*steps) {
-        return std::unexpected(steps ? "Choose at least one main step." : steps.error());
+        return std::unexpected(steps ? "Choose at least one step." : steps.error());
     }
     const auto target = readWholeNumber(field(document, "targetStep").GetValue(), "Target step");
     if (!target || *target > *steps) {
@@ -95,6 +95,10 @@ void refreshForm(Rml::ElementDocument& document, bool replacing) {
     const auto age = configuration.and_then([](const engine::planetRun::Configuration& input) {
         return engine::planetRun::ageYears(input.targetStep, input.stepCount);
     });
+    const auto duration = configuration.and_then([](const engine::planetRun::Configuration& input) {
+        return engine::planetRun::ageYears(1, input.stepCount);
+    });
+    label(document, "stepDuration", duration ? ageLabel(*duration) + " per step" : "—");
     label(document, "preview", age ? ageLabel(*age) : "—");
     element(document, "validation").SetClass("error", !age);
     label(document, "validation",
