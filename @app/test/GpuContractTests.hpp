@@ -7,6 +7,7 @@ namespace derivean::application::test {
 bool verifyCaptureRecovery();
 bool verifyDesktop(render::device::GraphicsDevice& graphicsDevice);
 bool verifyGlobe(render::device::GraphicsDevice& graphicsDevice);
+bool verifyGlobeOcclusion(render::device::GraphicsDevice& graphicsDevice);
 bool verifyHudUploadRecovery(const render::device::GraphicsDevice& graphicsDevice);
 
 } // namespace derivean::application::test

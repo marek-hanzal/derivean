@@ -1,0 +1,15 @@
+#pragma once
+#include "planet-run/fn/AgeYears.hpp"
+#include "planet-run/schema/Configuration.hpp"
+#include <RmlUi/Core/ElementDocument.h>
+
+namespace derivean::application::ui {
+[[nodiscard]] std::string ageLabel(const engine::planetRun::ExactYears& years);
+[[nodiscard]] std::expected<std::uint64_t, std::string> readWholeNumber(std::string_view text, std::string_view name);
+[[nodiscard]] std::expected<double, std::string> readDepth(std::string_view text);
+[[nodiscard]] std::string percentage(std::uint64_t step, std::uint64_t count);
+[[nodiscard]] std::expected<engine::planetRun::Configuration, std::string> readForm(Rml::ElementDocument& document);
+void openForm(Rml::ElementDocument& document, const engine::planetRun::Configuration& configuration, bool replacing);
+void refreshForm(Rml::ElementDocument& document, bool replacing);
+void chooseResolution(Rml::ElementDocument& document, unsigned refinement);
+} // namespace derivean::application::ui

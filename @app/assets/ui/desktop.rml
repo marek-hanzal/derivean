@@ -4,17 +4,170 @@
     <link type="text/rcss" href="desktop.rcss"/>
 </head>
 <body>
-    <div id="status">
-        <div id="brand"><div id="mark"></div>DeRivean</div>
-        <div id="headline">No planet available</div>
-        <div id="reason">This build has no planetary simulation.</div>
-        <div id="details">
-            <div class="row"><span id="renderer"></span>Graphics driver</div>
-            <div class="row"><span id="connection"></span>Local MCP</div>
+    <div id="header" class="strip">
+        <div class="line"><div id="mark"></div><div id="brand">DeRivean</div><div id="identity" class="number wide"></div></div>
+        <div id="actions" class="line">
+            <button id="newPlanet" class="quiet">New planet</button>
+            <button id="help" class="quiet">Help</button>
+            <button id="inspect">Inspector   [I]</button>
+            <button id="quit" class="quiet">Quit</button>
         </div>
-        <div id="actions">
-            <button id="inspect">Open inspector   [I]</button>
-            <button id="quit">Quit   [Esc]</button>
+    </div>
+
+    <div id="stage">
+        <div id="waiting">
+            <div class="eyebrow">PLANET</div>
+            <div id="status">No planet available</div>
+            <div id="reason" class="note"></div>
+        </div>
+        <div id="navigation" class="line">
+            <button id="zoomOut">−</button><button id="zoomIn">+</button>
+            <button id="resetView" class="quiet">Reset</button>
+            <button id="daylight" class="quiet">Daylight</button>
+        </div>
+        <div id="legend">
+            <div id="legendTitle" class="caption"></div>
+            <div id="colors" class="line"></div>
+            <div class="split number"><div id="low"></div><div id="middle"></div><div id="high"></div></div>
+        </div>
+        <div id="feedback"></div>
+    </div>
+
+    <div id="details" class="panel">
+        <div id="inspection">
+            <div class="eyebrow">INSPECTOR</div>
+            <div id="surfaceControls" class="line pair">
+                <button id="surface">Surface</button><button id="section">Section</button>
+            </div>
+            <div id="sectionControls">
+                <div class="split">
+                    <button id="turnLeft">−15°</button><div id="angle" class="number"></div><button id="turnRight">+15°</button>
+                </div>
+                <div class="line layers">
+                    <button id="iron">Iron</button><button id="temperature">Kelvin</button>
+                    <button id="pressure">Pressure</button><button id="density">Density</button>
+                    <button id="liquid">Liquid</button><button id="gravity">Gravity</button>
+                </div>
+            </div>
+            <div id="depthControls">
+                <div class="caption">Depth below the surface (m)</div>
+                <div class="line"><input id="depth" type="text"/><button id="applyDepth">Set</button></div>
+                <div class="line pair"><button id="top">Top</button><button id="center">Center</button></div>
+            </div>
+            <div id="readings"></div>
+            <div class="group">
+                <div class="caption">Processes</div>
+                <div class="note">Material equilibrium and self-gravity. No cooling or flow yet.</div>
+            </div>
+            <div id="runDetails"></div>
+        </div>
+        <div id="technical" class="group">
+            <div class="eyebrow">SYSTEM</div>
+            <div class="split">Graphics driver<span id="renderer" class="number"></span></div>
+            <div class="split">Local MCP<span id="connection" class="number"></span></div>
+        </div>
+    </div>
+
+    <div id="timeline">
+        <div id="progress"><div id="elapsed"></div></div>
+        <div id="clock" class="split">
+            <div id="phase" class="accent"></div>
+            <div id="step" class="number"></div>
+            <div id="age" class="number warm"></div>
+            <div id="goal" class="number"></div>
+        </div>
+        <div id="transport" class="split">
+            <div class="line">
+                <button id="one" class="number">+1</button>
+                <button id="two" class="number">+2</button>
+                <button id="five" class="number">+5</button>
+                <button id="playback" class="primary">Pause</button>
+            </div>
+            <div id="hint" class="note wide"></div>
+            <button id="enterDayTime" class="primary">Enter Day Time</button>
+            <button id="oneSecond" class="primary">+1 second</button>
+            <div id="targetControls" class="line">
+                <div class="caption wide">Run to step</div>
+                <input id="destination" type="text"/>
+                <button id="runTo">Go</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="setup">
+        <div id="form">
+            <div class="split">
+                <div>
+                    <div class="eyebrow">DEEP TIME</div>
+                    <div id="headline">New planet</div>
+                </div>
+                <div class="right">
+                    <div class="caption">Age at target</div>
+                    <div id="preview" class="number warm"></div>
+                </div>
+            </div>
+            <div id="track"><div id="distance"></div><div id="tick"></div></div>
+            <div class="split endpoints"><div>Formation</div><div id="horizon"></div></div>
+            <div class="formRow split">
+                <div class="field">
+                    <label for="seed">Seed</label>
+                    <input id="seed" type="text"/>
+                    <div class="note">Repeat a seed to revisit its starting conditions.</div>
+                </div>
+                <div class="field">
+                    <div>Resolution</div>
+                    <div id="resolution" class="line">
+                        <button id="coarse">200</button><button id="standard">800</button><button id="fine">3 200</button>
+                    </div>
+                    <div class="note">Total material volumes across four shells.</div>
+                </div>
+            </div>
+            <div class="formRow split">
+                <div class="field">
+                    <label for="stepCount">Main steps</label>
+                    <input id="stepCount" type="text"/>
+                    <div class="note">Divide Deep Time into equal intervals.</div>
+                </div>
+                <div class="field">
+                    <label for="targetStep">Target step</label>
+                    <input id="targetStep" type="text"/>
+                    <div class="note">Choose 0 to explore from formation.</div>
+                </div>
+            </div>
+            <div id="confirmation" class="split">
+                <div id="validation" class="note"></div>
+                <div class="line">
+                    <button id="cancel" class="quiet">Cancel</button>
+                    <button id="start" class="primary">Create planet</button>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div id="guide" class="panel">
+        <div class="split"><div class="eyebrow">CONTROLS</div><button id="closeHelp">Close</button></div>
+        <div class="group">
+            <div class="split">Inspector<span>I</span></div>
+            <div class="split">New planet<span>N</span></div>
+            <div class="split">Select a place<span>Click</span></div>
+            <div class="split">Rotate<span>Drag / Arrows</span></div>
+            <div class="split">Zoom<span>Wheel / + −</span></div>
+            <div class="split">Daylight<span>D</span></div>
+            <div class="split">Reset camera<span>R</span></div>
+        </div>
+        <div class="group">
+            <div class="split">Surface / section<span>S</span></div>
+            <div class="split">Turn section<span>Left / Right</span></div>
+            <div class="split">Next layer<span>L</span></div>
+            <div class="note">Pick a place first. Set depth in metres or jump to the center in the inspector.</div>
+        </div>
+        <div class="group">
+            <div class="split">Advance steps<span>1 / 2 / 5</span></div>
+            <div class="split">Pause / resume<span>Space</span></div>
+            <div class="split">Enter a target<span>G</span></div>
+            <div class="split">Apply<span>Enter</span></div>
+            <div class="split">Next control<span>Tab</span></div>
+            <div class="split">Help<span>F1</span></div>
+            <div class="split">Back / Quit<span>Esc</span></div>
         </div>
     </div>
 </body>
