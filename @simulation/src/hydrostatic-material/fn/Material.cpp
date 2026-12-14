@@ -1,5 +1,6 @@
 #include "hydrostatic-material/fn/Material.hpp"
 #include "hydrostatic-material/fn/TransitionPressure.hpp"
+#include "isentropic/fn/Isentropic.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
@@ -26,14 +27,17 @@ const auto& componentLaws() {
 PhaseProbe differentPhase(const MaterialRequest& request, double otherPressurePascals) {
     auto other = request;
     other.pressurePascals = otherPressurePascals;
-    if (!evaluateMaterialState(other)) {
+    const auto probe = evaluateMaterialState(other);
+    if (!probe) {
         return PhaseProbe::unavailable;
     }
     // A solid-to-solid transition leaves both liquid fractions zero. A changed set of boundaries also
     // warrants another start. Only the radial solver can establish two distinct equilibria.
     constexpr auto occupied = thermodynamics::EvaluationPurpose::occupiedVolume;
-    const auto sameSide = [temperature = request.temperatureKelvin](double first, double second) {
-        return (temperature <=> first) == (temperature <=> second);
+    // shellRequest now carries the converged temperature. A probe on the same isentrope
+    // has its own temperature and can cross a transition in either direction.
+    const auto sameSide = [&](double first, double second) {
+        return (request.temperatureKelvin <=> first) == (probe->temperatureKelvin <=> second);
     };
     for (const auto& law : componentLaws()) {
         if (std::ranges::find(request.components, law.component, &world::ComponentMass::component) ==
@@ -64,6 +68,14 @@ MaterialRecoveryError pointFailure(std::size_t point, std::span<const world::Com
 } // namespace
 
 std::expected<ThermodynamicState, ThermodynamicError> evaluateMaterialState(const MaterialRequest& request) try {
+    if (const auto entropy = request.specificEntropyJoulesPerKilogramKelvin) {
+        if (request.constraints.internalEnergyJoules || !request.constraints.liquidMassFractions.empty()) {
+            return std::unexpected(ThermodynamicError{ThermodynamicFailure::invalidInput,
+                                                      "An isentrope cannot also prescribe energy or phase fractions"});
+        }
+        return thermodynamics::evaluateAtPressureAndEntropy(request.components, componentLaws(),
+                                                            request.pressurePascals, *entropy);
+    }
     // S04 applies any phase constraints to the entire shell, including its total internal energy in joules.
     return thermodynamics::evaluateAtPressureAndTemperature(
         request.components, componentLaws(), request.pressurePascals, request.temperatureKelvin, request.constraints,
@@ -76,7 +88,8 @@ std::expected<ThermodynamicState, ThermodynamicError> evaluateMaterialState(cons
 
 std::expected<MaterialResponse, ThermodynamicError> evaluateMaterial(const MaterialRequest& request) {
     auto state = evaluateMaterialState(request);
-    if ((request.constraints.internalEnergyJoules || !request.constraints.liquidMassFractions.empty()) &&
+    if (!request.specificEntropyJoulesPerKilogramKelvin &&
+        (request.constraints.internalEnergyJoules || !request.constraints.liquidMassFractions.empty()) &&
         (state || state.error().failure == ThermodynamicFailure::invalidInput ||
          state.error().failure == ThermodynamicFailure::unsupportedState)) {
         state = constrainTransition(request, componentLaws(), std::move(state));
@@ -94,6 +107,9 @@ std::expected<MaterialResponse, ThermodynamicError> evaluateMaterial(const Mater
     }
     if (state->pressurePascals != request.pressurePascals) {
         response.pressurePascals = state->pressurePascals;
+    }
+    if (request.specificEntropyJoulesPerKilogramKelvin) {
+        response.temperatureKelvin = state->temperatureKelvin;
     }
     response.differentPhase = differentPhase;
     return response;
