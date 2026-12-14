@@ -10,14 +10,21 @@ bool sameStatus(const engine::planetRun::Status& previous, const engine::planetR
            previous.error == current.error;
 }
 
-std::expected<PlanetControl::Frame, std::string> buildFrame(engine::planetRun::Status status,
+bool sameOperation(const std::optional<engine::planetStorage::Operation>& previous,
+                   const std::optional<engine::planetStorage::Operation>& current) {
+    return previous && current ? previous->number == current->number && previous->phase == current->phase
+                               : !previous && !current;
+}
+
+std::expected<PlanetControl::Frame, std::string> buildFrame(PlanetControl::StorageStatus status,
                                                             const engine::planetView::View& view, SDL_Rect viewport,
                                                             bool inspectorVisible) {
     if (viewport.w <= 0 || viewport.h <= 0) {
         return std::unexpected("The planet viewport must have a positive finite aspect ratio.");
     }
     auto frame = std::make_shared<PlanetFrame>();
-    frame->status = std::move(status);
+    frame->status = std::move(status.run);
+    frame->storageOperation = std::move(status.operation);
     frame->view = view;
     frame->viewport = viewport;
     frame->aspectRatio = static_cast<double>(viewport.w) / viewport.h;
@@ -63,11 +70,11 @@ double PlanetControl::aspectRatio() const {
 }
 
 PlanetControl::Result PlanetControl::setView(engine::planetView::View view) {
-    auto status = read();
-    if (!status.snapshot) {
+    auto status = readWithStorage();
+    if (!status.run.snapshot) {
         return std::unexpected("No planet available.");
     }
-    const auto source = planetSource(*status.snapshot);
+    const auto source = planetSource(*status.run.snapshot);
     // A queued cut or turn may already differ from the image used for a click.
     if (view.section && view.selection &&
         (!view_.selection || view.selection->positionMeters != view_.selection->positionMeters)) {
@@ -88,13 +95,19 @@ PlanetControl::Result PlanetControl::setView(engine::planetView::View view) {
 }
 
 bool PlanetControl::needsRedraw() const {
-    // The setup form hides the timeline and the entire globe. Closing it is a redraw event.
-    return !submitted_ || prepared_ != submitted_ || (planetVisible_ && !sameStatus(submitted_->status, read()));
+    if (!submitted_ || prepared_ != submitted_) {
+        return true;
+    }
+    const auto status = readWithStorage();
+    // The setup form hides the globe but reports storage progress and errors.
+    return !sameOperation(submitted_->storageOperation, status.operation) ||
+           (planetVisible_ && !sameStatus(submitted_->status, status.run));
 }
 
 std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare() {
-    auto status = read();
-    if (prepared_ && sameStatus(prepared_->status, status)) {
+    auto status = readWithStorage();
+    if (prepared_ && sameStatus(prepared_->status, status.run) &&
+        sameOperation(prepared_->storageOperation, status.operation)) {
         return prepared_;
     }
     auto frame = buildFrame(std::move(status), view_, viewport(), inspectorVisible_ && !helpVisible_);

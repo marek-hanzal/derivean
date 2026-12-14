@@ -70,6 +70,17 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
     }
     bool redraw = window != nullptr;
     bool retryPending = false;
+    std::uint64_t sceneRunIdentity = 0;
+    const auto synchronizeRun = [&](std::uint64_t runIdentity) {
+        if (sceneRunIdentity != runIdentity) {
+            sceneRunIdentity = runIdentity;
+            scene.prepared.reset();
+            scene.surface.reset();
+            scene.cache = {};
+            frame.invalidate();
+            redraw = window != nullptr;
+        }
+    };
     const McpTools tools{
         .planet = scene.planet, .headless = !window, .screenshot = [&]() -> nlohmann::json {
             if (redraw || !connection) {
@@ -95,12 +106,16 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
                 desktop->handleEvent(event);
                 redraw = true;
             }
-            redraw = redraw || scene.planet.needsRedraw();
             if (!desktop->running()) {
                 break;
             }
         }
-        if (redraw && !(SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN))) {
+        // Consume queued input against the current display before installing a completed load.
+        synchronizeRun(scene.planet.pumpStorage());
+        if (window) {
+            redraw = redraw || scene.planet.needsRedraw();
+        }
+        if (window && redraw && !(SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN))) {
             const auto outcome = drawDesktop(*graphics, *desktop, &frame, &scene);
             if (outcome == DesktopFrameResult::Failed) {
                 std::fprintf(stderr, "[desktop] Frame failed: %s\n", SDL_GetError());
@@ -114,6 +129,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         }
         if (connection) {
             connection->poll(tools);
+            synchronizeRun(scene.planet.read().runIdentity);
         }
         if (window) {
             // A null event leaves the first input in the queue for DesktopEventQueue.
