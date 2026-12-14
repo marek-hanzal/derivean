@@ -167,5 +167,6 @@ void checkPlanet(GraphicsDevice& graphics) {
         }
     }
     requireSameImage(orbitalImage, draw(16'000'000, down).second);
+    checkFlightSky(graphics, coverage, snapshot);
 }
 } // namespace derivean::application::test::flightTerrain

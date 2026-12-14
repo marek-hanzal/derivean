@@ -220,6 +220,24 @@ void checkSurfaceTiles(GraphicsDevice& graphics) {
                 split->native->faces.size() + split->pages.front().appearance->faces.size() == reference->faces.size(),
             "partial overlap duplicated or dropped a face");
     requireSameImage(native, renderImage(graphics, view, *split, fromAbove));
+    auto exposed = fromAbove;
+    exposed.irradianceWattsPerSquareMeter /= 256;
+    exposed.reflectionExposure = 256;
+    requireSameImage(native, renderImage(graphics, view, *split, exposed));
+    exposed.occluded = true;
+    const auto shaded = renderImage(graphics, view, *split, exposed);
+    const auto emitted = renderImage(graphics, view, *split, {});
+    const int center = drawable.leftPixels + drawable.widthPixels / 2;
+    const int middle = drawable.topPixels + drawable.heightPixels / 2;
+    require(pixel(shaded, center - 12, middle) == pixel(emitted, center - 12, middle) &&
+                pixel(shaded, center - 12, middle) != pixel(native, center - 12, middle),
+            "occluded native group lost emission or reflected direct light");
+    require(pixel(shaded, center + 12, middle) == pixel(native, center + 12, middle) &&
+                pixel(shaded, center + 12, middle) != pixel(emitted, center + 12, middle),
+            "receiver occlusion affected a neighbouring surface page");
+    const auto exterior = prepare(coverage);
+    requireSameImage(renderImage(graphics, view, *exterior, fromAbove),
+                     renderImage(graphics, view, *exterior, exposed));
     std::printf("[flight-terrain] native overlap | full %zu + 0 faces | half %zu + %zu | same image\n",
                 overlap->native->faces.size(), split->native->faces.size(),
                 split->pages.front().appearance->faces.size());
