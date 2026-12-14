@@ -7,13 +7,17 @@ class GraphicsDevice;
 }
 
 namespace derivean::render {
+enum class DepthOrder { nearAtZero, nearAtOne };
+
 [[nodiscard]] SDL_GPUGraphicsPipeline* createOpaquePipeline(const device::GraphicsDevice& graphics,
                                                             const device::ShaderLoadSpecification& vertexShader,
                                                             const device::ShaderLoadSpecification& fragmentShader,
-                                                            SDL_GPUVertexInputState vertexInput);
+                                                            SDL_GPUVertexInputState vertexInput,
+                                                            DepthOrder depthOrder = DepthOrder::nearAtZero);
 
 [[nodiscard]] SDL_GPURenderPass* beginOpaquePass(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* image,
-                                                 SDL_GPUTexture* depthTarget);
+                                                 SDL_GPUTexture* depthTarget,
+                                                 DepthOrder depthOrder = DepthOrder::nearAtZero);
 
 void setOpaqueViewport(SDL_GPURenderPass* pass, SDL_Rect rectangle);
 } // namespace derivean::render

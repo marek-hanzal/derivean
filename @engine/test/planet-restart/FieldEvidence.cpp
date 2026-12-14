@@ -55,14 +55,21 @@ void observeGradients(FieldEvidence& evidence, std::size_t pointCount,
 } // namespace
 
 FieldEvidence::FieldEvidence(const std::filesystem::path& path, bool record)
-    : stream(path, std::ios::binary | (record ? std::ios::out | std::ios::trunc : std::ios::in)),
+    : file(path, std::ios::binary | (record ? std::ios::out | std::ios::trunc : std::ios::in)), stream(file),
       boundary(path.filename().string()), recording(record) {
     require(stream.good(), "cannot open field evidence at " + boundary);
 }
 
+FieldEvidence::FieldEvidence(std::iostream& stream, std::string boundaryName, bool record)
+    : stream(stream), boundary(std::move(boundaryName)), recording(record) {
+}
+
 void FieldEvidence::finish() {
     if (recording) {
-        stream.close();
+        stream.flush();
+        if (file.is_open()) {
+            file.close();
+        }
         require(stream.good(), "cannot finish field evidence at " + boundary);
     } else {
         require(stream.peek() == std::char_traits<char>::eof() && stream.eof(),

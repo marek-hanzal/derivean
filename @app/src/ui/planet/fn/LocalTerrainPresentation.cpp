@@ -10,7 +10,7 @@ std::string localTerrainStatus(const LocalTerrainFrame& terrain) {
     case LocalTerrainPhase::pending:
         return "Loading local terrain…";
     case LocalTerrainPhase::ready:
-        return "Local terrain";
+        return terrain.flight ? "Flight" : "Local terrain";
     case LocalTerrainPhase::stale:
         return "Updating local terrain…";
     case LocalTerrainPhase::failed:
@@ -27,7 +27,11 @@ void displayLocalTerrain(Rml::ElementDocument& document, const PlanetFrame& fram
           !localTerrain        ? "Local terrain [V]"
           : frame.view.section ? "Back to section [Esc]"
                                : "Back to globe [Esc]");
-    if (localTerrain) {
+    if (localTerrain && frame.localTerrain->flight) {
+        label(document, "localTerrainStatus",
+              std::format("{} · {:.7g} m/s · Wheel for speed · Esc to return", localTerrainStatus(*frame.localTerrain),
+                          frame.localTerrain->flight->speedMetersPerSecond));
+    } else if (localTerrain) {
         label(document, "localTerrainStatus",
               std::format("{} · {:g} m voxels · Esc to return", localTerrainStatus(*frame.localTerrain),
                           engine::voxelGrid::VoxelEdgeMeters));

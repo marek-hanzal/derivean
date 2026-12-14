@@ -78,3 +78,138 @@ leaving the local mode releases the old device resources. The application
 keeps ownership of frame submission and capture. Slang compiles both shaders
 at build time for Metal or D3D12 and the resource table embeds them in the
 executable.
+
+## Perspective flight
+
+[FlightPass](../@render/src/voxel-render/fn/FlightPass.cpp) uses the submitted
+flight camera and its drawable rectangle. The native-only entry point also
+works without distant data. Perspective rays use the camera's right, up and
+forward vectors. At positive forward distance `d`, the clip divisor is `d`.
+The vertical scale is the reciprocal of the half-angle tangent. Multiply by
+the viewport height divided by its width for the horizontal scale. The
+rectangle's top left is applied by the viewport and scissor, once.
+
+For near and far distances `n` and `f`, the only affine clip numerator
+that maps the near plane to 1 and the far plane to 0 is
+`n(f − d)/(f − n)`. Both passes clear D32 to zero and keep greater or
+equal depth. This uses the distribution of floating-point depth described
+by Nathan Reed in [Visualizing Depth Precision](https://developer.nvidia.com/blog/visualizing-depth-precision/).
+For an interior normal binary32 depth, a relative storage error of at most
+2⁻²⁴ translates to approximately `d × (1 − d/f) × 2⁻²⁴` metres to first
+order. At 8192 m this contribution is below 0.49 mm. Vertex arithmetic,
+raster coverage and the physical accuracy of S01 are separate errors.
+The perspective fragment shader evaluates the specular direction at the
+actual surface point. Both flight passes use the S09b radiance response.
+
+### Exterior precision and reuse
+
+Each visible exterior region supplies true 3D triangles, with outward
+normals and a point binding into the matching S04 column. The material of
+one point uses the same component ranking as a single exposed voxel patch.
+An instance takes 80 bytes including its three regional corners and two
+material texels. The camera translation subtracts the working origin in
+binary64. On a large interface close to the eye, even the regional
+coordinates can lose a visible feature before that translation.
+
+[ClipFlightRegion](../@render/src/voxel-render/fn/ClipFlightRegion.cpp)
+estimates this cancellation using four binary32 epsilons times the largest
+regional coordinate magnitude. Multiply by the focal length in pixels
+and the maximum corner ray length per unit forward depth, then divide by
+the larger of the near distance and the distance to the region box divided
+by that ray length. The factor four allows for the two component roundings
+and their addition. This is a conservative screening estimate, with an
+eighth of a pixel reserved for cancellation. Above it, clip the original
+triangle to the frustum in eye-relative binary64 before casting. Use the
+[credited Sutherland and Hodgman algorithm](credits.md#geometry-and-numerical-methods)
+with the inside endpoint first on shared edges and a 16-epsilon guard
+band around the GPU clip planes. The resulting triangles still lie on the
+source interface.
+
+[FlightResources](../@render/src/voxel-render/service/FlightResources.cpp)
+retains just the latest selected products. Reuse an immutable region only
+when the coverage builder retained its identity, including geometry, point
+bindings and optical inputs. Clipped buffers also depend on eye, basis,
+frustum and viewport. A change to light alone only affects uniforms.
+The resident payload limit is 256 MiB and the exterior has at most 16384
+region buffers. The optional second D32 and the native payload count
+against this limit. The device's existing primary D32, transfer staging
+and driver allocations are additional. During replacement, old and new
+sets can coexist and SDL may defer resource release until queued draws
+finish. An error stops submission of the replacement as a complete frame.
+
+### Coverage at a native boundary
+
+Draw the complete selected exterior first, including internal passages and
+disconnected volumes. Preserve its depth. Native faces use a second
+reversed D32 for their own ordering. A point-sampled comparison against
+the exterior rejects a native fragment when the nearest true surface
+along that ray is more than one voxel diagonal in front of it. Compare
+at the same physical pixel by multiplying the fragment's drawable position
+by the reciprocal target dimensions. Leave both actual depths unchanged.
+The allowance comes from the one-way [native face bound](voxel-grid.md#geometric-error).
+It is a display rule limiting the tolerated axial disagreement along a
+ray. The bound proves proximity to some interface, and does not guarantee
+a matching intersection along a grazing ray. At such a disagreement the
+foreground exterior can remain visible. Pixels with no native fragment
+retain their true exterior, including subvoxel details. The renderer never
+extends an edge, caps a hole or advances a time sample.
+
+### Native detail outside the collision window
+
+The [page builder](../@render/src/voxel-render/fn/PrepareFlightPages.cpp)
+packs up to eight 4 m display tiles into one 8 m cube with its own local
+origin. Negative indices use floor division. Each cube can hold at most
+64³ distinct exposed cells and fits the 512 × 2048 two-texel atlas even
+with a different material on every cell. Each nonempty page consumes
+16 bytes per face and one 8192-byte row per started group of 256 materials.
+The stream can omit unavailable tiles. Coverage still comes from the
+same committed exterior.
+
+An exposed cell belongs exclusively to the completed native window when
+its index falls inside one of the window's half-open boxes. This exclusion
+works through the middle of a tile. The same source, ready geometry and
+collision snapshot are required for the window. Display tiles supply no
+additional collision data. Cache hits still pass the entire window to
+the page builder, since a page can arrive after the window.
+
+A camera change may retain the same tile identities, exclusions and native
+geometry. A new source revision has to bind its own S04 column, including on
+a motionless eye and unchanged exposure mask. Re-evaluate the appearance,
+then retain the uploaded payload only if the page origin, ordered face
+instances, atlas dimensions and texels are equal. A different run identity
+discards the previous preparation. The device keeps strong references to
+prepared payloads while they are selected. These payloads contain the
+actual draw data and no reference to a planetary snapshot.
+
+### Flight image checks
+
+Build the separate GPU runner with
+`mise -C @app exec -- xmake build -j 3 derivean-gpu-tests` and run
+`.out/app/derivean-gpu-tests --only flight-terrain`. Images are written to
+`.out/app/voxel-terrain/`. The suite uses the production pass on a render
+target and reads the RGB24 result after submission.
+
+* The pole control splits the native window through two separated layers.
+  Compare all pixels against the standalone native draw, change the working
+  origin and test the open passage. Two layers 0.25 m apart at 8192 m test
+  reversed depth with the draw order reversed and no incident light.
+* On the seeded planet, compare five columns of the orbit and horizon
+  against S01 rays. Bisect each edge 26 times. With pixel-centre coverage
+  a single projected edge rounds by at most half a pixel. The extra 0.01
+  pixel in the test covers raster subpixel rounding and ray bisection. The
+  metre error is transverse at the crossing depth. The standoff control
+  also checks S01 along the viewing direction.
+* On a certified inclined plane, compare the native and compact paths at
+  one, two and four pixels per 0.125 m edge on approach and return. Test
+  partial and total exclusion by the collision window. A separate thermal
+  change keeps the same camera and exposed cells.
+* The moving controls provide successive committed inputs outside the game.
+  The reference projects at twice the viewport dimensions, using the same
+  physical geometry. A separate analytic edge projection checks the front
+  location, direction and displacement per committed sample. Readback time
+  includes target allocation, submission, synchronization and download.
+  CPU recording time is the interval spent inside the production draw.
+  Neither number measures isolated GPU execution or swapchain presentation.
+  The 64-body transfer control starts with an empty terrain cache on an
+  initialized device. It separates a repeat, movement of one body and
+  movement of all bodies.

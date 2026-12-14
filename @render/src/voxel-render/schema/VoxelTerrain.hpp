@@ -11,5 +11,7 @@ struct VoxelTerrain {
     std::vector<VoxelFaceInstance> faces;
     std::uint32_t materialTextureHeight = 0;
     std::vector<float> materialTexels;
+
+    bool operator==(const VoxelTerrain&) const = default;
 };
 } // namespace derivean::render

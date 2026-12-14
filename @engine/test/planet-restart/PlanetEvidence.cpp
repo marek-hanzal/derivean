@@ -41,30 +41,28 @@ std::array<world::Vector3Double, 2> planetSites(const planetRun::Snapshot& snaps
 } // namespace
 
 void observePlanet(FieldEvidence& evidence, const planetRun::Snapshot& snapshot) {
-    const auto& [identity, sample, material, mechanics, layerByPoint, surface, initializationVersion,
-                 initialPointCount] = snapshot;
-    const auto& [matter, time, continuation] = *sample;
+    const auto& [matter, time, continuation] = *snapshot.sample;
     static_assert(std::is_same_v<std::remove_cvref_t<decltype(continuation)>, std::monostate>);
     observeTime(evidence, time);
     observeMatter(evidence, *matter);
-    const auto& [gravityField, gravityByPoint, potentialEnergy] = mechanics;
-    const auto& [centerOfMass, radius, surfaceSource] = surface;
-    require(material.belongsTo(matter->fields) && gravityField && surfaceSource == matter->fields,
+    const auto& [gravityField, gravityByPoint, potentialEnergy] = snapshot.mechanics;
+    const auto& [centerOfMass, radius, surfaceSource] = snapshot.reference;
+    require(snapshot.material.belongsTo(matter->fields) && gravityField && surfaceSource == matter->fields,
             "restored S04, S05 or surface sources do not own this S01 revision");
     const auto& [gravitySource, masses] = *gravityField;
     const auto count = matter->fields->extents.size();
-    require(gravitySource == matter->fields && material.size() == count && layerByPoint.size() == count &&
-                gravityByPoint.size() == count && masses.size() == count,
+    require(gravitySource == matter->fields && snapshot.material.size() == count &&
+                snapshot.layerByPoint.size() == count && gravityByPoint.size() == count && masses.size() == count,
             "incomplete, unrelated or misaligned physical columns");
-    evidence.field("initialPointCount", "regions", initialPointCount);
-    evidence.field("initializationVersion", "version", initializationVersion);
+    evidence.field("initialPointCount", "regions", snapshot.initialPointCount);
+    evidence.field("initializationVersion", "version", snapshot.version);
     evidence.vector("surface.centerOfMass", "m", centerOfMass);
     evidence.field("surface.radius", "m", radius);
     evidence.field("balance.gravitationalEnergy", "J", potentialEnergy);
     for (std::size_t region = 0; region < count; ++region) {
         evidence.region = region;
-        evidence.field("material.layer", "index", layerByPoint[region]);
-        observeMaterial(evidence, material.at(region));
+        evidence.field("material.layer", "index", snapshot.layerByPoint[region]);
+        observeMaterial(evidence, snapshot.material.at(region));
         const auto& [centroid, acceleration, force, torque, selfEnergy] = gravityByPoint[region];
         evidence.field("gravity.sourceMass", "kg", masses[region]);
         evidence.vector("gravity.centroid", "m", centroid);

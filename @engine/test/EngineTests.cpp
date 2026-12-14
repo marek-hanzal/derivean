@@ -2,11 +2,13 @@
 #include "calculation-execution/CheckActivation.hpp"
 #include "calculation-execution/CheckExecution.hpp"
 #include "camera/fn/CameraOperations.hpp"
+#include "flight-camera/CheckFlightCamera.hpp"
 #include "gravity-graph/CheckGravityGraph.hpp"
 #include "hydrostatic-graph/CheckHydrostaticGraph.hpp"
 #include "initial-planet/CheckInitialPlanet.hpp"
 #include "jolt/service/JoltLibrary.hpp"
 #include "planet-archive/CheckPlanetArchive.hpp"
+#include "planet-diagnostics/CheckEndpointBalance.hpp"
 #include "planet-file/CheckPlanetFile.hpp"
 #include "planet-restoration/CheckPlanetRestoration.hpp"
 #include "planet-run/CheckPlanetRun.hpp"
@@ -80,7 +82,7 @@ int main(int argumentCount, char* arguments[]) {
         applyCurrentThreadQualityOfService(ThreadQualityOfService::PerformanceCore);
     });
     worker.join();
-    const bool camera = checkCamera();
+    const bool camera = checkCamera() && derivean::engine::test::checkFlightCamera();
     const bool initialized = checkJolt();
     const bool registration = initialized && checkJolt();
     std::printf("Worker joined, camera %s, Jolt registration and shutdown %s\n", camera ? "PASS" : "FAIL",
@@ -101,13 +103,14 @@ int main(int argumentCount, char* arguments[]) {
         return 1;
     }
     const bool planet = derivean::engine::test::checkPlanetControls();
+    const bool planetEndpointBalance = derivean::engine::test::checkPlanetEndpointBalance();
     const bool planetArchive = derivean::engine::test::checkPlanetArchive();
     const bool planetFile = derivean::engine::test::checkPlanetFile();
     const bool planetRestoration = derivean::engine::test::checkPlanetRestoration();
     const bool planetStorage = derivean::engine::test::checkPlanetStorage();
     const bool voxelControls = derivean::engine::test::voxelControl::checkVoxelControls();
     const bool passed = camera && registration && queue && activation && execution && acceptance && thermodynamics &&
-                        gravity && hydrostatic && planet && planetArchive && planetFile && planetRestoration &&
-                        planetStorage && voxelControls;
-    return passed && terrain ? 0 : 1;
+                        gravity && hydrostatic && planet && planetEndpointBalance && planetArchive && planetFile &&
+                        planetRestoration && planetStorage && voxelControls && terrain;
+    return passed ? 0 : 1;
 }

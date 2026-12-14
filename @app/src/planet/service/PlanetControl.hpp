@@ -1,4 +1,6 @@
 #pragma once
+#include "camera/schema/FlightMotion.hpp"
+#include "camera/schema/FlightState.hpp"
 #include "planet-storage/service/PlanetStorage.hpp"
 #include "planet/fn/PlanetSource.hpp"
 #include "planet/schema/PlanetFrame.hpp"
@@ -48,6 +50,9 @@ class PlanetControl final {
     [[nodiscard]] Result pick(double horizontal, double vertical);
     [[nodiscard]] Result pickPixel(double horizontal, double vertical);
     [[nodiscard]] Result enterLocalTerrain(std::optional<world::Vector3Double> positionMeters = std::nullopt);
+    [[nodiscard]] Result enterFlight();
+    [[nodiscard]] Result moveFlight(const engine::camera::FlightMotion& motion);
+    [[nodiscard]] bool flightActive() const;
     void leaveLocalTerrain();
     [[nodiscard]] bool localTerrainActive() const;
     [[nodiscard]] Result orbitLocalTerrain(double horizontalRadians, double verticalRadians);
@@ -87,6 +92,7 @@ class PlanetControl final {
     engine::planetRun::PlanetRun run_;
     engine::planetStorage::PlanetStorage storage_;
     LocalTerrainControl localTerrain_;
+    std::optional<engine::camera::FlightState> flight_;
     std::expected<PlanetSlotDirectories, std::string> directories_ = std::unexpected("Planet storage is unavailable");
     std::uint64_t viewRunIdentity_ = 0;
     engine::planetView::View view_;

@@ -76,6 +76,15 @@ void LocalTerrainControl::setDaylight(bool daylight) {
 }
 
 void LocalTerrainControl::clearRequest() {
+    flight_.reset();
+    coveredFlight_.reset();
+    if (flightStream_) {
+        flightStream_->reset();
+    }
+    completeFlightSource_.reset();
+    preparingFlightSource_.reset();
+    completeFlightTerrain_.reset();
+    flightPending_ = false;
     frame_.reset();
     requestedSnapshot_.reset();
     requestedSource_.reset();
@@ -139,9 +148,25 @@ void LocalTerrainControl::request(const Snapshot& snapshot) {
     }
 }
 
-void LocalTerrainControl::update(const Snapshot& snapshot, SDL_Rect viewport) {
+void LocalTerrainControl::update(const Snapshot& snapshot, SDL_Rect viewport,
+                                 const std::optional<engine::camera::FlightState>& flight) {
+    if (requestedSnapshot_ && snapshot->runIdentity < requestedSnapshot_->runIdentity) {
+        return;
+    }
     std::string projectionError;
-    if (!std::cmp_equal(viewport.w, projection_->widthPixels) ||
+    const bool switching = flight.has_value() != flight_.has_value();
+    if (switching || (requestedSnapshot_ && requestedSnapshot_->runIdentity != snapshot->runIdentity)) {
+        stream_->reset();
+        clearRequest();
+    }
+    if (flight) {
+        if (const auto changed = changeFlight(snapshot, viewport, *flight); !changed) {
+            projectionError = changed.error();
+        }
+        publish(snapshot, std::move(projectionError));
+        return;
+    }
+    if (switching || !std::cmp_equal(viewport.w, projection_->widthPixels) ||
         !std::cmp_equal(viewport.h, projection_->heightPixels)) {
         const auto resized = changeCamera(*camera_, viewport);
         if (!resized) {
@@ -166,22 +191,27 @@ void LocalTerrainControl::update(const Snapshot& snapshot, SDL_Rect viewport) {
 }
 
 void LocalTerrainControl::publish(const Snapshot& snapshot, std::string projectionError) {
-    const bool covered = projectionError.empty() && complete_ && covers(completeRegions_, visibleRegions_);
+    const bool withinWindow = flight_
+                                  ? completeFlightSource_ && completeFlightSource_->view == *flight_ && !flightPending_
+                                  : complete_ && covers(completeRegions_, visibleRegions_);
+    const bool covered = flight_ ? completeFlightSource_ != nullptr : projectionError.empty() && withinWindow;
+    const auto flight = flight_ && covered ? std::optional{presentedFlight()} : flight_;
     const auto terrain = covered ? complete_ : nullptr;
     const auto boundary = covered ? completeSnapshot_ : snapshot;
     const auto revision = snapshot->sample->matter->fields->revision;
-    const auto projection = projectionError.empty() ? projection_ : nullptr;
-    if (projectionError.empty() && covers(requestedRegions_, visibleRegions_)) {
+    const auto projection = projectionError.empty() && !flight ? projection_ : nullptr;
+    if (projectionError.empty() && (flight_ || covers(requestedRegions_, visibleRegions_))) {
         projectionError = requestError_;
     }
     auto phase = LocalTerrainPhase::pending;
     if (!projectionError.empty()) {
         phase = LocalTerrainPhase::failed;
     } else if (covered) {
-        phase = boundary == snapshot ? LocalTerrainPhase::ready : LocalTerrainPhase::stale;
+        phase = withinWindow && boundary == snapshot ? LocalTerrainPhase::ready : LocalTerrainPhase::stale;
     }
-    if (frame_ && frame_->phase == phase && frame_->requestedRevision == revision && frame_->snapshot == boundary &&
-        frame_->terrain == terrain && frame_->projection == projection && frame_->daylight == daylight_ &&
+    if (frame_ && frame_->flightTerrain == completeFlightTerrain_ && frame_->phase == phase &&
+        frame_->requestedRevision == revision && frame_->snapshot == boundary && frame_->terrain == terrain &&
+        frame_->flight == flight && frame_->projection == projection && frame_->daylight == daylight_ &&
         frame_->error == projectionError && !selectionChanged_) {
         return;
     }
@@ -191,7 +221,11 @@ void LocalTerrainControl::publish(const Snapshot& snapshot, std::string projecti
     frame->selectionIdentity = selectionIdentity_;
     frame->requestedRevision = revision;
     frame->snapshot = boundary;
-    frame->focusMeters = world::addVectors(camera_->surfaceMeters, camera_->focusOffsetMeters);
+    frame->flight = flight;
+    frame->flightTerrain = completeFlightTerrain_;
+    frame->flightSurface = completeFlightSource_ ? completeFlightSource_->surface : nullptr;
+    frame->focusMeters =
+        flight ? flight->eyeMeters : world::addVectors(camera_->surfaceMeters, camera_->focusOffsetMeters);
     frame->spanMeters = camera_->spanMeters;
     frame->daylight = daylight_;
     frame->terrain = terrain;
