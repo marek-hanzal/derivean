@@ -1,22 +1,23 @@
 #include "CheckRestoredGeometry.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-contact/fn/ReadMatterContacts.hpp"
+#include "matter-field/fn/MaterialField.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
 #include "matter-refinement/fn/RefineMatter.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
 #include "planet-restoration/fn/PlanetRestoration.hpp"
+#include "planet-restoration/fn/RestoreInventory.hpp"
 #include "planet-run/RunExpectations.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/Mixture.hpp"
-#include <algorithm>
 #include <array>
 #include <cstdint>
-#include <span>
 
 namespace derivean::engine::test {
 namespace {
 using planetChecks::checked;
+constexpr world::MaterialFieldGradient momentumGradient{world::MaterialFieldQuantity::momentumX, 0, {0.125, 0, 0}};
 
 world::MatterView splitWithGap() {
     namespace thermal = simulation::thermodynamics;
@@ -34,7 +35,8 @@ world::MatterView splitWithGap() {
         return world::MaterialPointInput{
             extent, {{thermal::ironComponent, kilograms}}, kilograms * iron->internalEnergyJoules, {}};
     };
-    const std::array points{makePoint(0), makePoint(4)};
+    std::array points{makePoint(0), makePoint(4)};
+    points[1].fieldGradients.push_back(momentumGradient);
     const world::SpatialLayout layout{{{-1, -1, -1}, {6, 2, 2}}, 0.5, 64};
     const auto source = checked(world::makeMatterView(points, 1, layout));
     auto refined = checked(world::refineMatter(source, std::array{std::uint32_t{0}}));
@@ -70,30 +72,21 @@ void checkRestoredGeometry() {
     const auto time = simulation::time::deepTimeBoundary(0, 16).value();
     planetArchive::Archive archive{{1, 42, 1, 0, 0.125}, source->fields, time, {2, 1, 2}, {}};
     const auto bytes = checked(planetArchive::encodeArchive(archive));
-    const auto status = checked(planetRestoration::decode(bytes, 1, 1));
-    const auto& snapshot = *status.snapshot;
-    const auto& restored = snapshot.sample->matter;
-    require(status.runIdentity == 2 && snapshot.runIdentity == 2 && status.origin && status.origin->runIdentity == 1 &&
-                status.origin->revision == 1 && status.origin->time == time &&
-                status.phase == planetRun::Phase::paused && status.targetStep == 0 &&
-                status.configuration.mixingAmplitude == archive.metadata.mixingAmplitude,
-            "a restored snapshot needs a fresh identity and the exact saved boundary");
-    require(snapshot.layerByPoint == archive.layerByPoint && snapshot.initialPointCount == 200 &&
-                restored->fields->extents.size() == 3,
-            "loading must preserve the order of real owners and the initial resolution independently");
-    require(snapshot.material.belongsTo(restored->fields) && snapshot.material.size() == 3 &&
-                snapshot.mechanics.field->fields == restored->fields && snapshot.mechanics.volumes.size() == 3 &&
-                snapshot.reference.fields == restored->fields,
-            "the restored S04, S05 and surface columns must share the restored S01 fields");
-
+    auto opened = checked(planetArchive::decodeArchive(bytes));
+    const auto restored = checked(planetRestoration::restoreInventory(*opened.matter));
     const auto gap = checked(world::readPosition(restored, {2, 0, 0}));
     const auto detached = checked(world::readPosition(restored, {4.125, 0.125, 0.125}));
     require(!gap.material && detached.material && detached.material->point == 1,
             "load filled the gap or changed the distant owner");
+    require(detached.sample && detached.sample->momentumKilogramMetersPerSecondPerCubicMeter.coordinateX == -0.015625,
+            "load changed the resolved momentum gradient away from the centroid");
     checkContacts(source, restored);
 
-    archive.metadata.originRunIdentity = status.runIdentity;
-    require(checked(planetRestoration::encode(status)) == checked(planetArchive::encodeArchive(archive)),
-            "capture after load changed authoritative inventory, owner order or exact clock bits");
+    opened.matter = restored->fields;
+    require(opened.layerByPoint == archive.layerByPoint && checked(planetArchive::encodeArchive(opened)) == bytes,
+            "recovery changed authoritative inventory, owner order, gradient coefficients or exact clock bits");
+    const auto production = planetRestoration::decode(bytes, 2);
+    require(!production && production.error().contains("cannot continue from spatial material gradients"),
+            "production load must reject a valid archive with only a momentum gradient");
 }
 } // namespace derivean::engine::test
