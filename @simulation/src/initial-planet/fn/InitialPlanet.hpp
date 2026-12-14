@@ -6,6 +6,6 @@
 #include <expected>
 
 namespace derivean::simulation::initialPlanet {
-[[nodiscard]] std::expected<hydrostatic::RadialInput, thermodynamics::ThermodynamicError>
-prepare(Parameters parameters, std::size_t shellCount);
+[[nodiscard]] std::expected<hydrostatic::RadialInput, thermodynamics::ThermodynamicError> prepare(
+    Parameters parameters, std::size_t shellCount);
 } // namespace derivean::simulation::initialPlanet

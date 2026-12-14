@@ -8,9 +8,16 @@
 #include "hydrostatic-material/fn/Material.hpp"
 #include "hydrostatic/schema/Initialization.hpp"
 #include <format>
+#include <functional>
+#include <span>
 
 namespace derivean::engine::hydrostatic {
 namespace binding = simulation::hydrostatic::binding;
+
+// An optional scenario check runs on the private S01 candidate before the store exchanges handles.
+using InventoryCheck = std::function<std::expected<void, std::string>(
+    const world::MaterialFields&, std::span<const world::ComponentMass>, const simulation::hydrostatic::RadialSolution&,
+    double gravitationalEnergyJoules)>;
 
 struct InitializationBindings {
     using State = execution::WorkingState<std::monostate>;
@@ -18,6 +25,7 @@ struct InitializationBindings {
     unsigned surfaceRefinements;
     double emptyMarginMeters;
     double maximumRelativeForceResidual;
+    InventoryCheck checkInventory{};
 
     // Projection and publication are serial and private to this attempt.
     mutable Initialization result{};
@@ -123,6 +131,13 @@ struct InitializationBindings {
         }
         if (!balance->mechanics.field || balance->mechanics.field->fields != matter->fields) {
             return std::unexpected("gravity does not belong to the initial inventory");
+        }
+        if (checkInventory) {
+            auto checked = checkInventory(*matter->fields, input.inventory, result.radial,
+                                          balance->mechanics.potentialEnergyJoules);
+            if (!checked) {
+                return checked;
+            }
         }
         result.material = std::move(*material);
         result.balance = std::move(*balance);
