@@ -108,11 +108,23 @@ void verifyInspector(const Player& player) {
             "the local status clipped the voxel scale or return hint");
     const auto viewport = player.desktop.planetViewport();
     player.click(viewport.x + viewport.w / 2.0f, viewport.y + viewport.h / 2.0f);
-    const auto& selected = localFrame(player.update());
+    const auto picked = player.submit();
+    const auto& selected = localFrame(*picked);
     require(selected.selection && selected.reading, "clicking the center of the initial local view missed the surface");
     require(!player.desktop.inspectorVisible(), "voxel selection changed the inspector preference");
-    player.key(SDLK_I);
-    player.update();
+    const auto toggleInspector = [&]() {
+        player.key(SDLK_I);
+        waitForLocalTerrain(player);
+        const auto& current = localFrame(player.update());
+        require(current.snapshot == selected.snapshot && current.selection && current.reading &&
+                    current.selection->voxel == selected.selection->voxel &&
+                    current.selection->face == selected.selection->face &&
+                    current.selection->positionMeters == selected.selection->positionMeters &&
+                    current.selection->hasVerifiedSupport == selected.selection->hasVerifiedSupport &&
+                    current.reading->positionMeters == selected.reading->positionMeters,
+                "resizing local terrain for the inspector lost or changed the selected voxel face");
+    };
+    toggleInspector();
     const auto& report = ui::element(player.document, "readings").GetInnerRML();
     require(report.contains("0.125 m") && report.contains("Selected voxel") && report.contains("Unverified") &&
                 report.contains("Physical reading at selected face") && report.contains("Signed height") &&
@@ -120,8 +132,8 @@ void verifyInspector(const Player& player) {
             "inspector omitted voxel identity, physical reading or independent support status");
     require(!ui::element(player.document, "sectionControls").IsVisible(true),
             "section controls appeared in the local view");
-    player.key(SDLK_I);
-    player.update();
+    toggleInspector();
+    require(!player.desktop.inspectorVisible(), "closing the local inspector failed");
 }
 
 } // namespace
