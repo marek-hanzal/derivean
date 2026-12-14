@@ -1,4 +1,5 @@
 #include "hydrostatic-geometry/fn/HydrostaticGeometry.hpp"
+#include "hydrostatic-geometry/constant/LayerVolumeTolerance.hpp"
 #include "hydrostatic-geometry/fn/ShellSurface.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter/fn/MaterialTotals.hpp"
@@ -103,10 +104,9 @@ std::string appendLayer(HydrostaticGeometry& geometry, std::span<const ShellFace
         }
     }
     const double error = std::abs(combined(occupied) - layer.volumeCubicMeters) / layer.volumeCubicMeters;
-    // Require at least 40 bits of relative agreement per shell. Never rescale the density to hide a lost layer.
-    if (!(error <= 0x1p-40)) {
-        return std::format("relative volume error {:.17g} exceeds 2^-40 (occupied {:.17g} m³, requested {:.17g} m³)",
-                           error, combined(occupied), layer.volumeCubicMeters);
+    if (!(error <= relativeLayerVolumeTolerance)) {
+        return std::format("relative volume error {:.17g} exceeds {:.17g} (occupied {:.17g} m³, requested {:.17g} m³)",
+                           error, relativeLayerVolumeTolerance, combined(occupied), layer.volumeCubicMeters);
     }
     geometry.maximumRelativeLayerVolumeError = std::max(geometry.maximumRelativeLayerVolumeError, error);
     return {};
