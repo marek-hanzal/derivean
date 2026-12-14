@@ -3,6 +3,7 @@
 #include "planet-interval/fn/RecordCommittedInterval.hpp"
 #include "planet-run/fn/CheckConfiguration.hpp"
 #include "planet-run/fn/CompositionRefinement.hpp"
+#include "planet-run/fn/GravitationalRemapAllowance.hpp"
 #include "planet-run/fn/PlanetDerivation.hpp"
 #include "planet-run/fn/RefinedPlanetLayers.hpp"
 #include "planet-run/schema/PlanetBindings.hpp"
@@ -12,11 +13,13 @@
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include <cmath>
 #include <limits>
+#include <optional>
 
 namespace derivean::engine::planetRun {
 namespace {
 PlanetModel::Result describe(Snapshot state, const Snapshot* previous = nullptr,
-                             const execution::ExecutionCounts& counts = {}) {
+                             const execution::ExecutionCounts& counts = {},
+                             std::optional<double> remapAllowanceJoules = std::nullopt) {
     const auto& matter = state.sample->matter;
     const auto count = matter->fields->extents.size();
     if (!state.material.belongsTo(matter->fields) || state.material.size() != count ||
@@ -31,7 +34,7 @@ PlanetModel::Result describe(Snapshot state, const Snapshot* previous = nullptr,
     state.reference = std::move(*reference);
     auto snapshot = std::make_shared<Snapshot>(std::move(state));
     if (previous) {
-        planetInterval::recordCommittedInterval(*previous, *snapshot, counts);
+        planetInterval::recordCommittedInterval(*previous, *snapshot, counts, remapAllowanceJoules);
     }
     return snapshot;
 }
@@ -59,7 +62,7 @@ PlanetModel::Result describeRefinement(const Snapshot& base, seededPlanet::Store
                      {},
                      base.version,
                      base.initialPointCount},
-                    &base, counts);
+                    &base, counts, gravitationalRemapAllowanceJoules(base.mechanics.potentialEnergyJoules));
 }
 } // namespace
 
