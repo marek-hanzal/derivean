@@ -156,6 +156,9 @@ nlohmann::json describePlanetFrame(const PlanetFrame& frame, std::optional<std::
     }
     if (frame.selection) {
         data["reading"] = describeReading(*frame.selection);
+        if (!frame.localTerrain && frame.view.selection) {
+            addTrackedMaterial(data, *frame.view.selection, *frame.selection);
+        }
         addNeighborhoodReadings(data, *frame.selection);
     }
     if (frame.neighborhoodError) {

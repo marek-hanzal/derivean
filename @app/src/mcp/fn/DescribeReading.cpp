@@ -1,8 +1,11 @@
 #include "mcp/fn/DescribeReading.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
 #include "matter/fn/MaterialFields.hpp"
+#include "matter/fn/MaterialTotals.hpp"
+#include "mcp/fn/DescribePlanetMotion.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
+#include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
 
 namespace derivean::application {
@@ -138,6 +141,41 @@ nlohmann::json describeReading(const engine::planetView::Reading& reading) {
         data["pressurePascals"] = reading.state ? json(reading.state->pressurePascals) : json(nullptr);
     }
     return data;
+}
+
+void addTrackedMaterial(nlohmann::json& reply, const engine::planetView::Selection& selection,
+                        const engine::planetView::Reading& reading) {
+    const auto& start = selection.materialOrigin;
+    if (!start || start->siteMeters != reading.positionMeters) {
+        return;
+    }
+    const auto& end = reading.trackedMaterial;
+    if (!end || start->runIdentity != end->runIdentity || start->revision > end->revision ||
+        start->point != end->point || start->components != end->components) {
+        reply["trackedMaterial"] = unavailableDiagnostic("materialOwnerChanged");
+        return;
+    }
+    const auto sample = [](const engine::planetView::MaterialObservation& observation) {
+        return json{{"revision", std::to_string(observation.revision)},
+                    {"centroidMeters", coordinates(observation.centroidMeters)},
+                    {"volumeCubicMeters", observation.volumeCubicMeters},
+                    {"temperatureKelvin", observation.temperatureKelvin}};
+    };
+    json components = json::array();
+    const auto mass = world::componentMassKilograms(end->components);
+    for (const auto& component : end->components) {
+        components.push_back(describeComponent(component, mass));
+    }
+    reply["trackedMaterial"] = {
+        {"availability", "available"},
+        {"runIdentity", std::to_string(end->runIdentity)},
+        {"point", end->point},
+        {"components", std::move(components)},
+        {"start", sample(*start)},
+        {"end", sample(*end)},
+        {"displacementMeters", coordinates(world::subtractVectors(end->centroidMeters, start->centroidMeters))},
+        {"volumeChangeCubicMeters", end->volumeCubicMeters - start->volumeCubicMeters},
+        {"temperatureChangeKelvin", end->temperatureKelvin - start->temperatureKelvin}};
 }
 
 void addNeighborhoodReadings(nlohmann::json& reply, const engine::planetView::Reading& reading) {
