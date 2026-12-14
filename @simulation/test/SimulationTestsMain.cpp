@@ -1,5 +1,6 @@
-// 258 lines. Keep CPU registrations and their group selection together to assign each check exactly once.
+// 263 lines. Keep CPU registrations and their group selection together to assign each check exactly once.
 #include "SimulationTestSupport.hpp"
+#include "isentropic/IsentropicTests.hpp"
 #include "thermal-limits/ThermalLimitsTests.hpp"
 
 #include <algorithm>
@@ -35,6 +36,8 @@ int runHydrostaticSpatialTests();
 int runHydrostaticSpatialStudy();
 int runHydrostaticThermalTests();
 int runHydrostaticVolumeTests();
+int runInitialInventoryTests();
+int runInitialPlanetTests();
 int runInsolationTests();
 int runIntervalTests();
 int runIronTests();
@@ -101,6 +104,8 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "hydrostaticSpatialStudy", .integration = runHydrostaticSpatialStudy, .explicitOnly = true},
     {.name = "hydrostaticThermal", .integration = runHydrostaticThermalTests},
     {.name = "hydrostaticVolume", .integration = runHydrostaticVolumeTests},
+    {.name = "initialPlanet", .core = runInitialInventoryTests, .integration = runInitialPlanetTests},
+    {.name = "isentropic", .core = runIsentropicTests},
     {.name = "insolation", .core = runInsolationTests},
     {.name = "intervals", .core = runIntervalTests},
     {.name = "iron", .core = runIronTests},
