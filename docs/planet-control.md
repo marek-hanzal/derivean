@@ -38,9 +38,10 @@ so that retries and pipelined requests cannot advance twice from the same observ
 Never infer completion from an accepted command, an image, or the passage of wall time.
 
 The dimensionless `mixingAmplitude` defaults to 0.01. Set it to 0 for an unmixed
-planet at the selected resolution. It specifies the initial composition together
-with the seed and stays fixed for the run, including after saving and loading.
-The desktop new-planet form uses the same input.
+planet at the selected resolution. Both `0` and `-0` start a run with amplitude `0`.
+The amplitude specifies the initial composition together with the seed and stays
+fixed for the run, including after saving and loading. The desktop new-planet form
+uses the same input.
 
 ## Saving and loading
 

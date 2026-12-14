@@ -181,12 +181,14 @@ def verify_precision(binary):
         client.call("game_query_local", expect_error=True)
         client.call("game_set_local_view", {"enabled": True}, expect_error=True)
         previous_run = interrupt_run(client)
-        replacement = start_planet(client, {**START, "stepCount": MAXIMUM, "mixingAmplitude": 0})
+        replacement = start_planet(client, {**START, "stepCount": MAXIMUM, "mixingAmplitude": -0.0})
+        assert math.copysign(1, replacement["mixingAmplitude"]) == 1, replacement
         run = replacement["runIdentity"]
         assert run != previous_run
         state = paused(client, run, 0)
         assert state["seed"] == "0" and state["stepCount"] == MAXIMUM
         assert state["pointCount"] == state["initialPointCount"] == 200 and state["mixingAmplitude"] == 0
+        assert math.copysign(1, state["mixingAmplitude"]) == 1, state
         assert state["ageYears"] == state["elapsedSeconds"] == "0" and "presented" not in state
         client.call("game_screenshot", expect_error=True)
         verify_queries(client, state)
