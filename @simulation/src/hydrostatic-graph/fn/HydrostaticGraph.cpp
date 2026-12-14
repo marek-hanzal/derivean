@@ -13,7 +13,9 @@ std::string describe(const RadialError& error) {
                     residuals.relativeMassError, residuals.maximumRelativeComponentMassError,
                     residuals.maximumRelativePressureError, residuals.maximumRelativeBalanceError);
     if (error.materialError) {
-        reason += " " + error.materialError->reason;
+        if (error.reason != error.materialError->reason) {
+            reason += " " + error.materialError->reason;
+        }
         for (const auto component : error.materialError->components) {
             reason += std::format(" component {}", component);
         }
