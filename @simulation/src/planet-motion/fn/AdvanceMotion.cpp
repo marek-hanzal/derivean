@@ -1,7 +1,7 @@
 #include "planet-motion/fn/AdvanceMotion.hpp"
+#include "planet-motion-stage/fn/AdvanceMotionStage.hpp"
 #include "planet-motion-stage/fn/EvaluateStage.hpp"
 #include "planet-motion-stage/fn/StepResolution.hpp"
-#include "planet-motion-step/fn/TrialMotion.hpp"
 #include "planet-motion/fn/CheckMotionBalance.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
@@ -44,10 +44,11 @@ std::expected<double, MotionError> chooseDuration(const MotionStage& stage, doub
         return remaining;
     }
     // Leave room for the sound speed and element altitude to change during a trial.
-    const double parts = std::ceil(remaining / (0.95 * limit));
+    const double retry = std::min(0.95 * physicalLimit, limits.maximumSubstepSeconds);
+    const double parts = std::ceil(remaining / retry);
     if (parts > static_cast<double>(limits.maximumSubsteps - report.substeps)) {
         return std::unexpected(
-            MotionError{"motion requires shorter physical intervals", point, report.elapsedSeconds, 0.95 * limit});
+            MotionError{"motion requires shorter physical intervals", point, report.elapsedSeconds, retry});
     }
     return remaining / parts;
 }
@@ -85,7 +86,7 @@ std::expected<MotionResult, MotionError> advanceMotion(const world::MatterView& 
             if (cancellation.stop_requested()) {
                 return std::unexpected(MotionError{"motion cancelled", {}, report.elapsedSeconds});
             }
-            auto trial = trialMotion(*stage, revision, *seconds, material, cancellation, limits.maximumRelativeError);
+            auto trial = advanceMotionStage(*stage, revision, *seconds, material, cancellation, limits);
             if (trial) {
                 includeTrial(report, *trial, *seconds);
                 report.elapsedSeconds = next;
