@@ -80,7 +80,8 @@ std::uint8_t face(std::size_t axis, bool positive) {
     return static_cast<std::uint8_t>(1U << (axis * 2 + positive));
 }
 
-void appendCells(SurfaceTile& tile, const world::LocalMatterVolume& volume, const world::LocalMatterPlane& plane) {
+void appendCells(SurfaceTile& tile, SurfaceGeometry& projection, const world::LocalMatterVolume& volume,
+                 const world::LocalMatterPlane& plane) {
     const auto axis = plane.dominantAxis;
     const auto first = (axis + 1) % 3;
     const auto second = (axis + 2) % 3;
@@ -118,18 +119,20 @@ void appendCells(SurfaceTile& tile, const world::LocalMatterVolume& volume, cons
                     break;
                 }
                 offsets[axis] = reversed ? edge - 1 - level : level;
-                tile.cells.push_back({static_cast<std::uint8_t>(offsets[0]), static_cast<std::uint8_t>(offsets[1]),
-                                      static_cast<std::uint8_t>(offsets[2]), mask, 0, 1});
+                projection.cells.push_back({static_cast<std::uint8_t>(offsets[0]),
+                                            static_cast<std::uint8_t>(offsets[1]),
+                                            static_cast<std::uint8_t>(offsets[2]), mask, 0, 1});
             }
         }
     }
-    if (!tile.cells.empty()) {
-        tile.exposures.push_back({volume.point, 1});
+    if (!projection.cells.empty()) {
+        projection.exposures.push_back({volume.point, 1});
     }
 }
 } // namespace
 
-std::expected<bool, std::string> projectPlane(SurfaceTile& tile, std::stop_token cancellation) {
+std::expected<bool, std::string> projectPlane(SurfaceTile& tile, SurfaceGeometry& projection,
+                                              std::stop_token cancellation) {
     const auto halo = voxelGrid::voxelSpaceBox(voxelGrid::haloBox(tile.box));
     const auto& matter = *tile.source.matter;
     std::optional<world::LocalMatterVolume> owner;
@@ -171,7 +174,7 @@ std::expected<bool, std::string> projectPlane(SurfaceTile& tile, std::stop_token
         cut = candidateCut;
     }
     if (owner) {
-        appendCells(tile, *owner, owner->localPlanes[cut]);
+        appendCells(tile, projection, *owner, owner->localPlanes[cut]);
     }
     return true;
 }

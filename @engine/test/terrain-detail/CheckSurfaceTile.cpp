@@ -22,10 +22,15 @@ ControlPoints plane(Vector3Double origin, double tilt, double skew, double heigh
 }
 
 std::size_t compareNative(const SurfaceTile& tile) {
+    require(tile.geometry &&
+                tile.storageBytes == sizeof(SurfaceTile) + sizeof(terrainDetail::SurfaceGeometry) +
+                                         tile.geometry->cells.capacity() * sizeof(terrainDetail::SurfaceCell) +
+                                         tile.geometry->exposures.capacity() * sizeof(voxelGrid::ExposedContribution),
+            "missing surface geometry or incorrect allocation accounting");
     const auto reference = checked(voxelGrid::buildGeometry(tile.source.matter, tile.box));
     std::vector<bool> visited(reference->voxelIndices.size());
     std::size_t faces = 0;
-    for (const auto& cell : tile.cells) {
+    for (const auto& cell : tile.geometry->cells) {
         const auto lower = tile.box.lower;
         const voxelGrid::VoxelIndex index{lower.coordinateX + cell.offsetX, lower.coordinateY + cell.offsetY,
                                           lower.coordinateZ + cell.offsetZ};
@@ -36,7 +41,7 @@ std::size_t compareNative(const SurfaceTile& tile) {
                             index.coordinateZ, cell.exposedFaces, voxel ? voxel->exposedFaces : 0));
         visited[slot] = true;
         const auto expected = voxelGrid::exposedContributions(*reference, *voxel);
-        const auto actual = std::span(tile.exposures).subspan(cell.firstExposure, cell.exposureCount);
+        const auto actual = std::span(tile.geometry->exposures).subspan(cell.firstExposure, cell.exposureCount);
         require(expected.size() == actual.size() && !actual.empty(), "missing material contributions");
         for (std::size_t entry = 0; entry < expected.size(); ++entry) {
             require(expected[entry].point == actual[entry].point && expected[entry].areaSquareMeters > 0,
@@ -49,7 +54,8 @@ std::size_t compareNative(const SurfaceTile& tile) {
     const auto count = std::ranges::count_if(reference->voxels, [](const auto& voxel) {
         return voxel.exposedFaces != 0;
     });
-    require(static_cast<std::size_t>(count) == tile.cells.size() && faces == tile.faceCount, "missing exposed cells");
+    require(static_cast<std::size_t>(count) == tile.geometry->cells.size() && faces == tile.faceCount,
+            "missing exposed cells");
     return faces;
 }
 } // namespace
