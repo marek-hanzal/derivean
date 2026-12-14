@@ -86,7 +86,7 @@ std::expected<bool, std::string> weigh(hydrostatic::RadialSolution& radial, std:
 
 std::expected<Solution, std::string> solve(initialPlanet::Parameters parameters, std::size_t shellCount,
                                            unsigned surfaceRefinements, double emptyMarginMeters,
-                                           std::stop_token cancellation) try {
+                                           std::stop_token cancellation, const motion::GravityBatch& runBatch) try {
     if (cancellation.stop_requested()) {
         return std::unexpected("Initial equilibrium cancelled");
     }
@@ -132,7 +132,8 @@ std::expected<Solution, std::string> solve(initialPlanet::Parameters parameters,
             if (!solution) {
                 return solution;
             }
-            auto relaxed = relax(*solution, entropy, emptyMarginMeters, configuration.relativeTolerance, cancellation);
+            auto relaxed =
+                relax(*solution, entropy, emptyMarginMeters, configuration.relativeTolerance, cancellation, runBatch);
             if (!relaxed) {
                 return std::unexpected(std::move(relaxed.error()));
             }
