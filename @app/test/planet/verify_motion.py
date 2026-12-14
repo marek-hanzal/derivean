@@ -9,7 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from archive_projection import check_projection
+from archive_projection import check_initial, check_projection
 from boundaries import DEEP_TIME_SECONDS, SHORT_STEP_SECONDS, advance, complete, origin, sample, start
 from diagnostic_archives import archived_points, checkpoint
 from motion_diagnostics import check_displacement, check_maxima, check_peak_queries
@@ -43,6 +43,8 @@ def motion_checkpoint(game, archives, name, state, diagnostic, expected=None, pr
         if result["diagnostic"]["lastInterval"]["availability"] == "available":
             assert result["diagnostic"]["lastInterval"]["motion"] == expected["diagnostic"]["lastInterval"]["motion"], name
     points = list(archived_points(archives.path(name).read_bytes()))
+    if state["step"] == "0":
+        check_initial(points, state["surfaceRefinements"])
     maxima = diagnostic.current["instant"]["inventory"]["motion"]
     check_maxima(maxima, points)
     if views:

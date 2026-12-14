@@ -117,10 +117,12 @@ double normalRate(const MotionContact& contact, const ContactConstraint& constra
                   std::span<const CornerVectors> rates) {
     const auto& first = rates[contact.firstPoint];
     const auto& second = rates[contact.secondPoint];
+    const auto anchor = std::ranges::max_element(constraint[0], {}, world::computeVectorLengthSquared);
+    const auto reference = first[anchor - constraint[0].begin()];
     world::CompensatedSum result;
     for (std::size_t corner = 0; corner < 4; ++corner) {
-        accumulate(result, computeDotProduct(constraint[0][corner], subtractVectors(first[corner], first[0])));
-        accumulate(result, computeDotProduct(constraint[1][corner], subtractVectors(second[corner], first[0])));
+        accumulate(result, computeDotProduct(constraint[0][corner], subtractVectors(first[corner], reference)));
+        accumulate(result, computeDotProduct(constraint[1][corner], subtractVectors(second[corner], reference)));
     }
     return combined(result);
 }

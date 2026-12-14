@@ -115,15 +115,15 @@ def verify_queries(client, state):
     assert reading["crossings"][0]["signedHeightMeters"] == reading["signedHeightMeters"]
     assert len(reading["cornersMeters"]) == 4
     components = reading["components"]
-    keys = [row["component"] for row in components]
-    assert keys and keys == sorted(set(keys)) and set(keys) <= {2, 3}, components
+    # This zero-mixing control retains both S07 components at their measured local masses.
+    assert [row["component"] for row in components] == [2, 3], components
     assert math.fsum(row["massKilograms"] for row in components) == reading["massKilograms"], reading
     # Two rounded ratios and their addition, or one split and recombination, at binary64 precision.
     fractions = sum(row["massFraction"] for row in components)
     assert abs(fractions - 1) <= 3 * math.ulp(1.0), fractions
     for component in components:
         mass = component["massKilograms"]
-        assert component["massFraction"] == mass / reading["massKilograms"], component
+        assert mass > 0 and component["massFraction"] == mass / reading["massKilograms"], component
         phases = component["solidMassKilograms"] + component["liquidMassKilograms"]
         assert abs(phases - mass) <= 2 * math.ulp(mass), (phases, mass, "kg")
     empty = client.call("game_query", {"positionMeters": vacuum_position(reading)})["reading"]
