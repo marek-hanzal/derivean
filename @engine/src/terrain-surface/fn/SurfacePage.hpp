@@ -1,5 +1,6 @@
 #pragma once
 #include "terrain-surface/fn/BuildSurfaceTile.hpp"
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 
@@ -15,6 +16,17 @@ static_assert(surfacePageEdgeVoxels == 64);
         return coordinate - (remainder < 0 ? remainder + surfacePageEdgeVoxels : remainder);
     };
     return {anchor(index.coordinateX), anchor(index.coordinateY), anchor(index.coordinateZ)};
+}
+
+// A nonempty subspan of a singleton always has the same S04 input. Otherwise
+// every exposed cell can choose its own material. Exclusions can only lower this bound.
+[[nodiscard]] inline std::size_t surfaceTextureBound(const SurfaceGeometry& geometry) {
+    return !geometry.cells.empty() && geometry.exposures.size() == 1 ? 1 : geometry.cells.size();
+}
+
+// Sum the tile bounds first. A new neighbour can change the stride of every face on the page.
+[[nodiscard]] constexpr std::size_t surfaceFaceStrideBytes(std::size_t pageTextureBound) {
+    return pageTextureBound <= maximumSurfacePageTextures ? sizeof(std::uint32_t) : 16;
 }
 
 // Low to high bits: three unsigned 6-bit cell offsets, the S09b face ordinal

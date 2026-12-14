@@ -25,6 +25,16 @@ bool matches(std::uint32_t word, VoxelIndex page, VoxelIndex index, VoxelFace fa
 } // namespace
 
 void checkSurfacePage() {
+    terrainDetail::SurfaceGeometry geometry;
+    require(terrainDetail::surfaceTextureBound(geometry) == 0, "empty tile reserved a texture");
+    geometry.cells.resize(2048);
+    geometry.exposures.resize(1);
+    const auto single = terrainDetail::surfaceTextureBound(geometry);
+    geometry.exposures.resize(2);
+    const auto mixed = terrainDetail::surfaceTextureBound(geometry);
+    require(single == 1 && mixed == 2048 && terrainDetail::surfaceFaceStrideBytes(mixed) == 4 &&
+                terrainDetail::surfaceFaceStrideBytes(mixed + single) == 16,
+            "a new neighbour with a different material did not widen the page");
     constexpr auto low = std::numeric_limits<std::int64_t>::min();
     constexpr auto high = std::numeric_limits<std::int64_t>::max();
     constexpr VoxelIndex page{low, -64, high - 63};

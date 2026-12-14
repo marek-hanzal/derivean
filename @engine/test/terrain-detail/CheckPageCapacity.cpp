@@ -19,8 +19,7 @@ void checkPageCapacity(const terrainStream::TerrainFrame& frame, const terrainDe
     std::size_t reservedBytes = 0, uploadBytes = 0;
     for (const auto& [page, origins] : groups) {
         std::vector<terrainStream::SurfaceSet::Tile> members;
-        bool simple = true;
-        std::size_t pageFaces = 0, cells = 0;
+        std::size_t pageFaces = 0, textureBound = 0;
         require(origins.size() <= 8, "overlapping page owners");
         for (const auto lower : origins) {
             auto tile = terrainStream::reuseSurface(*frame.surface, lower, frame.coverage->source);
@@ -31,15 +30,14 @@ void checkPageCapacity(const terrainStream::TerrainFrame& frame, const terrainDe
             ++tiles;
             storage += tile->storageBytes;
             pageFaces += tile->faceCount;
-            cells += tile->geometry->cells.size();
+            textureBound += terrainDetail::surfaceTextureBound(*tile->geometry);
             if (tile->singlePlane && !tile->geometry->cells.empty()) {
                 require(tile->geometry->exposures.size() == 1, "isolated plane lost its material owner");
-            } else if (!tile->geometry->cells.empty()) {
-                simple = false;
             }
             members.push_back(std::move(tile));
         }
-        if (pageFaces && simple) {
+        const bool compact = terrainDetail::surfaceFaceStrideBytes(textureBound) == sizeof(std::uint32_t);
+        if (pageFaces && compact) {
             // Reserve and examine the exact contiguous byte span a page can upload.
             // Device transfers and atlas identities are checked separately by the renderer.
             std::vector<std::uint32_t> words;
@@ -53,10 +51,9 @@ void checkPageCapacity(const terrainStream::TerrainFrame& frame, const terrainDe
         if (pageFaces) {
             ++activePages;
             faces += pageFaces;
-            compactFaces += simple ? pageFaces : 0;
-            // Each atlas row stores 256 two-texel RGBA32F entries. For a general page
-            // conservatively allow every exposed voxel to choose a different texture.
-            atlasBytes += (simple ? 1 : (cells + 255) / 256) * 8192;
+            compactFaces += compact ? pageFaces : 0;
+            // Each atlas row stores 256 two-texel RGBA32F entries.
+            atlasBytes += (textureBound + 255) / 256 * 8192;
         }
     }
     require(uploadBytes == 4 * compactFaces && reservedBytes >= uploadBytes, "page packing lost a wall");
