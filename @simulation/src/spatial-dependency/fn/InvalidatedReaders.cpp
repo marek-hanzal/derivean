@@ -1,7 +1,14 @@
 #include "spatial-dependency/fn/InvalidatedReaders.hpp"
 #include "material-geometry/fn/BoxBounds.hpp"
 #include "spatial-dependency/fn/ClosedSpatialRegion.hpp"
+#include "spatial-dependency/schema/SpatialChange.hpp"
+#include "spatial-dependency/schema/SpatialRead.hpp"
 #include <algorithm>
+#include <cstddef>
+#include <expected>
+#include <span>
+#include <string>
+#include <vector>
 
 namespace derivean::simulation::refinement {
 std::expected<std::vector<std::size_t>, std::string> invalidatedReaders(std::span<const SpatialRead> reads,
