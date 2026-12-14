@@ -46,6 +46,18 @@ class PlanetControl final {
     [[nodiscard]] Result setDepth(double depthMeters);
     [[nodiscard]] Result pick(double horizontal, double vertical);
     [[nodiscard]] Result pickPixel(double horizontal, double vertical);
+    [[nodiscard]] Result enterLocalTerrain(std::optional<world::Vector3Double> positionMeters = std::nullopt);
+    void leaveLocalTerrain();
+    [[nodiscard]] bool localTerrainActive() const;
+    [[nodiscard]] Result orbitLocalTerrain(double horizontalRadians, double verticalRadians);
+    [[nodiscard]] Result zoomLocalTerrain(double factor);
+    [[nodiscard]] Result panLocalTerrain(double horizontalMeters, double verticalMeters);
+    [[nodiscard]] Result setLocalTerrainDaylight(bool daylight);
+    // Headless callers pick against the same CPU publication that feeds the renderer.
+    [[nodiscard]] Result pickLocalTerrain(double horizontal, double vertical);
+    void pumpLocalTerrain();
+    [[nodiscard]] std::shared_ptr<const LocalTerrainFrame> localTerrain() const;
+
     void showInspector(bool visible);
     [[nodiscard]] bool inspectorVisible() const;
 
