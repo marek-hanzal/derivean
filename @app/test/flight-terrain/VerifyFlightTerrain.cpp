@@ -145,7 +145,7 @@ void depthOrder(GraphicsDevice& graphics) {
 bool verifyFlightTerrain(render::device::GraphicsDevice& graphics) {
     bool passed = true;
     for (auto check : {flightTerrain::nativeSeam, flightTerrain::depthOrder, flightTerrain::nearWideInterface,
-                       flightTerrain::checkMotion}) {
+                       flightTerrain::checkSurfaceTiles, flightTerrain::checkMotion}) {
         try {
             check(graphics);
         } catch (const std::exception& failure) {
