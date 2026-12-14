@@ -141,8 +141,20 @@ void checkLimits(int& failures, const ComponentLaw& law) {
           std::pair{79.68363932458019e9, 3197.847146977273}}) {
         reject(pressure, temperature, occupied, unsupported);
         const auto range = law.temperatureRange(pressure, occupied);
-        requireSimulationCondition(failures, !range && range.error().failure == unsupported,
-                                   "Fe cannot represent three coexisting branches with two endpoints");
+        requireSimulationCondition(failures, range.has_value(), "Resolve Fe away from the triple temperature");
+        if (range) {
+            unsigned edges = 0;
+            for (double boundary : range->transitionTemperaturesKelvin) {
+                if (std::abs(boundary - temperature) > 2.e-6) {
+                    continue;
+                }
+                const auto edge = law.evaluate(pressure, boundary, occupied);
+                requireSimulationCondition(failures, edge && !edge->upper, "Nearest supported Fe state has one limit");
+                reject(pressure, std::nextafter(boundary, temperature), occupied, unsupported);
+                ++edges;
+            }
+            requireSimulationCondition(failures, edges == 2, "Both sides of the Fe triple exclusion are explicit");
+        }
         for (const double offset : {-100., 100.}) {
             const auto nearby = law.temperatureRange(pressure + offset, occupied);
             requireSimulationCondition(failures, nearby.has_value(),

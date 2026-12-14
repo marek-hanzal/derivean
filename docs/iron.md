@@ -79,8 +79,9 @@ Find crossings by safeguarded Newton steps using −ΔS as slope. Accept residua
 Inside that roundoff bound recompute the listed crossing of the two candidates. Only its exact binary64 temperature returns both limits in increasing entropy order, including solid-to-solid transitions.
 Adjacent representable temperatures select one side each. The mixture determines the split.
 Triple points at 2001.328160, 830.044990 and 3197.847147 K require three endpoints.
-Reject a full range query within 2 Pa of those pressures and direct evaluation within 10⁻⁶ K there. These numerical bounds cover the Gibbs tolerance divided by the smallest third-branch separation slope (about 1.1 × 10⁻⁸ m³/mol) and the associated movement of the crossings.
-No transition width or hidden phase history enters the energy.
+Reject evaluation within 2 Pa **and** 10⁻⁶ K of each intersection, both limits inclusive. These numerical bounds cover the Gibbs tolerance divided by the smallest third-branch separation slope (about 1.1 × 10⁻⁸ m³/mol) and the associated movement of the crossings. At these pressures, the [range query](../@simulation/src/iron/fn/IronLaw.cpp) returns both [supported edges of the gap](thermodynamics.md#component-contract) and keeps all resolved crossings outside it. Each edge has one equilibrium. No transition width or hidden phase history enters the energy.
+
+For 30% Fe and 70% Mg₂SiO₄ by mass at the entropy of the 2400 K condensed reference, [direct bisection](../@simulation/test/isentropic/IronIntersections.cpp) gives 2586.260275, 2646.681330 and 4115.107241 K respectively at the three intersection pressures. Fe is liquid in all three states. Rejecting a whole isobar would discard these states and prevent recovery from their occupied volumes and internal energies. These are numerical checks of the corrected model. The pressures and temperatures of the intersections differ from those in Dorogokupets Figures 1–3. The ±2 Pa and ±10⁻⁶ K guards quantify no experimental uncertainty.
 
 ## Comparison with withheld data
 
