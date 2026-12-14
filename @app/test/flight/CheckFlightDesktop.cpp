@@ -1,0 +1,108 @@
+#include "flight/CheckFlightDesktop.hpp"
+#include "camera/fn/FlightProjection.hpp"
+#include "flight/CheckFlightInput.hpp"
+#include "planet-run/fn/DescribeRevision.hpp"
+#include "ui/Player.hpp"
+#include "world-vector/fn/Vector3DoubleOperations.hpp"
+
+namespace derivean::application::test {
+namespace {
+engine::camera::FlightView flightView(const Player& player) {
+    const auto deadline = SDL_GetTicks() + 30'000;
+    do {
+        const auto& frame = player.update();
+        const auto& local = frame.localTerrain;
+        require(local && local->flight && !local->projection, "F did not open a perspective flight");
+        require(local->phase != LocalTerrainPhase::failed, local->error);
+        if (local->phase == LocalTerrainPhase::ready) {
+            const auto& view = *local->flight;
+            const auto& rectangle = frame.viewport;
+            require(local->snapshot == frame.status.snapshot && local->appearance &&
+                        view.revision == engine::planetRun::describeRevision(*frame.status.snapshot) &&
+                        std::cmp_equal(view.viewport.widthPixels, rectangle.w) &&
+                        std::cmp_equal(view.viewport.heightPixels, rectangle.h) &&
+                        std::cmp_equal(view.viewport.leftPixels, rectangle.x) &&
+                        std::cmp_equal(view.viewport.topPixels, rectangle.y),
+                    "Flight changed the displayed sample or drawable pixel rectangle");
+            return view;
+        }
+        SDL_Delay(1);
+    } while (SDL_GetTicks() < deadline);
+    throw std::runtime_error("Flight presentation timed out");
+}
+
+void forward(const Player& player, std::uint64_t timeNanoseconds, bool repeat = false) {
+    SDL_Event event{};
+    event.type = SDL_EVENT_KEY_DOWN;
+    event.key.timestamp = timeNanoseconds;
+    event.key.key = SDLK_W;
+    event.key.scancode = SDL_SCANCODE_W;
+    event.key.repeat = repeat;
+    player.desktop.handleEvent(event);
+}
+
+void pointer(const Player& player, const engine::camera::FlightView& view) {
+    SDL_Event event{};
+    event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    event.button.windowID = player.window;
+    event.button.button = SDL_BUTTON_RIGHT;
+    event.button.x = (view.viewport.leftPixels + view.viewport.widthPixels / 2.f) / player.density;
+    event.button.y = (view.viewport.topPixels + view.viewport.heightPixels / 2.f) / player.density;
+    player.desktop.handleEvent(event);
+    auto* window = SDL_GetWindowFromID(player.window);
+    require(SDL_GetWindowRelativeMouseMode(window), "Right button did not capture the flight pointer");
+    event = {};
+    event.type = SDL_EVENT_MOUSE_MOTION;
+    event.motion.windowID = player.window;
+    event.motion.xrel = 120;
+    event.motion.yrel = -30;
+    player.desktop.handleEvent(event);
+    const auto turned = flightView(player);
+    require(view.forward != turned.forward && view.eyeMeters == turned.eyeMeters,
+            "Relative look did not turn in place");
+    player.refocus();
+    require(!SDL_GetWindowRelativeMouseMode(window), "Focus loss retained relative mode");
+    player.desktop.handleEvent(event);
+    require(turned == flightView(player), "First pointer event after focus transfer changed the camera");
+}
+} // namespace
+
+void checkFlightDesktop(const Player& player) {
+    checkFlightInput();
+    const auto before = player.update();
+    require(before.view.selection && before.view.section, "Flight from a cut needs a selected site");
+    player.refocus();
+    player.key(SDLK_F);
+    const auto initial = flightView(player);
+    forward(player, 1'000'000'000);
+    require(player.desktop.advanceFlight(1'050'000'000), "A held key did not move the paused view");
+    const auto moved = flightView(player);
+    const auto distance = world::computeVectorLength(world::subtractVectors(initial.eyeMeters, moved.eyeMeters));
+    require(std::abs(distance - 0.05) < 4e-9, std::format("W moved {} m, expected 0.05 m within 4 nm", distance));
+    player.refocus();
+    forward(player, 1'060'000'000, true);
+    require(!player.desktop.advanceFlight(1'080'000'000) && moved == flightView(player),
+            "Flight kept moving after focus change and repeat");
+    forward(player, 1'100'000'000);
+    player.key(SDLK_F1);
+    player.update();
+    player.key(SDLK_ESCAPE);
+    require(!player.desktop.advanceFlight(1'150'000'000) && moved == flightView(player),
+            "Help changed the stored pose or kept movement pressed");
+    auto resized = player;
+    resized.size(900, 700, 1);
+    const auto narrow = flightView(resized);
+    require(narrow.eyeMeters == moved.eyeMeters && narrow.forward == moved.forward && narrow.viewport != moved.viewport,
+            "Changing scale moved the camera or retained a stale viewport");
+    resized.size(1440, 900, 2);
+    require(flightView(resized) == moved, "Returning to the original drawable changed the camera");
+    pointer(player, moved);
+    player.key(SDLK_ESCAPE);
+    const auto& restored = player.update();
+    require(!restored.localTerrain && restored.status.snapshot == before.status.snapshot && restored.view.selection &&
+                restored.view.selection->positionMeters == before.view.selection->positionMeters &&
+                restored.view.section && restored.view.section->right == before.view.section->right &&
+                restored.view.section->up == before.view.section->up,
+            "Leaving flight lost the original sample, section or selection");
+}
+} // namespace derivean::application::test

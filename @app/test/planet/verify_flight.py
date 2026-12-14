@@ -1,0 +1,188 @@
+"""Exercise the production flight camera and compare continuation with an unvisited run on macOS."""
+
+import hashlib
+import math
+import sys
+import tempfile
+import time
+from argparse import ArgumentParser
+from pathlib import Path
+
+from boundaries import advance, origin, sample, start, wait_for
+from restart_archives import Archives
+from restart_storage import load, save
+from session import observe
+from voxel_archives import compare, physical_bytes
+
+ROOT = Path(__file__).resolve().parents[3]
+SETTINGS = dict(seed=42, refinement=1, count=16, target=5)
+CENTER = [0.5, 0.5]
+
+
+def archive(game, archives, name, state):
+    save(game, archives.slots[name], state)
+    payload = physical_bytes(archives.path(name).read_bytes(), state["runIdentity"])
+    game.record(checkpoint=name, physicalArchiveSha256=hashlib.sha256(payload).hexdigest())
+    return payload
+
+
+def ready(game, boundary):
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        state = game.call("game_get_state")
+        assert sample(state) == sample(boundary), state
+        local = state["localTerrain"]
+        assert local["phase"] != "failed", local
+        if local["phase"] == "ready":
+            assert (local["runIdentity"], local["revision"]) == (state["runIdentity"], state["revision"]), local
+            if not state["headless"] and state.get("presented", {}).get("localTerrain") != local:
+                time.sleep(0.01)
+                continue
+            return local["camera"]
+        time.sleep(0.01)
+    raise TimeoutError(("flight publication", local))
+
+
+def check_screen(game, camera):
+    area = camera["viewport"]
+    width, height = area["width"], area["height"]
+    for column, row in ((width // 2, height // 2), (0, 0), (width - 1, height - 1)):
+        screen = [(column + 0.5) / width, (row + 0.5) / height]
+        result = game.call("game_query_local", screen=screen)
+        assert result["localTerrain"]["camera"] == camera, result
+        direction = result["ray"]["direction"]
+        focal = height / (2 * camera["tangentHalfVertical"])
+        depth = math.fsum(a * b for a, b in zip(camera["forward"], direction))
+        right = math.fsum(a * b for a, b in zip(camera["right"], direction))
+        up = math.fsum(a * b for a, b in zip(camera["up"], direction))
+        pixel = [width / 2 + focal * right / depth, height / 2 - focal * up / depth]
+        assert math.dist(pixel, [column + 0.5, row + 0.5]) <= 1e-8, (pixel, column, row)
+    central = game.call("game_query_local")
+    assert math.dist(central["ray"]["direction"], camera["forward"]) < 1e-14, central
+    return central
+
+
+def capture(game, name, camera):
+    frame, color, _ = game.capture(name)
+    local = frame["localTerrain"]
+    assert camera == local["camera"] and frame["viewport"] == camera["viewport"], frame
+    area = frame["viewport"]
+    pixel = color(area["x"] + area["width"] // 2, area["y"] + area["height"] // 2)
+    game.record(capture=name, centerColor=pixel, frameMilliseconds=local["frameMilliseconds"])
+    assert local["frameMilliseconds"] > 0
+    return pixel
+
+
+def orbit(game, state, center, initial):
+    # Start on the +X meridian, face north, climb clear of the actual geometry and cross both Z poles.
+    pitch = math.asin(math.fsum(a * b for a, b in zip(initial["forward"], initial["outward"])))
+    game.call("game_set_local_view", lookRadians=[0, -pitch])
+    game.call("game_set_local_view", speedDoublings=20)
+    game.call("game_set_local_view", flySeconds=[0, 0, 8])
+    start_view = ready(game, state)
+    radius = math.dist(start_view["eyeMeters"], center)
+    speed = start_view["speedMetersPerSecond"]
+    assert speed == 2**20, start_view
+    origins = set()
+    positions, directions = [], []
+    for step in range(1, 9):
+        angle = step * math.pi / 4
+        game.call("game_set_local_view", flySeconds=[radius * math.pi / (4 * speed), 0, 0])
+        view = ready(game, state)
+        origins.add(tuple(view["originMeters"]))
+        axes = list(zip(start_view["outward"], start_view["forward"]))
+        point = [base + radius * (a * math.cos(angle) + b * math.sin(angle)) for base, (a, b) in zip(center, axes)]
+        direction = [b * math.cos(angle) - a * math.sin(angle) for a, b in axes]
+        positions.append(math.dist(view["eyeMeters"], point))
+        directions.append(math.dist(view["forward"], direction))
+        if step in (2, 6):
+            assert abs(view["outward"][2]) > 0.999999, view
+        check_screen(game, view)
+    assert len(origins) == 8 and max(positions) < 1e-5 and max(directions) < 1e-12, (origins, positions, directions)
+    game.record(maximumPositionErrorMeters=max(positions), maximumDirectionError=max(directions), origins=len(origins))
+    game.call("game_set_local_view", flySeconds=[0, 0, -8])
+    game.call("game_set_local_view", speedDoublings=-20)
+    game.call("game_set_local_view", lookRadians=[0, pitch])
+    returned = ready(game, state)
+    assert math.dist(returned["eyeMeters"], initial["eyeMeters"]) < 1e-5, returned
+    return returned
+
+
+def visit(game, state, render):
+    game.reject("game_set_local_view", flight=True)
+    globe = game.call("game_set_view", longitudeRadians=0, latitudeRadians=0, screen=CENTER, daylight=False)
+    site = game.call("game_query", screen=CENTER)["reading"]
+    assert site["occupied"] and site["depthMeters"] == 0, site
+    game.call("game_set_local_view", enabled=True)
+    previous = ready(game, state)
+    assert "metersPerPixel" in previous, previous
+    if render:
+        game.capture("orthographic")
+    game.call("game_set_local_view", enabled=False)
+    game.call("game_set_local_view", flight=True)
+    initial = ready(game, state)
+    assert initial["projection"] == "perspective" and initial["speedMetersPerSecond"] == 1, initial
+    central = check_screen(game, initial)
+    assert central["matter"]["status"] == "hit", central
+    assert math.dist(central["matter"]["positionMeters"], site["positionMeters"]) < 1e-7, central
+    if render:
+        assert capture(game, "entry", initial) != (12, 16, 21)
+    for invalid in ({"lookRadians": [1]}, {"flySeconds": [0, 0, 0]}, {"speedDoublings": False},
+                    {"flight": True, "enabled": False}, {"panMeters": [1, 1]}):
+        game.reject("game_set_local_view", **invalid)
+    game.call("game_set_local_view", flySeconds=[0.125, 0, 0])
+    close = ready(game, state)
+    assert abs(math.dist(initial["eyeMeters"], close["eyeMeters"]) - 0.125) < 1e-8, close
+    if render:
+        capture(game, "descent", close)
+    returned = orbit(game, state, site["centerOfMassMeters"], close)
+    if render:
+        capture(game, "return", returned)
+    restored = game.call("game_set_local_view", flight=False)
+    assert restored["view"] == globe["view"] and "localTerrain" not in restored, restored
+    cut = game.call("game_set_view", section=True, sectionAngleRadians=0.3)
+    game.call("game_set_local_view", flight=True)
+    ready(game, state)
+    assert game.call("game_set_local_view", flight=False)["view"] == cut["view"]
+    game.call("game_set_local_view", flight=True)
+    ready(game, state)
+
+
+def verify(binary, directory, settings, render, window):
+    with tempfile.TemporaryDirectory(dir=directory) as home:
+        archives = Archives(Path(home) / "flight")
+        with observe(binary, directory / "control", render=False, environment=archives.environment) as control:
+            state = start(control, **settings)
+            before = archive(control, archives, "zero", state)
+            after = archive(control, archives, "final", advance(control, state, 1))
+        with observe(binary, directory / "visit", render=render, window=window, environment=archives.environment) as game:
+            state = start(game, **settings)
+            visit(game, state, render)
+            compare("flight", before, archive(game, archives, "five", state))
+            advancing = game.call("game_advance", steps=1, **origin(state))
+            game.call("game_set_local_view", lookRadians=[0.25, 0.1])
+            later = wait_for(game, advancing)
+            assert later["revision"] != state["revision"]
+            ready(game, later)
+            compare("continuation", after, archive(game, archives, "day", later))
+            restored, _ = load(game, archives.slots["five"], state)
+            game.reject("game_set_local_view", flySeconds=[0, 0, 1])
+            game.call("game_set_view", screen=CENTER)
+            game.call("game_set_local_view", flight=True)
+            assert ready(game, restored)["speedMetersPerSecond"] == 1
+            replaced = start(game, **{**settings, "target": 0})
+            assert "localTerrain" not in replaced and "positionMeters" not in replaced["view"]
+        print("Flight and continuation passed", game.metrics, flush=True)
+
+
+if __name__ == "__main__":
+    if not __debug__ or sys.platform != "darwin":
+        raise SystemExit("Use macOS Python without -O.")
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, default=ROOT / ".out/app/derivean")
+    parser.add_argument("--window", action="store_true")
+    parser.add_argument("--render", action="store_true")
+    options = parser.parse_args()
+    output = Path(tempfile.mkdtemp(prefix="flight-", dir=ROOT / ".out"))
+    print(output, flush=True)
+    verify(options.binary.resolve(strict=True), output, SETTINGS, options.render or options.window, options.window)

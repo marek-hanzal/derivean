@@ -61,8 +61,18 @@ bool DiagnosticHud::handleFlightEvent(const SDL_Event& event) {
         return false;
     }
     if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) {
-        (void)advanceFlight(event.key.timestamp);
-        return input::flightKey(flightInput_, event.key);
+        auto next = flightInput_;
+        if (!input::flightKey(next, event.key)) {
+            return false;
+        }
+        // Only movement events settle a held interval. A map or modal opens against the last drawn pose.
+        const auto movement = input::flightMovement(flightInput_, event.key.timestamp);
+        next.lastNanoseconds = flightInput_.lastNanoseconds;
+        flightInput_ = next;
+        if (movement.elapsedSeconds > 0) {
+            applyFlightMotion(movement);
+        }
+        return true;
     }
     if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_RIGHT) {
         flightMouse_.release();
