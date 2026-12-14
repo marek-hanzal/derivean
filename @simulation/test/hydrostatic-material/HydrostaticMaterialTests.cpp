@@ -33,10 +33,13 @@ void checkBranchProbe(int& failures, double pressure, double otherPressure, doub
     }
     const auto description = std::format("Fe at {} K from {} Pa", temperature, pressure);
     const auto probe = response->differentPhase;
-    requireSimulationCondition(failures, probe(request, otherPressure),
+    using enum hydrostatic::PhaseProbe;
+    requireSimulationCondition(failures, probe(request, otherPressure) == alternative,
                                std::format("{} must probe the branch at {} Pa", description, otherPressure).c_str());
-    requireSimulationCondition(failures, !probe(request, pressure) && !probe(request, 0.),
-                               (description + " must skip the same pressure and unsupported vacuum").c_str());
+    requireSimulationCondition(failures, probe(request, pressure) == unchanged,
+                               (description + " must recognize the same pressure").c_str());
+    requireSimulationCondition(failures, probe(request, 0.) == unavailable,
+                               (description + " must reject an occupied probe at 0 Pa").c_str());
 }
 
 void checkShellConstraints(int& failures, double temperatureKelvin) {

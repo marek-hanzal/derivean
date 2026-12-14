@@ -29,31 +29,29 @@ std::unexpected<RadialError> exhausted(const RadialShell& shell, RadialDiagnosti
 
 // Search strictly inside the pressure interval. The face can lie outside the occupied
 // domain even though the material point and a nearby alternate branch are supported.
-std::optional<double> probePressure(const MaterialLaw& material, const ShellTrial& trial,
-                                    const MaterialRequest& request, double face) {
+std::optional<double> probePressure(const ShellTrial& trial, const MaterialRequest& request, double face) {
     const double current = request.pressurePascals;
-    auto probe = request;
+    const bool constrained =
+        request.constraints.internalEnergyJoules.has_value() || !request.constraints.liquidMassFractions.empty();
     // A wide interval can contain more than one crossing and return to the same side.
     // Include the midpoint of the nearer half before ruling out a second start.
-    const double halfway = std::midpoint(current, face);
-    if (halfway != current && halfway != face && trial.differentPhase(request, halfway)) {
-        return halfway;
-    }
-    face = halfway;
+    bool first = true;
     for (;;) {
-        probe.pressurePascals = std::midpoint(current, face);
-        if (probe.pressurePascals == current || probe.pressurePascals == face) {
+        const double probe = std::midpoint(current, face);
+        if (probe == current || probe == face) {
             return {};
         }
-        if (trial.differentPhase(request, probe.pressurePascals)) {
-            return probe.pressurePascals;
+        const auto result = trial.differentPhase(request, probe);
+        if (result == PhaseProbe::alternative) {
+            return probe;
         }
-        const auto response = material(probe);
-        if (response || (response.error().failure != thermodynamics::ThermodynamicFailure::unsupportedState &&
-                         response.error().failure != thermodynamics::ThermodynamicFailure::ambiguousState)) {
+        // A constrained equilibrium may exist at only one isobar. Do not bisect
+        // all the way back to that same pressure looking for an auxiliary trial.
+        if (!first && (result == PhaseProbe::unchanged || constrained)) {
             return {};
         }
-        face = probe.pressurePascals;
+        first = false;
+        face = probe;
     }
 }
 
@@ -127,8 +125,8 @@ std::expected<bool, RadialError> checkPhaseBranches(RadialIteration& iteration, 
         }
         auto& shell = solution.shells[index];
         const auto request = shellRequest(shell, *trial.layer);
-        const auto inner = probePressure(iteration.input.material, trial, request, shell.innerPressurePascals);
-        const auto outer = probePressure(iteration.input.material, trial, request, shell.outerPressurePascals);
+        const auto inner = probePressure(trial, request, shell.innerPressurePascals);
+        const auto outer = probePressure(trial, request, shell.outerPressurePascals);
         if (!inner && !outer) {
             continue;
         }
