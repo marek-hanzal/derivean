@@ -55,6 +55,31 @@ void checkDrift(int& failures) {
                                "require complete endpoint mechanics");
 }
 
+void checkCoordinateResolution(int& failures) {
+    constexpr double position = 6'371'000;
+    const auto body = simplex({position, 0, 0}, {3, 40, 0});
+    const auto start = endpoint(std::array{body});
+    auto moved = body;
+    for (auto& corner : moved.extent.cornersMeters) {
+        corner = world::addVectors(corner, {3.0 / 80, 0.5, 0});
+    }
+    const auto drift = checkMotionBalance(start, endpoint(std::array{moved}), 0.5, std::array{MotionWork{}});
+    requireSimulationCondition(failures, drift.has_value(),
+                               "rounding the 3/80 m drift at 6371 km is within the represented arm resolution");
+    if (drift) {
+        const double expected = 40 * ((position + 3.0 / 80) - position) - 1.5;
+        requireSimulationNear(failures, "rounded 3/80 m drift retains the signed angular residual",
+                              drift->angularMomentumResidualKilogramSquareMetersPerSecond.coordinateZ, expected,
+                              4 * std::numeric_limits<double>::epsilon(), "kg m^2/s");
+    }
+    for (auto& corner : moved.extent.cornersMeters) {
+        corner.coordinateX += 4 * 0x1p-30;
+    }
+    const auto excessive = checkMotionBalance(start, endpoint(std::array{moved}), 0.5, std::array{MotionWork{}});
+    requireSimulationCondition(failures, !excessive && excessive.error().reason.contains("angular momentum"),
+                               "four additional units of coordinate spacing exceed the angular budget");
+}
+
 void checkLocalChanges(int& failures) {
     const auto owners = std::array{simplex({-2, 0, 0}), simplex({2, 0, 0})};
     const auto start = endpoint(owners);
@@ -160,6 +185,7 @@ void checkWork(int& failures) {
 int runMotionBalanceTests() {
     int failures = runMotionIntegralChecks();
     checkDrift(failures);
+    checkCoordinateResolution(failures);
     checkLocalChanges(failures);
     checkAngularMomentum(failures);
     checkWork(failures);
