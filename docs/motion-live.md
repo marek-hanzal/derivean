@@ -159,8 +159,8 @@ Repeat before 3D relaxation on macOS arm64 at `45c33794`, seed 42, mixing 0.01 a
 `4f0444819562a6fba1275b0b40ea70b2cb1e06d6cdaf4510529b0fe86aedc78c`.
 Both start at rest. The archive check verifies four [cube-root mass
 intervals](hydrostatic.md) with mass shares (1, 7, 19, 37)/64, 30% Fe
-and 70% forsterite globally. The earlier projection had equal density across
-angular faces in each depth class.
+and 70% forsterite globally. The pre-relaxation projection gave equal density
+within each depth class across angular faces.
 Use the [2⁻⁴⁰ projection allowance](initial-graph.md) plus [16 binary64
 epsilons for component exchange](seeded-matter.md). Recompute the mass
 center, radii and depths for both visits. The independent CPU queries in
@@ -222,6 +222,8 @@ for refinement r. On 200 volumes at seed 42 the innermost densities spanned
 6071.663–6240.161 kg/m³. At 0 s, A gave 76.654247 GPa, 4073.379 K and
 0.004479 m/s². With `--first-interval`, creation took 5.458 s. The pressure
 acceleration screenshot timed out after 30 s before the first advance.
+[Both repeat runs on `b524d013`](planet-delivery.md#motion-after-three-dimensional-relaxation)
+used the same initial matter and retained the 30 s socket timeout.
 
 ## Other production checks and limits
 
@@ -245,5 +247,4 @@ acceleration screenshot timed out after 30 s before the first advance.
 - The [earlier 100 s control](motion-protocol.md#historical-pressure-rejection)
   on `588e5bbf` reached the 170 GPa applicability limit at about 110.842 s
   and retained the 100 s boundary. That result belongs to the original
-  initial state. The corrected run still starts with a force imbalance.
-  Neither duration tests longer histories, Day Time or Windows.
+  initial state. No run above tests longer histories, Day Time or Windows.

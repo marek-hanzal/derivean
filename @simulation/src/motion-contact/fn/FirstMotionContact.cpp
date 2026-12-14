@@ -41,10 +41,11 @@ std::expected<std::vector<MotionContact>, MotionError> firstMotionContacts(const
         if (cancellation.stop_requested()) {
             return std::unexpected(MotionError{"motion contact search cancelled", point});
         }
-        if (!std::ranges::all_of(end[point].cornersMeters, world::finitePosition) ||
-            !world::moving::preservesOrientation(initial[point], end[point])) {
-            return std::unexpected(MotionError{
-                .reason = "singular or invalid tetrahedron trajectory", .point = point, .shorterStepMayHelp = true});
+        if (!std::ranges::all_of(end[point].cornersMeters, world::finitePosition)) {
+            return std::unexpected(MotionError{"invalid tetrahedron trajectory", point});
+        }
+        if (!world::moving::preservesOrientation(initial[point], end[point])) {
+            return std::unexpected(MotionError{"singular tetrahedron trajectory", point, 0, {}, false, true});
         }
         bounds.push_back(sweptBounds(initial[point], end[point]));
     }
@@ -80,10 +81,8 @@ std::expected<std::vector<MotionContact>, MotionError> firstMotionContacts(const
             }
             const auto hit = world::moving::sweptContact(paths, components[first] == components[second]);
             if (!hit) {
-                // A shorter chord can resolve a hit too close to the start. Storage failures throw here.
-                return std::unexpected(MotionError{.reason = hit.error() + " with owner " + std::to_string(second),
-                                                   .point = first,
-                                                   .shorterStepMayHelp = true});
+                return std::unexpected(
+                    MotionError{hit.error() + " with owner " + std::to_string(second), first, 0, {}, false, true});
             }
             if (*hit) {
                 const MotionContact contact{(*hit)->timeFraction, first, second,

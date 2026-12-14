@@ -38,6 +38,27 @@ auto solve(std::shared_ptr<const world::MaterialFields> fields) {
     return std::move(*result);
 }
 
+void checkCornerSums(int& failures, const std::string& inputs, const motion::MotionGravity& motionResult,
+                     double scale) {
+    const auto& mechanics = motionResult.mechanics;
+    const auto& fields = mechanics.field->fields;
+    Vector3Double resultant{};
+    Vector3Double torque{};
+    double dilation = 0;
+    for (std::size_t point = 0; point < mechanics.volumes.size(); ++point) {
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            const auto force = motionResult.cornerForcesNewtons[point][corner];
+            const auto position = fields->extents[point].cornersMeters[corner];
+            resultant = addVectors(resultant, force);
+            torque = addVectors(torque, computeCrossProduct(position, force));
+            dilation += computeDotProduct(position, force);
+        }
+    }
+    checkVector(failures, inputs, resultant, {}, 1e-13 * scale, "N");
+    checkVector(failures, inputs, torque, {}, 1e-13 * scale, "N m");
+    requireSimulationNear(failures, inputs.c_str(), dilation, mechanics.potentialEnergyJoules, 1e-13 * scale, "J");
+}
+
 void checkPair(int& failures, double gapMeters, double lowerScale = 1.0) {
     const auto inputs = std::format("1000/3000 kg right tetrahedra, legs {}/1 m, gap {} m", lowerScale, gapMeters);
     const auto points = pairAt(gapMeters, lowerScale);
@@ -50,10 +71,8 @@ void checkPair(int& failures, double gapMeters, double lowerScale = 1.0) {
     const double scale = gravitation * 3e6;
     requireSimulationNear(failures, inputs.c_str(), mechanics.potentialEnergyJoules, reference.potentialEnergyJoules,
                           5e-6 * scale, "J");
-    Vector3Double resultant{};
-    Vector3Double torque{};
-    double dilation = 0;
-    for (std::size_t point = 0; point < 2; ++point) {
+    checkCornerSums(failures, inputs, motionResult, scale);
+    for (std::size_t point = 0; point < points.size(); ++point) {
         const auto& volume = mechanics.volumes[point];
         const auto& expected = reference.volumes[point];
         const double magnitude = computeVectorLength(expected.forceNewtons);
@@ -62,17 +81,7 @@ void checkPair(int& failures, double gapMeters, double lowerScale = 1.0) {
                     1e-4 * magnitude, "N m");
         requireSimulationNear(failures, inputs.c_str(), volume.selfEnergyJoules, expected.selfEnergyJoules,
                               2e-14 * scale, "J");
-        for (std::size_t corner = 0; corner < 4; ++corner) {
-            const auto force = motionResult.cornerForcesNewtons[point][corner];
-            const auto position = fields->extents[point].cornersMeters[corner];
-            resultant = addVectors(resultant, force);
-            torque = addVectors(torque, computeCrossProduct(position, force));
-            dilation += computeDotProduct(position, force);
-        }
     }
-    checkVector(failures, inputs, resultant, {}, 1e-13 * scale, "N");
-    checkVector(failures, inputs, torque, {}, 1e-13 * scale, "N m");
-    requireSimulationNear(failures, inputs.c_str(), dilation, mechanics.potentialEnergyJoules, 1e-13 * scale, "J");
 
     // Move each apex separately to test the two derivatives of the receiver weight.
     for (std::size_t point = 0; point < points.size(); ++point) {
@@ -93,6 +102,11 @@ void checkPair(int& failures, double gapMeters, double lowerScale = 1.0) {
 }
 
 void checkIsolated(int& failures) {
+    const auto upper = pairAt(0)[1].extent;
+    const std::array unitBody{MaterialPointInput{upper, {{0, 1}}, 1, {}}};
+    const auto isolated = solve(assemble(unitBody));
+    checkCornerSums(failures, "1 kg on positive unit axes, self attraction only", isolated, gravitation);
+
     const std::array points{MaterialPointInput{lower, {{1, 1000}}, 40, {}}};
     const auto original = solve(assemble(points));
     const auto& volume = original.mechanics.volumes.front();

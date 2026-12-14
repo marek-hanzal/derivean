@@ -1,11 +1,13 @@
 #include "Replay.hpp"
 #include "gravity/fn/Gravity.hpp"
 #include "interval/fn/Intervals.hpp"
+#include "planet-interval/fn/RecordCommittedInterval.hpp"
 #include "planet-run/fn/PlanetDerivation.hpp"
 #include "planet-run/schema/PlanetBindings.hpp"
 #include "refinement-execution/fn/BeginRefinementSample.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include <cstdio>
+#include <limits>
 #include <sstream>
 
 namespace derivean::engine::test::motionReplay {
@@ -34,20 +36,52 @@ void recordPublished(planetRestart::FieldEvidence& evidence, const auto& trial, 
             "a successful retry did not publish exactly one root interval");
     auto mechanics = endpoint.gravity.mechanics;
     mechanics.field = checked(simulation::gravity::assembleGravityField(fields));
-    const Snapshot snapshot{source.runIdentity,
-                            published,
-                            endpoint.material.states,
-                            std::move(mechanics),
-                            trial.bindings.layerByPoint,
-                            checked(world::measureSurfaceReference(published->matter)),
-                            source.version,
-                            source.initialPointCount,
-                            std::make_shared<const simulation::motion::MotionReport>(report)};
+    Snapshot snapshot{source.runIdentity,
+                      published,
+                      endpoint.material.states,
+                      std::move(mechanics),
+                      trial.bindings.layerByPoint,
+                      checked(world::measureSurfaceReference(published->matter)),
+                      source.version,
+                      source.initialPointCount,
+                      std::make_shared<const simulation::motion::MotionReport>(report)};
+    planetInterval::recordCommittedInterval(source, snapshot, trial.counts, trial.bindings.remapAllowanceJoules,
+                                            trial.bindings.motionStart());
+    checkInterval(source, snapshot);
     planetRestart::observePlanet(evidence, snapshot);
     observeReport(evidence, report);
     evidence.finish();
 }
+
 } // namespace
+
+std::string interceptPressureCut(const Snapshot& source, std::uint64_t cutLimit, bool advanced) {
+    seededPlanet::Store store{*source.sample};
+    const auto base = store.read();
+    WorkQueue queue{1};
+    auto trial = beginTrial(store, source, std::numeric_limits<double>::infinity(), {.maximumSubdivisions = cutLimit});
+    const auto outcome = execution::executeSample(trial, queue);
+    require(!outcome, "compression beyond the S04 domain was published");
+    const auto* limit = trial.bindings.unresolvedMaterialTrial();
+    const auto message = std::format("opening {} Pa, accepted={}, cuts={}, {}", source.material.at(0).pressurePascals,
+                                     trial.counts.acceptedIntervals, trial.counts.subdivisions, outcome.error().reason);
+    const auto& occurrence = outcome.error().occurrence;
+    const auto root = simulation::time::prepareDeepTimeSample(base->time).value().physical;
+    const auto failed = simulation::time::physicalInterval(root, occurrence.interval);
+    require(limit && limit->occurrence.interval == occurrence.interval && limit->occurrence.node == occurrence.node &&
+                failed && failed->durationSeconds > 0 && failed->durationSeconds < root.durationSeconds &&
+                (failed->beginSeconds > root.beginSeconds) == advanced &&
+                failed->beginSeconds == root.beginSeconds + trial.bindings.history.coveredSeconds &&
+                limit->reason.contains("point 0") && limit->reason.contains("No occupied solution") &&
+                outcome.error().reason.contains("sample subdivision limit exhausted") &&
+                (trial.counts.acceptedIntervals > 0) == advanced && trial.counts.subdivisions == cutLimit &&
+                !trial.published && !trial.working && !trial.lease && store.read() == base,
+            std::format("{}, S04 {}", message, limit ? limit->reason : "missing"));
+    std::puts(std::format("S10 | S03 compression rollback at {} s, duration {} s | {} PASS", failed->beginSeconds.str(),
+                          failed->durationSeconds.str(), message)
+                  .c_str());
+    return limit->reason;
+}
 
 void checkRollback(const Snapshot& fifth, const Snapshot& sixth) {
     std::stringstream previous{std::ios::in | std::ios::out | std::ios::binary};
