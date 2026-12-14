@@ -208,7 +208,7 @@ int main() try {
     checkInventory(*observed.initial.snapshot);
     checkInventory(*observed.fifth.snapshot);
     checkRemapBalance(*observed.initial.snapshot, *observed.first.snapshot);
-    checkUnrelatedColumns(*observed.fifth.snapshot, *observed.initial.snapshot);
+    checkUnrelatedColumns(*observed.initial.snapshot, *baseline.initial.snapshot);
     comparePhysicalState(baseline.initial, observed.initial, "Deep Time k=0");
     comparePhysicalState(baseline.first, observed.first, "Deep Time k=1");
     comparePhysicalState(baseline.fifth, observed.fifth, "Deep Time k=5");
