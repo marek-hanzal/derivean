@@ -10,7 +10,7 @@ from voxel_archives import FORMAT_VERSION_OFFSET, GRAPH_VERSION_OFFSET, MAX_ARCH
 REJECTIONS = {
     "missing": None,
     "truncated": "length",
-    "oversized": "size limit",
+    "oversized": "byte limit",
     "damaged": "checksum",
     "legacy": "unsupported planet archive version",
     "oldPhysics": "physics graph",
