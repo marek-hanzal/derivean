@@ -1,3 +1,4 @@
+// 252 lines. Keep CPU registrations and their group selection together to assign each check exactly once.
 #include "SimulationTestSupport.hpp"
 #include "thermal-limits/ThermalLimitsTests.hpp"
 
@@ -29,6 +30,7 @@ int runHydrostaticAnalyticalTests();
 int runHydrostaticMaterialTests();
 int runHydrostaticReferenceTests();
 int runHydrostaticRejectionTests();
+int runHydrostaticResolutionTests();
 int runHydrostaticSpatialTests();
 int runHydrostaticThermalTests();
 int runHydrostaticVolumeTests();
@@ -92,6 +94,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "hydrostaticMaterial", .core = runHydrostaticMaterialTests},
     {.name = "hydrostaticReference", .core = runHydrostaticReferenceTests},
     {.name = "hydrostaticRejection", .integration = runHydrostaticRejectionTests},
+    {.name = "hydrostaticResolution", .integration = runHydrostaticResolutionTests},
     {.name = "hydrostaticSpatial", .integration = runHydrostaticSpatialTests},
     {.name = "hydrostaticThermal", .integration = runHydrostaticThermalTests},
     {.name = "hydrostaticVolume", .integration = runHydrostaticVolumeTests},

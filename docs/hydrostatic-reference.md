@@ -55,7 +55,7 @@ The two limiting densities at q = 1/2 are 6,674.211413 and 3,270.525468 kg/m³ a
 
 ### Production comparison
 
-[hydrostaticThermal](../@simulation/test/hydrostatic-thermal/ThermalTests.cpp) runs the production solver with 4 and 16 shells and 128 reference steps per region. The [separate study](../@simulation/test/hydrostatic-reference/ResolutionStudy.hpp) uses 1,024 reference steps and extends the comparison to 256 shells. Use `uniformCubeRootMass`, equally many shells in the two regions, an initial central estimate of 4 GPa, 128 sweeps at most and tolerance 10⁻¹². The first finite density approaches the central limit with refinement. Compare the hotter solution minus the cooler one to the signed difference independently obtained from S04. These are separate isotherms. No heat input is inferred from numerical iterates.
+[hydrostaticThermal](../@simulation/test/hydrostatic-thermal/ThermalTests.cpp) runs the production solver with 4 and 16 shells and 128 reference steps per region. The [hydrostaticResolution integration suite](../@simulation/test/hydrostatic-reference/ResolutionTests.cpp) uses 1,024 reference steps and extends the comparison to 256 shells. Use `uniformCubeRootMass`, equally many shells in the two regions, an initial central estimate of 4 GPa, 128 sweeps at most and tolerance 10⁻¹². The first finite density approaches the central limit with refinement. Compare the hotter solution minus the cooler one to the signed difference independently obtained from S04. These are separate isotherms. No heat input is inferred from numerical iterates.
 
 | Shells | ΔR (m) | Δ central pressure (MPa) | Δ first density (kg/m³) | Two-region interface (m) | Interface pressure (MPa) |
 | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -66,6 +66,8 @@ The two limiting densities at q = 1/2 are 6,674.211413 and 3,270.525468 kg/m³ a
 | Reference | +27828.1275 | −533.88568 | −803.82492 | 561022.0995 | 830.33466 |
 
 For four shells require each radius within 0.02% of its reference, volume within 0.07% (roughly triple the radius error), pressures and first density within 0.6%, and each signed energy within 0.1%. Require the **changes** within 0.1% of the radius signal and 0.6% of the pressure and density signals. These discretization budgets resolve the observed effects even on the coarsest grid. Multiply by (4/N)² for N shells, testing second-order midpoint convergence in smooth regions and the quadratic central limits. Adjacent densities approach the interface from half a cell away. Their 2% budget scales as 4/N. For the two-region body their values go from 6,743.68 and 3,236.95 to 6,675.96 and 3,269.99 kg/m³. Check exact continuity of reported face position, pressure and mass coordinate. For at most 16 shells allow 10⁻¹⁴ relative for products and summation of inventory, energy and volume at the actual sampled states.
+
+For every quadrupling from 4 to 256 shells, independently require the errors in all three signed Fe changes to fall below one quarter of their previous magnitudes. This checks improvement even if both meshes satisfy their individual budgets. Second-order convergence predicts a factor of sixteen. The absolute errors in ΔR fell from 10.74 m to 0.722 m, 0.0454 m and 0.00284 m.
 
 For N = 4 the last occupied pressures in the three profiles were 757.04, 645.43 and 175.42 MPa. At N = 256 they were 14.48, 12.33 and 2.86 MPa. Only the free face carries zero pressure. This calculation tests numerical accuracy with fixed laws. The [comparison with experiments](hydrostatic-evidence.md) addresses the separate uncertainty of density, thermal expansion and phases.
 
@@ -119,33 +121,24 @@ Use 9.9 and 10.1 GPa as initial central estimates, then divide each by 1 − 2^(
 
 ## Reproduction and cost
 
-From the repository root on macOS arm64, build the release libraries and run the short controls. Add `--verbose` to the test executable for sample values.
+The standard xmake CPU test target builds `hydrostaticResolution`. Both `mise run test-integration` and `mise run test` include it. From the repository root, run the focused integration and inspect the measurements with
 
 ```sh
-mise run test
-.out/simulation/simulation-tests --only hydrostaticReference --only hydrostaticAnalytical \
-  --only hydrostaticVolume --only hydrostaticThermal --only hydrostaticRejection
+mise run test-integration --only hydrostaticResolution
+.out/simulation/simulation-tests --only hydrostaticResolution --verbose
 ```
 
-The optional higher-resolution study is compiled separately from the same xmake libraries.
+The runner supplies the suite name, counter and failure handling. The integration checks the analytical error trend, the independent reference at three step counts, the production solutions against the same finest reference, and the change in heating errors. To include the other checks in this document, run
 
 ```sh
-clang++ -std=c++23 -O3 -Wall -Wextra -Wpedantic -Werror \
-  -I@world/src -I@simulation/src -I@simulation/test -x c++ - \
-  -L.out/simulation/build/macosx/arm64/release -lderivean-simulation -lderivean-world \
-  -o .out/simulation/hydrostatic-study <<'CPP'
-#include "hydrostatic-reference/ResolutionStudy.hpp"
-int main() {
-    return derivean::simulation::test::runHydrostaticStudy();
-}
-CPP
-/usr/bin/time -l .out/simulation/hydrostatic-study
+.out/simulation/simulation-tests --only hydrostaticResolution --only hydrostaticReference \
+  --only hydrostaticAnalytical --only hydrostaticVolume --only hydrostaticThermal --only hydrostaticRejection
 ```
 
-On Apple M3 Max, Apple Clang 21, release, one thread, the study at `bbfa4e969b` passed 192 checks in each of five runs. Printed numerical results agreed across runs. Median elapsed time was 1.14 s, peak resident memory 2.69 MB for the whole process. The table gives median wall times per production radial solve, including allocation, phase checks and all iterations. These timings exclude the outward calculation, S01 conversion, 3D verification and rendering. At 256 shells one earlier run on `e2972043e8`, before the second-phase check, took 29.62, 37.11 and 39.26 ms respectively. Concurrent load varied. The added branch checks left the measured profiles unchanged.
+On Apple M3 Max, Apple Clang 21, release, with production code at `c4f5b41d`, the registered suite passed 201 checks in each of five single-worker runs. Printed numerical results agreed. Median process time was 0.89 s and peak resident memory was 3.10 MB, measured with `/usr/bin/time -l` on the verbose command. The earlier standalone study at `bbfa4e969b` ran 192 checks in 1.14 s with 2.69 MB peak resident memory. The registered suite reuses each 1,024-step result for both comparisons. The table gives median wall times per production radial solve, including allocation, phase checks and all iterations. These timings exclude the outward calculation, S01 conversion, 3D verification and rendering. Concurrent load varied.
 
 | Body | 4 shells (ms) | 16 shells (ms) | 64 shells (ms) | 256 shells (ms) | Sweeps |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Cooler Fe | 0.74 | 2.71 | 10.62 | 42.50 | 8 |
-| Hotter Fe | 0.75 | 3.16 | 12.51 | 49.74 | 9 at 4 shells, then 10 |
-| Two regions | 0.80 | 3.30 | 13.10 | 52.71 | 9 at 4 shells, then 10 |
+| Cooler Fe | 0.94 | 3.61 | 14.30 | 57.31 | 8 |
+| Hotter Fe | 0.96 | 4.09 | 16.32 | 65.39 | 9 at 4 shells, then 10 |
+| Two regions | 1.01 | 4.30 | 17.18 | 68.62 | 9 at 4 shells, then 10 |
