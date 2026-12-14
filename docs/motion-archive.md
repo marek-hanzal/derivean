@@ -60,6 +60,18 @@ a single geometry proves that the entire preceding history was simulated.
 
 ## Controls and limits
 
+[CheckRestoredAmplitude](../@engine/test/planet-restoration/CheckRestoredAmplitude.cpp)
+moves 1/4096 of each component and the internal energy of owner 199 to
+owner 100 on a 200-owner test geometry. Both have the same composition
+and different layers of origin. The test starts at k = 0 with zero mixing
+amplitude and unchanged global stocks. It requires different pressures
+from the respective neighbors, exact S04 energies and S05 masses, and
+byte-identical recapture after normalizing the run identity. The next
+10 s interval must commit. On d60a1077 the former fixed layer check rejected
+this input because layer 2 held 1.5070552652 × 10²⁴ kg while the radial
+sampling rule predicted 1.5070397734 × 10²⁴ kg. The control tests the
+persistence contract independently of the S07 solver.
+
 [CheckRestoredPlanet](../@engine/test/planet-restoration/CheckRestoredPlanet.cpp)
 constructs a separate recovery input with two successive five-owner edge
 splits, giving 210 tetrahedra from 200. It shifts each new vertex 0.125 m

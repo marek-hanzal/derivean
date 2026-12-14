@@ -34,10 +34,22 @@ pressure, energy density and radial distance can differ among descendants.
 
 For every mixing amplitude the adapter sums Fe and Mg₂SiO₄ individually with
 compensated arithmetic. Each must match its [S07](initial-planet.md) mass.
-It also checks the total mass in each origin layer. The S07 enclosed mass
-coordinates are (i / 4)³, giving layer shares 1, 7, 19 and 37 over 64. S08
-exchange retains the total of each owner. Material motion preserves it and
-subdivision redistributes it within the same layer.
+Each tetrahedron carries its own constituent masses and internal energy.
+The S07 radial mass coordinates describe the sampling of the initial profile.
+A layer label supplies no additional mass or energy. S08 exchange retains
+the total mass of each owner. Material motion preserves it and subdivision
+redistributes it within the same origin layer.
+
+The [S07 solution](../@simulation/src/initial-equilibrium/schema/Solution.hpp)
+distinguishes the pressure at an individual unmixed tetrahedron from the
+pressure at a shell's half-mass location. The former can be checked against
+unmixed S04 recovery at initialization. After S08 exchange the actual
+composition, volume and energy supply S04. Even at k = 0 the archive stores
+only the resulting S01 inventory. The reader never adds the radial profile
+or a second copy of the pre-exchange inventory. Its S04 material column
+checks every owner's volume, density, energy and phase masses against S01.
+S05 uses those same owners and masses. Capture rejects a different source
+object even when the fields have identical values.
 
 Let ε denote binary64 epsilon and d the number of owners added. The relative
 mass allowance is 2⁻⁴⁰ + (32 + d) ε. It includes the enforced S07 projection
