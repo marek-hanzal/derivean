@@ -36,8 +36,8 @@ void observe(const std::filesystem::path& directory, std::string_view boundary, 
     evidence.finish();
 }
 
-void visit(const std::filesystem::path& directory, const Status& status, Route route,
-           voxelStream::RegionStream& stream) {
+void visit(const std::filesystem::path& directory, const Status& status, Route route, voxelStream::RegionStream& stream,
+           Visit returnVisit = Visit::compare) {
     if (route == Route::unvisited) {
         return;
     }
@@ -45,9 +45,10 @@ void visit(const std::filesystem::path& directory, const Status& status, Route r
     const bool record = route == Route::meridianFirst;
     const auto first = record ? Site::referenceMeridian : Site::northPole;
     const auto second = record ? Site::northPole : Site::referenceMeridian;
-    visitPlanet(directory, status.snapshot, stream, first, 1, record);
-    visitPlanet(directory, status.snapshot, stream, second, 2, record);
-    visitPlanet(directory, status.snapshot, stream, first, 3, false);
+    const auto visitMode = record ? Visit::record : Visit::compare;
+    visitPlanet(directory, status.snapshot, stream, first, 1, visitMode);
+    visitPlanet(directory, status.snapshot, stream, second, 2, visitMode);
+    visitPlanet(directory, status.snapshot, stream, first, 3, returnVisit);
 }
 
 void run(const std::filesystem::path& directory, Configuration configuration, Route route, std::size_t threads) {
@@ -61,7 +62,8 @@ void run(const std::filesystem::path& directory, Configuration configuration, Ro
     advance(status, workers);
     observe(directory, "following-deep-boundary", status, record);
     advance(status, workers, {}, true);
-    visit(directory / "day-visits", status, route, stream);
+    visit(directory / "day-visits", status, route, stream,
+          route == Route::poleFirst ? Visit::compareAfterZoom : Visit::compare);
     observe(directory, "after-day-visits", status, record);
     if (route == Route::poleFirst) {
         const auto restored =
@@ -72,8 +74,8 @@ void run(const std::filesystem::path& directory, Configuration configuration, Ro
                 "the S09a load must rebuild a fresh paused snapshot at the same clock");
         observe(directory, "after-day-visits", restored, false);
         stream.reset();
-        visitPlanet(directory / "day-visits", restored.snapshot, stream, Site::northPole, 4, false);
-        visitPlanet(directory / "day-visits", restored.snapshot, stream, Site::referenceMeridian, 5, false);
+        visitPlanet(directory / "day-visits", restored.snapshot, stream, Site::northPole, 4, Visit::compare);
+        visitPlanet(directory / "day-visits", restored.snapshot, stream, Site::referenceMeridian, 5, Visit::compare);
     }
     advance(status, workers, ExactSeconds{1, 128});
     observe(directory, "following-day-interval", status, record);

@@ -102,6 +102,16 @@ void checkSlope(const Library& library, Vector3Double translation, bool split) {
                         split ? "yes" : "no", originOffset / 8.0, expectedHeight, physicalHeight, visibleHeight,
                         collisionHeight, visibleHeight - physicalHeight, collisionHeight - visibleHeight);
         }
+        constexpr double stepPosition = 3.0 / 8;
+        constexpr double stepHeight = 7.0 / 16;
+        const auto start = world::addVectors(translation, {stepPosition - 0.0625, 0.5625, stepHeight});
+        const auto end = world::addVectors(translation, {stepPosition + 0.125, 0.5625, stepHeight});
+        const auto step = hit(collision->castRay(start, end), "slope's vertical step");
+        require(step.face == VoxelFace::negativeX &&
+                    step.voxel == VoxelIndex{corner.coordinateX + 3, corner.coordinateY + 4, corner.coordinateZ + 3},
+                "the vertical step must be the exposed −X face of the higher native voxel");
+        compare(step.positionMeters.coordinateX, translation.coordinateX + stepPosition, "vertical step X [m]",
+                collisionToleranceMeters);
     }
 }
 
@@ -127,12 +137,18 @@ void checkPassage(const Library& library, const double offsetMeters) {
 
     const Vector3Double start{-0.5, gapCenter.coordinateY, gapCenter.coordinateZ};
     const Vector3Double end{1.5, gapCenter.coordinateY, gapCenter.coordinateZ};
+    constexpr double blockedRadiusMeters = 0.3;
     const auto clears = collision->castSupportSphere(start, end, 0.2);
     require(clears.status == CollisionStatus::clear && !clears.contact, "a 0.2 m sphere must clear the 0.5 m opening");
-    const auto blocked =
-        hit(collision->castSupportSphere(start, end, 0.3), "sphere of radius 0.3 m through a 0.5 m gap");
-    require(blocked.hasVerifiedSupport && blocked.distanceMeters >= 0 && blocked.distanceMeters < 0.5,
-            "the 0.3 m sphere must hit verified matter before its center enters the opening");
+    const auto blocked = hit(collision->castSupportSphere(start, end, blockedRadiusMeters),
+                             "sphere of radius 0.3 m through a 0.5 m gap");
+    require(blocked.hasVerifiedSupport, "the sphere must hit a supported lip of the opening");
+    // At first contact the center and lip form a right triangle of hypotenuse 0.3 m and vertical leg 0.25 m.
+    // Jolt's 21-bit vertex codec has a <0.5 µm step across this metre-wide mesh. Allow 4 µm for
+    // the amplified coordinate error at the lip and float sweep roundoff (Jolt 5.7.0 in docs/credits.md).
+    const double expectedTravelMeters = 0.5 - std::sqrt(blockedRadiusMeters * blockedRadiusMeters - 0.25 * 0.25);
+    compare(blocked.distanceMeters, expectedTravelMeters, "first sphere contact with the supported lip [m]",
+            collisionToleranceMeters);
     std::printf("S09b passage | z offset %g m | gap 0.5 m | rays 0.25 m | radius 0.2 m clears | radius 0.3 m hits "
                 "after %.9f m\n",
                 offsetMeters, blocked.distanceMeters);
@@ -160,6 +176,38 @@ void checkLiquid(const Library& library) {
     const auto recovered = recoverIron(*physical.fields, physical.material->point);
     require(recovered.components.front().solidMassKilograms == 0, "picked point must remain liquid in S04");
 }
+
+void checkGrazingRay(const Library& library) {
+    ControlPoints points;
+    for (const auto corner : {Vector3Double{}, Vector3Double{0.75, 0.375, 0.375}}) {
+        simulation::test::appendLayer(
+            points, 0, 1,
+            [](double) {
+                return 0.;
+            },
+            [](double) {
+                return 1.;
+            },
+            [corner](world::MaterialVolume extent) {
+                for (auto& vertex : extent.cornersMeters) {
+                    vertex = world::addVectors(corner, world::scaleVector(vertex, 0.125));
+                }
+                return uniformMatter(extent, 0);
+            });
+    }
+    const auto matter = commit(std::move(points));
+    const std::array regions{checked(buildGeometry(matter, {{-8, -8, -8}, {8, 8, 8}}))};
+    require(regions.front()->voxels.size() == 2, "grazing ray control must contain two separate native voxels");
+    const auto collision = checked(CollisionSnapshot::build(library, regions, {}));
+    // The line reaches the +X plane below the square. It enters the first voxel through −Y.
+    constexpr Vector3Double start{0.12500001, -0.05, 0.0625};
+    constexpr Vector3Double end{0.12499994, 0.2, 0.0625};
+    const auto contact = hit(collision->castRay(start, end), "grazing ray from (0.12500001, −0.05, 0.0625) m");
+    compare(contact.positionMeters.coordinateY, 0, "grazing ray first boundary Y [m]", 1e-14);
+    compare(contact.positionMeters.coordinateX, 0.124999996, "grazing ray first boundary X [m]", 1e-14);
+    require(contact.voxel == VoxelIndex{} && contact.face == VoxelFace::negativeY,
+            "grazing ray must identify the finite −Y face of voxel (0, 0, 0)");
+}
 } // namespace
 
 void checkCollisions() {
@@ -169,6 +217,7 @@ void checkCollisions() {
     checkPassage(library, 0);
     checkPassage(library, -3);
     checkLiquid(library);
+    checkGrazingRay(library);
     const auto matter = commit(separatedLayers(), {0, 0, -3});
     const std::array empty{checked(buildGeometry(matter, {{0, 0, -2}, {8, 8, 2}}))};
     const auto collision = checked(CollisionSnapshot::build(library, empty, {}));

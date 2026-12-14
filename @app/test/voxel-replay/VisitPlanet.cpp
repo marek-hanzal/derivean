@@ -106,10 +106,26 @@ void observePick(FieldEvidence& evidence, const voxelView::Projection& projectio
     evidence.vector("pick.position", "m", hit.positionMeters);
     require(!hit.hasVerifiedSupport, "the production projection asserted verified support");
 }
+
+voxelStream::RegionStream::FrameHandle requestView(voxelStream::RegionStream& stream, const voxelStream::Source& source,
+                                                   const voxelView::Projection& projection, world::Vector3Double focus,
+                                                   std::uint64_t selection) {
+    const auto coordinates = checked(voxelStream::regionsCovering(voxelView::visibleBounds(projection), focus));
+    accept(stream.request(source, selection, coordinates));
+    const auto frame = voxelControl::readyFrame(stream, source, selection);
+    require(frame->regions.size() == coordinates.size() &&
+                std::ranges::all_of(coordinates,
+                                    [&](auto coordinate) {
+                                        return std::ranges::contains(frame->regions, coordinate,
+                                                                     &voxelStream::RegionEntry::coordinate);
+                                    }),
+            "the published frame did not cover exactly the requested region coordinates");
+    return frame;
+}
 } // namespace
 
 void visitPlanet(const std::filesystem::path& directory, const std::shared_ptr<const planetRun::Snapshot>& snapshot,
-                 voxelStream::RegionStream& stream, Site site, std::uint64_t selection, bool record) {
+                 voxelStream::RegionStream& stream, Site site, std::uint64_t selection, Visit visit) {
     const planetView::Source planet{snapshot->sample->matter, snapshot->material, snapshot->mechanics,
                                     snapshot->reference};
     const planetView::View globe{.longitudeRadians = 0,
@@ -118,14 +134,17 @@ void visitPlanet(const std::filesystem::path& directory, const std::shared_ptr<c
     auto camera = checked(voxelView::makeView(planet, globePick));
     camera = checked(voxelView::zoom(camera, 8));
     const auto projection = checked(voxelView::project(camera, 321, 321));
-    const auto coordinates =
-        checked(voxelStream::regionsCovering(voxelView::visibleBounds(projection), camera.surfaceMeters));
     const auto source = voxelStream::sourceFrom(snapshot);
     require(source.has_value(), "visit source is missing the committed S01 or S04 snapshot");
-    accept(stream.request(*source, selection, coordinates));
-    const auto frame = voxelControl::readyFrame(stream, *source, selection);
+    auto frame = requestView(stream, *source, projection, camera.surfaceMeters, selection);
+    if (visit == Visit::compareAfterZoom) {
+        const auto wideProjection = checked(voxelView::project(checked(voxelView::zoom(camera, 1.0 / 16)), 321, 321));
+        const auto wideFrame = requestView(stream, *source, wideProjection, camera.surfaceMeters, selection);
+        require(wideFrame->regions.size() > frame->regions.size(), "the wide view must expand the streamed region set");
+        frame = requestView(stream, *source, projection, camera.surfaceMeters, selection);
+    }
     const auto filename = site == Site::northPole ? "north-pole.voxels" : "reference-meridian.voxels";
-    FieldEvidence evidence{directory / filename, record};
+    FieldEvidence evidence{directory / filename, visit == Visit::record};
     evidence.vector("camera.surface", "m", camera.surfaceMeters);
     observeFrame(evidence, *frame);
     observePick(evidence, projection, *frame);
