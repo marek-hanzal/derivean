@@ -55,10 +55,10 @@ accelerated search these are 32 binary64 epsilons of Vtarget and 256 epsilons
 of the largest energy scale among |Utarget|, absolute constituent contributions
 and p Vtarget. Retain the supplied volume and joules exactly and use the same
 phase publication code. Different numerical root searches can choose different
-last bits inside those tolerances. For every motion stage use the same
-deterministic recovery from the inventory. No warm start or cache participates
-in replay. A failed recovery returns the input, point and cause to the
-integrator for subdivision or rejection.
+last bits inside those tolerances. Every stage recovers from its inventory
+without a warm start or cache. Failure returns the input, point and cause.
+Only S04 `unsupportedState` sets `MotionError::materialLimit`. This labels
+the failed trial independently of whether a shorter step can succeed.
 
 ## Acoustic restriction
 
