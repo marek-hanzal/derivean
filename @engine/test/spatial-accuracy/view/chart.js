@@ -2,6 +2,12 @@
 
 function drawDensityChart(canvas, samples, profile, threshold) {
   const { width, height } = canvas.getBoundingClientRect();
+  const left = 39;
+  const right = width - 18;
+  const top = 33;
+  const bottom = height - 46;
+  if (right <= left || bottom <= top) return;
+
   const pixelRatio = window.devicePixelRatio || 1;
   canvas.width = Math.round(width * pixelRatio);
   canvas.height = Math.round(height * pixelRatio);
@@ -11,10 +17,6 @@ function drawDensityChart(canvas, samples, profile, threshold) {
   const style = getComputedStyle(canvas);
   const color = (name) => style.getPropertyValue(name).trim();
 
-  const left = 39;
-  const right = width - 18;
-  const top = 33;
-  const bottom = height - 46;
   const position = (metres) => left + metres * (right - left);
   const density = (value) => bottom - value * (bottom - top) / 2.2;
   const label = (value) => value.toLocaleString("cs-CZ");
