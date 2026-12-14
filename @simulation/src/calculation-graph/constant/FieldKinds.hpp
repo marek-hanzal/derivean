@@ -25,6 +25,7 @@ enum class Quantity : std::uint8_t {
     occupiedVolumes,
     componentLaws,
     thermodynamicStates,
+    force,
     spatialPosition,
     materialFields,
     gravityField,

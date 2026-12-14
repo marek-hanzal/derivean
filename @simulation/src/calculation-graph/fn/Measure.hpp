@@ -63,6 +63,8 @@ template <Quantity quantity> consteval auto measure() {
         using States = std::vector<thermodynamics::ThermodynamicState>;
         return Measurement<std::shared_ptr<const States>>{"Pa, K, kg/m^3, m^3, J, J/(kg K), kg",
                                                           Shape::thermodynamicStates};
+    } else if constexpr (quantity == Quantity::force) {
+        return Measurement<world::Vector3Double>{"N", Shape::vector};
     } else if constexpr (quantity == Quantity::spatialPosition) {
         return Measurement<world::Vector3Double>{"m", Shape::vector};
     } else if constexpr (quantity == Quantity::materialFields) {
