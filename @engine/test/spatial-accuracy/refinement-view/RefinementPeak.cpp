@@ -79,7 +79,7 @@ PeakExperiment measurePeak(const world::MatterView& source, const ProfileLinear&
                           "display conserved mass (kg)");
         fixtures::compare(currentMass, referenceMass, fixtures::peakMassToleranceKilograms,
                           "display mass against analytic input (kg)");
-        fixtures::compare(volumeDensityError(matter), referenceVolumeDensityError(matter, reference, bodyVolume),
+        fixtures::compare(volumeDensityError(matter), referenceVolumeDensityError(matter, reference, whole),
                           referenceAllowance, "3D density error against analytic input (kg/m^3)");
     }
 
