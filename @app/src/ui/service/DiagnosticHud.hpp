@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet-storage/schema/Operation.hpp"
 #include "ui/planet/fn/PlanetViewport.hpp"
 #include "ui/service/InterfaceFileBackend.hpp"
 #include "ui/service/InterfaceRenderBackend.hpp"
@@ -10,6 +11,7 @@
 #include <RmlUi/Core/EventListener.h>
 #include <SDL3/SDL.h>
 #include <optional>
+#include <utility>
 
 namespace derivean::application {
 class PlanetControl;
@@ -80,6 +82,9 @@ class DiagnosticHud final : public Rml::EventListener {
     void showHelp(bool visible);
     void updateLayout();
     void updateFeedback();
+    void requestStorage(engine::planetStorage::OperationKind kind);
+    void updateStorage(const PlanetFrame& frame);
+    void updateStorageButtons(bool pending);
     void handleKeyboard(const SDL_KeyboardEvent& event);
     void handlePointer(const SDL_Event& event);
     void rotate(double horizontalRadians, double verticalRadians);
@@ -95,6 +100,7 @@ class DiagnosticHud final : public Rml::EventListener {
     SDL_FPoint lastPosition_{};
     std::uint64_t displayedRun_ = 0;
     std::optional<std::uint64_t> displayedTarget_;
+    std::optional<std::pair<std::uint64_t, engine::planetStorage::OperationPhase>> displayedStorageState_;
     std::string feedback_;
     std::string calculationError_;
 
