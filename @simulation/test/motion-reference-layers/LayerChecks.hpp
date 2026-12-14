@@ -77,5 +77,6 @@ struct Clearance {
 
 Clearance clearance(const world::MatterView& view);
 LayerPair measureLayers(const world::MaterialFields& fields);
+void checkTriangularContact();
 void checkLayerDynamics();
 } // namespace derivean::simulation::test::motionReference::layers

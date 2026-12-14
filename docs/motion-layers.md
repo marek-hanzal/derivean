@@ -41,7 +41,7 @@ The two opposite drifts each carry 1,500 kg·m/s. Their tangential moment is the
 
 ## Contact and free surfaces
 
-[The contact controls](../@simulation/test/motion-reference-layers/LayerDynamics.cpp) present linear trajectories directly to `firstMotionContact`. At 4 m/s closure, the first touch is 0.125 s after the start, one third of a 0.375 s sweep. At its end the layers have exchanged places and are again disjoint. A 0.0625 s sweep falls short. Initially touching layers moving apart must remain free. A second sweep moves the face with vertices (0, 0, 1), (1, 0, 1), (0, 1, 1) m down by 4 m towards its match at Z = 0. Expect fraction 1/4, centroid (1/3, 1/3, 0) m and normal +Z from below.
+[The contact controls](../@simulation/test/motion-reference-layers/LayerDynamics.cpp) present linear trajectories directly to `firstMotionContact`. At 4 m/s closure, the first touch is 0.125 s after the start, one third of a 0.375 s sweep. At its end the layers have exchanged places and are again disjoint. A 0.0625 s sweep falls short. Initially touching layers moving apart must remain free. [A second sweep](../@simulation/test/motion-reference-layers/TriangularContact.cpp) moves the face with vertices (0, 0, 1), (1, 0, 1), (0, 1, 1) m down by 4 m towards its match at Z = 0. Expect fraction 1/4, centroid (1/3, 1/3, 0) m and normal +Z from below. Finally hold the edge from (0, 0, 0) to (0, 1, 0) m fixed and lower the third vertex of the upper face from (1, 0, 0.25) to (1, 0, 0) m. Ending halfway gives no new contact. Closing exactly at the endpoint gives the same centroid and normal as the second sweep. Exercise this geometric path both within and between connected components.
 
 For the time-dependent check, call `advanceMotion` with [the sphere's test gas](../@simulation/test/motion-reference/ReferenceGas.cpp). Use `p = (γ − 1) U/V` and `c² = γp/ρ` at γ = 5/3, following [Mullen, Hanawa and Gammie, §4 and §4.2 following Eq. 87](credits.md#isolated-gravitational-field). Divide the initial energies by 1,024 to give acoustic speeds of about 1.70 and 2.08 m/s, comparable to each 2 m/s approach speed. Swap the upper component masses to detect layer exchange. This is a mechanical check of a synthetic compressible fluid. It supplies no calibration or validation of condensed material, shock structure or a coefficient of restitution.
 
@@ -61,6 +61,8 @@ The layer surfaces can tilt or bend. Their height ranges can overlap at differen
 - Require a strictly positive lower bound after impact and a subsequent lower bound above the previous upper bound, allowing for rounding on both readings. Loose or inconclusive bounds fail this control.
 
 On macOS arm64, the initially touching pair opened to 55.141 µm, then 109.667 µm. In the 0.5 m gap check the measured pressure impulses on the complete layers had magnitudes 0 and 1.57 × 10⁻¹⁵ N·s. The inward gravitational impulse was 3.86683 × 10⁻⁸ N·s per layer and the total energy residual was −1.68 × 10⁻¹³ J.
+
+The initially separated pair approached to 487.315 µm. The next 1/4,096 s took six substeps with a total energy residual of −8.64 × 10⁻¹⁵ J. The gap then lay in [130.338, 130.343] µm and after another 1/8,192 s in [256.751, 256.757] µm, rounded outwards. Two local release runs of `checkMotionLayers()` alone printed identical measurements. They took 6.41 and 5.64 s wall time with a maximum resident size of 10,534,912 bytes each. These timings exclude compilation and the sphere checks.
 
 ## Error budgets and limits
 

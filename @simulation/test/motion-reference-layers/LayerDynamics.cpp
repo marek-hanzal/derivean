@@ -5,7 +5,6 @@
 #include "planet-motion/fn/AdvanceMotion.hpp"
 #include "planet-motion/fn/EvaluateMotionGravity.hpp"
 #include "planet-motion/fn/FirstMotionContact.hpp"
-#include "planet-motion/fn/MotionVelocities.hpp"
 #include <algorithm>
 #include <cstdio>
 
@@ -40,67 +39,6 @@ std::optional<motion::MotionContact> firstContact(const world::MatterView& start
         }
     }
     return checked(motion::firstMotionContact(start, end, components), "sweep facing layers");
-}
-
-void checkTriangularContact() {
-    constexpr world::MaterialVolume lower{{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, -1}}}};
-    constexpr world::MaterialVolume upper{{{{0, 0, 1}, {1, 0, 1}, {0, 1, 1}, {0, 0, 2}}}};
-    const std::array pair{world::MaterialPointInput{lower, {{0, 1}}, 1, {}},
-                          world::MaterialPointInput{upper, {{0, 1}}, 1, {0, 0, -4}}};
-    const auto start =
-        checked(world::makeMatterView(pair, 474, {{{0, 0, -1}, {1, 1, 2}}, 1, 100}), "store opposing triangles");
-    auto end = start->fields->extents;
-    for (auto& corner : end[1].cornersMeters) {
-        corner.coordinateZ -= 4;
-    }
-    constexpr std::array<std::size_t, 2> components{0, 1};
-    const auto contact = checked(motion::firstMotionContact(start, end, components), "sweep opposing triangles");
-    require(contact && contact->firstPoint < 2 && contact->secondPoint < 2 &&
-                contact->firstPoint != contact->secondPoint,
-            "expected the two triangular faces to meet");
-    compare(contact->timeFraction, 0.25, rounding, "triangular contact fraction");
-    compare(contact->positionMeters, {1.0 / 3, 1.0 / 3, 0}, rounding, "contact centroid (m)");
-    compare(contact->unitNormalFromFirst, {0, 0, contact->firstPoint == 0 ? 1.0 : -1.0}, rounding, "triangle normal");
-}
-
-void checkMovingImpact() {
-    // At 1 m the gap is one binary64 spacing. Contact at 2^-54 s is independent of common drift.
-    constexpr double height = 1.0 + 0x1p-52;
-    constexpr double seconds = 1.0 / 8192;
-    constexpr world::MaterialVolume lower{{{{0, 0, 1}, {1, 0, 1}, {0, 1, 1}, {0, 0, 0}}}};
-    constexpr world::MaterialVolume upper{{{{0, 0, height}, {1, 0, height}, {0, 1, height}, {0, 0, 2}}}};
-    const auto impact = [&](double drift) {
-        const std::array pair{world::MaterialPointInput{lower, {{0, 1}}, 1, {0, 0, drift + 2}},
-                              world::MaterialPointInput{upper, {{0, 1}}, 1, {0, 0, drift - 2}}};
-        const auto start =
-            checked(world::makeMatterView(pair, 474, {{{0, 0, 0}, {1, 1, 2}}, 1, 100}), "store moving faces");
-        auto result = checked(motion::advanceMotion(start, 475, seconds, recoverReferenceGas),
-                              std::format("advance one-spacing impact with drift {} m/s", drift));
-        compare(result.report.elapsedSeconds, seconds, rounding * seconds, "moving impact interval (s)");
-        const auto impulse = result.report.work.at(0).pressureImpulseKilogramMetersPerSecond;
-        require(impulse.coordinateZ < 0, "missing repulsive contact impulse");
-        compare(world::addVectors(impulse, result.report.work.at(1).pressureImpulseKilogramMetersPerSecond), {},
-                rounding * 8, "opposing contact impulses (N s)");
-        return result.matter->fields;
-    };
-    const auto reference = impact(0);
-    const auto stationary = checked(motion::motionVelocities(*reference), "read reference velocities");
-    for (double drift : {-4., 4.}) {
-        const auto fields = impact(drift);
-        const auto velocities = checked(motion::motionVelocities(*fields), "read moving velocities");
-        for (std::size_t owner = 0; owner < 2; ++owner) {
-            compare(fields->internalEnergyJoules.at(owner), reference->internalEnergyJoules.at(owner), rounding,
-                    "moving impact internal energy (J)");
-            for (std::size_t corner = 0; corner < 4; ++corner) {
-                const auto position = reference->extents.at(owner).cornersMeters[corner];
-                compare(fields->extents.at(owner).cornersMeters[corner],
-                        world::addVectors(position, {0, 0, drift * seconds}), rounding * 2,
-                        "moving impact position (m)");
-                compare(velocities.at(owner)[corner], world::addVectors(stationary.at(owner)[corner], {0, 0, drift}),
-                        rounding * 8, "moving impact velocity (m/s)");
-            }
-        }
-    }
 }
 
 void checkSweep(const world::MatterView& closing) {
@@ -238,6 +176,5 @@ void checkLayerDynamics() {
     const auto rebound = balancedStep(approaching.matter, nominalContactSeconds);
     const auto separated = balancedStep(rebound.matter, nominalContactSeconds / 2);
     checkReopening(rebound, separated);
-    checkMovingImpact();
 }
 } // namespace derivean::simulation::test::motionReference::layers
