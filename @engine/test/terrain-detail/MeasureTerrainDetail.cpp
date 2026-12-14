@@ -219,6 +219,7 @@ void measurePlanet() {
 } // namespace
 
 bool measureTerrainDetail() try {
+    terrainChecks::checkInclinedLimit();
     measureMovement();
     measurePlanet();
     return true;

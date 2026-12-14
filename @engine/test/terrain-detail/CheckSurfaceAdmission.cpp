@@ -1,4 +1,5 @@
 #include "CheckSurfaceAdmission.hpp"
+#include "CheckPageCapacity.hpp"
 #include "CheckTileOcclusion.hpp"
 #include "TerrainControls.hpp"
 #include "terrain-stream/constant/SurfaceBudget.hpp"
@@ -40,7 +41,8 @@ bool retained(const TerrainFrame& frame, voxelGrid::VoxelIndex lower) {
 }
 } // namespace
 
-void checkSurfaceAdmission(const TerrainStream::Snapshot& snapshot, const camera::FlightView& view) {
+void checkSurfaceAdmission(const TerrainStream::Snapshot& snapshot, const camera::FlightView& view,
+                           std::optional<voxelGrid::VoxelIndex> target) {
     TerrainStream stream;
     const auto frame = settled(stream, snapshot, view);
     const auto& set = *frame->surface;
@@ -60,8 +62,18 @@ void checkSurfaceAdmission(const TerrainStream::Snapshot& snapshot, const camera
                 view.viewport.heightPixels, set.tiles.size(), set.requestedCount, set.faceCount, set.storageBytes,
                 set.budgetExceeded);
     require(missing.empty() != set.budgetExceeded, "missing tiles must be reported by the worker");
+    checkPageCapacity(*frame, selection);
+    if (target) {
+        const auto selected = std::ranges::find(selection.surfaceTiles, *target);
+        require(selected != selection.surfaceTiles.end(), "visible inclined target was not requested");
+        const auto rank = static_cast<std::size_t>(selected - selection.surfaceTiles.begin()) + 1;
+        std::printf("inclined target rank %zu admitted %d\n", rank, retained(*frame, *target));
+    }
     for (const auto lower : missing) {
         if (retained(*frame, lower)) {
+            continue;
+        }
+        if (target && lower != missing.front() && lower != *target) {
             continue;
         }
         const auto candidate = checked(terrainDetail::buildSurfaceTile(*frame->coverage, lower));
@@ -70,6 +82,9 @@ void checkSurfaceAdmission(const TerrainStream::Snapshot& snapshot, const camera
                         set.storageBytes + candidate.storageBytes > terrainStream::maximumSurfaceBytes ||
                         set.faceCount + candidate.faceCount > terrainStream::maximumSurfaceFaces,
                     "first omission does not correspond to a real cap");
+        }
+        if (target && lower != *target) {
+            continue;
         }
         // Preserve the published set for the seven poses used by the independent Metal
         // comparison. Only the eye changes while a newly selected view would be in flight.
