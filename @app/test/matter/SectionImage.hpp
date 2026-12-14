@@ -2,6 +2,7 @@
 
 #include "opaque/schema/OpaqueSurface.hpp"
 #include "section/fn/ProjectSection.hpp"
+#include <functional>
 
 namespace derivean::application::test {
 struct SectionImage {
@@ -19,6 +20,7 @@ struct SectionImage {
 
     std::vector<Witness> witnesses;
     std::vector<render::OpaqueSurface> surfaces;
+    std::function<void(SDL_Surface*)> verifyPixels;
 };
 
 void appendSection(SectionImage& image, const world::SectionReading& reading, SDL_FRect viewport,

@@ -113,8 +113,13 @@ bool renderReport(render::device::GraphicsDevice& graphics, ui::InterfaceRenderB
     }
     frame.publish({});
     const auto pixels = frame.download();
-    if (!pixels || !checkWitnessPixels(pixels.get(), report.witnesses) ||
-        (destination && !SDL_SavePNG(pixels.get(), destination))) {
+    if (!pixels || !checkWitnessPixels(pixels.get(), report.witnesses)) {
+        return false;
+    }
+    if (report.verifyPixels) {
+        report.verifyPixels(pixels.get());
+    }
+    if (destination && !SDL_SavePNG(pixels.get(), destination)) {
         return false;
     }
     std::printf("Rendered %s with %s\n", destination ? destination : "calibration", SDL_GetGPUDeviceDriver(device));

@@ -1,5 +1,6 @@
 #include "section/fn/ProjectThermalSurface.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "section/fn/OrthographicFrame.hpp"
 #include "section/fn/ThermalColor.hpp"
 #include <limits>
 
@@ -10,23 +11,16 @@ std::expected<OpaqueSurface, std::string> projectThermalSurface(const ThermalPro
     if (!projection.fields || projection.fields->extents.size() != projection.blackbodyRadiances.size()) {
         return std::unexpected("thermal projection needs one radiance per committed volume");
     }
-    const auto towardCamera = world::normalizeVector(view.towardCamera);
-    const auto right = world::normalizeVector(world::orientedAreaVector(view.up, view.towardCamera));
-    const auto up = world::computeCrossProduct(towardCamera, right);
-    if (!world::finitePosition(view.centerMeters) || !world::finitePosition(up) ||
-        !(world::computeVectorLength(up) > 0) || viewport.w <= 0 || viewport.h <= 0 || !(view.heightMeters > 0) ||
-        !std::isfinite(view.heightMeters) || !(view.depthMeters > 0) || !std::isfinite(view.depthMeters)) {
-        return std::unexpected("expected an orthographic frame with independent axes and finite positive dimensions");
+    const auto frame = orthographicFrame(view, viewport);
+    if (!frame) {
+        return std::unexpected(frame.error());
     }
+    const auto& [towardCamera, horizontal, vertical, depth] = *frame;
     if (projection.blackbodyRadiances.empty()) {
         if (const auto incidence = thermalIncidenceCosine(lighting, towardCamera); !incidence) {
             return std::unexpected(incidence.error());
         }
     }
-    const auto horizontal = world::scaleVector(right, (2.0 * viewport.h / viewport.w) / view.heightMeters);
-    const auto vertical = world::scaleVector(up, 2 / view.heightMeters);
-    const auto depth = world::scaleVector(towardCamera, 1 / view.depthMeters);
-
     OpaqueSurface surface{viewport, {}};
     for (std::size_t point = 0; point < projection.blackbodyRadiances.size(); ++point) {
         const auto& volume = projection.fields->extents[point];

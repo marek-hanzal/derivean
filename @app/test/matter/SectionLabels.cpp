@@ -1,3 +1,4 @@
+#include "SectionLabels.hpp"
 #include "ExecutionSection.hpp"
 #include "SectionReport.hpp"
 #include "ThermalPanel.hpp"
@@ -6,7 +7,7 @@
 #include <stdexcept>
 
 namespace derivean::application::test {
-namespace {
+namespace labels {
 std::string startDocument() {
     return R"(<rml><head><style>
     body { font-family: Inter; font-size: 20px; color: #e7eef5; margin: 0; }
@@ -20,6 +21,7 @@ std::string startDocument() {
     .energy { color: #0c1015; font-size: 30px; font-weight: bold; }
     .change { color: #0c1015; font-family: JetBrains Mono; font-size: 22px; }
     .reading { font-family: JetBrains Mono; font-size: 19px; }
+    .dominant { color: #76ddcb; }
     </style></head><body>)";
 }
 
@@ -32,6 +34,11 @@ void strip(std::string& document, int left, int top, int width, int height, cons
                             top, width, height, color);
 }
 
+} // namespace labels
+
+using namespace labels;
+
+namespace {
 void axes(std::string& document, int left, int width) {
     for (int horizontal = 0; horizontal <= width; horizontal += 196) {
         strip(document, left + horizontal, 646, 1, 6, "#637c84");
