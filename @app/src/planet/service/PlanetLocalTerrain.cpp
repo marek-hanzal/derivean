@@ -21,8 +21,8 @@ PlanetControl::Result PlanetControl::enterLocalTerrain(std::optional<world::Vect
             return localView::makeView(planetSource(*status.snapshot), *view_.selection);
         }
         const auto radial = world::subtractVectors(*positionMeters, status.snapshot->reference.centerOfMassMeters);
-        return localView::makeView(*positionMeters, radial == world::Vector3Double{} ? world::Vector3Double{0, 0, 1}
-                                                                                   : radial);
+        return localView::makeView(*positionMeters,
+                                   radial == world::Vector3Double{} ? world::Vector3Double{0, 0, 1} : radial);
     }();
     if (!camera) {
         return std::unexpected(camera.error());
@@ -98,7 +98,7 @@ PlanetControl::Result PlanetControl::pickLocalTerrain(double horizontal, double 
 }
 
 PlanetControl::Result PlanetControl::pickLocalTerrainFrame(const std::shared_ptr<const LocalTerrainFrame>& frame,
-                                                          double horizontal, double vertical) {
+                                                           double horizontal, double vertical) {
     auto picked = localTerrain_.pick(frame, horizontal, vertical);
     pumpLocalTerrain();
     return picked;

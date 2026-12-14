@@ -25,7 +25,8 @@ std::expected<LocalTerrainAppearance, std::string> prepareAppearance(const engin
     if (!terrain) {
         return std::unexpected(terrain.error());
     }
-    return LocalTerrainAppearance{std::move(*terrain), duration<double, std::milli>(steady_clock::now() - started).count()};
+    return LocalTerrainAppearance{std::move(*terrain),
+                                  duration<double, std::milli>(steady_clock::now() - started).count()};
 }
 } // namespace
 
@@ -36,8 +37,9 @@ void LocalTerrainControl::startAppearance() {
     }
     appearanceSource_ = observed_;
     try {
-        preparingAppearance_ =
-            std::async(std::launch::async, [source = appearanceSource_] { return prepareAppearance(*source); });
+        preparingAppearance_ = std::async(std::launch::async, [source = appearanceSource_] {
+            return prepareAppearance(*source);
+        });
     } catch (const std::exception& failure) {
         appearanceSource_.reset();
         requestError_ = failure.what();
