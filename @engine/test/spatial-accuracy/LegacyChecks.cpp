@@ -136,7 +136,7 @@ void checkExecution(const MatterView& uniform, const MatterView& motion, const c
 
 void checkArchiveAndPublication(const MatterView& uniform, const MatterView& varying, const clock::SampleTime& time,
                                 const thermal::ThermodynamicView& reading, const gravity::GravityView& field,
-                                const world::SurfaceReference& reference) {
+                                const world::SurfaceReference& reference, const thermal::ThermodynamicView& moving) {
     planetArchive::Archive archive{{runIdentity, configuration.seed, simulation::initialMixing::algorithmVersion, 0},
                                    uniform->fields,
                                    time,
@@ -151,21 +151,21 @@ void checkArchiveAndPublication(const MatterView& uniform, const MatterView& var
     rejected(planetRestoration::restoreInventory(*varying->fields), "cannot preserve spatial material gradients",
              "inventory restoration");
 
-    const auto sample =
-        std::make_shared<const seededPlanet::Store::Sample>(seededPlanet::Store::Sample{uniform, time, {}});
-    const auto mechanics = checked(gravity::gravityMechanics(field));
-    auto snapshot = std::make_shared<planetRun::Snapshot>(runIdentity, sample, *reading->states.value, mechanics,
-                                                          std::vector<std::size_t>{0}, reference);
+    auto snapshot = std::make_shared<planetRun::Snapshot>(
+        runIdentity,
+        std::make_shared<const seededPlanet::Store::Sample>(seededPlanet::Store::Sample{uniform, time, {}}),
+        *reading->states.value, checked(gravity::gravityMechanics(field)), std::vector<std::size_t>{0}, reference);
     require(planetRun::verifyPublication<planetRun::Snapshot>(snapshot, runIdentity, revision, time).has_value(),
             "planet publication stopped accepting uniform matter");
-    auto changed = std::make_shared<planetRun::Snapshot>(*snapshot);
-    changed->sample =
+    snapshot->sample =
         std::make_shared<const seededPlanet::Store::Sample>(seededPlanet::Store::Sample{varying, time, {}});
-    rejected(planetRun::verifyPublication<planetRun::Snapshot>(changed, runIdentity, revision, time),
+    snapshot->mechanics = checked(gravity::gravityMechanics(checked(gravity::assembleGravityField(varying->fields))));
+    snapshot->reference = checked(world::measureSurfaceReference(varying));
+    rejected(planetRun::verifyPublication<planetRun::Snapshot>(snapshot, runIdentity, revision, time),
              "cannot retain spatial gradients", "planet publication");
-    const planetRun::Status status{runIdentity, configuration, 0, planetRun::Phase::paused, {}, changed};
+    const planetRun::Status status{runIdentity, configuration, 0, planetRun::Phase::paused, {}, snapshot};
     rejected(planetRestoration::encode(status), "cannot preserve spatial material gradients", "planet save");
-    rejected(planetView::project({varying, changed->material, mechanics, reference}, {}, 1),
+    rejected(planetView::project({varying, *moving->states.value, snapshot->mechanics, snapshot->reference}, {}, 1),
              "homogeneous material fields", "legacy planet projection");
 }
 
@@ -234,7 +234,7 @@ void checkConsumers(const thermal::PointLaws& laws) {
     checkGeometry(uniform, mass);
     const auto time = clock::deepTimeBoundary(0, configuration.stepCount).value();
     checkExecution(uniform, motion, time);
-    checkArchiveAndPublication(uniform, motion, time, original, field, reference);
+    checkArchiveAndPublication(uniform, motion, time, original, field, reference, moving);
 }
 } // namespace
 
