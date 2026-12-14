@@ -1,10 +1,10 @@
 #pragma once
-#include <array>
+#include "material-geometry/schema/ExactPosition.hpp"
 #include <boost/multiprecision/cpp_int.hpp>
 
 namespace derivean::world {
 using ExactMaterialFieldNumber = boost::multiprecision::cpp_rational;
-using ExactMaterialFieldVector = std::array<ExactMaterialFieldNumber, 3>;
+using ExactMaterialFieldVector = ExactPosition;
 
 struct ExactMaterialFieldGeometry {
     ExactMaterialFieldNumber volumeCubicMeters;
