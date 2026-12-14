@@ -13,8 +13,8 @@ inline void accumulate(EndpointSum& sum, double amount) {
     }
     static_assert(std::numeric_limits<double>::is_iec559 && std::numeric_limits<double>::digits == 53 &&
                   std::numeric_limits<double>::max_exponent == 1024);
-    constexpr int fractionBits = std::numeric_limits<double>::digits - 1;
-    constexpr int exponentBits = std::numeric_limits<std::uint64_t>::digits - fractionBits - 1;
+    constexpr auto fractionBits = static_cast<unsigned>(std::numeric_limits<double>::digits) - 1U;
+    constexpr auto exponentBits = static_cast<unsigned>(std::numeric_limits<std::uint64_t>::digits) - fractionBits - 1U;
     constexpr std::uint64_t implicitBit = std::uint64_t{1} << fractionBits;
     constexpr std::uint64_t exponentMask = (std::uint64_t{1} << exponentBits) - 1;
     const auto bits = std::bit_cast<std::uint64_t>(amount);
