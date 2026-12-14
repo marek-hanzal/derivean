@@ -41,9 +41,9 @@ Inventory measureInventory(const world::MatterView& matter, std::span<const Ther
     using namespace simulation::thermodynamics;
     const auto& fields = *matter->fields;
     const auto count = fields.extents.size();
-    require(fields.revision == 1 && mechanics.field && mechanics.field->fields == matter->fields &&
-                mechanics.volumes.size() == count && material.size() == count,
-            "inventory must use the exact year-zero publication");
+    require(mechanics.field && mechanics.field->fields == matter->fields && mechanics.volumes.size() == count &&
+                material.size() == count,
+            "inventory must use the exact retained physical publication");
     require(!world::hasMaterialFieldGradients(fields), "uniform force and momentum accounting requires S05 homogeneous "
                                                        "volume inventories");
     CompensatedSum iron{}, silicate{}, volume{}, internal{}, kinetic{};

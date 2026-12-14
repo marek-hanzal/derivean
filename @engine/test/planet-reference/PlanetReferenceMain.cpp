@@ -2,9 +2,9 @@
 #include "Projection.hpp"
 #include "hydrostatic-balance/fn/PressureForces.hpp"
 #include "initial-planet/fn/InitializePlanet.hpp"
+#include "planet-run/fn/ComputeBoundary.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
-#include "seeded-planet/fn/InitializePlanet.hpp"
 #include <chrono>
 #include <cstdio>
 #include <ctime>
@@ -29,9 +29,35 @@ template <class Initialize> auto timed(std::string_view label, Initialize&& init
     return result;
 }
 
-void compareTime(const hydrostatic::Store::View& sample) {
-    const auto expected = simulation::time::deepTimeBoundary(0, rootIntervals);
-    require(expected && sample->time == *expected, "initializer advanced the physical clock");
+constexpr std::uint64_t measuredBoundary = 5;
+
+void compareTime(const hydrostatic::Store::View& sample, std::uint64_t step) {
+    const auto expected = simulation::time::deepTimeBoundary(step, rootIntervals);
+    require(expected && sample->time == *expected && sample->matter->fields->revision == step + 1,
+            "publication differs from the exact expected physical boundary");
+}
+
+using RunStatus = planetRun::RunStatus<planetRun::Snapshot>;
+
+void advance(RunStatus& status, WorkQueue& workers, std::size_t initialCount, std::uint64_t step) {
+    planetRun::PlanetModel model;
+    const auto before = status.snapshot ? status.snapshot->sample->matter->fields->extents.size() : 0;
+    const auto start = std::chrono::steady_clock::now();
+    const auto processStart = std::clock();
+    status.snapshot = checked(planetRun::computeBoundary(model, workers, status, {}, {}, false));
+    const auto wallSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    const auto cpuSeconds = double(std::clock() - processStart) / CLOCKS_PER_SEC;
+    const auto& snapshot = *status.snapshot;
+    compareTime(snapshot.sample, step);
+    const auto& fields = snapshot.sample->matter->fields;
+    require(snapshot.initialPointCount == initialCount && snapshot.material.belongsTo(fields) &&
+                snapshot.reference.fields == fields && snapshot.mechanics.field->fields == fields,
+            "production graph returned a mismatched initial count or derived data from a different revision");
+    std::println("boundary initial={} seed={} amplitude={} k={} revision={} before={} current={} elapsed-s={} "
+                 "wall-s={:.9g} cpu-s={:.9g}",
+                 initialCount, status.configuration.seed, status.configuration.mixingAmplitude, step, fields->revision,
+                 before, fields->extents.size(), snapshot.sample->time.elapsedSeconds.str(), wallSeconds, cpuSeconds);
+    std::fflush(stdout);
 }
 
 void runResolution(unsigned refinement, const spherical::Profile& sphere, WorkQueue& workers) {
@@ -49,7 +75,7 @@ void runResolution(unsigned refinement, const spherical::Profile& sphere, WorkQu
         require(initial->planet.sample == store.read(), "S06/S07 graph did not publish its result");
         return std::move(initial->planet);
     });
-    compareTime(control.sample);
+    compareTime(control.sample, 0);
     const auto& matter = control.sample->matter;
     const auto& mechanics = control.balance.mechanics;
     auto shells = simulation::hydrostatic::balance::measureShells(*mechanics.field, control.layerByPoint);
@@ -64,44 +90,58 @@ void runResolution(unsigned refinement, const spherical::Profile& sphere, WorkQu
         measureField(mechanics, *shells, sphere),
     };
 
-    for (const auto seed : {42ULL, 43ULL}) {
-        const auto zero = timed(label("S08 zero", seed, 0), [&] {
-            seededPlanet::Store store;
-            auto initial = seededPlanet::initializePlanet(store, {}, workers, rootIntervals, parameters, shellCount,
-                                                          refinement, 0, limit, {.seed = seed, .amplitude = 0});
-            if (!initial) {
-                throw std::runtime_error(initial.error().reason);
-            }
-            require(initial->sample == store.read(), "S08 zero graph did not publish its result");
-            return std::move(*initial);
-        });
-        compareTime(zero.sample);
-        compareMatter(*zero.sample->matter->fields, *matter->fields);
-        compare(zero.mechanics.potentialEnergyJoules, mechanics.potentialEnergyJoules, "S08 zero potential energy J");
-        std::println("S08 zero matches committed S07 inventory, clock and binding energy exactly");
-    }
-
-    const auto seeded = [&](std::uint64_t seed) {
-        const auto snapshot = timed(label("production graph", seed, 0.01), [&] {
-            return checked(planetRun::PlanetModel::initialize(
-                {.seed = seed, .surfaceRefinements = refinement, .stepCount = rootIntervals}, seed, {}, workers));
-        });
-        compareTime(snapshot->sample);
-        const auto& committed = snapshot->sample->matter;
-        require(snapshot->material.belongsTo(committed->fields) && snapshot->reference.fields == committed->fields,
-                "production graph returned derived data from a different revision");
-        const auto current = measureInventory(committed, snapshot->material, snapshot->mechanics);
-        compareInventory(current, controlInventory);
-        auto projection =
-            compareProjection(matter, mechanics, *shells, committed, snapshot->material, snapshot->mechanics);
-        auto field = measureField(snapshot->mechanics, *shells, sphere);
-        describeDifferences(std::format("seed{}-zero", seed), projection, controlReading.projection, field,
-                            controlReading.field);
-        return Reading{std::move(projection), std::move(field)};
+    const auto initialCount = matter->fields->extents.size();
+    const auto runSeed = [&](std::uint64_t seed, double amplitude) {
+        RunStatus status{.runIdentity = seed,
+                         .configuration = {.seed = seed,
+                                           .surfaceRefinements = refinement,
+                                           .stepCount = rootIntervals,
+                                           .mixingAmplitude = amplitude},
+                         .targetStep = measuredBoundary,
+                         .phase = planetRun::Phase::running,
+                         .error = {},
+                         .snapshot = {}};
+        advance(status, workers, initialCount, 0);
+        const auto initial = status.snapshot;
+        if (amplitude == 0) {
+            compareMatter(*initial->sample->matter->fields, *matter->fields);
+        }
+        const auto read = [&](std::uint64_t step) {
+            const auto& snapshot = *status.snapshot;
+            const auto& committed = snapshot.sample->matter;
+            std::println("measure initial={} seed={} amplitude={} k={}", initialCount, seed, amplitude, step);
+            compareInventory(measureInventory(committed, snapshot.material, snapshot.mechanics), controlInventory);
+            auto projection =
+                compareProjection(matter, mechanics, *shells, committed, snapshot.material, snapshot.mechanics);
+            auto field = measureField(snapshot.mechanics, *shells, sphere);
+            describeDifferences(std::format("seed{}-zero-k{}", seed, step), projection, controlReading.projection,
+                                field, controlReading.field);
+            return Reading{std::move(projection), std::move(field)};
+        };
+        auto starting = read(0);
+        for (std::uint64_t step = 1; step <= measuredBoundary; ++step) {
+            advance(status, workers, initialCount, step);
+        }
+        auto ending = read(measuredBoundary);
+        describeDifferences(std::format("seed{}-amplitude{}-k5-k0", seed, amplitude), ending.projection,
+                            starting.projection, ending.field, starting.field);
+        if (amplitude == 0) {
+            auto finalMatter = *status.snapshot->sample->matter->fields;
+            finalMatter.revision = initial->sample->matter->fields->revision;
+            compareMatter(finalMatter, *initial->sample->matter->fields);
+            compare(status.snapshot->mechanics.potentialEnergyJoules, mechanics.potentialEnergyJoules,
+                    "zero-amplitude potential energy J");
+        } else {
+            require(status.snapshot->sample->matter->fields->extents.size() > initialCount,
+                    "the live graph did not resolve any supported composition interface by k=5");
+        }
+        return ending;
     };
-    const auto first = seeded(42);
-    const auto second = seeded(43);
-    describeDifferences("seed43-seed42", first.projection, second.projection, first.field, second.field);
+    (void)runSeed(42, 0);
+    (void)runSeed(43, 0);
+    const auto first = runSeed(42, simulation::initialMixing::Settings{42}.amplitude);
+    const auto second = runSeed(43, simulation::initialMixing::Settings{43}.amplitude);
+    describeDifferences("seed43-seed42-k5", first.projection, second.projection, first.field, second.field);
 }
 } // namespace
 
