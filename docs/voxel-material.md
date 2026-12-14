@@ -19,17 +19,20 @@ exposed points. The largest estimated area wins. Areas within 32 binary64 epsilo
 the largest, relative to that area, tie by the smaller stable S04 component key. This
 roundoff allowance is below the resolution of the projected area.
 
-For the winning component, add the areas of patches with identical S04 temperature and
-component liquid volume fraction *Vliquid / (Vsolid + Vliquid)*. Choose the optical state
-with the largest total area. Equal areas prefer lower temperature, then smaller
-liquid volume fraction. Report the point that contributes
-the largest share to that state, with ties going to the lower point index. Dividing a
-point into equivalent parts preserves its total weight toward the chosen appearance.
-Sum patches from one point before weighing its components and visit points in index
-order with compensated sums. The projection preserves distinct temperatures and phase
-fractions and makes no average across them. If a hotter point has no true exposed
-contribution, it supplies neither a color nor emission. A thin minority layer can
-disappear in the voxel image while remaining in the S01 query and cut.
+For the winning component, project each distinct pair of S04 temperature and
+component liquid volume fraction *Vliquid / (Vsolid + Vliquid)* into a texture.
+Sum the exposed areas of optical states with equal values in all eight binary32
+channels. The largest area wins. For the representative reading of each texture,
+prefer lower temperature, then smaller liquid volume fraction. At an identical
+pair, use the point with the largest contribution to that pair, preferring the
+lower point index for this diagnostic. Equal texture areas compare their
+representative readings by temperature and liquid volume fraction as well.
+Dividing an exposed point preserves its weight when its parts have the same texture.
+The projection preserves the underlying S04 readings, including temperatures and
+phase fractions that differ below the resolution of the texels. If a hotter point
+has no true exposed contribution, it supplies neither a color nor emission. A thin
+minority layer can disappear in the voxel image while remaining in the S01 query
+and cut.
 
 The result contains the source point, component key, temperature and liquid volume
 fraction for display diagnostics. The texture has two linear four-channel binary32
