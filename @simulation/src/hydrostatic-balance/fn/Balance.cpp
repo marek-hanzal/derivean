@@ -53,13 +53,24 @@ std::expected<void, BalanceError> compareField(BalanceDiagnostics& diagnostics, 
     return {};
 }
 
-std::expected<BalanceDiagnostics, BalanceError> measureForces(
-    const gravity::GravityMechanics& mechanics, std::span<const world::Vector3Double> pressureForcesNewtons,
-    std::span<const balance::OccupiedShell> shells) {
+} // namespace
+
+std::expected<BalanceDiagnostics, BalanceError> balance::measureForces(
+    const gravity::GravityView& field, std::span<const world::Vector3Double> gravityForcesNewtons,
+    std::span<const world::Vector3Double> pressureForcesNewtons, std::span<const OccupiedShell> shells,
+    double maximumRelativeForceResidual) {
+    if (!field || shells.empty() || gravityForcesNewtons.empty() ||
+        gravityForcesNewtons.size() != field->massesKilograms.size() ||
+        pressureForcesNewtons.size() != gravityForcesNewtons.size()) {
+        return std::unexpected(BalanceError{"incomplete hydrostatic loads"});
+    }
+    if (!(maximumRelativeForceResidual > 0 && maximumRelativeForceResidual < 1)) {
+        return std::unexpected(BalanceError{"relative force tolerance must be between zero and one"});
+    }
     BalanceDiagnostics diagnostics;
     world::CompensatedSum squaredResidual;
-    for (std::size_t point = 0; point < mechanics.volumes.size(); ++point) {
-        const auto gravityForce = mechanics.volumes[point].forceNewtons;
+    for (std::size_t point = 0; point < gravityForcesNewtons.size(); ++point) {
+        const auto gravityForce = gravityForcesNewtons[point];
         const auto pressureForce = pressureForcesNewtons[point];
         const double weight = computeVectorLength(gravityForce);
         const double thrust = computeVectorLength(pressureForce);
@@ -73,7 +84,7 @@ std::expected<BalanceDiagnostics, BalanceError> measureForces(
                                         computeDotProduct(outward, direction));
         const double residual = computeVectorLength(addVectors(gravityForce, pressureForce));
         const double relative = residual / weight;
-        const double acceleration = residual / mechanics.field->massesKilograms[point];
+        const double acceleration = residual / field->massesKilograms[point];
         if (!std::isfinite(relative) || !std::isfinite(acceleration) || !std::isfinite(angle)) {
             return std::unexpected(BalanceError{"unrepresentable force residual", point});
         }
@@ -94,12 +105,17 @@ std::expected<BalanceDiagnostics, BalanceError> measureForces(
     if (!std::isfinite(diagnostics.relativeRootMeanSquareResidual)) {
         return std::unexpected(BalanceError{"unrepresentable mass-weighted residual"});
     }
-    if (auto comparison = compareField(diagnostics, mechanics.field, shells); !comparison) {
+    if (auto comparison = compareField(diagnostics, field, shells); !comparison) {
         return std::unexpected(comparison.error());
+    }
+    if (diagnostics.maximumRelativeForceResidual > maximumRelativeForceResidual) {
+        return std::unexpected(BalanceError{std::format("relative force residual {} exceeds {} at point {}",
+                                                        diagnostics.maximumRelativeForceResidual,
+                                                        maximumRelativeForceResidual, diagnostics.worstPoint),
+                                            diagnostics.worstPoint, diagnostics});
     }
     return diagnostics;
 }
-} // namespace
 
 std::expected<HydrostaticBalance, BalanceError> assessHydrostaticBalance(
     const std::shared_ptr<const world::MaterialFields>& fields, std::span<const std::size_t> layerByPoint,
@@ -137,15 +153,15 @@ std::expected<HydrostaticBalance, BalanceError> assessHydrostaticBalance(
         const auto& error = mechanics.error();
         return std::unexpected(BalanceError{error.reason, error.point, {}, error.otherPoint});
     }
-    const auto diagnostics = measureForces(*mechanics, *forces, *shells);
+    std::vector<world::Vector3Double> gravityForcesNewtons;
+    gravityForcesNewtons.reserve(mechanics->volumes.size());
+    for (const auto& volume : mechanics->volumes) {
+        gravityForcesNewtons.push_back(volume.forceNewtons);
+    }
+    const auto diagnostics =
+        balance::measureForces(*field, gravityForcesNewtons, *forces, *shells, maximumRelativeForceResidual);
     if (!diagnostics) {
         return std::unexpected(diagnostics.error());
-    }
-    if (diagnostics->maximumRelativeForceResidual > maximumRelativeForceResidual) {
-        return std::unexpected(BalanceError{std::format("relative force residual {} exceeds {} at point {}",
-                                                        diagnostics->maximumRelativeForceResidual,
-                                                        maximumRelativeForceResidual, diagnostics->worstPoint),
-                                            diagnostics->worstPoint, *diagnostics});
     }
     return HydrostaticBalance{std::move(*mechanics), std::move(*forces), *diagnostics};
 } catch (const std::bad_alloc&) {

@@ -33,6 +33,11 @@ SourceGeometry sourceGeometry(const Corners& cornersMeters) {
         source.basisGradientsPerMeter[index] = scaleVector(area, 1 / determinant);
         source.outwardNormals[index] = scaleVector(area, -std::copysign(1 / twiceArea, determinant));
     }
+    source.orientation = computeDotProduct(source.outwardNormals[0],
+                                           computeCrossProduct(source.edgeTangents[3], source.edgeTangents[4])) > 0
+                             ? 1
+                             : -1;
+    source.inverseVolumePerCubicMeter = 1 / source.volumeCubicMeters;
     return source;
 }
 
@@ -45,10 +50,16 @@ SourceMoment sourceMoment(const SourceGeometry& source, Vector3Double probeMeter
         rays[index] = subtractVectors(source.cornersMeters[index], probeMeters);
         distances[index] = computeVectorLength(rays[index]);
     }
+    // Fixed edge and face indices let the compiler share each ray product between two faces.
+    std::array<std::array<double, 4>, 4> rayProducts{};
     std::array<Vector3Double, 6> transverseIntegrals;
     std::array<Vector3Double, 6> distanceIntegrals;
+#if defined(__clang__) && defined(__OPTIMIZE__)
+#pragma clang loop unroll(full)
+#endif
     for (std::size_t index = 0; index < edges.size(); ++index) {
         const auto [first, second] = edges[index];
+        rayProducts[first][second] = rayProducts[second][first] = computeDotProduct(rays[first], rays[second]);
         const auto tangent = source.edgeTangents[index];
         const double length = source.edgeLengthsMeters[index];
         const double lower = computeDotProduct(rays[first], tangent);
@@ -68,13 +79,11 @@ SourceMoment sourceMoment(const SourceGeometry& source, Vector3Double probeMeter
         distanceIntegrals[index] =
             scaleVector(tangent, 0.5 * (upper * distances[second] - lower * distances[first] + squared * logarithm));
     }
-    const double orientation =
-        computeDotProduct(source.outwardNormals[0],
-                          computeCrossProduct(source.edgeTangents[3], source.edgeTangents[4])) > 0
-            ? 1
-            : -1;
     double potential = 0;
     Corners boundary{};
+#if defined(__clang__) && defined(__OPTIMIZE__)
+#pragma clang loop unroll(full)
+#endif
     for (std::size_t opposite = 0; opposite < faces.size(); ++opposite) {
         const auto normal = source.outwardNormals[opposite];
         const auto [first, second, third] = faces[opposite];
@@ -82,7 +91,7 @@ SourceMoment sourceMoment(const SourceGeometry& source, Vector3Double probeMeter
         Vector3Double distance{};
         for (const int edge : orientedEdges[opposite]) {
             const auto index = static_cast<std::size_t>(std::abs(edge) - 1);
-            const double sign = edge > 0 ? orientation : -orientation;
+            const double sign = edge > 0 ? source.orientation : -source.orientation;
             transverse = addVectors(transverse, scaleVector(transverseIntegrals[index], sign));
             distance = addVectors(distance, scaleVector(distanceIntegrals[index], sign));
         }
@@ -91,9 +100,9 @@ SourceMoment sourceMoment(const SourceGeometry& source, Vector3Double probeMeter
         double surface = computeDotProduct(normal, transverse);
         if (height != 0) {
             const double denominator = distances[first] * distances[second] * distances[third] +
-                                       distances[first] * computeDotProduct(rays[second], rays[third]) +
-                                       distances[second] * computeDotProduct(rays[third], rays[first]) +
-                                       distances[third] * computeDotProduct(rays[first], rays[second]);
+                                       distances[first] * rayProducts[second][third] +
+                                       distances[second] * rayProducts[third][first] +
+                                       distances[third] * rayProducts[first][second];
             surface -= 2 * height * std::atan2(height * source.twiceFaceAreasSquareMeters[opposite], denominator);
         }
         potential += 0.5 * height * surface;
@@ -107,7 +116,7 @@ SourceMoment sourceMoment(const SourceGeometry& source, Vector3Double probeMeter
         boundary[second] = addVectors(boundary[second], scaleVector(normal, secondWeight));
         boundary[third] = addVectors(boundary[third], scaleVector(normal, thirdWeight));
     }
-    const double inverseVolume = 1 / source.volumeCubicMeters;
+    const double inverseVolume = source.inverseVolumePerCubicMeter;
     SourceMoment moment{potential * inverseVolume};
     for (std::size_t index = 0; index < boundary.size(); ++index) {
         moment.derivativesPerSquareMeter[index] =

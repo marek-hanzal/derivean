@@ -4,6 +4,11 @@
 #include <array>
 
 namespace derivean::world::moving {
+// Along this axis both ends of a generating edge have the same projection.
+[[nodiscard]] constexpr std::size_t representative(ContactAxis axis, std::size_t corner) {
+    return corner == axis.first[1] ? axis.first[0] : (corner == axis.second[1] ? axis.second[0] : corner);
+}
+
 using Cubic = std::array<Integer, 4>;
 // Bernstein coefficients multiplied by the same positive factor. See docs/motion-contact.md.
 [[nodiscard]] Cubic projectedDistance(const CornerPaths& paths, ContactAxis axis, Edge offset);

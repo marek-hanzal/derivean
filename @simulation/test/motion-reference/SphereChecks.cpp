@@ -26,12 +26,12 @@ void checkTurn(const SphereTrajectory& trajectory, double multiplier) {
         const double fraction = left.speedMetersPerSecond / (left.speedMetersPerSecond - right.speedMetersPerSecond);
         const double seconds = std::lerp(left.seconds, right.seconds, fraction);
         const double radiusMeters = left.radiusMeters + (seconds - left.seconds) * left.speedMetersPerSecond / 2;
-        const double expectedMeters = initialRadiusMeters * multiplier / (2 - multiplier);
+        const double expectedMeters = initialRadiusMeters() * multiplier / (2 - multiplier);
         const auto& last = trajectory.back().reading;
         std::printf("first turn bracket [%.8g, %.8g] s measured %.12g s %.12g m expected %.12g s %.12g m\n",
                     left.seconds, right.seconds, seconds, radiusMeters, *exactTime, expectedMeters);
         compare("first turn", seconds, *exactTime, 0.10 * *exactTime, "s");
-        compare("turn radius", radiusMeters, expectedMeters, 0.25 * std::abs(expectedMeters - initialRadiusMeters),
+        compare("turn radius", radiusMeters, expectedMeters, 0.25 * std::abs(expectedMeters - initialRadiusMeters()),
                 "m");
         if (!(sign * last.speedMetersPerSecond < 0 && sign * (last.radiusMeters - radiusMeters) < 0)) {
             throw std::runtime_error("Sphere failed to reverse after its first turn");
@@ -59,8 +59,8 @@ void checkShells(const SphereSample& first, const SphereInventory& inventory) {
         const double massFraction = fraction * fraction * fraction;
         const double energyFraction = massFraction * (5 - 3 * fraction * fraction) / 2;
         compare("enclosed mass", mass, massKilograms * massFraction, 1e-13 * massKilograms, "kg");
-        compare("enclosed energy", energy, 0.5 * inventory.pressureMultiplier * bindingEnergyJoules * energyFraction,
-                1e-13 * bindingEnergyJoules, "J");
+        compare("enclosed energy", energy, 0.5 * inventory.pressureMultiplier * bindingEnergyJoules() * energyFraction,
+                1e-13 * bindingEnergyJoules(), "J");
     }
 }
 
@@ -87,7 +87,7 @@ double outerPressurePascals(const SphereSample& initial, const SphereInventory& 
         }
         peak = std::max(peak, mean);
     }
-    return peak * inventory.pressureMultiplier * centralPressurePascals;
+    return peak * inventory.pressureMultiplier * centralPressurePascals();
 }
 
 void checkInitialAcceleration(const SphereSample& first, double multiplier) {
@@ -106,24 +106,24 @@ void checkInitialAcceleration(const SphereSample& first, double multiplier) {
     }
     std::printf("initial max |pressure + gravity| %.9g m/s^2 max vector error %.9g m/s^2\n", peakAcceleration,
                 peakError);
-    compare("initial acceleration error", peakError, 0, 0.03 * frequencySquaredPerSecondSquared * initialRadiusMeters,
+    compare("initial acceleration error", peakError, 0, 0.03 * frequencySquaredPerSecondSquared * initialRadiusMeters(),
             "m/s^2");
 }
 
 void checkEnergies(const SphereReading& reading, const SphereInventory& inventory, const ExactMotion& exact) {
-    const double speedMetersPerSecond = initialRadiusMeters * exact.ratePerSecond;
+    const double speedMetersPerSecond = initialRadiusMeters() * exact.ratePerSecond;
     const double kineticJoules = massKilograms * (0.3 * speedMetersPerSecond * speedMetersPerSecond +
                                                   0.5 * computeVectorLengthSquared(inventory.velocityMetersPerSecond));
-    const double potentialJoules = -bindingEnergyJoules / exact.lengthFactor;
+    const double potentialJoules = -bindingEnergyJoules() / exact.lengthFactor;
     const double internalJoules =
-        0.5 * inventory.pressureMultiplier * bindingEnergyJoules / (exact.lengthFactor * exact.lengthFactor);
-    compare("smooth kinetic energy", reading.kineticJoules, kineticJoules, 0.005 * bindingEnergyJoules, "J");
-    compare("smooth potential energy", reading.potentialJoules, potentialJoules, 0.07 * bindingEnergyJoules, "J");
-    compare("smooth internal energy", reading.internalJoules, internalJoules, 0.08 * bindingEnergyJoules, "J");
+        0.5 * inventory.pressureMultiplier * bindingEnergyJoules() / (exact.lengthFactor * exact.lengthFactor);
+    compare("smooth kinetic energy", reading.kineticJoules, kineticJoules, 0.005 * bindingEnergyJoules(), "J");
+    compare("smooth potential energy", reading.potentialJoules, potentialJoules, 0.07 * bindingEnergyJoules(), "J");
+    compare("smooth internal energy", reading.internalJoules, internalJoules, 0.08 * bindingEnergyJoules(), "J");
 }
 } // namespace
 
-void checkSphere(const SphereTrajectory& trajectory, const SphereInventory& inventory) {
+void checkSphereProfiles(const SphereTrajectory& trajectory, const SphereInventory& inventory) {
     const auto& initial = trajectory.front();
     const double multiplier = inventory.pressureMultiplier;
     checkShells(initial, inventory);
@@ -135,8 +135,8 @@ void checkSphere(const SphereTrajectory& trajectory, const SphereInventory& inve
         const auto& reading = sample.reading;
         const auto exact = exactMotion(multiplier, reading.seconds);
         const auto profile = measureProfile(initial, sample, inventory);
-        const double radiusError = reading.radiusMeters - initialRadiusMeters * exact.lengthFactor;
-        const double speedError = reading.speedMetersPerSecond - initialRadiusMeters * exact.ratePerSecond;
+        const double radiusError = reading.radiusMeters - initialRadiusMeters() * exact.lengthFactor;
+        const double speedError = reading.speedMetersPerSecond - initialRadiusMeters() * exact.ratePerSecond;
         peakRadius = std::max(peakRadius, std::abs(radiusError));
         peakSpeed = std::max(peakSpeed, std::abs(speedError));
         peakPressure = std::max(peakPressure, profile.relativePressureError);
@@ -159,15 +159,17 @@ void checkSphere(const SphereTrajectory& trajectory, const SphereInventory& inve
     std::printf("peak errors R %.8g m radial speed %.8g m/s corner %.8g m %.8g m/s pressure relative %.8g "
                 "deformation %.8g m transverse %.8g m/s\n",
                 peakRadius, peakSpeed, peakOffset, peakVelocity, peakPressure, peakDistortion, peakTransverse);
-    compare("equal-volume radius error", peakRadius, 0, 0.05 * initialRadiusMeters, "m");
-    compare("equal-volume speed error", peakSpeed, 0, 0.03 * velocityScaleMetersPerSecond, "m/s");
-    compare("material displacement error", peakOffset, 0, 0.08 * initialRadiusMeters, "m");
-    compare("material velocity error", peakVelocity, 0, 0.05 * velocityScaleMetersPerSecond, "m/s");
+    compare("equal-volume radius error", peakRadius, 0, 0.05 * initialRadiusMeters(), "m");
+    compare("equal-volume speed error", peakSpeed, 0, 0.03 * velocityScaleMetersPerSecond(), "m/s");
+    compare("material displacement error", peakOffset, 0, 0.08 * initialRadiusMeters(), "m");
+    compare("material velocity error", peakVelocity, 0, 0.05 * velocityScaleMetersPerSecond(), "m/s");
     compare("mean pressure error", peakPressure, 0, 0.4, "fraction");
-    compare("departure from uniform expansion", peakDistortion, 0, 0.04 * initialRadiusMeters, "m");
-    compare("transverse speed", peakTransverse, 0, 0.025 * velocityScaleMetersPerSecond, "m/s");
-    if (multiplier != 1) {
-        checkTurn(trajectory, multiplier);
-    }
+    compare("departure from uniform expansion", peakDistortion, 0, 0.04 * initialRadiusMeters(), "m");
+    compare("transverse speed", peakTransverse, 0, 0.025 * velocityScaleMetersPerSecond(), "m/s");
+}
+
+void checkSphere(const SphereTrajectory& trajectory, const SphereInventory& inventory) {
+    checkSphereProfiles(trajectory, inventory);
+    checkTurn(trajectory, inventory.pressureMultiplier);
 }
 } // namespace derivean::simulation::test::motionReference

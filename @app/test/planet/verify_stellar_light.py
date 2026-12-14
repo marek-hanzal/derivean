@@ -5,21 +5,24 @@ import json
 import math
 import statistics
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 from boundaries import advance, sample, start
 from restart_archives import Archives
-from restart_storage import load
+from restart_storage import STORAGE_TOOLS, load
 from session import observe
 from voxel_archives import compare, retain
+from voxel_observation import FACES, check_voxel_face
+from voxel_surface import dot, exterior_plane
 from voxel_route import CENTER, leave, pixel, same_view
 from voxel_sites import capture_projection
 
-# Independent Cartesian reference at 5/16. See @engine/test/planetary-light/ReferenceLight.cpp.
-DIRECTION = (0.03790083149418011, -0.9312261432627316, 0.36246571848392556)
-DISTANCE = 153_412_881_058.4659
-FLUX = 1015.0211987620887
+# Independent Cartesian reference at 50 s. See @engine/test/planetary-light/ReferenceLight.cpp.
+DIRECTION = (0.95986627305231031, -0.26134803273982293, -0.10175432983265172)
+DISTANCE = 150_956_337_189.51111
+FLUX = 954.72482318722257
 LONGITUDE = math.atan2(DIRECTION[1], DIRECTION[0])
 LATITUDE = math.asin(DIRECTION[2])
 
@@ -43,7 +46,7 @@ def globe(game, label, longitude, latitude, daylight):
     state = game.call("game_set_view", latitudeRadians=latitude, longitudeRadians=longitude,
                       daylight=daylight, zoom=1, section=False, inspectorVisible=False, screen=CENTER)
     projection = capture_projection(game, state, label, None)
-    return state, projection["centralColors"][0]
+    return state, projection
 
 
 def ready_frame(game, state, label, action):
@@ -94,20 +97,29 @@ def check_day(game, state, entry, globe_day, globe_dark):
     screen = [(width // 2 + 0.5) / width, (height // 2 + 0.5) / height]
     observed = game.call("game_query_local", screen=screen)
     same_view(state, observed, None, "sunward face")
-    assert observed["localTerrain"]["camera"] == camera and observed["collision"]["face"] == "negativeY"
+    for field in ("camera", "towardLight", "starDistanceMeters", "irradianceWattsPerSquareMeter", "directLightOccluded"):
+        assert observed["localTerrain"][field] == entry[field], (field, observed)
+    assert observed["collision"]["status"] == "hit", observed
+    check_voxel_face(observed["collision"], observed["voxel"]["coordinates"])
+    axis, side = divmod(FACES.index(observed["collision"]["face"]), 2)
+    incidence = (2 * side - 1) * DIRECTION[axis]
+    assert incidence > 0, (observed["collision"], DIRECTION)
     texture = observed["voxel"]["texture"]
     emission = texture["emissionAndGloss"][:3]
     gloss = texture["emissionAndGloss"][3]
     reflectance = texture["reflectanceAndRoughness"]
-    # Independent double-precision evaluation on the actual -Y voxel, docs/voxel-render.md.
+    # Independent double-precision evaluation on the actual voxel face, docs/voxel-render.md.
     eye = camera["towardCamera"]
-    alignment = max(0, 2 * DIRECTION[1] * eye[1] - math.fsum(a * b for a, b in zip(DIRECTION, eye)))
+    alignment = max(0, 2 * DIRECTION[axis] * eye[axis] - dot(DIRECTION, eye))
     power = 1 + 127 * (1 - reflectance[3]) ** 2
     highlight = gloss * (power + 2) * alignment ** power / 2
-    reflection = [(highlight + (1 - gloss) * value) * (-DIRECTION[1]) * FLUX / math.pi for value in reflectance[:3]]
-    # S08 grey globe. At the substellar point the triangle and a normal grey face agree to one code.
+    reflection = [(highlight + (1 - gloss) * value) * incidence * FLUX / math.pi for value in reflectance[:3]]
+    # A deformed S01 triangle need not be normal to the substellar ray.
+    surface = globe_day["reading"]
+    (_, normal), _ = exterior_plane(surface["positionMeters"], surface["cornersMeters"])
+    diffuse = max(0, dot(normal, DIRECTION)) * FLUX / (2 * math.pi)
     for actual, expected in ((entry["centralColor"], expected_pixel(emission, reflection)),
-                             (globe_day, expected_pixel(emission, [FLUX / (2 * math.pi)] * 3)),
+                             (globe_day["centralColors"][0], expected_pixel(emission, [diffuse] * 3)),
                              (globe_dark, expected_pixel(emission, [0] * 3))):
         assert max(abs(first - second) for first, second in zip(actual, expected)) <= 1, (actual, expected)
 
@@ -117,18 +129,26 @@ def check_route(game, state, label, baseline):
     for site, longitude, latitude in (("lit", LONGITUDE, LATITUDE), ("night", LONGITUDE + math.pi, -LATITUDE),
                                       ("north", 0, math.pi / 2)):
         name = f"{label}-{site}"
-        _, unlit = globe(game, name + "-emission", longitude, latitude, False)
-        globe_state, lit = globe(game, name, longitude, latitude, True)
+        _, emission = globe(game, name + "-emission", longitude, latitude, False)
+        globe_state, daylight = globe(game, name, longitude, latitude, True)
+        assert emission["reading"] == daylight["reading"], name
+        unlit, lit = emission["centralColors"][0], daylight["centralColors"][0]
         assert sample(globe_state) == sample(state)
         entry = ready_frame(game, globe_state, name + "-local", {"enabled": True})
         if not baseline:
             assert math.dist(DIRECTION, entry["towardLight"]) <= 2e-12, entry
             assert abs(FLUX - entry["irradianceWattsPerSquareMeter"]) <= 5e-10, entry
             assert abs(DISTANCE - entry["starDistanceMeters"]) <= 0.02, entry
-            assert entry["directLightOccluded"] == (site == "night"), entry
+            surface = daylight["reading"]
+            (_, normal), _ = exterior_plane(surface["positionMeters"], surface["cornersMeters"])
+            assert entry["directLightOccluded"] == (dot(normal, DIRECTION) <= 0), (entry, normal)
             if site == "lit":
-                check_day(game, globe_state, entry, lit, unlit)
+                assert not entry["directLightOccluded"], entry
+                check_day(game, globe_state, entry, daylight, unlit)
+            elif site == "night":
+                assert entry["directLightOccluded"], entry
         dark = ready_frame(game, globe_state, name + "-diagnostic", {"daylight": False})
+        assert dark["towardLight"] == entry["towardLight"], dark
         assert dark["irradianceWattsPerSquareMeter"] == 0
         assert "directLightOccluded" not in dark and "starDistanceMeters" not in dark, dark
         if not baseline and site == "night":
@@ -169,10 +189,12 @@ def run(arguments):
     root = arguments.output.resolve()
     root.mkdir(parents=True)
     archives = Archives(root / "home")
-    settings = {"environment": archives.environment}
+    settings = {"environment": archives.environment, "review": arguments.review,
+                "required_tools": (*STORAGE_TOOLS, "game_set_local_view", "game_query_local")}
     binary = arguments.binary.resolve()
     with observe(binary, root / "display", window=not arguments.headless, **settings) as game:
-        state = start(game, count=16, target=5)
+        state = start(game, target=5)
+        assert state["elapsedSeconds"] == "50", state
         before = retain(game, archives, "before", state)
         frame, _, _ = game.capture("initial")
         game.metrics["dimensions"] = [frame["width"], frame["height"]]
@@ -194,7 +216,7 @@ def run(arguments):
             observe_star(game, "restored")
         compare("restart", continuation, retain(game, archives, "replayed", advance(game, restored, 1)))
     with observe(binary, root / "control", render=False, **settings) as control:
-        initial = start(control, count=16, target=2)
+        initial = start(control, target=2)
         paused = advance(control, initial, 3)
         compare("no-display", before, retain(control, archives, "control", paused))
         compare("no-display continuation", continuation, retain(control, archives, "next", advance(control, paused, 1)))
@@ -205,10 +227,13 @@ def run(arguments):
 
 
 if __name__ == "__main__":
+    if not __debug__ or sys.platform != "darwin":
+        raise SystemExit("Use macOS Python without -O.")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--baseline", action="store_true")
+    parser.add_argument("--baseline", action="store_true", help="compare a display baseline with identical S10 physics")
+    parser.add_argument("--review", action="store_true", help="pause after opening the initial PNG")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--fullscreen", action="store_true")
     mode.add_argument("--headless", action="store_true")

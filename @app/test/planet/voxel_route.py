@@ -89,8 +89,7 @@ def route_pass(game, state, site, label, day_seconds, fixed_matter):
     assert math.dist(position, entry["focusMeters"]) <= tolerance, (label, position, entry["focusMeters"])
     if site == "unlit":
         assert not entry["daylight"] and any(entry["centralColor"]), (label, entry)
-        radial = [value - origin for value, origin in zip(position, fixed_matter["centerOfMassMeters"])]
-        assert math.fsum(component * light for component, light in zip(radial, entry["towardLight"])) < 0, (label, entry)
+        assert entry["irradianceWattsPerSquareMeter"] == 0, (label, entry)
     if site == "pole":
         return {"entry": entry}
 

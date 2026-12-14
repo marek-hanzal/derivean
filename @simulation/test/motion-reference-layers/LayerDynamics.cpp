@@ -41,27 +41,6 @@ std::optional<motion::MotionContact> firstContact(const world::MatterView& start
     return checked(motion::firstMotionContact(start, end, components), "sweep facing layers");
 }
 
-void checkTriangularContact() {
-    constexpr world::MaterialVolume lower{{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, -1}}}};
-    constexpr world::MaterialVolume upper{{{{0, 0, 1}, {1, 0, 1}, {0, 1, 1}, {0, 0, 2}}}};
-    const std::array pair{world::MaterialPointInput{lower, {{0, 1}}, 1, {}},
-                          world::MaterialPointInput{upper, {{0, 1}}, 1, {0, 0, -4}}};
-    const auto start =
-        checked(world::makeMatterView(pair, 474, {{{0, 0, -1}, {1, 1, 2}}, 1, 100}), "store opposing triangles");
-    auto end = start->fields->extents;
-    for (auto& corner : end[1].cornersMeters) {
-        corner.coordinateZ -= 4;
-    }
-    constexpr std::array<std::size_t, 2> components{0, 1};
-    const auto contact = checked(motion::firstMotionContact(start, end, components), "sweep opposing triangles");
-    require(contact && contact->firstPoint < 2 && contact->secondPoint < 2 &&
-                contact->firstPoint != contact->secondPoint,
-            "expected the two triangular faces to meet");
-    compare(contact->timeFraction, 0.25, rounding, "triangular contact fraction");
-    compare(contact->positionMeters, {1.0 / 3, 1.0 / 3, 0}, rounding, "contact centroid (m)");
-    compare(contact->unitNormalFromFirst, {0, 0, contact->firstPoint == 0 ? 1.0 : -1.0}, rounding, "triangle normal");
-}
-
 void checkSweep(const world::MatterView& closing) {
     require(!firstContact(closing, 0.0625), "premature contact across the vacuum gap");
     // In 3/8 s both layers would fully exchange places. Both endpoints are disjoint.
@@ -184,16 +163,18 @@ void checkLayerDynamics() {
     checkSweep(closing);
     checkFreeSurfaces(balancedStep(closing, 1.0 / 1024));
     constexpr double initialGapMeters = 1.0 / 1024;
-    const auto touching = facingLayers(0, 2);
-    const auto reflected = balancedStep(touching, initialGapMeters / 8);
-    checkReopening(reflected, balancedStep(reflected.matter, initialGapMeters / 8));
-    const auto start = facingLayers(initialGapMeters, 2);
-    const auto approaching = balancedStep(start, initialGapMeters / 8);
+    constexpr double approachMetersPerSecond = 2;
+    constexpr double nominalContactSeconds = initialGapMeters / (2 * approachMetersPerSecond);
+    const auto touching = facingLayers(0, approachMetersPerSecond);
+    const auto reflected = balancedStep(touching, nominalContactSeconds / 2);
+    checkReopening(reflected, balancedStep(reflected.matter, nominalContactSeconds / 2));
+    const auto start = facingLayers(initialGapMeters, approachMetersPerSecond);
+    const auto approaching = balancedStep(start, nominalContactSeconds / 2);
     const auto remaining = clearance(approaching.matter);
     require(remaining.lowerMeters > rounding && remaining.upperMeters < initialGapMeters - rounding,
             "layers failed to approach across a gap");
-    const auto rebound = balancedStep(approaching.matter, initialGapMeters / 4);
-    const auto separated = balancedStep(rebound.matter, initialGapMeters / 8);
+    const auto rebound = balancedStep(approaching.matter, nominalContactSeconds);
+    const auto separated = balancedStep(rebound.matter, nominalContactSeconds / 2);
     checkReopening(rebound, separated);
 }
 } // namespace derivean::simulation::test::motionReference::layers

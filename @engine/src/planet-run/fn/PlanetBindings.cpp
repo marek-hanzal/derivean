@@ -38,11 +38,15 @@ std::expected<bool, execution::ExecutionFailure> PlanetBindings::repair(
         if (!cut || cut->step || !cut->source || cut->source->matter != matter) {
             return execution::detail::reject(occurrence, "Motion cut lost its initial state");
         }
+        const auto& reason = execution::detail::outputAt<decision>(group.results).value.reason;
         // Match the law's retry bound for a single unchanged interval start.
         if (++consecutiveCuts > 24 || !parameters.remaining.work ||
             history.report.substeps + parameters.pendingIntervals + 2 > derivation.motionLimits.maximumSubsteps) {
-            const auto& reason = execution::detail::outputAt<decision>(group.results).value.reason;
             return execution::detail::reject(occurrence, "Motion subdivision budget exhausted. " + reason);
+        }
+        if (cut->materialLimit) {
+            materialTrials.emplace_back(cut->physical.beginSeconds + cut->physical.durationSeconds,
+                                        execution::ExecutionFailure{occurrence, reason});
         }
         stage = cut->source;
         auto next = parameters;
@@ -64,6 +68,7 @@ std::expected<bool, execution::ExecutionFailure> PlanetBindings::repair(
     if (history.report.substeps) {
         return execution::detail::reject(occurrence, "Cannot assign prior integrated work to newly split owners");
     }
+    materialTrials.clear();
     stage.reset();
     consecutiveCuts = 0;
     if (auto layers = extendPlanetLayers(layerByPoint, changes, matter->fields->extents.size()); !layers) {
@@ -116,6 +121,9 @@ std::expected<void, std::string> PlanetBindings::applyMotion(const motion::Motio
     const auto& root = refinementBinding.parameters->physical;
     if (auto recorded = motion::recordMotion(history, root, derivation.mechanics, *output.value); !recorded) {
         return recorded;
+    }
+    while (!materialTrials.empty() && materialTrials.back().first <= root.beginSeconds + history.coveredSeconds) {
+        materialTrials.pop_back();
     }
     previous = matter;
     // Alias only this completed step. Retaining the source as well would chain all preceding stages.

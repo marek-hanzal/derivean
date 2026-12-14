@@ -23,7 +23,7 @@ void checkDayClock(const Player& player) {
             "hidden destination has focus");
     engine::WorkQueue workers;
     engine::planetRun::PlanetModel model;
-    const auto display = [&](std::optional<simulation::time::ExactSeconds> duration, std::string_view expected) {
+    const auto display = [&](const std::optional<simulation::time::ExactSeconds>& duration, std::string_view expected) {
         frame.status.snapshot = engine::test::planetChecks::checked(
             engine::planetRun::computeBoundary(model, workers, frame.status, {}, duration, !duration));
         player.desktop.updatePlanet(frame);
