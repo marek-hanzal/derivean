@@ -1,4 +1,4 @@
-// 274 lines. Keep CPU registrations and their group selection together to assign each check exactly once.
+// 276 lines. Keep CPU registrations and their group selection together to assign each check exactly once.
 #include "SimulationTestSupport.hpp"
 #include "initial-reference/InitialReferenceTests.hpp"
 #include "isentropic/IsentropicTests.hpp"
@@ -72,6 +72,7 @@ int runSimulationClockRolloverContinuityTests();
 int runSimulationClockTickAndToleranceTests();
 int runSolarCoronaTests();
 int runSolarOrbitTests();
+int runSurfaceRayTests();
 int runSynchronousTidalSpinTests();
 int runTidalClampedFloorContinuityTests();
 int runTidalDeepEpochPrecisionTests();
@@ -145,6 +146,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "simulationClockTicks", .core = runSimulationClockTickAndToleranceTests},
     {.name = "solarCorona", .core = runSolarCoronaTests},
     {.name = "solarOrbit", .integration = runSolarOrbitTests},
+    {.name = "surfaceHeight", .core = runSurfaceRayTests},
     {.name = "synchronousTidalSpin", .core = runSynchronousTidalSpinTests},
     {.name = "thermalLimits", .integration = runThermalLimitsTests},
     {.name = "tidalClampedFloor", .core = runTidalClampedFloorContinuityTests},
