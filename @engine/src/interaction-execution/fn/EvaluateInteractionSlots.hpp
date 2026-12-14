@@ -13,8 +13,7 @@ namespace derivean::engine::interaction {
 // The queue completes one whole batch before the caller can see any slot. Workers only read the frozen
 // requests and write their own slots. The first failing request in input order determines the error.
 template <class Queue, class Request, class Evaluate>
-[[nodiscard]] auto evaluateInteractionSlots(Queue& queue, std::span<const Request> requests,
-                                            const Evaluate& evaluate)
+[[nodiscard]] auto evaluateInteractionSlots(Queue& queue, std::span<const Request> requests, const Evaluate& evaluate)
     -> std::expected<std::vector<typename std::invoke_result_t<const Evaluate&, const Request&>::value_type>,
                      std::string> {
     using Slot = std::invoke_result_t<const Evaluate&, const Request&>;
