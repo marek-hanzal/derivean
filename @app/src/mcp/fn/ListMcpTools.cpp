@@ -8,10 +8,10 @@ using nlohmann::json;
 json definitions() {
     json tools = json::array();
     const auto add = [&](const char* name, const char* description, const json& properties = json::object(),
-                         bool optional = false) {
+                         bool optional = false) -> json& {
         json schema{{"type", "object"}, {"properties", properties}, {"additionalProperties", false}};
-        if (properties.contains("screen")) {
-            schema["not"] = {{"required", {"screen", "positionMeters"}}};
+        if (properties.contains("screen") && properties.contains("positionMeters") && !properties.contains("enabled")) {
+            schema["not"] = {{"required", {"positionMeters", "screen"}}};
         }
         if (properties.contains("layer")) {
             schema["minProperties"] = 1;
@@ -22,6 +22,7 @@ json definitions() {
             }
         }
         tools.push_back({{"name", name}, {"description", description}, {"inputSchema", std::move(schema)}});
+        return tools.back().at("inputSchema");
     };
     const json integer{
         {"oneOf", json::array({{{"type", "string"}, {"pattern", "^(0|[1-9][0-9]{0,19})$"}},
@@ -83,6 +84,34 @@ json definitions() {
         "Edit the player view. Choose a fixed position or normalized screen XY. "
         "Set section true for a cut, false for the globe.",
         selection, true);
+    const json signedInteger{
+        {"oneOf",
+         json::array({{{"type", "string"}, {"pattern", "^(0|-?[1-9][0-9]{0,18})$"}},
+                      {{"type", "integer"}, {"minimum", -9007199254740991LL}, {"maximum", 9007199254740991LL}}})},
+        {"description", "Signed 64-bit index. Use a decimal string for full precision."}};
+    const json voxelCoordinates{{"type", "array"}, {"items", signedInteger}, {"minItems", 3}, {"maxItems", 3}};
+    const json pair{{"type", "array"}, {"items", number}, {"minItems", 2}, {"maxItems", 2}};
+    auto& localView =
+        add("game_set_local_view",
+            "Apply one local terrain action. Use enabled to enter or return to the globe or cut, or enter at "
+            "positionMeters. "
+            "Orbit by horizontal and vertical radians, magnify by zoomFactor, or pan right and up in meters. "
+            "Use screen to select a native voxel, or daylight to change direct sunlight.",
+            {{"enabled", boolean},
+             {"positionMeters", position},
+             {"orbitRadians", pair},
+             {"zoomFactor", {{"type", "number"}, {"exclusiveMinimum", 0}}},
+             {"panMeters", pair},
+             {"daylight", boolean},
+             {"screen", screen}},
+            true);
+    localView["minProperties"] = 1;
+    localView["maxProperties"] = 1;
+    add("game_query_local",
+        "Read voxel and collision results along a normalized viewport ray (default: center), "
+        "or inspect a signed native voxel index within the loaded regions without moving the view.",
+        {{"screen", screen}, {"voxelCoordinates", voxelCoordinates}},
+        true)["not"] = {{"required", {"voxelCoordinates", "screen"}}};
     return {{"tools", std::move(tools)}};
 }
 } // namespace

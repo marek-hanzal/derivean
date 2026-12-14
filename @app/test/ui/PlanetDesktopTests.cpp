@@ -1,4 +1,5 @@
 #include "ui/PlanetDesktopTests.hpp"
+#include "ui/LocalTerrainDesktopTests.hpp"
 #include "ui/PlanetStoragePresentationTests.hpp"
 #include "ui/Player.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
@@ -225,6 +226,7 @@ bool verifyPlanetDesktop(render::device::GraphicsDevice& graphics, const input::
             createPlanet(player);
             checkInputs(player);
             checkSection(player);
+            verifyLocalTerrainDesktop(player);
             checkTime(player);
             checkStorageReceipts(player);
             checkQuitAfterSave(player);
