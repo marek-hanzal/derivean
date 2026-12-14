@@ -5,6 +5,7 @@
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "terrain-detail/TerrainControls.hpp"
 #include "terrain-stream/CheckFlightLight.hpp"
+#include "terrain-stream/CheckFlightRecovery.hpp"
 #include "terrain-stream/CheckFlightReturn.hpp"
 #include "voxel-control/IronMatter.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
@@ -89,6 +90,7 @@ LocalTerrainControl::Frame settle(LocalTerrainControl& terrain, const LocalTerra
 } // namespace
 
 void checkFlightPublication() {
+    checkFlightRecovery(sample(), sample(2), sample(3));
     checkFlightReturn();
     const auto snapshot = sample();
     LocalTerrainControl terrain;

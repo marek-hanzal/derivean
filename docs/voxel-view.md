@@ -162,10 +162,16 @@ remain separate.
 `game_query_local` uses normalized screen coordinates, defaulting to
 the optical center. The full flight ray can report a physical S01
 intersection far outside the loaded voxel region. It makes no claim of
-collision coverage or verified support there. Native picks retain the
-same near point and direction. Their maximum length is the diagonal of
-the local collision box (256√3 m). Coverage can end earlier. A ray that
-exits coverage without a hit reports unavailable. In a window, compare
+collision coverage or verified support there. Intersect the original
+near-to-far ray with each published native region. Extend those boxes by
+one voxel to include closed outer faces in a nonzero segment even for
+grazing rays. Cast from the earliest entry to the last exit, both within
+the collision query limits. Report contact distances from the original
+near point. The optional `nativeRayMinimumDistanceMeters` and
+`nativeRayMaximumDistanceMeters` delimit this segment. An uncovered part
+of the original ray prevents claiming clearance from a miss. See
+[flight selection checks](../@app/test/flight-selection/FlightSelectionTests.cpp)
+in `derivean-flight-selection-tests`. In a window, compare
 `presented.localTerrain.camera` and the captured viewport. The headless
 query uses the completed CPU publication.
 
