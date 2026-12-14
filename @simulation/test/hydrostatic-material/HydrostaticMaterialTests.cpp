@@ -10,6 +10,8 @@
 #include <stdexcept>
 
 namespace derivean::simulation::test {
+void checkHydrostaticCoexistence(int& failures, double pressurePascals, double temperatureKelvin);
+
 namespace {
 using hydrostatic::evaluateMaterial;
 using hydrostatic::evaluateMaterialState;
@@ -152,6 +154,7 @@ int runHydrostaticMaterialTests() {
     const double temperatureKelvin = range->transitionTemperaturesKelvin.back();
     checkShellConstraints(failures, temperatureKelvin);
     checkStoredStates(failures, temperatureKelvin);
+    checkHydrostaticCoexistence(failures, pressurePascals, temperatureKelvin);
     return failures;
 }
 } // namespace derivean::simulation::test

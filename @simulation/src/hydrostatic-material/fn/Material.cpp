@@ -1,4 +1,5 @@
 #include "hydrostatic-material/fn/Material.hpp"
+#include "hydrostatic-material/fn/MeltingPressure.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
@@ -65,6 +66,13 @@ std::expected<ThermodynamicState, ThermodynamicError> evaluateMaterialState(cons
 
 std::expected<MaterialResponse, ThermodynamicError> evaluateMaterial(const MaterialRequest& request) {
     auto state = evaluateMaterialState(request);
+    if (!state && state.error().failure == ThermodynamicFailure::invalidInput) {
+        if (const auto pressure = meltingPressurePascals(request)) {
+            auto constrained = request;
+            constrained.pressurePascals = *pressure;
+            state = evaluateMaterialState(constrained);
+        }
+    }
     if (!state) {
         return std::unexpected(std::move(state.error()));
     }
@@ -75,6 +83,9 @@ std::expected<MaterialResponse, ThermodynamicError> evaluateMaterial(const Mater
         !std::isfinite(response.specificInternalEnergyJoulesPerKilogram)) {
         return std::unexpected(ThermodynamicError{ThermodynamicFailure::numericalFailure,
                                                   "Unrepresentable shell volume in m³/kg or energy in J/kg"});
+    }
+    if (state->pressurePascals != request.pressurePascals) {
+        response.pressurePascals = state->pressurePascals;
     }
     response.differentPhase = differentPhase;
     return response;
