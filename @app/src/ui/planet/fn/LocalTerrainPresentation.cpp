@@ -1,6 +1,8 @@
 #include "ui/planet/fn/LocalTerrainPresentation.hpp"
 #include "planet/schema/PlanetFrame.hpp"
 #include "ui/planet/fn/Elements.hpp"
+#include "voxel-grid/constant/VoxelScale.hpp"
+#include <format>
 
 namespace derivean::application::ui {
 std::string localTerrainStatus(const LocalTerrainFrame& terrain) {
@@ -26,7 +28,9 @@ void displayLocalTerrain(Rml::ElementDocument& document, const PlanetFrame& fram
           : frame.view.section ? "Back to section [Esc]"
                                : "Back to globe [Esc]");
     if (localTerrain) {
-        label(document, "localTerrainStatus", localTerrainStatus(*frame.localTerrain));
+        label(document, "localTerrainStatus",
+              std::format("{} · {:g} m voxels · Esc to return", localTerrainStatus(*frame.localTerrain),
+                          engine::voxelGrid::VoxelEdgeMeters));
     }
 }
 } // namespace derivean::application::ui

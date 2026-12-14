@@ -44,7 +44,7 @@ def verify_local_terrain(client):
     for arguments in ({}, {"enabled": True, "zoomFactor": 2}, {"zoomFactor": 0}, {"zoomFactor": True},
                       {"orbitRadians": [0]}, {"screen": [1.01, 0]}, {"panMeters": [0, None]}):
         client.call("game_set_local_view", arguments, expect_error=True)
-    for coordinate in (2**53, -(2**53), str(2**63), str(-(2**63) - 1), "-0", "-01", "+1", True, 0.25):
+    for coordinate in (2**53, -(2**53), 2**64 - 1, str(2**63), str(-(2**63) - 1), "-0", "-01", "+1", True, 0.25):
         client.call("game_query_local", {"voxelCoordinates": [coordinate, 0, 0]}, expect_error=True)
     client.call("game_query_local", {"screen": [0.5, 0.5], "voxelCoordinates": BORDER}, expect_error=True)
     assert client.call("game_get_state") == initial
@@ -67,8 +67,10 @@ def verify_local_terrain(client):
     assert voxel["status"] == "occupied" and voxel["coordinates"] == query["collision"]["voxelCoordinates"], query
     assert query["collision"]["face"] in voxel["exposedFaces"] and voxel["texture"]["identifier"].isdecimal(), query
     assert client.call("game_query_local", address)["voxel"] == voxel
-    assert client.call("game_set_local_view", {"screen": [0.5, 0.5]})["localTerrain"]["selection"]["voxelCoordinates"] == voxel["coordinates"]
-    assert client.call("game_query", {"positionMeters": initial["view"]["positionMeters"]})["revision"] == initial["revision"]
+    picked = client.call("game_set_local_view", {"screen": [0.5, 0.5]})["localTerrain"]["selection"]
+    assert picked["voxelCoordinates"] == voxel["coordinates"], picked
+    fixed = client.call("game_query", {"positionMeters": initial["view"]["positionMeters"]})
+    assert fixed["revision"] == initial["revision"], fixed
 
     client.call("game_set_local_view", {"orbitRadians": [0.2, -0.5]})
     turned = ready(client, initial)
@@ -82,3 +84,25 @@ def verify_local_terrain(client):
     client.call("game_set_local_view", {"enabled": False})
     assert client.call("game_get_state") == initial
     print("Headless local view, fixed voxel identity, physical ray and separate support passed")
+
+
+def verify_local_frame(client):
+    client.call("game_set_view", {"section": False})
+    boundary = client.call("game_set_view", {"screen": [0.5, 0.5]})
+    client.call("game_set_local_view", {"enabled": True})
+    client.call("game_set_local_view", {"daylight": False})
+    ready(client, boundary)
+    first = client.call("game_screenshot")
+    planet = client.call("game_get_state")["presented"]
+    assert all(planet[key] == first[key] for key in ("frameNumber", "revision", "viewport")), (first, planet)
+    local = first["localTerrain"]
+    assert local["frameMilliseconds"] > 0 and local["appearanceMilliseconds"] >= 0, local
+    assert local["irradianceWattsPerSquareMeter"] == 0 and local["halfResponseWattsPerSquareMeterSteradian"] > 0, local
+    assert planet["localTerrain"] == {key: value for key, value in local.items() if key != "frameMilliseconds"}, planet
+    client.call("game_set_local_view", {"orbitRadians": [0.1, -0.2]})
+    ready(client, boundary)
+    second = client.call("game_screenshot")
+    assert int(second["frameNumber"]) > int(first["frameNumber"]), (first, second)
+    assert second["revision"] == first["revision"], (first, second)
+    assert second["localTerrain"]["camera"]["towardCamera"] != local["camera"]["towardCamera"], second
+    client.call("game_set_local_view", {"enabled": False})

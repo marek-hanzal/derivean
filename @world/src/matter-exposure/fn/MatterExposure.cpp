@@ -121,6 +121,17 @@ double clippedExposure(const ExposedMatterSurface& surface, SpaceBox planetBox, 
     const auto& lower = localBox.lowerMeters;
     const auto& upper = localBox.upperMeters;
     const auto& elevation = surface.heightMeters;
+    const SectionCoordinate minimum{elevation.horizontal > 0 ? lower.*across : upper.*across,
+                                    elevation.vertical > 0 ? lower.*up : upper.*up};
+    const SectionCoordinate maximum{elevation.horizontal > 0 ? upper.*across : lower.*across,
+                                    elevation.vertical > 0 ? upper.*up : lower.*up};
+    const double heightScale = std::abs(elevation.offset) + std::abs(elevation.horizontal) * (upper.*across) +
+                               std::abs(elevation.vertical) * (upper.*up) + upper.*height;
+    const double heightRoundoff = 16 * std::numeric_limits<double>::epsilon() * heightScale;
+    if (sectionValue(elevation, minimum) - upper.*height > heightRoundoff ||
+        lower.*height - sectionValue(elevation, maximum) > heightRoundoff) {
+        return 0;
+    }
     const std::array<SectionInequality, 6> cuts{
         SectionInequality{-(lower.*across), 1, 0, 0},
         {-(lower.*up), 0, 1, 0},
@@ -138,6 +149,15 @@ double clippedExposure(const ExposedMatterSurface& surface, SpaceBox planetBox, 
             }
         }
         area += sectionPolygonArea(clipped);
+    }
+    const double coordinateScale = std::max({upper.coordinateX, upper.coordinateY, upper.coordinateZ});
+    const double boxScale = std::max({upper.coordinateX - lower.coordinateX, upper.coordinateY - lower.coordinateY,
+                                      upper.coordinateZ - lower.coordinateZ});
+    const double smallArea = 64 * std::numeric_limits<double>::epsilon() * coordinateScale * boxScale;
+    // Near a box edge or corner, binary64 projection can both invent and erase a tiny fragment.
+    // The threshold selects the arithmetic and does not remove a positive area.
+    if (area <= smallArea) {
+        return preciseExposedArea(surface, planetBox);
     }
     return area * surface.areaScale;
 }

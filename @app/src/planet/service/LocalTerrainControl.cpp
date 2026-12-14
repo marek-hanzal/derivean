@@ -33,7 +33,14 @@ LocalTerrainControl::Result LocalTerrainControl::enter(const engine::voxelView::
     if (stream_) {
         stream_->deactivate();
     } else {
-        stream_.emplace();
+        try {
+            stream_.emplace();
+        } catch (const std::exception& failure) {
+            camera_.reset();
+            projection_.reset();
+            visibleRegions_.clear();
+            return std::unexpected(failure.what());
+        }
     }
     ++selectionIdentity_;
     clearRequest();
@@ -41,13 +48,15 @@ LocalTerrainControl::Result LocalTerrainControl::enter(const engine::voxelView::
     return {};
 }
 
-LocalTerrainControl::Result LocalTerrainControl::changeCamera(const engine::voxelView::View& camera, SDL_Rect viewport) {
+LocalTerrainControl::Result LocalTerrainControl::changeCamera(const engine::voxelView::View& camera,
+                                                              SDL_Rect viewport) {
     auto projection = engine::voxelView::project(camera, viewport.w, viewport.h);
     if (!projection) {
         return std::unexpected(projection.error());
     }
-    auto regions = engine::voxelStream::regionsCovering(engine::voxelView::visibleBounds(*projection),
-                                                       world::addVectors(camera.surfaceMeters, camera.focusOffsetMeters));
+    auto regions =
+        engine::voxelStream::regionsCovering(engine::voxelView::visibleBounds(*projection),
+                                             world::addVectors(camera.surfaceMeters, camera.focusOffsetMeters));
     if (!regions) {
         return std::unexpected(regions.error());
     }
@@ -97,8 +106,8 @@ void LocalTerrainControl::reset() {
 
 void LocalTerrainControl::observeRequest() {
     const auto candidate = stream_->read();
-    if (!candidate || candidate == observed_ || candidate->selection != selectionIdentity_ ||
-        !requestedSource_ || candidate->source != *requestedSource_) {
+    if (!candidate || candidate == observed_ || candidate->selection != selectionIdentity_ || !requestedSource_ ||
+        candidate->source != *requestedSource_) {
         return;
     }
     observed_ = candidate;

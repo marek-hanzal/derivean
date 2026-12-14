@@ -29,4 +29,5 @@ if __name__ == "__main__":
     verify(executable, "RenderResources.cpp",
            {"shader/" + name: shaders / f"{name}.{extension}"
             for name in ("ui/InterfaceOverlay.vert", "ui/InterfaceOverlay.frag",
-                         "matter/OpaqueSurface.vert", "matter/OpaqueSurface.frag")})
+                         "matter/OpaqueSurface.vert", "matter/OpaqueSurface.frag",
+                         "voxel-render/VoxelTerrain.vert", "voxel-render/VoxelTerrain.frag")})
