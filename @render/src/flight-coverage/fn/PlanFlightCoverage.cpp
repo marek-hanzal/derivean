@@ -1,0 +1,160 @@
+#include "flight-coverage/fn/PlanFlightCoverage.hpp"
+#include "flight-coverage/fn/ProjectCoverage.hpp"
+#include "flight-coverage/fn/VisitTiles.hpp"
+#include "voxel-render/fn/FlightPass.hpp"
+#include <algorithm>
+#include <array>
+#include <limits>
+#include <new>
+
+namespace derivean::render {
+namespace {
+using namespace flightCoverage;
+constexpr auto edge = FlightCoverageBudget::tileEdgePixels;
+constexpr auto scale = FlightCoverageBudget::samplesPerAxis;
+
+void addDepartures(CoverageGrid& grid, const FlightCoveragePlan* previous) {
+    auto& plan = grid.plan;
+    for (const auto& entry : grid.tiles) {
+        plan.currentTiles.push_back(entry.first);
+    }
+    if (!previous || previous->view.revision.runIdentity != plan.view.revision.runIdentity ||
+        previous->view.revision.revision > plan.view.revision.revision) {
+        return;
+    }
+    auto comparable = previous->view;
+    comparable.revision = plan.view.revision;
+    if (comparable != plan.view) {
+        return;
+    }
+    // Only the preceding footprint can request a re-evaluation. On pause keep that
+    // request unchanged. Never reuse sample values, geometry, owners or region indices.
+    const auto& prior =
+        previous->view.revision == plan.view.revision ? previous->departedTiles : previous->currentTiles;
+    const auto count = grid.columns * ((plan.view.viewport.heightPixels - 1) / edge + 1);
+    for (const auto tile : prior) {
+        if (tile < count && grid.tiles.try_emplace(tile).second) {
+            plan.departedTiles.push_back(tile);
+        }
+    }
+}
+
+void publish(CoverageGrid& grid) {
+    auto& plan = grid.plan;
+    const auto& budget = grid.budget;
+    const auto viewport = plan.view.viewport;
+    const auto columns = budget.atlasWidthPixels / scale;
+    const auto rows = budget.atlasHeightPixels / scale;
+    // One open shelf per integer height avoids charging a full 16x16 tile to a
+    // one-pixel feature. Prioritize small current bodies over long strips and
+    // departed footprints. The input map gives each category deterministic ties.
+    std::array<std::uint32_t, edge + 1> shelfTop{}, shelfUsed{};
+    shelfUsed.fill(columns);
+    std::uint32_t usedRows = 0;
+    for (unsigned priority = 0; priority < 3; ++priority) {
+        for (auto& [index, tile] : grid.tiles) {
+            const unsigned category = tile.small ? 0 : tile.footprint.widthPixels ? 1 : 2;
+            if (priority != category || tile.regions.empty()) {
+                // A departed tile with no new matter is already clear in the base pass.
+                continue;
+            }
+            auto [left, top, width, height] = tile.footprint;
+            if (!width) {
+                left = static_cast<std::uint32_t>(index % grid.columns) * edge;
+                top = static_cast<std::uint32_t>(index / grid.columns) * edge;
+                width = std::min(edge, viewport.widthPixels - left);
+                height = std::min(edge, viewport.heightPixels - top);
+            }
+            const bool newShelf = width > columns - shelfUsed[height];
+            if (width > columns || (newShelf && height > rows - usedRows) ||
+                tile.regions.size() > budget.maximumRegionDraws - plan.regionDraws ||
+                tile.triangles > budget.maximumTriangleDraws - plan.triangleDraws) {
+                plan.budgetExceeded = true;
+                plan.budgetExcludedTiles.push_back(index);
+                continue;
+            }
+            if (newShelf) {
+                shelfTop[height] = usedRows;
+                usedRows += height;
+                shelfUsed[height] = 0;
+            }
+            const auto atlasLeft = shelfUsed[height] * scale;
+            const auto atlasTop = shelfTop[height] * scale;
+            shelfUsed[height] += width;
+            std::ranges::sort(tile.regions);
+            plan.rectangles.push_back({{viewport.leftPixels + left, viewport.topPixels + top, width, height},
+                                       {atlasLeft, atlasTop, width * scale, height * scale},
+                                       std::move(tile.regions)});
+            plan.regionDraws += plan.rectangles.back().regionIndices.size();
+            plan.triangleDraws += tile.triangles;
+            plan.samples += width * height * scale * scale;
+        }
+    }
+}
+} // namespace
+
+std::expected<FlightCoveragePlan, std::string> planFlightCoverage(const engine::camera::FlightView& view,
+                                                                  const FlightTerrain& terrain,
+                                                                  const FlightCoverageBudget& budget,
+                                                                  const FlightCoveragePlan* previous) try {
+    using namespace flightCoverage;
+    const auto [left, top, width, height] = view.viewport;
+    constexpr auto maximum = std::numeric_limits<std::uint32_t>::max();
+    if (view.revision != terrain.revision || !width || !height || left > maximum - width || top > maximum - height ||
+        !flightPassCamera(view, view.eyeMeters)) {
+        return std::unexpected("Flight coverage requires a matching view and drawable viewport");
+    }
+    FlightCoveragePlan plan{};
+    plan.view = view;
+    const std::size_t columns = (width - 1) / edge + 1;
+    const auto rows = (height - 1) / edge + 1;
+    if (columns > budget.maximumGridTiles / rows) {
+        plan.incompleteScan = plan.budgetExceeded = true;
+        return plan;
+    }
+    CoverageGrid grid{budget, plan, columns, budget.maximumTileVisits / 2, {}, {}};
+    std::vector<ProjectedRegion> regions;
+    std::vector<ProjectedTriangle> triangles;
+    if (auto result = projectCoverage(grid, terrain, regions, triangles); !result) {
+        return std::unexpected(result.error());
+    }
+    // Reserve half the visits for proving complete overlap. Every unswept
+    // region is masked locally via its conservative bound, even on exhaustion.
+    for (const auto& region : regions) {
+        if (!region.count) {
+            continue;
+        }
+        selectTiles(grid, std::span(triangles).subspan(region.first, region.count));
+        if (plan.tileVisits >= grid.visitLimit) {
+            plan.selectionLimited = plan.budgetExceeded = true;
+            break;
+        }
+    }
+    addDepartures(grid, previous);
+    grid.visitLimit = budget.maximumTileVisits;
+    for (const auto& region : regions) {
+        if (!region.count) {
+            continue;
+        }
+        bindRegions(grid, std::span(triangles).subspan(region.first, region.count));
+        if (plan.tileVisits >= grid.visitLimit) {
+            plan.unscannedRegions.push_back(region.index);
+            plan.budgetExceeded = true;
+            excludeBounds(grid, region.bounds);
+        }
+    }
+    applyExclusions(grid, false);
+    if (!grid.tiles.empty()) {
+        if (auto result = excludeNative(grid, terrain); !result) {
+            return std::unexpected(result.error());
+        }
+        if (!plan.incompleteScan) {
+            applyExclusions(grid, true);
+            publish(grid);
+        }
+    }
+    return plan;
+} catch (const std::bad_alloc&) {
+    return std::unexpected("Unable to allocate flight coverage plan");
+}
+} // namespace derivean::render
