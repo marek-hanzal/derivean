@@ -64,12 +64,15 @@ void checkFlightPublication() {
                 moved->flight->viewport == engine::camera::FlightViewport{4, 5, 1440, 900},
             "motion within native coverage rebuilt products or retained the previous camera");
     camera.eyeMeters.coordinateX += 10;
-    terrain.update(snapshot, viewport, camera);
+    constexpr SDL_Rect smaller{2, 3, 640, 480};
+    terrain.update(snapshot, smaller, camera);
+    auto retained = *moved->flight;
+    retained.viewport = {2, 3, 640, 480};
     const auto waiting = terrain.frame();
-    require(waiting && waiting->phase == LocalTerrainPhase::stale && waiting->flight == moved->flight &&
+    require(waiting && waiting->phase == LocalTerrainPhase::stale && waiting->flight == retained &&
                 waiting->terrain == moved->terrain && waiting->appearance == moved->appearance &&
                 waiting->snapshot == moved->snapshot,
-            "window change exposed an unprepared eye or dropped the last complete flight frame");
+            "flight fallback after a 10 m jump and resize must use the covered eye and viewport (2,3,640,480)");
     const auto arrived = settle(terrain, snapshot, camera);
     require(arrived->terrain != first->terrain && arrived->appearance != first->appearance,
             "new native viewport retained the old region products");
