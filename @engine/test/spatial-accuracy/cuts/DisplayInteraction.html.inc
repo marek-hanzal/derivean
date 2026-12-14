@@ -3,14 +3,14 @@ R"CUTS(<script>
   const fixture = element('fixture');
   const position = element('position');
   const descriptions = {
-    inclined: 'Přerušovaná svislice vyznačuje hranici buněk indexu na X = 1 m. Vrstva má ve směru Z tloušťku 0,05 m na obou stranách.',
+    inclined: 'Přerušovaná svislice vyznačuje hranici buněk indexu na X = 1 m. Vrstva má ve směru Z tloušťku 0,05 m na obou stranách. Uvnitř tělesa je průřez podél Y stejný.',
     gap: 'Mezi vrstvami je ve směru Z mezera 0,50 m (od Z = 0,25 do 0,75 m). Tmavá plocha uvnitř obdélníku je změřené prázdno.',
     sphere: 'Plocha přesného řezu proti kruhu ukazuje odchylku uloženého tvaru v této rovině. Vpravo jsou buňky obarvené podle obsazenosti jejich středů. Přepnutí hustoty mění pouze odhad vpravo.'
   };
   const previous = new Map();
   let cuts = [];
-  function display(dimmer, source) {
-    dimmer.replaceChildren(source.content.cloneNode(true));
+  function display(destination, source) {
+    destination.replaceChildren(source.content.cloneNode(true));
   }
   function paint() {
     const cut = cuts[position.valueAsNumber];
@@ -39,9 +39,7 @@ R"CUTS(<script>
     position.value = previous.get(key) ?? cuts.findIndex((cut) => cut.hasAttribute('data-initial'));
     element('spacing').textContent = `${cuts.length} přímých řezů po 2,5 cm`;
     element('description').textContent = descriptions[key];
-    element('matter-label').textContent = key === 'gap' ? 'Dolní vrstva' : 'Hmota';
     element('thin-legend').hidden = key !== 'inclined';
-    element('upper-legend').hidden = key !== 'gap';
     element('reference-legend').hidden = !sphere;
     element('sampling').hidden = !sphere;
     element('charts').classList.toggle('single', !sphere);

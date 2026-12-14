@@ -19,6 +19,7 @@ using ContactTriangle = std::array<FacePosition, 3>;
 [[nodiscard]] FacePosition twiceContactAreaVector(const ContactPolygon& polygon);
 [[nodiscard]] FacePosition contactCentroid(const ContactPolygon& polygon, const FacePosition& twiceAreaVector);
 [[nodiscard]] Vector3Double unitFaceNormal(const FacePosition& normal);
-void splitContactPolygon(const ContactPolygon& source, const ContactTriangle& cover,
-                         std::vector<ContactPolygon>& covered, std::vector<ContactPolygon>& exposed);
+[[nodiscard]] ContactPolygon intersectContactPolygon(const ContactPolygon& source, const ContactTriangle& cover);
+void subtractContactPolygon(const ContactPolygon& source, const ContactTriangle& cover,
+                            std::vector<ContactPolygon>& exposed);
 } // namespace derivean::world

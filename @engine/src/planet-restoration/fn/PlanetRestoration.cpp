@@ -1,5 +1,6 @@
 #include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "gravity/fn/Gravity.hpp"
+#include "matter-field/fn/MaterialField.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
 #include "planet-restoration/fn/RestoreInventory.hpp"
 #include "planet-run/fn/CheckConfiguration.hpp"
@@ -49,6 +50,9 @@ std::expected<std::vector<std::byte>, std::string> encode(const planetRun::Statu
     }
     const auto& [matter, clock, continuation] = *sample;
     const auto& fields = matter->fields;
+    if (world::hasMaterialFieldGradients(*fields)) {
+        return std::unexpected("Planet archive version 1 cannot preserve spatial material gradients");
+    }
     const auto& [seed, surfaceRefinements, stepCount, initialTarget] = status.configuration;
     if (const auto valid = planetRun::checkConfiguration(status.configuration); !valid) {
         return std::unexpected(valid.error());

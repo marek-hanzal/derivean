@@ -1,8 +1,12 @@
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter-field/fn/MaterialField.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "section/fn/ProjectThermalSurface.hpp"
 #include "section/fn/ThermalColor.hpp"
+#include "thermodynamic-graph/fn/UniformThermodynamicInput.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
+
+#include <algorithm>
 
 namespace derivean::render {
 namespace {
@@ -35,6 +39,9 @@ std::expected<std::vector<SDL_Vertex>, std::string> projectThermalSection(const 
     if (!validViewport(viewport)) {
         return std::unexpected("thermal section requires a finite viewport with positive dimensions");
     }
+    if (simulation::thermal::hasThermodynamicFieldGradients(section.fields->fieldGradients)) {
+        return std::unexpected("Thermal section requires uniform component and internal energy densities");
+    }
     const auto& plane = section.plane;
     const auto normal = world::orientedAreaVector(plane.horizontalSpanMeters, plane.verticalSpanMeters);
     const auto outward = plane.positiveNormalSide ? world::scaleVector(normal, -1) : normal;
@@ -63,6 +70,10 @@ std::expected<std::vector<SDL_Vertex>, std::string> projectSection(const world::
     if (!section.fields || !(viewport.w > 0 && viewport.h > 0)) {
         return std::unexpected("section projection requires a committed reading and positive dimensions");
     }
+    if (std::ranges::contains(section.fields->fieldGradients, world::MaterialFieldQuantity::componentMass,
+                              &world::MaterialFieldGradient::quantity)) {
+        return std::unexpected("Diagnostic section colors require uniform component densities");
+    }
     std::vector<SDL_Vertex> vertices;
     for (const auto& patch : section.patches) {
         const double mass = world::pointProperties(*section.fields, patch.point).massKilograms;
@@ -89,6 +100,9 @@ std::expected<std::vector<SDL_Vertex>, std::string> projectFieldSection(const wo
                                                                         std::span<const SDL_FColor> colorsByPoint) {
     if (section.fields.get() != &fields || colorsByPoint.size() != fields.extents.size()) {
         return std::unexpected("field section needs one color per point of the same committed fields");
+    }
+    if (world::hasMaterialFieldGradients(fields)) {
+        return std::unexpected("Legacy field section colors require homogeneous material fields");
     }
     if (!validViewport(viewport)) {
         return std::unexpected("field section requires a finite viewport with positive dimensions");

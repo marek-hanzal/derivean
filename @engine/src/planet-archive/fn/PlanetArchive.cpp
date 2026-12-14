@@ -117,7 +117,9 @@ std::expected<std::vector<std::byte>, std::string> encodeArchive(const Archive& 
     number::append(bytes, counts->points);
     number::append(bytes, counts->components);
     number::append(bytes, static_cast<std::uint32_t>(continuation.size()));
-    appendArchiveMatter(bytes, *matter, layerByPoint);
+    if (auto appended = appendArchiveMatter(bytes, *matter, layerByPoint); !appended) {
+        return std::unexpected(appended.error());
+    }
     bytes.insert(bytes.end(), continuation.begin(), continuation.end());
     number::append(bytes, checksum(bytes));
     return bytes;

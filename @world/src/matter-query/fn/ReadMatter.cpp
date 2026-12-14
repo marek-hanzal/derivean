@@ -1,6 +1,10 @@
 #include "matter-query/fn/ReadMatter.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter-field/fn/MaterialField.hpp"
+#include "matter-query/fn/IntegrateVolume.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include <algorithm>
+#include <cmath>
 #include <map>
 
 namespace derivean::world {
@@ -8,26 +12,22 @@ SpaceBox planetBox(SpaceBox localBox, Vector3Double localOriginMeters) {
     return {addVectors(localOriginMeters, localBox.lowerMeters), addVectors(localOriginMeters, localBox.upperMeters)};
 }
 
-std::expected<PointReading, std::string> readPosition(const MatterView& view, Vector3Double positionMeters) {
-    if (!view || !finitePosition(positionMeters)) {
-        return std::unexpected("position query requires a committed state and finite coordinates");
-    }
-    const auto& fields = *view->fields;
-    for (const auto point : candidates(*view, {positionMeters, positionMeters})) {
-        if (containsPosition(fields.extents[point], positionMeters)) {
-            return PointReading{view->fields, pointProperties(fields, point)};
-        }
-    }
-    return PointReading{view->fields, std::nullopt};
+namespace {
+bool canIntegrate(const MatterView& view, SpaceBox box) {
+    return view && view->fields && finitePosition(box.lowerMeters) && finitePosition(box.upperMeters) &&
+           box.upperMeters.coordinateX > box.lowerMeters.coordinateX &&
+           box.upperMeters.coordinateY > box.lowerMeters.coordinateY &&
+           box.upperMeters.coordinateZ > box.lowerMeters.coordinateZ;
 }
 
-std::expected<VolumeReading, std::string> readVolume(const MatterView& view, SpaceBox box) {
-    if (!view || !validBox(box)) {
-        return std::unexpected("volume query requires a committed state and a finite positive box");
+std::expected<VolumeReading, std::string> readUniformVolume(const MatterView& view, SpaceBox box) {
+    if (!validBox(box)) {
+        return std::unexpected("query volume exceeds numeric range");
     }
     const auto& fields = *view->fields;
     VolumeReading result;
     result.fields = view->fields;
+    result.box = box;
     result.queryCubicMeters = boxVolume(box);
     CompensatedSum volume, energy, horizontalMomentum, lateralMomentum, verticalMomentum;
     std::map<std::uint32_t, CompensatedSum> masses;
@@ -70,11 +70,67 @@ std::expected<VolumeReading, std::string> readVolume(const MatterView& view, Spa
     return result;
 }
 
+} // namespace
+
+std::expected<VolumeReading, std::string> readVolume(const MatterView& view, SpaceBox box) {
+    if (!canIntegrate(view, box)) {
+        return std::unexpected("volume query requires a committed state and a finite positive box");
+    }
+    if (hasMaterialFieldGradients(*view->fields)) {
+        return integrateVolume(view, box, std::nullopt);
+    }
+    return readUniformVolume(view, box);
+}
+
+std::expected<VolumeReading, std::string> readVolume(const MatterView& view, SpaceBox box,
+                                                     Vector3Double angularMomentumOriginMeters) {
+    if (!canIntegrate(view, box) || !finitePosition(angularMomentumOriginMeters)) {
+        return std::unexpected("volume query requires a committed state, a finite positive box and a finite origin");
+    }
+    return integrateVolume(view, box, angularMomentumOriginMeters);
+}
+
 double totalMassKilograms(const VolumeReading& reading) {
     return componentMassKilograms(reading.components);
 }
 
 double meanDensityKilogramsPerCubicMeter(const VolumeReading& reading) {
     return totalMassKilograms(reading) / reading.queryCubicMeters;
+}
+
+std::optional<double> occupiedMeanDensityKilogramsPerCubicMeter(const VolumeReading& reading) {
+    if (reading.occupiedCubicMeters <= 0) {
+        return std::nullopt;
+    }
+    const auto density = totalMassKilograms(reading) / reading.occupiedCubicMeters;
+    return std::isfinite(density) && density > 0 ? std::optional{density} : std::nullopt;
+}
+
+std::optional<double> massFraction(const VolumeReading& reading, std::uint32_t component) {
+    const double mass = totalMassKilograms(reading);
+    if (mass <= 0 || !std::isfinite(mass)) {
+        return std::nullopt;
+    }
+    const auto found = std::ranges::lower_bound(reading.components, component, {}, &ComponentMass::component);
+    if (found == reading.components.end() || found->component != component) {
+        return 0.0;
+    }
+    const auto fraction = found->kilograms / mass;
+    return fraction != 0 || found->kilograms == 0 ? std::optional{fraction} : std::nullopt;
+}
+
+std::optional<Vector3Double> bulkVelocityMetersPerSecond(const VolumeReading& reading) {
+    const double mass = totalMassKilograms(reading);
+    if (mass <= 0 || !std::isfinite(mass)) {
+        return std::nullopt;
+    }
+    const auto momentum = reading.momentumKilogramMetersPerSecond;
+    const Vector3Double velocity{momentum.coordinateX / mass, momentum.coordinateY / mass, momentum.coordinateZ / mass};
+    if (!finitePosition(velocity) || (momentum.coordinateX != 0 && velocity.coordinateX == 0) ||
+        (momentum.coordinateY != 0 && velocity.coordinateY == 0) ||
+        (momentum.coordinateZ != 0 && velocity.coordinateZ == 0)) {
+        return std::nullopt;
+    }
+    return velocity;
 }
 } // namespace derivean::world

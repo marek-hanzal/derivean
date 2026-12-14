@@ -13,10 +13,10 @@ namespace derivean::world {
     }
     Integer dividend = numerator(squared);
     Integer divisor = denominator(squared);
-    const int difference = static_cast<int>(boost::multiprecision::msb(dividend)) -
-                           static_cast<int>(boost::multiprecision::msb(divisor));
-    const bool belowPower = dividend * powerOfTwo(std::max(-difference, 0)) <
-                            divisor * powerOfTwo(std::max(difference, 0));
+    const int difference =
+        static_cast<int>(boost::multiprecision::msb(dividend)) - static_cast<int>(boost::multiprecision::msb(divisor));
+    const bool belowPower =
+        dividend * powerOfTwo(std::max(-difference, 0)) < divisor * powerOfTwo(std::max(difference, 0));
     const int squareExponent = difference - static_cast<int>(belowPower);
     const int rootExponent = (squareExponent - static_cast<int>(squareExponent < 0)) / 2;
     constexpr int digits = std::numeric_limits<double>::digits;
