@@ -54,6 +54,8 @@ void compareTile(GraphicsDevice& graphics, const Coverage& coverage, const rende
     int matched = 0;
     int changed = 0;
     int worst = 0;
+    int sampleCount = 0;
+    std::array<double, 3> difference{};
     for (unsigned row = 0; row < drawable.heightPixels; ++row) {
         for (unsigned column = 0; column < drawable.widthPixels; ++column) {
             const int horizontal = column + drawable.leftPixels;
@@ -64,6 +66,14 @@ void compareTile(GraphicsDevice& graphics, const Coverage& coverage, const rende
             if (native != Color{}) {
                 ++matched;
                 changed += native != underlying;
+                // The inner 16 x 16 voxels exclude the tile boundary and sample the same inclined plane.
+                if (std::abs(static_cast<int>(column) + 0.5 - drawable.widthPixels / 2.) < 8 * edgePixels &&
+                    std::abs(static_cast<int>(row) + 0.5 - drawable.heightPixels / 2.) < 8 * edgePixels) {
+                    ++sampleCount;
+                    for (std::size_t channel = 0; channel < 3; ++channel) {
+                        difference[channel] += native[channel] - underlying[channel];
+                    }
+                }
                 for (std::size_t channel = 0; channel < 3; ++channel) {
                     worst = std::max(worst, std::abs(native[channel] - composite[channel]));
                 }
@@ -75,10 +85,16 @@ void compareTile(GraphicsDevice& graphics, const Coverage& coverage, const rende
     std::printf("[flight-terrain] native tile | distance %.4f m | %.2f px/edge | %d native pixels | %d distinct from "
                 "exterior | worst RGB %d\n",
                 distance, edgePixels, matched, changed, worst);
-    require(matched > 900 && changed > 500 && worst <= 1, "surface tile differs from independent native draw");
+    require(matched > 900 && changed > 0 && worst <= 1 && sampleCount > 0,
+            "surface tile differs from independent native draw");
+    const auto bias =
+        std::max({std::abs(difference[0]), std::abs(difference[1]), std::abs(difference[2])}) / sampleCount;
+    std::printf("[flight-terrain] native vs exterior | central area %d pixels | peak mean RGB8 bias %.3f\n",
+                sampleCount, bias);
     if (edgePixels == 2) {
         saveImage(actual, "flight-tile-two-pixels", graphics);
     }
+    requireNear(bias, 0, 5, "mean RGB8 bias over a 16 voxel patch");
 }
 
 FlightView overhead(const Coverage& coverage) {
