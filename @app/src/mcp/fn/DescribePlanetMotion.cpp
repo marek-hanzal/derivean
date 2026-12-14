@@ -4,7 +4,6 @@
 #include "mcp/fn/DescribeReading.hpp"
 #include "planet-diagnostics/fn/ReadPlanetMotion.hpp"
 #include "planet-run/schema/Snapshot.hpp"
-#include <cmath>
 
 namespace derivean::application {
 namespace {
@@ -57,15 +56,12 @@ json describeWork(const Snapshot& snapshot) {
     return data;
 }
 
-json describeBalance(const simulation::motion::MotionBalance& balance) {
-    if (!std::isfinite(balance.internalEnergyChangeJoules) || !std::isfinite(balance.kineticEnergyChangeJoules) ||
-        !std::isfinite(balance.potentialEnergyChangeJoules) || !std::isfinite(balance.energyResidualJoules) ||
-        !std::isfinite(balance.energyExchangeJoules) || !std::isfinite(balance.energyAllowanceJoules) ||
-        !world::finitePosition(balance.momentumResidualKilogramMetersPerSecond) ||
-        !world::finitePosition(balance.angularMomentumResidualKilogramSquareMetersPerSecond) ||
-        !world::finitePosition(balance.centerOfMassResidualMeters)) {
-        return unavailableDiagnostic("nonfiniteMotionBalance");
+json describeBalance(const Snapshot& snapshot) {
+    const auto reading = engine::planetDiagnostics::readMotionBalance(snapshot);
+    if (!reading) {
+        return unavailableDiagnostic(reading.error());
     }
+    const auto& balance = *reading;
     return {{"availability", "available"},
             {"scope", "committedMotionBalance"},
             {"internalEnergyChangeJoules", balance.internalEnergyChangeJoules},
@@ -119,7 +115,7 @@ nlohmann::json describeIntervalMotion(const Snapshot& snapshot) {
             {"centerOfMassDisplacementMeters", shift ? coordinates(*shift) : json(nullptr)},
             {"maximumCornerDisplacement", describeDisplacement(interval)},
             {"work", describeWork(snapshot)},
-            {"balance", describeBalance(report.balance)}};
+            {"balance", describeBalance(snapshot)}};
 }
 
 nlohmann::json describeOwnerWork(const Snapshot& snapshot, std::size_t point) {
