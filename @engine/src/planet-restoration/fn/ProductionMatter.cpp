@@ -7,6 +7,7 @@
 #include "motion-balance/fn/IntegrateMotion.hpp"
 #include "thermodynamic-graph/fn/UniformThermodynamicInput.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
+#include <array>
 #include <cmath>
 #include <format>
 #include <limits>
@@ -16,17 +17,26 @@ namespace {
 namespace material = simulation::thermodynamics;
 constexpr simulation::initialPlanet::Parameters initial;
 
-std::expected<void, std::string> checkComponentMass(const world::MaterialFields& fields, double relativeTolerance) {
+std::expected<void, std::string> checkStocks(const world::MaterialFields& fields, std::span<const std::size_t> layers,
+                                             double relativeTolerance) {
+    // S07 assigns different densities to parts of a shell, while preserving the enclosed
+    // masses at q = (i / 4)^3. S08 and motion retain the total of each material lineage.
+    constexpr std::array shares{1, 7, 19, 37};
+    std::array<world::CompensatedSum, shares.size()> totals{};
     world::CompensatedSum iron;
     world::CompensatedSum silicate;
-    for (const auto& [component, kilograms] : fields.components) {
-        if (component == material::ironComponent) {
-            world::accumulate(iron, kilograms);
-        } else if (component == material::forsteriteComponent) {
-            world::accumulate(silicate, kilograms);
-        } else {
-            return std::unexpected(
-                std::format("Unexpected production planet component {} at {} kg", component, kilograms));
+    for (std::size_t point = 0; point < layers.size(); ++point) {
+        auto& layer = totals.at(layers[point]);
+        for (const auto& [component, kilograms] : world::pointComponents(fields, point)) {
+            if (component == material::ironComponent) {
+                world::accumulate(iron, kilograms);
+            } else if (component == material::forsteriteComponent) {
+                world::accumulate(silicate, kilograms);
+            } else {
+                return std::unexpected(
+                    std::format("Unexpected production planet component {} at {} kg", component, kilograms));
+            }
+            world::accumulate(layer, kilograms);
         }
     }
 
@@ -40,6 +50,15 @@ std::expected<void, std::string> checkComponentMass(const world::MaterialFields&
                                            "{:.17g} kg; S07 requires {:.17g} kg and {:.17g} kg within {:.17g} relative",
                                            actualIron, actualSilicate, expectedIron, expectedSilicate,
                                            relativeTolerance));
+    }
+    for (std::size_t layer = 0; layer < totals.size(); ++layer) {
+        const double actual = world::combined(totals[layer]);
+        const double expected = initial.massKilograms * shares[layer] / 64;
+        if (!(std::abs(actual - expected) <= relativeTolerance * expected)) {
+            return std::unexpected(
+                std::format("S07 layer {} retained {:.17g} kg, expected {:.17g} kg within {:.17g} relative", layer,
+                            actual, expected, relativeTolerance));
+        }
     }
     return {};
 }
@@ -65,6 +84,7 @@ std::expected<void, std::string> checkQuietComposition(const world::MaterialFiel
 } // namespace
 
 std::expected<void, std::string> checkProductionMatter(const world::MaterialFields& fields,
+                                                       std::span<const std::size_t> layers,
                                                        std::size_t initialPointCount, double mixingAmplitude) {
     if (simulation::thermal::hasThermodynamicFieldGradients(fields.fieldGradients)) {
         return std::unexpected("Production motion requires uniform component and internal energy densities");
@@ -88,9 +108,7 @@ std::expected<void, std::string> checkProductionMatter(const world::MaterialFiel
     const double restrictionRoundoff = static_cast<double>(fields.extents.size() - initialPointCount) * epsilon;
     const double relativeTolerance =
         simulation::hydrostatic::relativeLayerVolumeTolerance + 32 * epsilon + restrictionRoundoff;
-    // Layer numbers retain origin. S07 prescribes planetary stocks and assigns mass to actual
-    // tetrahedra, so radial sampling coordinates do not prescribe the mass in a layer.
-    if (auto mass = checkComponentMass(fields, relativeTolerance); !mass) {
+    if (auto mass = checkStocks(fields, layers, relativeTolerance); !mass) {
         return mass;
     }
     if (mixingAmplitude == 0) {

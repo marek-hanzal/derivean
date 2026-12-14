@@ -86,7 +86,7 @@ side view. [Batched input checks](../@app/test/map/MapBatch.cpp) cover guide
 width, the resumed pan scale and clearing both depth editors on a run change.
 [Projection checks](../@app/test/map/MarkerChecks.cpp) compare polar and equatorial
 positions with independent center picks and trace a gap between two layers. [Boundary checks](../@app/test/map/MapBoundary.cpp)
-compare two seed 42 runs with 200 initial volumes and 16 steps. They compare
-the encoded physical state before evolution and after steps one and two.
+compare two seed 42 runs with 200 initial volumes and N = 14 415 511 680 000 000.
+They compare the encoded physical state at 0, 10 and 20 s.
 Fresh picks verify the current revision and the identity assigned when a
 saved sample is decoded into a new run.

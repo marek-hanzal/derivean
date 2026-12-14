@@ -77,7 +77,7 @@ ContactPolygon sharedFeature(ContactPolygon first, ContactPolygon second) {
 } // namespace
 
 std::optional<ContactInstant> contactLocation(const CornerPaths& paths, const AxisProjection& projection, int direction,
-                                              double lower, double upper) {
+                                              double lower, const boost::multiprecision::cpp_rational& upper) {
     const auto axis = projection.axis;
     const auto start = rationalCoordinate(lower);
     Fraction time = start;
@@ -85,14 +85,14 @@ std::optional<ContactInstant> contactLocation(const CornerPaths& paths, const Ax
     for (const auto& [edge, values] : projection.distances) {
         const auto& beginning = values.front();
         const auto& end = values.back();
-        if (beginning != 0 && (lower == upper || end.sign() == direction)) {
+        if (beginning != 0 && (start == upper || end.sign() == direction)) {
             continue;
         }
         support[edge[0]] = support[edge[1]] = true;
         if (beginning != 0) {
             // Secant inside a one-spacing bracket. Exact for relative translation.
             const Fraction local{abs(beginning), abs(beginning - end)};
-            time = start + (rationalCoordinate(upper) - start) * local;
+            time = start + (upper - start) * local;
         }
     }
     const auto edgeAt = [&](Edge edge) {
@@ -139,7 +139,8 @@ std::optional<ContactInstant> contactLocation(const CornerPaths& paths, const Ax
             ? contactCentroid(polygon, area)
             : advance(*extremes.first, faceDifference(*extremes.second, *extremes.first), Fraction{1, 2});
     const auto unit = unitFaceNormal(normal);
-    return ContactInstant{time == rationalCoordinate(upper) ? upper : lower,
+    const double rounded = roundRationalToBinary64(time);
+    return ContactInstant{time == rationalCoordinate(rounded) ? rounded : lower,
                           center,
                           std::move(polygon),
                           {unit.coordinateX * direction, unit.coordinateY * direction, unit.coordinateZ * direction},

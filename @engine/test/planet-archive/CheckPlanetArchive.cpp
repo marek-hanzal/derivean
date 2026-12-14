@@ -1,11 +1,11 @@
 #include "CheckPlanetArchive.hpp"
+#include "ArchiveFault.hpp"
 #include "matter-field/fn/MaterialField.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "planet-archive/fn/ExactTime.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include <bit>
-#include <boost/crc.hpp>
 #include <cstdio>
 #include <limits>
 #include <stdexcept>
@@ -103,20 +103,9 @@ void checkMaterial(const world::MaterialFields& expected, const world::MaterialF
             "restored 1/6 m³ affine tetrahedron: expected 4800 kg/m³ at the centroid and 4836 kg/m³ at the peak");
 }
 
-void writeUnsigned(std::vector<std::byte>& bytes, std::size_t offset, std::uint64_t integer, std::size_t length) {
-    for (std::size_t index = 0; index < length; ++index) {
-        bytes.at(offset + index) = static_cast<std::byte>((integer >> (8u * index)) & 0xFFu);
-    }
-}
-
-void seal(std::vector<std::byte>& bytes) {
-    const auto offset = bytes.size() - 4;
-    boost::crc_32_type checksum;
-    checksum.process_bytes(bytes.data(), offset);
-    writeUnsigned(bytes, offset, checksum.checksum(), 4);
-}
-
 void checkRejection(const std::vector<std::byte>& original) {
+    using archiveFault::seal;
+    using archiveFault::writeUnsigned;
     for (std::size_t count = 0; count < original.size(); ++count) {
         require(!decodeArchive(std::span(original).first(count)), "truncated archive accepted");
     }

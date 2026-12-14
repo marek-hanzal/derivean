@@ -133,9 +133,39 @@ Keep the last published boundary and its cursor on rejection. Record the
 attempted location, time and reason from `game_get_state.error` separately.
 A shorter observation interval cannot establish long-term stability.
 
+### Reading the revised initial state
+
+At `45c33794` on macOS arm64, the CPU check read every occupied volume at
+revision 1 and 0 s. Use [the S07 solve](../@simulation/src/initial-equilibrium/fn/Solve.cpp)
+with default parameters, four shells, zero margin and `surfaceRefinements` 0 or 1.
+Assemble the private S01 fields at revision 0. Run `recoverMaterial` and
+[redistribute](../@engine/src/seeded-planet/fn/Redistribute.hpp) before assembling
+the revision 1 fields. Verify the exchange, call `recoverMotionMaterial` and
+measure the equal-volume sphere. Its radius rounded to 6,307,097.577 m at both
+resolutions.
+
+| Volumes | Seed | Mixing amplitude | Pressure range in GPa | Iron mass percentage range |
+| ---: | ---: | ---: | ---: | ---: |
+| 200 | 42 | 0 | 15.5205–151.1697 | 30.0000–30.0000 |
+| 200 | 42 | 0.01 | 15.5144–151.2266 | 29.9219–30.0884 |
+| 200 | 43 | 0.01 | 15.5156–151.1517 | 29.8401–30.1174 |
+| 800 | 42 | 0 | 15.5205–151.1697 | 30.0000–30.0000 |
+| 800 | 42 | 0.01 | 15.5140–151.2264 | 29.9167–30.1071 |
+| 800 | 43 | 0.01 | 15.5129–151.2106 | 29.8113–30.1447 |
+
+The diagnostic pressure extrema matched the S04 column exactly. For each
+owner at its centroid, the JSON values from `describeReading` matched S01
+energy, component masses and mass fractions, S04 pressure, temperature and
+density, and the measured reference radius. The table rounds the ranges
+after comparison. For each configuration, repeating the diagnostic read
+produced the same JSON object. The isolated check omitted S05 and the
+motion report. Potential energy, acceleration and interval work were unavailable.
+This check covers the initial data path through the JSON builders. It excludes
+socket transport and evolution.
+
 ### Historical pressure limit control
 
-At `588e5bbf`, the [standalone motion control](motion-state.md#reproduction-on-a-moving-planet)
+At `588e5bbf`, the [standalone motion control](motion-state.md#historical-s07-and-s08-planet-measurements)
 used seed 42, 200 initial volumes, mixing amplitude 0.01 and 100 s per call.
 The first call covered 100 s in seven substeps. The second failed at point 3
 near 110.842 s at the S04 pressure limit of 170 GPa. This time belongs to

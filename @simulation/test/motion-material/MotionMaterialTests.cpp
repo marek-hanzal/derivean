@@ -1,6 +1,7 @@
 #include "SimulationTestSupport.hpp"
 #include "isentropic/fn/Isentropic.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "motion-material/AdiabaticChecks.hpp"
 #include "planet-motion/fn/RecoverMotionMaterial.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
@@ -43,16 +44,9 @@ motion::MotionMaterial equilibrate(int& failures, const world::MaterialFields& f
 // difference is independent of the production isentropic pressure probes.
 double compressionSpeed(std::span<const world::ComponentMass> masses, std::span<const ComponentLaw> laws,
                         const ThermodynamicState& state, double strain) {
-    const double change = state.volumeCubicMeters * strain;
-    const auto displaced = [&](double increase) {
-        return recoverFromVolumeAndEnergy(masses, laws, state.volumeCubicMeters + increase,
-                                          state.internalEnergyJoules - state.pressurePascals * increase)
-            .value();
-    };
-    const auto compressed = displaced(-change);
-    const auto expanded = displaced(change);
-    return std::sqrt((compressed.pressurePascals - expanded.pressurePascals) /
-                     (compressed.densityKilogramsPerCubicMeter - expanded.densityKilogramsPerCubicMeter));
+    const auto compressed = adiabatic::displace(masses, laws, state, -strain).value();
+    const auto expanded = adiabatic::displace(masses, laws, state, strain).value();
+    return adiabatic::signal(compressed, expanded);
 }
 
 double compareCompression(int& failures, std::span<const world::ComponentMass> components,
@@ -64,13 +58,7 @@ double compareCompression(int& failures, std::span<const world::ComponentMass> c
     }
     const auto label = std::format("Compression at {} Pa, {} K and {} kg/m³", state.pressurePascals,
                                    state.temperatureKelvin, state.densityKilogramsPerCubicMeter);
-    const auto& actual = result.states.front();
-    requireSimulationNear(failures, label.c_str(), actual.pressurePascals, state.pressurePascals, .05, "Pa");
-    requireSimulationNear(failures, label.c_str(), actual.temperatureKelvin, state.temperatureKelvin, 1.e-6, "K");
-    for (std::size_t index = 0; index < state.components.size(); ++index) {
-        requireSimulationNear(failures, label.c_str(), actual.components[index].liquidMassKilograms,
-                              state.components[index].liquidMassKilograms, 1.e-10, "kg liquid");
-    }
+    adiabatic::checkState(failures, result.states.front(), state);
     const auto coarse = compressionSpeed(components, laws, state, 0x1p-19);
     const auto fine = compressionSpeed(components, laws, state, 0x1p-20);
     const auto signal = result.soundSpeedMetersPerSecond.front();
@@ -137,19 +125,7 @@ void checkPhaseBoundary(int& failures, std::span<const ComponentLaw> laws) {
     for (double offset : {-.01, 0., .01}) {
         const auto state = evaluateAtPressureAndTemperature(masses, laws, pressure, liquidus + offset).value();
         const auto result = equilibrate(failures, parcel(masses, state.volumeCubicMeters, state.internalEnergyJoules));
-        if (result.states.empty()) {
-            continue;
-        }
-        double maximum = 0;
-        for (double difference : {-2000., 2000.}) {
-            const auto other = evaluateAtPressureAndEntropy(masses, laws, pressure + difference,
-                                                            state.specificEntropyJoulesPerKilogramKelvin)
-                                   .value();
-            maximum = std::max(maximum, std::sqrt(difference / (other.densityKilogramsPerCubicMeter -
-                                                                state.densityKilogramsPerCubicMeter)));
-        }
-        requireSimulationNear(failures, std::format("One-sided signal at 24 GPa and {} K", liquidus + offset).c_str(),
-                              result.soundSpeedMetersPerSecond.front(), maximum, .05, "m/s");
+        adiabatic::checkOneSided(failures, masses, laws, state, result, {-1., 1.});
     }
 
     // Fixed three-state inventory from the historical S08 case in docs/motion-state.md.
@@ -190,6 +166,7 @@ void checkRejections(int& failures, std::span<const ComponentLaw> laws) {
         evaluateAtPressureAndEntropy(masses, laws, 170e9, reference.specificEntropyJoulesPerKilogramKelvin).value();
     fields = parcel(masses, edge.volumeCubicMeters, edge.internalEnergyJoules);
     const auto initial = equilibrate(failures, fields);
+    adiabatic::checkOneSided(failures, masses, laws, edge, initial, {1.});
     fields.fieldGradientRanges = {{0, 0, 1}};
     fields.fieldGradients = {{world::MaterialFieldQuantity::momentumX, 0, {1, 2, 3}}};
     const auto repeated = equilibrate(failures, fields);

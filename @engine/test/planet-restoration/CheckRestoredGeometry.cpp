@@ -1,4 +1,5 @@
 #include "CheckRestoredGeometry.hpp"
+#include "material-bisection/fn/BisectMaterialVolume.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-contact/fn/ReadMatterContacts.hpp"
 #include "matter-field/fn/MaterialField.hpp"
@@ -8,12 +9,17 @@
 #include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "planet-restoration/fn/RestoreInventory.hpp"
 #include "planet-run/RunExpectations.hpp"
+#include "planet-run/fn/RefinedPlanetLayers.hpp"
+#include "refinement-graph/fn/RestrictRefinementOwners.hpp"
 #include "spatial-accuracy/remap/ShiftedTetrahedra.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/Mixture.hpp"
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdio>
+#include <optional>
 
 namespace derivean::engine::test {
 namespace {
@@ -95,7 +101,59 @@ void checkMixedSubdivision() {
         }
     }
 }
+
+std::optional<world::Vector3Double> splitLocation(const world::MaterialVolume& owner) {
+    const auto children = world::bisectMaterialVolume(owner, {1, 1, 1});
+    if (!children) {
+        return {};
+    }
+    const auto& child = children->front().cornersMeters;
+    const auto difference = std::ranges::mismatch(child, owner.cornersMeters);
+    require(difference.in1 != child.end(), "bisection did not insert an edge point");
+    return *difference.in1;
+}
+
+std::vector<std::uint32_t> commonEdgeOwners(const world::MatterView& matter) {
+    // Select a conforming fan on the actual moving supports. The longest representable edge
+    // can change when a pressure or gravity correction moves the same tetrahedron.
+    const auto& volumes = matter->fields->extents;
+    for (const auto& volume : volumes) {
+        const auto middle = splitLocation(volume);
+        if (!middle) {
+            continue;
+        }
+        const world::SpaceBox region{*middle, *middle};
+        auto owners = world::closedCandidates(*matter, region);
+        planetChecks::accept(simulation::refinement::restrictRefinementOwners(matter, region, owners));
+        if (owners.size() > 1 && std::ranges::all_of(owners, [&](std::uint32_t owner) {
+                return splitLocation(volumes.at(owner)) == middle;
+            })) {
+            return owners;
+        }
+    }
+    throw std::runtime_error("moving S07 control has no conforming edge for S09e");
+}
+
 } // namespace
+
+void checkRefinedRestore(const planetRun::Status& source) {
+    // An independent archive control at the accepted k = 1 instant. The original run stays immutable.
+    const auto& matter = source.snapshot->sample->matter;
+    const auto owners = commonEdgeOwners(matter);
+    const auto refined = checked(world::refineMatter(matter, owners));
+    const auto count = refined.matter->fields->extents.size();
+    require(count == matter->fields->extents.size() + owners.size() && refined.work.parentsSplit == owners.size(),
+            "S09e did not bisect every owner of a shared edge");
+    auto archive = checked(planetArchive::decodeArchive(checked(planetRestoration::encode(source))));
+    archive.matter = refined.matter->fields;
+    planetChecks::accept(planetRun::extendPlanetLayers(archive.layerByPoint, refined.changes, count));
+    const auto restored = checked(planetRestoration::decode(checked(planetArchive::encodeArchive(archive)), 3, 1));
+    archive.metadata.originRunIdentity = restored.runIdentity;
+    require(checked(planetRestoration::encode(restored)) == checked(planetArchive::encodeArchive(archive)),
+            "S09e restoration changed a moving child, layer, field or clock");
+    std::printf("S10 | %zu moving owners at 10 s, S09e bisected %zu, restored %zu with exact layer and field bits\n",
+                matter->fields->extents.size(), owners.size(), count);
+}
 
 void checkRestoredGeometry() {
     checkMixedSubdivision();
