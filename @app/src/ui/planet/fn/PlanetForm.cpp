@@ -12,7 +12,8 @@ constexpr std::array resolutions{"coarse", "standard", "fine"};
 
 std::string ageLabel(const engine::planetRun::ExactYears& years) {
     if (denominator(years) != 1) {
-        const double rounded = years.convert_to<double>();
+        // Preview only. The exact Deep Time ratio has a 64-bit step count as its largest denominator.
+        const double rounded = numerator(years).convert_to<double>() / denominator(years).convert_to<double>();
         return rounded < 0.001 ? std::format("≈ {:.3g} yr", rounded) : std::format("≈ {:.3f} yr", rounded);
     }
     auto digits = numerator(years).str();
@@ -24,12 +25,11 @@ std::string ageLabel(const engine::planetRun::ExactYears& years) {
 
 std::expected<std::uint64_t, std::string> readWholeNumber(std::string_view text, std::string_view name) {
     std::uint64_t value = 0;
-    const auto end = text.data() + text.size();
-    const auto parsed = std::from_chars(text.data(), end, value);
+    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
     if (parsed.ec == std::errc::result_out_of_range) {
         return std::unexpected(std::format("{} cannot exceed 18446744073709551615.", name));
     }
-    if (parsed.ec != std::errc{} || parsed.ptr != end) {
+    if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size()) {
         return std::unexpected(std::format("{} must be a whole number using digits 0–9.", name));
     }
     return value;
@@ -37,9 +37,8 @@ std::expected<std::uint64_t, std::string> readWholeNumber(std::string_view text,
 
 std::expected<double, std::string> readDepth(std::string_view text) {
     double depth = 0;
-    const auto end = text.data() + text.size();
-    const auto parsed = std::from_chars(text.data(), end, depth);
-    if (parsed.ec != std::errc{} || parsed.ptr != end || !std::isfinite(depth) || depth < 0) {
+    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), depth);
+    if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || !std::isfinite(depth) || depth < 0) {
         return std::unexpected("Enter a non-negative depth in meters.");
     }
     return depth;

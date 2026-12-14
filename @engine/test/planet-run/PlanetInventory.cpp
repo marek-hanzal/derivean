@@ -1,5 +1,7 @@
 #include "PlanetInventory.hpp"
 #include "RunExpectations.hpp"
+#include "planet-run/schema/PlanetModel.hpp"
+#include "planet-view/fn/PlanetView.hpp"
 #include "seeded-planet/Gravity.hpp"
 #include "seeded-planet/Study.hpp"
 #include "seeded-planet/fn/InitializePlanet.hpp"
@@ -40,7 +42,8 @@ planetRun::Snapshot seededReference(Configuration configuration) {
             std::move(initial->material),
             std::move(initial->mechanics),
             std::move(initial->layerByPoint),
-            reference};
+            reference,
+            initial->version};
 }
 
 void compareInventory(const planetRun::Snapshot& snapshot, const planetRun::Snapshot& reference, unsigned refinements,
@@ -48,9 +51,12 @@ void compareInventory(const planetRun::Snapshot& snapshot, const planetRun::Snap
     const auto& current = *snapshot.sample->matter;
     const auto& original = *reference.sample->matter;
     const auto count = std::array<std::size_t, 3>{200, 800, 3200}.at(refinements);
-    require(current.fields->extents.size() == count && snapshot.material.size() == count &&
-                snapshot.layerByPoint.size() == count && snapshot.mechanics.volumes.size() == count &&
-                snapshot.mechanics.field && snapshot.mechanics.field->fields == current.fields &&
+    require(snapshot.version == reference.version && snapshot.version == simulation::initialMixing::algorithmVersion,
+            "planet changed the S08 mixing algorithm version");
+    require(snapshot.material.belongsTo(current.fields) && current.fields->extents.size() == count &&
+                snapshot.material.size() == count && snapshot.layerByPoint.size() == count &&
+                snapshot.mechanics.volumes.size() == count && snapshot.mechanics.field &&
+                snapshot.mechanics.field->fields == current.fields &&
                 snapshot.mechanics.field->massesKilograms.size() == count &&
                 snapshot.reference.fields == current.fields,
             std::format("expected {} complete S01/S04/S05 points for refinement {}", count, refinements));
@@ -78,6 +84,54 @@ void compareInventory(const planetRun::Snapshot& snapshot, const planetRun::Snap
     compare(balance.silicateMassKilograms, baseline.silicateMassKilograms, "Mg2SiO4 kg");
     compare(balance.internalEnergyJoules, baseline.internalEnergyJoules, "internal J");
     compare(balance.gravitationalEnergyJoules, baseline.gravitationalEnergyJoules, "gravity J");
+}
+
+void checkForeignColumns(const planetRun::Snapshot& snapshot, const planetRun::Snapshot& foreign) {
+    const auto& original = *snapshot.sample;
+    const auto& other = *foreign.sample;
+    require(original.time == other.time && original.matter->fields->revision == other.matter->fields->revision &&
+                original.matter->fields->components != other.matter->fields->components &&
+                original.matter->fields->internalEnergyJoules != other.matter->fields->internalEnergyJoules,
+            "cross-run control needs distinct seeds on the same boundary");
+    const auto prepared = simulation::time::prepareDeepTimeSample(original.time).value();
+    WorkQueue queue{2};
+    const auto rejectMixed = [&](std::string_view column, auto replace) {
+        auto mixed = snapshot;
+        replace(mixed);
+        const auto candidate = planetRun::PlanetModel::advance(mixed, prepared, queue);
+        require(!candidate && !candidate.error().empty(),
+                std::format("step {} accepted foreign {}", original.time.step, column));
+        const planetView::Source source{mixed.sample->matter, mixed.material, mixed.mechanics, mixed.reference};
+        require(!planetView::project(source, {}, 1), std::format("projection accepted foreign {}", column));
+    };
+    rejectMixed("S05 gravity", [&](auto& mixed) {
+        mixed.mechanics = foreign.mechanics;
+    });
+    rejectMixed("S04 material", [&](auto& mixed) {
+        mixed.material = foreign.material;
+    });
+    const auto rejectState = [&](std::string_view column, auto replace) {
+        planetRun::MaterialColumn::States altered(snapshot.material.begin(), snapshot.material.end());
+        replace(altered.back());
+        const planetView::Source source{original.matter, altered, snapshot.mechanics, snapshot.reference};
+        require(!planetView::project(source, {}, 1), std::format("projection accepted foreign {}", column));
+        try {
+            const planetRun::MaterialColumn invalid{original.matter->fields, std::move(altered)};
+        } catch (const std::invalid_argument&) {
+            return;
+        }
+        throw std::runtime_error(std::format("bound foreign {} to the original S01 fields", column));
+    };
+    rejectState("S04 energy", [&](auto& state) {
+        state.internalEnergyJoules = other.matter->fields->internalEnergyJoules.back();
+    });
+    rejectState("S04 phases", [&](auto& state) {
+        state.components = foreign.material.back().components;
+    });
+    const auto valid = checked(planetRun::PlanetModel::advance(snapshot, prepared, queue));
+    require(valid->sample->time == prepared.after && valid->runIdentity == snapshot.runIdentity,
+            "valid retry lost the original run or clock");
+    compareInventory(*valid, snapshot, 0, original.matter->fields->revision + 1);
 }
 
 void printInventory(const planetRun::Snapshot& snapshot, Configuration configuration) {

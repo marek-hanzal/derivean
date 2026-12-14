@@ -48,7 +48,7 @@ class DiagnosticHud final : public Rml::EventListener {
     }
 
     [[nodiscard]] bool inspectorVisible() const noexcept {
-        return inspectorVisible_;
+        return inspectorVisible_ && !helpVisible_ && !(setupVisible_ && displayedRun_);
     }
 
     [[nodiscard]] bool setupVisible() const noexcept {

@@ -23,7 +23,7 @@ SDL_Rect planetViewport(std::uint32_t widthPixels, std::uint32_t heightPixels, f
 
 SDL_Rect DiagnosticHud::planetViewport() const noexcept {
     return ui::planetViewport(viewportWidthPixels_, viewportHeightPixels_, displayDensityScale_,
-                              planet_ ? planet_->inspectorVisible() : inspectorVisible_);
+                              helpVisible_ || (planet_ ? planet_->inspectorVisible() : inspectorVisible_));
 }
 
 } // namespace derivean::application::ui

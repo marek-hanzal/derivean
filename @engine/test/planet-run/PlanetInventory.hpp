@@ -6,5 +6,6 @@ namespace derivean::engine::test::planetChecks {
 planetRun::Snapshot seededReference(planetRun::Configuration configuration);
 void compareInventory(const planetRun::Snapshot& snapshot, const planetRun::Snapshot& reference, unsigned refinements,
                       std::uint64_t revision);
+void checkForeignColumns(const planetRun::Snapshot& snapshot, const planetRun::Snapshot& foreign);
 void printInventory(const planetRun::Snapshot& snapshot, planetRun::Configuration configuration);
 } // namespace derivean::engine::test::planetChecks

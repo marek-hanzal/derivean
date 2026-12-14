@@ -46,6 +46,8 @@ Compare them on the same instance before comparing readings.
 - `runIdentity`, `revision`, `step`, `stepCount`, `timeMode` (`deepTime` or `dayTime`),
   `elapsedSeconds` and `ageYears` identify the committed sample.
 - `worldAvailable` is true. `pointCount` counts actual material volumes.
+  Record `seed` together with `initializationVersion`, the numeric mixing algorithm
+  version retained by this run. It is absent until a committed snapshot exists.
   `view` describes the camera and selection. `targetStep` is the requested boundary.
   The state also totals `massKilograms` and `internalEnergyJoules` over the entire inventory.
 - A state may contain `presented` for the last submitted frame of this run.
@@ -84,7 +86,10 @@ site. Picking within the cut keeps its plane. Both zoom controls range from 0.25
 Returning to the globe with `section: false` keeps the globe camera.
 
 For an open cut, `view.sectionRight` and `view.sectionUp` give its two unit axes in
-planet coordinates, pointing right and up on the image. These are read-only outputs.
-The plane passes through the center of mass. Compare both axes when matching views
-across screenshots, states and queries. The angle alone cannot identify the plane.
-Reapplying the current angle keeps both axes, including after an off-center pick.
+planet coordinates, pointing right and up on the image. The read-only
+`view.sectionOffsetMeters: [horizontal, vertical]` locates the image center relative
+to the center of mass along these axes. A positive vertical offset points up.
+Compare both axes and this offset when matching views across screenshots, states
+and queries. The angle alone cannot identify the plane. Reapplying the current
+angle keeps both axes, including after an off-center pick. Unit zoom restores
+the centered view with offset `[0,0]`.

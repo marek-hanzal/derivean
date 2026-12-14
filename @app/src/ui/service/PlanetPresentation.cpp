@@ -42,8 +42,6 @@ void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame) {
     const auto count = status.configuration.stepCount;
     label(document, "phase", phaseLabel(status));
     label(document, "step", std::format("Step {} / {}", time ? std::to_string(time->step) : "—", count));
-    label(document, "age", time ? ageLabel(engine::planetRun::ageYears(*time)) : "Age pending");
-    label(document, "goal", std::format("Target {}", status.targetStep));
     element(document, "elapsed").SetProperty("width", time ? percentage(time->step, count) : "0%");
     element(document, "timeline").SetClass("long", count > 99999999);
     const bool waiting = status.phase == Phase::pauseRequested;
@@ -52,11 +50,16 @@ void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame) {
     const bool finished = time && time->step == count;
     const bool day = time && time->mode == simulation::time::TimeMode::DayTime;
     if (day) {
-        const auto boundary = simulation::time::deepTimeBoundary(count, count);
-        if (boundary) {
-            const auto elapsed = time->elapsedSeconds - boundary->elapsedSeconds;
-            label(document, "goal", std::format("+{:.8g} s", elapsed.convert_to<double>()));
-        }
+        const auto boundary = simulation::time::deepTimeBoundary(count, count).value();
+        const simulation::time::ExactSeconds elapsed = time->elapsedSeconds - boundary.elapsedSeconds;
+        // A second is smaller than the precision of a floating-point age at the Deep Time boundary.
+        label(document, "age", ageLabel(engine::planetRun::ageYears(boundary)));
+        const auto seconds = elapsed.str();
+        label(document, "goal",
+              seconds.size() <= 21 ? "+" + seconds + " s" : std::format("+≈{:.10g} s", elapsed.convert_to<double>()));
+    } else {
+        label(document, "age", time ? ageLabel(engine::planetRun::ageYears(*time)) : "Age pending");
+        label(document, "goal", std::format("Target {}", status.targetStep));
     }
     show(document, "targetControls", !finished);
     show(document, "enterDayTime", finished && !day && stopped);
@@ -89,7 +92,7 @@ void DiagnosticHud::updateLayout() {
     // On square and portrait views keep the scale away from the selectable material.
     auto& legend = element(document, "legend");
     auto& owner =
-        inspectorVisible_ && viewport.w < 840 * displayDensityScale_ ? element(document, "inspection") : stage;
+        inspectorVisible() && viewport.w < 840 * displayDensityScale_ ? element(document, "inspection") : stage;
     if (legend.GetParentNode() != &owner) {
         auto* next = &owner == &stage ? &element(document, "feedback") : &element(document, "depthControls");
         owner.InsertBefore(legend.GetParentNode()->RemoveChild(&legend), next);
@@ -97,6 +100,7 @@ void DiagnosticHud::updateLayout() {
     show(document, "actions", interactive_);
     show(document, "setup", setupVisible_);
     show(document, "guide", helpVisible_);
+    show(document, "shade", helpVisible_);
     show(document, "newPlanet", !setupVisible_);
     show(document, "identity", !setupVisible_ && displayedRun_);
     show(document, "stage", !setupVisible_);
@@ -104,13 +108,13 @@ void DiagnosticHud::updateLayout() {
     show(document, "navigation", globeAvailable_ && interactive_);
     show(document, "timeline", !setupVisible_ && displayedRun_);
     show(document, "transport", interactive_);
-    show(document, "details", inspectorVisible_ && !helpVisible_ && !setupVisible_);
-    show(document, "setupSystem", inspectorVisible_ && !helpVisible_ && !displayedRun_);
+    show(document, "details", inspectorVisible() && !setupVisible_);
+    show(document, "setupSystem", inspectorVisible() && !displayedRun_);
     element(document, "guide").SetClass("setupDetails", setupVisible_);
     show(document, "inspection", globeAvailable_);
     show(document, "inspect", !setupVisible_ || !displayedRun_);
     element(document, "details").SetClass("setupDetails", !displayedRun_);
-    element(document, "inspect").SetClass("chosen", inspectorVisible_ && !helpVisible_);
+    element(document, "inspect").SetClass("chosen", inspectorVisible());
     element(document, "help").SetClass("chosen", helpVisible_);
     label(document, "inspect", globeAvailable_ ? "Inspector   [I]" : "System   [I]");
     if (!globeAvailable_) {
@@ -142,7 +146,13 @@ void DiagnosticHud::showHelp(bool visible) {
 }
 
 void DiagnosticHud::updateFeedback() {
-    const auto message = calculationError_.empty() ? feedback_ : calculationError_;
+    std::string message = feedback_;
+    if (!calculationError_.empty() && calculationError_ != feedback_) {
+        if (!message.empty()) {
+            message += "  ·  ";
+        }
+        message += calculationError_;
+    }
     show(*document_, "feedback", !message.empty());
     label(*document_, "feedback", message);
 }
@@ -158,8 +168,10 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         showSetup(false);
     }
     const bool available = status.snapshot != nullptr;
-    if (inspectorVisible_ != frame.inspectorVisible || globeAvailable_ != available) {
-        inspectorVisible_ = frame.inspectorVisible;
+    // The form and guide cover the inspector without changing its requested state.
+    const bool requested = planet_ ? planet_->inspectorVisible() : frame.inspectorVisible;
+    if (inspectorVisible_ != requested || globeAvailable_ != available) {
+        inspectorVisible_ = requested;
         globeAvailable_ = available;
         updateLayout();
     }

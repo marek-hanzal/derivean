@@ -39,16 +39,13 @@ planetView::Reading directReading(const planetRun::Snapshot& snapshot, const pla
     result.gravity = checked(simulation::gravity::gravityAt(mechanics.field, position));
     result.gravityMetersPerSecondSquared =
         world::computeVectorLength(result.gravity.accelerationMetersPerSecondSquared);
-    if (selection.surfaceRay) {
+    if (selection.surfaceRay && selection.surfaceAnchorMeters == position) {
         const auto& ray = *selection.surfaceRay;
         auto hits = checked(world::readSurfaceRay(matter, ray.originMeters, ray.direction));
-        require(hits.fields == fields && !hits.crossings.empty() &&
-                    hits.crossings.front().positionMeters == selection.surfaceAnchorMeters.value_or(position),
+        require(hits.fields == fields && !hits.crossings.empty() && hits.crossings.front().positionMeters == position,
                 "surface selection is not anchored to the first S01 crossing");
-        if (hits.crossings.front().positionMeters == position) {
-            result.material = world::pointProperties(*fields, hits.crossings.front().point);
-            result.depthMeters = 0;
-        }
+        result.material = world::pointProperties(*fields, hits.crossings.front().point);
+        result.depthMeters = 0;
         result.crossings = std::move(hits.crossings);
     }
     if (!result.material) {

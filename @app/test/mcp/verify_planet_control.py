@@ -7,6 +7,7 @@ from pathlib import Path
 import time
 
 from mcp_client import connected, discover, game_process
+from verify_section import verify_orientation, verify_section
 
 
 NATIVE_TOOLS = {
@@ -26,6 +27,7 @@ def paused(client, run, step, mode="deepTime"):
         if state["phase"] == "paused":
             assert state["worldAvailable"] and state["step"] == str(step) and state["timeMode"] == mode, state
             assert all(isinstance(state[field], str) for field in IDENTITY), state
+            assert type(state["initializationVersion"]) is int and state["initializationVersion"] > 0, state
             return state
         time.sleep(0.01)
     raise AssertionError(f"Run {run} did not pause at {step}: {state}")
@@ -66,6 +68,7 @@ def verify_queries(client, state):
     site = {"screen": [0.5, 0.5]}
     result = client.call("game_query", site)
     assert all(result[field] == state[field] for field in IDENTITY)
+    assert result["initializationVersion"] == state["initializationVersion"]
     reading = result["reading"]
     assert reading["occupied"] and reading["depthMeters"] == 0 and reading["heightZero"] == "equalVolumeSphere"
     assert [crossing["entering"] for crossing in reading["crossings"]] == [True, False]
@@ -138,24 +141,6 @@ def verify_precision(binary):
     print("Exact identifiers, replacement during initialization, rejected edits, CPU queries and guarded jumps passed")
 
 
-def verify_section(client):
-    client.call("game_set_view", {"positionMeters": [3_000_000, 0, 0], "section": True, "sectionAngleRadians": 0.3})
-    position = [0, 3_000_000, 0]
-    client.call("game_set_view", {"positionMeters": position})
-    image = client.call("game_screenshot")
-    assert Path(image["path"]).read_bytes().startswith(b"\x89PNG")
-    assert image["reading"]["positionMeters"] == position
-    assert "marker" in image, f"Selected XYZ {position} outside its own section"
-    assert image["view"]["sectionAngleRadians"] == 0.3
-    screen = [0.55, 0.45]
-    client.call("game_set_view", {"screen": screen})
-    image = client.call("game_screenshot")
-    assert Path(image["path"]).read_bytes().startswith(b"\x89PNG")
-    # Allow for two basis transformations and normalization of the unit viewport.
-    assert math.dist(image["marker"], screen) <= 8 * math.ulp(1.0), (image["marker"], screen)
-    client.call("game_set_view", {"section": False})
-
-
 def verify_captures(binary):
     with game_process(binary) as (_, endpoint), connected(endpoint) as client:
         discover(client)
@@ -170,6 +155,7 @@ def verify_captures(binary):
         assert pixels.startswith(b"\x89PNG") and image["viewport"]["width"] > 0
         assert image["scale"]["unit"] == "Pa" and image["view"]["section"]
         assert all(image[key] == state[key] for key in IDENTITY)
+        assert image["initializationVersion"] == state["initializationVersion"]
         assert image["reading"] == client.call("game_query")["reading"]
         client.call("game_set_view", {"positionMeters": [0, 0, 20_000_000], "section": False})
         client.call("game_advance", {**boundary(state), "steps": MAXIMUM})
@@ -194,8 +180,11 @@ def verify_captures(binary):
         new_image = client.call("game_screenshot")
         assert Path(new_image["path"]).read_bytes().startswith(b"\x89PNG")
         assert all(new_image[key] == advanced[key] for key in IDENTITY)
+        assert new_image["initializationVersion"] == advanced["initializationVersion"] == image["initializationVersion"]
         assert not new_image["reading"]["occupied"]
-        restarted = client.call("game_start_planet", START)
+        restarted = client.call("game_start_planet", {**START, "seed": 42, "surfaceRefinements": 1, "targetStep": 5})
         assert restarted["runIdentity"] != run and "presented" not in restarted
-        assert "revision" not in restarted and "elapsedSeconds" not in restarted
+        assert "revision" not in restarted and "elapsedSeconds" not in restarted and "initializationVersion" not in restarted
+        paused(client, restarted["runIdentity"], 5)
+        verify_orientation(client)
     print("Captured sample survives new queries, selection, time and Day Time requests until another submission")

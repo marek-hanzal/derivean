@@ -1,8 +1,6 @@
 #include "ui/PlanetDesktopTests.hpp"
-#include "planet/service/PlanetControl.hpp"
-#include "ui/planet/fn/Elements.hpp"
+#include "ui/Player.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
-#include "ui/service/DiagnosticHud.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <RmlUi/Core/Core.h>
 #include <algorithm>
@@ -14,93 +12,6 @@
 
 namespace derivean::application::test {
 namespace {
-void require(bool condition, const std::string& reason) {
-    if (!condition) {
-        throw std::runtime_error(reason);
-    }
-}
-
-struct Player {
-    ui::DiagnosticHud& desktop;
-    PlanetControl& planet;
-    Rml::ElementDocument& document;
-    float density = 1;
-
-    const PlanetFrame& update() const {
-        auto prepared = planet.prepare();
-        require(prepared.has_value(), prepared ? "" : prepared.error());
-        desktop.updatePlanet(**prepared);
-        require(document.GetContext()->Update(), "layout failed");
-        planet.publish(*prepared);
-        return **prepared;
-    }
-
-    void size(unsigned width, unsigned height, unsigned scale) {
-        density = static_cast<float>(scale);
-        desktop.resizeViewport(width * scale, height * scale, density);
-        planet.resizeViewport(width * scale, height * scale, density);
-        update();
-    }
-
-    void key(SDL_Keycode code, bool repeat = false, SDL_Keymod modifiers = SDL_KMOD_NONE) const {
-        SDL_Event event{};
-        event.type = SDL_EVENT_KEY_DOWN;
-        event.key.key = code;
-        event.key.mod = modifiers;
-        event.key.repeat = repeat;
-        desktop.handleEvent(event);
-    }
-
-    void click(float horizontal, float vertical, Uint8 clicks = 1) const {
-        SDL_Event event{};
-        event.button.x = horizontal / density;
-        event.button.y = vertical / density;
-        event.button.button = SDL_BUTTON_LEFT;
-        event.button.clicks = clicks;
-        event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
-        desktop.handleEvent(event);
-        event.type = SDL_EVENT_MOUSE_BUTTON_UP;
-        desktop.handleEvent(event);
-    }
-
-    void press(const char* identifier, Uint8 clicks = 1) const {
-        auto& button = ui::element(document, identifier);
-        const auto offset = button.GetAbsoluteOffset(Rml::BoxArea::Border);
-        require(button.IsVisible(true) && offset.x >= 0 && offset.y >= 0 &&
-                    offset.x + button.GetOffsetWidth() <= desktop.widthPixels() &&
-                    offset.y + button.GetOffsetHeight() <= desktop.heightPixels(),
-                std::format("{} is outside the viewport", identifier));
-        click(offset.x + button.GetOffsetWidth() / 2, offset.y + button.GetOffsetHeight() / 2, clicks);
-    }
-
-    void edit(const char* identifier, const char* text) const {
-        press(identifier);
-        key(SDLK_A, false, SDL_KMOD_GUI);
-        SDL_Event event{};
-        event.type = SDL_EVENT_TEXT_INPUT;
-        event.text.text = text;
-        desktop.handleEvent(event);
-        require(ui::field(document, identifier).GetValue() == text,
-                std::format("could not enter {} in {}", text, identifier));
-        update();
-    }
-
-    const PlanetFrame& waitFor(std::uint64_t step) const {
-        const auto deadline = SDL_GetTicks() + 30000;
-        while (SDL_GetTicks() < deadline) {
-            const auto status = planet.read();
-            require(status.phase != engine::planetRun::Phase::failed, status.error);
-            if (status.phase == engine::planetRun::Phase::paused && status.snapshot) {
-                const auto actual = status.snapshot->sample->time.step;
-                require(step == actual, std::format("expected step {}, got {}", step, actual));
-                return update();
-            }
-            SDL_Delay(2);
-        }
-        throw std::runtime_error(std::format("timed out waiting for step {}", step));
-    }
-};
-
 void createPlanet(Player& player) {
     player.size(480, 380, 2);
     player.press("coarse");
@@ -128,10 +39,49 @@ void createPlanet(Player& player) {
             "wrong seeded planet");
 }
 
+void checkInputs(const Player& player) {
+    auto& planet = player.planet;
+    const auto& frame = player.update();
+    const auto expected =
+        engine::planetView::pick(planetSource(*frame.status.snapshot), frame.view, frame.aspectRatio, 0.5, 0.5).value();
+    player.key(SDLK_I);
+    player.click(720 * player.density, 426 * player.density);
+    const auto actual = player.update().selection.value().positionMeters;
+    require(actual == expected.positionMeters,
+            std::format("inspector toggle changed X from {} m to {} m before presentation",
+                        expected.positionMeters.coordinateX, actual.coordinateX));
+
+    player.key(SDLK_F1);
+    player.update();
+    require(planet.inspectorVisible() && !player.desktop.inspectorVisible() && player.desktop.helpVisible() &&
+                player.desktop.planetViewport().w == 1088 * player.density,
+            "help must reserve a column without changing the inspector preference");
+    for (unsigned count = 0; count < 12; ++count) {
+        player.key(SDLK_TAB);
+        require(player.document.GetContext()->GetFocusElement() == &ui::element(player.document, "closeHelp"),
+                "focus escaped the help panel");
+    }
+    player.key(SDLK_ESCAPE);
+    require(player.update().inspectorVisible && !player.desktop.helpVisible(), "closing help lost inspector");
+
+    player.press("zoomIn");
+    player.press("zoomIn", 2);
+    require(planet.view().zoom == 1.25 * 1.25, "rapid zoom lost a click");
+    player.key(SDLK_R);
+    auto failed = player.update();
+    failed.status.phase = engine::planetRun::Phase::failed;
+    failed.status.error = "Calculation error";
+    player.desktop.updatePlanet(failed);
+    ui::field(player.document, "destination").SetValue("a");
+    player.press("runTo");
+    const auto message = ui::element(player.document, "feedback").GetInnerRML();
+    require(message.contains("Calculation error") && message.contains("Target step"),
+            "invalid target or calculation error hidden in " + message);
+    player.update();
+}
+
 bool checkSection(const Player& player) {
     auto& planet = player.planet;
-    player.key(SDLK_I);
-    player.update();
     const auto viewport = player.desktop.planetViewport();
     const auto pick = [&](float horizontal, float vertical) {
         player.click(viewport.x + horizontal * viewport.w, viewport.y + vertical * viewport.h);
@@ -196,12 +146,20 @@ void checkTime(const Player& player) {
             "jump lost fixed site or time");
     player.key(SDLK_N);
     player.update();
+    require(player.planet.inspectorVisible() && !player.desktop.inspectorVisible() && player.desktop.setupVisible(),
+            "new planet form reports a visible inspector");
+    player.key(SDLK_SPACE);
+    player.key(SDLK_1);
+    player.key(SDLK_2);
+    player.key(SDLK_5);
+    require(player.planet.read().targetStep == 5 && player.planet.read().phase == engine::planetRun::Phase::paused,
+            "form leaked a time command to the planet");
     player.edit("targetStep", "9");
     player.key(SDLK_RETURN);
     require(player.planet.read().runIdentity == 1 && player.planet.view().selection->positionMeters == position,
             "invalid restart replaced the planet");
     player.press("cancel");
-    player.update();
+    require(player.update().inspectorVisible && !player.desktop.setupVisible(), "cancel lost inspector");
     player.edit("destination", "8");
     player.key(SDLK_5);
     require(player.planet.read().targetStep == 5, "typing triggered a shortcut");
@@ -209,12 +167,22 @@ void checkTime(const Player& player) {
     const auto& end = player.waitFor(8);
     require(end.status.snapshot->sample->time.mode == simulation::time::TimeMode::DeepTime, "automatic Day Time");
     const auto elapsed = end.status.snapshot->sample->time.elapsedSeconds;
+    player.key(SDLK_G);
+    require(player.document.GetContext()->GetFocusElement() != &ui::field(player.document, "destination"),
+            "hidden destination has focus");
     player.press("enterDayTime");
     player.waitFor(8);
+    require(ui::element(player.document, "goal").GetInnerRML() == "+0 s", "missing Day Time clock");
     player.press("oneSecond");
     player.waitFor(8);
+    require(ui::element(player.document, "goal").GetInnerRML() == "+1 s" &&
+                ui::element(player.document, "age").GetInnerRML() == "4 568 000 000 yr",
+            "invisible Day Time second or rounded age");
     player.press("oneSecond", 2);
     require(player.waitFor(8).status.snapshot->sample->time.elapsedSeconds == elapsed + 1, "duplicate day interval");
+    player.planet.advanceDayTime(simulation::time::ExactSeconds{1, 3}).value();
+    player.waitFor(8);
+    require(ui::element(player.document, "goal").GetInnerRML() == "+4/3 s", "lost fractional day interval");
 }
 
 } // namespace
@@ -230,6 +198,7 @@ bool verifyPlanetDesktop(render::device::GraphicsDevice& graphics) {
         Player player{desktop, planet, *context->GetDocument(0)};
         createPlanet(player);
         player.size(1440, 900, 2);
+        checkInputs(player);
         const bool stable = checkSection(player);
         checkTime(player);
         return stable;
