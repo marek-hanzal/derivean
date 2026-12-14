@@ -1,5 +1,6 @@
 #include "planet-archive/fn/PlanetArchive.hpp"
 #include "planet-archive/constant/ArchiveLimits.hpp"
+#include "planet-archive/fn/ArchiveGradients.hpp"
 #include "planet-archive/fn/ArchiveMatter.hpp"
 #include "planet-archive/fn/ArchiveNumbers.hpp"
 #include "planet-archive/fn/ExactTime.hpp"
@@ -16,12 +17,22 @@ using simulation::time::TimeMode;
 
 constexpr std::array signature{std::byte{'D'}, std::byte{'e'}, std::byte{'R'}, std::byte{'i'},
                                std::byte{'v'}, std::byte{'e'}, std::byte{'a'}, std::byte{'n'}};
-constexpr std::uint32_t formatVersion = 1;
+constexpr std::uint32_t formatVersion = 2;
 constexpr std::size_t headerBytes = signature.size() + sizeof(std::uint32_t) * 3 + sizeof(std::uint64_t);
 constexpr std::size_t checksumBytes = sizeof(std::uint32_t);
-constexpr std::size_t metadataBytes = sizeof(std::uint64_t) * 2 + sizeof(std::uint32_t) * 2;
+constexpr std::size_t metadataBytes = sizeof(std::uint64_t) * 3 + sizeof(std::uint32_t) * 2;
 constexpr std::size_t clockHeaderBytes = sizeof(std::uint8_t) + sizeof(std::uint64_t) * 2;
-constexpr std::size_t matterHeaderBytes = sizeof(std::uint64_t) + sizeof(std::uint32_t) * 3;
+constexpr std::size_t matterHeaderBytes = sizeof(std::uint64_t) + sizeof(std::uint32_t) * 4;
+
+std::uint64_t materialTableBytes(MaterialCounts counts) {
+    return static_cast<std::uint64_t>(counts.points) * pointRecordBytes +
+           static_cast<std::uint64_t>(counts.components) * componentRecordBytes +
+           static_cast<std::uint64_t>(counts.gradients) * gradientRecordBytes;
+}
+
+bool validMixingAmplitude(double amplitude) {
+    return amplitude >= 0 && amplitude <= 1;
+}
 
 std::uint32_t checksum(std::span<const std::byte> bytes) {
     // CRC-32/ISO-HDLC from Boost.CRC. See docs/planet-archive.md.
@@ -76,6 +87,9 @@ std::expected<std::vector<std::byte>, std::string> encodeArchive(const Archive& 
     if (!validGraph(graph) || (graph == productionGraphSchema && !continuation.empty())) {
         return std::unexpected("Incompatible planet graph or continuation data");
     }
+    if (!validMixingAmplitude(metadata.mixingAmplitude)) {
+        return std::unexpected("Invalid archived planet mixing amplitude");
+    }
     if (auto valid = validateTime(time); !valid) {
         return std::unexpected(valid.error());
     }
@@ -90,8 +104,7 @@ std::expected<std::vector<std::byte>, std::string> encodeArchive(const Archive& 
     }
 
     const auto prefixBytes = metadataBytes + clockHeaderBytes + exactTime.size() + matterHeaderBytes;
-    const auto tableBytes = static_cast<std::uint64_t>(counts->points) * pointRecordBytes +
-                            static_cast<std::uint64_t>(counts->components) * componentRecordBytes;
+    const auto tableBytes = materialTableBytes(*counts);
     const auto fixedBytes = headerBytes + checksumBytes + prefixBytes + tableBytes;
     if (fixedBytes > maximumArchiveBytes || continuation.size() > maximumArchiveBytes - fixedBytes) {
         return std::unexpected("Planet archive exceeds its size limit");
@@ -104,11 +117,12 @@ std::expected<std::vector<std::byte>, std::string> encodeArchive(const Archive& 
     number::append(bytes, graph.identity);
     number::append(bytes, graph.version);
     number::append(bytes, static_cast<std::uint32_t>(payloadBytes));
-    const auto& [originRunIdentity, seed, initializationVersion, surfaceRefinements] = metadata;
+    const auto& [originRunIdentity, seed, initializationVersion, surfaceRefinements, mixingAmplitude] = metadata;
     number::append(bytes, originRunIdentity);
     number::append(bytes, seed);
     number::append(bytes, initializationVersion);
     number::append(bytes, static_cast<std::uint32_t>(surfaceRefinements));
+    number::appendBinary64(bytes, mixingAmplitude);
     number::append(bytes, static_cast<std::uint8_t>(mode == TimeMode::DeepTime ? 0 : 1));
     number::append(bytes, step);
     number::append(bytes, stepCount);
@@ -117,9 +131,8 @@ std::expected<std::vector<std::byte>, std::string> encodeArchive(const Archive& 
     number::append(bytes, counts->points);
     number::append(bytes, counts->components);
     number::append(bytes, static_cast<std::uint32_t>(continuation.size()));
-    if (auto appended = appendArchiveMatter(bytes, *matter, layerByPoint); !appended) {
-        return std::unexpected(appended.error());
-    }
+    number::append(bytes, counts->gradients);
+    appendArchiveMatter(bytes, *matter, layerByPoint);
     bytes.insert(bytes.end(), continuation.begin(), continuation.end());
     number::append(bytes, checksum(bytes));
     return bytes;
@@ -138,11 +151,15 @@ std::expected<Archive, std::string> decodeArchive(std::span<const std::byte> byt
         return std::unexpected("Missing planet metadata or clock");
     }
     Archive archive{{number::take<std::uint64_t>(*payload), number::take<std::uint64_t>(*payload),
-                     number::take<std::uint32_t>(*payload), number::take<std::uint32_t>(*payload)},
+                     number::take<std::uint32_t>(*payload), number::take<std::uint32_t>(*payload),
+                     number::takeBinary64(*payload)},
                     {},
                     {},
                     {},
                     {}};
+    if (!validMixingAmplitude(archive.metadata.mixingAmplitude)) {
+        return std::unexpected("Invalid archived planet mixing amplitude");
+    }
     const auto mode = number::take<std::uint8_t>(*payload);
     if (mode > 1) {
         return std::unexpected("Unknown planet time mode");
@@ -162,11 +179,11 @@ std::expected<Archive, std::string> decodeArchive(std::span<const std::byte> byt
         return std::unexpected("Missing matter and continuation dimensions");
     }
     const auto revision = number::take<std::uint64_t>(*payload);
-    const MaterialCounts counts{number::take<std::uint32_t>(*payload), number::take<std::uint32_t>(*payload)};
+    const auto pointCount = number::take<std::uint32_t>(*payload);
+    const auto componentCount = number::take<std::uint32_t>(*payload);
     const auto continuationBytes = number::take<std::uint32_t>(*payload);
-    const auto tableBytes = static_cast<std::uint64_t>(counts.points) * pointRecordBytes +
-                            static_cast<std::uint64_t>(counts.components) * componentRecordBytes;
-    if (tableBytes + continuationBytes != payload->size() || counts.components < counts.points) {
+    const MaterialCounts counts{pointCount, componentCount, number::take<std::uint32_t>(*payload)};
+    if (materialTableBytes(counts) + continuationBytes != payload->size() || counts.components < counts.points) {
         return std::unexpected("Inconsistent lengths of material and continuation records");
     }
     if (expectedGraph == productionGraphSchema && continuationBytes != 0) {
