@@ -1,4 +1,5 @@
 #pragma once
+#include "camera/schema/FlightView.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include "planet-view/schema/Reading.hpp"
 #include "voxel-collision/schema/CollisionContact.hpp"
@@ -33,6 +34,7 @@ struct LocalTerrainFrame {
     double appearanceMilliseconds = 0;
     std::shared_ptr<const engine::voxelStream::Frame> terrain;
     std::shared_ptr<const engine::voxelView::Projection> projection;
+    std::optional<engine::camera::FlightView> flight;
     std::optional<engine::voxelCollision::CollisionContact> selection;
     std::optional<engine::planetView::Reading> reading;
     std::string error;

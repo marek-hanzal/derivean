@@ -1,4 +1,5 @@
 #pragma once
+#include "camera/schema/FlightState.hpp"
 #include "planet/schema/LocalTerrainAppearance.hpp"
 #include "planet/schema/LocalTerrainFrame.hpp"
 #include "voxel-stream/service/RegionStream.hpp"
@@ -21,13 +22,16 @@ class LocalTerrainControl final {
     [[nodiscard]] Result changeCamera(const engine::voxelView::View& camera, SDL_Rect viewport);
     void setDaylight(bool daylight);
     [[nodiscard]] Result pick(const Frame& frame, const engine::voxelView::Ray& ray);
-    void update(const Snapshot& snapshot, SDL_Rect viewport);
+    void update(const Snapshot& snapshot, SDL_Rect viewport,
+                const std::optional<engine::camera::FlightState>& flight = std::nullopt);
     void finishAppearance();
     void leave();
     void reset();
 
   private:
     using Regions = std::vector<engine::voxelStream::RegionCoordinate>;
+    [[nodiscard]] Result changeFlight(const Snapshot& snapshot, SDL_Rect viewport,
+                                      const engine::camera::FlightState& flight);
     void observeRequest();
     void startAppearance();
     void clearRequest();
@@ -40,7 +44,11 @@ class LocalTerrainControl final {
     bool daylight_ = false;
     std::uint64_t selectionIdentity_ = 0;
     std::shared_ptr<const engine::voxelView::Projection> projection_;
+    std::optional<engine::camera::FlightView> flight_;
+    std::optional<engine::camera::FlightView> requestedFlight_;
+    std::optional<engine::camera::FlightView> completeFlight_;
     Regions visibleRegions_;
+    Regions flightWindow_;
     Snapshot requestedSnapshot_;
     std::optional<engine::voxelStream::Source> requestedSource_;
     Regions requestedRegions_;

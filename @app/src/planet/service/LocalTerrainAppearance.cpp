@@ -63,6 +63,7 @@ void LocalTerrainControl::finishAppearance() {
         }
         complete_ = source;
         completeSnapshot_ = requestedSnapshot_;
+        completeFlight_ = requestedFlight_;
         completeRegions_ = requestedRegions_;
         completeAppearance_ = std::move(*prepared);
         clearSelection();
