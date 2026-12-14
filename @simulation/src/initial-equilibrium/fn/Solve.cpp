@@ -3,6 +3,7 @@
 #include "initial-equilibrium-column/fn/Expand.hpp"
 #include "initial-equilibrium-pressure/fn/Integrate.hpp"
 #include "initial-equilibrium/fn/Project.hpp"
+#include "initial-equilibrium/fn/Relax.hpp"
 #include "initial-planet/fn/InitialPlanet.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include <algorithm>
@@ -127,7 +128,15 @@ std::expected<Solution, std::string> solve(initialPlanet::Parameters parameters,
             if (auto covered = checkProfile(radial, columns, entropy); !covered) {
                 return std::unexpected(std::move(covered.error()));
             }
-            return project(std::move(radial), columns, surfaceRefinements, emptyMarginMeters);
+            auto solution = project(std::move(radial), columns, surfaceRefinements, emptyMarginMeters);
+            if (!solution) {
+                return solution;
+            }
+            auto relaxed = relax(*solution, entropy, emptyMarginMeters, configuration.relativeTolerance, cancellation);
+            if (!relaxed) {
+                return std::unexpected(std::move(relaxed.error()));
+            }
+            return solution;
         }
     }
     return std::unexpected(std::format(

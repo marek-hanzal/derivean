@@ -1,9 +1,8 @@
-#include "motion-material/fn/MaterialTrial.hpp"
+#include "isentropic/fn/MaterialTrial.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 
-namespace derivean::simulation::motion {
-using namespace thermodynamics;
-using namespace thermodynamics::mixture;
+namespace derivean::simulation::thermodynamics::isentropic {
+using namespace mixture;
 
 std::optional<PressureTrial> materialTrial(const Composition& composition, double pressurePascals,
                                            double temperatureKelvin) {
@@ -44,4 +43,4 @@ std::optional<PressureTrial> meltingTrial(const Composition& composition, double
     }
     return {};
 }
-} // namespace derivean::simulation::motion
+} // namespace derivean::simulation::thermodynamics::isentropic

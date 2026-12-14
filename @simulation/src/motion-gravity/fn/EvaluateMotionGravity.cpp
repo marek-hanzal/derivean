@@ -4,6 +4,7 @@
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "motion-gravity-interaction/fn/Interaction.hpp"
 #include "motion-gravity-kernel/fn/SourceMoment.hpp"
+#include "motion-gravity/schema/ScheduledInteraction.hpp"
 #include <algorithm>
 #include <stdexcept>
 
@@ -12,6 +13,21 @@ namespace {
 using gravity::affine::Corners;
 using gravity::affine::SourceGeometry;
 using AccumulatedCorners = std::array<gravity::tree::VectorSum, 4>;
+
+// Even at 3,200 volumes the queue only sees one bounded slice of the upper triangle at a time.
+// The workers write disjoint slots. The caller consumes them in the original S01 pair order.
+constexpr std::size_t maximumBatchPairs = 4096;
+
+void schedulePairs(std::vector<ScheduledInteraction>& batch, std::size_t count, std::size_t first, std::size_t second) {
+    batch.clear();
+    while (second < count && batch.size() < maximumBatchPairs) {
+        batch.push_back({first, second, {}});
+        if (++second == count) {
+            ++first;
+            second = first + 1;
+        }
+    }
+}
 
 void accumulateForces(AccumulatedCorners& total, const Corners& forces) {
     for (std::size_t corner = 0; corner < forces.size(); ++corner) {
@@ -40,7 +56,13 @@ bool finish(const SourceGeometry& source, const AccumulatedCorners& total, const
 } // namespace
 
 std::expected<MotionGravity, MotionError> evaluateMotionGravity(std::shared_ptr<const world::MaterialFields> fields,
-                                                                std::stop_token cancellation) try {
+                                                                std::stop_token cancellation) {
+    return evaluateMotionGravity(std::move(fields), cancellation, {});
+}
+
+std::expected<MotionGravity, MotionError> evaluateMotionGravity(std::shared_ptr<const world::MaterialFields> fields,
+                                                                std::stop_token cancellation,
+                                                                const GravityBatch& runBatch) try {
     if (cancellation.stop_requested()) {
         return std::unexpected(MotionError{"Motion gravity cancelled"});
     }
@@ -73,8 +95,20 @@ std::expected<MotionGravity, MotionError> evaluateMotionGravity(std::shared_ptr<
         sources.push_back(source);
     }
 
+    const auto evaluatePair = [&](std::size_t first, std::size_t second) {
+        const auto offset = subtractVectors(volumes[second].centroidMeters, volumes[first].centroidMeters);
+        return mutualInteraction(sources[first], sources[second], offset, masses[first], masses[second]);
+    };
+    std::vector<ScheduledInteraction> batch;
+    if (runBatch && count > 1) {
+        batch.reserve(std::min(maximumBatchPairs, count * (count - 1) / 2));
+    }
+    std::size_t next = 0;
     world::CompensatedSum energy{};
     for (std::size_t first = 0; first < count; ++first) {
+        if (cancellation.stop_requested()) {
+            return std::unexpected(MotionError{"Motion gravity cancelled", first});
+        }
         const auto self = selfInteraction(sources[first], masses[first]);
         if (!std::isnormal(self.energyJoules) || self.energyJoules >= 0) {
             return std::unexpected(MotionError{"Unresolved gravitational self energy", first});
@@ -86,8 +120,20 @@ std::expected<MotionGravity, MotionError> evaluateMotionGravity(std::shared_ptr<
             if (cancellation.stop_requested()) {
                 return std::unexpected(MotionError{"Motion gravity cancelled", first});
             }
-            const auto offset = subtractVectors(volumes[second].centroidMeters, volumes[first].centroidMeters);
-            const auto pair = mutualInteraction(sources[first], sources[second], offset, masses[first], masses[second]);
+            if (runBatch && next == batch.size()) {
+                schedulePairs(batch, count, first, second);
+                runBatch(batch.size(), [&](std::size_t index) {
+                    if (!cancellation.stop_requested()) {
+                        auto& pair = batch.at(index);
+                        pair.result = evaluatePair(pair.first, pair.second);
+                    }
+                });
+                next = 0;
+                if (cancellation.stop_requested()) {
+                    return std::unexpected(MotionError{"Motion gravity cancelled", first});
+                }
+            }
+            const auto pair = runBatch ? batch[next++].result : evaluatePair(first, second);
             if (!std::isnormal(pair.energyJoules) || pair.energyJoules >= 0) {
                 return std::unexpected(
                     MotionError{"Unresolved gravitational interaction with source " + std::to_string(second), first});
@@ -110,5 +156,9 @@ std::expected<MotionGravity, MotionError> evaluateMotionGravity(std::shared_ptr<
     return std::unexpected(MotionError{"Motion gravity allocation failed"});
 } catch (const std::length_error&) {
     return std::unexpected(MotionError{"Motion gravity storage capacity exceeded"});
+} catch (const std::exception& failure) {
+    return std::unexpected(MotionError{failure.what()});
+} catch (...) {
+    return std::unexpected(MotionError{"Motion gravity batch failed"});
 }
 } // namespace derivean::simulation::motion

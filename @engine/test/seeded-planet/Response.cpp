@@ -1,4 +1,5 @@
 #include "Study.hpp"
+#include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <array>
@@ -16,6 +17,18 @@ double boundary(const world::MatterView& view, world::Vector3Double direction) {
         require(candidate.has_value(), "cannot locate the S01 face");
         (candidate->material ? inside : outside) = trial;
     }
+    // Independently intersect the outgoing ray with the four planes of the final occupied element.
+    const auto hit = world::readPosition(view, scaleVector(direction, inside));
+    require(hit && hit->material && hit->fields == view->fields, "S08 missing final S01 surface element");
+    const auto point = hit->material->point;
+    double exitRadius = std::numeric_limits<double>::infinity();
+    for (const auto& plane : volumePlanes(view->fields->extents.at(point))) {
+        const double slope = computeDotProduct(direction, plane.inward);
+        if (slope < 0) {
+            exitRadius = std::min(exitRadius, computeDotProduct(plane.cornersMeters.front(), plane.inward) / slope);
+        }
+    }
+    compare(inside, exitRadius, std::format("S08 point {} surface radius m", point), 32 * epsilon * inside);
     return inside;
 }
 
@@ -73,7 +86,7 @@ void distinct(double left, double right, std::string_view where) {
 
 void checkResponse(const Initialization& control, const Initialization& regular, const Initialization& reduced,
                    const Initialization& seedZero, const Initialization& seedFortyThree) {
-    // Fix the sightline before reading any composition. Antipodal S06 faces provide equal geometric depths.
+    // Fix the sightline before reading composition and locate each free face on its own ray.
     const auto direction = world::normalizeVector({1, 1. / 3, 1. / 7});
     const auto& view = control.sample->matter;
     const double nearRadius = boundary(view, direction);

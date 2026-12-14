@@ -97,7 +97,7 @@ std::expected<std::vector<std::byte>, std::string> encode(const planetRun::Statu
         !snapshot.mechanics.field || snapshot.mechanics.field->fields != fields ||
         snapshot.mechanics.field->massesKilograms.size() != fields->extents.size() ||
         snapshot.mechanics.volumes.size() != fields->extents.size() || snapshot.reference.fields != fields ||
-        !snapshot.motion || snapshot.motion->acceleration.size() != fields->extents.size()) {
+        !snapshot.hasBoundMotion() || snapshot.motion->acceleration.size() != fields->extents.size()) {
         return std::unexpected("Selected planet run has incomplete or unrelated S04, S05, motion or surface columns");
     }
     return bytes;

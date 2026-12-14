@@ -52,37 +52,58 @@ void checkInitialMotion() {
     rejects(archive, "extra radial boundaries");
 }
 
-// Construct an explicit archive input, independent of the motion or subdivision code. Split an entire
-// radial edge at its midpoint, then move that common vertex 12.5 cm out of line with the endpoints.
-void splitEdge(simulation::hydrostatic::HydrostaticGeometry& geometry, world::Vector3Double outer) {
+// Independent bisection control. A later motion can carry the common vertex off its original line.
+world::Vector3Double splitEdge(simulation::hydrostatic::HydrostaticGeometry& geometry, world::Vector3Double first,
+                               world::Vector3Double second, std::size_t ownerCount) {
     const auto originalCount = geometry.points.size();
-    auto middle = world::scaleVector(outer, 0.5);
+    auto middle = world::scaleVector(world::addVectors(first, second), 0.5);
     middle.coordinateX += 0.125;
     for (std::size_t owner = 0; owner < originalCount; ++owner) {
         auto& retained = geometry.points[owner];
         auto& corners = retained.extent.cornersMeters;
-        const auto position = std::ranges::find(corners, outer);
-        if (corners.front() != world::Vector3Double{} || position == corners.end()) {
+        const auto lower = std::ranges::find(corners, first);
+        const auto upper = std::ranges::find(corners, second);
+        if (lower == corners.end() || upper == corners.end()) {
             continue;
         }
+        require(lower < upper, "unexpected S06 edge ordering");
         for (auto& component : retained.components) {
             component.kilograms *= 0.5;
         }
         retained.internalEnergyJoules *= 0.5;
         auto appended = retained;
-        *position = middle;
-        appended.extent.cornersMeters.front() = middle;
+        *upper = middle;
+        appended.extent.cornersMeters[lower - corners.begin()] = middle;
         geometry.points.push_back(std::move(appended));
         geometry.layerByPoint.push_back(geometry.layerByPoint[owner]);
     }
-    require(geometry.points.size() == originalCount + 5, "expected all five owners of the central edge");
+    require(geometry.points.size() == originalCount + ownerCount, "unexpected S06 edge owner count");
+    return middle;
+}
+
+void checkTransverseEdges() {
+    auto geometry = productionControlGeometry();
+    // Owners 151 and 181 share one outer edge and its inner opposite vertex. The second fan
+    // bisects all four children across the face. Both inserted vertices now admit local pairings.
+    const auto [inner, opposite, first, second] = geometry.points.at(151).extent.cornersMeters;
+    const auto middle = splitEdge(geometry, first, second, 2);
+    splitEdge(geometry, inner, middle, 4);
+    planetArchive::Archive archive{{1, 42, 1, 0, 0},
+                                   checked(world::assembleMaterialFields(geometry.points, 2)),
+                                   simulation::time::deepTimeBoundary(1, stepCount).value(),
+                                   std::move(geometry.layerByPoint),
+                                   {}};
+    const auto restored = checked(planetRestoration::decode(checked(planetArchive::encodeArchive(archive)), 2, 1));
+    archive.metadata.originRunIdentity = restored.runIdentity;
+    require(checked(planetRestoration::encode(restored)) == checked(planetArchive::encodeArchive(archive)),
+            "restoration changed two transverse bisections of a shared outer face");
 }
 
 planetArchive::Archive partitionedPlanet() {
     using enum world::MaterialFieldQuantity;
     auto geometry = productionControlGeometry();
-    splitEdge(geometry, geometry.points.front().extent.cornersMeters[1]);
-    splitEdge(geometry, geometry.points.front().extent.cornersMeters[1]);
+    const auto middle = splitEdge(geometry, {}, geometry.points.front().extent.cornersMeters[1], 5);
+    splitEdge(geometry, {}, middle, 5);
     for (auto& point : geometry.points) {
         for (auto& corner : point.extent.cornersMeters) {
             corner.coordinateX *= 1 + 0x1p-14;
@@ -154,6 +175,7 @@ void checkWrongMatter(const planetArchive::Archive& archive) {
 } // namespace
 
 void checkRestoredPlanet() {
+    checkTransverseEdges();
     checkInitialMotion();
     auto archive = partitionedPlanet();
     const auto bytes = checked(planetArchive::encodeArchive(archive));

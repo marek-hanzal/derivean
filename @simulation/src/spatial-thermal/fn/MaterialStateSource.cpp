@@ -51,6 +51,11 @@ std::expected<void, std::string> validateThermalState(const world::MaterialField
             return std::unexpected(std::format("S04 phase masses at point {} do not match {} kg of component {}", point,
                                                mass, component.component));
         }
+        if (!std::isfinite(mass * phase->specificInternalEnergyJoulesPerKilogram)) {
+            return std::unexpected(std::format("Nonfinite S04 energy at point {} for component {} at {} kg, {} J/kg",
+                                               point, component.component, mass,
+                                               phase->specificInternalEnergyJoulesPerKilogram));
+        }
         ++phase;
     }
     if (phase != state.components.end()) {

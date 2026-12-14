@@ -11,6 +11,7 @@ struct SphereProfile {
     double transverseSpeedMetersPerSecond = 0;
     double absoluteSurfaceErrorMeters = 0;
     double boundaryPressurePascals = 0;
+    double signedBoundaryPressureError = 0;
 };
 
 SphereProfile measureProfile(const SphereSample& initial, const SphereSample& sample, const SphereInventory& inventory);

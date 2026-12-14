@@ -44,7 +44,10 @@ LocatedValue stableDuration(const MotionStage& stage) {
 }
 
 LocatedValue motionError(const MotionStage& start, const MotionStage& middle, const MotionStage& end,
-                         double durationSeconds) {
+                         double durationSeconds, std::span<const MotionWork> work) {
+    if (work.size() != start.mesh.nodes.size()) {
+        return {std::numeric_limits<double>::infinity(), work.size()};
+    }
     LocatedValue worst{};
     for (std::size_t point = 0; point < start.mesh.nodes.size(); ++point) {
         const auto& volume = start.matter->fields->extents[point];
@@ -76,6 +79,17 @@ LocatedValue motionError(const MotionStage& start, const MotionStage& middle, co
         const double initial = materialVolumeCubicMeters(volume);
         const double change = materialVolumeCubicMeters(nextVolume) - initial;
         relative = std::max(relative, std::abs(change - swept) / initial);
+        // A rounded drift can lose motion even when the velocity work balances kinetic energy.
+        // Compare each receipt with the volume actually stored, before cancellation across owners.
+        const double geometricWork = -middle.material.states[point].pressurePascals * change;
+        const double compatibleWork = work[point].pressureWorkJoules;
+        if (!std::isfinite(geometricWork) || !std::isfinite(compatibleWork) ||
+            (geometricWork > 0) != (compatibleWork > 0) || (geometricWork < 0) != (compatibleWork < 0)) {
+            return {std::numeric_limits<double>::infinity(), point};
+        }
+        if (geometricWork != 0) {
+            relative = std::max(relative, std::abs((compatibleWork - geometricWork) / geometricWork));
+        }
         if (!std::isfinite(relative)) {
             return {std::numeric_limits<double>::infinity(), point};
         }

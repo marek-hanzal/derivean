@@ -105,7 +105,7 @@ std::expected<MotionStepTrial, MotionError> moveFromBoundary(const MotionStage& 
     if (durationSeconds > endLimit) {
         return shorten(MotionError{"endpoint motion exceeds acoustic or deformation limit", endPoint}, durationSeconds);
     }
-    const auto [error, point] = motionError(start, middle, *end, durationSeconds);
+    const auto [error, point] = motionError(start, middle, *end, durationSeconds, work);
     if (error > maximumRelativeError) {
         return shorten(MotionError{"motion impulse or swept volume exceeds error limit", point}, durationSeconds);
     }
