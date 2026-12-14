@@ -4,16 +4,9 @@
 
 ## What the comparison can establish
 
-The [S06](https://github.com/marek-hanzal/derivean/issues/470) controls compare separate equilibria at fixed mass. They prescribe temperature and composition by enclosed mass fraction q. They describe neither the heating path nor the heat required to move a planet between those states. Rotation, tides, sustained shear, atmospheric loading and appreciable inertia would change the force balance. Even a static profile can be unstable to later motion.
+The [S06](https://github.com/marek-hanzal/derivean/issues/470) controls compare [spherical equilibria](hydrostatic.md#physical-scope) at 10²² kg with prescribed temperature and composition by enclosed mass fraction q. They describe neither the heating path nor the heat required to move a body between states. The [outward integration](hydrostatic-reference.md#material-profiles) and the inward sweep share [the Fe model](iron.md). Refinement tests the integration. A separate comparison with experiments tests the material.
 
-For 10²² kg, run `integrateProfile` in [ThermalReference.hpp](../@simulation/test/hydrostatic-reference/ThermalReference.hpp) for `solidIron`, `liquidIron` and `layered` at 256, 512 and 1024 steps per region. The table gives the two pure Fe results at 1024 steps. Across all three cases, the last doubling changed the radius by at most 0.024 mm. The outward reference and the inward sweep share [the Fe model](iron.md). Refinement tests the integration. A separate comparison with experiments tests the material.
-
-| Isotherm | Phase | Radius (m) | Central pressure (GPa) | Central density (kg/m³) |
-| --- | --- | ---: | ---: | ---: |
-| 1500 K | Solid | 680443.00 | 3.76400 | 7721.20 |
-| 2400 K | Liquid | 708271.12 | 3.23011 | 6917.38 |
-
-The hotter body has a 27.83 km larger radius. Its central pressure is lower by 534 MPa and its central density by 804 kg/m³. No measurement here determines the radius or central pressure of either body. Bower et al. Figure 10 distinguishes a contracting silicate surface from an atmosphere extending to 10 mbar. Their fixed Earth core and mantle evolution cannot validate either Fe isotherm. The radial boundary, the radius of a sphere of equal occupied volume and the local 3D surface are separate observables.
+Use the [reference study](hydrostatic-reference.md#reproduction-and-cost) at 1024 steps per region. The 2400 K pure Fe body has a 27.83 km larger radius than the 1500 K body. Its central pressure is lower by 534 MPa and its central density by 804 kg/m³. No measurement here determines the radius or central pressure of either body. Bower et al. Figure 10 distinguishes a contracting silicate surface from an atmosphere extending to 10 mbar. Their fixed Earth core and mantle evolution cannot validate either Fe isotherm. The radial boundary, the radius of a sphere of equal occupied volume and the [local 3D surface](hydrostatic-rendering.md#three-different-distances) are separate observables.
 
 ## Material at low pressure
 
@@ -41,6 +34,10 @@ As a sensitivity calculation only, suppose the same density ratio `s = data / S0
 At 2400 K the layered control places 5 × 10²¹ kg of Fe inside q = 0.5 and 5 × 10²¹ kg of a 30/70 Fe/Mg₂SiO₄ mixture by mass outside. The outer radius is 818677.26 m. At the computed interface (561022 m, 830.335 MPa) the densities on the two sides are 6674.21 and 3270.53 kg/m³. The composition jump is prescribed. There is no experimental interface radius here.
 
 For a separate low-pressure check of the outer material, Shuseki et al. measured **pure** liquid Mg₂SiO₄ in 2 atm dry air. Their fit spans 1495–2270 °C. At 2400 K, `2911 − 0.13 (2400 − 273.15)` gives 2634.51 kg/m³ with a 3% density error, against 2584.99 kg/m³ at 202650 Pa in S04. Combining the two pure-liquid fits using `1 / (0.3/6517.08 + 0.7/2634.5095)` gives 3207.83 kg/m³ against 3160.51 kg/m³ in S04 at 202650 Pa. This estimate neglects the small pressure mismatch and assumes [additive volumes](mixture.md). It cannot test that assumption, reactions or high-pressure phase boundaries.
+
+## Coexistence at 10 GPa
+
+The separate [single-shell control](hydrostatic-reference.md#rejection-and-multiple-equilibria) uses the S04 melting temperature of 2145.65 K at 10 GPa. In [Ezenwa and Fei, Table S1](credits.md#pure-iron-equilibrium), the last solid (W119, 1933 K) and first liquid (W124, 1973 K) give 1953 ± 20 K by midpoint and half-width. The model crossing is 193 K higher. Evaluate pure Fe at 10 GPa and the two run temperatures, then at 2053 K (W137, liquid). S04 returns solid in all three cases. This [known discrepancy](iron.md#the-unresolved-cooling-interval) limits the physical interpretation of the coexistence and rejection checks. All three 10²² kg profiles stay below 4 GPa, outside this experiment’s pressure range.
 
 ## Unresolved surface band
 

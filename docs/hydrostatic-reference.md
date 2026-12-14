@@ -96,6 +96,27 @@ Require more than fourfold error reduction on quadrupling the count. The outer d
 
 Increasing the empty margin from 1 to 1,000,000 m leaves cell width, occupied vertices, all masses and internal energies identical. Query the S01 index and test tetrahedral interiors along rays through all 20 exposed face centers on both meshes. Probe either side at 1 ± 10⁻⁸ times the center vector, a separation large compared to coordinate rounding and small compared to shell thickness. The face distances show the separate angular shape error. Pressure recovery alone cannot establish 3D force balance.
 
+## Rejection and multiple equilibria
+
+[hydrostaticRejection](../@simulation/test/hydrostatic-thermal/RejectionTests.cpp) distinguishes invalid inventories and profiles, unsupported material, unresolved coexistence at a given pressure, and iteration exhaustion. An outer layer at 7,000 K fails on q in [0.5, 1] after a supported inner calculation. The iteration-limit test uses four shells of pure Fe at 2,400 K with one sweep. Its mass and surface boundary pass, while its relative pressure and balance residuals are about 0.252 against 10⁻¹². Retrying the terminal iteration must return the failure again.
+
+A [separate single-volume check](../@simulation/test/hydrostatic-thermal/BranchChecks.hpp) uses Fe at 2,145.6491614626616 K with mass M₀ = 1.9161664110798751 × 10²³ kg and no energy or phase constraint. This is a fixed discretization designed to expose two self-consistent roots. It provides no continuum stability claim. For specific volume v(p) from the Fe law, integrate the uniform sphere at the trial density. At half mass, the residual in Pa is
+
+```text
+R(p) = [3 M v(p)/(4π)]^(1/3)
+F(p) = p − (1 − 2^(−2/3)) 2π G R(p)² / [3 v(p)²].
+```
+
+Bracket F independently on [9, 10] and [10, 11] GPa excluding 1 Pa on either side of the S04 melting pressure at 10 GPa. Check that the sampled liquid and solid states are pure. Bisect each sign change to a bracket narrower than 0.001 Pa. The search diagnoses roots in these intervals only. For a single surviving bracket, allow 0.05 Pa for the midpoint comparison, covering the bracket and several times the 10⁻¹² pressure residual at 11 GPa.
+
+| Mass | Liquid root (GPa) | Solid root (GPa) | Required result |
+| --- | ---: | ---: | --- |
+| 0.95 M₀ | 9.427165871 | No bracket | Liquid |
+| M₀ | 9.794630367 | 10.210402482 | Reject as ambiguous |
+| 1.05 M₀ | No bracket | 10.586151749 | Solid |
+
+Use 9.9 and 10.1 GPa as initial central estimates, then divide each by 1 − 2^(−2/3) to apply the same estimates at half mass. On `71a3a941` all four M₀ requests returned a body. The last two selected different phases with radii 1,823,280.10 and 1,804,428.55 m. On `bbfa4e969b` all four report the ambiguity, affected mass interval, temperature and pressure. At ±5% mass all eight solves agree with the single bracket to within 0.008 Pa.
+
 ## Reproduction and cost
 
 From the repository root on macOS arm64, build the release libraries and run the short controls. Add `--verbose` to the test executable for sample values.
@@ -121,10 +142,10 @@ CPP
 /usr/bin/time -l .out/simulation/hydrostatic-study
 ```
 
-On Apple M3 Max, Apple Clang 21, release, one thread, the study at `e2972043e8` passed 192 checks in 1.43 s elapsed with 2.62 MB peak resident memory for the whole process. Wall times below cover one production radial solve, including allocation and all iterations. These timings exclude the outward calculation, S01 conversion, 3D verification and rendering. Concurrent load varied.
+On Apple M3 Max, Apple Clang 21, release, one thread, the study at `bbfa4e969b` passed 192 checks in each of five runs. Printed numerical results agreed across runs. Median elapsed time was 1.14 s, peak resident memory 2.69 MB for the whole process. The table gives median wall times per production radial solve, including allocation, phase checks and all iterations. These timings exclude the outward calculation, S01 conversion, 3D verification and rendering. At 256 shells one earlier run on `e2972043e8`, before the second-phase check, took 29.62, 37.11 and 39.26 ms respectively. Concurrent load varied. The added branch checks left the measured profiles unchanged.
 
 | Body | 4 shells (ms) | 16 shells (ms) | 64 shells (ms) | 256 shells (ms) | Sweeps |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Cooler Fe | 0.51 | 1.88 | 7.34 | 29.62 | 8 |
-| Hotter Fe | 0.53 | 2.35 | 9.09 | 37.11 | 9 at 4 shells, then 10 |
-| Two regions | 0.56 | 2.44 | 9.84 | 39.26 | 9 at 4 shells, then 10 |
+| Cooler Fe | 0.74 | 2.71 | 10.62 | 42.50 | 8 |
+| Hotter Fe | 0.75 | 3.16 | 12.51 | 49.74 | 9 at 4 shells, then 10 |
+| Two regions | 0.80 | 3.30 | 13.10 | 52.71 | 9 at 4 shells, then 10 |

@@ -38,8 +38,10 @@ Status directInteraction(GravityTotals& totals, std::size_t first, std::size_t s
                           ? repeatedInteraction(*totals.repeatedGeometry, left, right, extents[first], extents[second])
                           : bodyInteraction(left, right, extents[first], extents[second]);
     if (!pair || !resolvedNumbers(*pair)) {
-        return std::unexpected("Gravity pair " + std::to_string(first) + ", " + std::to_string(second) + ": " +
-                               (pair ? "unrepresentable result" : pair.error()));
+        return std::unexpected(GravityMechanicsError{"Gravity pair " + std::to_string(first) + ", " +
+                                                         std::to_string(second) + ": " +
+                                                         (pair ? "unrepresentable result" : pair.error()),
+                                                     first, second});
     }
     accumulate(totals.energy, pair->energyJoules);
     if (first == second) {
@@ -67,11 +69,12 @@ Status direct(GravityTotals& totals) {
 }
 } // namespace tree
 
-std::expected<GravityMechanics, std::string> integrateGravityTree(const GravityView& field, GravityMethod method,
-                                                                  GravityStatistics& statistics) {
+namespace {
+std::expected<GravityMechanics, GravityMechanicsError> integrateVolumes(const GravityView& field, GravityMethod method,
+                                                                        GravityStatistics& statistics) {
     statistics = {};
     if (!field || !field->fields || field->massesKilograms.size() != field->fields->extents.size()) {
-        return std::unexpected("Missing or inconsistent gravity field");
+        return std::unexpected(GravityMechanicsError{"Missing or inconsistent gravity field"});
     }
     const auto& extents = field->fields->extents;
     std::vector<GravityBody> bodies;
@@ -80,7 +83,8 @@ std::expected<GravityMechanics, std::string> integrateGravityTree(const GravityV
         const auto body = centeredBody(extents[index], field->massesKilograms[index]);
         if (!finitePosition(body.centroidMeters) || !std::isnormal(body.radiusMeters) ||
             !std::isnormal(body.massKilograms) || body.massKilograms <= 0) {
-            return std::unexpected("Unrepresentable gravity source " + std::to_string(index));
+            return std::unexpected(
+                GravityMechanicsError{"Unrepresentable gravity source " + std::to_string(index), index});
         }
         bodies.push_back(body);
     }
@@ -109,14 +113,29 @@ std::expected<GravityMechanics, std::string> integrateGravityTree(const GravityV
             scaleVector(current.forceNewtons, 1.0 / bodies[first].massKilograms);
         if (!finitePosition(current.forceNewtons) || !finitePosition(current.torqueAboutCentroidNewtonMeters) ||
             !finitePosition(current.meanAccelerationMetersPerSecondSquared)) {
-            return std::unexpected("Unrepresentable resultant on gravity source " + std::to_string(first));
+            return std::unexpected(
+                GravityMechanicsError{"Unrepresentable resultant on gravity source " + std::to_string(first), first});
         }
     }
     result.potentialEnergyJoules = combined(totals.energy);
     if (!std::isfinite(result.potentialEnergyJoules)) {
-        return std::unexpected("Unrepresentable total gravitational energy");
+        return std::unexpected(GravityMechanicsError{"Unrepresentable total gravitational energy"});
     }
     return result;
+}
+
+} // namespace
+
+std::expected<GravityMechanics, GravityMechanicsError> integrateGravityWithDiagnostics(const GravityView& field) {
+    GravityStatistics statistics{};
+    return integrateVolumes(field, GravityMethod::Automatic, statistics);
+}
+
+std::expected<GravityMechanics, std::string> integrateGravityTree(const GravityView& field, GravityMethod method,
+                                                                  GravityStatistics& statistics) {
+    return integrateVolumes(field, method, statistics).transform_error([](GravityMechanicsError&& failure) {
+        return std::move(failure.reason);
+    });
 }
 
 std::expected<GravityMechanics, std::string> integrateGravity(const GravityView& field) {

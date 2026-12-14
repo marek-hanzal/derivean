@@ -11,15 +11,19 @@ namespace {
 constexpr auto occupied = thermodynamics::EvaluationPurpose::occupiedVolume;
 
 bool constrainsIronMelting(const MaterialRequest& request) {
-    // A total energy alone cannot identify which constituent undergoes a transition in a mixture.
-    const auto fractions = request.constraints.liquidMassFractions;
-    if (fractions.empty()) {
-        return request.constraints.internalEnergyJoules && request.components.size() == 1 &&
-               request.components.front().component == thermodynamics::ironComponent;
+    using thermodynamics::ironComponent;
+    if (!std::ranges::any_of(request.components, [](const auto& mass) {
+            return mass.component == ironComponent && mass.kilograms > 0;
+        })) {
+        return false;
     }
-    return std::ranges::any_of(fractions, [](const auto& fraction) {
-        return fraction.component == thermodynamics::ironComponent && fraction.fraction > 0 && fraction.fraction < 1;
-    });
+    const auto fractions = request.constraints.liquidMassFractions;
+    const auto iron = std::ranges::find(fractions, ironComponent, &thermodynamics::LiquidMassFraction::component);
+    if (iron != fractions.end()) {
+        return iron->fraction > 0 && iron->fraction < 1;
+    }
+    // A total energy can resolve one remaining split even in a mixture. S04 checks uniqueness at the crossing.
+    return request.constraints.internalEnergyJoules.has_value();
 }
 
 // Search budgets only. Every returned pressure still requires exact coexistence and the S04 balances.

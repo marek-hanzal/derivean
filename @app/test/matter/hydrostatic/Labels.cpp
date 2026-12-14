@@ -19,8 +19,8 @@ void addViews(std::string& document, const Panel& panel, std::size_t index, doub
     const auto& center = panel.observations.front().iron.value();
     text(document, 54, row - 169, "panel", std::format("{:.0f} K", center.temperatureKelvin));
     text(document, 186, row - 162, "small", "Povrch ve 3D");
-    text(document, 369, row - 162, "small", "Řez XY   /   Z = 0 m");
-    text(document, 566, row - 161, "number", "+X →    +Y ↑");
+    text(document, sectionCenter - 123, row - 162, "small", "Řez XY   /   Z = 0 m");
+    text(document, sectionCenter + 74, row - 161, "number", "+X →    +Y ↑");
 
     for (std::size_t sample = 0; sample < panel.observations.size(); ++sample) {
         const auto& observation = panel.observations[sample];
@@ -37,8 +37,9 @@ void addViews(std::string& document, const Panel& panel, std::size_t index, doub
     }
     text(document, 54, row + 139, "small", "Radiální řešení");
     text(document, 200, row + 139, "reading", decimal(std::format("{:.2f} km", panel.radialRadiusMeters / 1000)));
-    text(document, 368, row + 139, "small", "Koule stejného objemu");
-    text(document, 580, row + 139, "reading", decimal(std::format("{:.2f} km", panel.volumeRadiusMeters / 1000)));
+    text(document, sectionCenter - 124, row + 139, "small", "Koule stejného objemu");
+    text(document, sectionCenter + 88, row + 139, "reading",
+         decimal(std::format("{:.2f} km", panel.volumeRadiusMeters / 1000)));
 }
 
 void addReadings(std::string& document, const Panel& panel, std::size_t index) {

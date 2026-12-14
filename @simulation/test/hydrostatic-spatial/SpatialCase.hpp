@@ -40,6 +40,7 @@ inline SpatialCase assemble(const hydrostatic::RadialInput& input, unsigned refi
         throw std::runtime_error(name + " spatial controls require at least two shells per half");
     }
     std::vector<hydrostatic::GeometryLayer> layers;
+    layers.reserve(radial.shells.size());
     for (const auto& shell : radial.shells) {
         layers.push_back({shell.components, shell.volumeCubicMeters, shell.internalEnergyJoules});
     }
