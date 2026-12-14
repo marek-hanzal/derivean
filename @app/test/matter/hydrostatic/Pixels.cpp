@@ -14,63 +14,6 @@ using engine::test::compare;
 using engine::test::require;
 using world::Vector3Double;
 
-std::array<int, 3> colorAt(SDL_Surface* pixels, int column, int row) {
-    Uint8 red{}, green{}, blue{}, alpha{};
-    if (!SDL_ReadSurfacePixel(pixels, column, row, &red, &green, &blue, &alpha)) {
-        throw std::runtime_error(std::format("cannot read S06 pixel ({},{})", column, row));
-    }
-    return {red, green, blue};
-}
-
-void silhouette(SDL_Surface* pixels, int centerColumn, int centerRowPixels, std::pair<int, int> step,
-                double expectedMeters, double metersPerPixel, const char* view) {
-    const auto [across, above] = step;
-    const double spacing = std::hypot(across, above);
-    const double expected = expectedMeters / metersPerPixel;
-    const auto covered = [&](int offset) {
-        return colorAt(pixels, centerColumn + offset * across, centerRowPixels - offset * above) !=
-               std::array{12, 16, 21};
-    };
-    // Read through the last occupied center and require vacuum before any annotation beyond the object.
-    const int limit = static_cast<int>((framingRadiusPixels + 4) / spacing);
-    int last = limit;
-    while (last > 0 && !covered(last)) {
-        --last;
-    }
-    const auto label = std::format("S06 {} ({},{})", view, across, above);
-    require(last > 0 && last < limit, label + " expected both iron and vacuum");
-    const double measured = (last + 0.5) * spacing;
-    // The physical boundary must lie between consecutive sampling centers.
-    compare(measured, expected, label + " boundary pixels", 0.5 * spacing);
-    std::puts(std::format("{} | S01 {:.9f} m, GPU [{:.3f}, {:.3f}] m, offset {:+.4f} px", label, expectedMeters,
-                          last * spacing * metersPerPixel, (last + 1) * spacing * metersPerPixel, measured - expected)
-                  .c_str());
-}
-
-// Find where projected tetrahedron edges cross a screen axis. For a convex triangle the
-// last intersection is on one of its edges. No projected vertices or camera basis from the renderer.
-double projectedLimit(const world::MaterialFields& fields, Vector3Double along, Vector3Double across) {
-    double maximum = 0;
-    for (const auto& extent : fields.extents) {
-        for (const auto& first : extent.cornersMeters) {
-            const double lower = world::computeDotProduct(first, across);
-            if (lower > 0) {
-                continue;
-            }
-            for (const auto& second : extent.cornersMeters) {
-                const double upper = world::computeDotProduct(second, across);
-                if (upper < 0 || upper == lower) {
-                    continue;
-                }
-                const double distance = std::lerp(world::computeDotProduct(first, along),
-                                                  world::computeDotProduct(second, along), -lower / (upper - lower));
-                maximum = std::max(maximum, distance);
-            }
-        }
-    }
-    return maximum;
-}
-
 void checkCut(SDL_Surface* pixels, const Panel& panel, int row, double metersPerPixel) {
     // Stay below the markers and arrow. Look up the actual center of each sampled pixel in S01.
     constexpr int below = 16;
@@ -120,7 +63,7 @@ void checkPixels(SDL_Surface* pixels, const Panel& panel, std::size_t index, dou
                  double arrowScaleSecondsSquared) {
     const int row = centerRow(index);
     for (std::size_t ray = 0; ray < directions.size(); ++ray) {
-        silhouette(pixels, sectionCenter, row, directions[ray], panel.surfaceMeters[ray], metersPerPixel, "cut");
+        silhouette(pixels, sectionCenter, row, directions[ray], panel.surfaceMeters[ray], metersPerPixel, "S06 cut");
     }
     const Vector3Double right{4.0 / 5, 3.0 / 5, 0};
     const Vector3Double up{-12.0 / 25, 16.0 / 25, 15.0 / 25};
@@ -128,8 +71,8 @@ void checkPixels(SDL_Surface* pixels, const Panel& panel, std::size_t index, dou
         const auto limit = [&](Vector3Double along, Vector3Double across) {
             return projectedLimit(*panel.matter->fields, world::scaleVector(along, sign), across);
         };
-        silhouette(pixels, surfaceCenter, row, {sign, 0}, limit(right, up), metersPerPixel, "3D");
-        silhouette(pixels, surfaceCenter, row, {0, sign}, limit(up, right), metersPerPixel, "3D");
+        silhouette(pixels, surfaceCenter, row, {sign, 0}, limit(right, up), metersPerPixel, "S06 3D");
+        silhouette(pixels, surfaceCenter, row, {0, sign}, limit(up, right), metersPerPixel, "S06 3D");
     }
     checkCut(pixels, panel, row, metersPerPixel);
     checkEmission(pixels, panel, surfaceViewport(index));

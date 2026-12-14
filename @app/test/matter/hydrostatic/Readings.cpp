@@ -10,34 +10,12 @@
 #include <cstdio>
 #include <limits>
 #include <numbers>
-#include <numeric>
 
 namespace derivean::application::test::hydrostatic {
 namespace {
 using engine::test::compare;
 using engine::test::require;
 using gravity::checked;
-
-// Only for this filled, convex control. Bracket from an occupied center to known vacuum.
-double findBoundaryMeters(const world::MatterView& matter, std::pair<int, int> step, double outsideMeters) {
-    const auto direction = world::normalizeVector({double(step.first), double(step.second), 0});
-    const auto occupied = [&](double distance) {
-        return checked(world::readPosition(matter, world::scaleVector(direction, distance))).material.has_value();
-    };
-    double inner = 0;
-    require(occupied(inner) && !occupied(outsideMeters), "S06 boundary not bracketed by center and vacuum");
-    for (;;) {
-        const double middle = std::midpoint(inner, outsideMeters);
-        if (middle == inner || middle == outsideMeters) {
-            return inner;
-        }
-        if (occupied(middle)) {
-            inner = middle;
-        } else {
-            outsideMeters = middle;
-        }
-    }
-}
 
 // Match the S06 spatial control at the center, including residuals too small for the table.
 constexpr double centerToleranceMetersPerSecondSquared = 1e-12;
@@ -96,28 +74,11 @@ Observation observe(const engine::hydrostatic::Initialization& body,
 }
 } // namespace
 
-double framingRadiusMeters(const engine::hydrostatic::Initialization& body) {
-    require(body.sample && body.sample->matter && body.sample->matter->fields, "S06 missing published sample");
-    double maximum = 0;
-    for (const auto& extent : body.sample->matter->fields->extents) {
-        for (const auto& corner : extent.cornersMeters) {
-            maximum = std::max(maximum, world::computeVectorLength(corner));
-        }
-    }
-    require(maximum > 0 && std::isfinite(maximum), "S06 invalid occupied extent");
-    return maximum;
-}
-
 Panel inspectBody(engine::hydrostatic::Initialization&& body, double metersPerPixel) {
     const auto& matter = body.sample->matter;
     const auto& fields = matter->fields;
     const auto& field = body.balance.mechanics.field;
-    require(field && field->fields == fields && body.material.size() == fields->extents.size(),
-            "S06 material and gravity must describe the published sample");
-    // These are the inverse S04 results from the accepted 3D inventory. No second solve or profile lookup.
-    const simulation::thermal::BeforeTransfer states{
-        std::make_shared<const decltype(body.material)>(std::move(body.material))};
-    const auto readings = std::make_shared<const simulation::thermal::ThermodynamicReading>(fields, states);
+    const auto readings = retainedStates(body);
     auto projection = checked(render::projectTemperatures(readings));
     world::CompensatedSum volume;
     for (const auto& extent : fields->extents) {

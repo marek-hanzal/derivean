@@ -100,9 +100,7 @@ bool saveHydrostaticReport(const char* destination, unsigned surfaceRefinements)
                           hotter.balance.diagnostics.maximumRelativeForceResidual,
                           std::chrono::duration<double>(start - initializationStart).count())
                   .c_str());
-    const double extent = std::max(framingRadiusMeters(cooler), framingRadiusMeters(hotter));
-    // Round the camera scale up to whole kilometres per pixel, with half a pixel of framing margin.
-    const double scale = 1000 * std::ceil(extent / ((framingRadiusPixels - 0.5) * 1000));
+    const double scale = commonMetersPerPixel(cooler, hotter);
     const std::array panels{inspectBody(std::move(cooler), scale), inspectBody(std::move(hotter), scale)};
     compareBodies(panels);
     const double arrowScale = 40 * scale / panels.front().observations.back().gravity.magnitudeMetersPerSecondSquared;
