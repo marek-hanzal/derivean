@@ -140,7 +140,7 @@ estimate requests a shorter trial. The local estimate never authorizes an impuls
 unresolved initial sweep can request a smaller physical interval. A zero-time acceleration conflict has no positive root to bracket.
 
 For a closed sliding patch with zero normal speed, the admissible gap and the compressive normal reaction are nonnegative and complementary ([Sinou, Chiello
-and Charroyer §2.1, equation 1](credits.md#planetary-motion)). For smooth motion from zero gap and zero gap rate, the leading term of the gap is h² times
+and Charroyer §2.1, equation 1](credits.md#moving-contact)). At zero gap and gap rate use [Baraff §3](credits.md#moving-contact). For smooth motion the leading gap term is h² times
 its second derivative divided by two. Include the normal reaction at the acceleration stage, both in the reported pressure acceleration and in the
 trajectory used for pressure work. An inward normal velocity instead requires an impact.
 
@@ -241,6 +241,6 @@ Radial gravity loads ranged from −1.10110 × 10²³ to −2.23176 × 10²² N.
 corner 3 had moved 71983.29 m without mixing and 71997.81 m with seed 42. The seeded second interval reached the S04 pressure limit near 110.84 s on owner
 3. At `9b9f5be6` the seeded maximum motion after 5 × 10 s was 19464.65 m. These are historical measurements of the former initialization.
 
-[Reinhardt and Stadel §2, figure 2](credits.md#planetary-motion) motivate the unmixed control. Their granite particle calculation supplies no tolerance for
-this mixture. [Grosheintz-Laval and Käppeli §§2.1.2–2.1.3](credits.md#planetary-motion) require equilibrium entropy reconstruction and a known potential.
+[Reinhardt and Stadel §2, figure 2](credits.md#motion-controls) motivate the unmixed control. Their granite particle calculation supplies no tolerance for
+this mixture. [Grosheintz-Laval and Käppeli §§2.1.2–2.1.3](credits.md#motion-controls) require equilibrium entropy reconstruction and a known potential.
 S08 changes composition and the potential changes with motion. Subtracting S06 forces would cancel part of the computed response.
