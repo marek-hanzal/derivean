@@ -110,7 +110,8 @@ nlohmann::json queryLocalTerrain(const PlanetControl& planet, bool headless, con
     if (local && local->snapshot) {
         status.snapshot = local->snapshot;
     }
-    auto data = submittedMatches ? describePlanetFrame(*submitted) : describePlanet(status, planet.view());
+    auto data = submittedMatches ? describePlanetFrame(*submitted, planet.presentedFrameNumber())
+                                 : describePlanet(status, planet.view());
     data.erase("reading");
     if (!submittedMatches) {
         data["localTerrain"] = active ? describeLocalTerrain(*active) : json{{"phase", "inactive"}};

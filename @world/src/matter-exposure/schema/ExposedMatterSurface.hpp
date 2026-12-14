@@ -4,9 +4,12 @@
 #include "matter-section/schema/SectionCoordinate.hpp"
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace derivean::world {
+struct ExactExposedMatterSurface;
+
 struct ExposedMatterSurface {
     std::uint32_t point;
     SpaceBox planetBounds;
@@ -15,5 +18,6 @@ struct ExposedMatterSurface {
     SectionInequality heightMeters;
     double areaScale;
     std::vector<std::vector<SectionCoordinate>> polygons;
+    std::shared_ptr<const ExactExposedMatterSurface> exact;
 };
 } // namespace derivean::world

@@ -38,7 +38,7 @@ The incident light uses the globe's white directional irradiance and camera
 response. For unit outward normal **n**, unit light direction **l**, and unit
 camera direction **v**, let `c = max(0, n · l)`, `k` be the material gloss,
 `D` be its base reflectance and `r` be its roughness. The normalized modified
-Phong terms from the [optical credits](credits.md#local-voxel-rendering) are
+Phong terms from the [optical credits](credits.md#native-voxel-materials) are
 `(1−k) D / π` and `k (e+2)/(2π) max(0, reflect(−l, n) · v)^e`. The latter
 term is used on the outward side. The display mapping `e = 1 + 127(1−r)²`
 sets the width of the highlight. Coefficients stay inside the model's

@@ -137,10 +137,13 @@ nlohmann::json describePlanet(const engine::planetRun::Status& status, const eng
     return data;
 }
 
-nlohmann::json describePlanetFrame(const PlanetFrame& frame) {
+nlohmann::json describePlanetFrame(const PlanetFrame& frame, std::optional<std::uint64_t> frameNumber) {
     auto data = describePlanet(frame.status, frame.view);
     data["inspectorVisible"] = frame.inspectorVisible;
     if (frame.localTerrain) {
+        if (frameNumber) {
+            data["frameNumber"] = std::to_string(*frameNumber);
+        }
         data["localTerrain"] = describeLocalTerrain(*frame.localTerrain);
         data["aspectRatio"] = frame.aspectRatio;
         data["viewport"] = {{"x", frame.viewport.x},
@@ -180,7 +183,7 @@ nlohmann::json describePlanetState(const McpTools& tools) {
         }
         const auto* frame = tools.planet.presented();
         if (frame && frame->status.runIdentity == status.runIdentity && frame->status.snapshot) {
-            data["presented"] = describePlanetFrame(*frame);
+            data["presented"] = describePlanetFrame(*frame, tools.planet.presentedFrameNumber());
         }
     }
     return data;
