@@ -1,7 +1,6 @@
 #include "terrain-stream/fn/SurfaceReuse.hpp"
 #include "material-geometry/fn/BoxBounds.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
-#include "terrain-stream/constant/SurfaceBudget.hpp"
 #include "voxel-grid/fn/VoxelBoxLayout.hpp"
 #include <algorithm>
 #include <unordered_set>
@@ -83,29 +82,18 @@ std::size_t uniqueSurfaceBytes(std::span<const SurfaceSet* const> sets) {
     return bytes;
 }
 
-bool addSurface(SurfaceSet& set, SurfaceSet::Tile tile, std::size_t preferredHits) {
-    while (set.tiles.size() >= maximumSurfaceTiles || tile->storageBytes > maximumSurfaceBytes - set.storageBytes ||
-           tile->faceCount > maximumSurfaceFaces - set.faceCount) {
-        set.budgetExceeded = true;
-        if (set.reusedCount <= preferredHits) {
-            return false;
-        }
-        // Hits occupy the priority-ordered prefix. Discard its farthest member before sacrificing a
-        // nearer incoming tile. The built suffix is re-sorted by address at publication.
-        auto& farthest = set.tiles[--set.reusedCount];
-        set.storageBytes -= farthest->storageBytes;
-        set.faceCount -= farthest->faceCount;
-        farthest.swap(set.tiles.back());
-        set.tiles.pop_back();
-    }
-    set.storageBytes += tile->storageBytes;
-    set.faceCount += tile->faceCount;
-    set.tiles.push_back(std::move(tile));
-    return true;
-}
-
-std::shared_ptr<const SurfaceSet> sortedSurface(SurfaceSet set) {
-    std::ranges::sort(set.tiles, {}, lowerCorner);
-    return std::make_shared<const SurfaceSet>(std::move(set));
+std::shared_ptr<const SurfaceSet> sortedSurface(const SurfaceSet& set) {
+    // Only the worker prices neighbours. Never duplicate its page tree in a snapshot.
+    auto snapshot = std::make_shared<SurfaceSet>();
+    snapshot->tiles = set.tiles;
+    snapshot->requestedCount = set.requestedCount;
+    snapshot->reusedCount = set.reusedCount;
+    snapshot->storageBytes = set.storageBytes;
+    snapshot->faceCount = set.faceCount;
+    snapshot->budgetExceeded = set.budgetExceeded;
+    snapshot->faceBytes = set.faceBytes;
+    snapshot->atlasBytes = set.atlasBytes;
+    std::ranges::sort(snapshot->tiles, {}, lowerCorner);
+    return snapshot;
 }
 } // namespace derivean::engine::terrainStream

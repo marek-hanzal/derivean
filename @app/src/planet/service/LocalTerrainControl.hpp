@@ -26,6 +26,7 @@ class LocalTerrainControl final {
     [[nodiscard]] Frame frame() const;
     [[nodiscard]] Result enter(const engine::voxelView::View& camera, SDL_Rect viewport, bool daylight);
     [[nodiscard]] Result changeCamera(const engine::voxelView::View& camera, SDL_Rect viewport);
+    [[nodiscard]] Result restoreFlight(const Frame& submitted);
     void setDaylight(bool daylight);
     [[nodiscard]] Result pick(const Frame& frame, const engine::voxelView::Ray& ray);
     void update(const Snapshot& snapshot, SDL_Rect viewport,

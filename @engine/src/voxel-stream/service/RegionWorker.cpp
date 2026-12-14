@@ -73,7 +73,15 @@ void RegionStream::State::markReady(Frame& next, RegionEntry& entry, std::shared
 }
 
 void RegionStream::State::work() {
-    threading::applyCurrentThreadQualityOfService(threading::ThreadQualityOfService::EfficiencyCore);
+    using threading::ThreadQualityOfService;
+    auto priority = ThreadQualityOfService::Utility;
+    threading::applyCurrentThreadQualityOfService(priority);
+    const auto schedule = [&](ThreadQualityOfService next) {
+        if (next != priority) {
+            priority = next;
+            threading::applyCurrentThreadQualityOfService(priority);
+        }
+    };
     for (;;) {
         std::unique_lock lock(mutex);
         changed.wait(lock, [this] {
@@ -90,6 +98,7 @@ void RegionStream::State::work() {
                 activeRegion = coordinate;
                 const auto stop = activeWork.emplace().get_token();
                 lock.unlock();
+                schedule(ThreadQualityOfService::EfficiencyCore);
                 buildRegion(requested->source, coordinate, stop);
             }
             continue;
@@ -99,11 +108,13 @@ void RegionStream::State::work() {
         if (pending == requested->regions.end()) {
             activeRegion.reset();
             lock.unlock();
+            schedule(ThreadQualityOfService::Utility);
             buildCollision(*requested, stop);
         } else {
             const auto coordinate = pending->coordinate;
             activeRegion = coordinate;
             lock.unlock();
+            schedule(ThreadQualityOfService::Utility);
             buildRegion(requested->source, coordinate, stop);
         }
     }

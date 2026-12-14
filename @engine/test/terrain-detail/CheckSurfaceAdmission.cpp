@@ -51,7 +51,9 @@ void checkSurfaceAdmission(const TerrainStream::Snapshot& snapshot, const camera
             "worker and request selection differ");
     require(set.tiles.size() <= terrainStream::maximumSurfaceTiles &&
                 set.storageBytes <= terrainStream::maximumSurfaceBytes &&
-                set.faceCount <= terrainStream::maximumSurfaceFaces,
+                set.faceCount <= terrainStream::maximumSurfaceFaces &&
+                set.faceBytes <= terrainStream::maximumSurfaceFaceBytes &&
+                set.faceBytes + set.atlasBytes <= terrainStream::maximumSurfacePageBytes,
             "published surface exceeded the physical limits");
     const auto found = std::ranges::find_if(selection.surfaceTiles, [&](auto lower) {
         return !retained(*frame, lower);
@@ -77,12 +79,6 @@ void checkSurfaceAdmission(const TerrainStream::Snapshot& snapshot, const camera
             continue;
         }
         const auto candidate = checked(terrainDetail::buildSurfaceTile(*frame->coverage, lower));
-        if (lower == missing.front()) {
-            require(set.tiles.size() == terrainStream::maximumSurfaceTiles ||
-                        set.storageBytes + candidate.storageBytes > terrainStream::maximumSurfaceBytes ||
-                        set.faceCount + candidate.faceCount > terrainStream::maximumSurfaceFaces,
-                    "first omission does not correspond to a real cap");
-        }
         if (target && lower != *target) {
             continue;
         }
@@ -99,8 +95,9 @@ void checkSurfaceAdmission(const TerrainStream::Snapshot& snapshot, const camera
         require(std::ranges::equal(counts, counts | std::views::reverse),
                 "reversed eye path changed visible tile coverage");
         if (std::ranges::max(counts) != 0) {
-            return;
+            break;
         }
     }
+    require(missing.empty(), "resolved admission control lost a requested tile");
 }
 } // namespace derivean::engine::test::terrainChecks

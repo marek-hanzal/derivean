@@ -5,7 +5,9 @@
 #include "terrain-stream/fn/SurfaceReuse.hpp"
 #include "terrain-surface/fn/BuildSurfaceTile.hpp"
 #include "voxel-render/fn/PrepareFlightTerrain.hpp"
+#include "voxel-render/fn/VoxelFaceStorage.hpp"
 #include "voxel-render/service/VoxelBuffers.hpp"
+#include <algorithm>
 #include <cstdio>
 #include <numbers>
 
@@ -28,6 +30,41 @@ SurfaceSet prepareTiles(const engine::terrainDetail::Coverage& coverage, const S
     }
     return next;
 }
+
+void checkOwners(const render::FlightPage& previous, const render::FlightPage& current) {
+    const auto& before = *previous.appearance;
+    const auto& after = *current.appearance;
+    require(before.faces == after.faces && before.pageFaces == after.pageFaces &&
+                before.materialTexels.size() == after.materialTexels.size() && render::faceCount(after) > 0,
+            "reordering identical bodies changed the page layout");
+    std::size_t slots = 0;
+    for (const auto word : after.pageFaces) {
+        slots = std::max(slots, std::size_t{word >> 21} + 1);
+    }
+    for (const auto& face : after.faces) {
+        slots = std::max(slots, std::size_t{face.faceAndMaterial >> 3} + 1);
+    }
+    const auto size = after.materialTexels.size();
+    require(slots * 9 <= size && std::ranges::equal(std::span(before.materialTexels).first(slots * 8),
+                                                    std::span(after.materialTexels).first(slots * 8)),
+            "the optical control changed during owner reassignment");
+    std::size_t changed = 0;
+    for (std::size_t slot = 0; slot < slots; ++slot) {
+        const auto oldOwner = static_cast<std::size_t>(before.materialTexels[size - slot - 1]);
+        const auto newOwner = static_cast<std::size_t>(after.materialTexels[size - slot - 1]);
+        if (!oldOwner) {
+            require(!newOwner, "an ambiguous owner acquired an unrelated source");
+            continue;
+        }
+        const auto& original = previous.tiles.front()->source.matter->fields->extents;
+        const auto& reordered = current.tiles.front()->source.matter->fields->extents;
+        require(newOwner && oldOwner != newOwner &&
+                    original.at(oldOwner - 1).cornersMeters == reordered.at(newOwner - 1).cornersMeters,
+                "the page retained an old S01 ordinal under identical optical texels");
+        ++changed;
+    }
+    require(changed > 0, "owner reassignment did not exercise the atlas source table");
+}
 } // namespace
 
 void checkSurfaceTransfers(render::device::GraphicsDevice& graphics) {
@@ -39,9 +76,10 @@ void checkSurfaceTransfers(render::device::GraphicsDevice& graphics) {
     std::array<SDL_GPUBuffer*, 4> faces{};
     std::array<SDL_GPUTexture*, 4> materials{};
     const auto submit = [&](const char* label, const engine::terrainDetail::Coverage& coverage,
-                            std::size_t changedPages) {
+                            std::size_t changedPages, bool reassigned = false) {
         const auto view = checked(engine::camera::projectFlight(
             {{16, 2, 24}, {1, 0, 0}, {0, 0, 1}, -std::numbers::pi / 2}, coverage.source.revision, viewport));
+        const auto prior = terrain;
         previous = prepareTiles(coverage, previous);
         // Keep only surface pages in the upload so coarse triangles cannot hide extra page transfers.
         terrain = checked(render::prepareFlightTerrain(coverage, {}, nullptr, terrain.get(), previous.tiles));
@@ -59,8 +97,12 @@ void checkSurfaceTransfers(render::device::GraphicsDevice& graphics) {
                     "cached page differs from a cold build");
             const auto& buffers = resources.voxels(page.appearance);
             require(buffers.faces() && buffers.materials().texture, "missing resident surface allocation");
+            if (reassigned) {
+                checkOwners(prior->pages[index], page);
+                require(materials[index] != buffers.materials().texture, "the previous atlas survived an owner change");
+            }
             if (index < changedPages) {
-                expectedBytes += page.appearance->faces.size() * sizeof(render::VoxelFaceInstance) +
+                expectedBytes += render::faceStorage(*page.appearance).size() +
                                  page.appearance->materialTexels.size() * sizeof(float);
             } else {
                 require(buffers.faces() == faces[index] && buffers.materials().texture == materials[index],
@@ -83,6 +125,7 @@ void checkSurfaceTransfers(render::device::GraphicsDevice& graphics) {
     submit("departure", surfaceTransferCoverage(101, 5), 1);
     submit("plane displacement", surfaceTransferCoverage(101, 6, 1), 4);
     submit("heating", surfaceTransferCoverage(101, 7, 1, 2700), 4);
+    submit("owner reassignment", surfaceTransferCoverage(101, 8, 1, 2700, true), 4, true);
     require(SDL_WaitForGPUIdle(graphics.deviceHandle()), "surface transfers did not complete");
 }
 } // namespace derivean::application::test

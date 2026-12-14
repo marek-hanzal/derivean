@@ -7,7 +7,8 @@
 
 namespace derivean::engine::terrainStream {
 struct SurfaceSet;
-}
+struct TerrainFrame;
+} // namespace derivean::engine::terrainStream
 
 namespace derivean::engine::voxelStream {
 struct Frame;
@@ -42,6 +43,7 @@ struct LocalTerrainFrame {
     std::optional<engine::camera::FlightView> flight;
     std::shared_ptr<const render::FlightTerrain> flightTerrain;
     std::shared_ptr<const engine::terrainStream::SurfaceSet> flightSurface;
+    std::shared_ptr<const engine::terrainStream::TerrainFrame> flightSource;
     std::optional<engine::voxelCollision::CollisionContact> selection;
     std::optional<engine::planetView::Reading> reading;
     std::string error;

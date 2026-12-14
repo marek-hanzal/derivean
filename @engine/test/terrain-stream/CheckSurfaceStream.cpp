@@ -112,11 +112,18 @@ void checkRemoteMotion() {
 
 void checkCaps() {
     SurfaceSet set;
+    auto geometry = std::make_shared<terrainDetail::SurfaceGeometry>();
+    geometry->cells.resize(1);
+    geometry->exposures.resize(1);
     auto first = std::make_shared<SurfaceTile>();
+    first->box = {{0, 0, 0}, {32, 32, 32}};
+    first->geometry = geometry;
     first->storageBytes = terrainStream::maximumSurfaceBytes;
     first->faceCount = terrainStream::maximumSurfaceFaces;
     require(terrainStream::addSurface(set, first), "valid surface budget boundary rejected");
     auto excess = std::make_shared<SurfaceTile>();
+    excess->box = {{32, 0, 0}, {64, 32, 32}};
+    excess->geometry = geometry;
     excess->storageBytes = 1;
     require(!terrainStream::addSurface(set, excess) && set.budgetExceeded && set.tiles.size() == 1,
             "oversized surface product displaced an admitted one");

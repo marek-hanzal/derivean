@@ -1,0 +1,16 @@
+#pragma once
+#include "planet/service/LocalTerrainControl.hpp"
+#include "terrain-detail/TerrainControls.hpp"
+#include <nlohmann/json.hpp>
+
+namespace derivean::application::test {
+enum class FlightMeasurements { withGravity, geometryOnly };
+LocalTerrainControl::Snapshot snapshotFor(engine::test::terrainChecks::ControlPoints points, std::uint64_t revision,
+                                          FlightMeasurements measurements = FlightMeasurements::withGravity);
+LocalTerrainControl::Frame submit(LocalTerrainControl& terrain, const LocalTerrainControl::Snapshot& snapshot,
+                                  SDL_Rect viewport, double eyeY, double sign = 1);
+LocalTerrainControl::Frame submit(LocalTerrainControl& terrain, const LocalTerrainControl::Snapshot& snapshot,
+                                  SDL_Rect viewport, const engine::camera::FlightState& pose);
+nlohmann::json readScreen(const LocalTerrainFrame& frame, double horizontal, double vertical);
+void checkFlightSource();
+} // namespace derivean::application::test

@@ -103,6 +103,7 @@ void checkIndirectOwner(bool touching) {
 
 void checkSurfaceTile() {
     checkSurfacePage();
+    checkPageAdmission();
     checkIndirectOwner(true);
     checkIndirectOwner(false);
     constexpr std::array origins{Vector3Double{}, Vector3Double{-6371000, 0, 20}, Vector3Double{0, 6371000, -24}};

@@ -61,6 +61,11 @@ void checkPageCapacity(const terrainStream::TerrainFrame& frame, const terrainDe
     require(counter.balanced(compactPages, reservedBytes), "expected one balanced allocation per compact page");
     require(uploadBytes == 4 * compactFaces && reservedBytes >= uploadBytes, "page packing lost a wall");
     const auto compactBytes = uploadBytes + 16 * (faces - compactFaces);
+    if (!frame.surface->budgetExceeded) {
+        require(frame.surface->faceBytes == compactBytes && frame.surface->atlasBytes == atlasBytes &&
+                    frame.surface->storageBytes == storage,
+                "admission totals differ from independently grouped pages");
+    }
     std::printf("all requested before overlap removal | %zu tiles %zu bytes | %zu pages atlas at most %zu bytes | "
                 "%zu faces %zu bytes | %zu compact faces, %zu allocations %zu bytes, upload span %zu bytes, mixed "
                 "representation %zu bytes\n",

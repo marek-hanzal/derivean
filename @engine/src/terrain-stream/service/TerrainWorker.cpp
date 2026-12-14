@@ -23,7 +23,7 @@ template <class Value> Value requireResult(std::expected<Value, std::string> res
 } // namespace
 
 void TerrainStream::State::work() {
-    threading::applyCurrentThreadQualityOfService(threading::ThreadQualityOfService::EfficiencyCore);
+    threading::applyCurrentThreadQualityOfService(threading::ThreadQualityOfService::Utility);
     for (;;) {
         std::unique_lock lock(mutex);
         changed.wait(lock, [this] {

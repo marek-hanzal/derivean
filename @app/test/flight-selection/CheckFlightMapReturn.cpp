@@ -31,16 +31,20 @@ void awaitStep(const PlanetControl& planet, std::uint64_t step) {
                status.snapshot->sample->time.step == step;
     });
 }
-} // namespace
 
-void checkFlightMapReturn() {
-    std::promise<void> blocked, release, completed;
+void checkReturn(bool alreadyPrepared) {
+    std::promise<void> blocked, release, completed, firstSubmitted;
     auto started = blocked.get_future();
     auto released = release.get_future();
     auto finished = completed.get_future();
+    auto firstReturn = firstSubmitted.get_future();
     std::atomic<bool> hold = false;
+    std::atomic<bool> returningFromMap = false;
     bool exterior = false;
     PlanetControl planet([&](const auto&... arguments) {
+        if (returningFromMap.exchange(false)) {
+            firstReturn.wait_for(10s);
+        }
         auto prepared = render::prepareFlightTerrain(arguments...);
         if (hold.exchange(false)) {
             exterior = prepared && !(*prepared)->native && !(*prepared)->regions.empty();
@@ -66,7 +70,10 @@ void checkFlightMapReturn() {
         planet.pumpLocalTerrain();
         return planet.localTerrain()->phase == LocalTerrainPhase::ready;
     });
+    submit();
+    planet.pickLocalTerrain(0.5, 0.5).value();
     const auto initial = submit()->localTerrain;
+    require(initial->selection && initial->reading, "missing submitted marker");
     const auto camera = engine::camera::flightState(*initial->flight);
     require(camera.speedMetersPerSecond == 1024 && initial->appearance, "expected a native departure at 1024 m/s");
     hold = true;
@@ -76,19 +83,32 @@ void checkFlightMapReturn() {
         return started.wait_for(0s) == std::future_status::ready;
     });
 
+    const auto finish = [&] {
+        release.set_value();
+        require(finished.wait_for(10s) == std::future_status::ready, "held exterior did not finish");
+        planet.pumpLocalTerrain();
+    };
+    if (alreadyPrepared) {
+        finish();
+        const auto pending = planet.prepare().value();
+        require(pending->localTerrain->flight->eyeMeters != camera.eyeMeters &&
+                    planet.presented()->localTerrain == initial,
+                "expected a prepared flight which never reached the screen");
+    }
     planet.toggleMap().value();
     const auto map = submit();
-    release.set_value();
+    if (!alreadyPrepared) {
+        finish();
+    }
     require(exterior && map->mapObserver && map->mapObserver->originMeters == camera.eyeMeters &&
                 map->mapObserver->direction == initial->flight->forward && !map->localTerrain,
             "the map lost the last submitted flight");
-    require(finished.wait_for(10s) == std::future_status::ready, "held exterior did not finish during the map");
-    planet.pumpLocalTerrain();
     planet.advance(1).value();
     awaitStep(planet, 1);
     const auto destination = planet.read().snapshot;
     const auto latest = engine::planetRun::describeRevision(*destination);
     require(latest.revision == initial->flight->revision.revision + 1, "expected one physical commit during the map");
+    returningFromMap = true;
     planet.resizeViewport(548, 708, 1);
     planet.toggleMap().value();
     const auto verify = [&](const LocalTerrainControl::Frame& local) {
@@ -104,10 +124,21 @@ void checkFlightMapReturn() {
                 "map return mixed the resized viewport or physical snapshots");
     };
     verify(planet.localTerrain());
+    if (alreadyPrepared) {
+        // Two more Tab events can arrive before the first post-map submission.
+        planet.toggleMap().value();
+        planet.toggleMap().value();
+        verify(planet.localTerrain());
+    }
     const auto first = submit();
+    firstSubmitted.set_value();
     verify(first->localTerrain);
     require(first->localTerrain->phase == LocalTerrainPhase::stale && first->status.snapshot == initial->snapshot &&
-                first->localTerrain->flightTerrain == initial->flightTerrain,
+                first->localTerrain->flightTerrain == initial->flightTerrain &&
+                first->localTerrain->flightSource == initial->flightSource &&
+                first->localTerrain->terrain == initial->terrain && first->localTerrain->selection &&
+                first->localTerrain->selection->voxel == initial->selection->voxel && first->localTerrain->reading &&
+                first->localTerrain->reading->positionMeters == initial->reading->positionMeters,
             "the first return must retain the previously submitted terrain");
     until("returned flight did not settle on the new revision", [&] {
         const auto submitted = submit();
@@ -116,5 +147,18 @@ void checkFlightMapReturn() {
         require(local->snapshot == submitted->status.snapshot, "inconsistent physical identity on return");
         return local->phase == LocalTerrainPhase::ready && local->snapshot == destination;
     });
+    planet.toggleMap().value();
+    planet.toggleMap().value();
+    std::weak_ptr<const LocalTerrainFrame> returning = planet.localTerrain();
+    planet.start({73, 0, 16, 0}).value();
+    require(returning.expired() && !planet.localTerrain() && !planet.mapActive() && !planet.flightActive() &&
+                !planet.toggleMap(),
+            "replacement run retained the previous map return");
+}
+} // namespace
+
+void checkFlightMapReturn() {
+    checkReturn(true);
+    checkReturn(false);
 }
 } // namespace derivean::application::test

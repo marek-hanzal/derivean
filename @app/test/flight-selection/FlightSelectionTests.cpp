@@ -1,67 +1,21 @@
 #include "CheckFlightMapReturn.hpp"
+#include "FlightSelectionControls.hpp"
 #include "camera/fn/FlightProjection.hpp"
-#include "gravity/fn/Gravity.hpp"
 #include "mcp/fn/DescribeLocalTerrain.hpp"
 #include "planet/service/LocalTerrainControl.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "terrain-detail/TerrainControls.hpp"
 #include "voxel-stream/schema/Frame.hpp"
 #include "voxel-view/fn/VoxelView.hpp"
-#include <chrono>
 #include <cstdio>
-#include <thread>
 
 namespace derivean::application::test {
 namespace {
-using namespace std::chrono_literals;
 using engine::test::compare;
 using engine::test::require;
 using engine::test::terrainChecks::addBox;
 using engine::test::terrainChecks::checked;
 using engine::test::terrainChecks::ControlPoints;
-using nlohmann::json;
-
-LocalTerrainControl::Snapshot snapshotFor(ControlPoints points, std::uint64_t revision) {
-    auto source = engine::test::terrainChecks::makeSource(std::move(points), revision);
-    const auto& matter = source.matter;
-    using Sample = engine::seededPlanet::Store::Sample;
-    auto mechanics = checked(
-        simulation::gravity::assembleGravityField(matter->fields).and_then(simulation::gravity::gravityMechanics));
-    auto states = engine::planetRun::MaterialColumn::States(source.material->begin(), source.material->end());
-    auto sample = std::make_shared<const Sample>(Sample{matter, source.revision.time, {}});
-    return std::make_shared<const engine::planetRun::Snapshot>(516, sample, std::move(states), std::move(mechanics),
-                                                               std::vector<std::size_t>(source.material->size()),
-                                                               checked(world::measureSurfaceReference(matter)));
-}
-
-LocalTerrainControl::Frame submit(LocalTerrainControl& terrain, const LocalTerrainControl::Snapshot& snapshot,
-                                  SDL_Rect viewport, double eyeY, double sign = 1) {
-    const engine::camera::FlightState pose{{0.0625, eyeY, 6371001.0625}, {sign, 0, 0}, {0, 0, 1}, 0, 1024};
-    const auto deadline = std::chrono::steady_clock::now() + 30s;
-    do {
-        terrain.update(snapshot, viewport, pose);
-        const auto frame = terrain.frame();
-        require(frame && frame->error.empty(), frame ? frame->error : "missing flight frame");
-        if (frame->phase == LocalTerrainPhase::ready) {
-            require(frame->flight && frame->snapshot == snapshot && frame->flightTerrain && frame->terrain &&
-                        frame->terrain->collision && frame->appearance,
-                    "missing native flight coverage");
-            return frame;
-        }
-        std::this_thread::sleep_for(1ms);
-    } while (std::chrono::steady_clock::now() < deadline);
-    const auto frame = terrain.frame();
-    throw std::runtime_error(std::format("Publication timed out for eye Y {} m, sign {}, revision {}, phase {}, "
-                                         "native {}, exterior {}",
-                                         eyeY, sign, frame->requestedRevision, static_cast<int>(frame->phase),
-                                         frame->terrain != nullptr, frame->flightTerrain != nullptr));
-}
-
-json readScreen(const LocalTerrainFrame& frame, double horizontal, double vertical) {
-    json data;
-    describeLocalTerrainRay(data, &frame, {{"screen", {horizontal, vertical}}});
-    return data;
-}
 
 void checkDistantSelection() {
     ControlPoints points;
@@ -96,7 +50,7 @@ void checkDistantSelection() {
     }
 }
 
-void checkBoundary(double sign, double foreground, bool inside, bool detached) {
+void checkBoundary(double sign, double foreground, bool inside, bool detached, double rearStartMeters = 2) {
     // Match the reversed-depth layer controls in flight-terrain/FlightForeground.cpp.
     ControlPoints points;
     const auto slab = [&](double lower, double upper) {
@@ -104,7 +58,7 @@ void checkBoundary(double sign, double foreground, bool inside, bool detached) {
     };
     if (detached) {
         slab(foreground, foreground + 0.03125);
-        slab(2, 3);
+        slab(rearStartMeters, 3);
     } else {
         slab(inside ? 0 : 1.953125, inside ? 2.078125 : 3);
     }
@@ -119,6 +73,15 @@ void checkBoundary(double sign, double foreground, bool inside, bool detached) {
     const double native = !detached && inside ? 2.125 : 2;
     compare(data.at("matter").at("distanceMeters"), first - origin - 0.015625, "first physical boundary (m)", 1e-10);
     compare(data.at("collision").at("distanceMeters"), native - origin - 0.015625, "Jolt boundary (m)", 1e-10);
+    if (detached && inside) {
+        const auto physical =
+            checked(world::readSurfaceRay(frame->snapshot->sample->matter, ray.originMeters, ray.direction));
+        require(physical.crossings.size() == 3 && !physical.crossings.front().entering &&
+                    physical.crossings[1].entering,
+                "the front exit must precede the rear entry");
+        compare(physical.crossings[1].distanceMeters, rearStartMeters - origin - 0.015625, "second physical entry (m)",
+                1e-10);
+    }
     const bool picked = terrain.pick(frame, ray).has_value();
     const bool selected = data.at("selection").at("status") == "hit";
     const auto submitted = submit(terrain, frame->snapshot, screen, sign * origin, sign);
@@ -159,21 +122,50 @@ void clearHiddenSelection() {
                 !inspector.contains("reading"),
             "an occluded click retained the previous selection or inspector reading");
 }
+
+void checkUnambiguousDetail(bool silhouette) {
+    ControlPoints points;
+    if (silhouette) {
+        // The last cell is occupied across 3/4 of its width. Its native silhouette is visible against vacuum.
+        addBox(points, {-1, 1, 6370999}, {0.09375, 2, 6371002});
+    } else {
+        // The near cell ends 0.046875 m beyond the real exit, within one diagonal of the next entry.
+        addBox(points, {-1, 0, 6370999}, {1, 1.828125, 6371002});
+        addBox(points, {-1, 2.03125, 6370999}, {1, 3, 6371002});
+    }
+    const auto snapshot = snapshotFor(std::move(points), 1);
+    LocalTerrainControl terrain;
+    constexpr SDL_Rect screen{0, 0, 1089, 725};
+    terrain.enter({{0, 1, 6371001}, {0, 0, 1}, {}}, screen, true).value();
+    const auto frame = submit(terrain, snapshot, screen, silhouette ? 0 : 1);
+    const unsigned column = silhouette ? 572 : 544;
+    const auto ray = checked(engine::camera::pixelRay(*frame->flight, column, 362));
+    const auto data = readScreen(*frame, (column + 0.5) / screen.w, 0.5);
+    require(data.at("matter").at("status") == (silhouette ? "miss" : "hit"), "unexpected physical control");
+    require(data.at("selection").at("status") == "hit" && terrain.pick(frame, ray).has_value(),
+            silhouette ? "lost the native silhouette against vacuum" : "lost the first exit in a narrow gap");
+    require(data.at("selection").at("voxelCoordinates")[1] == (silhouette ? "8" : "14"),
+            "wrong visible wall at a narrow gap or silhouette");
+}
 } // namespace
 } // namespace derivean::application::test
 
 int main() {
     try {
+        derivean::application::test::checkFlightSource();
         derivean::application::test::checkFlightMapReturn();
         derivean::application::test::checkDistantSelection();
         derivean::application::test::clearHiddenSelection();
         for (const double sign : {1., -1.}) {
+            derivean::application::test::checkBoundary(sign, 1.875, true, true, 2.03125);
             derivean::application::test::checkBoundary(sign, 1., false, true);
             derivean::application::test::checkBoundary(sign, 1.875, false, true);
             derivean::application::test::checkBoundary(sign, 1.875, true, true);
             derivean::application::test::checkBoundary(sign, 0, false, false);
             derivean::application::test::checkBoundary(sign, 0, true, false);
         }
+        derivean::application::test::checkUnambiguousDetail(false);
+        derivean::application::test::checkUnambiguousDetail(true);
         std::puts("Flight selection passed");
         return 0;
     } catch (const std::exception& failure) {
