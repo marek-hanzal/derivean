@@ -7,6 +7,7 @@ bool checkTerrainDetail() try {
     terrainChecks::checkBoundary();
     terrainChecks::checkRevisions();
     terrainChecks::checkSelection();
+    terrainChecks::checkSurfaceTile();
     std::puts("S10c | 3D terrain coverage PASS");
     return true;
 } catch (const std::exception& failure) {

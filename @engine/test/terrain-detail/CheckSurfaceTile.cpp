@@ -1,0 +1,86 @@
+#include "TerrainControls.hpp"
+#include "terrain-surface/fn/BuildSurfaceTile.hpp"
+#include "voxel-grid/fn/VoxelBoxLayout.hpp"
+#include "voxel-grid/fn/VoxelGrid.hpp"
+#include <algorithm>
+#include <bit>
+#include <cmath>
+
+namespace derivean::engine::test::terrainChecks {
+namespace {
+using terrainDetail::SurfaceTile;
+
+ControlPoints plane(Vector3Double origin, double tilt, double skew, double height, unsigned permutation, bool reverse) {
+    const auto position = [&](double column, double row, double depth = 0.) {
+        const auto level = height + tilt * (column - 2) + skew * (row - 2) + (reverse ? depth : -depth);
+        const std::array values{column, row, level};
+        return world::addVectors(origin,
+                                 {values[permutation], values[(permutation + 1) % 3], values[(permutation + 2) % 3]});
+    };
+    const world::MaterialVolume support{{position(-16, -16), position(32, -16), position(-16, 32), position(2, 2, 64)}};
+    return {voxelControl::uniformMatter(support, 0)};
+}
+
+std::size_t compareNative(const SurfaceTile& tile) {
+    const auto reference = checked(voxelGrid::buildGeometry(tile.source.matter, tile.box));
+    std::vector<bool> visited(reference->voxelIndices.size());
+    std::size_t faces = 0;
+    for (const auto& cell : tile.cells) {
+        const auto lower = tile.box.lower;
+        const voxelGrid::VoxelIndex index{lower.coordinateX + cell.offsetX, lower.coordinateY + cell.offsetY,
+                                          lower.coordinateZ + cell.offsetZ};
+        const auto* voxel = voxelGrid::findVoxel(*reference, index);
+        const auto slot = voxelGrid::voxelOffset(tile.box, index);
+        require(voxel && !visited.at(slot) && voxel->exposedFaces == cell.exposedFaces && cell.exposedFaces,
+                std::format("tile ({},{},{}) mask {} versus S09b {}", index.coordinateX, index.coordinateY,
+                            index.coordinateZ, cell.exposedFaces, voxel ? voxel->exposedFaces : 0));
+        visited[slot] = true;
+        const auto expected = voxelGrid::exposedContributions(*reference, *voxel);
+        const auto actual = std::span(tile.exposures).subspan(cell.firstExposure, cell.exposureCount);
+        require(expected.size() == actual.size() && !actual.empty(), "missing material contributions");
+        for (std::size_t entry = 0; entry < expected.size(); ++entry) {
+            require(expected[entry].point == actual[entry].point && expected[entry].areaSquareMeters > 0,
+                    "wall has a different S04 owner");
+            compare(actual[entry].areaSquareMeters, tile.singlePlane ? 1 : expected[entry].areaSquareMeters,
+                    "exposure weight");
+        }
+        faces += std::popcount(cell.exposedFaces);
+    }
+    const auto count = std::ranges::count_if(reference->voxels, [](const auto& voxel) {
+        return voxel.exposedFaces != 0;
+    });
+    require(static_cast<std::size_t>(count) == tile.cells.size() && faces == tile.faceCount, "missing exposed cells");
+    return faces;
+}
+} // namespace
+
+void checkSurfaceTile() {
+    constexpr std::array origins{Vector3Double{}, Vector3Double{-6371000, 0, 20}, Vector3Double{0, 6371000, -24}};
+    std::size_t total = 0;
+    for (unsigned index = 0; index < origins.size(); ++index) {
+        for (const bool reverse : {false, true}) {
+            for (const auto tilt : {0., 0.375, -0.8125, 1.}) {
+                const auto skew = tilt == 0 ? 0. : -0.25;
+                const auto height = tilt == 0 ? 2.0625 : 2.03125;
+                const auto body = plane(origins[index], tilt, skew, height, index, reverse);
+                const auto coverage = checked(terrainDetail::buildCoverage(makeSource(body, 1)));
+                const auto lower = voxelGrid::voxelIndexAt(origins[index]).value();
+                const auto tile = checked(terrainDetail::buildSurfaceTile(coverage, lower));
+                require(tile.singlePlane && tile.faceCount > 0, "valid isolated plane missed fast projection");
+                total += compareNative(tile);
+            }
+        }
+    }
+    for (const auto& shape : {voxelControl::separatedLayers(), voxelControl::textureMixture(), voxelControl::slope()}) {
+        const auto coverage = checked(terrainDetail::buildCoverage(makeSource(shape, 1)));
+        const auto tile = checked(terrainDetail::buildSurfaceTile(coverage, {}));
+        require(!tile.singlePlane && tile.faceCount > 0, "multi-interface tile used single plane");
+        total += compareNative(tile);
+        require(!terrainDetail::buildSurfaceTile(coverage, {1, 0, 0}), "misaligned tile accepted");
+        std::stop_source cancellation;
+        cancellation.request_stop();
+        require(!terrainDetail::buildSurfaceTile(coverage, {}, cancellation.get_token()), "cancelled tile accepted");
+    }
+    std::printf("S10c | 24 single planes and 3 complex tiles matched %zu native faces and S04 exposures\n", total);
+}
+} // namespace derivean::engine::test::terrainChecks
