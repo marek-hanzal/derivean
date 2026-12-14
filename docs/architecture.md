@@ -4,19 +4,31 @@ DeRivean is a desktop voxel game. [V5 #463](https://github.com/marek-hanzal/deri
 
 ## Desktop lifecycle
 
-`@app/src/main.cpp` validates arguments before starting local control or opening a window. The application currently has no planet. There is no seed input, simulation worker, save format, map, collision surface, planetary clock or CPU world query. Both checkpoint options fail before any file access. No input, shader or camera provides a substitute world.
+[`main.cpp`](../@app/src/main.cpp) validates arguments before starting local control or opening a window. Both checkpoint options fail before any file access. The game starts without a planet. Choose a seed, angular refinement, positive main step count and target from zero through the last step. The game shows the age at that target before launch. The inspector opens with **I**, its on-screen button or `--inspect`. Opening it leaves the calculation unchanged.
 
-`runDesktop` owns the event loop. The status screen reports the missing simulation. Click the inspector button or press **I** to show the graphics driver and whether the local listener is enabled. Click Quit, press **Esc** or close the window to exit. The inspector starts open with `--inspect`. Both window modes use the same process, input and rendering path. The static window redraws on events and retries incomplete frames. Local control stays responsive between redraws.
+### Run and view ownership
+
+[`runDesktop`](../@app/src/desktop/fn/RunDesktop.cpp) serializes player input and local control on the desktop thread. Both use one [`PlanetControl`](../@app/src/planet/service/PlanetControl.hpp). Its [engine run](planet-run.md) initializes the selected grid and advances toward the requested target on a worker. No camera, query, redraw or wait advances physical time. The game can keep showing the last committed sample during a long calculation. The target and pause request stay separate from the committed step and phase.
+
+An invalid start preserves the run, camera and selection. An accepted start clears the old view and its presented handle. Until the new run publishes its first complete sample it has no measurements or clock, including on initialization failure. A later step failure retains the last complete sample. An explicit resume can retry the outstanding calculation.
+
+Relative jumps require a paused boundary. Window input must refer to the displayed snapshot. Local commands supply the run identity and matter revision they observed. One locked status read checks the phase and boundary together. Only the desktop thread can issue the next command from that pause. The clock comes from the sample, including the explicit switch to Day Time at the same physical instant.
+
+### Frame ownership
+
+- The [CPU view](planet-view.md) borrows matter, material properties, gravity and the [surface reference](surface-height.md) from one retained snapshot. A [`PlanetFrame`](../@app/src/planet/schema/PlanetFrame.hpp) adds the camera, optional section, scale, selection reading and inspector visibility to that exact run status. The selected location stays fixed in planet coordinates. A click uses the displayed projection. A later sample measures the same site again, including when it becomes empty.
+- [`drawDesktop`](../@app/src/desktop/fn/DrawDesktop.cpp) reuses the prepared frame until the snapshot, run status, view or drawable layout changes. The [globe or section](globe-render.md) and interface draw into the same texture. Only a complete submission publishes the frame handle for display and capture. A worker commit during drawing triggers a later redraw. It cannot change the image metadata.
+- Before a complete submission, the newest CPU sample and the last image can describe different boundaries. Use the submitted handle to describe that image. A fresh query uses the current committed handle and reports its own identity. The [control checks](planet-checks.md) and [production checks](planet-delivery.md) cover these paths.
 
 ## Module ownership
 
 | Module | Active responsibilities |
 | --- | --- |
-| [@app](../@app) | SDL process, window, events, RmlUi interface, frame capture, private socket, stdio bridges and resource packaging. |
-| [@render](../@render) | SDL_GPU device, swapchain, shader and pipeline loading, uploads, interface drawing and opaque surfaces. The device allocates depth only on explicit request. The separate section library projects material polygons and [thermal surfaces](thermal-rendering.md) from committed readings. |
-| [@engine](../@engine) | [Direct CPU sample execution](#cpu-sample-execution), worker batches, atomic publication and native thread scheduling hints used by the PNG writer. The engine tests exercise independent camera matrices, rays and Jolt type registration. The application creates no Jolt world or player. |
-| [@world](../@world) | [Finite material fields, spatial index, point, volume and section queries](matter.md), vectors, spherical geometry and error-free summation. |
-| [@simulation](../@simulation) | [Compiled calculation graph](#compiled-calculation-graph), [dimensionless intervals and exact sample time](intervals.md), [physical transfer allocation and balance](#transfer-ownership-and-balances), [material equilibrium](#material-equilibrium), [self-gravity](#self-gravity), [hydrostatic initialization](#hydrostatic-initialization), validation and handoff of explicit inventories, standalone split clock, calendars, reference astronomy, geographic coordinates and illumination geometry. The CPU, engine and section tests supply the inputs. The desktop target has no dependency on this library or its reference ephemeris. |
+| [@app](../@app) | SDL process, window, events, shared planet control, RmlUi interface, frame capture, private socket, stdio bridges and resource packaging. |
+| [@render](../@render) | SDL_GPU device, swapchain, shader and pipeline loading, uploads, interface drawing and opaque surfaces. The device allocates depth only on explicit request. The globe uses the same [thermal surfaces](thermal-rendering.md) and section projection library as the separate graphics checks. |
+| [@engine](../@engine) | Planet runs and CPU views, [direct CPU sample execution](#cpu-sample-execution), worker batches, atomic publication and native thread scheduling hints used by the PNG writer. The engine tests exercise independent camera matrices, rays and Jolt type registration. The application creates no Jolt world or player. |
+| [@world](../@world) | [Finite material fields, spatial index, point, volume and section queries](matter.md), [surface crossings and heights](surface-height.md), vectors, spherical geometry and error-free summation. |
+| [@simulation](../@simulation) | [Compiled calculation graph](#compiled-calculation-graph), [dimensionless intervals and exact sample time](intervals.md), [physical transfer allocation and balance](#transfer-ownership-and-balances), [material equilibrium](#material-equilibrium), [self-gravity](#self-gravity), [hydrostatic initialization](#hydrostatic-initialization), validation and handoff of explicit inventories, standalone split clock, calendars, reference astronomy, geographic coordinates and illumination geometry. Standalone reference calculations remain separate from the game clock. |
 
 ## MCP control
 
@@ -29,12 +41,11 @@ For other stdio hosts, `python3 @app/tools/mcp_bridge.py --list` lists paths and
 - macOS creates `/tmp/derivean-<uid>-<pid>-<random>/mcp.sock` under a private directory and checks peer identity. Windows uses a Winsock AF_UNIX pathname under `%LOCALAPPDATA%\derivean-<pid>-<random>` with a protected, inheritable access list for the current user. The server fails closed if private setup or binding fails. There is no network listener. Forced process termination can leave files behind. Discovery skips dead processes. A reused process ID can leave a stale listing after a crash. A stale instance name never routes to a different game. Never reuse or remove a different process's directory.
 - `derivean --mcp --headless` opens no window. Only an image request initializes video, a GPU device and the offscreen interface. A graphics failure leaves state queries available. Stop with Ctrl+C, SIGTERM on macOS or Ctrl+Break on Windows. Bare `--headless` fails before video initialization.
 
-`tools/list` advertises two tools, both without arguments. Calls requiring a world return an explicit error and no readings.
+Discover native calls with `tools/list`. [Planet control](planet-control.md) defines arguments, exact numbers and response fields. Before starting a run, `game_get_state` reports `worldAvailable: false`, `headless` and `inspectorVisible`. An unavailable world has no valid physical readings. After initialization, pair a query, state and screenshot by run identity, revision, step, mode and exact elapsed seconds.
 
-- `game_get_state` reports `worldAvailable: false`, `headless` and `inspectorVisible`. In headless mode the last field selects the interface shown on capture.
-- `game_screenshot` returns the absolute local PNG `path`, pixel `width` and `height`, and the submitted frame's `inspectorVisible`. Open the file before reading state. The private directory retains the last eight images until exit. A worker saves a temporary PNG and renames it before replying. Pixels stay local.
+`game_screenshot` returns the absolute local PNG path, pixel dimensions and inspector visibility. Open it before reading state. When a planet is drawn, the response includes the planet viewport in image pixels and the submitted frame's measurements. A worker saves a temporary PNG and renames it before replying. Pixels stay local. The private directory retains the last eight images until exit.
 
-Windowed capture retains the submitted interface target and blits it to the write-only swapchain. A pending redraw or failed upload makes the capture unavailable until the next complete frame. Headless capture renders at 1440 × 900 on demand without interactive controls. The desktop uses the drawable size and window density to size RmlUi and convert pointer input. The [SDL3](credits.md#third-party-libraries--fonts) event queue preserves logical and drawable resize order. A command buffer with an acquired swapchain image must be submitted even on draw failure.
+Headless capture draws at 1440 × 900 on demand. Queries use the same planet viewport before and after the first image. Windowed capture uses the drawable size and density for projection, RmlUi and pointer input. The [SDL3](credits.md#third-party-libraries--fonts) event queue preserves logical and drawable resize order. A completed texture is copied 1:1 to the write-only swapchain. A command buffer with an acquired swapchain image must be submitted even on a resize race. A pending redraw or failed upload makes capture unavailable until the next complete frame.
 
 ## HUD GPU uploads
 
@@ -67,7 +78,7 @@ Run `mise run test-core` for component laws, analytical mixture controls and rad
 
 [Gravity](gravity.md) reads one immutable material inventory. A point query sums the contributions from all occupied volumes, including sources outside the camera and the query cell. A separate calculation gives each volume its mean acceleration, force at the centroid and torque about that centroid. Gravitational potential energy includes self interactions and remains separate from material internal energy. These calculations leave the source inventory and clock unchanged.
 
-Use the same [field interface](../@simulation/src/gravity/fn/Gravity.hpp) before the first step, in Deep Time and in Day Time. Retain the source handle with the result. A point index or a revision number alone cannot identify a candidate. Validate all required outputs before publishing the joint sample. The desktop continues to report an unavailable world.
+Use the same [field interface](../@simulation/src/gravity/fn/Gravity.hpp) before the first step, in Deep Time and in Day Time. Retain the source handle with the result. A point index or a revision number alone cannot identify a candidate. Validate all required outputs before publishing the joint sample.
 
 ### Hydrostatic initialization
 
@@ -75,7 +86,7 @@ Use the same [field interface](../@simulation/src/gravity/fn/Gravity.hpp) before
 
 The [mesh builder](hydrostatic-geometry.md) partitions each converged shell’s component masses, volume and internal energy among [S01 tetrahedra](matter.md). [Recover pressure and phases](hydrostatic-material.md#recovery-from-stored-matter) from those fields alone and [check pressure forces](hydrostatic-balance.md) against [self-gravity](#self-gravity) on the same volumes. Keep gravitational energy separate. Publish the verified inventory and initial time together. On failure retain the previous sample, including the absence of a planet on first construction.
 
-The radial solution is a diagnostic after handoff. Transfers, time changes and [section reads](hydrostatic-rendering.md) use the committed 3D inventory. They cannot restore the starting shells. The [independent integration](hydrostatic-reference.md), [spatial checks](hydrostatic-spatial.md) and [laboratory comparisons](hydrostatic-evidence.md) use test inputs. The desktop still has no planet.
+The radial solution is a diagnostic after handoff. Transfers, time changes and [section reads](hydrostatic-rendering.md) use the committed 3D inventory. They cannot restore the starting shells. The [independent integration](hydrostatic-reference.md), [spatial checks](hydrostatic-spatial.md) and [laboratory comparisons](hydrostatic-evidence.md) use test inputs.
 
 ### Initial mixing
 
@@ -85,7 +96,7 @@ Check the [material balances](seeded-matter.md), recover each final equilibrium 
 
 ### Compiled calculation graph
 
-[`CompileGraph.hpp`](../@simulation/src/calculation-graph/fn/CompileGraph.hpp) exposes `derivean::simulation::graph`. A `Graph<Entries...>` is a C++ type. Constant evaluation checks every declaration before exposing `Graph::plan`. It holds the same immutable wiring for Deep Time and Day Time. Runtime areas, material points, work items, revisions, interval choices and scratch values stay outside the plan. The CPU and section targets supply the current graphs. No control calculation runs in the desktop.
+[`CompileGraph.hpp`](../@simulation/src/calculation-graph/fn/CompileGraph.hpp) exposes `derivean::simulation::graph`. A `Graph<Entries...>` is a C++ type. Constant evaluation checks every declaration before exposing `Graph::plan`. It holds the same immutable wiring for Deep Time and Day Time. Runtime areas, material points, work items, revisions, interval choices and scratch values stay outside the plan. The desktop uses the [production graph](../@engine/src/planet-run/fn/PlanetGraph.hpp). The transfer controls run in standalone tests.
 
 #### Fields and operations
 
@@ -168,7 +179,7 @@ Internal energy uses the [signed inventory reference](matter.md#committed-invent
 
 A concurrent or recursive submission to the same queue fails. On exception stop claiming work, finish active calls and propagate the original exception at the lowest failing index. Discard the failed batch. No borrowed callback survives return or unwinding. A blocked callback cannot be forcibly interrupted. See the [C++ synchronization references](credits.md#sample-execution-and-transfers).
 
-Run `mise run test-engine` for direct, parallel, reverse completion, pause, failure and retry controls. `mise run test-sections` renders `.out/app/section.execution.png` from the same [short event](../@engine/test/calculation-samples/ShortEvent.hpp) before and after commitment. The 10 s sample, pulse and return are test inputs. The desktop still has no planet.
+Run `mise run test-engine` for direct, parallel, reverse completion, pause, failure and retry controls. `mise run test-sections` renders `.out/app/section.execution.png` from the same [short event](../@engine/test/calculation-samples/ShortEvent.hpp) before and after commitment. The 10 s sample, pulse and return are test inputs.
 
 ## Standalone reference calculations
 

@@ -1,0 +1,14 @@
+#pragma once
+#include "planet/schema/PlanetFrame.hpp"
+#include <RmlUi/Core/ElementDocument.h>
+#include <array>
+
+namespace derivean::application::ui {
+using engine::planetView::Layer;
+inline constexpr std::array layers{Layer::iron,    Layer::temperature, Layer::pressure,
+                                   Layer::density, Layer::liquid,      Layer::gravity};
+inline constexpr std::array layerControls{"iron", "temperature", "pressure", "density", "liquid", "gravity"};
+
+void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, bool interactive);
+void displayScale(Rml::ElementDocument& document, const engine::planetView::Scale& scale);
+} // namespace derivean::application::ui

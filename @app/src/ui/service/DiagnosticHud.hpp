@@ -9,6 +9,7 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/EventListener.h>
 #include <SDL3/SDL.h>
+#include <optional>
 
 namespace derivean::application {
 class PlanetControl;
@@ -62,6 +63,28 @@ class DiagnosticHud final : public Rml::EventListener {
     void shutdown() noexcept;
     void showInspector(bool visible);
     void movePointer(float horizontal, float vertical);
+    void activate(const std::string& action);
+    void showSetup(bool visible);
+    void showHelp(bool visible);
+    void updateLayout();
+    void updateFeedback();
+    void handleKeyboard(const SDL_KeyboardEvent& event);
+    void handlePointer(const SDL_Event& event);
+    void rotate(double horizontalRadians, double verticalRadians);
+    void zoom(double factor);
+    void selectPlace(float horizontal, float vertical);
+
+    bool interactive_ = false;
+    bool setupVisible_ = false;
+    bool helpVisible_ = false;
+    bool globeAvailable_ = false;
+    bool rotating_ = false;
+    std::optional<SDL_FPoint> dragOrigin_;
+    SDL_FPoint lastPosition_{};
+    std::uint64_t displayedRun_ = 0;
+    std::optional<std::uint64_t> displayedTarget_;
+    std::string feedback_;
+    std::string calculationError_;
 
     PlanetControl* planet_ = nullptr;
     InterfaceSystemBackend systemBackend_;
