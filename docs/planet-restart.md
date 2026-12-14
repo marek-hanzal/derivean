@@ -37,15 +37,17 @@ both paths. Run on an otherwise idle machine when collecting performance data.
   projection and any site marker within that square. The original PNGs remain
   available for inspection.
 - Reopen archives at year zero, at the end of Deep Time and after 37 Day Time
-  intervals of 1/128 s. Entry into Day Time at step 16 preserves the
+  intervals of 1/128 s. Advance one main step from the restored year zero.
+  Entry into Day Time at step 16 preserves the
   4,568,000,000-year age. Confirm 91 more intervals after restart and require
   every interval to add exactly 1/128 s and one revision. Compare the final
   second with the continuous run. Each load must be paused, keep the archived
   boundary as its origin and accept new commands against the active run identity.
-- On the first selected pair, load a missing, truncated and byte-damaged own
-  archive into a usable world. Check the asynchronous failures, then continue
-  successfully. Load the final Deep Time archive while another seed is still
-  running and verify the query, state and next frame all belong to the replacement.
+- On the first selected pair, request a missing slot and try to load truncated
+  and byte-damaged copies of the test archive. Check the asynchronous failures
+  in a usable world, then continue successfully. Load the final Deep Time
+  archive while another seed and resolution are still running. Verify the query,
+  state and next frame all belong to the replacement.
   The old run's command must be rejected.
 
 The [independent engine path](../@engine/test/planet-restart/) checks complete
@@ -71,3 +73,40 @@ as many state probes with the same polling interval.
   does not appear to have been sampled while pending. Screenshot round trips
   are in the same JSONL trace and include offscreen drawing and PNG creation.
   Window and input responsiveness require a separate visible-game observation.
+
+## macOS arm64 results
+
+On macOS 27.0.1, the native test passed all six configurations with the
+binary built from `af98f17823527f8109d699446340a75e53b70035`, SHA-256
+`3b267cd39de7ecc1d6c56efcdfa1bb178c1826a6219ac7fd646a4b46dd1d2277`.
+The run also rejected a missing slot, a shortened archive and an incorrect
+checksum, then continued the previous world. It checked the restored
+step-zero state and the live replacement of a 200-volume world by another
+200-volume world. The year-zero advance and switch between grids were added
+to the driver afterward.
+
+| Seed | Volumes | Step 5 archive B | Save observed ms | Load observed s | Continuous peak MB | Writer peak MB | Restart peak MB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 42 | 200 | 32,109 | 23.8 | 0.772 | 92.21 | 101.27 | 98.25 |
+| 42 | 800 | 128,109 | 24.9 | 3.080 | 96.70 | 98.35 | 102.73 |
+| 42 | 3200 | 512,109 | 23.2 | 21.552 | 118.49 | 115.18 | 117.16 |
+| 43 | 200 | 32,109 | 23.5 | 0.753 | 98.63 | 98.39 | 96.11 |
+| 43 | 800 | 128,109 | 24.7 | 3.080 | 98.62 | 94.96 | 95.45 |
+| 43 | 3200 | 512,109 | 24.5 | 22.067 | 95.27 | 107.68 | 109.02 |
+
+The 3200-volume step 5 loads returned 644 and 648 pending state replies.
+Their median round trips were 10.45 and 10.50 ms, with 95th percentiles of
+12.60 and 12.65 ms and maxima of 12.73 and 149.17 ms. The load times include
+archive validation, reconstruction, publication and observation by the client.
+
+| Matched seed 42, 800-volume run | With save | Without save |
+| --- | ---: | ---: |
+| Peak resident MB | 98.98 | 102.83 |
+| State round trip ms | 11.16 | 11.67 |
+| Median of four offscreen screenshot round trips ms | 73.02 | 68.16 |
+| Next `+5` command through observed boundary ms | 60.69 | 54.86 |
+
+The save acknowledgement took 12.39 ms and the first probe reported success
+23.56 ms after submission. That probe measured a completed save. These are
+single-run observations from a shared host. Windows, visible-window response
+and a state probe during the write remain unmeasured by this run.

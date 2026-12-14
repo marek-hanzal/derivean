@@ -64,9 +64,10 @@ def fail_load(game, slot, before, diagnostic=None):
 def switch_running(game, seed, source, slot):
     # The longest horizon keeps the old world in flight without artificial worker controls.
     maximum = 2**64 - 1
-    other = game.call("game_start_planet", **configuration(85 - seed, 0, maximum, maximum - 1))
+    other_refinement = 1 if source["surfaceRefinements"] == 0 else 0
+    other = game.call("game_start_planet", **configuration(85 - seed, other_refinement, maximum, maximum - 1))
     running = wait_for(game, other, "running")
-    assert running["seed"] == str(85 - seed), running
+    assert running["seed"] == str(85 - seed) and running["pointCount"] != source["pointCount"], running
     selected = game.call("game_set_view", positionMeters=FIRST, inspectorVisible=True)
     previous_frame, _, _ = game.capture("superseded-run")
     assert selected["phase"] == previous_frame["phase"] == "running", (selected, previous_frame)
@@ -143,6 +144,8 @@ def verify_pair(binary, directory, seed, refinement, archives, *, negative_cases
         distinct_process(resumed, boundaries)
         restored, timings["loadZero"] = load(boundaries, slots["zero"], zero)
         match("after loading step 0", location_readings(boundaries, restored), zero_reference)
+        first_step = advance(boundaries, restored, 1)
+        assert first_step["origin"] == boundary(zero), first_step
         # Loading one stored boundary supersedes the active run, and the next valid command still works.
         if negative_cases:
             restored, timings["loadFinal"] = switch_running(boundaries, seed, final, slots["final"])
