@@ -3,6 +3,7 @@
 #include "terrain-stream/constant/SurfaceBudget.hpp"
 #include "terrain-stream/fn/SurfaceReuse.hpp"
 #include "terrain-surface/fn/BuildSurfaceTile.hpp"
+#include <cstdio>
 #include <tuple>
 
 namespace derivean::engine::test {
@@ -36,6 +37,52 @@ void sameTile(const SurfaceTile& retained, const SurfaceTile& fresh) {
         "rebound surface mask, area or material index diverged from a cold tile");
 }
 
+void checkRemoteMotion() {
+    const auto plane = [](double position, std::uint64_t revision, double height = 2.) {
+        voxelControl::ControlPoints points;
+        terrainChecks::addBox(points, {-8, -8, -8}, {40, 8, height});
+        terrainChecks::addBox(points, {position, 1, 2.5}, {position + 1, 2, 3.5});
+        return checked(terrainDetail::buildCoverage(terrainChecks::makeSource(points, revision)));
+    };
+    const auto initial = plane(100, 1);
+    const auto moved = plane(101, 2);
+    const auto local = plane(1, 3);
+    const auto widespread = plane(100, 4, 1.);
+    SurfaceSet previous, current;
+    std::size_t shared = 0, localHits = 0;
+    for (std::int64_t column = 0; column < 8; ++column) {
+        const voxelGrid::VoxelIndex lower{column * 32, 0, 0};
+        const auto tile = std::make_shared<const SurfaceTile>(checked(terrainDetail::buildSurfaceTile(initial, lower)));
+        require(terrainStream::addSurface(previous, tile), "reference plane did not fit");
+        const auto rebound = terrainStream::reuseSurface(previous, lower, moved.source);
+        require(rebound && rebound->source == moved.source && terrainStream::addSurface(current, rebound),
+                "remote motion displaced stable surface support");
+        sameTile(*rebound, checked(terrainDetail::buildSurfaceTile(moved, lower)));
+        shared += tile->geometry == rebound->geometry;
+        require(terrainStream::reuseSurface(previous, lower, initial.source) == tile,
+                "the stationary request lost its wrapper");
+        const auto exposed = terrainStream::reuseSurface(previous, lower, local.source);
+        if (column == 0) {
+            require(!exposed, "the arriving volume did not invalidate its occupied tile");
+        } else {
+            require(exposed && exposed->geometry == tile->geometry, "local movement rebuilt a disjoint surface");
+            ++localHits;
+        }
+        require(!terrainStream::reuseSurface(previous, lower, widespread.source),
+                "moving the complete plane retained a stale wall");
+    }
+    std::printf("[flight-stream] remote 1 m motion | %zu faces | %zu of 8 shared tile payloads\n", current.faceCount,
+                shared);
+    std::printf("[flight-stream] shared tile payloads | stationary 8 | local %zu | widespread 0\n", localHits);
+    require(current.faceCount == 8192 && shared == 8, "one remote movement copied the unchanged surface vectors");
+    const std::array sets{&previous, &current, &current};
+    const auto uniqueBytes = terrainStream::uniqueSurfaceBytes(sets);
+    require(uniqueBytes == previous.storageBytes + current.tiles.size() * sizeof(SurfaceTile),
+            "concurrent publications double-counted shared geometry or dropped a source wrapper");
+    std::printf("[flight-stream] two revisions | %zu unique tile bytes instead of %zu independent bytes\n", uniqueBytes,
+                current.storageBytes + previous.storageBytes);
+}
+
 void checkCaps() {
     SurfaceSet set;
     auto first = std::make_shared<SurfaceTile>();
@@ -59,6 +106,7 @@ void checkCaps() {
 } // namespace
 
 void checkSurfaceStream() {
+    checkRemoteMotion();
     checkCaps();
     auto current = coverage(1, 1);
     SurfaceSet initial;
@@ -81,7 +129,8 @@ void checkSurfaceStream() {
     sameTile(*unchanged, checked(terrainDetail::buildSurfaceTile(moved, corners[2])));
     const auto hot = coverage(1, 3, 2400);
     const auto warmed = terrainStream::reuseSurface(*previous, corners[0], hot.source);
-    require(warmed && warmed->source.material == hot.source.material,
+    require(warmed && warmed->source.material == hot.source.material &&
+                warmed->geometry == previous->tiles.front()->geometry,
             "unchanged shape did not rebind the thermal column");
     sameTile(*warmed, checked(terrainDetail::buildSurfaceTile(hot, corners[0])));
     const auto edge = coverage(3, 4);
