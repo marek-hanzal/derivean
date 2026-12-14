@@ -3,6 +3,7 @@
 #include "matter-field/fn/MaterialField.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
 #include "matter/fn/MaterialFields.hpp"
+#include "planet-run/InterfaceCube.hpp"
 #include "planet-run/RunExpectations.hpp"
 #include <algorithm>
 #include <chrono>
@@ -35,28 +36,32 @@ void checkInventory(const world::VolumeReading& reading, const std::vector<world
     const auto& fields = *reading.fields;
     double expectedEnergy = 0;
     world::Vector3Double expectedMomentum{};
+    require(local.size() <= 2, "planet cube control requires at most one separating plane");
+    const auto center = world::scaleVector(world::addVectors(reading.box.lowerMeters, reading.box.upperMeters), 0.5);
     for (const auto& cut : local) {
         const auto point = world::pointProperties(fields, cut.point);
-        // Full, single-owner cuts have an analytic volume. Mixed cuts use the independently clipped local volume.
-        const double volume = local.size() == 1 ? reading.queryCubicMeters : cut.occupiedCubicMeters;
+        double volume = reading.queryCubicMeters;
+        auto centroid = center;
+        if (local.size() == 1) {
+            compare(reading.occupiedCubicMeters, volume, "single-owner cube must be full (m³)");
+            compare(cut.occupiedCubicMeters, volume, "local single-owner cube must be full (m³)");
+        } else {
+            const auto neighbor = local.front().point == cut.point ? local.back().point : local.front().point;
+            const auto reference =
+                planetChecks::interfaceCube(fields.extents.at(cut.point), fields.extents.at(neighbor), center,
+                                            center.coordinateX - reading.box.lowerMeters.coordinateX);
+            volume = reference.occupiedCubicMeters;
+            centroid = reference.centroidMeters;
+            compareVolumeArithmetic(cut.occupiedCubicMeters, volume, "local owner volume against half-space (m³)");
+        }
         for (const auto& component : world::pointComponents(fields, cut.point)) {
             expectedComponents[component.component] += (component.kilograms / point.volumeCubicMeters) * volume;
         }
         expectedEnergy += (fields.internalEnergyJoules.at(cut.point) / point.volumeCubicMeters) * volume;
-        if (local.size() == 1) {
-            // The full cube is symmetric about its center. The linear part about that center integrates to zero.
-            const auto center =
-                world::scaleVector(world::addVectors(reading.box.lowerMeters, reading.box.upperMeters), 0.5);
-            const auto sample = checked(world::sampleMaterialField(fields, cut.point, center));
-            expectedMomentum = world::scaleVector(sample.momentumKilogramMetersPerSecondPerCubicMeter, volume);
-        } else {
-            // The mixed control is at formation. Its independently clipped volumes suffice for uniform fields.
-            require(world::pointFieldGradients(fields, cut.point).empty(),
-                    "a mixed affine cut needs separate centroids");
-            expectedMomentum = world::addVectors(
-                expectedMomentum, world::scaleVector(fields.momentumKilogramMetersPerSecond.at(cut.point),
-                                                     volume / point.volumeCubicMeters));
-        }
+        // A linear field integrates to its value at the centroid of its own clipped support times volume.
+        const auto sample = checked(world::sampleMaterialField(fields, cut.point, centroid));
+        expectedMomentum = world::addVectors(
+            expectedMomentum, world::scaleVector(sample.momentumKilogramMetersPerSecondPerCubicMeter, volume));
     }
     require(reading.components.size() == expectedComponents.size(), "S01 cropped component count differs from local");
     double expectedMass = 0;
