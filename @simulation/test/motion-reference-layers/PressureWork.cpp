@@ -19,20 +19,24 @@ world::MaterialPointInput mixture(double offset, double length) {
             {}};
 }
 
-void checkReversal() {
-    const std::array points{mixture(0, 1)};
+world::MatterView incomingSimplex(double offset) {
+    const std::array points{mixture(offset, 1)};
     const std::array volumes{points.front().extent};
     const auto layout = checked(motion::motionLayout(volumes), "layout for pressure reversal");
     const auto base = checked(world::makeMatterView(points, 474, layout), "store pressure reversal");
     const std::array<motion::CornerVectors, 1> velocities{
         motion::CornerVectors{{{}, {-152, 0, 0}, {0, -202, 0}, {0, 0, -402}}}};
-    const auto start =
-        checked(motion::storeMotion(*base->fields, 474, volumes, velocities, {}, layout), "set incoming velocities");
+    return checked(motion::storeMotion(*base->fields, 474, volumes, velocities, {}, layout), "set incoming velocities");
+}
+
+void checkReversal() {
+    const auto start = incomingSimplex(0);
+    const auto& initial = *start->fields;
     const auto result = checked(motion::advanceMotion(start, 475, 2.e-6), "advance through pressure reversal");
     const auto& fields = *result.matter->fields;
     const double change =
-        materialVolumeCubicMeters(fields.extents.front()) - materialVolumeCubicMeters(volumes.front());
-    const double heating = fields.internalEnergyJoules.front() - points.front().internalEnergyJoules;
+        materialVolumeCubicMeters(fields.extents.front()) - materialVolumeCubicMeters(initial.extents.front());
+    const double heating = fields.internalEnergyJoules.front() - initial.internalEnergyJoules.front();
     require(change < 0 && heating > 0 && result.report.substeps > 1,
             std::format("unresolved compression in 2 microseconds, volume change {} m^3, internal change {} J", change,
                         heating));
@@ -41,8 +45,23 @@ void checkReversal() {
     const double expected = -27.246e9 * change;
     compare(heating, expected, motion::MotionLimits{}.maximumRelativeError * expected,
             "adiabatic compression through reversal (J)");
-    compare(result.report.work.front().pressureWorkJoules, heating, rounding * points.front().internalEnergyJoules,
+    compare(result.report.work.front().pressureWorkJoules, heating, rounding * initial.internalEnergyJoules.front(),
             "pressure work through reversal (J)");
+}
+
+void checkStationaryCorner() {
+    const auto start = incomingSimplex(3'600'000);
+    const auto result = checked(motion::advanceMotion(start, 475, 1.e-9), "resolved deformation at a fixed corner");
+    const auto& initial = start->fields->extents.front();
+    const auto& final = result.matter->fields->extents.front();
+    require(final.cornersMeters.front() == initial.cornersMeters.front(),
+            "expected the first corner to round in place");
+    for (std::size_t corner = 1; corner < 4; ++corner) {
+        require(final.cornersMeters[corner] != initial.cornersMeters[corner], "lost a moving corner");
+    }
+    require(materialVolumeCubicMeters(final) < materialVolumeCubicMeters(initial) &&
+                result.matter->fields->internalEnergyJoules.front() > start->fields->internalEnergyJoules.front(),
+            "a stationary corner suppressed compression or heating");
 }
 
 void checkUnresolvedGeometry() {
@@ -62,6 +81,7 @@ void checkUnresolvedGeometry() {
 
 void checkPressureWork() {
     checkReversal();
+    checkStationaryCorner();
     checkUnresolvedGeometry();
 }
 } // namespace derivean::simulation::test::motionReference::layers
