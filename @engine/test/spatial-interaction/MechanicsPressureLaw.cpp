@@ -61,7 +61,8 @@ std::vector<simulation::InteractionNeighborhoodQuery> pressureQueries(const Pres
     }
     if (run.reverseProposal) {
         std::ranges::reverse(queries);
-        const auto repeatedQuery = queries.front();
+        // Repeat the lower owner's active contact query after reversing the order.
+        const auto repeatedQuery = queries.back();
         queries.push_back(repeatedQuery);
     }
     return queries;

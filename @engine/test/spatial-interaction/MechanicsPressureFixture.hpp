@@ -18,12 +18,13 @@ struct PressureBodyReference {
 };
 
 struct PressureFixture {
-    world::MatterView rest;
+    world::MatterView initial;
     std::vector<PressureBodyReference> bodies;
     double gapMeters;
+    double tangentVelocityXMetersPerSecond;
 };
 
-PressureFixture makePressureFixture(bool split, double gapMeters);
+PressureFixture makePressureFixture(bool split, double gapMeters, double tangentVelocityXMetersPerSecond = 0);
 double pressureKineticJoules(const PressureBodyReference& body, double arealImpulse);
 void checkPressureBalance(const PressureFixture& fixture, const world::MatterView& view, double arealImpulse,
                           const char* stage);

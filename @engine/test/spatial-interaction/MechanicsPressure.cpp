@@ -36,7 +36,7 @@ Store::View executePressure(const PressureFixture& fixture, const PressureRun& r
     const auto prepared = time::prepareDayTimeSample(*clock, time::ExactSeconds{1, 10});
     require(prepared.has_value(), "prepare exactly 0.1 s for prescribed pressure");
     const auto root = interval::rootInterval(509);
-    Store store({fixture.rest, *clock, 17});
+    Store store({fixture.initial, *clock, 17});
     const auto base = store.read();
     WorkQueue queue(participants);
     WorkQueue readingQueue(participants);
@@ -54,13 +54,14 @@ Store::View executePressure(const PressureFixture& fixture, const PressureRun& r
                           "unfunded second pressure substep did not reject as expected after {} private intervals: {}",
                           rejected.counts.acceptedIntervals, failure.error().reason)
                     : "pressure sample committed its unfunded second substep");
-        require(store.read() == base && base->matter == fixture.rest && base->time == *clock &&
+        require(store.read() == base && base->matter == fixture.initial && base->time == *clock &&
                     base->continuation == 17,
                 "rejected pressure attempt changed the published fields, time or continuation");
     }
 
     auto attempt = refinement::beginRefinementSample(
         store, base, *prepared, root, prescribedPressureInputs(fixture, run, root, prepared->physical, readingQueue));
+    const double appliedDirection = fixture.gapMeters == 0 ? run.direction : 0;
     constexpr std::array prefixArealImpulse{2.5, 7.5};
     for (std::size_t evaluation = 0; evaluation < 64; ++evaluation) {
         const auto previousIntervals = attempt.counts.acceptedIntervals;
@@ -77,7 +78,7 @@ Store::View executePressure(const PressureFixture& fixture, const PressureRun& r
                         attempt.counts.acceptedIntervals == (run.substeps ? 3U : 1U),
                     std::format("{} accepted {} pressure intervals after {} cuts", run.name,
                                 attempt.counts.acceptedIntervals, attempt.counts.subdivisions));
-            checkPressureBalance(fixture, published->matter, fixture.gapMeters > 0 ? 0 : run.direction * 10, run.name);
+            checkPressureBalance(fixture, published->matter, appliedDirection * 10, run.name);
             return published;
         }
         require(*result == execution::ExecutionStatus::paused && store.read() == base,
@@ -86,7 +87,7 @@ Store::View executePressure(const PressureFixture& fixture, const PressureRun& r
             attempt.counts.acceptedIntervals <= prefixArealImpulse.size()) {
             require(attempt.working.has_value(), "accepted pressure substep did not leave a private state");
             checkPressureBalance(fixture, attempt.working->matter,
-                                 run.direction * prefixArealImpulse[attempt.counts.acceptedIntervals - 1],
+                                 appliedDirection * prefixArealImpulse[attempt.counts.acceptedIntervals - 1],
                                  "private prefix");
         }
     }
@@ -111,8 +112,11 @@ void checkMechanicsPressure() {
     require(clean->time == retried->time && clean->continuation == retried->continuation,
             "successful pressure replay changed the clock or continuation");
 
+    const auto translating = makePressureFixture(true, 0, 2);
+    executePressure(translating, {.name = "2 m/s tangential translation under normal load", .substeps = true}, 2);
+
     const auto vacuum = makePressureFixture(true, pressureFixtureGapMeters);
-    const auto noTransfer = executePressure(vacuum, {.name = "15.625 mm vacuum gap"}, 2);
-    requireSameFluxMatter(vacuum.rest, noTransfer->matter);
+    const auto noTransfer = executePressure(vacuum, {.name = "15.625 mm vacuum gap", .substeps = true}, 2);
+    requireSameFluxMatter(vacuum.initial, noTransfer->matter);
 }
 } // namespace derivean::engine::test::interaction
