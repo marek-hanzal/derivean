@@ -3,6 +3,10 @@
 #include "voxel-material/schema/VoxelMaterial.hpp"
 #include <optional>
 
+namespace derivean::engine::planetRun {
+class MaterialColumn;
+}
+
 namespace derivean::engine::voxelGrid {
 struct Geometry;
 struct Voxel;
@@ -14,4 +18,9 @@ namespace derivean::render {
 [[nodiscard]] std::expected<std::optional<VoxelMaterial>, std::string> projectVoxelMaterial(
     const engine::voxelGrid::Geometry& geometry, const engine::voxelGrid::Voxel& voxel,
     const simulation::thermal::ThermodynamicView& readings);
+
+// The live planet already carries the validated S04 column. Read it without copying.
+[[nodiscard]] std::expected<std::optional<VoxelMaterial>, std::string> projectVoxelMaterial(
+    const engine::voxelGrid::Geometry& geometry, const engine::voxelGrid::Voxel& voxel,
+    const engine::planetRun::MaterialColumn& readings);
 } // namespace derivean::render

@@ -1,9 +1,6 @@
 #pragma once
-#include <cstdint>
+#include "local-matter/schema/ExposedMatterContribution.hpp"
 
 namespace derivean::engine::voxelGrid {
-struct ExposedContribution {
-    std::uint32_t point;
-    double areaSquareMeters;
-};
+using ExposedContribution = world::ExposedMatterContribution;
 } // namespace derivean::engine::voxelGrid
