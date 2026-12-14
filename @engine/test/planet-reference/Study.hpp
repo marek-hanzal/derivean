@@ -16,7 +16,7 @@ using world::Vector3Double;
 
 inline constexpr Parameters parameters{};
 inline constexpr std::size_t shellCount = 4;
-inline constexpr std::uint64_t rootIntervals = 16;
+inline constexpr std::uint64_t deepTimeSeconds = 144'155'116'800'000'000;
 
 template <class Value> Value checked(std::expected<Value, std::string> value) {
     if (!value) {
@@ -28,6 +28,8 @@ template <class Value> Value checked(std::expected<Value, std::string> value) {
 [[nodiscard]] spherical::Profile convergedSphere();
 void describeGeometry(const simulation::hydrostatic::RadialSolution& radial, std::span<const OccupiedShell> shells,
                       const spherical::Profile& sphere);
+[[nodiscard]] std::vector<Vector3Double> probePositions(std::span<const OccupiedShell> shells,
+                                                        const spherical::Profile& sphere);
 [[nodiscard]] std::vector<Vector3Double> measureField(const GravityMechanics& mechanics,
                                                       std::span<const OccupiedShell> shells,
                                                       const spherical::Profile& sphere);

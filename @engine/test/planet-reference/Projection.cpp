@@ -38,6 +38,17 @@ struct Contributions {
     }
 };
 
+template <class Value>
+double maximumDifference(std::span<const Value> first, std::span<const Value> second, const auto& distance) {
+    require(first.size() == second.size(), "compared measurements use different geometries");
+    double maximum{};
+    for (std::size_t index = 0; index < first.size(); ++index) {
+        maximum = std::max(maximum, distance(first[index], second[index]));
+    }
+    return maximum;
+}
+} // namespace
+
 std::vector<double> measureRadii(const world::MatterView& matter, std::span<const OccupiedShell> shells) {
     std::vector<double> result;
     const auto& surface = shells.back();
@@ -51,17 +62,6 @@ std::vector<double> measureRadii(const world::MatterView& matter, std::span<cons
     }
     return result;
 }
-
-template <class Value>
-double maximumDifference(std::span<const Value> first, std::span<const Value> second, const auto& distance) {
-    require(first.size() == second.size(), "compared measurements use different geometries");
-    double maximum{};
-    for (std::size_t index = 0; index < first.size(); ++index) {
-        maximum = std::max(maximum, distance(first[index], second[index]));
-    }
-    return maximum;
-}
-} // namespace
 
 Projection compareProjection(const world::MatterView& reference, const GravityMechanics& referenceGravity,
                              std::span<const OccupiedShell> shells, const world::MatterView& matter,
