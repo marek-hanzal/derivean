@@ -1,4 +1,5 @@
 #include "SimulationTestSupport.hpp"
+#include "gravity-graph/fn/GravityGraph.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "gravity/fn/Gravity.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
@@ -105,9 +106,61 @@ void checkCrossing(int& failures, double heightMeters, double halfLengthMeters, 
     requireSimulationNear(failures, (description + " moment balance").c_str(), computeVectorLength(angular), 0,
                           1e-13 * forceNewtons, "N m");
 }
+
+// Both off-axis vertices have the same transverse displacement, so the narrow transition
+// moves across the entire range of the other filament length (docs/gravity-slender.md).
+void checkMovingCrossing(int& failures, double halfLengthMeters, double widthMeters, double heightMeters,
+                         double massKilograms, double lateralNewtons, double verticalNewtons) {
+    const double gapMeters = heightMeters / 10;
+    const world::MaterialVolume horizontal{{Vector3Double{-halfLengthMeters, 0, 0},
+                                            {halfLengthMeters, 0, 0},
+                                            {0, widthMeters, 0},
+                                            {0, widthMeters, -heightMeters}}};
+    const world::MaterialVolume vertical{{Vector3Double{0, -halfLengthMeters, gapMeters},
+                                          {0, halfLengthMeters, gapMeters},
+                                          {widthMeters, 0, gapMeters},
+                                          {widthMeters, 0, gapMeters + heightMeters}}};
+    std::array<world::MaterialPointInput, 2> points{
+        {{horizontal, {{1, massKilograms}}, 0, {}}, {vertical, {{1, massKilograms}}, 0, {}}}};
+    for (std::size_t first : {0u, 1u}) {
+        const auto description = std::format("crossing half-length {} m width {} m gap {} m first slot {}",
+                                             halfLengthMeters, widthMeters, gapMeters, first);
+        if (first == 1) {
+            std::swap(points[0], points[1]);
+        }
+        world::MatterView inventory;
+        const auto committed = commitMatter(inventory, points, {{{-40, -40, -40}, {40, 40, 40}}, 2, 20000});
+        if (!committed) {
+            requireSimulationCondition(failures, false, (description + " " + committed.error()).c_str());
+            continue;
+        }
+        const gravity::binding::Sources sources{inventory->fields};
+        const auto [field, assembly] = gravity::binding::assemble(sources);
+        if (!field.value) {
+            requireSimulationCondition(failures, false, (description + " " + assembly.value.reason).c_str());
+            continue;
+        }
+        const auto [mechanics, decision] = gravity::binding::integrate(sources, field);
+        if (!mechanics.value) {
+            requireSimulationCondition(failures, false, (description + " " + decision.value.reason).c_str());
+            continue;
+        }
+        const auto force = mechanics.value->volumes.at(first).forceNewtons;
+        const Vector3Double target{lateralNewtons, -lateralNewtons, verticalNewtons};
+        requireSimulationNear(failures, (description + " force vector error").c_str(),
+                              computeVectorLength(subtractVectors(force, target)), 0,
+                              1e-4 * computeVectorLength(target), "N");
+        requireSimulationNear(failures, (description + " force X").c_str(), force.coordinateX, lateralNewtons,
+                              1e-3 * lateralNewtons, "N");
+        requireSimulationNear(failures, (description + " force Y").c_str(), force.coordinateY, -lateralNewtons,
+                              1e-3 * lateralNewtons, "N");
+    }
+}
 } // namespace
 
 void checkSlenderGravity(int& failures) {
+    checkMovingCrossing(failures, 1, 0.0004373094789373604, 1.101893707003671e-6, 1, 2.53008517e-12, 9.4244195e-10);
+    checkMovingCrossing(failures, 32, 0.024, 0.002, 3.5427850167622386, 4.79689949e-14, 1.153236449e-11);
     constexpr double perpendicular = std::numbers::pi / 2;
     constexpr CrossingReference standard{-4.204370296707,
                                          {0.004519107475, -0.004519107425, 14.1088785622165},
