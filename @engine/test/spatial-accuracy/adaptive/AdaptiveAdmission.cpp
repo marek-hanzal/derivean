@@ -24,6 +24,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace derivean::engine::test::spatialAccuracy::adaptive {
@@ -41,7 +42,8 @@ refinement::RefinementFluxBatch contactHeatFlux(const world::MatterView&,
 }
 
 void verifyAdmission(const Store::Sample& initial, WorkQueue& queue, const refinement::RefinementFluxLaw& flux,
-                     std::optional<world::SpaceBox> fixedAccuracy = std::nullopt, std::uint64_t knownCuts = 0) {
+                     std::optional<world::SpaceBox> fixedAccuracy = std::nullopt, std::uint64_t knownCuts = 0,
+                     std::uint64_t cutEstimate = 1) {
     const auto seconds = knownCuts + 1;
     const auto publicationWork = initial.matter->fields->extents.size() + initial.matter->entries.size();
     engine::refinement::RefinementLimits limits;
@@ -64,8 +66,13 @@ void verifyAdmission(const Store::Sample& initial, WorkQueue& queue, const refin
                                       "prescribed substep boundary"},
                                      {refinement::RefinementAxis::time, cut},
                                      true},
-                                    {1, 0},
+                                    {cutEstimate, 0},
                                     {}});
+                if (cutEstimate == 0 && !interval::intervalBounds(context.interval).value().parent) {
+                    auto coincident = requests.back();
+                    coincident.request.law = "coincident cut from another law";
+                    requests.push_back(std::move(coincident));
+                }
             }
         }
         return requests;
@@ -78,10 +85,14 @@ void verifyAdmission(const Store::Sample& initial, WorkQueue& queue, const refin
             "mandatory control did not consume the exact work budget");
     const auto reference = baseline.read();
 
-    const auto replay = [&](std::size_t count, bool reverse, std::uint64_t requestedWork) {
+    const auto replay = [&](std::size_t count, bool reverse, std::uint64_t requestedWork, bool inFirstSubstep = false) {
         const auto proposals = [&](const auto& matter, const auto& context) {
             auto requests = mandatory(matter, context);
-            if (interval::intervalBounds(context.interval).value().parent) {
+            const bool child = interval::intervalBounds(context.interval).value().parent != nullptr;
+            const auto& physical = context.physicalInterval;
+            const bool firstSubstep =
+                child && physical.beginSeconds == initial.time.elapsedSeconds && physical.durationSeconds == 1;
+            if (inFirstSubstep ? !firstSubstep : child) {
                 return requests;
             }
             for (std::size_t index = 0; index < count; ++index) {
@@ -130,7 +141,7 @@ void verifyAdmission(const Store::Sample& initial, WorkQueue& queue, const refin
 
         std::vector<std::string> deferred;
         // An optional request on a parent trial may leave no deferral after the trial has been split.
-        if (knownCuts != 0) {
+        if (knownCuts != 0 && !inFirstSubstep) {
             return deferred;
         }
         require(attempt.counts.deferredRefinements == count && attempt.bindings.deferred.size() == count,
@@ -143,6 +154,14 @@ void verifyAdmission(const Store::Sample& initial, WorkQueue& queue, const refin
             require(requestedWork != 0 || deferredBeforeSearch,
                     std::format("zero-estimate request reached owner search instead of deferring at admission: {}",
                                 item.reason));
+            if (inFirstSubstep) {
+                const auto begin = interval::positionIdentity({item.request.interval, {0, 1}}).value();
+                const auto end = interval::positionIdentity({item.request.interval, {1, 1}}).value();
+                require(begin.coordinate == interval::LocalCoordinate{0, 1} &&
+                            end.coordinate == interval::LocalCoordinate{1, seconds} &&
+                            item.reason.contains("work reserved for flux projection"),
+                        "the first substep did not defer its request against the pending flux work");
+            }
             deferred.push_back(item.request.law);
         }
         auto unique = deferred;
@@ -158,9 +177,14 @@ void verifyAdmission(const Store::Sample& initial, WorkQueue& queue, const refin
         compare(reference->matter->fields->internalEnergyJoules.at(0), 100 - joules, 0, "mandatory flux donor in J");
         compare(reference->matter->fields->internalEnergyJoules.at(1), 100 + joules, 0,
                 "mandatory flux recipient in J");
-        (void)replay(1, false, 1);
+        if (cutEstimate != 0) {
+            (void)replay(1, false, 1);
+        }
         if (knownCuts == 0) {
             (void)replay(1, false, 0);
+        } else {
+            (void)replay(1, false, 1, true);
+            (void)replay(1, false, 0, true);
         }
         return;
     }
@@ -184,5 +208,6 @@ void checkAdmissionBudget(const Store::Sample& initial, WorkQueue& queue) {
     verifyAdmission(initial, queue, {});
     verifyAdmission(initial, queue, contactHeatFlux, vacuum);
     verifyAdmission(initial, queue, contactHeatFlux, vacuum, 2);
+    verifyAdmission(initial, queue, contactHeatFlux, vacuum, 2, 0);
 }
 } // namespace derivean::engine::test::spatialAccuracy::adaptive
