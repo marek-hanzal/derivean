@@ -103,7 +103,13 @@ std::expected<Selection, std::string> selectDetail(
             if (polygon.empty()) {
                 continue;
             }
-            requestSurfaceTiles(result, *projection, polygon);
+            // The local window has a retention band. Its presence must not expand the entire display
+            // footprint on a second selection of the same view.
+            if (previousNativeRegions.empty()) {
+                requestSurfaceTiles(result, *projection, polygon);
+            } else {
+                requestSurfaceTiles(result, *projection, detailPolygon(*projection, triangle, 1.0));
+            }
             const auto candidate = nearest(polygon, triangle.outward, target);
             const auto distance = world::computeVectorLengthSquared(world::subtractVectors(candidate, target));
             if (distance < closest) {

@@ -18,12 +18,15 @@ bool finiteComponents(std::array<float, 4> vector) {
 }
 
 std::optional<VoxelPassLighting> makeVoxelLighting(const VoxelLighting& light, world::Vector3Double towardCamera,
-                                                   std::uint32_t textureHeight) {
+                                                   std::uint32_t textureHeight, LightReceiver receiver) {
     const auto [lightX, lightY, lightZ] = light.towardLight;
     const double lightScale = std::max({std::abs(lightX), std::abs(lightY), std::abs(lightZ)});
     // Leave room for the narrowest normalized specular lobe and the independent signed S04 emission.
     if (!(lightScale > 0) || !std::isfinite(lightScale) || !(light.irradianceWattsPerSquareMeter >= 0) ||
-        light.irradianceWattsPerSquareMeter > std::numeric_limits<float>::max() / 64 ||
+        !(light.reflectionExposure >= std::numeric_limits<float>::min()) ||
+        light.reflectionExposure > std::numeric_limits<float>::max() ||
+        light.irradianceWattsPerSquareMeter >
+            std::numeric_limits<float>::max() / (64 * std::max(1., light.reflectionExposure)) ||
         !(light.halfResponseWattsPerSquareMeterSteradian >= std::numeric_limits<float>::min()) ||
         light.halfResponseWattsPerSquareMeterSteradian > std::numeric_limits<float>::max() || !textureHeight) {
         return std::nullopt;
@@ -31,9 +34,11 @@ std::optional<VoxelPassLighting> makeVoxelLighting(const VoxelLighting& light, w
     // Divide before squaring so both subnormal and very large directions retain their angles.
     const world::Vector3Double scaledLight{lightX / lightScale, lightY / lightScale, lightZ / lightScale};
     const auto lightDirection = world::scaleVector(scaledLight, 1 / world::computeVectorLength(scaledLight));
-    VoxelPassLighting lighting{passComponents(lightDirection, light.irradianceWattsPerSquareMeter),
+    const bool occluded = receiver == LightReceiver::local && light.occluded;
+    VoxelPassLighting lighting{passComponents(lightDirection, occluded ? 0 : light.irradianceWattsPerSquareMeter),
                                {static_cast<float>(light.halfResponseWattsPerSquareMeterSteradian),
-                                static_cast<float>(VoxelTextureWidth), 1.0f / static_cast<float>(textureHeight), 0},
+                                static_cast<float>(VoxelTextureWidth), 1.0f / static_cast<float>(textureHeight),
+                                static_cast<float>(light.reflectionExposure)},
                                passComponents(towardCamera, 0)};
     if (!finiteComponents(lighting.directionAndIrradiance) || !finiteComponents(lighting.towardCamera)) {
         return std::nullopt;

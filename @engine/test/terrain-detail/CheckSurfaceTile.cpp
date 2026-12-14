@@ -81,6 +81,12 @@ void checkSurfaceTile() {
         cancellation.request_stop();
         require(!terrainDetail::buildSurfaceTile(coverage, {}, cancellation.get_token()), "cancelled tile accepted");
     }
-    std::printf("S10c | 24 single planes and 3 complex tiles matched %zu native faces and S04 exposures\n", total);
+    ControlPoints sheet;
+    addBox(sheet, {0, 0, 1}, {1, 1, 1.03125});
+    const auto thin = checked(terrainDetail::buildCoverage(makeSource(sheet, 1)));
+    const auto projection = checked(terrainDetail::buildSurfaceTile(thin, {}));
+    require(thin.triangleCount == 12 && !projection.singlePlane && compareNative(projection) == 0,
+            "a detached sheet below majority must persist only in physical coverage");
+    std::printf("S10c | 24 single planes and 4 complex tiles matched %zu native faces and S04 exposures\n", total);
 }
 } // namespace derivean::engine::test::terrainChecks

@@ -7,7 +7,76 @@
 #include <numbers>
 
 namespace derivean::engine::test::terrainChecks {
+namespace {
+void checkImageCorners() {
+    ControlPoints terrain;
+    addBox(terrain, {-100, -65, -1}, {100, 65, 0});
+    const auto coverage = checked(terrainDetail::buildCoverage(makeSource(terrain, 1)));
+    const auto view = checked(camera::projectFlight({{0, 0, 100}, {1, 0, 0}, {0, 0, 1}, -std::numbers::pi / 2},
+                                                    coverage.source.revision, {17, 13, 1440, 900}));
+    const auto pixels = [&](Vector3Double first, Vector3Double second) {
+        const auto start = camera::clipPosition(view, first);
+        const auto end = camera::clipPosition(view, second);
+        require(start && end && std::abs(start->coordinateX) < 1 && std::abs(start->coordinateY) < 1,
+                "reference edge outside the viewport");
+        return std::hypot((start->coordinateX - end->coordinateX) * view.viewport.widthPixels / 2,
+                          (start->coordinateY - end->coordinateY) * view.viewport.heightPixels / 2);
+    };
+    require(pixels({0, 0, 0}, {0.125, 0, 0}) < 1 && pixels({94, 58, 0}, {94, 58, -0.125}) > 1,
+            "control must straddle one pixel at the same depth");
+    const auto selection = checked(terrainDetail::selectDetail(coverage, view));
+    require(std::ranges::contains(selection.surfaceTiles, voxelGrid::VoxelIndex{736, 448, -32}),
+            "resolvable axial edge at the viewport corner was dropped");
+    require(!std::ranges::contains(selection.surfaceTiles, voxelGrid::VoxelIndex{0, 0, -32}),
+            "subpixel tile at the image centre retained the corner bound");
+    const auto repeated = checked(terrainDetail::selectDetail(coverage, view, selection.nativeRegions));
+    require(selection.surfaceTiles == repeated.surfaceTiles, "stationary selection expanded on the second frame");
+}
+
+void checkPartitioning() {
+    // At 448 m the 2x view resolves a vertical or horizontal voxel edge. On the aligned
+    // top plane both adjacent tile layers are candidates for the same physical patch.
+    const auto select = [](unsigned strips, double zoom) {
+        ControlPoints terrain;
+        const double width = 256. / strips;
+        for (unsigned index = 0; index < strips; ++index) {
+            const auto left = -128 + index * width;
+            addBox(terrain, {left, -128, -0.125}, {left + width, 128, 0});
+        }
+        const auto coverage = checked(terrainDetail::buildCoverage(makeSource(terrain, 1)));
+        auto view = checked(camera::projectFlight({{0, 0, 448}, {1, 0, 0}, {0, 0, 1}, -std::numbers::pi / 2},
+                                                  coverage.source.revision, {0, 0, 3456, 2168}));
+        view.tangentHalfVertical /= zoom;
+        return checked(terrainDetail::selectDetail(coverage, view));
+    };
+    for (double zoom : {1., 2.}) {
+        const auto complete = select(1, zoom);
+        const auto split = select(256, zoom);
+        std::printf("S10c | 448 m zoom %.0f | whole %zu split %zu overflow %d\n", zoom, complete.surfaceTiles.size(),
+                    split.surfaceTiles.size(), split.surfaceTileBudgetExceeded);
+        require(!complete.surfaceTileBudgetExceeded && !split.surfaceTileBudgetExceeded &&
+                    complete.surfaceTiles == split.surfaceTiles && complete.surfaceTiles.empty() == (zoom == 1),
+                "partitioning identical matter changed tile demand or priority");
+    }
+}
+
+void checkRequestLimit() {
+    ControlPoints terrain;
+    addBox(terrain, {-2048, -2048, -1}, {2048, 2048, 0});
+    const auto coverage = checked(terrainDetail::buildCoverage(makeSource(terrain, 1)));
+    const auto view = checked(camera::projectFlight({{0, 0, 2000}, {1, 0, 0}, {0, 0, 1}, -std::numbers::pi / 2},
+                                                    coverage.source.revision, {0, 0, 40000, 40000}));
+    const auto selection = checked(terrainDetail::selectDetail(coverage, view));
+    require(selection.surfaceTileBudgetExceeded && selection.surfaceTiles.empty() && !selection.nativeRegions.empty(),
+            "oversized viewport silently truncated native requests");
+    compare(selectedHit(coverage, selection, view.eyeMeters, view.forward), 2000., "fallback depth [m]");
+}
+} // namespace
+
 void checkSelection() {
+    checkImageCorners();
+    checkPartitioning();
+    checkRequestLimit();
     ControlPoints terrain;
     addBox(terrain, {-4, -4, -1}, {4, 4, 0});
     addBox(terrain, {100, 100, 2}, {101, 101, 3});

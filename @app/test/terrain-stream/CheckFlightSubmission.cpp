@@ -3,6 +3,7 @@
 #include "desktop/fn/DrawDesktop.hpp"
 #include "desktop/schema/DesktopScene.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
+#include "terrain-stream/CheckFlightLight.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
 #include "voxel-stream/fn/Source.hpp"
 #include <cstdio>
@@ -54,6 +55,7 @@ LocalTerrainControl::Frame checkedFrame(const PresentedFrame& capture, const Sna
                 local->flightTerrain->revision == revision && local->flightTerrain->native == local->appearance &&
                 (!local->terrain || local->terrain->source == *engine::voxelStream::sourceFrom(expected)),
             "the submitted flight image mixed physical boundaries");
+    checkFlightLight(*local);
     return local;
 }
 

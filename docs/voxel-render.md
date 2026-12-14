@@ -47,8 +47,10 @@ uniform component and internal energy densities before using the same mesh
 and atlas path. A momentum gradient can coexist with these optical inputs.
 The live planet uses the validated publication column.
 
-The incident light uses the globe's white directional irradiance and camera
-response. Rescale the light direction by its largest absolute component
+The incident light uses the globe's [stellar source and camera
+response](planetary-light.md). The displayed sample also supplies the
+horizon at the current projection center and the sky behind the native
+terrain. Rescale the light direction by its largest absolute component
 before forming a unit vector. For unit outward normal **n**, unit light
 direction **l**, and unit camera direction **v**, let `c = max(0, n · l)`, `k` be the material gloss,
 `D` be its base reflectance and `r` be its roughness. The normalized modified
@@ -59,8 +61,9 @@ sets the width of the highlight. Coefficients stay inside the model's
 unit reflectance budget. The surface approximation uses one directional
 light, with no transport between faces.
 
-The shader multiplies the reflected term by irradiance and `c` and adds the
-signed emitted radiance from S04. Irradiance zero leaves the emission intact
+The shader multiplies the reflected term by visible irradiance and `c`.
+The camera exposes that radiance and the signed S04 emission separately,
+then combines them for display. Irradiance zero leaves the emission intact
 on every outward face. The same [thermal display
 response](thermal-rendering.md#emissivity-illumination-and-exposure) clips
 negative channels after the addition, maps positive radiance using the
@@ -100,6 +103,47 @@ order. At 8192 m this contribution is below 0.49 mm. Vertex arithmetic,
 raster coverage and the physical accuracy of S01 are separate errors.
 The perspective fragment shader evaluates the specular direction at the
 actual surface point. Both flight passes use the S09b radiance response.
+
+For the [stellar background](planetary-light.md), use the displayed
+sample even when the requested revision is newer. The disc projection
+takes ray slopes from the same flight basis and vertical tangent. Its
+horizontal tangent is the vertical tangent times the drawable aspect
+ratio. Draw the disc first, preserving its color in the terrain pass.
+The full exterior supplies the horizon even when collision data is absent.
+A local receiver's occlusion flag applies only to its native group. It has
+no spatial support on another page or on a distant triangle. Those retain
+the incident flux before local occlusion. Their response accounts for
+incidence but does not compute cast shadows. Display exposure multiplies
+only reflected light before the sum with the signed S04 emission.
+
+### Precision at native page corners
+
+The 3 × 3 × 3 collision window spans 6 m per axis. The larger render
+page spans 8 m. A visible corner at forward distance `d` has an anchor
+offset bounded per axis by the side length plus `d × c`, where `c` is the
+length of the corner ray per unit depth. With a 3456 × 2168 viewport and
+62° vertical field of view, the focal length is 1804.079 px and `c` is
+1.50946. The near plane is 0.015625 m. The two anchor bounds there are
+6.02359 and 8.02359 m. The bounds grow with distance.
+
+For a vector error of length at most `e < d`, the absolute projected
+error on each axis is at most `hypot(focal, halfExtent) × e / (d − e)`.
+This follows by subtracting the two perspective ratios and bounding the
+numerator by the length of its coefficient vector. Narrowing the entire
+anchor first has `e` at most √3 times half a binary32 spacing in the
+respective range. At 0.125 m the resulting X/Y bounds are 0.00826/0.00696 px
+and 0.01651/0.01391 px for the window and page. At the near plane these
+become 0.06603/0.05563 px and 0.13206/0.11126 px.
+
+[The native flight camera](../@render/src/voxel-render/fn/DrawVoxelTerrain.cpp)
+uses the nearest 0.125 m lattice point to the eye. Both native shaders
+use the same vertex calculation. Add the page offset and the corner
+as exact binary32 lattice coordinates before subtracting the common eye
+remainder. The grid is exact within 2²¹ m of the eye. The remainder is
+at most 0.0625 m per axis with a maximum conversion error of 2⁻²⁹ m.
+Its contribution to the near plane X/Y bounds is below 0.00052/0.00044 px.
+These estimates isolate offset conversion from the final vector addition,
+basis projection, clipping and rasterization.
 
 ### Exterior precision and reuse
 
@@ -181,6 +225,30 @@ discards the previous preparation. The device keeps strong references to
 prepared payloads while they are selected. These payloads contain the
 actual draw data and no reference to a planetary snapshot.
 
+### Directional response of unresolved steps
+
+A planar patch of area `A` and outward unit vector `n` projects area
+`A × |nᵢ|` onto the lattice plane perpendicular to axis `i`. For an
+isolated monotone staircase this counts the area of its axis-aligned
+risers or treads, up to cells intersecting the patch boundary. The
+projected area for viewing direction `v` has another factor `|vᵢ|`.
+Use the signs of `nᵢ` for the outward face normals. Retain the orientations
+facing the observed side of the interface, including rays leaving matter
+when the eye is inside. Normalize these projected weights, evaluate the
+same reflected radiance for each contributing orientation and add the
+single S04 emission after the weighted sum. The display transform is
+applied once. The true S01 triangles still supply coverage and depth.
+
+This approximation estimates the orientation mix of an unresolved
+surface. It assumes equal visible fractions among the contributing
+orientations. It does not resolve mutual occlusion between subpixel
+steps, finite boundary-cell counts or mixed materials within a single
+native cell. At a grazing silhouette these approximations can dominate.
+The resolved pass retains each actual face normal and one material per
+voxel. The inclined-plane control compares the area average of RGB8
+over the same central 16 × 16 voxel patch. A second draw with reflection
+disabled isolates coverage and emission from this directional response.
+
 ### Flight image checks
 
 Build the separate GPU runner with
@@ -213,3 +281,18 @@ target and reads the RGB24 result after submission.
   The 64-body transfer control starts with an empty terrain cache on an
   initialized device. It separates a repeat, movement of one body and
   movement of all bodies.
+
+An explicit `--only flight-terrain-profile` runs the asynchronous terrain
+stream and production passes on the same planet (seed 42, refinement 1,
+step 0 of 8). Start at the first exterior triangle's centroid, 1.5 m along
+its outward normal, looking level. Travel along its first edge by offsets
+0, 0.125, 4, 8, 4 and 0 m, repeating the path once. Look straight down
+from 448 m with the projected focal length at 1×, 2× and 1×, then rise to
+16,000 km. Repeat with a fresh stream at 3456 × 2168 after 1440 × 900.
+The target includes a 17-column and 9-row guard beyond the viewport.
+Each new publication is packed and submitted when observed. First and
+settled times include the readback and worker wait. Packing and recording
+are cumulative across observed publications for that pose. The paused
+repeat must match every channel with zero upload. Peak device payload is
+logical storage, excluding pending driver releases. Use process-level
+memory measurements separately.

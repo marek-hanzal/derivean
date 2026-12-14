@@ -8,5 +8,6 @@ struct Visibility {
     std::array<VisibilityPlane, 6> planes;
     double focalLengthPixels;
     double edgeScalePixelMeters;
+    double tileHalfDepthMeters;
 };
 } // namespace derivean::engine::terrainDetail
