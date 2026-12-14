@@ -40,8 +40,8 @@ Omit `slot` to use the same default slot as the desktop Save and Load controls.
 Use 1–32 lowercase ASCII letters, digits, hyphens or underscores in a named MCP slot.
 
 An accepted command returns a regular state observation with `storage`, and subsequent
-`game_get_state` observations retain the latest accepted operation. Read `storage.operationId`
-from the reply and compare it when polling. Operation IDs are decimal strings scoped to the
+`game_get_state` observations retain the latest accepted operation. Read `storage.operationNumber`
+from the reply and compare it when polling. Operation numbers are decimal strings scoped to the
 game instance. A single storage operation can be pending at a time.
 
 - `kind` is `save` or `load`. `phase` is `pending`, `succeeded` or `failed`.

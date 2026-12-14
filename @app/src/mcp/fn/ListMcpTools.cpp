@@ -60,7 +60,7 @@ json definitions() {
                     {"pattern", "^[a-z0-9_-]+$"},
                     {"description", "Named slot with lowercase ASCII letters, digits, hyphens or underscores. "
                                     "Omit for the desktop slot."}};
-    add("game_save_planet", "Save the last committed planet. Poll storage.operationId and phase in game_get_state.",
+    add("game_save_planet", "Save the last committed planet. Poll storage.operationNumber and phase in game_get_state.",
         {{"slot", slot}}, true);
     add("game_load_planet", "Open a saved planet at its paused boundary. Poll storage in game_get_state.",
         {{"slot", slot}}, true);
