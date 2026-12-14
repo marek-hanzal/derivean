@@ -13,6 +13,7 @@
 #include "spatial-index/fn/SpatialIndex.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include "world-vector/schema/Vector3Double.hpp"
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -181,10 +182,29 @@ void checkMechanicsMotion() {
         MotionCase{"translated rotation", {{{3, -4, 1}, {3, -4, 1}}}, 4, {4500, -6000, 1500}, {0, 0, 1000}, 21'500, 0}};
     constexpr Vector3Double origin{6'371'000.5, -2'352'000, 1'590'000};
     // Refine only the lower layer and then a child. This is a physical field remap through S09e, at the same time.
-    constexpr std::array lowerOwners{0U, 1U, 2U, 3U, 4U, 5U};
+    constexpr std::size_t tetrahedraPerLayer = 6;
     for (const auto& motion : cases) {
         const auto coarse = makeMotionLayers(motion, origin);
         checkMotionView(coarse, motion, origin);
+        std::vector<std::uint32_t> lowerOwners;
+        std::size_t upperOwnerCount = 0;
+        for (std::uint32_t owner = 0; owner < coarse->fields->extents.size(); ++owner) {
+            const auto& corners = coarse->fields->extents[owner].cornersMeters;
+            if (std::ranges::all_of(corners, [&](const auto& corner) {
+                    return corner.coordinateZ < origin.coordinateZ;
+                })) {
+                lowerOwners.push_back(owner);
+            } else {
+                require(std::ranges::all_of(corners,
+                                            [&](const auto& corner) {
+                                                return corner.coordinateZ > origin.coordinateZ;
+                                            }),
+                        "a layer tetrahedron straddles the vacuum gap");
+                ++upperOwnerCount;
+            }
+        }
+        require(lowerOwners.size() == tetrahedraPerLayer && upperOwnerCount == tetrahedraPerLayer,
+                "expected six distinct starting tetrahedra in each motion layer");
         const auto refined = checked(world::refineMatter(coarse, lowerOwners), "remap moving lower layer");
         require(!refined.changes.empty() && refined.changes.front().childPoints.size() > 0,
                 "moving lower layer did not provide a child for a second remap");
