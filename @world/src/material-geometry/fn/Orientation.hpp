@@ -21,6 +21,5 @@ using DirectedSegment = std::array<Vector3Double, 2>;
                                                          Vector3Double direction);
 
 // Coefficients for the three coordinate axes, oriented by the original opposite vertex.
-[[nodiscard]] SectionInequality preciseCartesianInequality(const std::array<Vector3Double, 3>& face,
-                                                           Vector3Double origin, int interiorOrientation);
+
 } // namespace derivean::world
