@@ -84,7 +84,7 @@ SearchResult locate(const CornerPaths& paths, const Projections& projections, do
     for (const auto& projection : projections) {
         const int direction = separation(projection, Portion::start, separatedAtStart);
         if (direction != 0) {
-            if (auto contact = contactLocation(paths, projection, direction, lower, upper)) {
+            if (auto contact = contactLocation(paths, projection, direction, lower, rationalCoordinate(upper))) {
                 return contact;
             }
         }
@@ -132,32 +132,32 @@ SearchResult bracketedContact(const CornerPaths& paths, const Projections& proje
     if (!separated(projections, Portion::end, strict)) {
         return locate(paths, projections, lower, upper);
     }
-    // A grazing instant can lie strictly between adjacent binary64 times. Certify the
-    // rational secant by proving separation before it and exact closed contact there.
-    if (strict) {
-        for (const auto& axis : projections) {
-            const int direction = separation(axis, Portion::start, true);
-            if (direction == 0) {
+    // A grazing instant can lie strictly between adjacent binary64 times.
+    // Prove strict separation before the candidate and exact closed contact there.
+    for (std::size_t index = 0; strict && index < projections.size(); ++index) {
+        const auto& axis = projections[index];
+        const int direction = separation(axis, Portion::start, true);
+        if (direction == 0) {
+            continue;
+        }
+        for (const auto& entry : axis.distances) {
+            const auto local = grazingFraction(entry.second);
+            if (!local || *local <= 0 || *local >= 1 || prefixInterval(entry.second, *local).back() != 0) {
                 continue;
             }
-            auto event = contactLocation(paths, axis, direction, lower, upper);
-            if (!event || event->secondOffsetMeters != ExactPosition{}) {
-                continue;
-            }
-            const boost::multiprecision::cpp_rational local = (event->sampleFraction - rationalCoordinate(lower)) /
-                                                              (rationalCoordinate(upper) - rationalCoordinate(lower));
             auto prefix = projections;
             for (auto& projection : prefix) {
-                for (auto& entry : projection.distances) {
-                    entry.second = prefixInterval(entry.second, local);
+                for (auto& distance : projection.distances) {
+                    distance.second = prefixInterval(distance.second, *local);
                 }
             }
-            if (!separated(prefix, Portion::end, true) &&
-                std::ranges::any_of(prefix, [](const AxisProjection& projection) {
-                    return separation(projection, Portion::start, true) != 0 &&
-                           separation(projection, Portion::throughout, false) != 0;
-                })) {
-                return event;
+            if (separation(prefix[index], Portion::throughout, false) != 0 && !separated(prefix, Portion::end, true)) {
+                const auto start = rationalCoordinate(lower);
+                auto event = contactLocation(paths, prefix[index], direction, lower,
+                                             start + (rationalCoordinate(upper) - start) * *local);
+                if (event && event->secondOffsetMeters == ExactPosition{}) {
+                    return event;
+                }
             }
         }
     }
