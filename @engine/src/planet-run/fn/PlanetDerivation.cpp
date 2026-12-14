@@ -10,15 +10,13 @@
 #include <limits>
 
 namespace derivean::engine::planetRun {
-namespace {
-using MaterialResult = std::expected<std::shared_ptr<const MaterialColumn::States>, std::string>;
-using GravityResult = std::expected<std::shared_ptr<const simulation::gravity::GravityMechanics>, std::string>;
-
-MaterialResult recover(const Snapshot& base, const world::MatterView& candidate, std::stop_token cancellation) {
-    if (candidate == base.sample->matter) {
+std::expected<std::shared_ptr<const MaterialColumn::States>, std::string> recoverRefinedMaterial(
+    const world::MatterView& source, std::span<const std::size_t> sourceLayers, const world::MatterView& candidate,
+    std::stop_token cancellation) {
+    if (candidate == source) {
         return {};
     }
-    const auto layers = refinedPlanetLayers(base, candidate);
+    const auto layers = refinedPlanetLayers(source, sourceLayers, candidate);
     if (!layers) {
         return std::unexpected(layers.error());
     }
@@ -35,8 +33,10 @@ MaterialResult recover(const Snapshot& base, const world::MatterView& candidate,
     return std::make_shared<const MaterialColumn::States>(std::move(*material));
 }
 
-GravityResult integrate(const Snapshot& base, const world::MatterView& candidate, std::stop_token cancellation) {
-    if (candidate == base.sample->matter) {
+std::expected<std::shared_ptr<const simulation::gravity::GravityMechanics>, std::string> integrateRefinedGravity(
+    const world::MatterView& source, double originalJoules, const world::MatterView& candidate,
+    std::stop_token cancellation) {
+    if (candidate == source) {
         return {};
     }
     const auto field = simulation::gravity::assembleGravityField(candidate->fields);
@@ -51,7 +51,6 @@ GravityResult integrate(const Snapshot& base, const world::MatterView& candidate
     // A partition preserves the binding field. Allow two S05 integration tolerances plus the
     // S09e restriction tolerance and reduction rounding (docs/planet-adaptation.md).
     constexpr double relativeEnergyAllowance = 2e-4 + 1e-10 + 1024 * std::numeric_limits<double>::epsilon();
-    const double originalJoules = base.mechanics.potentialEnergyJoules;
     const double candidateJoules = mechanics->potentialEnergyJoules;
     const double allowedJoules = relativeEnergyAllowance * std::abs(originalJoules);
     if (!(std::abs(candidateJoules - originalJoules) <= allowedJoules)) {
@@ -61,18 +60,14 @@ GravityResult integrate(const Snapshot& base, const world::MatterView& candidate
     }
     return std::make_shared<const simulation::gravity::GravityMechanics>(std::move(*mechanics));
 }
-} // namespace
 
-simulation::refinement::RefinementInputs planetDerivation(const Snapshot& base, std::size_t pointLimit,
-                                                          std::stop_token cancellation) {
-    return {.requests = compositionRefinement(base.sample->matter, base.layerByPoint, pointLimit),
-            .recoverMaterial =
-                [&base, cancellation](const world::MatterView& candidate) {
-                    return recover(base, candidate, cancellation);
-                },
-            .integrateGravity =
-                [&base, cancellation](const world::MatterView& candidate) {
-                    return integrate(base, candidate, cancellation);
-                }};
+PlanetDerivation planetDerivation(const Snapshot& base, std::stop_token cancellation) {
+    return {base.sample->matter, std::make_shared<const std::vector<std::size_t>>(base.layerByPoint),
+            base.mechanics.potentialEnergyJoules, cancellation};
+}
+
+simulation::refinement::RefinementInputs planetRefinementInputs(const PlanetDerivation& derivation,
+                                                                std::size_t pointLimit) {
+    return {.requests = compositionRefinement(derivation.source, derivation.layerByPoint, pointLimit)};
 }
 } // namespace derivean::engine::planetRun

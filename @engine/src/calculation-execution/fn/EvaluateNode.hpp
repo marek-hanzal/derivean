@@ -25,8 +25,7 @@ std::expected<Input, std::string> inputValue(const ExecutionGroup<Graph>& group,
         }
         constexpr auto initial = Graph::plan.fields[edge.initial];
         if constexpr (initial.origin == graph::Origin::committed) {
-            using First = graph::Field<graph::Name<initial.name.size() + 1>{initial.name}, initial.quantity,
-                                       initial.scope, initial.origin>;
+            using First = PlannedField<Graph, edge.initial>;
             const auto first = bindings.read(std::type_identity<First>{}, state, occurrence);
             if (!first) {
                 return std::unexpected(first.error());

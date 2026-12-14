@@ -6,12 +6,19 @@
 #include <format>
 
 namespace derivean::engine::planetRun {
-std::expected<std::vector<std::size_t>, std::string> refinedPlanetLayers(const Snapshot& base,
+std::expected<std::vector<std::size_t>, std::string> refinedPlanetLayers(const world::MatterView& source,
+                                                                         std::span<const std::size_t> sourceLayers,
                                                                          const world::MatterView& candidate) {
-    const auto& original = *base.sample->matter;
+    if (!source || !source->fields || !candidate || !candidate->fields) {
+        return std::unexpected("S08 layer remapping requires source and candidate matter views with fields");
+    }
+    const auto& original = *source;
     const auto& before = original.fields->extents;
     const auto& after = candidate->fields->extents;
-    auto layers = base.layerByPoint;
+    if (sourceLayers.size() != before.size()) {
+        return std::unexpected("S08 layer mapping does not match the refinement source");
+    }
+    std::vector<std::size_t> layers(sourceLayers.begin(), sourceLayers.end());
     layers.resize(after.size());
 
     // S09e keeps the first child in its parent's slot and appends the remaining children.
@@ -36,7 +43,7 @@ std::expected<std::vector<std::size_t>, std::string> refinedPlanetLayers(const S
                 std::format("Child {} volume {} m³ exceeds the fraction {} of parent {} volume {} m³", point,
                             childVolume, maximumChildVolumeFraction, *parent, parentVolume));
         }
-        layers[point] = base.layerByPoint[*parent];
+        layers[point] = sourceLayers[*parent];
     }
     return layers;
 }

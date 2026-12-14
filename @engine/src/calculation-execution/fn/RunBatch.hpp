@@ -22,8 +22,8 @@ template <class Attempt> Evaluation collect(Attempt& attempt) {
             continue;
         }
         if constexpr (Attempt::preservesSpatialFields) {
-            auto repaired =
-                attempt.bindings.repair(group, (**attempt.lease).matter, attempt.working->matter, attempt.counts);
+            auto repaired = attempt.bindings.repair(std::as_const(group), (**attempt.lease).matter,
+                                                    attempt.working->matter, attempt.counts);
             if (!repaired) {
                 return std::unexpected(repaired.error());
             }
@@ -116,8 +116,8 @@ std::expected<ExecutionStatus, ExecutionFailure> run(Attempt& attempt, auto& que
         }
         auto count = std::min(budget, attempt.work.size() - attempt.next);
         if constexpr (Attempt::preservesSpatialFields) {
-            count = static_cast<std::size_t>(
-                std::min<std::uint64_t>(count, attempt.bindings.evaluationsRemaining(attempt.counts)));
+            count = static_cast<std::size_t>(std::min<std::uint64_t>(
+                count, std::as_const(attempt.bindings).evaluationsRemaining(std::as_const(attempt.counts))));
             if (!count) {
                 return reject(attempt.current, "sample refinement evaluation limit exhausted");
             }

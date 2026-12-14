@@ -113,7 +113,9 @@ template <class Attempt> Evaluation publish(Attempt& attempt) {
     const auto& base = *attempt.lease;
     auto matter = base ? base->matter : world::MatterView{};
     if constexpr (Attempt::preservesSpatialFields) {
-        auto candidate = attempt.bindings.preparePublication(matter, attempt.working->matter, attempt.counts);
+        auto candidate =
+            std::as_const(attempt.bindings)
+                .preparePublication(std::as_const(matter), std::as_const(attempt.working->matter), attempt.counts);
         if (!candidate) {
             return reject(attempt.current, candidate.error());
         }

@@ -9,6 +9,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <utility>
 
 namespace derivean::engine::planetRun {
 namespace {
@@ -116,8 +117,15 @@ std::expected<std::vector<refinement::RefinementCandidate>, std::string> request
 simulation::refinement::RefinementRequestLaw compositionRefinement(const world::MatterView& source,
                                                                    std::span<const std::size_t> layerByPoint,
                                                                    std::size_t pointLimit) {
-    return [source, layerByPoint, pointLimit](const world::MatterView& matter,
-                                              const simulation::graph::CalculationContext& context)
+    return compositionRefinement(
+        source, std::make_shared<const std::vector<std::size_t>>(layerByPoint.begin(), layerByPoint.end()), pointLimit);
+}
+
+simulation::refinement::RefinementRequestLaw compositionRefinement(
+    const world::MatterView& source, std::shared_ptr<const std::vector<std::size_t>> layerByPoint,
+    std::size_t pointLimit) {
+    return [source, layerByPoint = std::move(layerByPoint),
+            pointLimit](const world::MatterView& matter, const simulation::graph::CalculationContext& context)
                -> std::expected<std::vector<refinement::RefinementCandidate>, std::string> {
         if (!source || !source->fields || !matter || !matter->fields) {
             return std::unexpected("Composition refinement requires source and candidate matter views with fields");
@@ -131,7 +139,10 @@ simulation::refinement::RefinementRequestLaw compositionRefinement(const world::
         if (availablePoints < maximumAddedCompositionPoints) {
             return {};
         }
-        return requests(matter, layerByPoint, context);
+        if (!layerByPoint) {
+            return std::unexpected("S08 layer mapping does not match the refinement source");
+        }
+        return requests(matter, *layerByPoint, context);
     };
 }
 } // namespace derivean::engine::planetRun

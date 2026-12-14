@@ -25,6 +25,11 @@ inline constexpr auto iterationFor = [] {
     return graph::PlannedIteration{graph::noIndex, graph::noIndex, graph::noIndex};
 }();
 
+template <class Graph, std::size_t field>
+using PlannedField =
+    graph::Field<graph::Name<Graph::plan.fields[field].name.size() + 1>{Graph::plan.fields[field].name},
+                 Graph::plan.fields[field].quantity, Graph::plan.fields[field].scope, Graph::plan.fields[field].origin>;
+
 template <std::size_t field, class Graph> const auto& outputAt(const PassResults<Graph>& results) {
     constexpr auto producer = Graph::plan.fields[field].producer;
     constexpr auto destinations = Graph::template outputFields<producer>;

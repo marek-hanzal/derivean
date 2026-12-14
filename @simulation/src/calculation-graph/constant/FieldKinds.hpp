@@ -36,7 +36,10 @@ enum class Quantity : std::uint8_t {
     refinementParameters,
     refinementPlan,
     refinementFluxBatch,
-    refinementSettlement
+    refinementSettlement,
+    layerAssignment,
+    gravitationalEnergy,
+    cancellation
 };
 enum class Shape : std::uint8_t {
     mixture,
@@ -64,6 +67,8 @@ enum class Shape : std::uint8_t {
     refinementParameters,
     refinementPlan,
     refinementFluxBatch,
-    refinementSettlement
+    refinementSettlement,
+    layerAssignment,
+    cancellation
 };
 } // namespace derivean::simulation::graph

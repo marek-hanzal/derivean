@@ -83,8 +83,13 @@ integrations. S09e's exact partition and source-density bound carry the
 physical energy argument. No force or torque changes momentum at this step.
 
 The [production graph](../@engine/src/planet-run/fn/PlanetGraph.hpp) declares
-the accepted S09e settlement as the input to both S04 and S05. Their validation
-decisions reach S03 before the interval can publish. An unchanged view takes
+the accepted S09e settlement, original matter view and cancellation token as
+inputs to both S04 and S05. S04 also reads the original layer map, which it
+shares with the subdivision request. S05 reads the original binding energy.
+The attempt owns the original view and the immutable map for the lifetime of
+the calculation, including a pause or a retry against private matter. S04 and
+S05 call their calculations directly. Their validation decisions reach S03
+before the interval can publish. An unchanged view takes
 the cache path, sharing S04 values and reusing verified S05 results at the new
 revision. Publication replaces the matter, index, shell map, material, gravity
 and surface reference together. A failed refinement or integration retains the

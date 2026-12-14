@@ -4,6 +4,7 @@
 #include "calculation-execution/schema/ExecutionFailure.hpp"
 #include "calculation-execution/schema/ExecutionGroup.hpp"
 #include "calculation-execution/schema/Occurrence.hpp"
+#include "calculation-execution/schema/SpatialFieldProjectionFor.hpp"
 #include "calculation-execution/schema/WorkingState.hpp"
 #include "interval/schema/IntervalPosition.hpp"
 #include "refinement-execution/schema/RefinementDeferral.hpp"
@@ -24,6 +25,8 @@ namespace derivean::engine::refinement {
 namespace physical = simulation::refinement;
 
 struct RefinementBindings {
+    using SpatialFieldProjection = execution::SpatialFieldProjectionFor<physical::RefinementGraph, RefinementBindings>;
+
     std::shared_ptr<const physical::RefinementParameters> parameters;
     RefinementLimits limits;
     std::vector<RefinementDeferral> deferred{};
