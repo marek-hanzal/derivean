@@ -97,7 +97,11 @@ std::expected<void, std::string> verifyCoverage(Parameters parameters,
         // If successive changes continue to halve, their remaining sum is at most the last change.
         // Keep the iteration tolerance separate from this conditional estimate (docs/initial-planet.md).
         const double numericalAllowance = input->relativeTolerance * pressure;
-        if (doubling >= 2 && change <= previousChange / 2 && margin > change + numericalAllowance) {
+        const bool contracting = change <= previousChange / 2 && margin > change + numericalAllowance;
+        // Two unresolved changes need a full iteration allowance for each of spatial and solver error.
+        const bool atIterationScale = previousChange <= input->relativeTolerance * previousPressure &&
+                                      change <= numericalAllowance && margin > 2 * numericalAllowance;
+        if (doubling >= 2 && (contracting || atIterationScale)) {
             return {};
         }
         if (doubling == maximumDoublings) {

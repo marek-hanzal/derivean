@@ -177,7 +177,10 @@ At fixed composition the central pressure is the maximum by hydrostatic
 balance. Let L be the smallest [S04 pressure ceiling](thermodynamics.md) of
 the positive-mass components. S04 still checks all its other restrictions,
 including local temperature, coexistence and low-pressure conditions, on every
-solve. For successive central pressures in Pa at K, 2K and 4K shells, compute
+solve. Before accepting each isentropic solve, [S06 checks the inner
+face](../@simulation/src/hydrostatic/fn/ShellMaterial.cpp) of every shell,
+including q = 0 at the integrated central pressure. For successive central
+pressures in Pa at K, 2K and 4K shells, compute
 
 ```text
 d₁ = |p(2K) − p(K)|
@@ -195,7 +198,25 @@ a margin at the iteration scale. This last term is a numerical precaution.
 The fixed-point residual does not bound the true pressure error without a
 conditioning estimate.
 
-Start with K = N. When either condition fails, double K and reuse the last
+The geometric sum uses absolute changes, so a change of sign by itself
+does not invalidate the estimate. At the iteration scale, adjacent binary64
+pressures can alternate indefinitely without halving their difference.
+Allow a second way to pass only when both successive changes are at or below
+their respective iteration allowances. With A(K) = relativeTolerance × p(K),
+require all three conditions together.
+
+```text
+d₁ ≤ A(2K)
+d₂ ≤ A(4K)
+L − p(4K) > 2 A(4K)
+```
+
+This reserves a full allowance for unresolved spatial changes and another
+for the iteration, even if the last difference is zero. It assumes further
+spatial drift stays within that first allowance. Two small changes alone
+cannot prove this.
+
+Start with K = N. If neither test passes, double K and reuse the last
 two pressures. Stop after at most six doublings from N. This explicit work
 budget permits 2 through 128 shells from the smallest admissible input.
 The usual first comparison costs 6N diagnostic shells. The maximum is 126N
@@ -231,6 +252,12 @@ only a successful result to `verifyCoverage` with the original parameters.
 - With 0.90745308 M, 30/70, 2,400 K and N = 2, the last change at 128 shells
   is 20.294 MPa against 6.752 MPa of margin. Report insufficient resolution
   at 169.993248 GPa and 5,477.455 K. No material failure was observed.
+- For 159 kg of pure Fe at 500 K and N = 2, the central pressure is
+  0.0002448246409426357 Pa. On macOS arm64 the first change is zero and
+  the next is one binary64 step, 5.421 × 10⁻²⁰ Pa. Both fit the
+  2.448 × 10⁻¹⁶ Pa iteration allowance. The radial check passes at eight
+  shells. This tests numerical resolution only. The separate 3D pressure
+  check rejects this small body before publication.
 
 At revision `761cc494`, multiply M separately by 0.85 and 0.88. For each
 factor, check the [four variants](../@simulation/test/initial-planet/ControlInputs.hpp)
