@@ -34,6 +34,8 @@ def operation(game, kind, slot, expected_phase="succeeded"):
         if current["phase"] != "pending":
             assert current["phase"] == expected_phase, state
             break
+        assert state.get("runIdentity") == accepted.get("runIdentity"), (accepted, state)
+        assert state["worldAvailable"] == accepted["worldAvailable"], (accepted, state)
         if observed - started >= 240:
             raise TimeoutError((kind, slot, state))
         time.sleep(POLL_SECONDS)
@@ -63,6 +65,7 @@ def load(game, slot, source, day_seconds=None):
     assert loaded["storage"]["boundary"] == loaded["origin"] == boundary(source), loaded
     assert loaded["runIdentity"] != loaded["origin"]["runIdentity"], loaded
     assert loaded["phase"] == "paused" and loaded["targetStep"] == loaded["step"], loaded
+    assert "localTerrain" not in loaded and "positionMeters" not in loaded["view"] and not loaded["view"]["section"], loaded
     assert physical_sample(loaded, day_seconds) == physical_sample(source, day_seconds), (loaded, source)
     if "presented" in loaded:
         assert boundary(loaded["presented"]) == boundary(loaded), loaded
