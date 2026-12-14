@@ -56,6 +56,42 @@ void checkRoute() {
                 positionErrorMeters, directionError, pixelMeters / 4);
 }
 
+void checkVerticalEntry() {
+    // At exact nadir the signed horizontal projection on this oblique axis rounds below zero.
+    constexpr Vector3Double offset{4'211'235.5, -2'384'211.43, 3'641'414};
+    auto site = checked(voxelView::makeView(world::addVectors(centerMeters, offset), offset));
+    site.azimuthRadians = 0.72;
+    for (double elevation : {std::numbers::pi / 2, -std::numbers::pi / 2}) {
+        site.elevationRadians = elevation;
+        const auto basis = checked(voxelView::project(site, 1, 1));
+        const auto state = checked(beginFlight(site, centerMeters));
+        const auto view = checked(projectFlight(state, sampleRevision(), {0, 0, 721, 1063}));
+        const auto ray = checked(pixelRay(view, 360, 531));
+        require(state.pitchRadians == -elevation && state.right == basis.right,
+                "vertical flight lost the site heading");
+        compare(difference(ray.direction, world::scaleVector(basis.towardCamera, -1)), 0,
+                "vertical center pixel [unit chord]", 2e-15);
+        const auto point =
+            world::addVectors(ray.originMeters, world::scaleVector(ray.direction, 1.5 - view.nearMeters));
+        compare(difference(point, site.surfaceMeters), 0, "vertical center pixel [m]", 2e-9);
+    }
+}
+
+void checkTurningStrafe() {
+    // After yaw the radius and right axis rotate together. The forward axis is normal to their plane.
+    constexpr double yaw = 0.73;
+    constexpr double arc = 1.21;
+    const auto moved = checked(moveFlight(
+        start, centerMeters,
+        {.turnRightRadians = yaw, .right = 1, .elapsedSeconds = radiusMeters * arc / start.speedMetersPerSecond}));
+    const Vector3Double right{-std::sin(arc), std::cos(arc) * std::cos(yaw), -std::cos(arc) * std::sin(yaw)};
+    const Vector3Double outward{std::cos(arc), std::sin(arc) * std::cos(yaw), -std::sin(arc) * std::sin(yaw)};
+    compare(difference(moved.right, right), 0, "transported strafe axis [unit chord]", 2e-15);
+    compare(difference(moved.outward, outward), 0, "strafe local vertical [unit chord]", 2e-15);
+    compare(difference(flightForward(moved), {0, std::sin(yaw), std::cos(yaw)}), 0,
+            "heading after a turning strafe [unit chord]", 2e-15);
+}
+
 void checkRepeatedLook() {
     const auto outward = world::normalizeVector({15.3, -4.7, 9.3});
     const auto right = world::normalizeVector(world::computeCrossProduct(outward, {0, 1, 0}));
@@ -181,6 +217,8 @@ void checkDepth() {
 bool checkFlightCamera() {
     try {
         checkRoute();
+        checkVerticalEntry();
+        checkTurningStrafe();
         checkRepeatedLook();
         checkControls();
         checkPixels({37, 64, 1440, 724});

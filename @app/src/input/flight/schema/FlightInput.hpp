@@ -9,6 +9,7 @@ struct FlightInput {
     bool right = false;
     bool rise = false;
     bool descend = false;
+    bool precise = false;
     std::uint64_t lastNanoseconds = 0;
 };
 } // namespace derivean::application::input

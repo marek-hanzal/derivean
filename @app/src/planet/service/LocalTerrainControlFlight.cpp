@@ -58,6 +58,8 @@ LocalTerrainControl::Result LocalTerrainControl::changeFlight(const Snapshot& sn
     }
     flight_ = *view;
     requestedSnapshot_ = snapshot;
+    // Resolve a completed job against this input, including a return to the still-covered eye.
+    finishAppearance();
     const auto status = flightStream_->read();
     prepareFlightAppearance(status.frame);
     flightPending_ = status.pending || completeFlightSource_ != status.frame;
@@ -65,6 +67,27 @@ LocalTerrainControl::Result LocalTerrainControl::changeFlight(const Snapshot& sn
         return std::unexpected(status.error);
     }
     return {};
+}
+
+bool LocalTerrainControl::retainFlightOver(const FlightFrame& candidate) const {
+    if (!completeFlightSource_ || !flight_ || completeSnapshot_ != requestedSnapshot_ ||
+        candidate->snapshot != completeSnapshot_) {
+        return false;
+    }
+    const auto& current = *completeFlightSource_;
+    // A prior destination may finish after a reversal. The retained frustum also survives a resize
+    // because presentedFlight crops it before exposing any new rays.
+    if (candidate->view != *flight_ &&
+        (coversMotion(current, *flight_) ||
+         (coveredFlight_ && coveredFlight_->eyeMeters == flight_->eyeMeters &&
+          coveredFlight_->forward == flight_->forward && coveredFlight_->right == flight_->right))) {
+        return true;
+    }
+    // Never trade matching collision and walls for an intermediate coarse copy of the same view.
+    return current.nativeFrame && !candidate->nativeFrame && !candidate->nativeRegions.empty() &&
+           current.visibleRegions == candidate->visibleRegions &&
+           std::ranges::is_permutation(current.nativeRegions, candidate->nativeRegions) &&
+           current.view.eyeMeters == candidate->view.eyeMeters && current.view.forward == candidate->view.forward;
 }
 
 engine::camera::FlightView LocalTerrainControl::presentedFlight() {

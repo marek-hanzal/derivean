@@ -86,8 +86,11 @@ std::expected<FlightState, std::string> beginFlight(const voxelView::View& site,
         moveFlight({eye, basis->right, site.outwardDirection, -site.elevationRadians}, centerOfMassMeters, {});
     if (started) {
         const auto forward = world::scaleVector(basis->towardCamera, -1);
+        // A radial sight line has zero horizontal component. A negative roundoff here would
+        // put atan2 just beyond the nadir or zenith and reject the site's original heading.
+        const double horizontal = world::computeDotProduct(forward, heading(*started));
         started->pitchRadians = std::atan2(world::computeDotProduct(forward, started->outward),
-                                           world::computeDotProduct(forward, heading(*started)));
+                                           std::abs(horizontal) <= basisTolerance ? 0. : horizontal);
         if (!validFlight(*started)) {
             return std::unexpected("The selected view has no horizontal heading at the flight origin.");
         }

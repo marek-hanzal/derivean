@@ -9,7 +9,7 @@ from argparse import ArgumentParser
 from pathlib import Path
 
 from boundaries import advance, origin, sample, start, wait_for
-from flight_window import capture, check_fullscreen, observe_distance
+from flight_window import capture, check_fullscreen, check_stale, observe_distance
 from restart_archives import Archives
 from restart_storage import load, save
 from session import observe
@@ -78,6 +78,11 @@ def orbit(game, state, center, initial, render):
     game.call("game_set_local_view", speedDoublings=20)
     game.call("game_set_local_view", flySeconds=[0, 0, 8 - 8 / 2**20])
     high = ready(game, state)
+    distant = check_screen(game, high)
+    assert distant["matter"]["status"] == "hit" and "regions" not in distant["localTerrain"], distant
+    for field in ("selection", "collision", "support"):
+        assert distant[field]["status"] == "unavailable", (field, distant)
+    game.reject("game_set_local_view", screen=CENTER)
     if render:
         observe_distance(game, "orbital", high)
     game.call("game_set_local_view", lookRadians=[0, math.pi / 2])
@@ -156,6 +161,48 @@ def visit(game, state, render, fullscreen):
     ready(game, state)
 
 
+def check_loaded_flight(game, restored, render):
+    game.reject("game_set_local_view", flySeconds=[0, 0, 1])
+    game.call("game_set_view", longitudeRadians=0, latitudeRadians=0, screen=CENTER, daylight=False)
+    game.call("game_set_local_view", flight=True)
+    view = ready(game, restored)
+    assert view["speedMetersPerSecond"] == 1
+    game.call("game_set_local_view", lookRadians=[0, -math.pi / 2])
+    game.call("game_set_local_view", flySeconds=[0, 0, 8])
+    high = ready(game, restored)
+    assert abs(math.dist(view["eyeMeters"], high["eyeMeters"]) - 8) < 1e-8, (view, high)
+    if render:
+        observe_distance(game, "loaded-above", high)
+    game.call("game_set_local_view", flySeconds=[0, 0, -8])
+    game.call("game_set_local_view", lookRadians=[0, view["pitchRadians"] + math.pi / 2])
+    returned = ready(game, restored)
+    assert math.dist(view["eyeMeters"], returned["eyeMeters"]) < 1e-8, (view, returned)
+    assert math.dist(view["forward"], returned["forward"]) < 1e-14, (view, returned)
+    check_screen(game, returned)
+    if render:
+        capture(game, "loaded-return", returned)
+
+
+def check_running_flight(game):
+    # A short jump can complete between two socket calls. Use the resting control from controls.running.
+    maximum = 2**64 - 1
+    replaced = start(game, seed=maximum, refinement=0, count=maximum, target=0, mixing_amplitude=0)
+    assert "localTerrain" not in replaced and "positionMeters" not in replaced["view"]
+    game.call("game_set_view", screen=CENTER)
+    game.call("game_set_local_view", flight=True)
+    before = ready(game, replaced)
+    running = game.call("game_run_to", targetStep=str(maximum - 1))
+    turned = game.call("game_set_local_view", lookRadians=[0.1, 0.1])
+    moved = game.call("game_set_local_view", flySeconds=[0, 0, 0.125])
+    assert running["phase"] == turned["phase"] == moved["phase"] == "running", (running, turned, moved)
+    check_stale(game, replaced["headless"])
+    stopped = wait_for(game, game.call("game_pause"))
+    final = ready(game, stopped)
+    assert stopped["revision"] != replaced["revision"] and final["forward"] != before["forward"], stopped
+    assert abs(math.dist(before["eyeMeters"], final["eyeMeters"]) - 0.125) < 1e-8, (before, final)
+    game.record(turnPhase=turned["phase"], turnRevision=turned["revision"], finalRevision=stopped["revision"])
+
+
 def verify(binary, directory, settings, render, window, fullscreen):
     with tempfile.TemporaryDirectory(dir=directory) as home:
         archives = Archives(Path(home) / "flight")
@@ -171,21 +218,13 @@ def verify(binary, directory, settings, render, window, fullscreen):
             game.call("game_set_local_view", lookRadians=[0.25, 0.1])
             later = wait_for(game, advancing)
             assert later["revision"] != state["revision"]
-            initial_direction = ready(game, later)["forward"]
+            ready(game, later)
             compare("continuation", after, archive(game, archives, "visited-next", later))
-            running = game.call("game_run_to", targetStep=settings["count"])
-            turned = game.call("game_set_local_view", lookRadians=[0.1, 0.1])
-            finished = wait_for(game, running)
-            final_view = ready(game, finished)
-            assert final_view["forward"] != initial_direction
-            game.record(turnPhase=turned["phase"], turnRevision=turned["revision"], finalRevision=finished["revision"])
             restored, _ = load(game, archives.slots["visited"], state)
-            game.reject("game_set_local_view", flySeconds=[0, 0, 1])
-            game.call("game_set_view", screen=CENTER)
-            game.call("game_set_local_view", flight=True)
-            assert ready(game, restored)["speedMetersPerSecond"] == 1
-            replaced = start(game, **{**settings, "target": 0})
-            assert "localTerrain" not in replaced and "positionMeters" not in replaced["view"]
+            check_loaded_flight(game, restored, render)
+            check_running_flight(game)
+        if render:
+            assert all(game.metrics["surfaceVisible"].values()), ("Missing committed terrain", game.metrics)
         print("Flight and continuation passed", game.metrics, flush=True)
 
 
