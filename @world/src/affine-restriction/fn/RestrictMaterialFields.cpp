@@ -135,6 +135,9 @@ std::expected<void, std::string> restrictMaterialFields(const MaterialFields& so
                                                         std::span<MaterialPointInput> output,
                                                         const ExactMaterialFieldVector& angularMomentumOrigin,
                                                         const ExactMaterialFieldNumber& relativeTolerance) {
+    if (output.size() != extents.size()) {
+        return std::unexpected("refinement requires one output slot for each child");
+    }
     const auto parent = exactMaterialFieldGeometry(source.extents[owner]);
     ExactMaterialFieldNumber totalVolume = 0;
     for (std::size_t child = 0; child < extents.size(); ++child) {
