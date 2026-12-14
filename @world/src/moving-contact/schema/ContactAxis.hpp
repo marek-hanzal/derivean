@@ -11,10 +11,5 @@ using Edge = std::array<std::size_t, 2>;
 struct ContactAxis {
     Edge first;
     Edge second;
-
-    // Along this axis both ends of a generating edge have the same projection.
-    [[nodiscard]] constexpr std::size_t representative(std::size_t corner) const {
-        return corner == first[1] ? first[0] : (corner == second[1] ? second[0] : corner);
-    }
 };
 } // namespace derivean::world::moving
