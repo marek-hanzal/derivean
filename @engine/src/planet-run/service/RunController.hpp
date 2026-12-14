@@ -1,12 +1,11 @@
 #pragma once
+#include "planet-run/fn/CheckConfiguration.hpp"
 #include "planet-run/fn/ComputeBoundary.hpp"
 #include <condition_variable>
 #include <mutex>
 #include <thread>
 
 namespace derivean::engine::planetRun {
-using CommandResult = std::expected<void, std::string>;
-
 // Commands and boundary publication share a lock. No calculation, cancellation or join runs under it.
 template <class Model> class RunController final {
   public:
@@ -38,11 +37,8 @@ template <class Model> class RunController final {
     }
 
     [[nodiscard]] CommandResult start(Configuration configuration) {
-        if (const auto age = ageYears(configuration.targetStep, configuration.stepCount); !age) {
-            return std::unexpected(age.error());
-        }
-        if (configuration.surfaceRefinements > 2) {
-            return std::unexpected("Unsupported surface refinement. Choose 0, 1 or 2");
+        if (auto valid = checkConfiguration(configuration); !valid) {
+            return valid;
         }
         std::stop_source replacement;
         RunStatus<State> next{0, configuration, configuration.targetStep, Phase::initializing, {}, {}};

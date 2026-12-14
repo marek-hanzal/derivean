@@ -9,6 +9,21 @@
 namespace derivean::engine::planetRun {
 template <class State> using BoundaryResult = std::expected<std::shared_ptr<const State>, std::string>;
 
+template <class State>
+BoundaryResult<State> verifyPublication(BoundaryResult<State> result, std::uint64_t runIdentity, std::uint64_t revision,
+                                        const simulation::time::SampleTime& time) {
+    if (!result) {
+        return result;
+    }
+    const auto& state = *result;
+    if (!state || state->runIdentity != runIdentity || !state->sample || !state->sample->matter ||
+        !state->sample->matter->fields || state->sample->matter->fields->revision != revision ||
+        state->sample->time != time) {
+        return std::unexpected("Missing publication of the expected run, matter revision and exact clock");
+    }
+    return result;
+}
+
 // Only the worker runs this function. The caller must still check run identity before publication.
 template <class State>
 BoundaryResult<State> computeBoundary(auto& model, WorkQueue& queue, const RunStatus<State>& base,
@@ -18,15 +33,9 @@ BoundaryResult<State> computeBoundary(auto& model, WorkQueue& queue, const RunSt
     namespace time = simulation::time;
     const auto& previous = base.snapshot;
     if (!previous) {
-        auto initial = model.initialize(base.configuration, base.runIdentity, cancellation, queue);
-        if (!initial) {
-            return initial;
-        }
-        if (!*initial || !(*initial)->sample || !(*initial)->sample->matter || !(*initial)->sample->matter->fields ||
-            (*initial)->sample->time != time::deepTimeBoundary(0, base.configuration.stepCount).value()) {
-            return std::unexpected("Initialization did not publish a complete sample at step zero");
-        }
-        return initial;
+        return verifyPublication<State>(model.initialize(base.configuration, base.runIdentity, cancellation, queue),
+                                        base.runIdentity, 1,
+                                        time::deepTimeBoundary(0, base.configuration.stepCount).value());
     }
 
     const auto& sample = *previous->sample;
@@ -51,15 +60,8 @@ BoundaryResult<State> computeBoundary(auto& model, WorkQueue& queue, const RunSt
     if (revision == std::numeric_limits<std::uint64_t>::max()) {
         return std::unexpected("Matter revision exhausted");
     }
-    auto result = model.advance(*previous, *prepared, queue);
-    if (!result) {
-        return result;
-    }
-    if (!*result || !(*result)->sample || !(*result)->sample->matter || !(*result)->sample->matter->fields ||
-        (*result)->sample->matter->fields->revision != revision + 1 || (*result)->sample->time != prepared->after) {
-        return std::unexpected("Missing publication of the next matter revision and exact clock");
-    }
-    return result;
+    return verifyPublication<State>(model.advance(*previous, *prepared, queue), base.runIdentity, revision + 1,
+                                    prepared->after);
 } catch (const std::exception& failure) {
     return std::unexpected(failure.what());
 } catch (...) {
