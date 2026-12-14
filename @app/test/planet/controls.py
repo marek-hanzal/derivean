@@ -28,7 +28,8 @@ def no_display(game, expected):
 
 def running(game):
     maximum = 2**64 - 1
-    request = configuration(seed=maximum, refinement=0, count=maximum, target=maximum - 1)
+    # Keep a resting control while the clock may cross different committed revisions between socket replies.
+    request = configuration(seed=maximum, refinement=0, count=maximum, target=maximum - 1, mixing_amplitude=0)
     accepted = begin(game, request)
     before = wait_for(game, accepted, "running")
     assert request.items() <= before.items(), before
