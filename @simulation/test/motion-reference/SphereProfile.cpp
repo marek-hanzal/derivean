@@ -77,7 +77,7 @@ SphereProfile measureProfile(const SphereSample& initial, const SphereSample& sa
         update(profile.relativePressureError, sample.state.material.at(point).pressurePascals / expectedPressure - 1);
         const bool exposed = (point + 1) % outerPointStride == 0;
         if (exposed) {
-            inspectSurface(profile, sample, point, initialRadiusMeters * exact.lengthFactor);
+            inspectSurface(profile, sample, point, initialRadiusMeters() * exact.lengthFactor);
         }
         for (std::size_t corner = 0; corner < 4; ++corner) {
             const auto start = reference[point].cornersMeters[corner];
@@ -87,7 +87,7 @@ SphereProfile measureProfile(const SphereSample& initial, const SphereSample& sa
                    computeVectorLength(subtractVectors(position, scaleVector(start, exact.lengthFactor))));
             update(profile.velocityErrorMetersPerSecond,
                    computeVectorLength(subtractVectors(velocity, scaleVector(start, exact.ratePerSecond))));
-            const auto uniform = scaleVector(start, sample.reading.radiusMeters / initialRadiusMeters);
+            const auto uniform = scaleVector(start, sample.reading.radiusMeters / initialRadiusMeters());
             update(profile.deformationMeters, computeVectorLength(subtractVectors(position, uniform)));
             if (start == Vector3Double{}) {
                 // A central material point has no radial direction. Retain its full vector error above.
@@ -98,7 +98,7 @@ SphereProfile measureProfile(const SphereSample& initial, const SphereSample& sa
             }
             if (exposed && corner > 0) {
                 update(profile.absoluteSurfaceErrorMeters,
-                       computeVectorLength(position) - initialRadiusMeters * exact.lengthFactor);
+                       computeVectorLength(position) - initialRadiusMeters() * exact.lengthFactor);
             }
         }
     }
@@ -145,8 +145,8 @@ void compareTrajectories(const SphereTrajectory& original, const SphereTrajector
         throw std::runtime_error("Translation never crossed the initial spatial partition");
     }
     const double allowance = translated ? 1e-9 : 0.005;
-    compare("body displacement difference", distanceMeters, 0, allowance * initialRadiusMeters, "m");
-    compare("body velocity difference", speedMetersPerSecond, 0, allowance * velocityScaleMetersPerSecond, "m/s");
-    compare("body pressure difference", pressurePascals, 0, 5 * allowance * centralPressurePascals, "Pa");
+    compare("body displacement difference", distanceMeters, 0, allowance * initialRadiusMeters(), "m");
+    compare("body velocity difference", speedMetersPerSecond, 0, allowance * velocityScaleMetersPerSecond(), "m/s");
+    compare("body pressure difference", pressurePascals, 0, 5 * allowance * centralPressurePascals(), "Pa");
 }
 } // namespace derivean::simulation::test::motionReference

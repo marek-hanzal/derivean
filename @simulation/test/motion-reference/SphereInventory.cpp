@@ -34,7 +34,7 @@ world::MaterialPointInput initialPoint(const SphereInventory& inventory, double 
     const double volumeCubicMeters = materialVolumeCubicMeters(extent);
     const double kilograms = densityKilogramsPerCubicMeter * volumeCubicMeters;
     const double pressurePascals =
-        inventory.pressureMultiplier * centralPressurePascals * (1 - meanSquaredRadius(extent) / faceRadiusSquared);
+        inventory.pressureMultiplier * centralPressurePascals() * (1 - meanSquaredRadius(extent) / faceRadiusSquared);
     if (!(pressurePascals > 0)) {
         throw std::runtime_error("Sphere tessellation cannot represent the prescribed positive mean pressure");
     }

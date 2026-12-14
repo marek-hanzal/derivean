@@ -18,7 +18,7 @@ void checkExactSolution(double multiplier) {
     }
     const auto turn = exactMotion(multiplier, halfPeriodSeconds);
     compare("analytic turning scale", turn.lengthFactor, multiplier / (2 - multiplier), 2e-14, "dimensionless");
-    compare("analytic turning speed", turn.ratePerSecond * initialRadiusMeters, 0, 1e-10, "m/s");
+    compare("analytic turning speed", turn.ratePerSecond * initialRadiusMeters(), 0, 1e-10, "m/s");
 }
 
 void compareMeshes(double multiplier, double refinedLimitSeconds, const motion::MotionReport& baseline) {
