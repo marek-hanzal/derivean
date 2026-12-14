@@ -307,10 +307,12 @@ committed sample. In local terrain view, provide explicit `positionMeters` to `g
 
 ### Historical S09h control
 
-These measurements predate S10 motion. The headless MCP check ran the same seed 42
-planet from 800 initial volumes to step 5 of 16. Revision 6 retains 802 volumes at `45048474000000000 s`. It reads each fixed XYZ
-through the native query, opens the production cut through the interface and checks the same
-positions while local terrain is active. The local view's ray crosses the exterior of that
+These measurements at `f04530e1` and `6fa80db2` predate S10 motion and the
+S07 and S08 initialization changes. The XYZ positions and owner indices below
+belong to those builds. The headless MCP check ran seed 42 from 800 initial
+volumes to step 5 of 16. Revision 6 retains 802 volumes at `45048474000000000 s`.
+It reads each fixed XYZ through the native query, opens the production cut through
+the interface and checks the same positions while local terrain is active. The local view's ray crosses the exterior of that
 planet. For the unlit site, the Jolt hit lies 0.011529609852309441 m farther along the ray
 than the physical surface crossing. The displayed voxel edge is 0.125 m. The cut and local
 frames show their ordinary projections at their respective scales.
