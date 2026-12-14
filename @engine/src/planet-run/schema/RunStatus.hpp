@@ -1,0 +1,17 @@
+#pragma once
+#include "planet-run/schema/Configuration.hpp"
+#include <memory>
+#include <string>
+
+namespace derivean::engine::planetRun {
+enum class Phase { empty, initializing, running, pauseRequested, paused, failed };
+
+template <class State> struct RunStatus {
+    std::uint64_t runIdentity = 0;
+    Configuration configuration{};
+    std::uint64_t targetStep = 0;
+    Phase phase = Phase::empty;
+    std::string error;
+    std::shared_ptr<const State> snapshot;
+};
+} // namespace derivean::engine::planetRun

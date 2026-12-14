@@ -79,6 +79,7 @@ end
 add_requires("glm 1.0.3")
 
 target("derivean-engine")
+    add_deps("derivean-simulation", "derivean-world")
     set_kind("static")
     set_warnings("all", "extra")
     set_languages("cxx23")
