@@ -6,37 +6,55 @@
 #include "planet-run/schema/PlanetBindings.hpp"
 #include "refinement-execution/fn/BeginRefinementSample.hpp"
 #include <cstdio>
+#include <limits>
 #include <memory>
+#include <stop_token>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 namespace derivean::engine::test::planetChecks {
 namespace {
-enum class Fault { none, missingLayers, badBindingEnergy, foreignMatter };
+enum class Fault {
+    none,
+    missingLayers,
+    halfBindingEnergy,
+    negativeInfiniteBindingEnergy,
+    positiveInfiniteBindingEnergy,
+    cancelledAfterRepair,
+    foreignMatter
+};
 
-auto beginDerivedAttempt(seededPlanet::Store& store, const planetRun::Snapshot& coarse, Fault fault) {
+auto beginDerivedAttempt(seededPlanet::Store& store, const planetRun::Snapshot& coarse, Fault fault,
+                         bool allowRefinement = true, std::stop_token cancellation = {}) {
     const auto unrefined = store.read();
     const auto prepared = simulation::time::prepareDeepTimeSample(unrefined->time).value();
     const auto root = simulation::interval::rootInterval(unrefined->matter->fields->revision);
-    const auto pointLimit = coarse.initialPointCount + planetRun::maximumAddedCompositionPoints;
+    const auto pointLimit = coarse.initialPointCount + (allowRefinement ? planetRun::maximumAddedCompositionPoints : 0);
     refinement::RefinementLimits limits;
     limits.matter.maximumResultPoints = pointLimit;
     limits.maximumSpatialRepairs = 1;
     limits.budget.work = pointLimit * 100;
 
     // The sample outlives the attempt. The temporary source snapshot and its layer vector do not.
-    auto derivation = planetRun::planetDerivation(planetRun::Snapshot{coarse});
+    auto derivation = planetRun::planetDerivation(planetRun::Snapshot{coarse}, cancellation);
     auto requests = planetRun::planetRefinementInputs(derivation, pointLimit);
     switch (fault) {
     case Fault::none:
+    case Fault::cancelledAfterRepair:
         break;
     case Fault::missingLayers:
         // Keep the correct map in S09e. Only the S04 input loses its layer mapping.
         derivation.layerByPoint = std::make_shared<const std::vector<std::size_t>>();
         break;
-    case Fault::badBindingEnergy:
-        derivation.bindingEnergyJoules = 0;
+    case Fault::halfBindingEnergy:
+        derivation.bindingEnergyJoules *= 0.5;
+        break;
+    case Fault::negativeInfiniteBindingEnergy:
+        derivation.bindingEnergyJoules = -std::numeric_limits<double>::infinity();
+        break;
+    case Fault::positiveInfiniteBindingEnergy:
+        derivation.bindingEnergyJoules = std::numeric_limits<double>::infinity();
         break;
     case Fault::foreignMatter:
         // Same fields and revision, different view from the one S03 leased.
@@ -64,19 +82,27 @@ void pauseAfterRepair(auto& attempt, WorkQueue& queue, const seededPlanet::Store
 }
 
 void checkDerivedRejection(seededPlanet::Store& store, const planetRun::Snapshot& coarse, WorkQueue& queue, Fault fault,
-                           std::string_view expectedNode, std::string_view expectedReason) {
+                           std::string_view expectedNode, std::string_view expectedReason,
+                           bool allowRefinement = true) {
     const auto unrefined = store.read();
-    auto attempt = beginDerivedAttempt(store, coarse, fault);
-    pauseAfterRepair(attempt, queue, unrefined);
+    std::stop_source cancellation;
+    auto attempt = beginDerivedAttempt(store, coarse, fault, allowRefinement, cancellation.get_token());
+    if (allowRefinement) {
+        pauseAfterRepair(attempt, queue, unrefined);
+    }
+    if (fault == Fault::cancelledAfterRepair) {
+        // The outer work queue keeps running so the derived node must observe its own token.
+        cancellation.request_stop();
+    }
     const auto result = execution::executeSample(attempt, queue);
     const auto& nodes = planetRun::PlanetGraph::plan.nodes;
     require(!result && result.error().occurrence.node < nodes.size() &&
                 nodes[result.error().occurrence.node].name == expectedNode &&
                 result.error().reason.contains(expectedReason),
             result ? "refinement accepted an invalid derived input" : result.error().reason);
-    require(!attempt.working && !attempt.lease && !attempt.published && attempt.counts.acceptedIntervals == 0 &&
-                store.read() == unrefined,
-            "a rejected derived result left a working state or changed the store");
+    require(attempt.counts.spatialRepairs == (allowRefinement ? 1U : 0U) && !attempt.working && !attempt.lease &&
+                !attempt.published && attempt.counts.acceptedIntervals == 0 && store.read() == unrefined,
+            "a rejected derived result did not preserve the expected repair or store boundary");
 }
 } // namespace
 
@@ -86,8 +112,16 @@ void checkPlanetDerivation(const planetRun::Snapshot& coarse) {
     const auto unrefined = store.read();
     checkDerivedRejection(store, coarse, queue, Fault::missingLayers, "recoverPlanetMaterial",
                           "S08 layer mapping does not match the refinement source");
-    checkDerivedRejection(store, coarse, queue, Fault::badBindingEnergy, "integratePlanetGravity",
+    checkDerivedRejection(store, coarse, queue, Fault::halfBindingEnergy, "integratePlanetGravity",
                           "S05 binding energy changed");
+    checkDerivedRejection(store, coarse, queue, Fault::cancelledAfterRepair, "integratePlanetGravity",
+                          "Gravity integration cancelled");
+    for (const auto invalidEnergy : {Fault::negativeInfiniteBindingEnergy, Fault::positiveInfiniteBindingEnergy}) {
+        for (const bool allowRefinement : {true, false}) {
+            checkDerivedRejection(store, coarse, queue, invalidEnergy, "integratePlanetGravity",
+                                  "invalid gravitational potential energy", allowRefinement);
+        }
+    }
 
     auto control = beginDerivedAttempt(store, coarse, Fault::none);
     pauseAfterRepair(control, queue, unrefined);
