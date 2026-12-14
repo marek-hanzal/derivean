@@ -86,9 +86,11 @@ void saveLayerSection(render::device::GraphicsDevice& graphics, const ControlMat
                pixel(image, column, last + 1) == pixel(image, column, middle)) {
             ++last;
         }
+        const auto label = std::format("S01 cut pixel {} X={:.6f} m", across, horizontalMeters - 1);
+        require(first > cutViewport.y && last + 1 < cutViewport.y + cutViewport.h,
+                label + " band reaches the cut viewport boundary");
         requireSameColor(pixel(image, column, first - 1), ironColor, 1, "S01 cut above band");
         requireSameColor(pixel(image, column, last + 1), ironColor, 1, "S01 cut below band");
-        const auto label = std::format("S01 cut pixel {} X={:.6f} m", across, horizontalMeters - 1);
         const double pixelSizeMeters = 1.0 / cutViewport.h;
         requireNear(1 - (first - cutViewport.y) * pixelSizeMeters, topMeters, pixelSizeMeters,
                     label + " upper band edge (m)");
