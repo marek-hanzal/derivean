@@ -129,7 +129,8 @@ std::expected<Trial, TrialError> evaluate(const motion::MotionMesh& mesh, const 
     trial.layout = *layout;
     auto matter = world::makeMatterView(trial.points, 1, trial.layout);
     if (!matter) {
-        return inadmissible(std::move(matter.error()));
+        // Index construction also reports allocation failures. A shorter displacement cannot repair those.
+        return std::unexpected(TrialError{std::move(matter.error())});
     }
     if (auto verified = weighTrial(mesh, trial, *matter, cancellation, runBatch); !verified) {
         // Failures of the force evaluation, including worker exceptions, cannot be repaired by moving vertices.
