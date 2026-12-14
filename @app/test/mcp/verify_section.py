@@ -36,13 +36,20 @@ def observe(client, **changes):
 def verify_axes(client, image):
     # Reconstruct each reported direction from a separate projection query.
     # Camera orthogonalization admits 64 binary64 ulps on the unit basis.
-    center = image["reading"]["centerOfMassMeters"]
+    view = image["view"]
+    horizontal, vertical = view["sectionOffsetMeters"]
+    origin = image["reading"]["centerOfMassMeters"]
+    expected = [value + horizontal * right + vertical * up
+                for value, right, up in zip(origin, view["sectionRight"], view["sectionUp"])]
+    center = client.call("game_query", {"screen": [0.5, 0.5]})["reading"]["positionMeters"]
+    tolerance = 64 * math.ulp(1.0) * image["reading"]["referenceRadiusMeters"]
+    assert math.dist(center, expected) <= tolerance, (center, expected, tolerance, "m")
     for axis, screen in (("sectionRight", [0.6, 0.5]), ("sectionUp", [0.5, 0.4])):
         reading = client.call("game_query", {"screen": screen})["reading"]
         displacement = [value - origin for value, origin in zip(reading["positionMeters"], center)]
         length = math.hypot(*displacement)
         direction = [value / length for value in displacement]
-        basis = image["view"][axis]
+        basis = view[axis]
         assert math.dist(basis, direction) <= 64 * math.ulp(1.0), (axis, basis, direction)
 
 
@@ -70,4 +77,11 @@ def verify_orientation(client):
     assert distance <= tolerance * probe["referenceRadiusMeters"], (distance, "m")
     same_site, same_probe = observe(client, positionMeters=restored["reading"]["positionMeters"])
     assert same_site["view"] == restored["view"] and same_probe == restored_probe
-    print("Off-center pick, repeated section angle and 15-degree round trip preserve probe", probe["point"])
+    zoomed, _ = observe(client, sectionZoom=4)
+    assert zoomed["view"]["sectionOffsetMeters"] != [0, 0]
+    assert math.dist(zoomed["marker"], selected["marker"]) <= tolerance
+    verify_axes(client, zoomed)
+    reset, reset_probe = observe(client, sectionZoom=1)
+    assert reset["view"]["sectionOffsetMeters"] == [0, 0]
+    assert reset["view"] == same_site["view"] and reset_probe == same_probe
+    print("Off-center pick, repeated angle, 15-degree round trip and fourfold zoom preserve probe", probe["point"])
