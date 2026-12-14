@@ -16,12 +16,13 @@ namespace streaming = engine::voxelStream;
 namespace collision = engine::voxelCollision;
 constexpr render::VoxelLighting fromAbove{200000, {0, 0, 1}};
 
-Coverage plane() {
+Coverage plane(unsigned revision = 1, double temperatureKelvin = 1800, const Coverage* previous = nullptr) {
     const auto vertex = [](double horizontal, double depth) {
         return Vector3Double{horizontal, depth, 2.03125 + 0.375 * (horizontal - 2) - 0.25 * (depth - 2)};
     };
     const world::MaterialVolume support{{vertex(-16, -16), vertex(32, -16), vertex(-16, 32), Vector3Double{2, 2, -62}}};
-    return checked(buildCoverage(makeSource({engine::test::voxelControl::uniformMatter(support, 0)}, 1)));
+    return checked(buildCoverage(
+        makeSource({engine::test::voxelControl::uniformMatter(support, 0)}, revision, temperatureKelvin), previous));
 }
 
 void compareTile(GraphicsDevice& graphics, const Coverage& coverage, const render::FlightTile& tile,
@@ -79,6 +80,45 @@ void compareTile(GraphicsDevice& graphics, const Coverage& coverage, const rende
         saveImage(actual, "flight-tile-two-pixels", graphics);
     }
 }
+
+FlightView overhead(const Coverage& coverage) {
+    return checked(engine::camera::projectFlight({{2, 2, 18}, {1, 0, 0}, {0, 0, 1}, -std::numbers::pi / 2},
+                                                 coverage.source.revision, drawable));
+}
+
+void checkRebinding(GraphicsDevice& graphics, const Coverage& initial, const render::FlightTile& tile) {
+    const auto unchanged = plane(2, 1800, &initial);
+    const auto heated = plane(3, 2700, &unchanged);
+    const render::VoxelLighting dark{0, {0, 0, 1}, 10000};
+    std::shared_ptr<const render::FlightTerrain> terrain;
+    const auto draw = [&](const Coverage& coverage) {
+        const auto view = overhead(coverage);
+        const auto selection = checked(detail::selectDetail(coverage, view));
+        auto current = std::make_shared<detail::SurfaceTile>(*tile);
+        current->source = coverage.source;
+        const std::array<render::FlightTile, 1> tiles{std::move(current)};
+        terrain =
+            checked(render::prepareFlightTerrain(coverage, selection.visibleRegions, nullptr, terrain.get(), tiles));
+        return renderImage(graphics, view, *terrain, dark);
+    };
+    const auto first = draw(initial);
+    require(!render::prepareFlightTerrain(unchanged, {}, nullptr, terrain.get(), std::array{tile}),
+            "accepted a prior thermal column on a new surface");
+    requireSameImage(first, draw(unchanged));
+    const auto retained = graphics.voxelTerrainResources().flight().transfer();
+    const auto changed = draw(heated);
+    const auto updated = graphics.voxelTerrainResources().flight().transfer();
+    const int column = drawable.leftPixels + drawable.widthPixels / 2;
+    const int row = drawable.topPixels + drawable.heightPixels / 2;
+    const auto cold = pixel(first, column, row);
+    const auto hot = pixel(changed, column, row);
+    std::printf("[flight-terrain] tile rebind | identical %zu B | heated %zu B | central red %d -> %d\n",
+                retained.uploadedBytes, updated.uploadedBytes, cold[0], hot[0]);
+    require(hot[0] > cold[0] && updated.uploadedPages == 1 && updated.uploadedRegions > 0,
+            "stationary eye did not see the current thermal column");
+    require(retained.reusedPages == 1 && retained.uploadedBytes == 0,
+            "a rebound tile with identical geometry and material was uploaded again");
+}
 } // namespace
 
 void checkSurfaceTiles(GraphicsDevice& graphics) {
@@ -103,5 +143,27 @@ void checkSurfaceTiles(GraphicsDevice& graphics) {
             "a camera change rebuilt identical native geometry and exposure");
     require(overlap->native->faces.size() == reference->faces.size() && overlap->pages[0].appearance->faces.empty(),
             "a tile and a collision region submitted the same native faces twice");
+    const auto view = overhead(coverage);
+    const auto native = renderImage(graphics, view, *overlap, fromAbove);
+    require(graphics.voxelTerrainResources().flight().transfer().uploadedPages == 1,
+            "full native overlap issued an extra device page");
+    requireSameImage(native, renderImage(graphics, view, *freshView, fromAbove));
+    require(graphics.voxelTerrainResources().flight().transfer().uploadedBytes == 0, "native overlap reuploaded");
+    auto half = tile->box;
+    half.upper.coordinateX = detail::surfaceEdgeVoxels / 2;
+    auto partialProduct = std::make_shared<streaming::RegionProduct>();
+    partialProduct->geometry = checked(grid::buildGeometry(coverage.source.matter, half));
+    frame.regions.front().product = partialProduct;
+    const std::array partialRegions{partialProduct->geometry};
+    frame.collision = checked(collision::CollisionSnapshot::build(collision::acquireJoltLibrary(), partialRegions, {}));
+    const auto split = checked(render::prepareFlightTerrain(coverage, {}, &frame, freshView.get(), std::array{tile}));
+    require(!split->native->faces.empty() && !split->pages.front().appearance->faces.empty() &&
+                split->native->faces.size() + split->pages.front().appearance->faces.size() == reference->faces.size(),
+            "partial overlap duplicated or dropped a face");
+    requireSameImage(native, renderImage(graphics, view, *split, fromAbove));
+    std::printf("[flight-terrain] native overlap | full %zu + 0 faces | half %zu + %zu | same image\n",
+                overlap->native->faces.size(), split->native->faces.size(),
+                split->pages.front().appearance->faces.size());
+    checkRebinding(graphics, coverage, tile);
 }
 } // namespace derivean::application::test::flightTerrain
