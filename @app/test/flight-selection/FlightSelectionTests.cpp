@@ -120,6 +120,14 @@ void checkBoundary(double sign, double foreground, bool inside, bool detached) {
     compare(data.at("collision").at("distanceMeters"), native - origin - 0.015625, "Jolt boundary (m)", 1e-10);
     const bool picked = terrain.pick(frame, ray).has_value();
     const bool selected = data.at("selection").at("status") == "hit";
+    const auto submitted = submit(terrain, frame->snapshot, screen, sign * origin, sign);
+    const auto inspector = describeLocalTerrain(*submitted);
+    require(submitted->selection.has_value() == picked && submitted->reading.has_value() == picked &&
+                inspector.contains("selection") == picked && inspector.contains("reading") == picked,
+            "The inspector or its local selection still showed a hidden wall");
+    if (picked) {
+        compare(submitted->reading->positionMeters.coordinateY, sign * first, "displayed physical anchor Y (m)", 1e-10);
+    }
     std::printf("eye Y %g m, sign %g, S01 %g m, native %g m, visible %d, picked %d, MCP %d\n", sign * origin, sign,
                 first, native, !detached, picked, selected);
     std::fflush(stdout);
@@ -127,12 +135,36 @@ void checkBoundary(double sign, double foreground, bool inside, bool detached) {
             std::format("Physical {} m, native {} m, sign {}, inside {}, detached {}, pick {}, readback {}", first,
                         native, sign, inside, detached, picked, selected));
 }
+
+void clearHiddenSelection() {
+    // The rear slab is visible at the side. Moving the pick behind the sheet must clear the earlier indicator.
+    ControlPoints points;
+    addBox(points, {-0.25, 1, 6370999}, {0.25, 1.03125, 6371002});
+    addBox(points, {-1, 2, 6370999}, {1, 3, 6371002});
+    const auto snapshot = snapshotFor(std::move(points), 1);
+    LocalTerrainControl terrain;
+    constexpr SDL_Rect screen{0, 0, 1089, 725};
+    terrain.enter({{0, 1, 6371001}, {0, 0, 1}, {}}, screen, true).value();
+    const auto frame = submit(terrain, snapshot, screen, 0);
+    const auto sideRay = checked(engine::camera::pixelRay(*frame->flight, 747, 362));
+    terrain.pick(frame, sideRay).value();
+    const auto side = submit(terrain, snapshot, screen, 0);
+    require(side->selection && side->selection->voxel.coordinateY == 16 && side->reading, "missing visible side pick");
+    const auto centerRay = checked(engine::camera::pixelRay(*side->flight, 544, 362));
+    require(!terrain.pick(side, centerRay), "selected the center of the occluded slab");
+    const auto center = submit(terrain, snapshot, screen, 0);
+    const auto inspector = describeLocalTerrain(*center);
+    require(!center->selection && !center->reading && !inspector.contains("selection") &&
+                !inspector.contains("reading"),
+            "an occluded click retained the previous selection or inspector reading");
+}
 } // namespace
 } // namespace derivean::application::test
 
 int main() {
     try {
         derivean::application::test::checkDistantSelection();
+        derivean::application::test::clearHiddenSelection();
         for (const double sign : {1., -1.}) {
             derivean::application::test::checkBoundary(sign, 1., false, true);
             derivean::application::test::checkBoundary(sign, 1.875, false, true);
