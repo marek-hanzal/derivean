@@ -4,6 +4,8 @@
 #include "mcp/fn/ParseMcpArguments.hpp"
 #include "mcp/fn/PlanetViewTools.hpp"
 #include <algorithm>
+#include <optional>
+#include <string_view>
 
 namespace derivean::application {
 namespace {
@@ -39,6 +41,13 @@ PlanetControl::Result command(PlanetControl& planet, const std::string& name, co
             {arguments.at("seed").get<std::uint64_t>(), arguments.at("surfaceRefinements").get<unsigned>(),
              arguments.at("stepCount").get<std::uint64_t>(), arguments.at("targetStep").get<std::uint64_t>()});
     }
+    if (name == "game_save_planet" || name == "game_load_planet") {
+        std::optional<std::string_view> slot;
+        if (arguments.contains("slot")) {
+            slot = arguments.at("slot").get_ref<const std::string&>();
+        }
+        return name == "game_save_planet" ? planet.savePlanet(slot) : planet.loadPlanet(slot);
+    }
     if (name == "game_run_to") {
         return planet.runTo(arguments.at("targetStep").get<std::uint64_t>());
     }
@@ -71,6 +80,7 @@ nlohmann::json invokeMcpTool(const nlohmann::json& parameters, const McpTools& t
         return tool.at("name") == name;
     });
     const bool missingPlanet = name != "game_get_state" && name != "game_screenshot" && name != "game_start_planet" &&
+                               name != "game_save_planet" && name != "game_load_planet" &&
                                tools.planet.read().phase == Phase::empty;
     if (definition == definitions.end()) {
         std::string message = "Unknown game tool. Use tools/list for available operations.";

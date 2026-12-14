@@ -52,6 +52,9 @@ bool normalize(const json& property, json& value) {
     if (type == "boolean") {
         return value.is_boolean();
     }
+    if (type == "string" && !property.contains("enum")) {
+        return value.is_string();
+    }
     if ((type == "integer" && value.is_number_unsigned()) || (type == "string" && value.is_string())) {
         const auto& allowed = property.at("enum");
         return std::ranges::find(allowed, value) != allowed.end();
