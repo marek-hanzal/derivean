@@ -2,7 +2,6 @@
 #include "camera/fn/FlightProjection.hpp"
 #include "flight/CheckFlightInput.hpp"
 #include "flight/CheckFlightMouse.hpp"
-#include "mcp/fn/LocalTerrainTools.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "ui/Player.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
@@ -118,9 +117,8 @@ void checkFlightMap(const Player& player) {
                 map.mapObserver->originMeters == visible.eyeMeters && map.mapObserver->direction == visible.forward,
             "Tab used a pending move or the near plane instead of the submitted eye");
     require(!SDL_GetWindowRelativeMouseMode(SDL_GetWindowFromID(player.window)) &&
-                !player.desktop.advanceFlight(2'050'000'000) && !editLocalTerrain(planet, false, {{"flight", false}}) &&
-                !editLocalTerrain(planet, false, {{"enabled", false}}) &&
-                !editLocalTerrain(planet, false, {{"speedDoublings", 1}}),
+                !player.desktop.advanceFlight(2'050'000'000) && !planet.enterLocalTerrain() && !planet.enterFlight() &&
+                !planet.moveFlight({.speedDoublings = 1}),
             "The map retained flight input or accepted a hidden camera edit");
     planet.pick(0.52, 0.5).value();
     require(player.update().selection.has_value(), "The map lost its own surface inspection");
