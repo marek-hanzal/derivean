@@ -4,8 +4,9 @@
 namespace derivean::engine::planetDiagnostics {
 struct PlanetMotion {
     MotionMaximum meanVelocityMetersPerSecond;
+    MotionMaximum cornerVelocityMetersPerSecond;
     MotionMaximum pressureAccelerationMetersPerSecondSquared;
     MotionMaximum gravityAccelerationMetersPerSecondSquared;
-    MotionMaximum netAccelerationMetersPerSecondSquared;
+    MotionMaximum resultantAccelerationMetersPerSecondSquared;
 };
 } // namespace derivean::engine::planetDiagnostics

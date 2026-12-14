@@ -2,8 +2,8 @@
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter/fn/EndpointSum.hpp"
 #include "matter/schema/MaterialFields.hpp"
-#include "planet-diagnostics/fn/ReadHomogeneousMotion.hpp"
 #include "planet-diagnostics/fn/ReadPlanetMaterialChange.hpp"
+#include "planet-diagnostics/fn/ReadResolvedMotion.hpp"
 #include "planet-diagnostics/fn/SumVector.hpp"
 #include <cmath>
 #include <exception>
@@ -108,7 +108,7 @@ std::expected<PlanetMaterialChange, std::string_view> readPlanetMaterialChange(
     if (!material) {
         return std::unexpected(material.error());
     }
-    const auto motion = detail::readHomogeneousMotion(after, &before);
+    const auto motion = detail::readResolvedMotion(after, &before);
     if (!motion) {
         return std::unexpected(motion.error());
     }

@@ -30,6 +30,11 @@ namespace derivean::simulation::hydrostatic {
 struct RadialIteration;
 } // namespace derivean::simulation::hydrostatic
 
+namespace derivean::simulation::motion {
+struct MotionLimits;
+struct MotionTrial;
+} // namespace derivean::simulation::motion
+
 namespace derivean::simulation::thermodynamics {
 struct ComponentLaw;
 struct ThermodynamicState;
@@ -112,6 +117,11 @@ template <Quantity quantity> consteval auto measure() {
         return Measurement<std::shared_ptr<const std::vector<std::size_t>>>{"1", Shape::layerAssignment};
     } else if constexpr (quantity == Quantity::cancellation) {
         return Measurement<std::stop_token>{"1", Shape::cancellation};
+    } else if constexpr (quantity == Quantity::motionLimits) {
+        return Measurement<motion::MotionLimits>{"s, 1", Shape::motionLimits};
+    } else if constexpr (quantity == Quantity::motionTrial) {
+        return Measurement<std::shared_ptr<const motion::MotionTrial>>{"s, m, kg, J, kg m/s, Pa, K, N, m/s^2",
+                                                                       Shape::motionTrial};
     } else if constexpr (quantity == Quantity::settlement) {
         return Measurement<transfer::TransferSettlement>{"kg, J, kg m/s", Shape::settlement};
     }

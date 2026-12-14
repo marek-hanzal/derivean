@@ -1,0 +1,21 @@
+#pragma once
+#include "motion-graph/schema/MotionTrial.hpp"
+#include "planet-motion/schema/MotionLimits.hpp"
+#include "refinement-graph/fn/RefinementGraph.hpp"
+
+namespace derivean::simulation::motion {
+using MotionCancellation =
+    graph::Field<"motionCancellation", graph::Quantity::cancellation, graph::Scope::interval, graph::Origin::committed>;
+using MotionAccuracyLimits =
+    graph::Field<"motionLimits", graph::Quantity::motionLimits, graph::Scope::interval, graph::Origin::committed>;
+using MotionOutput = graph::Field<"motionTrial", graph::Quantity::motionTrial, graph::Scope::region>;
+using MotionDecision = graph::Field<"motionDecision", graph::Quantity::decision, graph::Scope::interval>;
+
+[[nodiscard]] std::tuple<MotionOutput, MotionDecision> advanceMotionInterval(
+    const refinement::SettlementOutput& settled, const refinement::IntervalInput& frame,
+    const MotionAccuracyLimits& limits, const MotionCancellation& cancellation);
+
+using MotionGraph =
+    refinement::RefinementGraphWith<graph::Source<MotionAccuracyLimits>, graph::Source<MotionCancellation>,
+                                    graph::Node<"advanceMotionInterval", "localRefinement", advanceMotionInterval>>;
+} // namespace derivean::simulation::motion
