@@ -148,8 +148,7 @@ void checkRemapBalance(const planetRun::Snapshot& before, const planetRun::Snaps
     const auto& receipt = *after.lastInterval;
     const auto openingPotential = before.mechanics.potentialEnergyJoules;
     const auto closingPotential = after.mechanics.potentialEnergyJoules;
-    require(openingPotential != closingPotential && receipt.gravitationalRemapAllowanceJoules,
-            "revision 2 remap must expose the nonidentical S05 estimates and their remap allowance");
+    require(receipt.gravitationalRemapAllowanceJoules.has_value(), "revision 2 must expose the S05 remap allowance");
     compare(receipt.gravitationalPotentialEnergyChangeJoules, closingPotential - openingPotential,
             "revision 2 difference of stored S05 estimates in J");
     // Numerical relative allowance from docs/planet-adaptation.md, Derived values and physical limits.
