@@ -91,6 +91,9 @@ std::expected<RangeReading, std::string> readRange(const MatterView& view, Space
         !boxesOverlap(box, box, true)) {
         return std::unexpected("range query requires a committed state and finite ordered bounds");
     }
+    if (request.quantity < RangeQuantity::density || request.quantity > RangeQuantity::temperature) {
+        return std::unexpected("unknown range quantity");
+    }
     if (!(request.maximumAbsoluteEndpointError >= 0) ||
         (request.strictThreshold && !std::isfinite(*request.strictThreshold))) {
         return std::unexpected("range query requires nonnegative accuracy and a finite threshold when supplied");
