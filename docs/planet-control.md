@@ -241,6 +241,10 @@ integrals and both impulses for the current `point` between `start` and `end`.
 A boundary without accepted work reports `noConfirmedMotion`. A vacuum site
 omits this group.
 
+`game_set_view` records the site and its material owner from the same snapshot,
+even if the worker publishes a new revision before the edit finishes. Camera and
+layer changes preserve this origin. A pick in vacuum has no material owner to track.
+
 With a retained globe or cut selection, call `game_query` without coordinates.
 When a material origin is recorded, `trackedMaterial` follows that volume from
 selection to the current revision, even if the site is now empty. It reports

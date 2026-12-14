@@ -138,11 +138,17 @@ Keep the last published boundary and its cursor on rejection. Record the
 attempted location, time and reason from `game_get_state.error` separately.
 A shorter observation interval cannot establish long-term stability.
 
-### Reading the revised initial state
+### Historical readings before vertex equilibration
 
-At `45c33794` on macOS arm64, the CPU check read every occupied volume at
-revision 1 and 0 s. Use [the S07 solve](../@simulation/src/initial-equilibrium/fn/Solve.cpp)
-with default parameters, four shells, zero margin and `surfaceRefinements` 0 or 1.
+The radius and all six rows below describe `45c33794`, when S07 stopped after
+spherical projection. S07 now [equilibrates shared vertices](initial-equilibrium.md#static-solve-on-the-actual-mesh)
+before S08. For the resulting radii and peak pressures at 200 and 800 volumes,
+see the [three-dimensional check at `a507b894`](initial-equilibrium.md#three-dimensional-check).
+Compare the diagnostic readings with S01 and S04 from the same run and revision.
+
+To reproduce the historical CPU check on macOS arm64, use `45c33794` and read every
+occupied volume at revision 1 and 0 s. Call `initialEquilibrium::solve({}, 4, level, 0)`
+with four shells, zero margin and `surfaceRefinements` (level) 0 or 1.
 Assemble the private S01 fields at revision 0. Run `recoverMaterial` and
 [redistribute](../@engine/src/seeded-planet/fn/Redistribute.hpp) before assembling
 the revision 1 fields. Verify the exchange, call `recoverMotionMaterial` and
