@@ -1,10 +1,23 @@
 #include "ui/PlanetSetupTests.hpp"
 #include "ui/Player.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
+#include <cmath>
 #include <format>
 #include <limits>
 
 namespace derivean::application::test {
+void verifyDesktopZeroAmplitude(const Player& player) {
+    player.press("coarse");
+    player.edit("mixingAmplitude", "-0.0");
+    player.press("start");
+    const auto& frame = player.waitFor(0);
+    const double amplitude = frame.status.configuration.mixingAmplitude;
+    require(amplitude == 0 && !std::signbit(amplitude), "desktop committed a signed zero for mixing amplitude");
+    player.press("newPlanet");
+    player.update();
+    require(ui::field(player.document, "mixingAmplitude").GetValue() == "0", "form reopened with a signed zero");
+}
+
 void createDesktopPlanet(const Player& player) {
     player.press("coarse");
     player.edit("seed", "18446744073709551615");

@@ -198,6 +198,7 @@ void checkTime(const Player& player) {
 bool verifyPlanetDesktop(render::device::GraphicsDevice& graphics, const input::DesktopEventQueue& events) {
     try {
         withDesktopPlayer(graphics, events, checkStorageWithoutPlanet);
+        withDesktopPlayer(graphics, events, verifyDesktopZeroAmplitude);
         withDesktopPlayer(graphics, events, [](const Player& player) {
             createDesktopPlanet(player);
             checkInputs(player);

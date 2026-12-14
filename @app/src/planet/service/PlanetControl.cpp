@@ -21,6 +21,10 @@ bool matchesScreen(const PlanetFrame* frame, const engine::planetRun::Status& st
 } // namespace
 
 PlanetControl::Result PlanetControl::start(engine::planetRun::Configuration configuration) {
+    // The form and MCP can both supply signed zero for the same unmixed setup.
+    if (configuration.mixingAmplitude == 0) {
+        configuration.mixingAmplitude = 0;
+    }
     auto result = run_.start(configuration);
     if (result) {
         resetView(read().runIdentity);
