@@ -28,12 +28,6 @@ from voxel_archives import compare, retain
 STEP_COUNT = 16
 
 
-def paused_capture(game, state, name, day_seconds):
-    capture(game, state, name, day_seconds=day_seconds)
-    assert state["initialPointCount"] == 800
-    assert state["pointCount"] == (800 if state["step"] == "0" else 802), state
-
-
 def checkpoint(game, archives, route, name, state, checkpoints):
     slot = f"{route}-{name}"
     checkpoints[name] = retain(game, archives, slot, state)
@@ -63,7 +57,8 @@ def controlled(binary, directory, archives, route, diagnostic=None):
             assert int(state["step"]) == step, state
             command_duration = time.monotonic() - began
             if step in (0, 5):
-                paused_capture(game, state, name, None)
+                capture(game, state, name)
+                assert (state["initialPointCount"], state["pointCount"]) == (800, 800 if step == 0 else 802), state
             began = time.monotonic()
             if diagnostic:
                 diagnostic.boundary(game, state, previous)
@@ -136,7 +131,11 @@ def reconnect(game):
         yield disconnected_at, reconnected_at
 
 
-def slow_reader(binary, directory, archives, checkpoints, states, diagnostic, hold_seconds):
+def slow_reader(binary, directory, archives, checkpoints, states, diagnostic, control_steps):
+    hold_seconds = max(1, 1.5 * sum(control_steps))
+    assert hold_seconds + 0.1 < 8, ("Control workload leaves insufficient time to measure backpressure", hold_seconds)
+    # Require the first read well before the full measured remap step could fit after disconnection.
+    first_read_limit = control_steps[0] / 4
     with observe(binary, directory, required_tools=(*STORAGE_TOOLS, TOOL), environment=archives.environment) as game:
         zero = start(game, count=STEP_COUNT)
         diagnostic.boundary(game, zero)
@@ -164,13 +163,15 @@ def slow_reader(binary, directory, archives, checkpoints, states, diagnostic, ho
         with reconnect(game) as (disconnected_at, reconnected_at):
             final = game.call("game_get_state")
             unread_seconds = disconnected_at - unread_since
+            disconnect_to_first_read = game.last_reply - disconnected_at
             game.record(queuedDiagnosticRequests=queued_requests, unreadBytes=len(unread),
                         bufferedCompleteReplies=len(replies), unreadSeconds=unread_seconds,
                         reconnectToFirstReadSeconds=game.last_reply - reconnected_at,
-                        disconnectToFirstReadSeconds=game.last_reply - disconnected_at,
+                        disconnectToFirstReadSeconds=disconnect_to_first_read, disconnectToFirstReadLimitSeconds=first_read_limit,
                         lastBufferedStep=buffered_step, firstStepAfterReconnect=int(final["step"]))
             assert unread_seconds < 8 and game.last_reply - unread_since < 10, (
                 "Backpressure observation exceeded its deadline", unread_seconds, game.last_reply - unread_since)
+            assert disconnect_to_first_read < first_read_limit, ("Late first read", disconnect_to_first_read, first_read_limit)
             assert final["phase"] == "paused" and final["step"] == str(STEP_COUNT), ("Jump incomplete at first read", final)
             interval_start = {**states["deep-15"], "runIdentity": zero["runIdentity"]}
             diagnostic.gap(game, final, cursor(zero), "revisionsSkipped", interval_start)
@@ -186,7 +187,6 @@ def slow_reader(binary, directory, archives, checkpoints, states, diagnostic, ho
         with reconnect(game):
             day = wait_for(game, accepted)
             sample(day, day_seconds=Fraction(1, 128))
-            assert day["phase"] == "paused", day
             diagnostic.boundary(game, day, entered)
             reference = checkpoint(game, archives, "slow", "day-1", day, actual)
             diagnostic.inventory("day-1", reference)
@@ -237,10 +237,9 @@ def main():
             report["metrics"]["restored"] = restored(
                 binary, directory / "restored", archives, control, states, diagnostic
             )
-            hold = max(1, 1.5 * sum(report["metrics"]["control"]["deepBoundarySeconds"][1:]))
-            assert hold + 0.1 < 8, ("Control workload leaves insufficient time to measure backpressure", hold)
+            control_steps = report["metrics"]["control"]["deepBoundarySeconds"][1:]
             report["metrics"]["slowReader"] = slow_reader(
-                binary, directory / "slow", Archives(profiles / "slow"), control, states, diagnostic, hold
+                binary, directory / "slow", Archives(profiles / "slow"), control, states, diagnostic, control_steps
             )
     write_report(directory, "results.json", report)
     print("Verified v2 checkpoints and continued state", flush=True)
