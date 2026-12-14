@@ -110,8 +110,7 @@ std::expected<void, std::string> checkMomentum(MotionBalance& result, const Mome
     }
     const double storage = storageTolerance * accounting.absoluteMomentum;
     const auto impulse = [&](std::string_view quantity, const auto& terms, double scale) {
-        return checkResidual(quantity, magnitude(combined(terms)), storage + relativeBalanceTolerance * scale,
-                             "kg m/s");
+        return checkResidual(quantity, magnitude(combined(terms)), relativeBalanceTolerance * scale, "kg m/s");
     };
     if (auto pressure = impulse("pressure impulse", accounting.pressureImpulse, accounting.absolutePressureImpulse);
         !pressure) {

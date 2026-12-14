@@ -5,6 +5,7 @@
 #include "matter-section/fn/ExactPlaneGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "motion-balance-integral/fn/BulkKineticEnergy.hpp"
 #include "motion-balance/constant/BalanceAccuracy.hpp"
 #include "refinement-flux/fn/CheckKineticFlux.hpp"
 #include "refinement-flux/fn/MeasurePointFlux.hpp"
@@ -60,7 +61,7 @@ std::expected<void, std::string> measureWithExactGeometry(OwnerMotion& result, c
     }
     const world::ExactMaterialFieldNumber bulk =
         world::faceDotProduct(state->momentum, state->momentum) / (2 * state->mass);
-    result.bulkKineticEnergyJoules = world::roundRationalToBinary64(bulk);
+    result.bulkKineticEnergy = bulkKineticEnergy(bulk);
     const world::ExactMaterialFieldNumber relative = (energy.lower + energy.upper) / 2 - bulk;
     result.relativeKineticEnergyJoules = world::roundRationalToBinary64(relative);
     if (relative < 0 || (relative > 0 && result.relativeKineticEnergyJoules == 0)) {
@@ -158,14 +159,11 @@ std::expected<OwnerMotion, std::string> measureOwnerMotion(const world::Material
     const auto gradients = world::pointFieldGradients(fields, point);
     if (world::hasOnlyNonMassGradients(gradients) &&
         (gradients.empty() || measureUniformDensity(result, extent, volume, gradients))) {
-        const Vector3Double velocity{momentum.coordinateX / mass, momentum.coordinateY / mass,
-                                     momentum.coordinateZ / mass};
-        result.bulkKineticEnergyJoules = world::computeDotProduct(world::scaleVector(momentum, 0.5), velocity);
+        result.bulkKineticEnergy = bulkKineticEnergy(momentum, mass);
     } else if (auto measured = measureWithExactGeometry(result, fields, point, gradients); !measured) {
         return std::unexpected(measured.error());
     }
-    if (!std::isfinite(result.bulkKineticEnergyJoules) || !std::isfinite(result.relativeKineticEnergyJoules) ||
-        (momentum != Vector3Double{} && result.bulkKineticEnergyJoules == 0) ||
+    if (!result.bulkKineticEnergy.finite || !std::isfinite(result.relativeKineticEnergyJoules) ||
         !std::isfinite(result.maximumMomentumVariationKilogramMetersPerSecond) ||
         !world::finitePosition(result.angularMomentumAboutCentroidKilogramSquareMetersPerSecond) ||
         !world::finitePosition(result.massMomentAboutCentroidKilogramMeters)) {

@@ -4,10 +4,15 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 
 namespace derivean::world {
 // Finite binary64 terms are signed integer multiples of 2^-1074 (Neal 2015, docs/credits.md).
 inline void accumulate(EndpointSum& sum, double amount) {
+    if (!std::isfinite(amount)) {
+        sum.finite = false;
+        return;
+    }
     if (amount == 0) {
         return;
     }
@@ -34,6 +39,9 @@ inline void accumulate(EndpointSum& sum, double amount) {
 }
 
 [[nodiscard]] inline double combined(const EndpointSum& sum) {
+    if (!sum.finite) {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
     if (sum.units == 0) {
         return 0;
     }
