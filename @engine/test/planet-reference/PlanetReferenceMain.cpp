@@ -164,6 +164,9 @@ int main() try {
     derivean::engine::test::planetReference::run();
     return 0;
 } catch (const std::exception& failure) {
-    std::println(stderr, "Planet reference failed | {}", failure.what());
+    std::fprintf(stderr, "Planet reference failed | %s\n", failure.what());
+    return 1;
+} catch (...) {
+    std::fputs("Planet reference failed | unknown exception\n", stderr);
     return 1;
 }
