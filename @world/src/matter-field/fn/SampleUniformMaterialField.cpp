@@ -5,7 +5,6 @@
 #include "matter/schema/MaterialFields.hpp"
 #include "world-time/fn/ExactSum.hpp"
 #include "world-vector/schema/Vector3Double.hpp"
-#include <array>
 #include <cmath>
 #include <cstdint>
 #include <optional>

@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <format>
 #include <future>
 #include <latch>
 #include <vector>
@@ -87,7 +88,18 @@ double sampleMaximum(const world::MatterView& view, unsigned divisions) {
     return maximum;
 }
 
-using PhysicalReads = std::array<double, 9>;
+double defaultApexBackgroundDensity(const world::MatterView& view) {
+    constexpr world::Vector3Double apex{peakCoordinateMeters, 0.25, 0.5};
+    const auto point = checked(world::readPosition(view, apex), "default discontinuity trace");
+    require(point.fields == view->fields && point.material && point.sample && !point.towardDirection,
+            "default discontinuity point must retain its source and select an incident trace");
+    const auto density =
+        std::ranges::find(point.sample->components, backgroundComponent, &world::ComponentDensity::component);
+    require(density != point.sample->components.end(), "default discontinuity trace omitted the background");
+    return density->kilogramsPerCubicMeter;
+}
+
+using PhysicalReads = std::array<double, 10>;
 
 PhysicalReads stableReads(const world::MatterView& source) {
     const auto region = peakBox(0.319, 0.374);
@@ -97,11 +109,16 @@ PhysicalReads stableReads(const world::MatterView& source) {
     const auto range = checked(world::readRange(source, region, request), "read retained peak bounds");
     require(range.minimum && range.maximum && volume.fields == source->fields && range.fields == source->fields,
             "stable crop reads did not retain the same inventory and bounded extrema");
-    return {volume.occupiedCubicMeters,     world::totalMassKilograms(volume),
-            volume.internalEnergyJoules,    range.minimum->lower,
-            range.minimum->upper,           range.maximum->lower,
-            range.maximum->upper,           range.maximum->positionMeters.coordinateX,
-            samplePeakDensity(source, 0.35)};
+    return {volume.occupiedCubicMeters,
+            world::totalMassKilograms(volume),
+            volume.internalEnergyJoules,
+            range.minimum->lower,
+            range.minimum->upper,
+            range.maximum->lower,
+            range.maximum->upper,
+            range.maximum->positionMeters.coordinateX,
+            samplePeakDensity(source, peakCoordinateMeters),
+            defaultApexBackgroundDensity(source)};
 }
 
 using PhysicalReadBits = std::array<std::uint64_t, PhysicalReads{}.size()>;
@@ -135,6 +152,8 @@ void checkPeakReadStability(const world::MatterView& source) {
     std::ranges::reverse(inputs);
     const auto reversed =
         checked(world::makeMatterView(inputs, peakRevision, peakLayout(0.25)), "commit reversed inputs");
+    compare(defaultApexBackgroundDensity(reversed), 3, peakDensityToleranceKilogramsPerCubicMeter,
+            "default positive X trace at reversed discontinuity (kg/m^3)");
     const auto reordered = stableReads(reversed);
     for (std::size_t quantity = 0; quantity < reference.size(); ++quantity) {
         compare(reordered[quantity], reference[quantity], 1e-10,

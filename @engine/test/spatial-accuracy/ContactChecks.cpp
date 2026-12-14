@@ -1,11 +1,12 @@
 #include "ContactChecks.hpp"
+#include "ContactSectionChecks.hpp"
 
 #include "material-geometry/schema/SpaceBox.hpp"
 #include "matter-contact/fn/ReadMatterContacts.hpp"
 #include "matter-contact/schema/MatterContactPatch.hpp"
 #include "matter-contact/schema/MatterContactReading.hpp"
 #include "matter-field/schema/MaterialFieldQuantity.hpp"
-#include "matter-section/fn/ReadSection.hpp"
+#include "matter-section/fn/ReadExactSection.hpp"
 #include "matter-section/fn/ReadSectionTrace.hpp"
 #include "matter/schema/MaterialPointInput.hpp"
 #include "spatial-index/fn/SpatialIndex.hpp"
@@ -134,7 +135,7 @@ void checkSectionAndRay(const world::MatterView& view, world::Vector3Double orig
     world::SectionPlane plane{origin, {2, 0, 0}, {0, 2, 0}, true};
     for (const bool positive : {true, false}) {
         plane.positiveNormalSide = positive;
-        const auto section = world::readSection(view, plane);
+        const auto section = world::readExactSection(view, plane);
         require(section && section->fields == view->fields && section->patches.size() == 1,
                 "affine section must select just the requested side of the common plane");
         require(section->patches[0].point == static_cast<std::uint32_t>(positive), "section selected the wrong owner");
@@ -189,9 +190,36 @@ void checkContinuousSubdivision(world::Vector3Double origin) {
     requireValue(patch.ownerState.densityKilogramsPerCubicMeter, 7.0 / 3, "continuous lower trace [kg/m³]");
     requireValue(patch.oppositeState->densityKilogramsPerCubicMeter, 7.0 / 3, "continuous upper trace [kg/m³]");
 }
+
+void checkInclinedContact() {
+    std::array volumes{makeBody({}, 2, -1.5, {1, 0, 0}, 2), makeBody({}, 1, 1.5, {0, -2, 0}, 1.25)};
+    for (auto& volume : volumes) {
+        for (auto& corner : volume.extent.cornersMeters) {
+            corner.coordinateZ += corner.coordinateX;
+        }
+    }
+    const auto view = world::makeMatterView(volumes, 41, {{{-4, -4, -4}, {4, 4, 4}}, 0.5, 6000}).value();
+    const auto lower = world::readMatterContacts(view, 0, {{0, 0, 0}, {2, 2, 2}});
+    const auto upper = world::readMatterContacts(view, 1, {{0, 0, 0}, {2, 2, 2}});
+    require(lower && upper, "inclined contact query failed");
+    const auto& first = sharedPatch(*lower, 1);
+    const auto& second = sharedPatch(*upper, 0);
+    const double diagonal = std::sqrt(0.5);
+    requireValue(first.areaSquareMeters, diagonal, "inclined contact area [m²]");
+    requireValue(second.areaSquareMeters, diagonal, "reverse inclined contact area [m²]");
+    require(first.outwardUnitNormal == world::Vector3Double{-diagonal, 0, diagonal} &&
+                second.outwardUnitNormal == world::Vector3Double{diagonal, 0, -diagonal},
+            "inclined contact normals must be exact opposites");
+    const auto section = world::readExactSection(view, {{0, 0, 0}, {2, 0, 2}, {0, 2, 0}, true});
+    require(section && section->patches.size() == 1 && section->patches[0].point == 1,
+            "inclined section did not choose the plus side");
+    requireValue(section->patches[0].areaSquareMeters, diagonal, "inclined section area [m²]");
+}
 } // namespace
 
 bool checkSpatialContacts() try {
+    checkInclinedContact();
+    checkContactSectionPrecision();
     for (const auto origin : {world::Vector3Double{}, world::Vector3Double{6'371'000.5, 128, 6'371'000.5}}) {
         const auto view = assembleContact(origin, origin.coordinateZ);
         checkPartialContact(view, origin);

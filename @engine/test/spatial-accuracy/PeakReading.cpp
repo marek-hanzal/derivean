@@ -108,7 +108,7 @@ void checkTangencies(const world::MatterView& view) {
     const auto approach = checked(world::readRange(view, peakBox(0.25, peakCoordinateMeters), request),
                                   "left box that just touches the right material");
     require(approach.hasPositiveVolume && approach.maximum, "left crop lost the incident right trace");
-    checkEndpoint(*approach.maximum, 3, tolerance, "trace across upper index boundary");
+    checkEndpoint(*approach.maximum, 3, tolerance, "right trace at the crop boundary");
     const auto volume = checked(world::readVolume(view, peakBox(0.25, peakCoordinateMeters)), "left approach volume");
     compare(componentMass(volume.components, backgroundComponent), peakCoordinateMeters - 0.25,
             peakMassToleranceKilograms, "left crop must give no mass to right trace (kg)");
@@ -160,6 +160,7 @@ bool checkSpatialPeakReading() try {
     checkPeakRange(original, peakCoordinateMeters, {}, 1e-10, peakDensityToleranceKilogramsPerCubicMeter);
     checkPeakPartitions(original, peakCoordinateMeters, {}, peakMassToleranceKilograms);
     checkTangencies(original);
+    checkPeakIndexBoundary();
     checkUnknownAndInvalid(original);
     checkPeakReadStability(original);
 
@@ -175,6 +176,7 @@ bool checkSpatialPeakReading() try {
                    peakDensityToleranceKilogramsPerCubicMeter + densityAllowance);
     checkPeakPartitions(moved, movedPeakMeters, translation,
                         peakMassToleranceKilograms + 0.10 * densityAllowance + 4 * coordinateSpacing);
+    checkSpatialReadingNumerics();
     return true;
 } catch (const std::exception& failure) {
     std::fprintf(stderr, "S09d peak production reads failed | %s\n", failure.what());

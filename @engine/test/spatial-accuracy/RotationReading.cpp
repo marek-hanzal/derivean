@@ -32,6 +32,7 @@ constexpr world::SpaceBox rightHalf{{0, -1, -0.5}, wholeBox.upperMeters};
 constexpr world::SpaceBox narrowBox{{1, 0.25, 0.125}, {1 + 0x1p-18, 0.5, 0.375}};
 constexpr double densityKilogramsPerCubicMeter = 3;
 constexpr double angularSpeedRadiansPerSecond = 2;
+constexpr double relativeBalanceTolerance = 1e-10;
 constexpr double tetrahedronCubicMeters = 8.0 / 6;
 constexpr double momentumSlope = densityKilogramsPerCubicMeter * angularSpeedRadiansPerSecond;
 
@@ -57,7 +58,9 @@ struct BoxReference {
     double massKilograms;
     double internalEnergyJoules;
     world::Vector3Double momentum;
+    world::Vector3Double absoluteMomentum;
     world::Vector3Double angularMomentum;
+    world::Vector3Double absoluteAngularMomentum;
     double kineticEnergyJoules;
 };
 
@@ -67,7 +70,14 @@ double meanSquare(double lower, double upper) {
     return center * center + width * width / 12;
 }
 
-BoxReference integrateRectangle(world::SpaceBox box) {
+double meanAbsolute(double lower, double upper) {
+    if (lower >= 0 || upper <= 0) {
+        return std::abs(std::midpoint(lower, upper));
+    }
+    return (lower * lower + upper * upper) / (2 * (upper - lower));
+}
+
+BoxReference integrateRectangle(world::SpaceBox box, double angularOriginZMeters = 0) {
     const auto& lower = box.lowerMeters;
     const auto& upper = box.upperMeters;
     const auto width = world::subtractVectors(upper, lower);
@@ -75,16 +85,25 @@ BoxReference integrateRectangle(world::SpaceBox box) {
     const double mass = densityKilogramsPerCubicMeter * volume;
     const double centerX = std::midpoint(lower.coordinateX, upper.coordinateX);
     const double centerY = std::midpoint(lower.coordinateY, upper.coordinateY);
-    const double centerZ = std::midpoint(lower.coordinateZ, upper.coordinateZ);
+    const double centerZ = std::midpoint(lower.coordinateZ, upper.coordinateZ) - angularOriginZMeters;
+    const double meanAbsoluteX = meanAbsolute(lower.coordinateX, upper.coordinateX);
+    const double meanAbsoluteY = meanAbsolute(lower.coordinateY, upper.coordinateY);
+    const double meanAbsoluteZ =
+        meanAbsolute(lower.coordinateZ - angularOriginZMeters, upper.coordinateZ - angularOriginZMeters);
     const double axialInertia =
         mass * (meanSquare(lower.coordinateX, upper.coordinateX) + meanSquare(lower.coordinateY, upper.coordinateY));
-    return {volume,
-            mass,
-            volume * (-10 + 2 * centerX),
-            {-mass * angularSpeedRadiansPerSecond * centerY, mass * angularSpeedRadiansPerSecond * centerX, 0},
-            {-mass * angularSpeedRadiansPerSecond * centerX * centerZ,
-             -mass * angularSpeedRadiansPerSecond * centerY * centerZ, angularSpeedRadiansPerSecond * axialInertia},
-            0.5 * angularSpeedRadiansPerSecond * angularSpeedRadiansPerSecond * axialInertia};
+    const double massTimesAngularSpeed = mass * angularSpeedRadiansPerSecond;
+    const double axialAngularMomentum = angularSpeedRadiansPerSecond * axialInertia;
+    return {
+        volume,
+        mass,
+        volume * (-10 + 2 * centerX),
+        {-massTimesAngularSpeed * centerY, massTimesAngularSpeed * centerX, 0},
+        {massTimesAngularSpeed * meanAbsoluteY, massTimesAngularSpeed * meanAbsoluteX, 0},
+        {-massTimesAngularSpeed * centerX * centerZ, -massTimesAngularSpeed * centerY * centerZ, axialAngularMomentum},
+        {massTimesAngularSpeed * meanAbsoluteX * meanAbsoluteZ, massTimesAngularSpeed * meanAbsoluteY * meanAbsoluteZ,
+         axialAngularMomentum},
+        0.5 * angularSpeedRadiansPerSecond * axialAngularMomentum};
 }
 
 world::MatterView assembleRotation(RotationFrame frame) {
@@ -114,10 +133,10 @@ world::MatterView assembleRotation(RotationFrame frame) {
     return checked(world::makeMatterView(inputs, 505, {layout, 0.5, 4096}), "commit affine rotation");
 }
 
-void compareVector(world::Vector3Double actual, world::Vector3Double expected, double tolerance,
+void compareVector(world::Vector3Double actual, world::Vector3Double expected, world::Vector3Double tolerance,
                    std::string_view quantity) {
     for (std::size_t axis = 0; axis < coordinates.size(); ++axis) {
-        compare(actual.*coordinates[axis], expected.*coordinates[axis], tolerance,
+        compare(actual.*coordinates[axis], expected.*coordinates[axis], tolerance.*coordinates[axis],
                 std::format("{} [{}]", quantity, "XYZ"[axis]));
     }
 }
@@ -166,9 +185,11 @@ void checkRotationCrop(const world::MatterView& view, RotationFrame frame, world
     compare(actual.internalEnergyJoules, reference.internalEnergyJoules,
             1e-10 * std::abs(reference.internalEnergyJoules), "signed internal energy (J)");
     compareVector(actual.momentumKilogramMetersPerSecond, frame.orient(reference.momentum),
-                  1e-10 * reference.massKilograms * 4, "linear momentum (kg m/s)");
+                  frame.orient(world::scaleVector(reference.absoluteMomentum, relativeBalanceTolerance)),
+                  "linear momentum (kg m/s)");
     compareVector(actual.angularMomentum->kilogramMetersSquaredPerSecond, frame.orient(reference.angularMomentum),
-                  1e-10 * reference.kineticEnergyJoules, "angular momentum (kg m^2/s)");
+                  frame.orient(world::scaleVector(reference.absoluteAngularMomentum, relativeBalanceTolerance)),
+                  "angular momentum (kg m^2/s)");
     const double kinetic = kineticEnergyFromSamples(view, frame, box, reference.cubicMeters);
     compare(kinetic, reference.kineticEnergyJoules, 1e-10 * reference.kineticEnergyJoules,
             "resolved kinetic energy (J)");
@@ -185,8 +206,8 @@ void checkRotationFrame(RotationFrame frame, const char* name) {
             checked(world::readPosition(view, frame.toPlanet({coordinate, 0, 0})), "rotation speed probe");
         require(point.sample && point.sample->velocityMetersPerSecond && point.fields == view->fields,
                 "rotation probe has no velocity or wrong source");
-        compareVector(*point.sample->velocityMetersPerSecond, frame.orient({0, 2 * coordinate, 0}), 2e-10,
-                      "rotation speed (m/s)");
+        compareVector(*point.sample->velocityMetersPerSecond, frame.orient({0, 2 * coordinate, 0}),
+                      frame.orient({0, 2e-10, 0}), "rotation speed (m/s)");
     }
     std::printf("rotation frame %s | local probes (±1, 0, 0) m read (0, ±2, 0) m/s\n", name);
     checkRotationCrop(view, frame, wholeBox, "whole");
@@ -194,11 +215,14 @@ void checkRotationFrame(RotationFrame frame, const char* name) {
     checkRotationCrop(view, frame, rightHalf, "positive half");
     checkRotationCrop(view, frame, narrowBox, "small off-axis crop");
 
-    const auto alternativeOrigin = frame.toPlanet({0, 0, 1});
+    constexpr double originOffsetZMeters = 1;
+    const auto alternativeOrigin = frame.toPlanet({0, 0, originOffsetZMeters});
+    const auto reference = integrateRectangle(rightHalf, originOffsetZMeters);
     const auto offset =
         checked(world::readVolume(view, frame.toPlanetBox(rightHalf), alternativeOrigin), "offset angular origin");
     require(offset.angularMomentum.has_value(), "offset angular origin was lost");
-    compareVector(offset.angularMomentum->kilogramMetersSquaredPerSecond, frame.orient({24, 0, 40}), 4e-9,
+    compareVector(offset.angularMomentum->kilogramMetersSquaredPerSecond, frame.orient(reference.angularMomentum),
+                  frame.orient(world::scaleVector(reference.absoluteAngularMomentum, relativeBalanceTolerance)),
                   "angular momentum about origin one metre above the rotation center (kg m^2/s)");
     require(!world::readVolume(view, frame.toPlanetBox(wholeBox), {0, std::numeric_limits<double>::infinity(), 0}),
             "angular momentum accepted a non-finite origin");

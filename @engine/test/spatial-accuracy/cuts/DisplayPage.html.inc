@@ -48,7 +48,7 @@ output { color: var(--thin); white-space: nowrap; }
 .chart svg { display: block; width: 100%; height: auto; }
 .chart svg text { fill: #b6c8cf; stroke: none; }
 .frame { fill: url(#unavailable); }
-.hatch { stroke: #4b626e; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.hatch { stroke: #4b626e; stroke-width: 0.003; }
 .known { fill: var(--empty); }
 .matter { fill: var(--matter); }
 .thin { fill: var(--thin); }
@@ -56,6 +56,7 @@ output { color: var(--thin); white-space: nowrap; }
 .grid-line { stroke: #a9c2cc; stroke-opacity: .22; }
 .crop-edge { stroke: #7d969f; }
 .index-boundary { stroke: #dfedf2; stroke-dasharray: 4 5; stroke-opacity: .75; }
+.detail .grid-line { display: none; }
 .reference { stroke: var(--reference); stroke-dasharray: 5 4; stroke-width: 1.5; }
 .measurement { margin: 8px 0 0; }
 .revisions { overflow-wrap: anywhere; margin-top: 16px; }
@@ -105,6 +106,10 @@ fieldset { display: flex; gap: 6px 12px; flex-wrap: wrap; margin: 0 0 10px; padd
 <div id="charts" class="charts single">
   <section class="chart" aria-labelledby="section-heading">
     <h2 id="section-heading">Řez uloženou geometrií</h2>
+    <fieldset id="detail-control" hidden>
+      <legend>Zobrazení</legend>
+      <label><input id="detail" type="checkbox"> Detail horního obrysu · 12 × 4 cm</label>
+    </fieldset>
     <div id="section-plot"></div>
     <div id="section-measurements" class="measurement"></div>
   </section>
@@ -120,5 +125,5 @@ fieldset { display: flex; gap: 6px 12px; flex-wrap: wrap; margin: 0 0 10px; padd
   </section>
 </div>
 <p id="snapshot" class="revisions"></p>
-<p class="note">Šrafování značí místa, pro která export řez neobsahuje. Barevné výplně zobrazují obsazenou plochu. Osová čísla jsou v metrech.</p>
+<p class="note">Šrafování značí místa, pro která export řez neobsahuje. Osová čísla jsou v metrech.</p>
 )CUTS"

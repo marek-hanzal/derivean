@@ -22,6 +22,7 @@
 #include <array>
 #include <cstdio>
 #include <exception>
+#include <stdexcept>
 #include <string_view>
 
 namespace derivean::engine::test::spatialAccuracy {
@@ -135,13 +136,10 @@ void checkExecution(const MatterView& uniform, const MatterView& motion, const c
 }
 
 void checkArchiveAndPublication(const MatterView& uniform, const MatterView& varying, const clock::SampleTime& time,
-                                const thermal::ThermodynamicView& reading, const gravity::GravityView& field,
-                                const world::SurfaceReference& reference) {
-    planetArchive::Archive archive{{runIdentity, configuration.seed, simulation::initialMixing::algorithmVersion, 0},
-                                   uniform->fields,
-                                   time,
-                                   {0},
-                                   {}};
+                                const thermal::ThermodynamicView& moving) {
+    const planetArchive::Metadata metadata{runIdentity, configuration.seed, simulation::initialMixing::algorithmVersion,
+                                           0};
+    planetArchive::Archive archive{metadata, uniform->fields, time, {0}, {}};
     const auto bytes = checked(planetArchive::encodeArchive(archive));
     const auto restored = checked(planetArchive::decodeArchive(bytes));
     compareMatter(*restored.matter, *uniform->fields);
@@ -151,22 +149,30 @@ void checkArchiveAndPublication(const MatterView& uniform, const MatterView& var
     rejected(planetRestoration::restoreInventory(*varying->fields), "cannot preserve spatial material gradients",
              "inventory restoration");
 
-    const auto sample =
-        std::make_shared<const seededPlanet::Store::Sample>(seededPlanet::Store::Sample{uniform, time, {}});
-    const auto mechanics = checked(gravity::gravityMechanics(field));
-    auto snapshot = std::make_shared<planetRun::Snapshot>(runIdentity, sample, *reading->states.value, mechanics,
-                                                          std::vector<std::size_t>{0}, reference);
-    require(planetRun::verifyPublication<planetRun::Snapshot>(snapshot, runIdentity, revision, time).has_value(),
-            "planet publication stopped accepting uniform matter");
-    auto changed = std::make_shared<planetRun::Snapshot>(*snapshot);
-    changed->sample =
+    const auto candidate =
         std::make_shared<const seededPlanet::Store::Sample>(seededPlanet::Store::Sample{varying, time, {}});
-    rejected(planetRun::verifyPublication<planetRun::Snapshot>(changed, runIdentity, revision, time),
+    const auto mechanics = checked(gravity::gravityMechanics(checked(gravity::assembleGravityField(varying->fields))));
+    const auto surface = checked(world::measureSurfaceReference(varying));
+    const auto bind = [&]() -> planetRun::BoundaryResult<planetRun::Snapshot> {
+        try {
+            return std::make_shared<const planetRun::Snapshot>(runIdentity, candidate, *moving->states.value, mechanics,
+                                                               std::vector<std::size_t>{0}, surface);
+        } catch (const std::invalid_argument& failure) {
+            return std::unexpected(failure.what());
+        }
+    };
+    rejected(bind(), "S08 inventory requires homogeneous matter at rest", "binding the exact S04 column");
+
+    struct Publication {
+        std::uint64_t runIdentity;
+        seededPlanet::Store::View sample;
+    };
+
+    rejected(planetRun::verifyPublication<Publication>(std::make_shared<const Publication>(runIdentity, candidate),
+                                                       runIdentity, revision, time),
              "cannot retain spatial gradients", "planet publication");
-    const planetRun::Status status{runIdentity, configuration, 0, planetRun::Phase::paused, {}, changed};
-    rejected(planetRestoration::encode(status), "cannot preserve spatial material gradients", "planet save");
-    rejected(planetView::project({varying, changed->material, mechanics, reference}, {}, 1),
-             "requires homogeneous material fields", "legacy planet projection");
+    rejected(planetView::project({varying, *moving->states.value, mechanics, surface}, {}, 1),
+             "homogeneous material fields", "legacy planet projection");
 }
 
 void checkConsumers(const thermal::PointLaws& laws) {
@@ -175,16 +181,13 @@ void checkConsumers(const thermal::PointLaws& laws) {
     const auto mass = makeView(point, massGradient);
     const auto energy = makeView(point, energyGradient);
     const auto motion = makeView(point, motionGradient);
-    const auto zero = makeView(point, {MaterialFieldQuantity::momentumZ, 0, {}});
-    for (const auto& matter : {mass, energy, motion, zero}) {
+    for (const auto& matter : {mass, energy, motion}) {
         compareMatter(*matter->fields, *uniform->fields);
         require(matter->fields != uniform->fields, "distinct source must not alias the original fields pointer");
     }
     const auto changedSample = checked(world::sampleMaterialField(*mass->fields, 0, probe));
-    const auto originalSample = checked(world::sampleMaterialField(*uniform->fields, 0, probe));
-    compare(changedSample.densityKilogramsPerCubicMeter, originalSample.densityKilogramsPerCubicMeter - 2,
+    compare(changedSample.densityKilogramsPerCubicMeter, 6 * point.components.front().kilograms - 2,
             "nonzero local iron density change in kg/m^3");
-    require(!world::hasMaterialFieldGradients(*zero->fields), "zero gradient lost the homogeneous path");
 
     const auto original = checked(thermal::readThermodynamics(laws, uniform->fields));
     const auto moving = checked(thermal::readThermodynamics(laws, motion->fields));
@@ -204,7 +207,7 @@ void checkConsumers(const thermal::PointLaws& laws) {
     const auto field = checked(gravity::assembleGravityField(uniform->fields));
     const auto originalGravity = checked(gravity::gravityAt(field, probe));
     const auto reference = checked(world::measureSurfaceReference(uniform));
-    for (const auto& matter : {motion, energy, zero}) {
+    for (const auto& matter : {motion, energy}) {
         const auto unchanged = checked(gravity::assembleGravityField(matter->fields));
         const auto reading = checked(gravity::gravityAt(unchanged, probe));
         require(unchanged->fields == matter->fields &&
@@ -218,19 +221,21 @@ void checkConsumers(const thermal::PointLaws& laws) {
                 "a change outside mass density must not move the surface reference");
     }
     rejected(gravity::assembleGravityField(mass->fields), "requires uniform mass density", "S05 field assembly");
+    auto unknown = std::make_shared<world::MaterialFields>(*energy->fields);
+    unknown->fieldGradients.front().quantity = static_cast<MaterialFieldQuantity>(-1);
+    rejected(thermal::readThermodynamics(laws, unknown), "requires uniform component", "S04 unknown gradient");
+    rejected(gravity::assembleGravityField(unknown), "requires uniform mass density", "S05 unknown gradient");
     rejected(world::measureSurfaceReference(mass), "requires uniform mass density", "surface reference");
     auto changedInput = point;
     changedInput.fieldGradients.push_back(motionGradient);
     rejected(gravity::binding::validateProjection(field, std::span(&changedInput, 1)), "unsupported spatial gradients",
              "reuse of derived S05 columns");
     rejected(simulation::initialMixing::verify(*uniform->fields, *motion->fields), "spatial gradients", "S08 exchange");
-    rejected(simulation::initialMixing::inventories(*motion->fields, *original->states.value),
-             "requires homogeneous matter at rest", "S08 cached material");
 
     checkGeometry(uniform, mass);
     const auto time = clock::deepTimeBoundary(0, configuration.stepCount).value();
     checkExecution(uniform, motion, time);
-    checkArchiveAndPublication(uniform, motion, time, original, field, reference);
+    checkArchiveAndPublication(uniform, motion, time, moving);
 }
 } // namespace
 

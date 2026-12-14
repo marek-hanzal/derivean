@@ -1,11 +1,10 @@
 #include "matter-section/fn/ReadSection.hpp"
 #include "material-geometry/fn/Orientation.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
-#include "matter-field/fn/MaterialField.hpp"
-#include "matter-section/fn/ReadExactSection.hpp"
 #include "matter-section/fn/ResolveContacts.hpp"
 #include "matter-section/fn/SectionClipping.hpp"
 #include "matter-section/fn/SectionPassages.hpp"
+#include "matter-section/schema/SectionPrecision.hpp"
 #include <algorithm>
 #include <limits>
 
@@ -113,12 +112,9 @@ SectionContact projectContact(const Constraints& constraints, std::uint32_t poin
 } // namespace
 
 std::expected<SectionReading, std::string> readSection(const MatterView& view, SectionPlane plane) {
-    if (view && view->fields && hasMaterialFieldGradients(*view->fields)) {
-        return readExactSection(view, plane);
-    }
     const auto normal = orientedAreaVector(plane.horizontalSpanMeters, plane.verticalSpanMeters);
     const double area = computeVectorLength(normal);
-    if (!view || !std::isfinite(area) || !(area > 0)) {
+    if (!view || !view->fields || !std::isfinite(area) || !(area > 0)) {
         return std::unexpected("section requires a committed state and two independent spans");
     }
     const MaterialVolume rectangle{{plane.originMeters, sectionPosition(plane, {1, 0}), sectionPosition(plane, {1, 1}),
@@ -133,7 +129,7 @@ std::expected<SectionReading, std::string> readSection(const MatterView& view, S
     const double marginMeters = sectionMargin(bounds, view->layout.coverage);
     const Vector3Double margin{marginMeters, marginMeters, marginMeters};
     const SpaceBox search{subtractVectors(bounds.lowerMeters, margin), addVectors(bounds.upperMeters, margin)};
-    SectionReading reading{view->fields, plane, {}};
+    SectionReading reading{view->fields, plane, {}, SectionPrecision::roundedProjection};
     std::vector<SectionContact> contacts;
     for (const auto point : candidates(*view, search)) {
         const auto planes = volumePlanes(view->fields->extents[point]);
