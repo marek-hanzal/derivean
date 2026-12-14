@@ -4,6 +4,12 @@ Every physical equation, reference constant, numerical scheme, and library used 
 
 The [previous implementation and its sources](https://github.com/marek-hanzal/derivean/blob/3928106743abafa25f65d5d1e61eed44aef240e7/docs/credits.md) remain in Git. The reference calculations below run independently of the desktop.
 
+## Independent volume integration
+
+- **Ho, A. (2023).** [Modeling asteroid binary systems with the full two-body problem using surface integrals](https://uia.brage.unit.no/uia-xmlui/bitstream/handle/11250/3094453/Dissertation.pdf?sequence=8#page=36). Doctoral dissertations at the University of Agder 432, §2.2.1, equations 2.1, 2.3 and 2.8. The volume forms of force, torque and mutual potential inform the [ordered double integral](gravity-reference.md#independent-integrals). Ho uses a positive potential function. We use the [negative potential convention](#isolated-gravitational-field) and its negative gradient.
+- **Waldvogel, J. (2006).** [Fast Construction of the Fejér and Clenshaw–Curtis Quadrature Rules](https://people.math.ethz.ch/~waldvoge/Papers/fejer.pdf#page=2). *BIT Numerical Mathematics* 46, 195–202, §2, equations 2.1 and 2.3. Open nodes and the sine series for the second Fejér rule, directly summed and rescaled to a unit interval in `Quadrature.hpp`.
+- **Beck, D. (2025).** [Random polytopes](https://www2.karlin.mff.cuni.cz/~beckd/lectures/DISSERTATION.pdf#page=67). Doctoral thesis, Charles University, §§1.4.2–1.4.3, equations 1.186 and [1.198](https://www2.karlin.mff.cuni.cz/~beckd/lectures/DISSERTATION.pdf#page=70). The inverse-distance moment over a uniform tetrahedron and a separate unit regular tetrahedron evaluation check [self energy](gravity-reference.md#self-energy).
+
 ## Pure iron equilibrium
 
 - **Dorogokupets, P. I., Dymshits, A. M., Litasov, K. D., & Sokolova, T. S. (2017).** [Thermodynamics and Equations of State of Iron to 350 GPa and 6000 K](https://doi.org/10.1038/srep41863), *Scientific Reports* 7, 41863. [Pages 2–7](https://www.nature.com/articles/srep41863.pdf#page=2), equations 1–22, Table 1, Figures 1–4. Helmholtz branches, derivatives, liquid entropy and connected solid fields in [iron](iron.md). [Liquid workbook](https://static-content.springer.com/esm/art%3A10.1038%2Fsrep41863/MediaObjects/41598_2017_BFsrep41863_MOESM72_ESM.xls), “VOLUME calculation”, C13 for the fitted gas constant, rows 75–76 for reference and enthalpy checks.
