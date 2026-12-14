@@ -10,16 +10,32 @@
 
 namespace derivean::render {
 namespace {
-struct ComponentExposure {
+constexpr double relativeAreaRoundoff = 32 * std::numeric_limits<double>::epsilon();
+
+using OpticalState = std::pair<double, double>;
+
+struct OpticalExposure {
     world::CompensatedSum areaSquareMeters;
-    double representativeAreaSquareMeters;
-    VoxelMaterialSource representative;
+    double largestPointAreaSquareMeters;
+    std::uint32_t largestPoint;
 };
 
-bool earlierSource(VoxelMaterialSource left, VoxelMaterialSource right) {
-    // When coverage ties, physical values keep the texture stable even if the source points are renumbered.
-    return std::tie(left.temperatureKelvin, left.liquidVolumeFraction, left.point) <
-           std::tie(right.temperatureKelvin, right.liquidVolumeFraction, right.point);
+struct ComponentExposure {
+    world::CompensatedSum areaSquareMeters;
+    std::map<OpticalState, OpticalExposure> opticalStates;
+};
+
+double largestArea(const auto& exposures) {
+    return world::combined(std::ranges::max_element(exposures, {}, [](const auto& entry) {
+                               return world::combined(entry.second.areaSquareMeters);
+                           })->second.areaSquareMeters);
+}
+
+auto selectByArea(const auto& exposures, double maximumSquareMeters) {
+    return std::ranges::find_if(exposures, [&](const auto& entry) {
+        return maximumSquareMeters - world::combined(entry.second.areaSquareMeters) <=
+               relativeAreaRoundoff * maximumSquareMeters;
+    });
 }
 } // namespace
 
@@ -83,17 +99,17 @@ std::expected<std::optional<VoxelMaterialSource>, std::string> selectVoxelMateri
             const double componentVolumeCubicMeters = phases.solidVolumeCubicMeters + phases.liquidVolumeCubicMeters;
             const double componentAreaSquareMeters =
                 pointAreaSquareMeters * (componentVolumeCubicMeters / phaseVolumeCubicMeters);
-            const VoxelMaterialSource source{phases.component, point, state.temperatureKelvin,
-                                             phases.liquidVolumeCubicMeters / componentVolumeCubicMeters};
-            auto& component =
-                components.try_emplace(phases.component, ComponentExposure{{}, componentAreaSquareMeters, source})
-                    .first->second;
+            auto& component = components[phases.component];
             world::accumulate(component.areaSquareMeters, componentAreaSquareMeters);
-            if (componentAreaSquareMeters > component.representativeAreaSquareMeters ||
-                (componentAreaSquareMeters == component.representativeAreaSquareMeters &&
-                 earlierSource(source, component.representative))) {
-                component.representativeAreaSquareMeters = componentAreaSquareMeters;
-                component.representative = source;
+            const OpticalState opticalState{state.temperatureKelvin,
+                                            phases.liquidVolumeCubicMeters / componentVolumeCubicMeters};
+            auto& opticalExposure =
+                component.opticalStates.try_emplace(opticalState, OpticalExposure{{}, componentAreaSquareMeters, point})
+                    .first->second;
+            world::accumulate(opticalExposure.areaSquareMeters, componentAreaSquareMeters);
+            if (componentAreaSquareMeters > opticalExposure.largestPointAreaSquareMeters) {
+                opticalExposure.largestPointAreaSquareMeters = componentAreaSquareMeters;
+                opticalExposure.largestPoint = point;
             }
         }
     }
@@ -101,19 +117,15 @@ std::expected<std::optional<VoxelMaterialSource>, std::string> selectVoxelMateri
     if (components.empty()) {
         return std::nullopt;
     }
-    // Compare each component against the same maximum before applying the stable key tie-break.
-    const auto strongest = std::ranges::max_element(components, {}, [](const auto& entry) {
-        return world::combined(entry.second.areaSquareMeters);
-    });
-    const double strongestAreaSquareMeters = world::combined(strongest->second.areaSquareMeters);
+    const double strongestAreaSquareMeters = largestArea(components);
     if (!(strongestAreaSquareMeters > 0) || !std::isfinite(strongestAreaSquareMeters)) {
         return std::unexpected("unrepresentable voxel material exposure");
     }
-    constexpr double relativeAreaRoundoff = 32 * std::numeric_limits<double>::epsilon();
-    const auto selected = std::ranges::find_if(components, [&](const auto& entry) {
-        return strongestAreaSquareMeters - world::combined(entry.second.areaSquareMeters) <=
-               relativeAreaRoundoff * strongestAreaSquareMeters;
-    });
-    return selected->second.representative;
+    // Both maps are ordered by their tie-break keys. Equal optical states share an area even after a split.
+    const auto selected = selectByArea(components, strongestAreaSquareMeters);
+    const auto& opticalStates = selected->second.opticalStates;
+    const auto representative = selectByArea(opticalStates, largestArea(opticalStates));
+    return VoxelMaterialSource{selected->first, representative->second.largestPoint, representative->first.first,
+                               representative->first.second};
 }
 } // namespace derivean::render
