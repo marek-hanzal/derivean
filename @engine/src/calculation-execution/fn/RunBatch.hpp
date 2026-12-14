@@ -51,6 +51,9 @@ template <class Attempt> Evaluation schedule(Attempt& attempt) {
         if (group.accepted) {
             continue;
         }
+        if constexpr (Attempt::preservesSpatialFields) {
+            attempt.bindings.setPendingIntervals(group.pending.size());
+        }
         const auto start = attempt.work.size();
         for (std::size_t node = 0; node < group.size; ++node) {
             if (ready(group, node)) {

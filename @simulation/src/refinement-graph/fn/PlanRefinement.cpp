@@ -5,6 +5,7 @@
 #include "interval/schema/IntervalPosition.hpp"
 #include "refinement-budget/fn/SelectRefinements.hpp"
 #include "refinement-budget/schema/RefinementCandidate.hpp"
+#include "refinement-budget/schema/RefinementGroupInspection.hpp"
 #include "refinement-graph/fn/InspectRefinementOwners.hpp"
 #include "refinement-graph/fn/MatterCopyWork.hpp"
 #include "refinement-graph/schema/RefinementOwnerSearch.hpp"
@@ -14,6 +15,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <string>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -58,11 +60,35 @@ Planned select(const MatterInput& matter, const IntervalInput& frame, const Para
     }
     auto remaining = parameters.value->remaining;
     // S03 also needs to copy the accepted inventory and its index when it publishes the sample.
-    remaining.work -= std::min(remaining.work, matterCopyWork(*matter.value));
+    const auto copyWork = matterCopyWork(*matter.value);
+    remaining.work -= std::min(remaining.work, copyWork);
     RefinementOwnerSearch search{matter.value, candidates, futureStarts, owners};
-    auto selection = selectRefinements(candidates, remaining, [&](auto group, auto availableTests) {
-        return inspectRefinementOwners(search, group, availableTests);
-    });
+    bool cutAdmitted = false;
+    auto selection = selectRefinements(
+        candidates, remaining,
+        [&](auto group, auto availableTests) -> std::expected<RefinementGroupInspection, std::string> {
+            if (!parameters.value->laws->flux) {
+                return inspectRefinementOwners(search, group, availableTests);
+            }
+            const bool mayCut = std::ranges::any_of(group, [&](auto index) {
+                return candidates[index].request.change.axis == RefinementAxis::time || futureStarts[index].has_value();
+            });
+            const bool optionalGroup = std::ranges::none_of(group, [&](auto index) {
+                return candidates[index].request.mandatory;
+            });
+            if (optionalGroup && copyWork != 0) {
+                const auto projections = parameters.value->pendingIntervals + 1 + (cutAdmitted || mayCut);
+                if (projections > availableTests / copyWork) {
+                    return RefinementGroupInspection{0, "work reserved for flux projection"};
+                }
+                availableTests -= projections * copyWork;
+            }
+            auto inspection = inspectRefinementOwners(search, group, availableTests);
+            if (inspection && !inspection->deferralReason) {
+                cutAdmitted |= mayCut;
+            }
+            return inspection;
+        });
     if (!selection) {
         return std::unexpected(selection.error());
     }
