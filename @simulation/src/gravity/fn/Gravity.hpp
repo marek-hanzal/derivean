@@ -3,6 +3,7 @@
 #include "gravity/schema/GravityMechanicsError.hpp"
 #include "gravity/schema/GravitySample.hpp"
 #include <expected>
+#include <stop_token>
 #include <string>
 
 namespace derivean::simulation::gravity {
@@ -13,5 +14,5 @@ namespace derivean::simulation::gravity {
                                                                   world::Vector3Double positionMeters);
 [[nodiscard]] std::expected<GravityMechanics, std::string> gravityMechanics(const GravityView& field);
 [[nodiscard]] std::expected<GravityMechanics, GravityMechanicsError> gravityMechanicsWithDiagnostics(
-    const GravityView& field);
+    const GravityView& field, std::stop_token cancellation = {});
 } // namespace derivean::simulation::gravity

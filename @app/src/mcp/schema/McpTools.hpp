@@ -5,8 +5,11 @@
 
 namespace derivean::application {
 
+class PlanetControl;
+
 struct McpTools {
-    std::function<nlohmann::json()> readState;
+    PlanetControl& planet;
+    bool headless;
     std::function<nlohmann::json()> screenshot;
 };
 
