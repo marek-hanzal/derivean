@@ -63,6 +63,7 @@ class LocalTerrainControl final {
     FlightBuilder buildFlight_;
     FlightFrame completeFlightSource_;
     FlightFrame preparingFlightSource_;
+    bool retryingFlight_ = false;
     FlightTerrain completeFlightTerrain_;
     std::future<FlightResult> preparingFlight_;
     std::chrono::steady_clock::time_point flightStarted_;
