@@ -73,10 +73,10 @@ void writeInclined(std::ostream& page, const world::MatterView& view) {
         requireArea("inclined layer", offsetMeters, areas.thinSquareMeters,
                     intersects ? 2 * verticalLayerThicknessMeters : 0);
         requireArea("inclined control", offsetMeters, areas.occupiedSquareMeters, intersects ? 2 : 0);
-        for (double x : {0.975, 1.025}) {
-            const double lowerMeters = 0.1 + 0.25 * x;
-            verifyLayerProbe(view, {x, offsetMeters, lowerMeters + verticalLayerThicknessMeters / 2}, intersects,
-                             intersects);
+        for (double coordinateX : {0.975, 1.025}) {
+            const double lowerMeters = 0.1 + 0.25 * coordinateX;
+            verifyLayerProbe(view, {coordinateX, offsetMeters, lowerMeters + verticalLayerThicknessMeters / 2},
+                             intersects, intersects);
         }
         beginCut(page, "inclined", view, plane,
                  std::format("Plocha tenké vrstvy {} m² · Obsazená plocha {} m²", decimal(areas.thinSquareMeters, 4),

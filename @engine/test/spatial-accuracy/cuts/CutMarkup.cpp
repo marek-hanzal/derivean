@@ -80,7 +80,7 @@ world::SectionReading checkedSection(const world::MatterView& view, const world:
 
 void beginCut(std::ostream& page, std::string_view fixture, const world::MatterView& view,
               const world::SectionPlane& plane, std::string_view measurement, bool initial) {
-    const std::string y = decimal(plane.originMeters.coordinateY, 3);
+    const std::string offset = decimal(plane.originMeters.coordinateY, 3);
     const std::string planeLabel = std::format(
         "Y = {} m · X ∈ [{}, {}] m · Z ∈ [{}, {}] m · strana +Y", y, decimal(plane.originMeters.coordinateX, 3),
         decimal(plane.originMeters.coordinateX + plane.horizontalSpanMeters.coordinateX, 3),
@@ -88,7 +88,7 @@ void beginCut(std::ostream& page, std::string_view fixture, const world::MatterV
         decimal(plane.originMeters.coordinateZ + plane.verticalSpanMeters.coordinateZ, 3));
     page << std::format(
         R"(<template data-cut="{}" data-offset="{} m" data-plane="{}" data-snapshot="{}" data-measurement="{}"{}>)",
-        fixture, y, planeLabel, cutRevision(view), measurement, initial ? " data-initial" : "");
+        fixture, offset, planeLabel, cutRevision(view), measurement, initial ? " data-initial" : "");
 }
 
 void beginPlot(std::ostream& page, const world::SectionPlane& plane, std::string_view title) {
@@ -108,14 +108,17 @@ void endPlot(std::ostream& page, const world::SectionPlane& plane, std::optional
     const double minimumZ = plane.originMeters.coordinateZ;
     const double maximumZ = minimumZ + plane.verticalSpanMeters.coordinateZ;
     page << std::format(R"(<g font-size="{}">)", labelSizeMeters);
-    for (double x = std::ceil(minimumX / tickMeters) * tickMeters; x <= maximumX; x += tickMeters) {
+    for (int tick = static_cast<int>(std::ceil(minimumX / tickMeters)); tick <= maximumX / tickMeters; ++tick) {
+        const double coordinateX = tick * tickMeters;
         page << std::format(
-            R"(<path class="grid-line" d="M{} {}V{}"/><text x="{}" y="{}" text-anchor="middle">{}</text>)", x,
-            -minimumZ, -maximumZ, x, -minimumZ + 0.078, decimal(x == 0 ? 0 : x, 1));
+            R"(<path class="grid-line" d="M{} {}V{}"/><text x="{}" y="{}" text-anchor="middle">{}</text>)", coordinateX,
+            -minimumZ, -maximumZ, coordinateX, -minimumZ + 0.078, decimal(coordinateX, 1));
     }
-    for (double z = std::ceil(minimumZ / tickMeters) * tickMeters; z <= maximumZ; z += tickMeters) {
+    for (int tick = static_cast<int>(std::ceil(minimumZ / tickMeters)); tick <= maximumZ / tickMeters; ++tick) {
+        const double coordinateZ = tick * tickMeters;
         page << std::format(R"(<path class="grid-line" d="M{} {}H{}"/><text x="{}" y="{}" text-anchor="end">{}</text>)",
-                            minimumX, -z, maximumX, minimumX - 0.012, -z + 0.018, decimal(z == 0 ? 0 : z, 1));
+                            minimumX, -coordinateZ, maximumX, minimumX - 0.012, -coordinateZ + 0.018,
+                            decimal(coordinateZ, 1));
     }
     page << std::format(
         R"(<text x="{}" y="{}" text-anchor="end">X</text><text x="{}" y="{}" text-anchor="end">Z</text></g>)", maximumX,
