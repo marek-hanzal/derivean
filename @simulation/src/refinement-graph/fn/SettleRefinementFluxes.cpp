@@ -81,7 +81,8 @@ FluxOutput proposeRefinementFluxes(const MatterInput& matter, const IntervalInpu
         return {std::unexpected(batch.error())};
     }
     const auto maximum = parameters.value->maximumFluxes;
-    if (batch->fluxes.size() > maximum || batch->energyExchanges.size() > maximum - batch->fluxes.size()) {
+    if (batch->fluxes.size() > maximum || batch->energyExchanges.size() > maximum - batch->fluxes.size() ||
+        batch->reads.size() > maximum) {
         return {std::unexpected("sample refinement flux proposal limit exhausted")};
     }
     return {std::make_shared<const RefinementFluxBatch>(std::move(*batch))};
