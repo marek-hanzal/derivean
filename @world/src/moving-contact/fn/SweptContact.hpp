@@ -12,6 +12,11 @@ namespace derivean::world::moving {
 
 [[nodiscard]] std::expected<std::optional<ContactInstant>, std::string> sweptContact(const CornerPaths& paths,
                                                                                      bool commonComponent);
+
+// A point hit may admit a common support normal at the nearest two material corners.
+// Use only after both the original hit and this candidate pass the closing and resolution checks.
+[[nodiscard]] std::optional<ContactInstant> cornerContactCandidate(const CornerPaths& paths, const ContactInstant& hit);
+
 // Strict overlap at an infinitesimal positive time along the supplied corner rates.
 [[nodiscard]] bool closesImmediately(const MaterialVolume& first, const MaterialVolume& second,
                                      const std::array<Vector3Double, 4>& firstRates,
