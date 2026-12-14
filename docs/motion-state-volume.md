@@ -25,7 +25,7 @@ range. If unsupported, try both ends and interior dyadic subdivisions through
 32 parts until a supported point is found. The first pressure increment is
 h = max(10⁴ Pa, 10⁻⁶ p) toward the requested volume. Subsequent secants
 require a decreasing volume and an estimate inside the remaining interval.
-An overshoot may test the pressure ceiling itself. Bisect at least every
+On overshoot test the corresponding pressure limit once. Bisect at least every
 fourth iteration, splitting first at the solidus intersection if crossed.
 [Brent (1971), §§2–3](credits.md#equilibrium-of-condensed-mixtures) motivates
 safeguarding the interpolation. The periodic rule follows the S04 solver.
@@ -125,6 +125,20 @@ to the lower-pressure state plus constant-pressure work within 64 epsilons
 of U for the two phase combinations and work arithmetic. The omitted
 curvature over the 1 Pa approach is of order V (1 Pa)²/(2 Kₛ), below
 10⁻¹⁵ J. Recover both exterior pressures within 0.01 Pa and require Kₛ > 0.
+
+### Physical pressure limits
+
+At the occupied minimum use 1 kg pure [iron](iron.md) at 298.15 K and
+1.62929603264 × 10⁻⁶⁰ Pa or 1 kg pure [Mg₂SiO₄](forsterite.md) at 1900 K
+and 10.4 Pa. Start at 1 GPa. Recover the exact endpoint and a positive
+one-sided modulus. At the same entropy compress by one part per million
+and require a pressure rise. Expansion by that amount must fail.
+
+At `c060a34a` count iterations of the pressure loop for the rejected expansion.
+The Fe case took all 256 iterations and Mg₂SiO₄ took 80. Testing each limit
+once on overshoot reduced both to three. An unsupported temperature at that
+pressure still requires a search on the covered side. Neither law permits
+the zero-pressure reference as an occupied state.
 
 ### Crossing a section that collapses under rounding
 
