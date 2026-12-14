@@ -13,5 +13,8 @@ struct CommittedInterval {
     std::size_t materialVolumesBefore;
     std::size_t materialVolumesAfter;
     std::optional<EndpointBalance> endpointBalance;
+    // Signed endpoint difference of the S05 numerical estimates.
+    double gravitationalPotentialEnergyChangeJoules;
+    std::optional<double> gravitationalRemapAllowanceJoules;
 };
 } // namespace derivean::engine::planetInterval
