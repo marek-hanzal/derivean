@@ -25,6 +25,19 @@ std::array<float, 3> localCorner(VoxelIndex voxel, VoxelIndex origin) {
             offsetMeters(voxel.coordinateZ, origin.coordinateZ)};
 }
 
+bool sameOwner(const VoxelTextureSlots& slots, std::uint32_t slot, std::int32_t owner,
+               std::span<const std::uint16_t> connected) {
+    const auto recorded = slots.owners[slot];
+    if (connected.empty()) {
+        return recorded == owner;
+    }
+    if (recorded >= 0) {
+        return false;
+    }
+    const auto list = std::span(slots.connected).subspan(static_cast<std::size_t>(-recorded - 1));
+    return list[0] == connected.size() && std::ranges::equal(list.subspan(1, list[0]), connected);
+}
+
 } // namespace
 
 bool boxesOverlap(VoxelBox first, VoxelBox second) {
@@ -47,15 +60,23 @@ bool validTexture(const VoxelMaterialTexture& texture) {
 
 std::optional<std::uint32_t> assignTexture(VoxelTerrain& terrain, VoxelTextureSlots& slots,
                                            const VoxelMaterial& material,
-                                           std::optional<std::uint32_t> volumePointPlusOne) {
-    static_assert(engine::terrainDetail::maximumSourcePoints <= (1U << 24));
-    // The projected texture may come from an adjacent empty cell. Keep a witness
-    // only if its point owns all the positive physical volume in this voxel.
-    const auto owner = volumePointPlusOne == material.sourcePoint + 1U ? *volumePointPlusOne : 0U;
+                                           std::optional<std::uint32_t> volumePointPlusOne,
+                                           std::span<const std::uint16_t> connected) {
+    static_assert(engine::terrainDetail::maximumSourcePoints <= std::numeric_limits<std::uint16_t>::max());
+    static_assert(MaximumVoxelMaterials * channelsPerMaterial <= (1U << 24));
+    const auto point = material.sourcePoint;
+    // A neighbouring voxel may supply the texture. A local layer is only a
+    // witness if the optical source contributes physical volume here.
+    if (!volumePointPlusOne || !std::ranges::binary_search(connected, point)) {
+        connected = {};
+    }
+    const std::int32_t owner = volumePointPlusOne == point + 1U ? static_cast<std::int32_t>(point + 1U) : 0;
+    const auto key = material.textureIdentifier ^
+                     (connected.empty() ? static_cast<std::uint32_t>(owner) : (1U << 16U) + connected.front());
     const auto& [reflectanceAndRoughness, emissionAndGloss] = material.texture;
-    const auto [first, last] = slots.byTexture.equal_range(material.textureIdentifier ^ owner);
+    const auto [first, last] = slots.byTexture.equal_range(key);
     for (auto match = first; match != last; ++match) {
-        if (volumePointPlusOne.has_value() && slots.owners[match->second] != owner) {
+        if (volumePointPlusOne.has_value() && !sameOwner(slots, match->second, owner, connected)) {
             continue;
         }
         const auto firstChannel = terrain.materialTexels.begin() + match->second * channelsPerMaterial;
@@ -67,16 +88,23 @@ std::optional<std::uint32_t> assignTexture(VoxelTerrain& terrain, VoxelTextureSl
 
     const auto slot = terrain.materialTexels.size() / channelsPerMaterial;
     constexpr auto capacityChannels = MaximumVoxelMaterials * channelsPerMaterial;
-    if (slot >= capacityChannels / (channelsPerMaterial + volumePointPlusOne.has_value())) {
+    const auto extra = connected.empty() ? 0 : connected.size() + 1;
+    if (connected.size() > engine::terrainDetail::maximumSourcePoints ||
+        (slot + 1) * (channelsPerMaterial + volumePointPlusOne.has_value()) + slots.connected.size() + extra >
+            capacityChannels) {
         return std::nullopt;
     }
     terrain.materialTexels.insert(terrain.materialTexels.end(), reflectanceAndRoughness.begin(),
                                   reflectanceAndRoughness.end());
     terrain.materialTexels.insert(terrain.materialTexels.end(), emissionAndGloss.begin(), emissionAndGloss.end());
-    if (volumePointPlusOne.has_value()) {
+    if (!connected.empty()) {
+        slots.owners.push_back(-1 - static_cast<std::int32_t>(slots.connected.size()));
+        slots.connected.push_back(static_cast<std::uint16_t>(connected.size()));
+        slots.connected.append_range(connected);
+    } else if (volumePointPlusOne.has_value()) {
         slots.owners.push_back(owner);
     }
-    return slots.byTexture.emplace(material.textureIdentifier ^ owner, static_cast<std::uint32_t>(slot))->second;
+    return slots.byTexture.emplace(key, static_cast<std::uint32_t>(slot))->second;
 }
 
 void addExposedFaces(VoxelTerrain& terrain, const Voxel& voxel, std::uint32_t textureSlot) {
@@ -91,10 +119,15 @@ void addExposedFaces(VoxelTerrain& terrain, const Voxel& voxel, std::uint32_t te
 void finishAtlas(VoxelTerrain& terrain, const VoxelTextureSlots& slots) {
     constexpr auto channelsPerRow = VoxelTextureWidth * ChannelsPerVoxelTexel;
     terrain.materialTextureHeight = static_cast<std::uint32_t>(
-        (terrain.materialTexels.size() + slots.owners.size() + channelsPerRow - 1) / channelsPerRow);
+        (terrain.materialTexels.size() + slots.owners.size() + slots.connected.size() + channelsPerRow - 1) /
+        channelsPerRow);
     terrain.materialTexels.resize(terrain.materialTextureHeight * channelsPerRow);
     // Keep the two optical texels unchanged. Owner words grow backward from the
     // end of the last row, using otherwise unused padding when it fits.
-    std::ranges::copy(slots.owners, terrain.materialTexels.rbegin());
+    const auto count = static_cast<std::int32_t>(slots.owners.size());
+    const auto owners = std::ranges::transform(slots.owners, terrain.materialTexels.rbegin(), [count](auto owner) {
+        return static_cast<float>(owner < 0 ? owner - count : owner);
+    });
+    std::ranges::copy(slots.connected, owners.out);
 }
 } // namespace derivean::render
