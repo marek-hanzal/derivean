@@ -18,7 +18,9 @@
 #include <array>
 #include <cstddef>
 #include <expected>
+#include <optional>
 #include <string>
+#include <utility>
 
 namespace derivean::simulation::transfer::detail {
 namespace {
@@ -115,9 +117,13 @@ FluxEnclosure kineticEnergy(const world::MaterialPointInput& material, const Ref
 std::expected<void, std::string> checkKineticFlux(const world::MaterialPointInput& before,
                                                   const world::MaterialPointInput& after,
                                                   const RefinementFluxBasis& basis,
-                                                  const AffineFluxChange& kineticEnergyChange) {
-    const auto beforeEnergy = kineticEnergy(before, basis);
-    const auto afterEnergy = kineticEnergy(after, basis);
+                                                  const AffineFluxChange& kineticEnergyChange,
+                                                  std::optional<FluxEnclosure>& previousEnergy) {
+    if (!previousEnergy) {
+        previousEnergy = kineticEnergy(before, basis);
+    }
+    const auto& beforeEnergy = *previousEnergy;
+    auto afterEnergy = kineticEnergy(after, basis);
     const ExactMaterialFieldNumber lower = afterEnergy.lower - beforeEnergy.upper - kineticEnergyChange.amount;
     const ExactMaterialFieldNumber upper = afterEnergy.upper - beforeEnergy.lower - kineticEnergyChange.amount;
     const ExactMaterialFieldNumber budget =
@@ -126,6 +132,7 @@ std::expected<void, std::string> checkKineticFlux(const world::MaterialPointInpu
     if (lower > upper || lower < -budget || upper > budget) {
         return std::unexpected("resolved kinetic energy change violates the supplied flux or exchange");
     }
+    previousEnergy = std::move(afterEnergy);
     return {};
 }
 } // namespace derivean::simulation::transfer::detail

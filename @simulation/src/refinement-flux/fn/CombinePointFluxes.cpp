@@ -8,6 +8,9 @@ namespace derivean::simulation::transfer::detail {
 namespace {
 void combineField(AffineFluxChange& total, const AffineFluxChange& contribution,
                   const world::ExactMaterialFieldNumber& scale) {
+    if (contribution == AffineFluxChange{}) {
+        return;
+    }
     total.amount += scale * contribution.amount;
     total.absoluteContributions += scale * contribution.absoluteContributions;
     for (std::size_t axis = 0; axis < total.gradient.size(); ++axis) {

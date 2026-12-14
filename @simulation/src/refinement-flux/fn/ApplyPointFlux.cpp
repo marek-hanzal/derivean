@@ -10,6 +10,7 @@
 #include "refinement-flux/fn/CheckKineticFlux.hpp"
 #include "refinement-flux/fn/ProjectContactFlux.hpp"
 #include "refinement-flux/schema/AffineFluxChange.hpp"
+#include "refinement-flux/schema/FluxEnclosure.hpp"
 #include "refinement-flux/schema/PointFluxChange.hpp"
 #include "refinement-flux/schema/RefinementFluxBasis.hpp"
 #include <algorithm>
@@ -17,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -79,7 +81,8 @@ std::expected<void, std::string> applyComponents(world::MaterialPointInput& mate
 
 std::expected<world::MaterialPointInput, std::string> applyPointFlux(const world::MaterialPointInput& before,
                                                                      const RefinementFluxBasis& basis,
-                                                                     const PointFluxChange& change) {
+                                                                     const PointFluxChange& change,
+                                                                     std::optional<FluxEnclosure>& previousEnergy) {
     auto after = before;
     if (auto material = applyComponents(after, basis, change); !material) {
         return std::unexpected(std::move(material.error()));
@@ -103,7 +106,13 @@ std::expected<world::MaterialPointInput, std::string> applyPointFlux(const world
     if (auto validated = world::assembleMaterialFields(std::span(&after, 1), 0); !validated) {
         return std::unexpected(std::move(validated.error()));
     }
-    if (auto kinetic = checkKineticFlux(before, after, basis, change.kineticEnergy); !kinetic) {
+    if (change.components.empty() && change.kineticEnergy.amount == 0 &&
+        std::ranges::all_of(change.momentum, [](const auto& field) {
+            return field.absoluteContributions == 0;
+        })) {
+        return after;
+    }
+    if (auto kinetic = checkKineticFlux(before, after, basis, change.kineticEnergy, previousEnergy); !kinetic) {
         return std::unexpected(std::move(kinetic.error()));
     }
     return after;

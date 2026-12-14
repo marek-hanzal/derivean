@@ -23,7 +23,7 @@ using world::ExactMaterialFieldNumber;
 using world::ExactPosition;
 
 RefinementFluxBasis refinementFluxBasis(const world::MaterialVolume& extent) {
-    RefinementFluxBasis basis{world::exactMaterialFieldGeometry(extent), {}, {}};
+    RefinementFluxBasis basis{world::exactMaterialFieldGeometry(extent), {}, {}, {}, {}};
     const auto anchor = world::exactMaterialFieldPosition(extent.cornersMeters.front());
     std::array<ExactPosition, 3> edges;
     for (std::size_t corner = 0; corner < extent.cornersMeters.size(); ++corner) {
@@ -41,6 +41,20 @@ RefinementFluxBasis refinementFluxBasis(const world::MaterialVolume& extent) {
         for (std::size_t axis = 0; axis < reciprocal.size(); ++axis) {
             basis.derivatives[edge + 1][axis] = reciprocal[axis] / determinant;
             basis.derivatives.front()[axis] -= basis.derivatives[edge + 1][axis];
+        }
+    }
+    for (const auto& corner : basis.cornerOffsets) {
+        for (std::size_t row = 0; row < corner.size(); ++row) {
+            basis.maximumArm[row] = std::max(basis.maximumArm[row], ExactMaterialFieldNumber{abs(corner[row])});
+            for (std::size_t column = 0; column < corner.size(); ++column) {
+                basis.centeredVolumeMoments[row][column] += corner[row] * corner[column];
+            }
+        }
+    }
+    const ExactMaterialFieldNumber momentScale = basis.geometry.volumeCubicMeters / 20;
+    for (auto& row : basis.centeredVolumeMoments) {
+        for (auto& moment : row) {
+            moment *= momentScale;
         }
     }
     return basis;
@@ -65,6 +79,9 @@ ContactFluxProjection projectContactPosition(const RefinementFluxBasis& basis, c
 
 void addAffineFlux(AffineFluxChange& change, const ExactMaterialFieldNumber& amount,
                    const ContactFluxProjection& projection) {
+    if (amount == 0) {
+        return;
+    }
     change.amount += amount;
     change.absoluteContributions += abs(amount);
     for (std::size_t axis = 0; axis < projection.densityGradient.size(); ++axis) {
@@ -95,18 +112,10 @@ std::expected<void, std::string> applyAffineFlux(const RefinementFluxBasis& basi
         return std::unexpected("rounded affine flux integral exceeds local balance budget");
     }
     const auto gradientChange = world::faceDifference(world::exactMaterialFieldPosition(gradient), previousGradient);
-    ExactPosition momentChange, maximumArm;
-    for (const auto& corner : basis.cornerOffsets) {
-        const auto changeAtCorner = world::faceDotProduct(gradientChange, corner);
-        for (std::size_t axis = 0; axis < corner.size(); ++axis) {
-            momentChange[axis] += corner[axis] * changeAtCorner;
-            maximumArm[axis] = std::max(maximumArm[axis], ExactMaterialFieldNumber{abs(corner[axis])});
-        }
-    }
-    for (std::size_t axis = 0; axis < momentChange.size(); ++axis) {
+    for (std::size_t axis = 0; axis < basis.centeredVolumeMoments.size(); ++axis) {
         const ExactMaterialFieldNumber residual =
-            momentChange[axis] * basis.geometry.volumeCubicMeters / 20 - change.firstMoment[axis];
-        if (abs(residual) > budget * maximumArm[axis]) {
+            world::faceDotProduct(basis.centeredVolumeMoments[axis], gradientChange) - change.firstMoment[axis];
+        if (abs(residual) > budget * basis.maximumArm[axis]) {
             return std::unexpected("rounded affine flux first moment exceeds local balance budget");
         }
     }
