@@ -25,10 +25,10 @@ auto priority(const MotionContact& contact) {
 }
 } // namespace
 
-std::expected<std::optional<MotionContact>, MotionError> firstMotionContact(const world::MatterView& start,
-                                                                            std::span<const world::MaterialVolume> end,
-                                                                            std::span<const std::size_t> components,
-                                                                            std::stop_token cancellation) try {
+std::expected<std::vector<MotionContact>, MotionError> firstMotionContacts(const world::MatterView& start,
+                                                                           std::span<const world::MaterialVolume> end,
+                                                                           std::span<const std::size_t> components,
+                                                                           std::stop_token cancellation) try {
     if (!start || !start->fields || start->fields->extents.size() != end.size() || components.size() != end.size()) {
         return std::unexpected(MotionError{"contact trajectories require one start, end and component per owner"});
     }
@@ -53,12 +53,13 @@ std::expected<std::optional<MotionContact>, MotionError> firstMotionContact(cons
                                 return value == components.front();
                             }) &&
         world::moving::radialSeparation(initial, end)) {
-        return std::nullopt;
+        return std::vector<MotionContact>{};
     }
     std::ranges::sort(order, {}, [&](std::size_t point) {
         return std::pair{bounds[point].lowerMeters.coordinateX, point};
     });
-    std::optional<MotionContact> earliest;
+    std::vector<MotionContact> earliest;
+    boost::multiprecision::cpp_rational earliestFraction = 1;
     for (auto current = order.begin(); current != order.end(); ++current) {
         if (cancellation.stop_requested()) {
             return std::unexpected(MotionError{"motion contact search cancelled", *current});
@@ -84,16 +85,36 @@ std::expected<std::optional<MotionContact>, MotionError> firstMotionContact(cons
                 const MotionContact contact{(*hit)->timeFraction, first, second,
                                             world::roundExactPosition((*hit)->positionMeters),
                                             (*hit)->unitNormalFromFirst};
-                if (!earliest || priority(contact) < priority(*earliest)) {
-                    earliest = contact;
+                const auto& fraction = (*hit)->sampleFraction;
+                if (fraction < earliestFraction) {
+                    earliestFraction = fraction;
+                    earliest.clear();
+                }
+                if (fraction == earliestFraction) {
+                    earliest.push_back(contact);
                 }
             }
         }
     }
+    std::ranges::sort(earliest, {}, priority);
     return earliest;
 } catch (const std::bad_alloc&) {
     return std::unexpected(MotionError{"insufficient storage for motion contacts"});
 } catch (const std::length_error&) {
     return std::unexpected(MotionError{"motion contact storage capacity exceeded"});
+}
+
+std::expected<std::optional<MotionContact>, MotionError> firstMotionContact(const world::MatterView& start,
+                                                                            std::span<const world::MaterialVolume> end,
+                                                                            std::span<const std::size_t> components,
+                                                                            std::stop_token cancellation) {
+    auto contacts = firstMotionContacts(start, end, components, cancellation);
+    if (!contacts) {
+        return std::unexpected(std::move(contacts.error()));
+    }
+    if (contacts->empty()) {
+        return std::nullopt;
+    }
+    return contacts->front();
 }
 } // namespace derivean::simulation::motion
