@@ -8,6 +8,7 @@
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include <chrono>
 #include <cstdio>
+#include <limits>
 
 namespace derivean::application::test {
 namespace hydrostatic {
@@ -22,14 +23,13 @@ engine::hydrostatic::Initialization initializeIron(double temperatureKelvin, uns
     constexpr auto iron = simulation::thermodynamics::ironComponent;
     constexpr double massKilograms = 1e22;
     const double limit = refinements == 1 ? 1.0 / 6 : 1.0 / 12;
-    const auto start = Clock::now();
     RadialInput input{{{iron, massKilograms}},
                       {{1, 4, {{iron, 1}}, temperatureKelvin, {}, {}, ShellSpacing::uniformCubeRootMass}},
                       evaluateMaterial,
                       4e9,
                       128,
                       1e-12};
-    engine::WorkQueue queue{2};
+    engine::WorkQueue queue{1};
     engine::hydrostatic::Store store;
     auto result =
         engine::hydrostatic::initializePlanet(store, store.read(), queue, 1, std::move(input), refinements, 0, limit);
@@ -44,10 +44,6 @@ engine::hydrostatic::Initialization initializeIron(double temperatureKelvin, uns
         require(state.components.size() == 1 && state.components.front().component == iron, "S06 expected pure Fe");
         compare(std::round(state.temperatureKelvin), temperatureKelvin, "S06 displayed temperature K");
     }
-    std::puts(std::format("S06 Fe {} K, refinement {} | max relative force residual {:.8g} | {:.3f} s",
-                          temperatureKelvin, refinements, result->balance.diagnostics.maximumRelativeForceResidual,
-                          std::chrono::duration<double>(Clock::now() - start).count())
-                  .c_str());
     return std::move(*result);
 }
 
@@ -94,9 +90,20 @@ void compareBodies(const std::array<Panel, 2>& panels) {
 
 bool saveHydrostaticReport(const char* destination, unsigned surfaceRefinements) {
     using namespace hydrostatic;
-    auto cooler = initializeIron(1500, surfaceRefinements);
-    auto hotter = initializeIron(2400, surfaceRefinements);
+    // Independent stores at time zero. Limit the entire comparison to two workers, including the caller.
+    constexpr std::array temperaturesKelvin{1500., 2400.};
+    std::array<engine::hydrostatic::Initialization, temperaturesKelvin.size()> bodies{};
+    const auto initializationStart = Clock::now();
+    engine::WorkQueue{bodies.size()}.runBatch(bodies.size(), [&](std::size_t index) {
+        bodies[index] = initializeIron(temperaturesKelvin[index], surfaceRefinements);
+    });
     const auto start = Clock::now();
+    auto& [cooler, hotter] = bodies;
+    std::puts(std::format("S06 pair | refinement {}, maximum relative force residuals {:.8g}, {:.8g} | {:.3f} s",
+                          surfaceRefinements, cooler.balance.diagnostics.maximumRelativeForceResidual,
+                          hotter.balance.diagnostics.maximumRelativeForceResidual,
+                          std::chrono::duration<double>(start - initializationStart).count())
+                  .c_str());
     const double extent = std::max(framingRadiusMeters(cooler), framingRadiusMeters(hotter));
     // Keep the outermost vertex between pixel centers, including on an axis-aligned mesh.
     const double scale = extent / (framingRadiusPixels - 0.5);
