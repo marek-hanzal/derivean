@@ -30,7 +30,8 @@ enum class Quantity : std::uint8_t {
     materialFields,
     gravityField,
     gravitySample,
-    gravityMechanics
+    gravityMechanics,
+    radialIteration
 };
 enum class Shape : std::uint8_t {
     mixture,
@@ -52,6 +53,7 @@ enum class Shape : std::uint8_t {
     materialFields,
     gravityField,
     gravitySample,
-    gravityMechanics
+    gravityMechanics,
+    radialIteration
 };
 } // namespace derivean::simulation::graph
