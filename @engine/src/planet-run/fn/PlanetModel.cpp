@@ -52,19 +52,19 @@ PlanetModel::Result publishMotion(const Snapshot& base, seededPlanet::Store::Vie
                                   const execution::ExecutionCounts& counts) {
     // S03 copies the final private fields verbatim and advances only their revision. Bind the exact
     // published sources without recomputing the accepted forces or evolving the last interval twice.
-    const auto& result = bindings.endpoint->result;
+    const auto& result = *bindings.stage;
     auto field = simulation::gravity::assembleGravityField(sample->matter->fields);
     if (!field) {
         return std::unexpected(std::move(field.error()));
     }
-    if (auto same = seededPlanet::verifyGravitySources(*result.mechanics.field, **field); !same) {
+    if (auto same = seededPlanet::verifyGravitySources(*result.gravity.mechanics.field, **field); !same) {
         return std::unexpected(std::move(same.error()));
     }
-    auto mechanics = result.mechanics;
+    auto mechanics = result.gravity.mechanics;
     mechanics.field = std::move(*field);
     return describe({base.runIdentity,
                      std::move(sample),
-                     result.material,
+                     result.material.states,
                      std::move(mechanics),
                      std::move(bindings.layerByPoint),
                      {},
@@ -151,7 +151,7 @@ PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation:
         return std::unexpected(describeFailure(outcome.error(), prepared.physical));
     }
     if (*outcome != execution::ExecutionStatus::committed || !attempt.published || attempt.published != store.read() ||
-        !attempt.bindings.endpoint) {
+        !attempt.bindings.stage) {
         return std::unexpected("Missing S03 publication for planet step");
     }
     return publishMotion(base, std::move(attempt.published), attempt.bindings, attempt.counts);

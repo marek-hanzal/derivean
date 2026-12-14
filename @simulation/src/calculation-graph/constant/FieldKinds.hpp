@@ -41,6 +41,7 @@ enum class Quantity : std::uint8_t {
     gravitationalEnergy,
     cancellation,
     motionLimits,
+    motionStage,
     motionTrial
 };
 enum class Shape : std::uint8_t {
@@ -73,6 +74,7 @@ enum class Shape : std::uint8_t {
     layerAssignment,
     cancellation,
     motionLimits,
+    motionStage,
     motionTrial
 };
 } // namespace derivean::simulation::graph
