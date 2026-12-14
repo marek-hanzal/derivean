@@ -1,6 +1,7 @@
 #include "voxel-render/fn/DrawVoxelTerrain.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
+#include "opaque/fn/OpaquePass.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
 #include "voxel-render/constant/VoxelTextureLayout.hpp"
 #include "voxel-render/schema/VoxelPassCamera.hpp"
@@ -14,42 +15,14 @@
 
 namespace derivean::render {
 namespace {
-SDL_GPUGraphicsPipeline* createPipeline(const device::GraphicsDevice& graphics, SDL_GPUDevice* handle) {
-    const auto release = [handle](SDL_GPUShader* shader) {
-        SDL_ReleaseGPUShader(handle, shader);
-    };
-    using Shader = std::unique_ptr<SDL_GPUShader, decltype(release)>;
-    const Shader vertex(
-        graphics.createEmbeddedShader({"shader/voxel-render/VoxelTerrain.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1}),
-        release);
-    const Shader fragment(
-        graphics.createEmbeddedShader({"shader/voxel-render/VoxelTerrain.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0, 1}),
-        release);
-    if (!vertex || !fragment) {
-        return nullptr;
-    }
+SDL_GPUGraphicsPipeline* createPipeline(const device::GraphicsDevice& graphics) {
     const SDL_GPUVertexBufferDescription layout{0, sizeof(VoxelFaceInstance), SDL_GPU_VERTEXINPUTRATE_INSTANCE, 0};
     const SDL_GPUVertexAttribute attributes[]{
         {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(VoxelFaceInstance, lowerCornerMeters)},
         {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(VoxelFaceInstance, faceAndMaterial)}};
-    SDL_GPUColorTargetDescription color{};
-    color.format = graphics.swapchainFormat();
-    SDL_GPUGraphicsPipelineCreateInfo description{};
-    description.vertex_shader = vertex.get();
-    description.fragment_shader = fragment.get();
-    description.vertex_input_state = {&layout, 1, attributes, 2};
-    description.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    description.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-    description.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-    description.rasterizer_state.enable_depth_clip = true;
-    description.depth_stencil_state.enable_depth_test = true;
-    description.depth_stencil_state.enable_depth_write = true;
-    description.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
-    description.target_info.color_target_descriptions = &color;
-    description.target_info.num_color_targets = 1;
-    description.target_info.has_depth_stencil_target = true;
-    description.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-    return SDL_CreateGPUGraphicsPipeline(handle, &description);
+    return createOpaquePipeline(
+        graphics, {"shader/voxel-render/VoxelTerrain.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1},
+        {"shader/voxel-render/VoxelTerrain.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0, 1}, {&layout, 1, attributes, 2});
 }
 
 std::array<float, 4> components(world::Vector3Double vector, double scalar) {
@@ -138,24 +111,15 @@ bool drawVoxelTerrain(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* co
     }
 
     auto* depthTarget = graphics.prepareDepthTarget(widthPixels, heightPixels);
-    auto* pipeline = graphics.acquireCachedGraphicsPipeline("voxel/terrain", graphics.swapchainFormat(),
-                                                            [&](SDL_GPUDevice* deviceHandle) {
-                                                                return createPipeline(graphics, deviceHandle);
-                                                            });
+    auto* pipeline =
+        graphics.acquireCachedGraphicsPipeline("voxel/terrain", graphics.swapchainFormat(), [&](SDL_GPUDevice*) {
+            return createPipeline(graphics);
+        });
     if (!depthTarget || !pipeline || !resources.update(handle, terrain)) {
         return false;
     }
 
-    SDL_GPUColorTargetInfo color{};
-    color.texture = image;
-    color.load_op = SDL_GPU_LOADOP_LOAD;
-    color.store_op = SDL_GPU_STOREOP_STORE;
-    SDL_GPUDepthStencilTargetInfo depth{};
-    depth.texture = depthTarget;
-    depth.clear_depth = 1;
-    depth.load_op = SDL_GPU_LOADOP_CLEAR;
-    depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
-    auto* pass = SDL_BeginGPURenderPass(commands, &color, 1, &depth);
+    auto* pass = beginOpaquePass(commands, image, depthTarget);
     if (!pass) {
         return false;
     }
@@ -166,14 +130,7 @@ bool drawVoxelTerrain(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* co
     SDL_BindGPUFragmentSamplers(pass, 0, &materialBinding, 1);
     SDL_PushGPUVertexUniformData(commands, 0, &*camera, sizeof(*camera));
     SDL_PushGPUFragmentUniformData(commands, 0, &*light, sizeof(*light));
-    const SDL_GPUViewport targetViewport{static_cast<float>(viewport.x),
-                                         static_cast<float>(viewport.y),
-                                         static_cast<float>(viewport.w),
-                                         static_cast<float>(viewport.h),
-                                         0,
-                                         1};
-    SDL_SetGPUViewport(pass, &targetViewport);
-    SDL_SetGPUScissor(pass, &viewport);
+    setOpaqueViewport(pass, viewport);
     SDL_DrawGPUPrimitives(pass, 6, static_cast<std::uint32_t>(terrain->faces.size()), 0, 0);
     SDL_EndGPURenderPass(pass);
     return true;

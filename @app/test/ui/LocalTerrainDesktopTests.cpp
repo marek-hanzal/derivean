@@ -28,6 +28,11 @@ void waitForLocalTerrain(const Player& player) {
 
 void verifyInspector(const Player& player) {
     waitForLocalTerrain(player);
+    auto& status = ui::element(player.document, "localTerrainStatus");
+    require(status.IsVisible(true) && status.GetInnerRML().contains("0.125 m voxels · Esc to return") &&
+                status.GetScrollWidth() <= status.GetClientWidth() &&
+                status.GetScrollHeight() <= status.GetClientHeight(),
+            "the local status clipped the voxel scale or return hint");
     const auto viewport = player.desktop.planetViewport();
     player.click(viewport.x + viewport.w / 2.0f, viewport.y + viewport.h / 2.0f);
     const auto& selected = localFrame(player.update());
@@ -55,7 +60,7 @@ void verifyLocalTerrainDesktop(const Player& player) {
 
     player.key(SDLK_I);
     auto resized = player;
-    resized.size(1080, 675, 2);
+    resized.update();
     resized.press("localTerrain");
     const auto entry = resized.update();
     const auto& terrain = localFrame(entry);
@@ -65,6 +70,7 @@ void verifyLocalTerrainDesktop(const Player& player) {
             "local terrain changed the sample or hid navigation with the inspector closed");
 
     verifyInspector(resized);
+    resized.size(1080, 675, 2);
     for (unsigned count = 0; count < 4; ++count) {
         resized.key(SDLK_DOWN);
     }

@@ -82,6 +82,21 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
             scene.surface.reset();
             scene.cache = {};
             frame.invalidate();
+            if (graphics) {
+                graphics->voxelTerrainResources().clear();
+            }
+            redraw = window != nullptr;
+        }
+    };
+    const auto invalidateLocalPresentation = [&] {
+        const auto local = scene.planet.localTerrain();
+        if (scene.prepared && scene.prepared->localTerrain &&
+            (!local || scene.prepared->localTerrain->selectionIdentity != local->selectionIdentity)) {
+            scene.prepared.reset();
+            frame.invalidate();
+            if (graphics) {
+                graphics->voxelTerrainResources().clear();
+            }
             redraw = window != nullptr;
         }
     };
@@ -118,6 +133,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         // Consume queued input against the current display before installing a completed load.
         synchronizeRun(scene.planet.pumpStorage());
         scene.planet.pumpLocalTerrain();
+        invalidateLocalPresentation();
         if (window) {
             redraw = redraw || scene.planet.needsRedraw();
             const auto flags = SDL_GetWindowFlags(window);
@@ -155,6 +171,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         if (connection) {
             connection->poll(tools);
             synchronizeRun(scene.planet.read().runIdentity);
+            invalidateLocalPresentation();
         }
         if (window) {
             // A null event leaves the first input in the queue for DesktopEventQueue.

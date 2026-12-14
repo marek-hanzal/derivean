@@ -37,9 +37,10 @@ bool normalizeInteger(const json& range, json& value) {
         return false;
     }
     if (value.is_number_unsigned()) {
-        return value <= range.at("maximum");
+        return value.get<std::uint64_t>() <= range.at("maximum").get<std::uint64_t>();
     }
-    return signedRange && value.is_number_integer() && value >= range.at("minimum");
+    return signedRange && value.is_number_integer() &&
+           value.get<std::int64_t>() >= range.at("minimum").get<std::int64_t>();
 }
 
 bool finiteNumber(const json& input) {
@@ -60,9 +61,13 @@ bool normalize(const json& property, json& value) {
                });
     }
     if (type == "number") {
-        return finiteNumber(value) && (!property.contains("minimum") || value >= property.at("minimum")) &&
-               (!property.contains("maximum") || value <= property.at("maximum")) &&
-               (!property.contains("exclusiveMinimum") || value > property.at("exclusiveMinimum"));
+        if (!finiteNumber(value)) {
+            return false;
+        }
+        const auto numeric = value.get<double>();
+        return (!property.contains("minimum") || numeric >= property.at("minimum").get<double>()) &&
+               (!property.contains("maximum") || numeric <= property.at("maximum").get<double>()) &&
+               (!property.contains("exclusiveMinimum") || numeric > property.at("exclusiveMinimum").get<double>());
     }
     if (type == "boolean") {
         return value.is_boolean();

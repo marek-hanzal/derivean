@@ -124,7 +124,7 @@ target("derivean-gpu-tests")
     add_rules("embed-application-resources")
     add_files("test/**.cpp", "src/ui/**.cpp", "src/input/**.cpp", "src/planet/**.cpp",
         "src/frame-capture/service/PresentedFrame.cpp", "src/desktop/fn/DrawDesktop.cpp")
-    remove_files("test/matter/**.cpp")
+    remove_files("test/matter/**.cpp", "test/voxel-replay/**.cpp")
     add_includedirs("src", "test", "../@simulation/test", "../@engine/test")
     add_deps("derivean-engine", "derivean-simulation", "derivean-world", "derivean-render", "derivean-section")
     add_packages("libsdl3", "rmlui")
@@ -136,6 +136,16 @@ target("derivean-gpu-tests")
             add_ldflags("-Wl,-dead_strip", {force = true})
         end
     end
+
+target("derivean-voxel-visit-tests")
+    set_kind("binary")
+    set_default(false)
+    set_warnings("all", "extra")
+    set_languages("cxx23")
+    add_files("test/voxel-replay/**.cpp", "../@engine/test/planet-restart/FieldEvidence.cpp", "../@engine/test/planet-restart/PlanetEvidence.cpp")
+    add_includedirs("../@engine/test")
+    add_deps("derivean-engine", "derivean-simulation", "derivean-world", "derivean-render")
+    set_targetdir("../.out/app")
 
 target("derivean-section-tests")
     set_kind("binary")
