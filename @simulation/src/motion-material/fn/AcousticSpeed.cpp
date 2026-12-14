@@ -1,75 +1,9 @@
-#include "isentropic/fn/EntropyResolution.hpp"
 #include "isentropic/fn/Isentropic.hpp"
+#include "isentropic/fn/LocalEntropy.hpp"
 #include "motion-material/fn/MaterialEquilibrium.hpp"
-#include "motion-material/fn/MaterialTrial.hpp"
 #include <format>
 
 namespace derivean::simulation::motion {
-namespace {
-using namespace thermodynamics;
-using namespace thermodynamics::mixture;
-
-// Near a regular solution, solve the S04 entropy equation locally at the
-// displaced pressure. An unresolved jump or missing branch uses the full solve.
-std::optional<double> localDensity(const Composition& composition, const ThermodynamicState& state, double pressure,
-                                   bool onSolidus) {
-    const double entropy = state.specificEntropyJoulesPerKilogramKelvin;
-    const auto resolved = [&](const Balance& balance) {
-        const double actual = balance.entropyJoulesPerKelvin / composition.kilograms;
-        return std::abs(actual - entropy) <= isentropic::entropyTolerance(actual, entropy);
-    };
-    if (onSolidus) {
-        auto trial = meltingTrial(composition, pressure);
-        if (!trial) {
-            return {};
-        }
-        const auto upper = sumContributions(composition, trial->equilibria, true);
-        if (!upper) {
-            return {};
-        }
-        const double lowerEntropy = trial->balance.entropyJoulesPerKelvin / composition.kilograms;
-        const double upperEntropy = upper->entropyJoulesPerKelvin / composition.kilograms;
-        if (!(upperEntropy > lowerEntropy && entropy >= lowerEntropy && entropy <= upperEntropy)) {
-            return {};
-        }
-        selectShare(trial->equilibria.back(), (entropy - lowerEntropy) / (upperEntropy - lowerEntropy));
-        const auto balance = sumContributions(composition, trial->equilibria);
-        if (!balance || !resolved(*balance)) {
-            return {};
-        }
-        return composition.kilograms / balance->volumeCubicMeters;
-    }
-
-    double temperature = state.temperatureKelvin;
-    double previousTemperature = temperature;
-    double previousError = 0.;
-    for (unsigned iteration = 0; iteration < 5; ++iteration) {
-        const auto trial = materialTrial(composition, pressure, temperature);
-        if (!trial || std::ranges::any_of(trial->equilibria, [](const auto& equilibrium) {
-                return equilibrium.upper.has_value();
-            })) {
-            return {};
-        }
-        if (resolved(trial->balance)) {
-            return composition.kilograms / trial->balance.volumeCubicMeters;
-        }
-        const double error = trial->balance.entropyJoulesPerKelvin / composition.kilograms - entropy;
-        double increment = .01;
-        if (iteration != 0) {
-            const double slope = (error - previousError) / (temperature - previousTemperature);
-            if (!(slope > 0) || !std::isfinite(slope)) {
-                return {};
-            }
-            increment = -error / slope;
-        }
-        previousTemperature = temperature;
-        previousError = error;
-        temperature += increment;
-    }
-    return {};
-}
-} // namespace
-
 thermodynamics::mixture::Result<double> acousticSpeed(std::span<const world::ComponentMass> components,
                                                       std::span<const thermodynamics::ComponentLaw> laws,
                                                       const thermodynamics::mixture::Composition& composition,
@@ -95,8 +29,12 @@ thermodynamics::mixture::Result<double> acousticSpeed(std::span<const world::Com
             if (displaced < composition.minimumPressurePascals || displaced > composition.maximumPressurePascals) {
                 break;
             }
-            auto density = localDensity(composition, state, displaced, melting);
-            if (!density) {
+            const auto local = isentropic::localEntropy(
+                composition, displaced, state.specificEntropyJoulesPerKilogramKelvin, state.temperatureKelvin, melting);
+            double density;
+            if (local) {
+                density = composition.kilograms / local->balance.volumeCubicMeters;
+            } else {
                 const auto probe = evaluateAtPressureAndEntropy(components, laws, displaced,
                                                                 state.specificEntropyJoulesPerKilogramKelvin);
                 if (!probe) {
@@ -107,7 +45,7 @@ thermodynamics::mixture::Result<double> acousticSpeed(std::span<const world::Com
                 }
                 density = probe->densityKilogramsPerCubicMeter;
             }
-            const double squaredSpeed = (displaced - previousPressure) / (*density - previousDensity);
+            const double squaredSpeed = (displaced - previousPressure) / (density - previousDensity);
             if (!(squaredSpeed > 0.) || !std::isfinite(squaredSpeed)) {
                 return std::unexpected(ThermodynamicError{
                     ThermodynamicFailure::numericalFailure,
@@ -116,7 +54,7 @@ thermodynamics::mixture::Result<double> acousticSpeed(std::span<const world::Com
             }
             maximumSquaredSpeed = std::max(squaredSpeed, maximumSquaredSpeed);
             previousPressure = displaced;
-            previousDensity = *density;
+            previousDensity = density;
         }
     }
     if (!(maximumSquaredSpeed > 0.)) {

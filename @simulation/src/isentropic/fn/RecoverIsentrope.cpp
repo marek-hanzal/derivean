@@ -1,6 +1,7 @@
 #include "isentropic/fn/RecoverIsentrope.hpp"
 #include "isentropic/fn/EntropySection.hpp"
 #include "isentropic/fn/Isentropic.hpp"
+#include "isentropic/fn/LocalEntropy.hpp"
 #include "mixture/fn/PressureTrial.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include <array>
@@ -25,7 +26,7 @@ Result<double> bulkModulus(const ThermodynamicState& state, const auto& evaluate
         if (displaced < 0) {
             continue;
         }
-        const auto other = evaluate(displaced);
+        const auto other = evaluate(displaced, &state);
         if (!other) {
             if (other.error().failure == unsupportedState) {
                 continue;
@@ -53,7 +54,21 @@ Result<IsentropicVolume> solveVolume(const mixture::Composition& composition,
     double lower = composition.minimumPressurePascals;
     double upper = composition.maximumPressurePascals;
     const auto intersection = composition.constituents.back().law->solidusIntersectionPascals;
-    const auto evaluate = [&](double pressure) {
+    const auto evaluate = [&](double pressure,
+                              const ThermodynamicState* previous = nullptr) -> Result<ThermodynamicState> {
+        if (previous && pressure != intersection && pressure >= composition.minimumPressurePascals &&
+            pressure <= composition.maximumPressurePascals) {
+            const auto& law = *composition.constituents.back().law;
+            const auto phases = law.evaluate(previous->pressurePascals, previous->temperatureKelvin, previous->purpose);
+            if (phases) {
+                const auto local = isentropic::localEntropy(composition, pressure, entropy, previous->temperatureKelvin,
+                                                            phases->upper.has_value());
+                if (local) {
+                    return mixture::reportState(composition, pressure, local->temperatureKelvin, local->equilibria,
+                                                local->balance, EvaluationPurpose::occupiedVolume);
+                }
+            }
+        }
         auto state = evaluateAtPressureAndEntropy(components, laws, pressure, entropy);
         if (!state && state.error().failure == ambiguousState && pressure == intersection) {
             return isentropic::entropySection(composition, pressure, entropy, volume);
@@ -135,7 +150,7 @@ Result<IsentropicVolume> solveVolume(const mixture::Composition& composition,
             break;
         }
         pressure = next;
-        state = evaluate(pressure);
+        state = evaluate(pressure, state ? &*state : nullptr);
     }
     return std::unexpected(
         ThermodynamicError{coveredLower && coveredUpper ? numericalFailure : unsupportedState,
