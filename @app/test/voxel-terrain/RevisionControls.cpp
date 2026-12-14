@@ -1,3 +1,4 @@
+#include "voxel-control/StreamChecks.hpp"
 #include "voxel-terrain/Contracts.hpp"
 #include "voxel-terrain/ControlMaterial.hpp"
 #include "voxel-terrain/TerrainImage.hpp"
@@ -10,11 +11,11 @@
 #include "voxel-stream/service/RegionStream.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <map>
 #include <semaphore>
-#include <thread>
 
 namespace derivean::application::test::voxelTerrain {
 namespace {
@@ -25,7 +26,6 @@ namespace stream = engine::voxelStream;
 using namespace std::chrono_literals;
 
 constexpr std::array area{stream::RegionCoordinate{-1, 0, 0}, stream::RegionCoordinate{0, 0, 0}};
-constexpr std::array extendedArea{area[0], area[1], stream::RegionCoordinate{0, 1, 0}};
 constexpr std::array reversedArea{area[1], area[0]};
 constexpr world::Vector3Double shift{-0.5, 0, 0};
 
@@ -48,33 +48,12 @@ stream::Source sourceOf(const ControlMaterial& material) {
     return {{1, material.matter->fields->revision, {}}, material.matter, material.column};
 }
 
-stream::RegionStream::FrameHandle waitForFrame(const stream::RegionStream& regions, const stream::Source& source) {
-    const auto deadline = std::chrono::steady_clock::now() + 15s;
-    do {
-        const auto frame = regions.read();
-        if (frame) {
-            require(frame->source == source, "a late old revision became current");
-            require(frame->error.empty(), frame->error);
-            for (const auto& region : frame->regions) {
-                require(region.status != stream::RegionStatus::failed, region.error);
-                if (region.product) {
-                    require(region.product->geometry->matter == source.matter,
-                            "frame contains geometry from a different revision");
-                }
-            }
-            if (frame->collision && frame->metrics.readyRegionCount == frame->regions.size()) {
-                return frame;
-            }
-        }
-        std::this_thread::sleep_for(2ms);
-    } while (std::chrono::steady_clock::now() < deadline);
-    throw std::runtime_error("timed out waiting for the committed region frame");
-}
-
 std::vector<grid::GeometryView> geometryOf(const stream::Frame& frame) {
     std::vector<grid::GeometryView> geometries;
     for (const auto& region : frame.regions) {
         require(region.product && region.product->geometry, "complete region frame has missing geometry");
+        require(region.product->geometry->matter == frame.source.matter,
+                "frame geometry came from a different revision");
         geometries.push_back(region.product->geometry);
     }
     return geometries;
@@ -134,20 +113,24 @@ void checkPublishedRevision(render::device::GraphicsDevice& graphics) {
     require(newSource.revision.revision == oldSource.revision.revision + 1,
             "changed occupancy must come from the next committed revision");
 
+    std::atomic<bool> delayOld = false;
+    std::atomic<bool> oldWasCancelled = false;
     std::binary_semaphore enteredOldWork{0};
     std::binary_semaphore releaseOldWork{0};
     const auto library = collision::acquireJoltLibrary();
     stream::RegionStream regions(
         [&](const stream::Source& source, grid::VoxelBox box,
-            std::stop_token) -> std::expected<grid::GeometryView, std::string> {
-            // Complete one old region after cancellation using the production geometry builder.
-            if (source == oldSource && box.lower.coordinateY > 0) {
+            std::stop_token stop) -> std::expected<grid::GeometryView, std::string> {
+            auto geometry = grid::buildGeometry(source.matter, box);
+            // Hold a real old result for a region that the next revision will also request.
+            if (source == oldSource && delayOld.exchange(false)) {
                 enteredOldWork.release();
                 if (!releaseOldWork.try_acquire_for(10s)) {
                     return std::unexpected("timed out releasing the late old region");
                 }
+                oldWasCancelled.store(stop.stop_requested());
             }
-            return grid::buildGeometry(source.matter, box);
+            return geometry;
         },
         [&](const stream::Source&, std::span<const grid::GeometryView> geometry, grid::VoxelIndex origin,
             std::stop_token) {
@@ -161,9 +144,11 @@ void checkPublishedRevision(render::device::GraphicsDevice& graphics) {
     };
 
     request(oldSource, area);
-    const auto oldFrame = waitForFrame(regions, oldSource);
+    const auto oldFrame = control::readyFrame(regions, oldSource, 1);
     const auto oldImage = measureFrame(graphics, *oldFrame, false);
-    request(oldSource, extendedArea);
+    regions.reset();
+    delayOld.store(true);
+    request(oldSource, area);
     require(enteredOldWork.try_acquire_for(10s), "the old region did not reach the blocked build");
     const auto accepted = regions.request(newSource, 1, area);
     const auto pending = regions.read();
@@ -178,7 +163,8 @@ void checkPublishedRevision(render::device::GraphicsDevice& graphics) {
                                      }),
             "the new revision contained stale regions or collision before completion");
 
-    const auto newFrame = waitForFrame(regions, newSource);
+    const auto newFrame = control::readyFrame(regions, newSource, 1);
+    require(oldWasCancelled.load(), "the previous revision completed late without a cancellation signal");
     const auto newImage = measureFrame(graphics, *newFrame, true);
     saveImage(oldImage, "revision-covered", graphics);
     saveImage(newImage, "revision-exposed", graphics);
@@ -186,7 +172,7 @@ void checkPublishedRevision(render::device::GraphicsDevice& graphics) {
 
     regions.deactivate();
     request(newSource, reversedArea);
-    const auto returned = waitForFrame(regions, newSource);
+    const auto returned = control::readyFrame(regions, newSource, 1);
     require(textureTable(*newFrame) == textureTable(*returned), "returning changed the region texture table");
     requireSameImage(newImage, measureFrame(graphics, *returned, true));
 }
