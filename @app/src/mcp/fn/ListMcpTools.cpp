@@ -1,5 +1,6 @@
 #include "mcp/fn/ListMcpTools.hpp"
 #include "mcp/constant/PlanetLayers.hpp"
+#include "planet-run/schema/Configuration.hpp"
 
 namespace derivean::application {
 namespace {
@@ -42,11 +43,18 @@ json definitions() {
     add("game_get_state", "Read worldAvailable, the committed sample, requested target and last presented image.");
     add("game_screenshot",
         "Save the submitted image and its own sample identity. Open the local PNG before reading state.");
-    add("game_start_planet", "Start a new run. Choose 0, 1 or 2 for 200, 800 or 3200 volumes. Poll game_get_state.",
-        {{"seed", integer},
-         {"surfaceRefinements", {{"type", "integer"}, {"enum", {0, 1, 2}}}},
-         {"stepCount", integer},
-         {"targetStep", integer}});
+    auto& start =
+        add("game_start_planet", "Start a new run with 200, 800 or 3200 initial volumes. Poll game_get_state.",
+            {{"seed", integer},
+             {"surfaceRefinements", {{"type", "integer"}, {"enum", {0, 1, 2}}}},
+             {"stepCount", integer},
+             {"targetStep", integer}});
+    start["properties"]["mixingAmplitude"] = {
+        {"type", "number"},
+        {"minimum", 0},
+        {"maximum", 1},
+        {"default", engine::planetRun::Configuration{}.mixingAmplitude},
+        {"description", "Initial composition mixing. Zero preserves the unmixed planet."}};
     add("game_advance", "Advance by positive main steps from the observed run and revision, capped at stepCount.",
         {{"steps", integer}, {"runIdentity", integer}, {"revision", integer}});
     add("game_run_to", "Run forward to the given main step.", {{"targetStep", integer}});
