@@ -120,7 +120,8 @@ N = 14415511680000000. Steps 0, 2, 3, 5 and 6 occur at 0, 20, 30, 50 and
   site, resume, then replace the moving run. A stale request must fail.
   On 200 volumes compare steps 5 and 6 after a jump and a direct start.
   Doubling N puts step 5 at 25 s. [Separate Day Time controls](motion-live.md#other-production-checks-and-limits)
-  require a native terminal archive.
+  use a separate native v2 boundary at k = N. Its N can differ from the
+  short run. Only the supplied matter and its continuation are tested.
 - The [S07 mass](initial-planet.md) uses the [S08 inventory tolerance](seeded-checks.md#checks-on-committed-matter).
   Require fixed totals within a revision. Compare initial internal energy
   across seeds on the same grid, allowing 16 binary64 epsilons per exchange.

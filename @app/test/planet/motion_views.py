@@ -3,17 +3,23 @@
 import math
 
 from boundaries import query, query_reply
-from motion_material import GRAVITY, MEAN, MOMENTUM, PRESSURE, RESULTANT, VELOCITY
+from motion_material import GRAVITY, MEAN, MOMENTUM, PRESSURE, RESULTANT, VELOCITY, check_work
 from neighborhoods import read_neighborhoods
 from readings import FIRST, SECOND, check_height, site
-from views import capture, check_pixels, edit, section_color
+from views import capture, check_pixels, edit, section_color, section_maximum
 from surface_color import display_color, globe_emission
 from voxel_route import CENTER, leave, pixel, ready_frame
 from voxel_sites import CAMERAS, capture_projection
 from voxel_surface import VOXEL_EDGE_METERS, coordinate_tolerance, difference, exterior_plane
 
 
-def surface_probe(game, state, label):
+MOTION_LAYERS = {
+    "pressureAcceleration": PRESSURE, "gravityAcceleration": GRAVITY,
+    "resultantAcceleration": RESULTANT, "speed": MEAN,
+}
+
+
+def surface_probe(game, state, label, interval, work):
     longitude, latitude = CAMERAS["unlit"]
     globe = edit(
         game, state, longitudeRadians=longitude, latitudeRadians=latitude, zoom=1, daylight=False,
@@ -22,7 +28,9 @@ def surface_probe(game, state, label):
     globe = edit(game, globe, screen=CENTER)
     projection = capture_projection(game, globe, f"{label}-globe", None)
     surface = projection["reading"]
-    assert surface == query(game, globe, screen=CENTER), surface
+    reply = query_reply(game, globe, screen=CENTER)
+    check_work(reply, interval, work)
+    assert surface == reply["reading"], surface
     check_height(surface)
     position = surface["positionMeters"]
     assert surface["occupied"] and surface["depthMeters"] == 0, surface
@@ -55,8 +63,8 @@ def surface_probe(game, state, label):
     return globe, {"globe": projection, "radiusMeters": radius, "inside": inside, "outside": outside, "local": local}
 
 
-def inspect_motion(game, state, label):
-    globe, evidence = surface_probe(game, state, label)
+def inspect_motion(game, state, label, interval, work):
+    globe, evidence = surface_probe(game, state, label, interval, work)
     selected = edit(game, globe, positionMeters=FIRST)
     cut = edit(game, selected, section=True, sectionAngleRadians=0, sectionZoom=1, layer="pressure")
     frame, color, _ = capture(game, cut, f"{label}-cut")
@@ -66,14 +74,14 @@ def inspect_motion(game, state, label):
         reading = site(game, cut, position)
         evidence[name] = reading
         sphere = query_reply(game, cut, positionMeters=position, radiusMeters=VOXEL_EDGE_METERS / 2)
+        check_work(sphere, interval, work)
         assert sphere["reading"] == reading, sphere
         assert {"point": reading["point"], "positiveVolume": True} in sphere["sphere"]["hits"], sphere
     assert frame["reading"] == evidence["near"], frame
     evidence["neighborhoods"] = read_neighborhoods(game, cut, FIRST)
     assert frame["neighborhoods"] == evidence["neighborhoods"], frame
     evidence["layers"] = {}
-    for layer, field in (("pressureAcceleration", PRESSURE), ("gravityAcceleration", GRAVITY),
-                         ("resultantAcceleration", RESULTANT), ("speed", MEAN)):
+    for layer, field in MOTION_LAYERS.items():
         cut = edit(game, cut, layer=layer)
         projected, color, _ = capture(game, cut, f"{label}-{layer}")
         assert projected["reading"] == frame["reading"] and projected["marker"] == frame["marker"], layer
@@ -85,8 +93,9 @@ def inspect_motion(game, state, label):
 
 def check_layer_pixel(frame, color, field):
     # The open ring leaves its centre unpainted. Speed colors represent the material mean.
+    assert MOTION_LAYERS.get(frame["view"]["layer"]) == field, (field, frame["view"])
     value = math.hypot(*frame["reading"][field])
-    expected = section_color(value, frame["scale"]["maximum"])
+    expected = section_color(value, section_maximum(frame))
     actual = pixel(frame, color, frame["marker"])
     assert all(abs(channel - reference) <= 1 for channel, reference in zip(actual, expected)), (field, actual, expected)
     return {"scale": frame["scale"], "value": value, "markerColor": actual}

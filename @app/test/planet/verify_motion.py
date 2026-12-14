@@ -12,7 +12,8 @@ from pathlib import Path
 from archive_projection import check_initial, check_projection
 from boundaries import DEEP_TIME_SECONDS, SHORT_STEP_SECONDS, advance, complete, origin, sample, start
 from diagnostic_archives import archived_points, checkpoint
-from motion_diagnostics import check_displacement, check_maxima, check_peak_queries
+from motion_balance import check_owner_balances
+from motion_diagnostics import check_maxima, check_movement, check_peak_queries
 from motion_material import check_selection, check_trace, motion_difference, track_material
 from motion_views import inspect_motion
 from planet_diagnostics import TOOL, Diagnostic, cursor
@@ -22,6 +23,7 @@ from restart_cases import distinct_process
 from restart_storage import STORAGE_TOOLS, load
 from restart_views import match
 from session import observe, reconnect
+from terminal_boundary import day_checkpoints, terminal_option
 from verify import digest
 from verify_restart import OUTPUT, REFINEMENTS, ROOT, write_report
 from voxel_archives import compare, retain
@@ -49,10 +51,12 @@ def motion_checkpoint(game, archives, name, state, diagnostic, expected=None, pr
     maxima = diagnostic.current["instant"]["inventory"]["motion"]
     check_maxima(maxima, points)
     if views:
-        check_peak_queries(game, state, maxima, points)
+        work = {}
+        interval = diagnostic.current["lastInterval"]
+        check_peak_queries(game, state, maxima, points, interval, work)
         if initial and not expected:
             result["trackedSelection"] = check_selection(game, state, initial, points)
-        result["views"] = inspect_motion(game, state, name)
+        result["views"] = inspect_motion(game, state, name, interval, work)
         readings = {name: result["views"][name] for name in ("near", "far", "inside")}
         for reading in readings.values():
             check_trace(reading, points)
@@ -62,7 +66,8 @@ def motion_checkpoint(game, archives, name, state, diagnostic, expected=None, pr
         current = game.call("game_get_state")
         assert sample(current) == sample(state), current
         source = initial if initial else {"points": points, "views": result["views"]}
-        result["material"] = track_material(game, current, points, source, interval=initial is not None and not expected)
+        result["material"] = track_material(game, current, points, source, interval, work)
+        result["ownerWork"] = work
         if expected:
             match(name, result["material"], expected["material"])
             match(name, result["views"], expected["views"])
@@ -132,12 +137,14 @@ def individual(game, archives, settings, expected):
             references[step - 1]["inventory"] if step else None,
         )
         if step:
-            displacement = diagnostic.current["lastInterval"]["motion"]["maximumCornerDisplacement"]
-            check_displacement(displacement, references[step - 1]["points"], references[step]["points"])
+            check_movement(diagnostic.current["lastInterval"]["motion"], references[step - 1]["points"], references[step]["points"])
         if step == 5:
             # The jump reports only its last interval. Verify the start against the independently observed k4.
             start_boundary = {**previous, "runIdentity": expected[5]["sample"]["runIdentity"]}
             diagnostic.interval(expected[5]["diagnostic"], expected[5]["sample"], start_boundary)
+            game.metrics["ownerWork"] = check_owner_balances(
+                expected[5]["ownerWork"], expected[5]["diagnostic"]["lastInterval"], references[4]["points"], references[5]["points"]
+            )
         previous = state
     diagnostic.bad_cursors(game, state, references[0]["sample"], references[5]["sample"])
     game.metrics.update(singleRequestSeconds=durations, diagnosticRoundTrips=diagnostic.timings())
@@ -153,13 +160,14 @@ def first_interval(game, archives, settings):
                               views=True, initial=initial)
     state = game.call("game_get_state")
     assert probes(game, state) == [later["views"][field] for field in ("near", "far")]
-    displacement = diagnostic.current["lastInterval"]["motion"]["maximumCornerDisplacement"]
-    check_displacement(displacement, initial["points"], later["points"])
+    interval = diagnostic.current["lastInterval"]
+    check_movement(interval["motion"], initial["points"], later["points"])
+    game.metrics["ownerWork"] = check_owner_balances(later["ownerWork"], interval, initial["points"], later["points"])
     game.metrics["motion"] = motion_difference(initial, later)
     game.metrics["diagnosticRoundTrips"] = diagnostic.timings()
 
 
-def verify(binary, directory, settings, review, *, first_only=False):
+def verify(binary, directory, settings, review, *, first_only=False, terminal=None):
     archives = Archives(directory / "profile")
     options = dict(
         environment=archives.environment, review=review,
@@ -169,6 +177,8 @@ def verify(binary, directory, settings, review, *, first_only=False):
         writer.metrics["stepCount"] = str(settings["count"])
         if first_only:
             first_interval(writer, archives, settings)
+            if terminal:
+                day_checkpoints(writer, archives, terminal, "motion", writer.call("game_get_state"), Diagnostic())
             return {"writer": writer.metrics}
         expected = uninterrupted(writer, archives, settings)
     with observe(binary, directory / "reader", **options) as reader:
@@ -176,6 +186,8 @@ def verify(binary, directory, settings, review, *, first_only=False):
         distinct_process(writer, reader)
         restored(reader, archives, expected)
         individual(reader, archives, settings, expected)
+        if terminal:
+            day_checkpoints(reader, archives, terminal, "motion", reader.call("game_get_state"), Diagnostic())
     return {"writer": writer.metrics, "reader": reader.metrics}
 
 
@@ -190,6 +202,7 @@ def main():
     parser.add_argument("--step-seconds", type=int, choices=(10, 100), default=SHORT_STEP_SECONDS)
     parser.add_argument("--first-interval", action="store_true", help="measure only k0 and k1, without a restart")
     parser.add_argument("--review", action="store_true", help="wait for PNG inspection before reading each startup state")
+    terminal_option(parser)
     options = parser.parse_args()
     binary = options.binary.resolve(strict=True)
     revision = subprocess.check_output(
@@ -198,11 +211,13 @@ def main():
     settings = dict(seed=options.seed, refinement=REFINEMENTS[options.volumes], count=DEEP_TIME_SECONDS // options.step_seconds)
     report = {"revision": revision, "gameSha256": digest(binary), "platform": platform.platform(), "settings": settings}
     report["scope"] = "firstInterval" if options.first_interval else "restartAndContinuation"
+    report["dayTime"] = bool(options.terminal_archive)
     OUTPUT.mkdir(parents=True, exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix="motion-", dir=OUTPUT))
     print(directory, flush=True)
     write_report(directory, "build.json", report)
-    report["metrics"] = verify(binary, directory, settings, options.review, first_only=options.first_interval)
+    report["metrics"] = verify(binary, directory, settings, options.review, first_only=options.first_interval,
+                               terminal=options.terminal_archive)
     write_report(directory, "results.json", report)
     if options.first_interval:
         print("Verified initial state and first interval projections", flush=True)

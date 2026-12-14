@@ -12,10 +12,22 @@ def centroid(corners):
     return [math.fsum(coordinates) / len(corners) for coordinates in zip(*corners)]
 
 
+def child_coverage(state, probes, *, require_if_split=False):
+    initial, count = state["initialPointCount"], state["pointCount"]
+    assert count >= initial and all(0 <= point < count for point in probes), (initial, count, probes)
+    children = sorted({point for point in probes if point >= initial})
+    if require_if_split and count > initial:
+        assert children, (initial, count, probes)
+    result = {"appendedOwners": count - initial, "queriedAppendedOwners": children}
+    if not children:
+        result.update(status="notCovered", reason="noSplit" if count == initial else "outsideVisitedSites")
+    else:
+        result.update(status="covered")
+    return result
+
+
 def detail_position(archive, state):
     initial = state["initialPointCount"]
-    if state["pointCount"] == initial:
-        return FIRST
     assert state["pointCount"] > initial, state
     # S09e reserves the parent slot for one child and appends the remaining children.
     candidates = (centroid(corners) for point, corners in enumerate(archived_geometry(archive)) if point >= initial)

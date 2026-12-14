@@ -13,13 +13,12 @@ import tempfile
 import time
 
 from boundaries import SHORT_STEP_COUNT, SHORT_STEP_SECONDS, advance, origin, sample, start, wait_for
-from diagnostic_archives import checkpoint, inventory
+from diagnostic_archives import checkpoint
 from planet_diagnostics import TOOL, Diagnostic, cursor
 from restart_archives import Archives
-from restart_cases import day_steps, enter_day
 from restart_storage import STORAGE_TOOLS, load
 from session import observe, reconnect
-from terminal_boundary import enter_terminal, terminal_option
+from terminal_boundary import day_checkpoints, day_steps, enter_day, enter_terminal, terminal_option
 from verify import digest
 from verify_restart import ROOT, write_report
 from views import capture
@@ -60,26 +59,11 @@ def controlled(binary, directory, archives, route, terminal, diagnostic=None):
         if diagnostic:
             diagnostic.bad_cursors(game, state, states["deep-0"], states["deep-5"])
 
-        day_durations = []
+        game.metrics.update(deepBoundarySeconds=deep_durations, dayBoundarySeconds=[])
         if terminal:
-            previous = enter_terminal(game, archives, terminal, route, state)
-            previous_inventory = inventory(terminal.read_bytes())
-            if diagnostic:
-                diagnostic.restored(game, previous, state)
-                diagnostic.inventory("terminal", previous_inventory)
-        for interval in range(3 if terminal else 0):
-            name = f"day-{interval}"
-            began = time.monotonic()
-            state = enter_day(game, previous) if interval == 0 else day_steps(game, previous, interval - 1, interval)
-            if diagnostic:
-                diagnostic.boundary(game, state, previous)
-            day_durations.append(time.monotonic() - began)
-            states[name] = state
-            reference = checkpoint(game, archives, route, name, state, checkpoints)
-            if diagnostic:
-                diagnostic.inventory(name, reference, previous_inventory)
-            previous, previous_inventory = state, reference
-        game.metrics.update(deepBoundarySeconds=deep_durations, dayBoundarySeconds=day_durations)
+            day_states, day_archives = day_checkpoints(game, archives, terminal, route, state, diagnostic)
+            states.update(day_states)
+            checkpoints.update(day_archives)
         if diagnostic:
             game.metrics["diagnosticRoundTrips"] = diagnostic.timings()
     return checkpoints, states, game.metrics
@@ -117,7 +101,7 @@ def restored(binary, directory, archives, checkpoints, states, diagnostic):
 def slow_reader(binary, directory, archives, checkpoints, states, diagnostic, control_steps, terminal):
     hold_seconds = max(1, 1.5 * control_steps[0])
     assert hold_seconds + 0.1 < 8, ("Control workload leaves insufficient time to measure backpressure", hold_seconds)
-    # Require the first read well before the full measured remap step could fit after disconnection.
+    # Require the first read well before the full measured first step could fit after disconnection.
     first_read_limit = control_steps[0] / 4
     with observe(binary, directory, required_tools=(*STORAGE_TOOLS, TOOL), environment=archives.environment) as game:
         zero = start(game, refinement=0, count=SHORT_STEP_COUNT)
@@ -132,7 +116,7 @@ def slow_reader(binary, directory, archives, checkpoints, states, diagnostic, co
             game.client.identifier += 1
             game.client.send({"id": game.client.identifier, "method": "tools/call",
                               "params": {"name": TOOL, "arguments": {"previous": cursor(zero)}}})
-        # Leave the single client's response queue unread across the initial refinement.
+        # Leave the single client's response queue unread across the first physical step.
         time.sleep(0.1)
         buffered = connection.recv(1024 * 1024, socket.MSG_PEEK)
         time.sleep(hold_seconds)
