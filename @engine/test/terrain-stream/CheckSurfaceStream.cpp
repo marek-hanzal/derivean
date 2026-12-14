@@ -24,7 +24,7 @@ terrainDetail::Coverage coverage(double position, std::uint64_t revision, double
 void sameTile(const SurfaceTile& retained, const SurfaceTile& fresh) {
     const auto cell = [](const auto& value) {
         return std::tie(value.offsetX, value.offsetY, value.offsetZ, value.exposedFaces, value.firstExposure,
-                        value.exposureCount);
+                        value.exposureCount, value.volumePointPlusOne);
     };
     const auto exposure = [](const auto& value) {
         return std::tie(value.point, value.areaSquareMeters);
@@ -35,6 +35,35 @@ void sameTile(const SurfaceTile& retained, const SurfaceTile& fresh) {
             std::ranges::equal(retained.geometry->exposures, fresh.geometry->exposures, std::ranges::equal_to{},
                                exposure, exposure),
         "rebound surface mask, area or material index diverged from a cold tile");
+}
+
+void checkReordered(const SurfaceTile& original, const SurfaceTile& reordered) {
+    const auto& before = *original.geometry;
+    const auto& after = *reordered.geometry;
+    require(reordered.faceCount == original.faceCount && !before.exposures.empty() &&
+                before.exposures.size() == after.exposures.size() && before.cells.size() == after.cells.size(),
+            "reordering the bodies changed the control geometry");
+    const auto sameVolume = [&](std::size_t prior, std::size_t current) {
+        return prior != current && original.source.matter->fields->extents.at(prior).cornersMeters ==
+                                       reordered.source.matter->fields->extents.at(current).cornersMeters;
+    };
+    for (std::size_t index = 0; index < before.exposures.size(); ++index) {
+        require(sameVolume(before.exposures[index].point, after.exposures[index].point),
+                "the rebuilt tile selected the wrong exposure after reordering");
+    }
+    std::size_t known = 0;
+    for (std::size_t index = 0; index < before.cells.size(); ++index) {
+        const auto prior = before.cells[index].volumePointPlusOne;
+        const auto current = after.cells[index].volumePointPlusOne;
+        if (prior == 0) {
+            require(current == 0, "an ambiguous cell gained a unique owner after reordering");
+        } else {
+            require(current && sameVolume(prior - 1, current - 1),
+                    "the rebuilt tile retained the old volume owner after reordering");
+            ++known;
+        }
+    }
+    require(known > 0, "the owner control had no uniquely occupied cell");
 }
 
 void checkRemoteMotion() {
@@ -67,18 +96,7 @@ void checkRemoteMotion() {
                 "moving the complete plane retained a stale wall");
         require(!terrainStream::reuseSurface(previous, lower, reordered.source),
                 "equal geometry and temperature hid a change in source ordinals");
-        const auto reboundOrder = checked(terrainDetail::buildSurfaceTile(reordered, lower));
-        require(reboundOrder.faceCount == tile->faceCount && !tile->geometry->exposures.empty() &&
-                    tile->geometry->exposures.size() == reboundOrder.geometry->exposures.size(),
-                "reordering the bodies changed the control geometry");
-        for (std::size_t index = 0; index < tile->geometry->exposures.size(); ++index) {
-            const auto prior = tile->geometry->exposures[index].point;
-            const auto currentPoint = reboundOrder.geometry->exposures[index].point;
-            require(prior != currentPoint &&
-                        initial.source.matter->fields->extents.at(prior).cornersMeters ==
-                            reordered.source.matter->fields->extents.at(currentPoint).cornersMeters,
-                    "the rebuilt tile selected the wrong source after reordering");
-        }
+        checkReordered(*tile, checked(terrainDetail::buildSurfaceTile(reordered, lower)));
     }
     std::printf("[flight-stream] remote 1 m motion | %zu faces | %zu of 8 shared tile payloads\n", current.faceCount,
                 shared);
