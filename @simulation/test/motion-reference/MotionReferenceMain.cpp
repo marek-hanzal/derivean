@@ -26,9 +26,25 @@ void compareSphereRuns(double multiplier) {
     const SphereInventory inventory{0, 2, multiplier, {}};
     const auto original = followSphere(inventory, coarseLimitSeconds, intervals);
     checkSphere(original, inventory);
-    const auto refined = followSphere(inventory, longestSubstepSeconds(original) / 2, intervals);
+    const double refinedLimitSeconds = longestSubstepSeconds(original) / 2;
+    const auto refined = followSphere(inventory, refinedLimitSeconds, intervals);
     checkSphere(refined, inventory);
     compareTrajectories(original, refined, false);
+    if (multiplier == 1) {
+        // Keep the accepted first interval partition fixed when varying the spatial mesh.
+        const auto& baseline = refined.at(1).state.report;
+        for (const auto& mesh : {SphereInventory{0, 4, 1, {}}, SphereInventory{1, 2, 1, {}}}) {
+            const auto refinedMesh = followSphere(mesh, refinedLimitSeconds, 1);
+            const auto& report = refinedMesh.at(1).state.report;
+            if (baseline.shortestSubstepSeconds != baseline.longestSubstepSeconds ||
+                report.substeps != baseline.substeps ||
+                report.shortestSubstepSeconds != baseline.shortestSubstepSeconds ||
+                report.longestSubstepSeconds != baseline.longestSubstepSeconds) {
+                throw std::runtime_error("Time partition changed during the sphere mesh comparison");
+            }
+            checkSphere(refinedMesh, mesh);
+        }
+    }
     auto translated = inventory;
     translated.velocityMetersPerSecond = {128, -96, 64};
     const auto moving = followSphere(translated, coarseLimitSeconds, intervals);
@@ -44,10 +60,6 @@ int main() try {
     for (double multiplier : {1., 0.9, 1.1}) {
         checkExactSolution(multiplier);
         compareSphereRuns(multiplier);
-    }
-    // Vary the radial and angular partition independently at fixed time and pressure.
-    for (const auto& inventory : {SphereInventory{0, 4, 1, {}}, SphereInventory{1, 2, 1, {}}}) {
-        checkSphere(followSphere(inventory, 150, 1), inventory);
     }
     return 0;
 } catch (const std::exception& error) {

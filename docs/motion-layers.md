@@ -1,0 +1,67 @@
+# Mechanical transfer and separation of two layers
+
+The [layer checks](../@simulation/test/motion-reference-layers/MotionLayers.cpp) run first in the standalone `simulation-motion-reference` target. From the repository root on macOS, build and run it with
+
+```sh
+mise -C @simulation run configure
+(
+  cd @simulation
+  XMAKE_CONFIGDIR="$PWD/../.out/simulation/xmake" xmake build --yes -j2 simulation-motion-reference
+)
+.out/simulation/simulation-motion-reference
+```
+
+The target continues with the sphere checks. These are deterministic local inputs in metres, kilograms and seconds. No seed, display, run controls or planetary clock enter the fixture.
+
+## A round trip at one physical instant
+
+Start from [S01's separated layers](../@simulation/test/matter/ControlVolumes.hpp) at revision 474. Both occupy the same 1 m index cell. Each square slab has a 1 m² base, thickness 0.25 m, mass 750 kg (600 and 150 kg by component) and six tetrahedra. Heights are [0, 0.25] and [0.75, 1] m. The two internal energies are 2 and 3 MJ. Use the fixed system centre (0.5, 0.5, 0.5) m for moments. The gap is 0.5 m and the centroid separation is 0.75 m.
+
+[Transfer](../@simulation/src/planet-motion-field/fn/StoreMotion.cpp) reads the mechanical corner velocities and writes the conserved fields on the original corners with no work. Require a new field allocation at the same revision, identical component entries and internal joules per owner, and identical positions. [Mechanical connectivity](../@simulation/src/planet-motion-mesh/fn/ConnectMotion.cpp) must recover two separate connected layers with the prescribed velocities at every corner. Repeat after [refining](material-refinement.md) all six lower tetrahedra along the common body diagonal. The lower layer has twelve owners and the upper still has six.
+
+[Independent integration](../@simulation/test/motion-reference-layers/LayerTotals.cpp) reads stored S01 traces before and after transfer. Let `m` be one tetrahedron's mass, `rᵢ` a corner relative to the system centre, and `vᵢ` the local velocity. With uniform total density the mean barycentric products are 1/10 on the diagonal and 1/20 elsewhere, by [Powell and Abel, Eq. 3.3](credits.md#geometry-and-numerical-methods). Thus
+
+- `P = m Σvᵢ / 4` in kg·m/s.
+- `L = m ((Σrᵢ) × (Σvᵢ) + Σ(rᵢ × vᵢ)) / 20` in kg·m²/s.
+- `K = m (|Σvᵢ|² + Σ|vᵢ|²) / 40` in J.
+
+[The rigid-body references](credits.md#geometry-and-numerical-methods) are Peraire and Widnall, Eq. 2 and the following velocity relation, and Peacock and Hadjiconstantinou, p. 6. The square gives `Izz = 750 (1² + 1²) / 12 = 125 kg·m²` per layer. At 4 rad/s the combined spin is 1,000 kg·m²/s and its energy is 2,000 J. The common translation (3, −4, 1) m/s adds 19,500 J. For translated rotation, the component densities also have opposite X slopes ±120 kg/m⁴ and the energy density has a Y slope of 600 J/m⁴. These slopes pass through the original means at the slab centre. Check each trace separately. The total density remains 3,000 kg/m³. Varying total density would require a different kinetic integral.
+
+| Lower and upper initial motion | Gap rate (m/s) | Pair kinetic energy (J) | Pair angular momentum (kg·m²/s) |
+| --- | ---: | ---: | --- |
+| −2 and +2 m/s along Z | 4 | 3,000 | (0, 0, 0) |
+| +2 and −2 m/s along Z | −4 | 3,000 | (0, 0, 0) |
+| −2 and +2 m/s along X | 0 | 3,000 | (0, 1,125, 0) |
+| +2 and −2 m/s along X | 0 | 3,000 | (0, −1,125, 0) |
+| Common translation | 0 | 19,500 | (0, 0, 0) |
+| Rotation | 0 | 2,000 | (0, 0, 1,000) |
+| Translation and rotation | 0 | 21,500 | (0, 0, 1,000) |
+
+The two opposite drifts each carry 1,500 kg·m/s. Their tangential moment is the signed product of that magnitude and the 0.75 m lever arm. The [S10 inputs](https://github.com/marek-hanzal/derivean/issues/474) and [S09i comparison](spatial-interaction.md#downstream-contracts) give all seven checks. On macOS arm64 with Apple Clang 21, the 14 transfer cases gave zero measured maximum corner speed error, zero kinetic error and zero owner heating, including the refined cases.
+
+## Contact and free surfaces
+
+[The contact controls](../@simulation/test/motion-reference-layers/LayerDynamics.cpp) present linear trajectories directly to `firstMotionContact`. At 4 m/s closure, the first touch is 0.125 s after the start, one third of a 0.375 s sweep. At its end the layers have exchanged places and are again disjoint. A 0.0625 s sweep falls short. Initially touching layers moving apart must remain free. A second sweep moves the face with vertices (0, 0, 1), (1, 0, 1), (0, 1, 1) m down by 4 m towards its match at Z = 0. Expect fraction 1/4, centroid (1/3, 1/3, 0) m and normal +Z from below.
+
+For the time-dependent check, call `advanceMotion` with [the sphere's test gas](../@simulation/test/motion-reference/ReferenceGas.cpp). Use `p = (γ − 1) U/V` and `c² = γp/ρ` at γ = 5/3, following [Mullen, Hanawa and Gammie, §4 and §4.2 following Eq. 87](credits.md#isolated-gravitational-field). Divide the initial energies by 1,024 to give acoustic speeds of about 1.70 and 2.08 m/s, comparable to each 2 m/s approach speed. Swap the upper component masses to detect layer exchange. This is a mechanical check of a synthetic compressible fluid. It supplies no calibration or validation of condensed material, shock structure or a coefficient of restitution.
+
+With the 0.5 m gap, advance 1/1,024 s. Pressure can drive expansion, but its net impulse over each complete layer must vanish. Only gravity can change its total momentum. The [isolated Newtonian kernel](gravity.md#point-query) contributes `G Δz / r³` per mass product. With vertical separation above 0.49 m and distance below 2 m, the vertical impulse towards the other layer lies between `G 750² Δt × 0.49/8` and `G 750² Δt / 0.49²` in N·s with lengths in metres. This coarse bound checks direction and magnitude independently of the S05 integration. [CODATA](credits.md#physical-constants-and-blackbody-color) supplies the central value of G for both.
+
+Run two impact sequences. Start the first in exact contact with incoming velocities and advance twice by 1/8,192 s. Start the second with a 1/1,024 m gap. Advance 1/8,192 s, then 1/4,096 s, then 1/8,192 s, always from the preceding result. Check the approach before impact, reopening and continued separation. The wide sweeps isolate collision detection from the dynamics. The shorter runs check integrated response.
+
+## Measuring a deformed gap
+
+The layer surfaces can tilt or bend. Their height ranges can overlap at different horizontal coordinates while the actual gap is positive. [The independent distance check](../@simulation/test/motion-reference-layers/LayerClearance.cpp) brackets the distance for all 36 cross-layer tetrahedron pairs. The minimum of the lower bounds and the minimum of the upper bounds enclose the gap. It also checks that the two mass centres stay on their original sides.
+
+- For each pair, the largest interval separation on unit axes bounds the distance from below. Use both sets of face normals and the cross products of edge directions, as in [Eberly, §§2 and 4, Eqs. 1–2 and Listing 2](credits.md#geometry-and-numerical-methods).
+- Any two occupied points give an upper bound. Test all corner pairs. For skew edges `a + s u` and `b + t v`, set `d = b − a` and `n = u × v`. The perpendicular segment satisfies `d + t v − s u` parallel to `n`. Crossing with each edge and taking the dot product with `n` gives `s = (d × v) · n / |n|²` and `t = (d × u) · n / |n|²`. Use the actual interpolated points only for parameters in [0,1]. An ill-conditioned parameter can lose a candidate, but every accepted pair still lies on the segments within interpolation roundoff.
+- For a close vertex facing a triangle or edge, [the S01 exact sphere predicate](matter-sphere.md) tests whether the opposite tetrahedron reaches within one arithmetic allowance of the lower distance bound. A hit supplies that tighter upper bound. This uses [Eberly's point and triangle distance, §§1–2](credits.md#geometry-and-numerical-methods).
+- Require a strictly positive lower bound after impact and a subsequent lower bound above the previous upper bound, allowing for rounding on both readings. Loose or inconclusive bounds fail this control.
+
+On macOS arm64, the initially touching pair opened to 55.141 µm, then 109.667 µm. In the 0.5 m gap check the measured pressure impulses on the complete layers had magnitudes 0 and 1.57 × 10⁻¹⁵ N·s. The inward gravitational impulse was 3.86683 × 10⁻⁸ N·s per layer and the total energy residual was −1.68 × 10⁻¹³ J.
+
+## Error budgets and limits
+
+Use `512 ε` with binary64 ε = 2⁻⁵², or about 1.14 × 10⁻¹³ relative to the uncancelled scale. The fixture has at most 18 tetrahedra, four traces per owner, a few products per trace and two small sums per moment. The 512 factor leaves room for corner reconstruction and summation on these well-conditioned metre-scale tetrahedra. The speed scale is 8 m/s (the largest prescribed speed is √62 m/s), the arm scale is 1 m, and the total impulse scale is 1,500 kg × 8 m/s. Use the sum of absolute owner impulses for pressure cancellation. These are numerical budgets for the stated fixtures.
+
+Every dynamic interval checks the material source of S05, exact owner-by-owner constituent masses, elapsed time, total momentum, angular momentum and centre of mass. Compare the returned energy changes with independent S01 kinetic and internal integrals and the difference of the two S05 potential energies, each counted once. [Mullen et al., Eqs. 3–6, 9 and 11](credits.md#isolated-gravitational-field) give the balance convention. Use `512 ε × 8,000 J` for arithmetic on the dynamic inventory (3,000 J kinetic and 4,882.8125 J internal at the start), plus the solver's default 0.001 relative tolerance times the largest absolute net energy change for the total residual. S05 supplies the potential values. This check covers their accounting, with force and quadrature accuracy addressed by the [gravity controls](gravity-reference.md).

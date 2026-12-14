@@ -44,7 +44,7 @@ A request already being built keeps its admitted revision until it finishes. The
 | [@render](../@render) | SDL_GPU device, swapchain, shader and pipeline loading, uploads, interface drawing and opaque surfaces. The device allocates depth only on explicit request. The globe uses the same [thermal surfaces](thermal-rendering.md) and section projection library as the separate graphics checks. |
 | [@engine](../@engine) | Planet runs and CPU views, [direct CPU sample execution](#cpu-sample-execution), worker batches, atomic publication and native thread scheduling hints used by the PNG writer. The engine owns native voxel geometry, the asynchronous region stream and read-only Jolt snapshots. The engine tests exercise camera matrices, rays and Jolt type registration. |
 | [@world](../@world) | [Finite material fields, spatial index, point, volume and section queries](matter.md), [surface crossings and heights](surface-height.md), vectors, spherical geometry and error-free summation. |
-| [@simulation](../@simulation) | [Compiled calculation graph](#compiled-calculation-graph), [dimensionless intervals and exact sample time](intervals.md), [physical transfer allocation and balance](#transfer-ownership-and-balances), [material equilibrium](#material-equilibrium), [self-gravity](#self-gravity), [hydrostatic initialization](#hydrostatic-initialization), [motion under pressure and self-gravity](#motion-under-pressure-and-self-gravity), validation and handoff of explicit inventories, standalone split clock, calendars, reference astronomy, geographic coordinates and illumination geometry. Standalone reference calculations remain separate from the game clock. |
+| [@simulation](../@simulation) | [Compiled calculation graph](#compiled-calculation-graph), [dimensionless intervals and exact sample time](intervals.md), [physical transfer allocation and balance](#transfer-ownership-and-balances), [material equilibrium](#material-equilibrium), [self-gravity](#self-gravity), [hydrostatic initialization](#hydrostatic-initialization), [motion under pressure and self-gravity](#motion-under-pressure-and-self-gravity), validation and handoff of explicit inventories, standalone split clock, calendars, reference astronomy, geographic coordinates and illumination geometry. The [stellar source](planetary-light.md) reads the committed game clock. |
 
 ## MCP control
 
@@ -246,7 +246,7 @@ Run `mise run test-engine` for direct, parallel, reverse completion, pause, fail
 
 ## Standalone reference calculations
 
-The CPU tests supply explicit inputs to these calculations. Their reference Earth parameters, split clocks, labels and calendar dates have no authority over game state.
+The CPU tests supply explicit inputs, and the renderer uses the same orbit at the exact elapsed time of its displayed inventory. Their reference Earth parameters, split clocks, labels and calendar dates have no authority over game state.
 
 ### Earth–Sun motion
 

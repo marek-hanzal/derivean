@@ -64,6 +64,32 @@ void checkShells(const SphereSample& first, const SphereInventory& inventory) {
     }
 }
 
+// Independent boundary-cell quadrature. The face radius follows from the sector's volume
+// moment, and the tetrahedron rule matches the barycentric first and second moments.
+double outerPressurePascals(const SphereSample& initial, const SphereInventory& inventory) {
+    const auto& extents = initial.state.matter->fields->extents;
+    const unsigned stride = 3 * inventory.radialLayers - 2;
+    double peak = 0;
+    for (std::size_t point = stride - 1; point < extents.size(); point += stride) {
+        const auto& cell = extents[point];
+        const auto& corners = cell.cornersMeters;
+        const auto sum = addVectors(addVectors(corners[1], corners[2]), corners[3]);
+        double squared = computeVectorLengthSquared(sum);
+        for (unsigned corner = 1; corner < 4; ++corner) {
+            squared += computeVectorLengthSquared(corners[corner]);
+        }
+        const double referenceSquared = squared / 12;
+        const auto center = volumeCentroid(cell);
+        double mean = 0;
+        for (const auto& corner : corners) {
+            const auto offset = scaleVector(subtractVectors(corner, center), 1 / std::sqrt(5.0));
+            mean += (1 - computeVectorLengthSquared(addVectors(center, offset)) / referenceSquared) / 4;
+        }
+        peak = std::max(peak, mean);
+    }
+    return peak * inventory.pressureMultiplier * centralPressurePascals;
+}
+
 void checkInitialAcceleration(const SphereSample& first, double multiplier) {
     const auto& extents = first.state.matter->fields->extents;
     double peakError = 0, peakAcceleration = 0;
@@ -80,6 +106,8 @@ void checkInitialAcceleration(const SphereSample& first, double multiplier) {
     }
     std::printf("initial max |pressure + gravity| %.9g m/s^2 max vector error %.9g m/s^2\n", peakAcceleration,
                 peakError);
+    compare("initial acceleration error", peakError, 0, 0.03 * frequencySquaredPerSecondSquared * initialRadiusMeters,
+            "m/s^2");
 }
 
 void checkEnergies(const SphereReading& reading, const SphereInventory& inventory, const ExactMotion& exact) {
@@ -100,6 +128,7 @@ void checkSphere(const SphereTrajectory& trajectory, const SphereInventory& inve
     const double multiplier = inventory.pressureMultiplier;
     checkShells(initial, inventory);
     checkInitialAcceleration(initial, multiplier);
+    const double initialOuterPascals = outerPressurePascals(initial, inventory);
     double peakRadius = 0, peakSpeed = 0, peakPressure = 0, peakOffset = 0, peakVelocity = 0, peakDistortion = 0,
            peakTransverse = 0;
     for (const auto& sample : trajectory) {
@@ -116,15 +145,13 @@ void checkSphere(const SphereTrajectory& trajectory, const SphereInventory& inve
         peakDistortion = std::max(peakDistortion, profile.deformationMeters);
         peakTransverse = std::max(peakTransverse, profile.transverseSpeedMetersPerSecond);
         std::printf("t=%g s volume errors %.8g m %.8g m/s corner errors %.8g m %.8g m/s "
-                    "mean pressure relative %.8g shape residual %.8g m transverse %.8g m/s "
+                    "mean pressure relative %.8g shape residual %.8g m central %.8g m/s transverse %.8g m/s "
                     "raw surface error %.8g m inner trace %.8g Pa\n",
                     reading.seconds, radiusError, speedError, profile.displacementErrorMeters,
                     profile.velocityErrorMetersPerSecond, profile.relativePressureError, profile.deformationMeters,
-                    profile.transverseSpeedMetersPerSecond, profile.absoluteSurfaceErrorMeters,
-                    profile.boundaryPressurePascals);
-        const double thickness = 1.0 / inventory.radialLayers;
-        const double outerMeanPascals = multiplier * centralPressurePascals * exact.pressureFactor *
-                                        (0.5 * thickness - 0.1 * thickness * thickness);
+                    profile.centralSpeedMetersPerSecond, profile.transverseSpeedMetersPerSecond,
+                    profile.absoluteSurfaceErrorMeters, profile.boundaryPressurePascals);
+        const double outerMeanPascals = initialOuterPascals * exact.pressureFactor;
         compare("one-sided surface pressure", profile.boundaryPressurePascals, outerMeanPascals,
                 (reading.seconds == 0 ? 1e-13 : 0.4) * outerMeanPascals, "Pa");
         checkEnergies(reading, inventory, exact);
@@ -139,7 +166,7 @@ void checkSphere(const SphereTrajectory& trajectory, const SphereInventory& inve
     compare("mean pressure error", peakPressure, 0, 0.4, "fraction");
     compare("departure from uniform expansion", peakDistortion, 0, 0.04 * initialRadiusMeters, "m");
     compare("transverse speed", peakTransverse, 0, 0.025 * velocityScaleMetersPerSecond, "m/s");
-    if (trajectory.size() > 2) {
+    if (multiplier != 1) {
         checkTurn(trajectory, multiplier);
     }
 }

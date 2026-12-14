@@ -39,13 +39,13 @@ or shared edge. Use the CPU ray for numerical measurements.
 
 [Surface emission](thermal-rendering.md#visible-radiance) and exposure
 follow the [S08 comparison](seeded-display.md#what-the-colors-measure).
-The grey emissivity is 0.5. The strongest channel has half response at
-100,000 W/(m² sr). Daylight adds the fixed test light from −X at
-600,000 W/m² per channel at normal incidence. Switching it off leaves
-only thermal emission. Both are display assumptions. The lamp omits
-cast shadows, interreflection and specular reflections. Neither view
-transfers energy. Similar exposed temperatures can quantize to a
-uniform color across a faceted body.
+The grey emissivity is 0.5. The ordinary globe takes its
+[stellar direction, flux and disc](planetary-light.md) from the displayed
+sample. The actual boundary occludes the disc. Direct reflection uses
+the same dual exposure as local voxels. Switching daylight off leaves
+only thermal emission with half-response 100,000 W/(m² sr). Neither
+view transfers energy. The fixed comparison lamp remains in optical
+tests only.
 
 The desktop retains the prepared triangles for an unchanged frame.
 On rotation or resize it reuses boundary triangles by S01 field identity

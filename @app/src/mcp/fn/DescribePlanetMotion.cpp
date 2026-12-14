@@ -3,7 +3,6 @@
 #include "mcp/fn/DescribePlanetBoundary.hpp"
 #include "mcp/fn/DescribeReading.hpp"
 #include "planet-diagnostics/fn/ReadPlanetMotion.hpp"
-#include "planet-run/fn/DescribeRevision.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include <cmath>
 
@@ -101,22 +100,16 @@ nlohmann::json describeInstantMotion(const Snapshot& snapshot) {
 }
 
 nlohmann::json describeIntervalMotion(const Snapshot& snapshot) {
-    if (!snapshot.lastInterval || snapshot.lastInterval->after != engine::planetRun::describeRevision(snapshot) ||
-        !snapshot.motion || snapshot.motion->substeps == 0) {
-        return unavailableDiagnostic("noConfirmedMotion");
+    const auto duration = engine::planetDiagnostics::readMotionDuration(snapshot);
+    if (!duration) {
+        return unavailableDiagnostic(duration.error());
     }
     const auto& report = *snapshot.motion;
     const auto& interval = *snapshot.lastInterval;
-    const auto duration = interval.after.time.elapsedSeconds - interval.before.time.elapsedSeconds;
-    if (duration <= 0 || !std::isfinite(report.elapsedSeconds) || !(report.elapsedSeconds > 0) ||
-        !std::isfinite(report.longestSubstepSeconds) || !(report.shortestSubstepSeconds > 0) ||
-        report.longestSubstepSeconds < report.shortestSubstepSeconds || !std::isfinite(report.maximumRelativeError)) {
-        return unavailableDiagnostic("invalidMotionCoverage");
-    }
     const auto& shift = interval.centerOfMassDisplacementMeters;
     return {{"availability", "available"},
             {"scope", "committedRootMotion"},
-            {"durationSeconds", duration.str()},
+            {"durationSeconds", duration->str()},
             {"coveredSeconds", report.elapsedSeconds},
             {"substeps", std::to_string(report.substeps)},
             {"rejectedSubsteps", std::to_string(report.rejectedSubsteps)},
@@ -130,16 +123,12 @@ nlohmann::json describeIntervalMotion(const Snapshot& snapshot) {
 }
 
 nlohmann::json describeOwnerWork(const Snapshot& snapshot, std::size_t point) {
+    const auto work = engine::planetDiagnostics::readOwnerWork(snapshot, point);
+    if (!work) {
+        return unavailableDiagnostic(work.error());
+    }
     const auto& interval = snapshot.lastInterval;
-    if (!interval || interval->after != engine::planetRun::describeRevision(snapshot) || !snapshot.motion ||
-        snapshot.motion->substeps == 0) {
-        return unavailableDiagnostic("noConfirmedMotion");
-    }
-    const auto& work = snapshot.motion->work;
-    if (work.size() != snapshot.sample->matter->fields->extents.size() || point >= work.size()) {
-        return unavailableDiagnostic("incompleteOwnerWork");
-    }
-    auto data = describeIntegrals(work[point]);
+    auto data = describeIntegrals(*work);
     data["scope"] = "committedMaterialOwner";
     data["point"] = point;
     data["start"] = describeBoundary(interval->before);
