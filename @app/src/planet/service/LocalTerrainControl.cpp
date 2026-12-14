@@ -1,5 +1,6 @@
 #include "planet/service/LocalTerrainControl.hpp"
 
+#include "planet/fn/LocalTerrainLighting.hpp"
 #include "voxel-stream/fn/RegionCoordinates.hpp"
 #include "voxel-stream/fn/Source.hpp"
 #include "voxel-view/fn/VoxelView.hpp"
@@ -196,14 +197,20 @@ void LocalTerrainControl::publish(const Snapshot& snapshot, std::string projecti
     frame->daylight = daylight_;
     frame->terrain = terrain;
     frame->projection = projection;
-    if (!daylight_) {
-        frame->lighting.irradianceWattsPerSquareMeter = 0;
-    }
-    if (covered) {
-        frame->appearance = completeAppearance_.terrain;
-        frame->appearanceMilliseconds = completeAppearance_.milliseconds;
-        frame->selection = selection_;
-        frame->reading = reading_;
+    if (projection) {
+        const auto lighting = localTerrainLighting(*boundary, *projection, daylight_);
+        if (!lighting) {
+            frame->phase = LocalTerrainPhase::failed;
+            projectionError = lighting.error();
+        } else {
+            frame->lighting = *lighting;
+        }
+        if (covered && lighting) {
+            frame->appearance = completeAppearance_.terrain;
+            frame->appearanceMilliseconds = completeAppearance_.milliseconds;
+            frame->selection = selection_;
+            frame->reading = reading_;
+        }
     }
     frame->error = std::move(projectionError);
     frame_ = std::move(frame);
