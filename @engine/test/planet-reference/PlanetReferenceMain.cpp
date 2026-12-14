@@ -1,5 +1,6 @@
 #include "Evolution.hpp"
 #include "Projection.hpp"
+#include "hydrostatic-balance/fn/PressureForces.hpp"
 #include "initial-planet/fn/InitializePlanet.hpp"
 #include "planet-run/fn/ComputeBoundary.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
