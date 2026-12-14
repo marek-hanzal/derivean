@@ -16,8 +16,8 @@ std::expected<void, std::string> checkComponentFlux(const AffineFluxChange& cont
     const auto initialGradient = world::exactMaterialFieldPosition(gradient);
     const world::ExactMaterialFieldNumber finalMean =
         (world::rationalCoordinate(mass) + contribution.amount) / basis.geometry.volumeCubicMeters;
-    // The start is valid and the rates on this slice are constant. The exact final
-    // corner densities enclose the entire affine field in space and time.
+    // Along a constant-rate slice each corner is affine in time. Together
+    // with the preceding boundary these densities bound the entire slice.
     for (const auto& corner : basis.cornerOffsets) {
         if (finalMean + world::faceDotProduct(initialGradient, corner) +
                 world::faceDotProduct(contribution.gradient, corner) <

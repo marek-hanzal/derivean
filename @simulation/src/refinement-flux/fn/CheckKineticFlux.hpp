@@ -1,16 +1,14 @@
 #pragma once
-#include "matter/schema/MaterialPointInput.hpp"
-#include "refinement-flux/schema/AffineFluxChange.hpp"
+#include "matter-field/schema/ExactMaterialFieldGeometry.hpp"
 #include "refinement-flux/schema/FluxEnclosure.hpp"
-#include "refinement-flux/schema/RefinementFluxBasis.hpp"
+#include "refinement-flux/schema/FluxKineticState.hpp"
 #include <expected>
-#include <optional>
 #include <string>
 
 namespace derivean::simulation::transfer::detail {
-[[nodiscard]] std::expected<void, std::string> checkKineticFlux(const world::MaterialPointInput& before,
-                                                                const world::MaterialPointInput& after,
-                                                                const RefinementFluxBasis& basis,
-                                                                const AffineFluxChange& kineticEnergy,
-                                                                std::optional<FluxEnclosure>& previousEnergy);
+[[nodiscard]] FluxEnclosure encloseKineticFlux(const FluxKineticState& state,
+                                               const world::ExactMaterialFieldNumber& volume);
+[[nodiscard]] std::expected<void, std::string> checkKineticFlux(
+    const FluxEnclosure& before, const FluxEnclosure& after, const world::ExactMaterialFieldNumber& expectedChange,
+    const world::ExactMaterialFieldNumber& absoluteContributions);
 } // namespace derivean::simulation::transfer::detail
