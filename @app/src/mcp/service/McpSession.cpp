@@ -17,9 +17,12 @@ nlohmann::json McpSession::capture(const PresentedFrame& frame) {
     auto metadata = archive.save(frame, socket.privateDirectory());
     // Copy the submitted identity before another frame or a worker publication can change the live readings.
     if (!metadata.is_null()) {
-        const auto& planet = frame.identity()->planet;
-        if (planet && planet->status.phase != engine::planetRun::Phase::empty) {
-            metadata.update(describePlanetFrame(*planet));
+        const auto& identity = *frame.identity();
+        if (identity.planet && identity.planet->status.phase != engine::planetRun::Phase::empty) {
+            metadata.update(describePlanetFrame(*identity.planet, identity.frameNumber));
+            if (identity.planet->localTerrain && identity.frameMilliseconds) {
+                metadata["localTerrain"]["frameMilliseconds"] = *identity.frameMilliseconds;
+            }
         }
     }
     return metadata;

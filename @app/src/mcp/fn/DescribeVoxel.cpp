@@ -66,9 +66,13 @@ nlohmann::json describeVoxel(const LocalTerrainFrame* local, voxelGrid::VoxelInd
     if (found != terrain.regions.end()) {
         const auto& geometry = *found->product->geometry;
         if (const auto* voxel = voxelGrid::findVoxel(geometry, index)) {
-            return describeOccupiedVoxel(geometry, *voxel, local->snapshot->material);
+            data = describeOccupiedVoxel(geometry, *voxel, local->snapshot->material);
+        } else {
+            data["status"] = "empty";
         }
-        data["status"] = "empty";
+        const auto region = found->coordinate;
+        data["regionCoordinates"] = {std::to_string(region.coordinateX), std::to_string(region.coordinateY),
+                                     std::to_string(region.coordinateZ)};
     }
     return data;
 }

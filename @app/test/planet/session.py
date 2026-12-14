@@ -93,7 +93,7 @@ class Session:
                 roundTripSeconds=self.last_reply - sent,
             )
         self.last_state = result if tool == "game_get_state" else None
-        if result.get("worldAvailable") and tool not in ("game_screenshot", "game_query"):
+        if result.get("worldAvailable") and tool not in ("game_screenshot", "game_query", "game_query_local"):
             check_inventory(result, self.metrics.setdefault("inventory", {}))
         return result
 
