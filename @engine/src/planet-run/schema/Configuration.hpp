@@ -1,4 +1,5 @@
 #pragma once
+#include "initial-mixing-regions/schema/Settings.hpp"
 #include <cstdint>
 
 namespace derivean::engine::planetRun {
@@ -7,6 +8,7 @@ struct Configuration {
     unsigned surfaceRefinements = 1;
     std::uint64_t stepCount = 8;
     std::uint64_t targetStep = 0;
+    double mixingAmplitude = simulation::initialMixing::Settings{}.amplitude;
 
     bool operator==(const Configuration&) const = default;
 };
