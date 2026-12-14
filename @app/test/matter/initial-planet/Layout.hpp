@@ -5,7 +5,7 @@
 
 namespace derivean::application::test::initialPlanet {
 // An opaque grey test surface. See docs/initial-rendering.md for the lighting and sensitivity check.
-inline constexpr render::ThermalLighting lighting{0.5, 200000, {-1, 0, 0}, 32000};
+inline constexpr render::ThermalLighting lighting{0.5, 600000, {-1, 0, 0}, 100000};
 inline constexpr int surfaceColumn = 170;
 inline constexpr int nightColumn = 450;
 inline constexpr int sectionColumn = 730;

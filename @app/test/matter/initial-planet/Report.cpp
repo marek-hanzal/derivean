@@ -6,9 +6,11 @@
 #include "Panel.hpp"
 #include "calculation-acceptance/Expect.hpp"
 #include "hydrostatic-geometry/constant/LayerVolumeTolerance.hpp"
+#include "initial-planet/ControlInputs.hpp"
 #include "initial-planet/fn/InitializePlanet.hpp"
 #include "section/fn/ProjectThermalSurface.hpp"
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 
 namespace derivean::application::test {
@@ -19,11 +21,16 @@ using engine::test::require;
 using gravity::checked;
 using Clock = std::chrono::steady_clock;
 
-std::array<engine::initialPlanet::Initialization, 2> initializePair(unsigned surfaceRefinements) {
+std::array<engine::initialPlanet::Initialization, 2> initializePair(unsigned surfaceRefinements,
+                                                                    std::optional<double> originalMassFactor) {
     require(surfaceRefinements == 1 || surfaceRefinements == 2, "S07 expected one or two refinements");
-    constexpr std::size_t shellCount = 4;
+    using simulation::test::initialControls::shellCount;
     const double limit = surfaceRefinements == 1 ? 1.0 / 6 : 1.0 / 12;
-    std::array<simulation::initialPlanet::Parameters, 2> controls{};
+    simulation::initialPlanet::Parameters baseline{};
+    if (originalMassFactor) {
+        baseline.massKilograms = simulation::test::initialControls::original.massKilograms * *originalMassFactor;
+    }
+    std::array controls{baseline, baseline};
     controls.back().potentialTemperatureKelvin += 100;
     std::array<engine::initialPlanet::Initialization, 2> bodies{};
     std::array<std::string, 2> errors;
@@ -92,19 +99,21 @@ void comparePanels(const Panel& reference, const Panel& warmer) {
 } // namespace
 } // namespace initialPlanet
 
-bool saveInitialPlanetReport(const char* destination, unsigned surfaceRefinements) {
+bool saveInitialPlanetReport(const char* destination, unsigned surfaceRefinements,
+                             std::optional<double> originalMassFactor) {
     using namespace initialPlanet;
     const auto start = Clock::now();
-    auto [reference, warmer] = initializePair(surfaceRefinements);
+    auto [reference, warmer] = initializePair(surfaceRefinements, originalMassFactor);
     const auto initialized = Clock::now();
-    const double scale = hydrostatic::commonMetersPerPixel(reference.planet, warmer.planet);
+    // Five-kilometre increments keep the diagnostic cameras fixed across angular refinements.
+    const double scale = 5000 * std::ceil(hydrostatic::commonMetersPerPixel(reference.planet, warmer.planet) / 5000);
     std::puts(std::format("S07 pair | {} refinements, {:.3f} s initialization, {} m/pixel", surfaceRefinements,
                           std::chrono::duration<double>(initialized - start).count(), scale)
                   .c_str());
     const std::array panels{inspect(std::move(reference), scale), inspect(std::move(warmer), scale)};
     comparePanels(panels.front(), panels.back());
     SectionImage image;
-    image.labels = labelsForPair(panels, scale);
+    image.labels = labelsForPair(panels, scale, originalMassFactor);
     for (std::size_t index = 0; index < panels.size(); ++index) {
         addViews(image, panels[index], index, scale);
     }
