@@ -1,4 +1,4 @@
-#include "material-geometry/fn/IntegrateVolumeFaces.hpp"
+#include "material-geometry/fn/IntegrateVolumeMoments.hpp"
 #include "material-geometry/schema/ExactIntersectionVertex.hpp"
 #include "material-geometry/schema/ExactPosition.hpp"
 #include "material-geometry/schema/ExactVolumeMoments.hpp"
@@ -64,7 +64,49 @@ void sortFace(std::span<const ExactPosition*> face, std::size_t droppedAxis) {
                ((*left)[vertical] - origin[vertical]) * ((*right)[horizontal] - origin[horizontal]);
     });
 }
+
+void mirrorSecondMoment(ExactVolumeMoments& moments) {
+    auto& secondMoment = moments.secondMomentMetersToFifth;
+    for (std::size_t row = 1; row < secondMoment.size(); ++row) {
+        for (std::size_t column = 0; column < row; ++column) {
+            secondMoment[row][column] = secondMoment[column][row];
+        }
+    }
+}
 } // namespace
+
+ExactVolumeMoments integrateTetrahedronMoments(const std::array<ExactPosition, 4>& vertices) {
+    ExactVolumeMoments moments{};
+    accumulateTetrahedron(moments, vertices[0], vertices[1], vertices[2], vertices[3]);
+    mirrorSecondMoment(moments);
+    return moments;
+}
+
+ExactVolumeMoments integrateBoxMoments(const ExactPosition& lower, const ExactPosition& upper) {
+    ExactVolumeMoments moments{};
+    const auto width = offsetFrom(upper, lower);
+    moments.volumeCubicMeters = width[0] * width[1] * width[2];
+    if (moments.volumeCubicMeters == 0) {
+        return moments;
+    }
+    const auto& volume = moments.volumeCubicMeters;
+    ExactPosition center;
+    for (std::size_t axis = 0; axis < center.size(); ++axis) {
+        center[axis] = (lower[axis] + upper[axis]) / 2;
+        moments.firstMomentMetersToFourth[axis] = volume * center[axis];
+    }
+    // Products on separate axes factor. On one axis, integrate the squared
+    // displacement from the center and add the squared center coordinate.
+    for (std::size_t row = 0; row < center.size(); ++row) {
+        auto& secondMoment = moments.secondMomentMetersToFifth[row];
+        for (std::size_t column = row + 1; column < center.size(); ++column) {
+            secondMoment[column] = volume * center[row] * center[column];
+        }
+        secondMoment[row] = volume * (center[row] * center[row] + width[row] * width[row] / 12);
+    }
+    mirrorSecondMoment(moments);
+    return moments;
+}
 
 ExactVolumeMoments integrateVolumeFaces(std::span<const ExactIntersectionVertex> vertices,
                                         std::span<const std::size_t> droppedAxes) {
@@ -97,11 +139,7 @@ ExactVolumeMoments integrateVolumeFaces(std::span<const ExactIntersectionVertex>
             accumulateTetrahedron(moments, apex.position, *face[0], *face[index - 1], *face[index]);
         }
     }
-    for (std::size_t row = 1; row < moments.secondMomentMetersToFifth.size(); ++row) {
-        for (std::size_t column = 0; column < row; ++column) {
-            moments.secondMomentMetersToFifth[row][column] = moments.secondMomentMetersToFifth[column][row];
-        }
-    }
+    mirrorSecondMoment(moments);
     return moments;
 }
 } // namespace derivean::world
