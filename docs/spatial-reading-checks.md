@@ -35,11 +35,11 @@ The whole box and its opposite halves also check signed internal energy and mome
 
 ## Numeric limits
 
-A uniform tetrahedron with volume 8 m³ carries the smallest negative nonzero binary64 total internal energy. Its local energy density cannot be represented. The point response retains the owner and reports an unresolved sample with a reason, while a full volume query returns the assigned energy and a nearby vacuum point has no owner.
+A uniform tetrahedron with volume 4 m³ carries the smallest negative nonzero binary64 total internal energy. Its local energy density cannot be represented. The point response retains the owner and reports an unresolved sample with a reason, while a full volume query returns the assigned energy and a nearby vacuum point has no owner.
 
 A nearly coplanar homogeneous tetrahedron has a cap with one eighth of its source volume. In both corner orders, the default integral uses analytic normalization and matches the explicit analytic read at 1.9402549011752 × 10⁻¹¹ m³ and 0.375 kg. Opposing signed contributions of ±2¹⁰⁰ preserve a residual of 1 in J and kg·m/s in either inventory order.
 
-A lower eighth in height of the unit simplex keeps 169/512 of each uniform input. A contribution from one smallest subnormal total is too small to represent. Two equal contributions sum to 169/256 of that value and round to the smallest subnormal. This checks output rounding for component mass, negative internal energy and Y momentum. Each source in the momentum fixture has exactly 1 kg, so its aggregate velocity is representable before clipping.
+A lower eighth in height of the unit simplex keeps 169/512 of each uniform input. A contribution from one smallest subnormal total is too small to represent. Two equal contributions sum to 169/256 of that value and round to the smallest subnormal. This checks output rounding for component mass, negative internal energy and Y momentum. Each source in the momentum fixture has exactly 1 kg, so its aggregate velocity is representable before clipping. Separate reflected pairs check nonzero subnormal contributions on both sides. The unequal opposite pair has a nonzero remainder that rounds to zero. The equal pair rounds to one subnormal unit only after summation. A tip crop of normal inputs preserves a one-unit residual that would disappear if the two contributions rounded first.
 
 ## Homogeneous workload
 

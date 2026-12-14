@@ -13,10 +13,13 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <expected>
 #include <format>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace derivean::engine::test::spatialAccuracy::fixtures {
@@ -30,7 +33,7 @@ void checkUnresolvedLocalEnergy() {
     constexpr double internalEnergyJoules = -std::numeric_limits<double>::denorm_min();
     const world::MaterialPointInput input{extent, {{1, 4}}, internalEnergyJoules, {}};
     const auto view = checked(world::makeMatterView(std::span{&input, 1}, peakRevision, layout), "commit energy floor");
-    // Its exact volume is 8 m^3. The negative total is representable, but its local density rounds to zero.
+    // Its exact volume is 4 m^3. The negative total is representable, but its local density rounds to zero.
     const auto point =
         checked(world::readPosition(view, {0.25, 0.25, 0.25}), "occupied point with unrepresentable energy");
     require(point.fields == view->fields && point.material && point.material->point == 0 &&
@@ -42,6 +45,7 @@ void checkUnresolvedLocalEnergy() {
     require(vacuum.fields == view->fields && !vacuum.material && !vacuum.sample && vacuum.reason.empty(),
             "vacuum beside the known owner must remain distinguishable from its unresolved local sample");
     const auto full = checked(world::readVolume(view, {{0, 0, 0}, {3, 4, 2}}), "integrate representable total energy");
+    compare(full.occupiedCubicMeters, 4, 0, "occupied volume of the energy fixture (m^3)");
     compare(full.internalEnergyJoules, internalEnergyJoules, 0, "available total internal energy (J)");
 }
 
@@ -130,6 +134,71 @@ void checkSignedUnderflow(const world::MaterialPointInput& first, double expecte
     verify(checked(world::readVolume(both, subnormalCrop), "production signed subnormal sum"));
 }
 
+void checkNonzeroSubnormalContributions() {
+    struct Crop {
+        const char* name;
+        world::SpaceBox box;
+        double leftTotal;
+        double rightTotal;
+        std::optional<double> roundedTotal;
+        bool joinAtTips = false;
+    };
+
+    constexpr double smallestNormal = std::numeric_limits<double>::min();
+    constexpr std::array cases{
+        // Extents with their bases at X=0 retain 7/8 on the left and 37/64 on the right.
+        // Individually rounding the opposite contributions would hide the nonzero -19/64 subnormal remainder.
+        Crop{"opposite subnormals", {{-0.5, 0, 0}, {0.25, 1, 1}}, -smallestSubnormal, smallestSubnormal, {}},
+        // Each side keeps 37/64. Round the sum of 74/64 units to one unit rather than rounding each to one.
+        Crop{
+            "equal subnormals", {{-0.25, 0, 0}, {0.25, 1, 1}}, smallestSubnormal, smallestSubnormal, smallestSubnormal},
+        // At the tips the fractions are the cubes of the widths. Scaling the smallest normal gives
+        // -4.52197265625 and +5.19921875 subnormal units. Both round to magnitude five before the sum.
+        Crop{"normal inputs clipped to subnormals",
+             {{-0x1.5p-17, 0, 0}, {0x1.6p-17, 1, 1}},
+             -smallestNormal,
+             smallestNormal,
+             smallestSubnormal,
+             true},
+    };
+    for (const auto& crop : cases) {
+        for (const bool isMomentum : {false, true}) {
+            std::array inputs{
+                unitSimplex(0, isMomentum ? 0 : crop.leftTotal, isMomentum ? crop.leftTotal : 0),
+                unitSimplex(0, isMomentum ? 0 : crop.rightTotal, isMomentum ? crop.rightTotal : 0),
+            };
+            if (crop.joinAtTips) {
+                for (auto& corner : inputs[1].extent.cornersMeters) {
+                    corner.coordinateX = 1 - corner.coordinateX;
+                }
+            }
+            inputs[0].extent = inputs[1].extent;
+            for (auto& corner : inputs[0].extent.cornersMeters) {
+                corner.coordinateX = -corner.coordinateX;
+            }
+            const auto view =
+                checked(world::makeMatterView(inputs, peakRevision, layout), "commit reflected unit simplices");
+            const auto quantity = std::format("{} {}", crop.name, isMomentum ? "Y momentum (kg m/s)" : "energy (J)");
+            const auto verify = [&](const std::expected<world::VolumeReading, std::string>& result,
+                                    std::string_view operation) {
+                const auto description = std::format("{} {}", operation, quantity);
+                if (!crop.roundedTotal) {
+                    require(!result && !result.error().empty(),
+                            std::format("{} must report an unrepresentable signed remainder", description));
+                    return;
+                }
+                require(result && result->fields == view->fields && result->contributions.size() == 2,
+                        std::format("{} lost its source or support", description));
+                const double actual =
+                    isMomentum ? result->momentumKilogramMetersPerSecond.coordinateY : result->internalEnergyJoules;
+                compare(actual, *crop.roundedTotal, 0, description);
+            };
+            verify(world::readAnalyticVolume(view, crop.box), "analytic");
+            verify(world::readVolume(view, crop.box), "production");
+        }
+    }
+}
+
 void checkSignedCancellation() {
     constexpr double largeContribution = 0x1p100;
     std::array inputs{unitSimplex(0, largeContribution, largeContribution), unitSimplex(2, 1, 1),
@@ -169,6 +238,7 @@ void checkSpatialReadingNumerics() {
         },
         "signed Y momentum after summing subnormal contributions (kg m/s)");
     checkAccumulatedUnderflow();
+    checkNonzeroSubnormalContributions();
     std::puts("spatial numeric limits | known owner with unresolved energy, signed cancellation, and subnormal sums");
 }
 } // namespace derivean::engine::test::spatialAccuracy::fixtures
