@@ -9,6 +9,7 @@ from argparse import ArgumentParser
 from pathlib import Path
 
 from boundaries import advance, origin, sample, start, wait_for
+from flight_window import capture, check_fullscreen
 from restart_archives import Archives
 from restart_storage import load, save
 from session import observe
@@ -63,21 +64,12 @@ def check_screen(game, camera):
     return central
 
 
-def capture(game, name, camera):
-    frame, color, _ = game.capture(name)
-    local = frame["localTerrain"]
-    assert camera == local["camera"] and frame["viewport"] == camera["viewport"], frame
-    area = frame["viewport"]
-    pixel = color(area["x"] + area["width"] // 2, area["y"] + area["height"] // 2)
-    game.record(capture=name, centerColor=pixel, frameMilliseconds=local["frameMilliseconds"])
-    assert local["frameMilliseconds"] > 0
-    return pixel
-
-
-def orbit(game, state, center, initial):
+def orbit(game, state, center, initial, render):
     # Start on the +X meridian, face north, climb clear of the actual geometry and cross both Z poles.
     pitch = math.asin(math.fsum(a * b for a, b in zip(initial["forward"], initial["outward"])))
     game.call("game_set_local_view", lookRadians=[0, -pitch])
+    if render:
+        capture(game, "horizon", ready(game, state), horizon=True)
     game.call("game_set_local_view", speedDoublings=20)
     game.call("game_set_local_view", flySeconds=[0, 0, 8])
     start_view = ready(game, state)
@@ -109,7 +101,7 @@ def orbit(game, state, center, initial):
     return returned
 
 
-def visit(game, state, render):
+def visit(game, state, render, fullscreen):
     game.reject("game_set_local_view", flight=True)
     globe = game.call("game_set_view", longitudeRadians=0, latitudeRadians=0, screen=CENTER, daylight=False)
     site = game.call("game_query", screen=CENTER)["reading"]
@@ -131,7 +123,9 @@ def visit(game, state, render):
     assert math.dist(central["matter"]["positionMeters"], site["positionMeters"]) < 1e-7, central
     if render:
         assert ready(game, state) == initial
-        assert capture(game, "entry", initial) != (12, 16, 21)
+        capture(game, "entry", initial)
+    if fullscreen:
+        check_fullscreen(game, initial, check_screen)
     for invalid in ({"lookRadians": [1]}, {"flySeconds": [0, 0, 0]}, {"speedDoublings": False},
                     {"flight": True, "enabled": False}, {"panMeters": [1, 1]}):
         game.reject("game_set_local_view", **invalid)
@@ -140,7 +134,7 @@ def visit(game, state, render):
     assert abs(math.dist(initial["eyeMeters"], close["eyeMeters"]) - 0.125) < 1e-8, close
     if render:
         capture(game, "descent", close)
-    returned = orbit(game, state, site["centerOfMassMeters"], close)
+    returned = orbit(game, state, site["centerOfMassMeters"], close, render)
     if render:
         capture(game, "return", returned)
     restored = game.call("game_set_local_view", flight=False)
@@ -153,7 +147,7 @@ def visit(game, state, render):
     ready(game, state)
 
 
-def verify(binary, directory, settings, render, window):
+def verify(binary, directory, settings, render, window, fullscreen):
     with tempfile.TemporaryDirectory(dir=directory) as home:
         archives = Archives(Path(home) / "flight")
         with observe(binary, directory / "control", render=False, environment=archives.environment) as control:
@@ -162,14 +156,20 @@ def verify(binary, directory, settings, render, window):
             after = archive(control, archives, "control-next", advance(control, state, 1))
         with observe(binary, directory / "visit", render=render, window=window, environment=archives.environment) as game:
             state = start(game, **settings)
-            visit(game, state, render)
+            visit(game, state, render, fullscreen)
             compare("flight", before, archive(game, archives, "visited", state))
             advancing = game.call("game_advance", steps=1, **origin(state))
             game.call("game_set_local_view", lookRadians=[0.25, 0.1])
             later = wait_for(game, advancing)
             assert later["revision"] != state["revision"]
-            ready(game, later)
+            initial_direction = ready(game, later)["forward"]
             compare("continuation", after, archive(game, archives, "visited-next", later))
+            running = game.call("game_run_to", targetStep=settings["count"])
+            turned = game.call("game_set_local_view", lookRadians=[0.1, 0.1])
+            finished = wait_for(game, running)
+            final_view = ready(game, finished)
+            assert final_view["forward"] != initial_direction
+            game.record(turnPhase=turned["phase"], turnRevision=turned["revision"], finalRevision=finished["revision"])
             restored, _ = load(game, archives.slots["visited"], state)
             game.reject("game_set_local_view", flySeconds=[0, 0, 1])
             game.call("game_set_view", screen=CENTER)
@@ -187,7 +187,9 @@ if __name__ == "__main__":
     parser.add_argument("--binary", type=Path, default=ROOT / ".out/app/derivean")
     parser.add_argument("--window", action="store_true")
     parser.add_argument("--render", action="store_true")
+    parser.add_argument("--fullscreen", action="store_true", help="Also test a native window fullscreen and back")
     options = parser.parse_args()
     output = Path(tempfile.mkdtemp(prefix="flight-", dir=ROOT / ".out"))
     print(output, flush=True)
-    verify(options.binary.resolve(strict=True), output, SETTINGS, options.render or options.window, options.window)
+    window = options.window or options.fullscreen
+    verify(options.binary.resolve(strict=True), output, SETTINGS, options.render or window, window, options.fullscreen)
