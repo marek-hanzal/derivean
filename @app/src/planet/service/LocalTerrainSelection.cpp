@@ -2,11 +2,43 @@
 
 #include "planet/fn/PlanetSource.hpp"
 #include "planet-view/fn/PlanetView.hpp"
+#include "surface-height/fn/SurfaceHeight.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
 #include "voxel-view/fn/VoxelView.hpp"
-#include "world-vector/fn/Vector3DoubleOperations.hpp"
+#include "voxel-grid/fn/VoxelGrid.hpp"
+#include <algorithm>
 
 namespace derivean::application {
+namespace {
+bool includesAxis(double lower, double position) {
+    return lower <= position && position <= lower + engine::voxelGrid::VoxelEdgeMeters;
+}
+
+std::expected<engine::planetView::Reading, std::string> inspectVoxel(
+    const engine::planetView::Source& source, const engine::voxelView::Ray& ray,
+    const engine::voxelCollision::CollisionContact& contact, world::Vector3Double outwardDirection) {
+    const auto physicalRay = world::readSurfaceRay(source.matter, ray.originMeters, ray.direction);
+    if (!physicalRay) {
+        return std::unexpected(physicalRay.error());
+    }
+    const auto corner = engine::voxelGrid::voxelCornerMeters(contact.voxel);
+    const auto crossing = std::ranges::find_if(physicalRay->crossings, [&](const auto& boundary) {
+        const auto position = boundary.positionMeters;
+        return boundary.distanceMeters <= ray.maximumDistanceMeters &&
+               includesAxis(corner.coordinateX, position.coordinateX) &&
+               includesAxis(corner.coordinateY, position.coordinateY) &&
+               includesAxis(corner.coordinateZ, position.coordinateZ);
+    });
+
+    engine::planetView::Selection site{.positionMeters = contact.positionMeters, .centerDirection = outwardDirection};
+    if (crossing != physicalRay->crossings.end()) {
+        site.positionMeters = crossing->positionMeters;
+        site.surfaceRay = engine::planetView::Ray{ray.originMeters, ray.direction};
+        site.anchorMeters = crossing->positionMeters;
+    }
+    return engine::planetView::inspect(source, site);
+}
+} // namespace
 
 void LocalTerrainControl::clearSelection() {
     selection_.reset();
@@ -25,8 +57,7 @@ LocalTerrainControl::Result LocalTerrainControl::pick(const Frame& frame, double
     if (!ray) {
         return std::unexpected(ray.error());
     }
-    const auto end = world::addVectors(ray->originMeters, world::scaleVector(ray->direction, ray->maximumDistanceMeters));
-    const auto hit = frame->terrain->collision->castRay(ray->originMeters, end);
+    const auto hit = engine::voxelView::pick(*ray, frame->terrain->collision.get()).matter;
     if (hit.status == engine::voxelCollision::CollisionStatus::clear) {
         clearSelection();
         return std::unexpected("No visible voxel at that location.");
@@ -35,9 +66,7 @@ LocalTerrainControl::Result LocalTerrainControl::pick(const Frame& frame, double
         return std::unexpected("The local matter intersection is unavailable.");
     }
 
-    const engine::planetView::Selection site{.positionMeters = hit.contact->positionMeters,
-                                             .centerDirection = camera_->outwardDirection};
-    auto reading = engine::planetView::inspect(planetSource(*frame->snapshot), site);
+    auto reading = inspectVoxel(planetSource(*frame->snapshot), *ray, *hit.contact, camera_->outwardDirection);
     if (!reading) {
         return std::unexpected(reading.error());
     }
