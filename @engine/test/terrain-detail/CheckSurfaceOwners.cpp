@@ -1,5 +1,6 @@
 #include "CheckSurfacePage.hpp"
 #include "SurfaceOwnerControls.hpp"
+#include "terrain-stream/fn/SurfaceReuse.hpp"
 #include <cstdio>
 #include <set>
 #include <tuple>
@@ -8,6 +9,7 @@ namespace derivean::engine::test::terrainChecks {
 void checkSurfaceOwners() {
     const auto coverage = buildOwnerPage();
     const auto& column = *coverage.source.material;
+    terrainStream::SurfaceSet admitted;
     std::set<std::uint32_t> owners;
     const auto opticalInput = [](const auto& state) {
         require(state.components.size() == 1, "unexpected iron mixture");
@@ -19,7 +21,10 @@ void checkSurfaceOwners() {
     std::size_t bound = 0, faces = 0;
     for (const auto lower : ownerTileOrigins) {
         require(terrainDetail::surfacePageOrigin(lower) == voxelGrid::VoxelIndex{}, "owner control spans pages");
-        const auto tile = checked(terrainDetail::buildSurfaceTile(coverage, lower));
+        require(terrainStream::addSurface(admitted, std::make_shared<const terrainDetail::SurfaceTile>(
+                                                        checked(terrainDetail::buildSurfaceTile(coverage, lower)))),
+                "real owner page failed admission");
+        const auto& tile = *admitted.tiles.back();
         bound += terrainDetail::surfaceTextureBound(*tile.geometry);
         faces += tile.faceCount;
         for (const auto& cell : tile.geometry->cells) {
@@ -42,6 +47,8 @@ void checkSurfaceOwners() {
             const bool last = lower == ownerTileOrigins.back();
             const auto stride = terrainDetail::surfaceFaceStrideBytes(bound);
             const auto atlasBytes = terrainDetail::surfaceAtlasBytes(bound);
+            require(admitted.faceBytes == stride * faces && admitted.atlasBytes == atlasBytes,
+                    "incorrect publication charge");
             require(atlasBytes == (last ? 81920 : 73728), "page lost the independent source channel");
             require(bound == (last ? 2049 : 2048) && stride == (last ? 16 : 4),
                     "page failed to widen when the last owner arrived");

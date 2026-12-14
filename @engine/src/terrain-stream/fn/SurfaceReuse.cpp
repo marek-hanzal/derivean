@@ -1,7 +1,6 @@
 #include "terrain-stream/fn/SurfaceReuse.hpp"
 #include "material-geometry/fn/BoxBounds.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
-#include "terrain-stream/constant/SurfaceBudget.hpp"
 #include "voxel-grid/fn/VoxelBoxLayout.hpp"
 #include <algorithm>
 #include <unordered_set>
@@ -81,27 +80,6 @@ std::size_t uniqueSurfaceBytes(std::span<const SurfaceSet* const> sets) {
         }
     }
     return bytes;
-}
-
-bool addSurface(SurfaceSet& set, SurfaceSet::Tile tile, std::size_t preferredHits) {
-    while (set.tiles.size() >= maximumSurfaceTiles || tile->storageBytes > maximumSurfaceBytes - set.storageBytes ||
-           tile->faceCount > maximumSurfaceFaces - set.faceCount) {
-        set.budgetExceeded = true;
-        if (set.reusedCount <= preferredHits) {
-            return false;
-        }
-        // Hits occupy the priority-ordered prefix. Discard its farthest member before sacrificing a
-        // nearer incoming tile. The built suffix is re-sorted by address at publication.
-        auto& farthest = set.tiles[--set.reusedCount];
-        set.storageBytes -= farthest->storageBytes;
-        set.faceCount -= farthest->faceCount;
-        farthest.swap(set.tiles.back());
-        set.tiles.pop_back();
-    }
-    set.storageBytes += tile->storageBytes;
-    set.faceCount += tile->faceCount;
-    set.tiles.push_back(std::move(tile));
-    return true;
 }
 
 std::shared_ptr<const SurfaceSet> sortedSurface(SurfaceSet set) {
