@@ -127,6 +127,43 @@ Projections subdivide(const Projections& projections, bool right) {
     return child;
 }
 
+SearchResult bracketedContact(const CornerPaths& paths, const Projections& projections, double lower, double upper,
+                              bool strict) {
+    if (!separated(projections, Portion::end, strict)) {
+        return locate(paths, projections, lower, upper);
+    }
+    // A grazing instant can lie strictly between adjacent binary64 times. Certify the
+    // rational secant by proving separation before it and exact closed contact there.
+    if (strict) {
+        for (const auto& axis : projections) {
+            const int direction = separation(axis, Portion::start, true);
+            if (direction == 0) {
+                continue;
+            }
+            auto event = contactLocation(paths, axis, direction, lower, upper);
+            if (!event || event->secondOffsetMeters != ExactPosition{}) {
+                continue;
+            }
+            const boost::multiprecision::cpp_rational local = (event->sampleFraction - rationalCoordinate(lower)) /
+                                                              (rationalCoordinate(upper) - rationalCoordinate(lower));
+            auto prefix = projections;
+            for (auto& projection : prefix) {
+                for (auto& entry : projection.distances) {
+                    entry.second = prefixInterval(entry.second, local);
+                }
+            }
+            if (!separated(prefix, Portion::end, true) &&
+                std::ranges::any_of(prefix, [](const AxisProjection& projection) {
+                    return separation(projection, Portion::start, true) != 0 &&
+                           separation(projection, Portion::throughout, false) != 0;
+                })) {
+                return event;
+            }
+        }
+    }
+    return std::unexpected("contact chronology unresolved within one binary64 spacing");
+}
+
 SearchResult search(const CornerPaths& paths, const Projections& projections, double lower, double upper, bool strict,
                     unsigned depth) {
     if (separated(projections, Portion::throughout, strict)) {
@@ -137,10 +174,7 @@ SearchResult search(const CornerPaths& paths, const Projections& projections, do
     }
     const double middle = std::midpoint(lower, upper);
     if (middle == lower || middle == upper) {
-        if (separated(projections, Portion::end, strict)) {
-            return std::unexpected("contact chronology unresolved within one binary64 spacing");
-        }
-        return locate(paths, projections, lower, upper);
+        return bracketedContact(paths, projections, lower, upper, strict);
     }
     if (depth == 0) {
         return std::unexpected("contact fraction exceeds subdivision precision");

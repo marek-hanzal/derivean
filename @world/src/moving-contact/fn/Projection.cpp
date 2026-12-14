@@ -90,6 +90,23 @@ Cubic projectedDistance(const CornerPaths& paths, ContactAxis axis, Edge offset)
             projection(final, start) + projection(mixed, end), 3 * projection(final, end)};
 }
 
+Cubic prefixInterval(const Cubic& values, const boost::multiprecision::cpp_rational& end) {
+    const Integer scale = denominator(end);
+    const Integer right = numerator(end);
+    const Integer left = scale - right;
+    // de Casteljau on [0,end], clearing the common denominator cubed.
+    Cubic result = values;
+    for (std::size_t level = 1; level < result.size(); ++level) {
+        for (std::size_t index = result.size() - 1; index >= level; --index) {
+            result[index] = left * result[index - 1] + right * result[index];
+        }
+        for (std::size_t index = 0; index < level; ++index) {
+            result[index] *= scale;
+        }
+    }
+    return result;
+}
+
 Cubic halfInterval(const Cubic& values, bool right) {
     const auto& first = values[right ? 3 : 0];
     const auto& second = values[right ? 2 : 1];
