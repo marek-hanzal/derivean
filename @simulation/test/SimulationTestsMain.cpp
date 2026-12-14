@@ -29,6 +29,7 @@ int runHydrostaticAnalyticalTests();
 int runHydrostaticMaterialTests();
 int runHydrostaticReferenceTests();
 int runHydrostaticRejectionTests();
+int runHydrostaticSpatialTests();
 int runHydrostaticThermalTests();
 int runHydrostaticVolumeTests();
 int runInsolationTests();
@@ -91,6 +92,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "hydrostaticMaterial", .core = runHydrostaticMaterialTests},
     {.name = "hydrostaticReference", .core = runHydrostaticReferenceTests},
     {.name = "hydrostaticRejection", .integration = runHydrostaticRejectionTests},
+    {.name = "hydrostaticSpatial", .integration = runHydrostaticSpatialTests},
     {.name = "hydrostaticThermal", .integration = runHydrostaticThermalTests},
     {.name = "hydrostaticVolume", .integration = runHydrostaticVolumeTests},
     {.name = "insolation", .core = runInsolationTests},
