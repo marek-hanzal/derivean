@@ -1,0 +1,50 @@
+#include "ui/PlanetSetupTests.hpp"
+#include "ui/Player.hpp"
+#include "ui/planet/fn/PlanetForm.hpp"
+#include <format>
+#include <limits>
+
+namespace derivean::application::test {
+void createDesktopPlanet(const Player& player) {
+    player.press("coarse");
+    player.edit("seed", "18446744073709551615");
+    player.edit("stepCount", "18446744073709551615");
+    player.edit("targetStep", "18446744073709551615");
+    constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
+    require(ui::readForm(player.document) == engine::planetRun::Configuration{maximum, 0, maximum, maximum},
+            "64-bit configuration changed");
+    player.edit("seed", "18446744073709551616");
+    player.key(SDLK_RETURN);
+    require(!player.planet.read().runIdentity && !ui::readForm(player.document), "overflow started a run");
+    player.edit("seed", "0");
+    player.edit("stepCount", "0", SDL_KMOD_CTRL);
+    auto& warning = ui::element(player.document, "validation");
+    require(warning.IsVisible(true) && warning.IsClassSet("error") && warning.GetInnerRML().contains("at least one"),
+            "missing visible step count error");
+    player.press("start");
+    require(!player.planet.read().runIdentity && !ui::readForm(player.document), "zero steps started a run");
+    player.refocus();
+    player.edit("stepCount", "8");
+    player.edit("targetStep", "2");
+    require(ui::element(player.document, "preview").GetInnerRML() == "1 142 000 000 yr", "wrong age at step 2/8");
+    player.edit("mixingAmplitude", "1.01");
+    player.key(SDLK_RETURN);
+    require(!player.planet.read().runIdentity && warning.IsClassSet("error") &&
+                warning.GetInnerRML().contains("0 to 1"),
+            "out-of-range mixing amplitude started a run or hid the error");
+    player.edit("mixingAmplitude", "0");
+    require(ui::readForm(player.document) == engine::planetRun::Configuration{0, 0, 8, 2, 0},
+            "zero mixing amplitude changed in the desktop form");
+    player.edit("mixingAmplitude", "0.01");
+    player.press("start");
+    player.key(SDLK_RETURN, true);
+    const auto& frame = player.waitFor(2);
+    const auto& snapshot = *frame.status.snapshot;
+    const auto activePoints = snapshot.sample->matter->fields->extents.size();
+    require(frame.status.runIdentity == 1 &&
+                frame.status.configuration == engine::planetRun::Configuration{0, 0, 8, 2} &&
+                snapshot.initialPointCount == 200 && activePoints > snapshot.initialPointCount,
+            std::format("wrong seeded planet at step 2: {} initial volumes, {} active volumes, mixing amplitude {}",
+                        snapshot.initialPointCount, activePoints, frame.status.configuration.mixingAmplitude));
+}
+} // namespace derivean::application::test
