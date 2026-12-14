@@ -150,21 +150,36 @@ void DiagnosticHud::activate(const std::string& action) {
                 label(*document_, "validation", started.error());
             }
         }
-    } else if (action == "localTerrain") {
+    } else if (action == "localTerrain" || action == "toggleMap") {
         if (!planet_ || helpVisible_) {
             return;
         }
-        if (planet_->localTerrainActive()) {
+        if (action == "toggleMap" || planet_->mapActive()) {
+            const auto result = planet_->toggleMap();
+            if (result) {
+                // A second key can read the inspector preference before layout sees the new frame.
+                if (inspectorVisible_ != planet_->inspectorVisible()) {
+                    inspectorVisible_ = planet_->inspectorVisible();
+                    updateLayout();
+                }
+                auto& depth = field(*document_, "depth");
+                depth.SetValue(std::exchange(inactiveDepth_, depth.GetValue()));
+            }
+            feedback_ = result ? "" : result.error();
+        } else if (planet_->localTerrainActive()) {
             planet_->leaveLocalTerrain();
+            inactiveDepth_.clear();
             feedback_.clear();
         } else {
             const auto result = planet_->enterLocalTerrain();
             feedback_ = result ? "" : result.error();
         }
         dragOrigin_.reset();
+        dragging_ = false;
+        panning_ = false;
         document_->Focus();
         updateFeedback();
-    } else if (planet_) {
+    } else if (planet_ && !helpVisible_) {
         if (action == "zoomIn" || action == "zoomOut") {
             zoom(action == "zoomIn" ? 1.25 : 0.8);
             return;

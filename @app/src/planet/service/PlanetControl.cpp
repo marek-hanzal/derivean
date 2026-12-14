@@ -85,6 +85,10 @@ engine::planetRun::Status PlanetControl::read() const {
 void PlanetControl::resetView(std::uint64_t runIdentity) {
     viewRunIdentity_ = runIdentity;
     localTerrain_.reset();
+    if (mapActive()) {
+        inspectorVisible_ = map_.inactiveInspectorVisible;
+    }
+    map_ = {};
     view_ = {};
     helpVisible_ = false;
     prepared_.reset();
