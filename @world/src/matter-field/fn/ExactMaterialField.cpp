@@ -50,15 +50,27 @@ ExactMaterialFieldGeometry exactMaterialFieldGeometry(const MaterialVolume& exte
 ExactMaterialFieldNumber exactMaterialFieldDensity(double integral, Vector3Double derivativePerMeter,
                                                    const ExactMaterialFieldGeometry& geometry,
                                                    const ExactMaterialFieldVector& positionMeters) {
-    ExactMaterialFieldNumber density = rationalCoordinate(integral) / geometry.volumeCubicMeters;
+    return exactMaterialFieldDensityTimesVolume(integral, derivativePerMeter, geometry, positionMeters) /
+           geometry.volumeCubicMeters;
+}
+
+ExactMaterialFieldNumber exactMaterialFieldDensityTimesVolume(double integral, Vector3Double derivativePerMeter,
+                                                              const ExactMaterialFieldGeometry& geometry,
+                                                              const ExactMaterialFieldVector& positionMeters) {
+    auto extensive = rationalCoordinate(integral);
+    if (derivativePerMeter == Vector3Double{}) {
+        return extensive;
+    }
     const std::array derivatives{derivativePerMeter.coordinateX, derivativePerMeter.coordinateY,
                                  derivativePerMeter.coordinateZ};
+    ExactMaterialFieldNumber correction = 0;
     for (std::size_t axis = 0; axis < derivatives.size(); ++axis) {
         if (derivatives[axis] != 0) {
-            density += rationalCoordinate(derivatives[axis]) * (positionMeters[axis] - geometry.centroidMeters[axis]);
+            correction +=
+                rationalCoordinate(derivatives[axis]) * (positionMeters[axis] - geometry.centroidMeters[axis]);
         }
     }
-    return density;
+    return extensive + geometry.volumeCubicMeters * correction;
 }
 
 ExactMaterialFieldNumber integrateExactMaterialField(double integral, Vector3Double derivativePerMeter,
