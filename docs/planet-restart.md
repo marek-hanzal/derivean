@@ -60,17 +60,42 @@ sensitive to the restored gradient.
 
 ## Native measurements on macOS arm64
 
-The release driver passed both cases from 200 initial volumes over 0–60 s
-in 10 s intervals. Each result includes reference, writing and reloads for
-that planetary case. The new S07 projection uses individual tetrahedron
-pressures. The earlier build used one pressure per shell. Both builds ran
-on a shared machine, so the times record the workload without isolating
-the cost of a change. S09a event and S09g affine controls passed as well.
+### Relaxed three-dimensional S07 start
 
-| Seed | Mixing | Fresh reloads | S07 point projection (bd208fd8) | Earlier motion build (48b8c911) |
-| --- | --- | ---: | ---: | ---: |
-| 42 | Seeded | 6 | 49.19 s | 42.13 s |
-| 43 | Zero | 2 | 40.57 s | 28.21 s |
+On 1e391ebd a same-process check called `PlanetModel::initialize` on
+200 volumes with one worker, encoded and restored the publication and
+compared `observePlanet` and `observePlanetOwnership` in a single evidence
+stream with reversed site visits. This isolates year zero without advancing
+the clock. For seed 42 with mixing amplitude 0.01 and seed 43 with zero
+amplitude, all 110,185 bytes of evidence matched separately. Both archives
+were 32,915 bytes. The two runs together took 19.07 s on a shared machine.
+The independent event and affine controls passed in fresh processes.
+
+The initial equality alone says nothing about a positive step. On the
+same build the restored zero-amplitude control exhausted the subdivision
+budget at the beginning of a 10 s root interval. The final trial duration
+was 5.960464477539062 × 10⁻⁷ s. The diagnostic at owner 0 reported an
+impulse or swept-volume error. With the [pressure work correction](../@simulation/src/planet-motion-stage/fn/StepResolution.cpp)
+in bc537d63 this same control completed 10 s from the restored state.
+The [mixed control](motion-archive.md) also completed 10 s. Refinement
+then split six owners and all 206 resulting tetrahedra survived an exact
+archive round trip.
+
+### Fresh-process comparisons
+
+The release driver used 200 initial volumes over 0–60 s in 10 s intervals.
+Each result includes reference, writing and reloads for that planetary
+case. The relaxed S07 start at bc537d63 used the graph queue for gravity
+trials. The two historical builds predate three-dimensional relaxation.
+The projection in bd208fd8 used individual tetrahedron pressures. The
+earliest build used one pressure per shell. Runs shared a machine, so
+these times capture the workload without isolating the cost of a change.
+S09a event and S09g affine controls passed separately.
+
+| Seed | Mixing | Fresh reloads | Relaxed S07 (bc537d63) | Point projection (bd208fd8) | Earlier motion (48b8c911) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 42 | Seeded | 6 | 63.96 s | 49.19 s | 42.13 s |
+| 43 | Zero | 2 | 51.87 s | 40.57 s | 28.21 s |
 
 For seed 42 the archive grew from 32,915 bytes at k = 0 to 50,315 bytes
 at k = 5. The 17,400 extra bytes are the 600 momentum gradients at 29
