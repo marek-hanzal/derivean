@@ -141,6 +141,7 @@ void checkRebinding(GraphicsDevice& graphics, const Coverage& initial, const ren
     require(retained.reusedPages == 1 && retained.uploadedBytes == 0,
             "a rebound tile with identical geometry and material was uploaded again");
 }
+
 } // namespace
 
 void checkSurfaceTiles(GraphicsDevice& graphics) {
@@ -204,6 +205,7 @@ void checkSurfaceTiles(GraphicsDevice& graphics) {
     std::printf("[flight-terrain] native overlap | full %zu + 0 faces | half %zu + %zu | same image\n",
                 overlap->native->faces.size(), split->native->faces.size(),
                 split->pages.front().appearance->faces.size());
+    comparePacking(graphics, coverage, frame, tile, view, fromAbove);
     checkRebinding(graphics, coverage, tile);
 }
 } // namespace derivean::application::test::flightTerrain

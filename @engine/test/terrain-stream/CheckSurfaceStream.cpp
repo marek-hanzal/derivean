@@ -28,10 +28,12 @@ void sameTile(const SurfaceTile& retained, const SurfaceTile& fresh) {
     const auto exposure = [](const auto& value) {
         return std::tie(value.point, value.areaSquareMeters);
     };
-    require(retained.source == fresh.source && retained.box == fresh.box && retained.faceCount == fresh.faceCount &&
-                std::ranges::equal(retained.cells, fresh.cells, std::ranges::equal_to{}, cell, cell) &&
-                std::ranges::equal(retained.exposures, fresh.exposures, std::ranges::equal_to{}, exposure, exposure),
-            "rebound surface mask, area or material index diverged from a cold tile");
+    require(
+        retained.source == fresh.source && retained.box == fresh.box && retained.faceCount == fresh.faceCount &&
+            std::ranges::equal(retained.geometry->cells, fresh.geometry->cells, std::ranges::equal_to{}, cell, cell) &&
+            std::ranges::equal(retained.geometry->exposures, fresh.geometry->exposures, std::ranges::equal_to{},
+                               exposure, exposure),
+        "rebound surface mask, area or material index diverged from a cold tile");
 }
 
 void checkCaps() {
