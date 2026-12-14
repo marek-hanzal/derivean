@@ -1,20 +1,27 @@
 #pragma once
 
 #include "../ProfileRepresentation.hpp"
-#include "RefinementReadout.hpp"
 #include "RefinementTrial.hpp"
 #include "spatial-index/fn/SpatialIndex.hpp"
+#include "world-vector/schema/Vector3Double.hpp"
 #include <array>
 #include <vector>
 
 namespace derivean::engine::test::spatialAccuracy::refinementView {
-struct PeakExperiment {
-    PartitionMeasurement localPartition;
-    PartitionMeasurement uniformPartition;
-    std::vector<std::array<double, 2>> changedFootprints;
-    ReadoutComparison readouts;
+struct PeakPartition {
+    PartitionMeasurement measurement;
+    world::MatterView matter;
+    double densityError;
 };
 
-[[nodiscard]] PeakExperiment measurePeak(const world::MatterView& source, const ProfileLinear& reference,
-                                         double tolerance);
+struct PeakExperiment {
+    PeakPartition local;
+    PeakPartition uniform;
+    double originalDensityError;
+    double totalMassKilograms;
+    world::Vector3Double bodyDimensionsMeters;
+    std::vector<std::array<double, 2>> changedFootprints;
+};
+
+[[nodiscard]] PeakExperiment measurePeak(const world::MatterView& source, const ProfileLinear& reference);
 } // namespace derivean::engine::test::spatialAccuracy::refinementView

@@ -138,6 +138,9 @@ std::expected<void, std::string> restrictMaterialFields(const MaterialFields& so
     if (output.size() != extents.size()) {
         return std::unexpected("refinement requires one output slot for each child");
     }
+    if (owner >= source.extents.size()) {
+        return std::unexpected("refinement owner is outside the source inventory");
+    }
     const auto parent = exactMaterialFieldGeometry(source.extents[owner]);
     ExactMaterialFieldNumber totalVolume = 0;
     for (std::size_t child = 0; child < extents.size(); ++child) {

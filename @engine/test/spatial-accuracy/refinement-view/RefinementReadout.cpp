@@ -33,7 +33,7 @@ DensityCell measureCell(const world::MatterView& source, double lowerMeters, dou
     const auto upper = reading.maximum->upper;
     const auto density = depth == 0 ? 0.0 : std::midpoint(lower, upper);
     const auto bound = upperRounded(std::max(density - lower, upper - density));
-    return {lowerMeters, upperMeters, density, bound, depth};
+    return {lowerMeters, upperMeters, lower, upper, density, bound, depth};
 }
 
 void readLocally(const world::MatterView& source, double lowerMeters, double upperMeters, std::size_t depth,
@@ -72,14 +72,13 @@ void checkReadout(DensityReadout& readout, const ProfileLinear& reference, doubl
 }
 } // namespace
 
-ReadoutComparison compareReadouts(const world::MatterView& localSource, const world::MatterView& uniformSource,
-                                  const ProfileLinear& reference, double tolerance) {
+ReadoutComparison compareReadouts(const world::MatterView& source, const ProfileLinear& reference, double tolerance) {
     using Clock = std::chrono::steady_clock;
     using Milliseconds = std::chrono::duration<double, std::milli>;
     ReadoutComparison result;
     const auto localStart = Clock::now();
     for (std::size_t index = 1; index < coarseCoordinatesMeters.size(); ++index) {
-        readLocally(localSource, coarseCoordinatesMeters[index - 1], coarseCoordinatesMeters[index], 0, tolerance,
+        readLocally(source, coarseCoordinatesMeters[index - 1], coarseCoordinatesMeters[index], 0, tolerance,
                     result.local);
     }
     result.local.milliseconds = Milliseconds(Clock::now() - localStart).count();
@@ -92,11 +91,22 @@ ReadoutComparison compareReadouts(const world::MatterView& localSource, const wo
     for (std::size_t index = 0; index < cellCount; ++index) {
         const double lowerMeters = static_cast<double>(index) / static_cast<double>(cellCount);
         const double upperMeters = static_cast<double>(index + 1) / static_cast<double>(cellCount);
-        result.uniform.cells.push_back(measureCell(uniformSource, lowerMeters, upperMeters, depth, result.uniform));
+        result.uniform.cells.push_back(measureCell(source, lowerMeters, upperMeters, depth, result.uniform));
     }
     result.uniform.milliseconds = Milliseconds(Clock::now() - uniformStart).count();
     checkReadout(result.local, reference, tolerance);
     checkReadout(result.uniform, reference, tolerance);
     return result;
+}
+
+void verifyPreservedReadout(const world::MatterView& partition, const DensityReadout& original) {
+    DensityReadout replay;
+    for (const auto& cell : original.cells) {
+        const auto measured = measureCell(partition, cell.lowerMeters, cell.upperMeters, cell.depth, replay);
+        fixtures::compare(measured.minimumDensity, cell.minimumDensity, referenceAllowance,
+                          "preserved cut minimum (kg/m^3)");
+        fixtures::compare(measured.maximumDensity, cell.maximumDensity, referenceAllowance,
+                          "preserved cut maximum (kg/m^3)");
+    }
 }
 } // namespace derivean::engine::test::spatialAccuracy::refinementView

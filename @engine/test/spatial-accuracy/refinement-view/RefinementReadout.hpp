@@ -9,6 +9,8 @@ namespace derivean::engine::test::spatialAccuracy::refinementView {
 struct DensityCell {
     double lowerMeters;
     double upperMeters;
+    double minimumDensity;
+    double maximumDensity;
     double density;
     double errorBound;
     std::size_t depth;
@@ -27,7 +29,7 @@ struct ReadoutComparison {
     DensityReadout uniform;
 };
 
-[[nodiscard]] ReadoutComparison compareReadouts(const world::MatterView& localSource,
-                                                const world::MatterView& uniformSource, const ProfileLinear& reference,
+[[nodiscard]] ReadoutComparison compareReadouts(const world::MatterView& source, const ProfileLinear& reference,
                                                 double tolerance);
+void verifyPreservedReadout(const world::MatterView& partition, const DensityReadout& original);
 } // namespace derivean::engine::test::spatialAccuracy::refinementView
