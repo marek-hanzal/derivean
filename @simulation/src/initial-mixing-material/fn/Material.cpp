@@ -1,6 +1,7 @@
 #include "initial-mixing-material/fn/Material.hpp"
 #include "initial-mixing-exchange/schema/Allocation.hpp"
 #include "initial-mixing-material/schema/MaterialTotals.hpp"
+#include "matter-field/fn/MaterialField.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
@@ -121,6 +122,9 @@ std::expected<void, std::string> compare(std::string_view quantity, std::string_
 
 std::expected<std::vector<Inventory>, std::string> inventories(const world::MaterialFields& fields,
                                                                std::span<const ThermodynamicState> states) try {
+    if (world::hasMaterialFieldGradients(fields)) {
+        return std::unexpected("S08 inventory requires homogeneous matter at rest within every tetrahedron");
+    }
     if (!complete(fields) || states.size() != fields.extents.size()) {
         return std::unexpected(std::format("Incomplete S01 columns or S04 sources, {} points and {} states",
                                            fields.extents.size(), states.size()));
@@ -142,6 +146,9 @@ std::expected<std::vector<Inventory>, std::string> inventories(const world::Mate
 }
 
 std::expected<void, std::string> verify(const world::MaterialFields& before, const world::MaterialFields& after) {
+    if (world::hasMaterialFieldGradients(before) || world::hasMaterialFieldGradients(after)) {
+        return std::unexpected("S08 cannot verify exchanges involving matter with spatial gradients");
+    }
     if (!complete(before) || !complete(after) || before.extents.size() != after.extents.size()) {
         return std::unexpected(std::format("Incomplete S01 columns or changed point count, {} before and {} after",
                                            before.extents.size(), after.extents.size()));

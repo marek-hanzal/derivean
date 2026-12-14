@@ -40,7 +40,11 @@ std::expected<MaterialCounts, std::string> validateArchiveMatter(const Archive& 
     if (!archive.matter) {
         return std::unexpected("Missing committed matter");
     }
-    const auto& [revision, extents, componentOffsets, components, energy, momentum] = *archive.matter;
+    const auto& [revision, extents, componentOffsets, components, energy, momentum, gradientRanges, gradients] =
+        *archive.matter;
+    if (!gradientRanges.empty() || !gradients.empty()) {
+        return std::unexpected("Planet archive version 1 cannot preserve spatial material gradients");
+    }
     const auto points = extents.size();
     if (!std::in_range<std::uint32_t>(points) || !std::in_range<std::uint32_t>(components.size()) ||
         archive.layerByPoint.size() != points || energy.size() != points || momentum.size() != points ||
@@ -63,10 +67,13 @@ std::expected<MaterialCounts, std::string> validateArchiveMatter(const Archive& 
     return MaterialCounts{static_cast<std::uint32_t>(points), static_cast<std::uint32_t>(components.size())};
 }
 
-void appendArchiveMatter(std::vector<std::byte>& bytes, const world::MaterialFields& matter,
-                         std::span<const std::size_t> layerByPoint) {
+std::expected<void, std::string> appendArchiveMatter(std::vector<std::byte>& bytes, const world::MaterialFields& matter,
+                                                     std::span<const std::size_t> layerByPoint) {
     // Decomposition makes an added authoritative member require an explicit persistence decision.
-    const auto& [revision, extents, componentOffsets, components, energy, momentum] = matter;
+    const auto& [revision, extents, componentOffsets, components, energy, momentum, gradientRanges, gradients] = matter;
+    if (!gradientRanges.empty() || !gradients.empty()) {
+        return std::unexpected("Planet archive version 1 cannot preserve spatial material gradients");
+    }
     for (std::size_t point = 0; point < extents.size(); ++point) {
         number::append(bytes, static_cast<std::uint32_t>(layerByPoint[point]));
         number::append(bytes, static_cast<std::uint32_t>(componentOffsets[point + 1] - componentOffsets[point]));
@@ -81,6 +88,7 @@ void appendArchiveMatter(std::vector<std::byte>& bytes, const world::MaterialFie
         number::append<std::uint32_t>(bytes, component);
         number::appendBinary64(bytes, kilograms);
     }
+    return {};
 }
 
 std::expected<void, std::string> takeArchiveMatter(std::span<const std::byte>& bytes, std::uint64_t revision,
@@ -98,7 +106,7 @@ std::expected<void, std::string> takeArchiveMatter(std::span<const std::byte>& b
         if (componentCount == 0 || componentCount > componentBytes.size() / componentRecordBytes) {
             return std::unexpected("Invalid component range at point " + std::to_string(point));
         }
-        auto& [extent, components, energy, momentum] = points.emplace_back();
+        auto& [extent, components, energy, momentum, gradients] = points.emplace_back();
         for (auto& corner : extent.cornersMeters) {
             corner = takeVector(pointsBytes);
         }

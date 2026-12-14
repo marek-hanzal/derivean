@@ -1,4 +1,5 @@
 #include "gravity-graph/fn/GravityGraph.hpp"
+#include "matter-field/fn/MaterialField.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include <algorithm>
 #include <format>
@@ -55,12 +56,18 @@ std::expected<void, std::string> validateProjection(const GravityView& field,
         return std::unexpected("cannot check a missing gravity field");
     }
     const auto& sources = *field->fields;
+    if (world::hasMaterialFieldGradients(sources)) {
+        return std::unexpected("planet projection cannot reuse columns from matter with spatial gradients");
+    }
     if (candidate.size() != sources.extents.size()) {
         return std::unexpected(
             std::format("gravity has {} sources for {} projected points", sources.extents.size(), candidate.size()));
     }
     for (std::size_t point = 0; point < candidate.size(); ++point) {
         const auto& input = candidate[point];
+        if (!input.fieldGradients.empty()) {
+            return std::unexpected(std::format("projected point {} contains unsupported spatial gradients", point));
+        }
         if (input.extent.cornersMeters != sources.extents[point].cornersMeters ||
             !std::ranges::equal(input.components, world::pointComponents(sources, point)) ||
             input.internalEnergyJoules != sources.internalEnergyJoules.at(point) ||
