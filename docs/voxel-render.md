@@ -41,6 +41,12 @@ isolated. Tiles with identical channel values and identifiers share storage
 within a frame. The atlas address is local to the frame. The material
 identifier remains stable and independent of atlas packing and camera order.
 
+The terrain preparation also accepts a [direct S04 reading](../@simulation/src/thermodynamic-graph/fn/ReadThermodynamics.hpp)
+from those same S01 fields. It validates the field identity, state count and
+uniform component and internal energy densities before using the same mesh
+and atlas path. A momentum gradient can coexist with these optical inputs.
+The live planet uses the validated publication column.
+
 The incident light uses the globe's white directional irradiance and camera
 response. Rescale the light direction by its largest absolute component
 before forming a unit vector. For unit outward normal **n**, unit light

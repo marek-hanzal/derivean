@@ -1,7 +1,9 @@
 #include "voxel-render/fn/PrepareVoxelTerrain.hpp"
 
 #include "planet-run/service/MaterialColumn.hpp"
-#include "voxel-material/fn/ProjectVoxelMaterial.hpp"
+#include "thermodynamic-graph/fn/UniformThermodynamicInput.hpp"
+#include "thermodynamic-graph/schema/ThermodynamicReading.hpp"
+#include "voxel-material/fn/SelectVoxelMaterial.hpp"
 #include "voxel-render/constant/VoxelTextureLayout.hpp"
 #include <algorithm>
 #include <bit>
@@ -92,16 +94,12 @@ void addExposedFaces(VoxelTerrain& terrain, const Voxel& voxel, std::uint32_t te
     }
 }
 
-} // namespace
-
-std::expected<std::shared_ptr<const VoxelTerrain>, std::string> prepareVoxelTerrain(
-    std::span<const engine::voxelGrid::GeometryView> regions, const engine::planetRun::MaterialColumn& material) {
+// Both callers verify that the S04 states belong to the first region before preparing terrain.
+std::expected<std::shared_ptr<const VoxelTerrain>, std::string> prepareTerrain(
+    std::span<const GeometryView> regions, std::span<const simulation::thermodynamics::ThermodynamicState> states) {
     auto terrain = std::make_shared<VoxelTerrain>();
     if (regions.empty()) {
         return terrain;
-    }
-    if (!regions.front() || !regions.front()->matter || !material.belongsTo(regions.front()->matter->fields)) {
-        return std::unexpected("Native voxel terrain requires the committed matter and its S04 material column");
     }
     const auto& matter = regions.front()->matter;
     terrain->origin = regions.front()->box.lower;
@@ -140,7 +138,7 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> prepareVoxelTerr
             if (voxel.exposedFaces > exposedFaceMask || !containsVoxel(region.box, voxel.index)) {
                 return std::unexpected("Native voxel face lies outside its region or has an invalid orientation");
             }
-            const auto appearance = projectVoxelMaterial(region, voxel, material);
+            const auto appearance = selectVoxelMaterial(exposedContributions(region, voxel), states);
             if (!appearance) {
                 return std::unexpected(appearance.error());
             }
@@ -160,4 +158,33 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> prepareVoxelTerr
     terrain->materialTexels.resize(terrain->materialTextureHeight * channelsPerRow);
     return terrain;
 }
+} // namespace
+
+std::expected<std::shared_ptr<const VoxelTerrain>, std::string> prepareVoxelTerrain(
+    std::span<const engine::voxelGrid::GeometryView> regions, const engine::planetRun::MaterialColumn& material) {
+    if (regions.empty()) {
+        return prepareTerrain(regions, {});
+    }
+    if (!regions.front() || !regions.front()->matter || !material.belongsTo(regions.front()->matter->fields)) {
+        return std::unexpected("Native voxel terrain requires the committed matter and its S04 material column");
+    }
+    return prepareTerrain(regions, material);
+}
+
+std::expected<std::shared_ptr<const VoxelTerrain>, std::string> prepareVoxelTerrain(
+    std::span<const engine::voxelGrid::GeometryView> regions, const simulation::thermal::ThermodynamicView& material) {
+    if (!material || !material->fields || !material->states.value ||
+        material->states.value->size() != material->fields->extents.size()) {
+        return std::unexpected("Native voxel terrain requires complete S04 readings");
+    }
+    if (simulation::thermal::hasThermodynamicFieldGradients(material->fields->fieldGradients)) {
+        return std::unexpected("Native voxel terrain requires uniform component and internal energy densities");
+    }
+    if (!regions.empty() &&
+        (!regions.front() || !regions.front()->matter || regions.front()->matter->fields != material->fields)) {
+        return std::unexpected("Native voxel terrain requires S04 readings from its committed S01 fields");
+    }
+    return prepareTerrain(regions, *material->states.value);
+}
+
 } // namespace derivean::render
