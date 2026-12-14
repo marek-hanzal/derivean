@@ -18,6 +18,13 @@ struct Snapshot {
     std::size_t initialPointCount;
     std::optional<planetInterval::CommittedInterval> lastInterval;
 
+    // A new physical or clock-only boundary starts without a receipt from the preceding publication.
+    Snapshot(const Snapshot& previous, seededPlanet::Store::View committed)
+        : runIdentity(previous.runIdentity), sample(std::move(committed)), material(previous.material),
+          mechanics(previous.mechanics), layerByPoint(previous.layerByPoint), reference(previous.reference),
+          version(previous.version), initialPointCount(previous.initialPointCount) {
+    }
+
     Snapshot(std::uint64_t identity, seededPlanet::Store::View committed, MaterialColumn::States states,
              simulation::gravity::GravityMechanics gravity, std::vector<std::size_t> layers,
              world::SurfaceReference surface, std::uint32_t mixingVersion = simulation::initialMixing::algorithmVersion,
