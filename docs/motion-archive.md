@@ -68,13 +68,21 @@ a single geometry proves that the entire preceding history was simulated.
 starts with a single S07 solve for 200 owners at k = 0 and zero mixing.
 It compares the recovered pressure to `pressurePascalsByPoint` for every
 owner using the 0.05 Pa [S07 recovery budget](../@simulation/src/hydrostatic-graph/fn/VerifyProjection.cpp).
-On macOS arm64 with the e1a9bf02 S07 implementation the maximum difference
-was 0.0072174072265625 Pa at point 80. The expected pressure there was
-102,527,953,521.5331 Pa and the restored pressure was 102,527,953,521.54031 Pa.
-This is the numerical inversion of S01, separate from the bit-exact replay
-of a previously evaluated S04 state. The test also requires exact S04
-internal energies and S05 source masses, and byte-identical recapture
-after normalizing the run identity.
+On macOS arm64 with the three-dimensional S07 relaxation at 29f61e19 the
+maximum difference was 0.00726318359375 Pa at point 131. Its expected
+pressure was 102,342,137,928.87869 Pa and its restored pressure was
+102,342,137,928.88596 Pa. This is the numerical inversion of S01, separate
+from the bit-exact replay of a previously evaluated S04 state.
+
+The 12 relaxation iterations gave an equal-volume radius of
+6,309,824.749098039 m. The restored radius agreed exactly with the
+cube root of 3 times the sum of the four occupied volumes divided by 4π.
+The center was approximately (−0.176, −3.632, −0.126) μm, distinguishable
+from the fixed central vertex. The test compares the restored center,
+radius, layer labels and spatial layout directly with the source S07
+geometry. It also requires exact S04 internal energies and S05 source
+masses, the saved origin and byte-identical recapture after normalizing
+the run identity. These measurements concern the initial boundary only.
 
 A separate input exchanges equal amounts of Fe and Mg₂SiO₄ between owners
 0 and 20 across two layers without changing either owner's mass. After
