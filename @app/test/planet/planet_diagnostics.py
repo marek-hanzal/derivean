@@ -5,7 +5,7 @@ import statistics
 import sys
 import time
 
-from diagnostic_archives import close_inventory
+from diagnostic_archives import check_momentum, close_inventory
 from restart_storage import boundary
 
 TOOL = "game_get_planet_diagnostics"
@@ -187,11 +187,7 @@ class Diagnostic:
 
         motion = observed["homogeneousMotion"]
         assert motion["availability"] == "available" and motion["angularMomentumOriginMeters"] == [0, 0, 0], motion
-        for group, field in (
-            (material, "linearMomentumKilogramMetersPerSecond"),
-            (motion, "angularMomentumKilogramMetersSquaredPerSecond"),
-        ):
-            assert group[field] == reference[field], (name, field, group[field], reference[field])
+        check_momentum(name, material, motion, reference)
         close_inventory(name, "resolved kinetic J", motion["kineticEnergyJoules"], reference["kineticEnergyJoules"])
         check_thermodynamics(observed["thermodynamics"], reference["massKilograms"])
         potential_estimate(self.current)
@@ -241,6 +237,4 @@ def compare_delta(name, balance, current, previous):
         end, start = current[field], previous[field]
         wire_field = "resolvedKineticEnergyJoules" if field == "kineticEnergyJoules" else field
         close_inventory(name, wire_field, balance[wire_field], end - start, scale=abs(end) + abs(start))
-    for field in ("linearMomentumKilogramMetersPerSecond", "angularMomentumKilogramMetersSquaredPerSecond"):
-        expected = [end - start for end, start in zip(current[field], previous[field])]
-        assert balance[field] == expected, (name, field, balance[field], expected)
+    check_momentum(name, balance, balance, current, previous)
