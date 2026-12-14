@@ -230,9 +230,12 @@ the page builder, since a page can arrive after the window.
 
 A camera change may retain the same tile identities, exclusions and native
 geometry. A new source revision has to bind its own S04 column, including on
-a motionless eye and unchanged exposure mask. Re-evaluate the appearance,
-then retain the uploaded payload only if the page origin, ordered face
-instances, atlas dimensions and texels are equal. A different run identity
+a motionless eye and unchanged exposure mask. A page may reuse its appearance
+when all tile boxes and immutable geometries, the exclusions and every
+exposed point's S04 purpose, temperature, volume, component identifiers
+and phase volumes agree. Otherwise repack and retain the uploaded payload
+only if the page origin, ordered face instances, atlas dimensions and
+texels are equal. A different run identity
 discards the previous preparation. The device keeps strong references to
 prepared payloads while they are selected. These payloads contain the
 actual draw data and no reference to a planetary snapshot.
@@ -246,10 +249,14 @@ risers or treads, up to cells intersecting the patch boundary. The
 projected area for viewing direction `v` has another factor `|vᵢ|`.
 Use the signs of `nᵢ` for the outward face normals. Retain the orientations
 facing the observed side of the interface, including rays leaving matter
-when the eye is inside. Normalize these projected weights, evaluate the
-same reflected radiance for each contributing orientation and add the
-single S04 emission after the weighted sum. The display transform is
-applied once. The true S01 triangles still supply coverage and depth.
+when the eye is inside. For each contributing orientation, sum reflection
+and emission and apply the same display transform as for a resolved
+voxel. Average the resulting display samples using normalized projected
+weights, as for a resolved patch of the UNORM image. This is a display
+filter. It does not change S04 emission or the light arriving at any face.
+Averaging reflected radiance before the nonlinear display transform
+would brighten the unlit portion of the footprint. The true S01
+triangles still supply coverage and depth.
 
 This approximation estimates the orientation mix of an unresolved
 surface. It assumes equal visible fractions among the contributing

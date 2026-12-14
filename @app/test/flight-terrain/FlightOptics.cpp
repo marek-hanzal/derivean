@@ -6,6 +6,8 @@
 #include "terrain-surface/fn/BuildSurfaceTile.hpp"
 #include "voxel-collision/service/AcquireJoltLibrary.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
+#include "voxel-render/fn/DrawFlightVoxels.hpp"
+#include "voxel-render/fn/PrepareVoxelTerrain.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <numbers>
@@ -44,6 +46,13 @@ double checkSlope(GraphicsDevice& graphics, double temperatureKelvin, double edg
         render::prepareFlightTerrain(coverage, selection.visibleRegions, nullptr, exterior.get(), std::array{tile}));
     const auto coarse = renderImage(graphics, view, *exterior, illumination);
     const auto native = renderImage(graphics, view, *detailed, illumination);
+    const auto faces = checked(render::prepareVoxelTerrain(std::array{geometry}, *source.material));
+    const auto direct =
+        readGpuImage(graphics, area.widthPixels, area.heightPixels, {0, 0, 0, 1}, [&](auto* commands, auto* target) {
+            return render::drawFlightVoxels(graphics, commands, target, area.widthPixels, area.heightPixels, view,
+                                            faces, illumination);
+        });
+    unsigned displaced = 0, litPixels = 0;
     std::array<int, 3> difference{};
     unsigned lit = 0, dark = 0;
     for (int row = 442; row < 458; ++row) {
@@ -61,9 +70,13 @@ double checkSlope(GraphicsDevice& graphics, double temperatureKelvin, double edg
             dark += hit.contact->face == grid::VoxelFace::negativeZ;
             const auto first = pixel(coarse, column, row);
             const auto second = pixel(native, column, row);
+            const auto reference = pixel(direct, column, row);
+            displaced += reference != second;
+            litPixels += reference[2] > first[2];
+            require(reference != Color{}, "independent native raster missed a visible slope face");
             require(first != Color{} && second != Color{}, "slope coverage changed");
             for (std::size_t channel = 0; channel < 3; ++channel) {
-                difference[channel] += first[channel] - second[channel];
+                difference[channel] += first[channel] - reference[channel];
             }
         }
     }
@@ -71,6 +84,8 @@ double checkSlope(GraphicsDevice& graphics, double temperatureKelvin, double edg
     std::printf("[flight-terrain] %.0f K %.1f px/edge %u lit %u dark | coarse minus native %.4f %.4f %.4f RGB8\n",
                 temperatureKelvin, edgePixels, lit, dark, difference[0] / 256., difference[1] / 256.,
                 difference[2] / 256.);
+    std::printf("[flight-terrain] native draw | %u brighter than exterior | %u composite mismatches\n", litPixels,
+                displaced);
     return std::max({std::abs(difference[0]), std::abs(difference[1]), std::abs(difference[2])}) / 256.;
 }
 } // namespace
