@@ -176,10 +176,7 @@ planetRun::Status checkBoundary(const planetRun::PlanetRun& run, std::uint64_t s
     std::puts("S09c planet | fixed probes at the historical 81bbe54f interface");
     printOccupiedPoint(snapshot, historicalLower);
     printOccupiedPoint(snapshot, historicalUpper);
-    if (step == 0) {
-        // The mixed crop uses the thermal owners at formation, before momentum acquires a gradient.
-        checkInterface(snapshot);
-    }
+    checkInterface(snapshot);
     require(run.read().snapshot == status.snapshot, "reads replaced the paused planet snapshot");
     return status;
 }
