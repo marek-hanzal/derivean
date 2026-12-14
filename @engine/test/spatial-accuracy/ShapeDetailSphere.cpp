@@ -37,7 +37,7 @@ struct SurfaceSlice {
 
 // A boundary-only reference. Clip each exterior triangle to x >= cut using its edges. Closing the cap with
 // the cut plane contributes zero signed tetrahedral volume when the reference apex is on that plane.
-// The opposite orientation of the retained cut edges gives the section area by the polygon area formula.
+// The retained cut edges run opposite to the closing face (normal -X), hence give positive YZ polygon area.
 SurfaceSlice sliceSphereBoundary(const ShapeDetailSphereBoundary& boundary, double cutMeters) {
     world::CompensatedSum volume;
     world::CompensatedSum area;
@@ -67,7 +67,7 @@ SurfaceSlice sliceSphereBoundary(const ShapeDetailSphereBoundary& boundary, doub
             const auto first = polygon[edge];
             const auto second = polygon[(edge + 1) % count];
             if (first.coordinateX == cutMeters && second.coordinateX == cutMeters) {
-                accumulate(area, (second.coordinateY * first.coordinateZ - first.coordinateY * second.coordinateZ) / 2);
+                accumulate(area, (first.coordinateY * second.coordinateZ - second.coordinateY * first.coordinateZ) / 2);
             }
         }
     }
