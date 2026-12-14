@@ -20,11 +20,17 @@ must fail at their respective checks.
 
 The [capture check](../@app/test/mcp/verify_planet_capture.py) uses seed
 `18446744073709551615`, 200 initial volumes, mixing amplitude 0.01 and
-`N = 1441551168000000`. The first step runs from revision 1 at 0 s to revision 2 at
-100 s. The last submitted pressure cut and its PNG must survive a new selection,
+`N = 14415511680000000`. The first step runs from revision 1 at 0 s to revision 2 at
+10 s. The last submitted pressure cut and its PNG must survive a new selection,
 a physical step and further reads until another frame is submitted. The client then
 checks a new view at `(0, 0, 20000000) m`. This vacuum site retains its S05 field
 and has no material velocity or owner work.
+
+The shorter clock isolates the transport check. The separate 100 s control
+uses `N = 1441551168000000`. In a 200-volume run the team observed the second
+interval reach the S04 pressure limit of 170 GPa near 110.842 s of physical time.
+A rejection must leave the preceding accepted boundary intact. A successful
+10 s sample provides no evidence of coverage beyond that limit.
 
 ## Cross-checks on one revision
 
