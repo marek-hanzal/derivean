@@ -92,7 +92,7 @@ void checkInputs(const Player& player) {
     player.update();
 }
 
-bool checkSection(const Player& player) {
+void checkSection(const Player& player) {
     auto& planet = player.planet;
     const auto viewport = player.desktop.planetViewport();
     const auto pick = [&](float horizontal, float vertical) {
@@ -102,12 +102,23 @@ bool checkSection(const Player& player) {
     pick(0.5f, 0.5f);
     require(planet.view().selection.has_value(), "click missed the center of the planet");
     player.press("section");
+    require(player.update().view.section.has_value(), "section did not open");
+    for (unsigned count = 0; count < 4; ++count) {
+        player.key(SDLK_PLUS);
+    }
+    const auto offset = player.update().view.section->offsetMeters;
+    pick(0.5f, 0.5f);
+    require(planet.view().section->offsetMeters == offset, "click moved the enlarged cut");
+    player.press("center");
+    const auto& center = player.update();
+    require(center.selection->positionMeters == center.status.snapshot->reference.centerOfMassMeters,
+            "center mismatch");
+    require(center.projection->marker.has_value(), "Center lost the marker after a click in a magnified section");
+    player.key(SDLK_R);
     player.update();
-    require(planet.view().section.has_value(), "section did not open");
     pick(0.645f, 0.379f);
     const auto basis = *planet.view().section;
     const auto marker = planet.presented()->projection->marker.value();
-    bool stable = true;
     const auto verify = [&](const char* action) {
         const auto& frame = player.update();
         const auto& section = frame.view.section.value();
@@ -118,12 +129,8 @@ bool checkSection(const Player& player) {
             std::max({world::computeVectorLength(world::subtractVectors(section.right, basis.right)),
                       world::computeVectorLength(world::subtractVectors(section.up, basis.up)),
                       std::hypot(marker.horizontal - actual.horizontal, marker.vertical - actual.vertical)});
-        if (!(change <= tolerance)) {
-            std::fprintf(stderr, "[planet-desktop] %s moved marker (%g, %g) to (%g, %g), change %g exceeds %g\n",
-                         action, marker.horizontal, marker.vertical, actual.horizontal, actual.vertical, change,
-                         tolerance);
-            stable = false;
-        }
+        require(change <= tolerance,
+                std::format("{} moved section axes or marker by {} (limit {})", action, change, tolerance));
     };
     player.press("section");
     verify("reopening section");
@@ -142,16 +149,11 @@ bool checkSection(const Player& player) {
             "section zoom moved the anchor");
     player.key(SDLK_R);
     verify("resetting zoom");
-    player.press("center");
-    const auto& center = player.update();
-    require(center.selection->positionMeters == center.status.snapshot->reference.centerOfMassMeters,
-            "center mismatch");
     player.press("top");
     player.key(SDLK_L);
     const auto& surface = player.update();
     require(surface.selection->depthMeters == 0 && surface.view.layer == engine::planetView::Layer::temperature,
             "return to surface or layer change failed");
-    return stable;
 }
 
 void checkTime(const Player& player) {
@@ -166,8 +168,9 @@ void checkTime(const Player& player) {
             std::format("earlier target explanation {} x {} px, {} px content", feedback.GetOffsetWidth(),
                         feedback.GetOffsetHeight(), feedback.GetScrollHeight()));
     player.press("one");
-    player.key(SDLK_1, true);
     player.waitFor(3);
+    player.key(SDLK_1, true);
+    require(player.planet.read().targetStep == 3, "auto-repeat requested another step");
     player.press("two");
     player.waitFor(5);
     player.press("two", 2);
@@ -231,14 +234,14 @@ bool verifyPlanetDesktop(render::device::GraphicsDevice& graphics, const input::
         createPlanet(player);
         player.size(1440, 900, 2);
         checkInputs(player);
-        const bool stable = checkSection(player);
+        checkSection(player);
         player.size(480, 380, 2);
         require(ui::element(player.document, "navigation").GetParentNode() ==
                     &ui::element(player.document, "inspection"),
                 "camera controls cover the selection on the minimum desktop");
         player.size(867, 551, 2);
         checkTime(player);
-        return stable;
+        return true;
     } catch (const std::exception& failure) {
         std::fprintf(stderr, "[planet-desktop] %s\n", failure.what());
         return false;
