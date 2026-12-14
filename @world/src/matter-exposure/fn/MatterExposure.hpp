@@ -6,5 +6,5 @@
 namespace derivean::world {
 [[nodiscard]] LocalMatterBoundary localMatterBoundary(std::span<const LocalMatterVolume> volumes, SpaceBox region);
 
-[[nodiscard]] double clippedExposure(const ExposedMatterSurface& surface, SpaceBox planetBox, SpaceBox localBox);
+[[nodiscard]] double clippedExposure(const ExposedMatterSurface& surface, SpaceBox planetBox);
 } // namespace derivean::world
