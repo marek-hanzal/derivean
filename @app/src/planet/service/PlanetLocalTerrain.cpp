@@ -1,0 +1,125 @@
+#include "planet/service/PlanetControl.hpp"
+#include "voxel-view/fn/VoxelView.hpp"
+#include "world-vector/fn/Vector3DoubleOperations.hpp"
+
+namespace derivean::application {
+namespace {
+namespace localView = engine::voxelView;
+}
+
+PlanetControl::Result PlanetControl::enterLocalTerrain(std::optional<world::Vector3Double> positionMeters) {
+    const auto status = read();
+    if (!status.snapshot) {
+        return std::unexpected("No planet available.");
+    }
+
+    auto selection = view_.selection;
+    if (positionMeters) {
+        selection = engine::planetView::Selection{
+            .positionMeters = *positionMeters,
+            .centerDirection = world::subtractVectors(*positionMeters, status.snapshot->reference.centerOfMassMeters)};
+    }
+    if (!selection) {
+        return std::unexpected("Select a location on the planet first.");
+    }
+    const auto camera = localView::makeView(planetSource(*status.snapshot), *selection);
+    if (!camera) {
+        return std::unexpected(camera.error());
+    }
+    if (auto entered = localTerrain_.enter(*camera, viewport(), view_.daylight); !entered) {
+        return entered;
+    }
+    prepared_.reset();
+    submitted_.reset();
+    updateLocalTerrain(status.snapshot);
+    return {};
+}
+
+void PlanetControl::leaveLocalTerrain() {
+    if (localTerrainActive()) {
+        localTerrain_.leave();
+        prepared_.reset();
+        submitted_.reset();
+    }
+}
+
+bool PlanetControl::localTerrainActive() const {
+    return localTerrain_.camera().has_value();
+}
+
+PlanetControl::Result PlanetControl::editLocalTerrainCamera(
+    const std::expected<engine::voxelView::View, std::string>& camera) {
+    if (!camera) {
+        return std::unexpected(camera.error());
+    }
+    auto changed = localTerrain_.changeCamera(*camera, viewport());
+    if (changed) {
+        pumpLocalTerrain();
+    }
+    return changed;
+}
+
+PlanetControl::Result PlanetControl::orbitLocalTerrain(double horizontalRadians, double verticalRadians) {
+    const auto& camera = localTerrain_.camera();
+    if (!camera) {
+        return std::unexpected("Open the local terrain view first.");
+    }
+    return editLocalTerrainCamera(localView::orbit(*camera, horizontalRadians, verticalRadians));
+}
+
+PlanetControl::Result PlanetControl::zoomLocalTerrain(double factor) {
+    const auto& camera = localTerrain_.camera();
+    if (!camera) {
+        return std::unexpected("Open the local terrain view first.");
+    }
+    return editLocalTerrainCamera(localView::zoom(*camera, factor));
+}
+
+PlanetControl::Result PlanetControl::panLocalTerrain(double horizontalMeters, double verticalMeters) {
+    const auto& camera = localTerrain_.camera();
+    if (!camera) {
+        return std::unexpected("Open the local terrain view first.");
+    }
+    return editLocalTerrainCamera(localView::pan(*camera, horizontalMeters, verticalMeters));
+}
+
+PlanetControl::Result PlanetControl::setLocalTerrainDaylight(bool daylight) {
+    if (!localTerrainActive()) {
+        return std::unexpected("Open the local terrain view first.");
+    }
+    localTerrain_.setDaylight(daylight);
+    pumpLocalTerrain();
+    return {};
+}
+
+PlanetControl::Result PlanetControl::pickLocalTerrain(double horizontal, double vertical) {
+    return pickLocalTerrainFrame(localTerrain(), horizontal, vertical);
+}
+
+PlanetControl::Result PlanetControl::pickLocalTerrainFrame(const std::shared_ptr<const LocalTerrainFrame>& frame,
+                                                          double horizontal, double vertical) {
+    auto picked = localTerrain_.pick(frame, horizontal, vertical);
+    pumpLocalTerrain();
+    return picked;
+}
+
+void PlanetControl::pumpLocalTerrain() {
+    if (localTerrainActive()) {
+        updateLocalTerrain(read().snapshot);
+    } else {
+        localTerrain_.finishAppearance();
+    }
+}
+
+void PlanetControl::updateLocalTerrain(const std::shared_ptr<const engine::planetRun::Snapshot>& snapshot) {
+    if (snapshot && localTerrainActive()) {
+        localTerrain_.update(snapshot, viewport());
+    } else {
+        localTerrain_.finishAppearance();
+    }
+}
+
+std::shared_ptr<const LocalTerrainFrame> PlanetControl::localTerrain() const {
+    return localTerrain_.frame();
+}
+} // namespace derivean::application

@@ -79,7 +79,7 @@ engine::planetRun::Status PlanetControl::read() const {
 
 void PlanetControl::resetView(std::uint64_t runIdentity) {
     viewRunIdentity_ = runIdentity;
-    leaveLocalTerrain();
+    localTerrain_.reset();
     view_ = {};
     helpVisible_ = false;
     prepared_.reset();

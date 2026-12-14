@@ -3,6 +3,7 @@
 #include "planet/fn/PlanetSource.hpp"
 #include "planet/schema/PlanetFrame.hpp"
 #include "planet/schema/PlanetSlotDirectories.hpp"
+#include "planet/service/LocalTerrainControl.hpp"
 #include <string_view>
 
 namespace derivean::application {
@@ -76,11 +77,13 @@ class PlanetControl final {
     [[nodiscard]] Result requestStorage(engine::planetStorage::OperationKind kind,
                                         std::optional<std::string_view> slot);
     void resetView(std::uint64_t runIdentity);
+    [[nodiscard]] Result editLocalTerrainCamera(const std::expected<engine::voxelView::View, std::string>& camera);
     void updateLocalTerrain(const std::shared_ptr<const engine::planetRun::Snapshot>& snapshot);
     [[nodiscard]] Result pickLocalTerrainFrame(const std::shared_ptr<const LocalTerrainFrame>& frame,
                                                double horizontal, double vertical);
     engine::planetRun::PlanetRun run_;
     engine::planetStorage::PlanetStorage storage_;
+    LocalTerrainControl localTerrain_;
     std::expected<PlanetSlotDirectories, std::string> directories_ = std::unexpected("Planet storage is unavailable");
     std::uint64_t viewRunIdentity_ = 0;
     engine::planetView::View view_;

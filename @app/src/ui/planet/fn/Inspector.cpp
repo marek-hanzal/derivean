@@ -3,6 +3,8 @@
 #include "matter/fn/MaterialFields.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "ui/planet/fn/Elements.hpp"
+#include "ui/planet/fn/LocalTerrainPresentation.hpp"
+#include "voxel-grid/constant/VoxelScale.hpp"
 #include <algorithm>
 #include <cmath>
 #include <format>
@@ -72,18 +74,53 @@ std::string materialReport(const engine::planetView::Reading& reading) {
            group("Phases · % of volume mass", phases.empty() ? "Unavailable" : phases);
 }
 
-std::string positionReport(const engine::planetView::Reading& reading) {
-    const auto& position = reading.positionMeters;
+std::string positionRows(world::Vector3Double position) {
     auto values = row("X", std::format("{:.10g} m", position.coordinateX));
     values += row("Y", std::format("{:.10g} m", position.coordinateY));
     values += row("Z", std::format("{:.10g} m", position.coordinateZ));
-    values += row("Height", std::format("{:+.8g} m", reading.signedHeightMeters));
-    values += row("Depth", reading.depthMeters ? std::format("{:.8g} m", *reading.depthMeters) : "—");
+    return values;
+}
+
+std::string positionReport(const engine::planetView::Reading& reading,
+                           std::string_view heading = "Fixed position · planet axes") {
+    auto values = positionRows(reading.positionMeters);
+    values += row("Signed height", std::format("{:+.8g} m", reading.signedHeightMeters));
+    values += row("Depth below surface", reading.depthMeters ? std::format("{:.8g} m", *reading.depthMeters) : "—");
     values += row("Local gravity", std::format("{:.7g} m/s²", reading.gravityMetersPerSecondSquared));
     values += row("Reference radius", std::format("{:.10g} m", reading.reference.radiusMeters));
     values += "<div class='note'>Height is zero on the equal-volume sphere around the center of mass. Depth starts at "
               "exposed matter.</div>";
-    return group("Fixed position · planet axes", values);
+    return group(heading, values);
+}
+
+std::string localTerrainReport(const LocalTerrainFrame& terrain) {
+    auto values = row("Voxel edge", std::format("{:g} m", engine::voxelGrid::VoxelEdgeMeters));
+    if (terrain.phase != LocalTerrainPhase::ready) {
+        values += "<div class='note'>" + localTerrainStatus(terrain) + "</div>";
+        if (!terrain.error.empty()) {
+            values += "<div class='note'>" + Rml::StringUtilities::EncodeRml(terrain.error) + "</div>";
+        }
+    }
+    if (!terrain.selection) {
+        if (terrain.phase == LocalTerrainPhase::ready) {
+            values += "<div class='note'>Click a voxel face to inspect it.</div>";
+        }
+        return group("Local terrain", values);
+    }
+
+    const auto& selection = *terrain.selection;
+    const auto& voxel = selection.voxel;
+    values += row("Selected voxel", std::format("{}, {}, {}", voxel.coordinateX, voxel.coordinateY, voxel.coordinateZ));
+    values += row("Support", selection.hasVerifiedSupport ? "Verified" : "Unverified");
+    auto report = group("Local terrain", values);
+    if (terrain.reading) {
+        report += positionReport(*terrain.reading, "Physical reading at selected face");
+        report += materialReport(*terrain.reading);
+    } else {
+        report += group("Position at selected face", positionRows(selection.positionMeters) +
+                                                         "<div class='note'>Physical reading unavailable.</div>");
+    }
+    return report;
 }
 
 std::string sectionTitle(Layer layer) {
@@ -144,8 +181,9 @@ void displayScale(Rml::ElementDocument& document, const engine::planetView::Proj
 void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, bool interactive) {
     const auto& snapshot = *frame.status.snapshot;
     const auto& fields = *snapshot.sample->matter->fields;
-    const bool section = frame.view.section.has_value();
-    show(document, "surfaceControls", interactive);
+    const bool localTerrain = frame.localTerrain != nullptr;
+    const bool section = !localTerrain && frame.view.section.has_value();
+    show(document, "surfaceControls", interactive && !localTerrain);
     show(document, "sectionControls", interactive && section);
     show(document, "depthControls", interactive && section && frame.selection.has_value());
     element(document, "surface").SetClass("chosen", !section);
@@ -157,7 +195,9 @@ void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, 
         }
     }
     std::string report;
-    if (frame.selection) {
+    if (localTerrain) {
+        report = localTerrainReport(*frame.localTerrain);
+    } else if (frame.selection) {
         report = positionReport(*frame.selection) + materialReport(*frame.selection);
     } else {
         report = interactive
