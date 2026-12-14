@@ -31,4 +31,6 @@ if __name__ == "__main__":
             for name in ("ui/InterfaceOverlay.vert", "ui/InterfaceOverlay.frag",
                          "matter/OpaqueSurface.vert", "matter/OpaqueSurface.frag",
                          "voxel-render/FlightVoxel.vert", "voxel-render/FlightVoxel.frag",
+                         "voxel-render/FlightSurface.vert", "voxel-render/FlightSurface.frag",
+                         "voxel-render/CompositeFlightVoxel.frag",
                          "voxel-render/VoxelTerrain.vert", "voxel-render/VoxelTerrain.frag")})

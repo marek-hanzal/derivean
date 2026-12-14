@@ -191,6 +191,25 @@ void checkContinuous() {
             "worker queued history instead of the newest confirmed snapshot");
 }
 
+void checkDeparture() {
+    TerrainStream stream;
+    std::weak_ptr<const planetRun::Snapshot> left;
+    {
+        const auto first = sample(1);
+        left = first;
+        accept(stream.request(first, project(first)));
+        const auto initial = settled(stream);
+        require(initial.frame && initial.frame->nativeFrame && initial.frame->nativeFrame->collision,
+                "departure requires a complete native starting window");
+    }
+    const auto second = sample(2);
+    accept(stream.request(second, project(second, 1000)));
+    const auto distant = settled(stream);
+    require(distant.frame && distant.frame->snapshot == second && distant.frame->nativeRegions.empty() &&
+                left.expired(),
+            "a distant committed revision pinned the previous native source");
+}
+
 void checkRejection() {
     TerrainStream stream(
         [](const Source& source, const Coverage* previous, std::stop_token) {
@@ -220,6 +239,7 @@ void checkTerrainStream() {
     checkStanding();
     checkReplacement();
     checkRejection();
+    checkDeparture();
     checkContinuous();
     checkDistantSequence();
     checkSurfaceStream();

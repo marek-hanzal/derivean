@@ -132,7 +132,12 @@ void TerrainStream::State::prepare(Request request, const std::shared_ptr<const 
             return;
         }
         if (next->nativeRegions.empty()) {
-            native.deactivate();
+            if (previous && previous->coverage->source == source) {
+                native.deactivate();
+            } else {
+                // A new distant revision cannot reuse a native cache tied to an earlier matter column.
+                native.reset();
+            }
         } else if (auto submitted =
                        native.request(source, source.revision.runIdentity, next->nativeRegions, plan.ahead);
                    !submitted) {
