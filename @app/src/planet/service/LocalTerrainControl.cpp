@@ -1,7 +1,9 @@
 #include "planet/service/LocalTerrainControl.hpp"
 
+#include "planet-run/fn/DescribeRevision.hpp"
 #include "planet/fn/LocalTerrainLighting.hpp"
-#include "voxel-stream/fn/RegionCoordinates.hpp"
+#include "planetary-light/fn/Evaluate.hpp"
+#include "sky/constant/ReflectionExposure.hpp"
 #include "voxel-stream/fn/Source.hpp"
 #include "voxel-view/fn/VoxelView.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
@@ -16,65 +18,30 @@ bool covers(std::span<const engine::voxelStream::RegionCoordinate> sortedCoverag
         return std::ranges::binary_search(sortedCoverage, coordinate);
     });
 }
+
+std::expected<render::VoxelLighting, std::string> flightLighting(const LocalTerrainFrame& frame,
+                                                                 const LocalTerrainControl::Frame& previous) {
+    const auto revision = engine::planetRun::describeRevision(*frame.snapshot);
+    if (frame.flight->revision != revision) {
+        return std::unexpected("The flight view and its light require the same committed snapshot.");
+    }
+    if (previous && previous->flight && previous->snapshot == frame.snapshot && previous->daylight == frame.daylight &&
+        previous->lighting.distanceMeters > 0) {
+        return previous->lighting;
+    }
+    // A single receiver shadow cannot represent the visible hemisphere. Each face has its own normal.
+    const auto sample = engine::planetaryLight::evaluate(revision);
+    if (!sample) {
+        return std::unexpected(sample.error());
+    }
+    render::VoxelLighting result;
+    result.towardLight = sample->light.towardStar;
+    result.distanceMeters = sample->light.distanceMeters;
+    result.irradianceWattsPerSquareMeter = frame.daylight ? sample->light.irradianceWattsPerSquareMeter : 0;
+    result.reflectionExposure = render::stellarReflectionExposure;
+    return result;
+}
 } // namespace
-
-const std::optional<engine::voxelView::View>& LocalTerrainControl::camera() const {
-    return camera_;
-}
-
-LocalTerrainControl::Frame LocalTerrainControl::frame() const {
-    return frame_;
-}
-
-LocalTerrainControl::Result LocalTerrainControl::enter(const engine::voxelView::View& camera, SDL_Rect viewport,
-                                                       bool daylight) {
-    auto changed = changeCamera(camera, viewport);
-    if (!changed) {
-        return changed;
-    }
-    if (stream_) {
-        stream_->deactivate();
-    } else {
-        try {
-            stream_.emplace();
-        } catch (const std::exception& failure) {
-            camera_.reset();
-            projection_.reset();
-            visibleRegions_.clear();
-            return std::unexpected(failure.what());
-        }
-    }
-    ++selectionIdentity_;
-    clearRequest();
-    daylight_ = daylight;
-    return {};
-}
-
-LocalTerrainControl::Result LocalTerrainControl::changeCamera(const engine::voxelView::View& camera,
-                                                              SDL_Rect viewport) {
-    if (viewport.w <= 0 || viewport.h <= 0) {
-        return std::unexpected("The local terrain viewport must have positive dimensions.");
-    }
-    auto projection = engine::voxelView::project(camera, static_cast<std::uint32_t>(viewport.w),
-                                                 static_cast<std::uint32_t>(viewport.h));
-    if (!projection) {
-        return std::unexpected(projection.error());
-    }
-    auto regions =
-        engine::voxelStream::regionsCovering(engine::voxelView::visibleBounds(*projection),
-                                             world::addVectors(camera.surfaceMeters, camera.focusOffsetMeters));
-    if (!regions) {
-        return std::unexpected(regions.error());
-    }
-    projection_ = std::make_shared<const engine::voxelView::Projection>(*projection);
-    visibleRegions_ = std::move(*regions);
-    camera_ = camera;
-    return {};
-}
-
-void LocalTerrainControl::setDaylight(bool daylight) {
-    daylight_ = daylight;
-}
 
 void LocalTerrainControl::clearRequest() {
     flight_.reset();
@@ -231,11 +198,15 @@ void LocalTerrainControl::publish(const Snapshot& snapshot, std::string projecti
     frame->daylight = daylight_;
     frame->terrain = terrain;
     frame->projection = projection;
-    if (projection) {
-        const auto lighting = localTerrainLighting(*boundary, *projection, daylight_);
+    if (flight || projection) {
+        const auto lighting =
+            flight ? flightLighting(*frame, frame_) : localTerrainLighting(*boundary, *projection, daylight_);
         if (!lighting) {
             frame->phase = LocalTerrainPhase::failed;
             projectionError = lighting.error();
+            frame->flightTerrain.reset();
+            frame->flightSurface.reset();
+            frame->terrain.reset();
         } else {
             frame->lighting = *lighting;
         }
