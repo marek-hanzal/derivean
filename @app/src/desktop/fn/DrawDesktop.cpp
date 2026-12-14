@@ -3,8 +3,10 @@
 #include "desktop/schema/DesktopScene.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
-#include "voxel-render/fn/DrawFlightVoxels.hpp"
+#include "planet/fn/PreparePlanetSurface.hpp"
+#include "voxel-render/fn/DrawFlightTerrain.hpp"
 #include "voxel-render/fn/DrawVoxelTerrain.hpp"
+#include "voxel-render/schema/FlightTerrain.hpp"
 #include "voxel-stream/schema/Frame.hpp"
 #include <chrono>
 #include <utility>
@@ -26,19 +28,11 @@ bool prepareScene(DesktopScene& scene, ui::DiagnosticHud& desktop) {
         return true;
     }
     const auto& frame = **candidate;
-    if (frame.projection) {
-        auto surface = render::prepareGlobe(planetSource(*frame.status.snapshot), *frame.projection, frame.viewport,
-                                            frame.view.daylight, density, scene.cache);
-        if (!surface) {
-            return SDL_SetError("Could not prepare globe: %s", surface.error().c_str());
-        }
-        scene.surface = std::move(*surface);
-    } else {
-        scene.surface.reset();
-        if (!frame.localTerrain) {
-            scene.cache = {};
-        }
+    auto surface = preparePlanetSurface(frame, density, scene.cache);
+    if (!surface) {
+        return SDL_SetError("Could not prepare planet: %s", surface.error().c_str());
     }
+    scene.surface = std::move(*surface);
     scene.prepared = std::move(*candidate);
     desktop.updatePlanet(frame);
     return true;
@@ -51,23 +45,25 @@ bool drawPlanet(render::device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* 
     }
     const auto& frame = *scene.prepared;
     const auto& local = frame.localTerrain;
-    if (!local || !local->appearance) {
+    if (!local || (!local->flight && !local->appearance)) {
         return true;
     }
     if (local->flight) {
         const auto& view = *local->flight;
         const auto& viewport = view.viewport;
-        if (!local->snapshot || local->snapshot != frame.status.snapshot || !local->terrain || local->projection ||
+        const auto& terrain = local->flightTerrain;
+        if (!terrain || !local->snapshot || local->snapshot != frame.status.snapshot || local->projection ||
             view.revision != engine::planetRun::describeRevision(*local->snapshot) ||
-            view.revision != local->terrain->source.revision ||
+            view.revision != terrain->revision || terrain->native != local->appearance ||
+            static_cast<bool>(local->terrain) != static_cast<bool>(terrain->native) ||
+            (local->terrain && view.revision != local->terrain->source.revision) ||
             !std::cmp_equal(viewport.leftPixels, frame.viewport.x) ||
             !std::cmp_equal(viewport.topPixels, frame.viewport.y) ||
             !std::cmp_equal(viewport.widthPixels, frame.viewport.w) ||
             !std::cmp_equal(viewport.heightPixels, frame.viewport.h)) {
             return SDL_SetError("Flight geometry, sample and viewport must belong to one image.");
         }
-        return render::drawFlightVoxels(graphics, commands, screen, width, height, view, local->appearance,
-                                        local->lighting);
+        return render::drawFlightTerrain(graphics, commands, screen, width, height, view, *terrain, local->lighting);
     }
     return local->projection && render::drawVoxelTerrain(graphics, commands, screen, width, height, frame.viewport,
                                                          local->appearance, *local->projection, local->lighting);
@@ -121,8 +117,15 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
     if (scene && !prepareScene(*scene, desktop)) {
         return DesktopFrameResult::Failed;
     }
-    if (scene && (!scene->prepared->localTerrain || !scene->prepared->localTerrain->appearance)) {
-        graphicsDevice.voxelTerrainResources().clear();
+    if (scene) {
+        const auto& local = scene->prepared->localTerrain;
+        if (!local || (!local->appearance && !local->flightTerrain)) {
+            graphicsDevice.voxelTerrainResources().clear();
+        }
+        // Keep the last complete presentation while awaiting the first exterior. Jolt detail is optional.
+        if (local && local->flight && !local->flightTerrain && !desktop.setupVisible()) {
+            return DesktopFrameResult::Retry;
+        }
     }
 
     // Only attach the swapchain after both the planet and the interface have recorded successfully.

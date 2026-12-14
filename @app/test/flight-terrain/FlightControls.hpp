@@ -47,6 +47,7 @@ inline Image renderImage(GraphicsDevice& graphics, const FlightView& view, const
     });
 }
 
+void checkPageCorner(GraphicsDevice& graphics);
 void checkSurfaceTiles(GraphicsDevice& graphics);
 void checkPlanet(GraphicsDevice& graphics);
 void checkTransfers(GraphicsDevice& graphics);

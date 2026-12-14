@@ -50,10 +50,18 @@ void compareTile(GraphicsDevice& graphics, const Coverage& coverage, const rende
     const auto expected = readGpuImage(graphics, actual->w, actual->h, {0, 0, 0, 1}, [&](auto* commands, auto* target) {
         return render::drawFlightVoxels(graphics, commands, target, actual->w, actual->h, view, reference, fromAbove);
     });
-    const auto fallback = renderImage(graphics, view, *prepare(coverage), fromAbove);
+    const auto exterior = prepare(coverage);
+    const auto fallback = renderImage(graphics, view, *exterior, fromAbove);
+    // Hold coverage, pose and S04 fixed. With reflection disabled every covered sample on this
+    // homogeneous tetrahedron must encode precisely the same emission at both resolutions.
+    const render::VoxelLighting dark{0, {0, 0, 1}, 10000};
+    const auto emitted = renderImage(graphics, view, *exterior, dark);
+    requireSameImage(emitted, renderImage(graphics, view, *terrain, dark));
     int matched = 0;
     int changed = 0;
     int worst = 0;
+    int sampleCount = 0;
+    std::array<double, 3> difference{};
     for (unsigned row = 0; row < drawable.heightPixels; ++row) {
         for (unsigned column = 0; column < drawable.widthPixels; ++column) {
             const int horizontal = column + drawable.leftPixels;
@@ -64,6 +72,14 @@ void compareTile(GraphicsDevice& graphics, const Coverage& coverage, const rende
             if (native != Color{}) {
                 ++matched;
                 changed += native != underlying;
+                // The inner 16 x 16 voxels exclude the tile boundary and sample the same inclined plane.
+                if (std::abs(static_cast<int>(column) + 0.5 - drawable.widthPixels / 2.) < 8 * edgePixels &&
+                    std::abs(static_cast<int>(row) + 0.5 - drawable.heightPixels / 2.) < 8 * edgePixels) {
+                    ++sampleCount;
+                    for (std::size_t channel = 0; channel < 3; ++channel) {
+                        difference[channel] += native[channel] - underlying[channel];
+                    }
+                }
                 for (std::size_t channel = 0; channel < 3; ++channel) {
                     worst = std::max(worst, std::abs(native[channel] - composite[channel]));
                 }
@@ -75,10 +91,16 @@ void compareTile(GraphicsDevice& graphics, const Coverage& coverage, const rende
     std::printf("[flight-terrain] native tile | distance %.4f m | %.2f px/edge | %d native pixels | %d distinct from "
                 "exterior | worst RGB %d\n",
                 distance, edgePixels, matched, changed, worst);
-    require(matched > 900 && changed > 500 && worst <= 1, "surface tile differs from independent native draw");
+    require(matched > 900 && changed > 0 && worst <= 1 && sampleCount > 0,
+            "surface tile differs from independent native draw");
+    const auto bias =
+        std::max({std::abs(difference[0]), std::abs(difference[1]), std::abs(difference[2])}) / sampleCount;
+    std::printf("[flight-terrain] native vs exterior | central area %d pixels | peak mean RGB8 bias %.3f\n",
+                sampleCount, bias);
     if (edgePixels == 2) {
         saveImage(actual, "flight-tile-two-pixels", graphics);
     }
+    requireNear(bias, 0, 5, "mean RGB8 bias over a 16 voxel patch");
 }
 
 FlightView overhead(const Coverage& coverage) {
@@ -120,6 +142,43 @@ void checkRebinding(GraphicsDevice& graphics, const Coverage& initial, const ren
             "a rebound tile with identical geometry and material was uploaded again");
 }
 } // namespace
+
+void checkPageCorner(GraphicsDevice& graphics) {
+    // At 8 m the three eye coordinates are just below opposite half-ULPs. The upper corner
+    // projects to x + 1719.41, z = 0.01563514 m. A 0.13 px shift crosses a sample centre.
+    ControlPoints points;
+    addBox(points, {7.875, 7.875, 7.875}, {8, 8, 8});
+    const auto coverage = checked(buildCoverage(makeSource(points, 1)));
+    const grid::VoxelIndex lower{32, 32, 32};
+    const auto tile = std::make_shared<const detail::SurfaceTile>(checked(detail::buildSurfaceTile(coverage, lower)));
+    const auto terrain = checked(render::prepareFlightTerrain(coverage, {}, nullptr, nullptr, std::array{tile}));
+    require(terrain->pages.front().appearance->faces.size() == 6, "missing native page corner");
+    const auto geometry = checked(grid::buildGeometry(coverage.source.matter, {{63, 63, 63}, {64, 64, 64}}));
+    const auto reference = checked(render::prepareVoxelTerrain(std::array{geometry}, *coverage.source.material));
+    auto view = side(coverage, {8.008818148612976, 8.008818148612976, 8.0176348695755});
+    view.viewport = {0, 0, 3456, 2168};
+    view.forward = {-0.6938550012475744, -0.6938550012475744, -0.19269269443198223};
+    view.right = {0.13625431091796192, 0.13625431091796192, -0.9812591530847206};
+    view.up = world::computeCrossProduct(view.right, view.forward);
+    const auto position = engine::camera::clipPosition(view, {8, 8, 8}).value();
+    requireNear(position.coordinateX * 1728, 1719.41, 1e-6, "page corner projection (px)");
+    const auto page = renderImage(graphics, view, *terrain, fromAbove);
+    const auto native = readGpuImage(graphics, page->w, page->h, {0, 0, 0, 1}, [&](auto* commands, auto* target) {
+        return render::drawFlightVoxels(graphics, commands, target, page->w, page->h, view, reference, fromAbove);
+    });
+    unsigned changed = 0;
+    int maximum = 0;
+    for (int row = 0; row < page->h; ++row) {
+        const auto* first = static_cast<const std::uint8_t*>(page->pixels) + row * page->pitch;
+        const auto* second = static_cast<const std::uint8_t*>(native->pixels) + row * native->pitch;
+        for (int column = 0; column < page->w * 3; column += 3) {
+            changed += first[column] != second[column];
+            maximum = std::max(maximum, std::abs(first[column] - second[column]));
+        }
+    }
+    std::printf("[flight-terrain] page corner 3456x2168 | changed red %u | max %d\n", changed, maximum);
+    requireSameImage(native, page);
+}
 
 void checkSurfaceTiles(GraphicsDevice& graphics) {
     const auto coverage = plane();

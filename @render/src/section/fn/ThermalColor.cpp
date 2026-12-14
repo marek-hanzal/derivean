@@ -45,11 +45,12 @@ std::expected<ThermalProjection, std::string> projectTemperatures(
 
 std::expected<double, std::string> thermalIncidenceCosine(const ThermalLighting& lighting,
                                                           world::Vector3Double outward) {
-    const auto& [emissivity, irradiance, towardLight, halfResponse] = lighting;
+    const auto& [emissivity, irradiance, towardLight, halfResponse, reflectionExposure] = lighting;
     if (!(emissivity >= 0 && emissivity <= 1) || !(irradiance >= 0) || !std::isfinite(irradiance) ||
-        !(halfResponse > 0) || !std::isfinite(halfResponse)) {
+        !(halfResponse > 0) || !std::isfinite(halfResponse) || !(reflectionExposure > 0) ||
+        !std::isfinite(reflectionExposure)) {
         return std::unexpected(
-            "expected emissivity in [0,1], finite nonnegative irradiance and positive half-response");
+            "expected emissivity in [0,1], finite nonnegative irradiance and positive camera responses");
     }
     const double normalLength = world::computeVectorLength(outward);
     const double lightLength = world::computeVectorLength(towardLight);
@@ -67,12 +68,14 @@ std::expected<SDL_FColor, std::string> thermalColor(simulation::material::Linear
     if (!cosine) {
         return std::unexpected(cosine.error());
     }
-    const auto& [emissivity, irradiance, towardLight, halfResponse] = lighting;
+    const auto& [emissivity, irradiance, towardLight, halfResponse, reflectionExposure] = lighting;
     // Diffuse grey surface, CIE 17-24-008 and 17-24-063. Only the incident term carries a cosine.
     const double reflected = (1 - emissivity) * irradiance / std::numbers::pi * std::max(*cosine, 0.0);
-    const double red = emissivity * blackbody.redChannel + reflected;
-    const double green = emissivity * blackbody.greenChannel + reflected;
-    const double blue = emissivity * blackbody.blueChannel + reflected;
+    // Separate camera exposures keep a faint reflection visible on incandescent matter.
+    const double exposedReflection = reflectionExposure * reflected;
+    const double red = emissivity * blackbody.redChannel + exposedReflection;
+    const double green = emissivity * blackbody.greenChannel + exposedReflection;
+    const double blue = emissivity * blackbody.blueChannel + exposedReflection;
     const double denominator = halfResponse + std::max({red, green, blue, 0.0});
     if (!std::isfinite(denominator) || !std::isfinite(red) || !std::isfinite(green) || !std::isfinite(blue)) {
         return std::unexpected("unrepresentable thermal surface radiance or exposure");
