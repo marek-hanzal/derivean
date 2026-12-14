@@ -1,4 +1,5 @@
 #include "planet-file/fn/PlanetFile.hpp"
+#include "planet-file/service/PlanetFileReservation.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -80,6 +81,24 @@ std::size_t countPartialFiles(const std::filesystem::path& directory, const std:
     return partialFiles;
 }
 
+bool checkReservedWriter(const std::filesystem::path& path) {
+    const auto reservation = planetFile::reservePlanetFile(path);
+    if (!require(reservation.has_value(), "first process should reserve the slot before encoding")) {
+        return false;
+    }
+    const auto child = launchLimitedWriter(path);
+    int status = 0;
+    if (!require(child > 0 && waitForChild(child, status, WUNTRACED), "could not collect the competing writer")) {
+        return false;
+    }
+    if (WIFSTOPPED(status)) {
+        ::kill(child, SIGKILL);
+        waitForChild(child, status, 0);
+        return require(false, "competing process reached a partial write in the reserved slot");
+    }
+    return require(WIFEXITED(status) && WEXITSTATUS(status) == 0, "competing process should return a write error");
+}
+
 bool checkStoppedWriter(const std::filesystem::path& path, const std::vector<std::byte>& original,
                         const std::vector<std::byte>& replacement, bool interrupt) {
     const auto child = launchLimitedWriter(path);
@@ -155,7 +174,7 @@ bool checkPlanetWriteInterruption(const std::filesystem::path& directory) {
         return false;
     }
 #elif defined(__APPLE__)
-    if (!checkStoppedWriter(path, original, replacement, false) ||
+    if (!checkReservedWriter(path) || !checkStoppedWriter(path, original, replacement, false) ||
         !require(countPartialFiles(directory, replacement) == 0,
                  "a returned write error should remove the partial file") ||
         !checkStoppedWriter(path, original, replacement, true) ||

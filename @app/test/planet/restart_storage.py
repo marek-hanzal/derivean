@@ -19,15 +19,15 @@ def operation(game, kind, slot, expected_phase="succeeded"):
     accepted = game.call(f"game_{kind}_planet", slot=slot)
     acknowledged = time.monotonic()
     initial = accepted["storage"]
-    identifier = initial["operationId"]
-    assert identifier.isascii() and identifier.isdecimal() and str(int(identifier)) == identifier, initial
+    number = initial["operationNumber"]
+    assert number.isascii() and number.isdecimal() and str(int(number)) == number, initial
     round_trips = []
     while True:
         sent = time.monotonic()
         state = game.call("game_get_state")
         observed = time.monotonic()
         current = state["storage"]
-        assert current["operationId"] == identifier and current["kind"] == initial["kind"] == kind, state
+        assert current["operationNumber"] == number and current["kind"] == initial["kind"] == kind, state
         if "presented" in state:
             assert state["presented"]["runIdentity"] == state["runIdentity"], state
         round_trips.append({"phase": current["phase"], "seconds": observed - sent})
