@@ -5,4 +5,5 @@
 namespace derivean::application {
 [[nodiscard]] nlohmann::json coordinates(world::Vector3Double position);
 [[nodiscard]] nlohmann::json describeReading(const engine::planetView::Reading& reading);
+void addNeighborhoodReadings(nlohmann::json& reply, const engine::planetView::Reading& reading);
 } // namespace derivean::application

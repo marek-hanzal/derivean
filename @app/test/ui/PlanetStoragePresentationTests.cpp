@@ -56,13 +56,14 @@ void checkStorageWithoutPlanet(const Player& player) {
             "failed load hid the setup form, valid retry, or escaped error");
 
     using namespace engine::planetRun;
-    const Configuration configuration{43, 0, 8, 0};
+    const Configuration configuration{43, 0, 8, 0, 0.125};
     engine::WorkQueue workers;
     const auto snapshot = PlanetModel::initialize(configuration, 7, {}, workers).value();
     const auto archive = engine::planetRestoration::encode({7, configuration, 0, Phase::paused, {}, snapshot}).value();
     frame.status = engine::planetRestoration::decode(archive, 1).value();
     frame.storageOperation = Operation{2, OperationKind::load, OperationPhase::succeeded, frame.status.origin, {}};
     ui::field(player.document, "seed").SetValue("123");
+    ui::field(player.document, "mixingAmplitude").SetValue("0");
     present(player, frame);
     require(!player.desktop.setupVisible() && ui::readForm(player.document) == configuration &&
                 ui::element(player.document, "identity").GetInnerRML().contains("Seed 43") &&
@@ -110,8 +111,9 @@ void checkStorageReceipts(const Player& player) {
     player.update();
     ui::field(player.document, "depth").SetValue("3000");
     ui::field(player.document, "seed").SetValue("123");
+    ui::field(player.document, "mixingAmplitude").SetValue("0");
     frame.status.runIdentity += 1;
-    frame.status.configuration = {43, 0, 8, 3};
+    frame.status.configuration = {43, 0, 8, 3, 0.125};
     const Revision loaded{9, 17, frame.status.snapshot->sample->time};
     frame.status.origin = loaded;
     frame.storageOperation = Operation{3, OperationKind::load, OperationPhase::succeeded, loaded, {}};

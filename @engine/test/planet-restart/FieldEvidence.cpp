@@ -52,6 +52,27 @@ void observeGradients(FieldEvidence& evidence, std::size_t pointCount,
     require(next == gradients.size(), "unreferenced material gradients in S01 evidence");
     evidence.region = evidence.member = 0;
 }
+
+void observeIndex(FieldEvidence& evidence, const world::MatterSnapshot& matter) {
+    const auto& [coverage, cellWidth, maximumReferences] = matter.layout;
+    const auto& [lower, upper] = coverage;
+    evidence.vector("spatial.coverage.lower", "m", lower);
+    evidence.vector("spatial.coverage.upper", "m", upper);
+    evidence.field("spatial.cellWidth", "m", cellWidth);
+    evidence.field("spatial.maximumReferences", "entries", maximumReferences);
+    evidence.field("spatial.entries.size", "entries", matter.entries.size());
+    for (std::size_t entry = 0; entry < matter.entries.size(); ++entry) {
+        const auto& [cell, point] = matter.entries[entry];
+        evidence.region = point;
+        for (std::size_t axis = 0; axis < cell.size(); ++axis) {
+            evidence.member = entry * cell.size() + axis;
+            evidence.field("spatial.cell", "index", cell[axis]);
+        }
+        evidence.member = entry;
+        evidence.field("spatial.point", "index", point);
+    }
+    evidence.region = evidence.member = 0;
+}
 } // namespace
 
 FieldEvidence::FieldEvidence(const std::filesystem::path& path, bool record)
@@ -110,29 +131,14 @@ void observeTime(FieldEvidence& evidence, const simulation::time::SampleTime& ti
     evidence.seconds("time.elapsedSeconds", elapsedSeconds);
 }
 
-void observeMatter(FieldEvidence& evidence, const world::MatterSnapshot& matter) {
-    const auto& [fields, layout, entries] = matter;
+void observeMatter(FieldEvidence& evidence, const world::MatterSnapshot& matter, bool compareIndex) {
+    const auto& fields = matter.fields;
     const auto& [revision, extents, componentOffsets, components, internalEnergy, momentumByPoint, gradientRanges,
                  gradients] = *fields;
     evidence.field("matter.revision", "revision", revision);
-    const auto& [coverage, cellWidth, maximumReferences] = layout;
-    const auto& [lower, upper] = coverage;
-    evidence.vector("spatial.coverage.lower", "m", lower);
-    evidence.vector("spatial.coverage.upper", "m", upper);
-    evidence.field("spatial.cellWidth", "m", cellWidth);
-    evidence.field("spatial.maximumReferences", "entries", maximumReferences);
-    evidence.field("spatial.entries.size", "entries", entries.size());
-    for (std::size_t entry = 0; entry < entries.size(); ++entry) {
-        const auto& [cell, point] = entries[entry];
-        evidence.region = point;
-        for (std::size_t axis = 0; axis < cell.size(); ++axis) {
-            evidence.member = entry * cell.size() + axis;
-            evidence.field("spatial.cell", "index", cell[axis]);
-        }
-        evidence.member = entry;
-        evidence.field("spatial.point", "index", point);
+    if (compareIndex) {
+        observeIndex(evidence, matter);
     }
-    evidence.region = evidence.member = 0;
     evidence.field("matter.extents.size", "regions", extents.size());
     evidence.field("matter.components.size", "entries", components.size());
     evidence.field("matter.componentOffsets.size", "entries", componentOffsets.size());

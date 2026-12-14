@@ -166,6 +166,10 @@ nlohmann::json describePlanetFrame(const PlanetFrame& frame, std::optional<std::
     }
     if (frame.selection) {
         data["reading"] = describeReading(*frame.selection);
+        addNeighborhoodReadings(data, *frame.selection);
+    }
+    if (frame.neighborhoodError) {
+        data["neighborhoodError"] = *frame.neighborhoodError;
     }
     return data;
 }

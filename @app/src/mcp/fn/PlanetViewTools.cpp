@@ -2,6 +2,7 @@
 #include "mcp/constant/PlanetLayers.hpp"
 #include "mcp/fn/DescribePlanet.hpp"
 #include "mcp/fn/DescribeReading.hpp"
+#include <array>
 
 namespace derivean::application {
 namespace {
@@ -107,12 +108,16 @@ std::expected<nlohmann::json, std::string> queryPlanet(const PlanetControl& plan
     if (!site) {
         return std::unexpected(site.error());
     }
-    const auto reading = inspection::inspect(source, *site);
+    const auto width = arguments.find("halfWidthMeters");
+    const auto reading = width == arguments.end()
+                             ? inspection::inspect(source, *site)
+                             : inspection::inspect(source, *site, std::array{width->get<double>()});
     if (!reading) {
         return std::unexpected(reading.error());
     }
     auto data = describePlanet(status, view);
     data["reading"] = describeReading(*reading);
+    addNeighborhoodReadings(data, *reading);
     return data;
 }
 } // namespace derivean::application

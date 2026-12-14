@@ -11,9 +11,10 @@ Read the resulting status to find out which boundary it has reached.
 - `start` checks the [configuration](../@engine/src/planet-run/fn/CheckConfiguration.hpp)
   before replacing any state. Seed zero is valid. Seed, step count and target
   retain all 64 bits. Four shells and surface refinements 0, 1 and 2 give the
-  desktop presets of 200, 800 and 3,200 occupied volumes. The temporal division
-  is independent of that choice. A positive step count and a target from zero
-  through that count are required.
+  desktop presets of 200, 800 and 3,200 initial occupied volumes. The temporal
+  division and the current number of material owners are separate. A positive
+  step count and a target from zero through that count are required.
+  The S08 mixing amplitude in [0, 1] belongs to the initial configuration.
 - Each start gets a new identity within the controller. An empty or initializing
   run has no measurements. Keep the immutable snapshot returned by one `read()`
   for a whole frame or query. Use its sample for revision, step, mode and exact
@@ -44,7 +45,8 @@ Read the resulting status to find out which boundary it has reached.
 
 [The worker](../@engine/src/planet-run/service/RunController.hpp) releases the
 status lock before computation. It runs [S08](seeded-graph.md) in an empty
-store with the S07 defaults, zero empty margin, the selected seed and the
+store with the S07 defaults, zero empty margin, the selected seed and amplitude,
+and the
 [S06 force budget](hydrostatic-balance.md) of 1/3 divided by two for each
 surface refinement. The first publication has revision 1 and step zero.
 A later target needs no acknowledgment from the display. Each snapshot
@@ -54,25 +56,22 @@ identifies the mixing algorithm and stays fixed as matter revisions advance.
 For each following boundary the worker prepares one exact S03 transition.
 [PlanetModel](../@engine/src/planet-run/fn/PlanetModel.cpp) seeds a private
 S03 store with the previous sample, retaining its immutable S01 inventory.
-The same [compiled plan](../@engine/src/planet-run/fn/PlanetGraph.hpp) runs in
-both time modes. It checks the physical interval and the association between
-gravity and matter. No operation currently transfers mass, energy or momentum.
-The S05 projection check verifies each candidate point against the previous
-geometry, component masses, internal energy and momentum. S03 commits and
-indexes the successor.
+The same [S09e plan and binding](../@engine/src/refinement-execution/fn/BeginRefinementSample.hpp)
+run in both time modes. [The composition accuracy request](planet-adaptation.md)
+can divide the material around a resolved S08 interface. The executive checks
+both sides of the partition, rebuilds the index and assigns the successor
+revision. No planet law currently supplies a mass, energy or momentum flux.
 
 [The S04 column](../@engine/src/planet-run/service/MaterialColumn.cpp) owns
 a shared immutable vector and the exact S01 fields it describes. At construction
 the [S08 inventory check](seeded-matter.md) compares occupied volume, density,
 internal energy, ordered components and phase masses against those fields.
 A copied column from another inventory is rejected before the next attempt,
-even at the same seed and revision. Once S03 has verified unchanged inputs,
-the successor shares the recovered states and binds them to the new fields.
-The previous snapshot keeps its own association. A step performs no S04
-inversion or copying of individual thermodynamic states. A fresh gravity
-field must match every S05 source bit for bit before retaining the mechanical
-results. A law changing these inputs will need corresponding recovery and
-integration.
+even at the same seed and revision. With unchanged fields the successor shares
+the recovered states and binds them to the new revision. A fresh gravity field
+must match every ordered mass and vertex bit for bit before retaining the
+mechanical results. On partition, recover S04 and integrate S05 over the
+actual children and all other owners before publishing.
 
 [The surface reference](surface-height.md) is measured once for each new
 inventory. The sample, S04 states, S05 mechanics, shell mapping and reference
@@ -86,14 +85,14 @@ belongs to initialization, so the clock can describe one more Deep Time
 step than can be committed in a single run at the largest possible division.
 
 Restart and destruction request cooperative cancellation outside the lock.
-Initialization checks cancellation before each radial or material task and
-before direct gravity interactions. Work already inside a task or interaction
+The worker checks cancellation before each scheduled calculation and material
+task and during the gravity integration. Work already inside a task or interaction
 can finish. Cancellation leaves the physical arithmetic unchanged. A late
 result or error from a superseded run is discarded even if work finished
 before noticing cancellation. Destruction wakes and joins the coordinator
 before releasing the queue and model. See the [C++ thread and mutex contract](credits.md#sample-execution-and-transfers).
 
-## CPU observations
+## CPU observations before partitioning
 
 Single release runs on Apple M3 Max, macOS arm64, at `2caf1d3c`. Compare the
 [synchronous S08 control](seeded-checks.md) with the service on the same

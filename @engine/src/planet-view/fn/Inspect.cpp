@@ -30,6 +30,9 @@ std::expected<void, std::string> readSite(const Source& source, const Selection&
     if (!point) {
         return std::unexpected(point.error());
     }
+    if (point->quality == world::QueryNumericalQuality::unresolved) {
+        return std::unexpected(point->reason);
+    }
     if (point->material) {
         auto depth = world::readRadialDepth(source.matter, source.reference, selection.positionMeters,
                                             selection.centerDirection);
@@ -78,6 +81,9 @@ std::expected<Reading, std::string> inspect(const Source& source, const Selectio
     if (!std::isfinite(result.gravityMetersPerSecondSquared) ||
         (result.meanGravityMetersPerSecondSquared && !std::isfinite(*result.meanGravityMetersPerSecondSquared))) {
         return std::unexpected("gravity magnitude exceeds representable range");
+    }
+    if (halfWidthsMeters.empty()) {
+        return result;
     }
     auto neighborhoods = readNeighborhoods(source, result.positionMeters, halfWidthsMeters);
     if (!neighborhoods) {

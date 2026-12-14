@@ -3,6 +3,7 @@
 #include "RestartFiles.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
 #include "planet-restoration/fn/PlanetRestoration.hpp"
+#include "planet-run/fn/InitialPointCount.hpp"
 
 namespace derivean::engine::test::planetRestart {
 namespace {
@@ -63,18 +64,33 @@ void verifyClock(const clock::SampleTime& time, Boundary expected) {
     planetChecks::checkTime(time, expected.step, stepCount, expected.mode, expected.dayIntervals);
 }
 
-void observeBoundary(const std::filesystem::path& directory, const Status& status, Boundary expected, bool record) {
+void observeBoundary(const std::filesystem::path& directory, const Status& status, Boundary expected, bool record,
+                     bool reverseVisits = false) {
     const auto& snapshot = *status.snapshot;
     verifyClock(snapshot.sample->time, expected);
     const auto name = evidenceName(expected);
-    const auto count = std::array<std::size_t, 3>{200, 800, 3200}.at(status.configuration.surfaceRefinements);
-    require(snapshot.sample->matter->fields->extents.size() == count, name + " restored a different planetary grid");
+    const auto initialCount = planetRun::initialPointCounts.at(status.configuration.surfaceRefinements);
+    const auto actualCount = snapshot.sample->matter->fields->extents.size();
+    require(snapshot.initialPointCount == initialCount && actualCount >= initialCount,
+            std::format("{} | initial count {} expected {}, actual count {}", name, snapshot.initialPointCount,
+                        initialCount, actualCount));
+    if (status.configuration.mixingAmplitude == 0) {
+        require(actualCount == initialCount,
+                std::format("{} | quiet planet split {} initial regions into {}", name, initialCount, actualCount));
+    } else if (status.configuration.seed == 42 && initialCount == 800 && expected.step >= 5) {
+        require(actualCount > initialCount,
+                std::format("{} | seed 42 still has only {} initial regions", name, actualCount));
+    }
     require(snapshot.sample->matter->fields->revision == expected.step + expected.dayIntervals + 1,
             name + " committed the wrong matter revision");
     require(status.runIdentity != 0 && snapshot.runIdentity == status.runIdentity,
             name + " committed a snapshot from a different run");
     FieldEvidence evidence{directory / name, record};
+    evidence.field("configuration.mixingAmplitude", "fraction", status.configuration.mixingAmplitude);
     observePlanet(evidence, snapshot);
+    if (expected.mode == DeepTime && expected.step == 5 && initialCount == 800 && actualCount > initialCount) {
+        observePlanetSites(evidence, snapshot, reverseVisits);
+    }
     evidence.finish();
 }
 
@@ -136,17 +152,18 @@ void produce(const std::filesystem::path& directory, Configuration configuration
 void resume(const std::filesystem::path& directory, Configuration configuration, std::string_view checkpoint) {
     const auto boundary = checkpointBoundary(checkpoint);
     const auto bytes = readSave(directory / (std::string(checkpoint) + ".planet"));
-    auto status = checked(planetRestoration::decode(bytes, originalIdentity));
+    auto status = checked(planetRestoration::decode(bytes, originalIdentity, 4));
     const auto sample = status.snapshot->sample;
     const bool changedSeed = checkpoint == "changed-seed";
     require(status.phase == Phase::paused && status.targetStep == boundary.step &&
                 status.configuration.targetStep == boundary.step && status.configuration.stepCount == stepCount &&
                 status.configuration.surfaceRefinements == configuration.surfaceRefinements &&
+                status.configuration.mixingAmplitude == configuration.mixingAmplitude &&
                 status.configuration.seed == (changedSeed ? 43 : configuration.seed) &&
                 status.runIdentity == originalIdentity + 1 &&
                 status.origin == planetRun::Revision{originalIdentity, sample->matter->fields->revision, sample->time},
             "loaded run lost the paused boundary, saved configuration or origin");
-    observeBoundary(directory, status, boundary, false);
+    observeBoundary(directory, status, boundary, false, true);
     WorkQueue workers{4};
     if (boundary.mode == DeepTime && boundary.step < stepCount) {
         for (auto step = boundary.step + 1; step <= 11; ++step) {
@@ -178,8 +195,11 @@ void checkSkippedPlanetStep() {
 }
 
 void runPlanet(std::string_view action, const std::filesystem::path& directory, unsigned refinement, std::uint64_t seed,
-               std::string_view checkpoint) {
-    const Configuration configuration{.seed = seed, .surfaceRefinements = refinement, .stepCount = stepCount};
+               std::string_view checkpoint, bool quiet) {
+    Configuration configuration{.seed = seed, .surfaceRefinements = refinement, .stepCount = stepCount};
+    if (quiet) {
+        configuration.mixingAmplitude = 0;
+    }
     if (action == "resume") {
         resume(directory, configuration, checkpoint);
     } else {
