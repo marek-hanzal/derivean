@@ -10,13 +10,14 @@ using Rule = std::span<const gravityReference::WeightedCoordinate>;
 // The upper depth integral is elementary. See docs/gravity-contact.md.
 void integrateColumns(const ContactGeometry& geometry, Rule rule, gravity::GravityInteraction& result,
                       double horizontal, double vertical, double weight) {
-    const auto [lowerHeight, upperHeight, shift, skew, side, gap] = geometry;
+    const auto [lowerHeight, upperHeight, shift, skew, side, gap, bevelSlope] = geometry;
     const double minimumFirst = std::max(-horizontal, 0.0);
     const double minimumSecond = std::max(-vertical, 0.0);
     const double available = 1 - minimumFirst - minimumSecond - std::max(horizontal + vertical, 0.0);
     const double separationX = horizontal + shift + skew * vertical;
     const double separationY = side * vertical;
-    const double squared = separationX * separationX + separationY * separationY;
+    const double columnScale = std::sqrt(1 + bevelSlope * bevelSlope);
+    const double centroidShift = shift + bevelSlope * (upperHeight - lowerHeight) / 4;
     for (auto [remaining, intervalWeight] : rule) {
         const double sum = (1 - remaining) * available;
         const double lowerLimit = remaining * available + std::max(0.0, horizontal + vertical);
@@ -29,20 +30,21 @@ void integrateColumns(const ContactGeometry& geometry, Rule rule, gravity::Gravi
         for (auto [depth, depthWeight] : rule) {
             const double lower = lowerHeight * lowerLimit * depth;
             const double armZ = lowerHeight / 4 - lower;
-            const double nearHeight = gap + lower;
-            const double farHeight = nearHeight + thickness;
-            const double nearDistance = std::sqrt(squared + nearHeight * nearHeight);
-            const double farDistance = std::sqrt(squared + farHeight * farHeight);
-            const double slope = (nearHeight + farHeight) / (nearDistance + farDistance);
-            const double factor = fraction * depthWeight / (nearDistance * farDistance);
-            const double planar =
-                factor * (nearHeight + farHeight) / (farHeight * nearDistance + nearHeight * farDistance);
-            const world::Vector3Double force{separationX * planar, separationY * planar, slope * factor};
-            result.energyJoules -=
-                fraction * depthWeight * std::log1p(thickness * (1 + slope) / (nearHeight + nearDistance)) / thickness;
+            // Exact line averages from the two endpoint displacement vectors.
+            const world::Vector3Double start{separationX - bevelSlope * lower, separationY, gap + lower};
+            const auto end = addVectors(start, {bevelSlope * thickness, 0, thickness});
+            const double firstDistance = computeVectorLength(start);
+            const double secondDistance = computeVectorLength(end);
+            const double length = thickness * columnScale;
+            const double factor = fraction * depthWeight;
+            const auto directions =
+                addVectors(scaleVector(start, 1 / firstDistance), scaleVector(end, 1 / secondDistance));
+            const auto force =
+                scaleVector(directions, factor / (firstDistance * secondDistance + computeDotProduct(start, end)));
+            result.energyJoules -= 2 * factor * std::atanh(length / (firstDistance + secondDistance)) / length;
             result.forceOnFirstNewtons = addVectors(result.forceOnFirstNewtons, force);
-            const world::Vector3Double firstArm{armX, armY, armZ};
-            const world::Vector3Double secondArm{armX - shift, armY, armZ - gap - (lowerHeight + upperHeight) / 4};
+            const world::Vector3Double firstArm{armX - bevelSlope * armZ, armY, armZ};
+            const auto secondArm = subtractVectors(firstArm, {centroidShift, 0, gap + (lowerHeight + upperHeight) / 4});
             result.firstTorqueNewtonMeters =
                 addVectors(result.firstTorqueNewtonMeters, computeCrossProduct(firstArm, force));
             result.secondTorqueNewtonMeters =

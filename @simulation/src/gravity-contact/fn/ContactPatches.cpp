@@ -89,7 +89,7 @@ void splitAtEdges(std::vector<ContactPatch>& result, const ContactPatch& initial
 }
 } // namespace
 
-std::optional<Vector3Double> contactDirection(const GravityBody& body) {
+std::optional<PlateGeometry> plateGeometry(const GravityBody& body) {
     const auto& corners = body.centeredVolume.cornersMeters;
     const double areaScale = body.radiusMeters * body.radiusMeters;
     double largest = 0;
@@ -106,7 +106,8 @@ std::optional<Vector3Double> contactDirection(const GravityBody& body) {
     if (largest < 0.125 || !(thickness <= body.radiusMeters / 32)) {
         return std::nullopt;
     }
-    // A short edge along the thickness gives just one projected triangle.
+    // A short bevel can simplify the projection even when it points far from the face normal.
+    const auto normal = normalizeVector(direction);
     double shortest = 2 * thickness;
     for (std::size_t first = 0; first < 4; ++first) {
         for (std::size_t second = first + 1; second < 4; ++second) {
@@ -118,7 +119,7 @@ std::optional<Vector3Double> contactDirection(const GravityBody& body) {
             }
         }
     }
-    return normalizeVector(direction);
+    return PlateGeometry{normal, normalizeVector(direction), thickness};
 }
 
 std::vector<ContactPatch> contactPatches(const GravityBody& target, const GravityBody& source,
