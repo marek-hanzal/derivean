@@ -8,7 +8,6 @@ from readings import FIRST
 from restart_storage import POLL_SECONDS, STORAGE_TOOLS, boundary, load, operation, save
 from restart_views import inspect, location_readings, match
 from session import observe
-from views import capture, edit
 
 STEP_COUNT = 16
 IMAGES_AT = (5, 10, 11)
@@ -75,10 +74,8 @@ def switch_running(game, seed, source, slot):
     loaded, timing = load(game, slot, source)
     assert loaded["runIdentity"] != running["runIdentity"], (running, loaded)
     game.reject("game_advance", **origin(running), steps=1)
-    selected = edit(game, loaded, positionMeters=FIRST, inspectorVisible=True)
-    rendered, _, _ = capture(game, selected, "replacement")
-    assert rendered["reading"] == location_readings(game, selected)["readings"][0], rendered
-    return selected, timing
+    game.record(switchedVolumes=[running["pointCount"], loaded["pointCount"]])
+    return loaded, timing
 
 
 def distinct_process(writer, reader):
@@ -88,7 +85,7 @@ def distinct_process(writer, reader):
     assert writer.metrics["peakResidentBytes"] > 0, writer.metrics
 
 
-def verify_pair(binary, directory, seed, refinement, archives, *, negative_cases=False):
+def verify_pair(binary, directory, seed, refinement, archives, *, negative_cases=False, switch_grids=False):
     directory.mkdir()
     slots = archives.slots
     session_options = dict(required_tools=STORAGE_TOOLS, environment=archives.environment)
@@ -102,7 +99,11 @@ def verify_pair(binary, directory, seed, refinement, archives, *, negative_cases
         final = advance(continuous, state, STEP_COUNT - 11)
         check_deep_time(final, STEP_COUNT)
         final_reference = location_readings(continuous, final)
-        day = day_steps(continuous, enter_day(continuous, final), 0, DAY_SAVE_INTERVAL)
+        if switch_grids:
+            final_projection = inspect(continuous, final, "reference-step-16")
+        entered = enter_day(continuous, final)
+        day_entry_reference = location_readings(continuous, entered, Fraction(0))
+        day = day_steps(continuous, entered, 0, DAY_SAVE_INTERVAL)
         day_reference = location_readings(continuous, day, Fraction(DAY_SAVE_INTERVAL, 128))
         day_end = day_steps(continuous, day, DAY_SAVE_INTERVAL, DAY_END_INTERVAL)
         day_end_reference = location_readings(continuous, day_end, Fraction(1))
@@ -112,7 +113,9 @@ def verify_pair(binary, directory, seed, refinement, archives, *, negative_cases
         zero = start(writer, seed=seed, refinement=refinement, count=STEP_COUNT)
         match("before saving step 0", location_readings(writer, zero), zero_reference)
         timings["saveZero"] = save(writer, slots["zero"], zero)
-        five = advance(writer, zero, 5)
+        one = advance(writer, zero, 1)
+        first_step_reference = location_readings(writer, one)
+        five = advance(writer, one, 4)
         check_deep_time(five, 5)
         checkpoints["5"] = inspect(writer, five, "step-5")
         timings["saveFive"] = save(writer, slots["five"], five)
@@ -146,13 +149,16 @@ def verify_pair(binary, directory, seed, refinement, archives, *, negative_cases
         match("after loading step 0", location_readings(boundaries, restored), zero_reference)
         first_step = advance(boundaries, restored, 1)
         assert first_step["origin"] == boundary(zero), first_step
-        # Loading one stored boundary supersedes the active run, and the next valid command still works.
-        if negative_cases:
+        match("after advancing from restored step 0", location_readings(boundaries, first_step), first_step_reference)
+        if switch_grids:
             restored, timings["loadFinal"] = switch_running(boundaries, seed, final, slots["final"])
+            match("after switching grids", inspect(boundaries, restored, "replacement-step-16"), final_projection)
         else:
             restored, timings["loadFinal"] = load(boundaries, slots["final"], final)
-        match("after loading the Deep Time horizon", location_readings(boundaries, restored), final_reference)
-        enter_day(boundaries, restored)
+            match("after loading the Deep Time horizon", location_readings(boundaries, restored), final_reference)
+        entered = enter_day(boundaries, restored)
+        assert entered["origin"] == boundary(final), entered
+        match("on entering Day Time after a load", location_readings(boundaries, entered, Fraction(0)), day_entry_reference)
         restored, timings["loadDay"] = load(boundaries, slots["day"], day, Fraction(DAY_SAVE_INTERVAL, 128))
         match("after loading Day Time", location_readings(boundaries, restored, Fraction(DAY_SAVE_INTERVAL, 128)), day_reference)
         day_end = day_steps(boundaries, restored, DAY_SAVE_INTERVAL, DAY_END_INTERVAL)
