@@ -1,5 +1,6 @@
 #include "GpuContractTests.hpp"
 #include "flight-terrain/FlightControls.hpp"
+#include "flight-terrain/FlightSubpixel.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "voxel-collision/service/AcquireJoltLibrary.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
@@ -161,7 +162,8 @@ bool verifyFlightTerrain(render::device::GraphicsDevice& graphics) {
                        flightTerrain::checkSurfaceTiles, flightTerrain::checkPageCorner, flightTerrain::checkForeground,
                        flightTerrain::checkDiagonal, flightTerrain::checkGrazing, flightTerrain::checkInsideSlope,
                        flightTerrain::checkOutsideSlope, flightTerrain::checkConnected, flightTerrain::checkOptics,
-                       flightTerrain::checkTransfers, flightTerrain::checkMotion, flightTerrain::checkPlanet}) {
+                       flightTerrain::checkTransfers, flightTerrain::checkMotion, flightTerrain::checkPlanet,
+                       flightTerrain::checkSubpixel}) {
         try {
             check(graphics);
         } catch (const std::exception& failure) {
