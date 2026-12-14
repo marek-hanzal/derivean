@@ -24,7 +24,12 @@ enum class Quantity : std::uint8_t {
     settlement,
     occupiedVolumes,
     componentLaws,
-    thermodynamicStates
+    thermodynamicStates,
+    spatialPosition,
+    materialFields,
+    gravityField,
+    gravitySample,
+    gravityMechanics
 };
 enum class Shape : std::uint8_t {
     mixture,
@@ -42,6 +47,10 @@ enum class Shape : std::uint8_t {
     settlement,
     occupiedVolumes,
     componentLaws,
-    thermodynamicStates
+    thermodynamicStates,
+    materialFields,
+    gravityField,
+    gravitySample,
+    gravityMechanics
 };
 } // namespace derivean::simulation::graph

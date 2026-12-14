@@ -2,13 +2,24 @@
 #include "calculation-graph/schema/CalculationDecision.hpp"
 #include "calculation-graph/schema/ChangeLocation.hpp"
 #include "calculation-graph/schema/Measurement.hpp"
+#include "gravity/schema/GravitySample.hpp"
 #include "interval/schema/IntervalPosition.hpp"
 #include "interval/schema/LocalCoordinate.hpp"
 #include "matter/schema/ComponentMass.hpp"
 #include "physical-transfer/schema/TransferSettlement.hpp"
 #include "world-vector/schema/Vector3Double.hpp"
 #include <memory>
+#include <optional>
 #include <vector>
+
+namespace derivean::world {
+struct MaterialFields;
+} // namespace derivean::world
+
+namespace derivean::simulation::gravity {
+struct GravityField;
+struct GravityMechanics;
+} // namespace derivean::simulation::gravity
 
 namespace derivean::simulation::thermodynamics {
 struct ComponentLaw;
@@ -52,6 +63,17 @@ template <Quantity quantity> consteval auto measure() {
         using States = std::vector<thermodynamics::ThermodynamicState>;
         return Measurement<std::shared_ptr<const States>>{"Pa, K, kg/m^3, m^3, J, J/(kg K), kg",
                                                           Shape::thermodynamicStates};
+    } else if constexpr (quantity == Quantity::spatialPosition) {
+        return Measurement<world::Vector3Double>{"m", Shape::vector};
+    } else if constexpr (quantity == Quantity::materialFields) {
+        return Measurement<std::shared_ptr<const world::MaterialFields>>{"m, kg, J, kg m/s", Shape::materialFields};
+    } else if constexpr (quantity == Quantity::gravityField) {
+        return Measurement<std::shared_ptr<const gravity::GravityField>>{"m, kg", Shape::gravityField};
+    } else if constexpr (quantity == Quantity::gravitySample) {
+        return Measurement<std::optional<gravity::GravitySample>>{"J/kg, m/s^2", Shape::gravitySample};
+    } else if constexpr (quantity == Quantity::gravityMechanics) {
+        return Measurement<std::shared_ptr<const gravity::GravityMechanics>>{"m, m/s^2, N, N m, J",
+                                                                             Shape::gravityMechanics};
     } else if constexpr (quantity == Quantity::settlement) {
         return Measurement<transfer::TransferSettlement>{"kg, J, kg m/s", Shape::settlement};
     }
