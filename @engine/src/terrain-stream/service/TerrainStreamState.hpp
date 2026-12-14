@@ -11,6 +11,11 @@ namespace derivean::engine::terrainStream {
 struct TerrainStream::State {
     using Clock = std::chrono::steady_clock;
 
+    struct MissingTile {
+        voxelGrid::VoxelIndex lower;
+        std::size_t preferredHits;
+    };
+
     struct Request {
         Snapshot snapshot;
         camera::FlightView view;
@@ -24,8 +29,8 @@ struct TerrainStream::State {
     void work();
     void prepare(Request request, const std::shared_ptr<const TerrainFrame>& previous, std::stop_token stop);
     void refreshNative();
-    void refine(const terrainDetail::Coverage& coverage, SurfaceSet surface,
-                std::span<const voxelGrid::VoxelIndex> missing, std::stop_token stop);
+    void refine(const terrainDetail::Coverage& coverage, SurfaceSet surface, std::span<const MissingTile> missing,
+                std::stop_token stop);
 
     CoverageBuilder build;
     DetailSelector select;

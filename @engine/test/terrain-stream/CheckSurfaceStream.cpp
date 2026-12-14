@@ -47,6 +47,12 @@ void checkCaps() {
     excess->storageBytes = 0;
     excess->faceCount = 1;
     require(!terrainStream::addSurface(set, excess) && set.tiles.size() == 1, "face budget exceeded");
+    set.reusedCount = 1;
+    require(!terrainStream::addSurface(set, excess, 1) && set.tiles.front() == first,
+            "a distant tile displaced a nearer cache hit");
+    require(terrainStream::addSurface(set, excess, 0) && set.tiles.size() == 1 && set.tiles.front() == excess &&
+                set.reusedCount == 0 && set.faceCount == 1 && set.storageBytes == 0,
+            "a distant cache hit starved closer incoming detail at the face limit");
 }
 } // namespace
 

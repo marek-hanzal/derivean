@@ -103,7 +103,7 @@ void TerrainStream::State::prepare(Request request, const std::shared_ptr<const 
     surface.budgetExceeded = selection.surfaceTileBudgetExceeded || surface.requestedCount > maximumSurfaceTiles;
     const auto count = std::min(maximumSurfaceTiles, surface.requestedCount);
     surface.tiles.reserve(count);
-    std::vector<voxelGrid::VoxelIndex> missing;
+    std::vector<MissingTile> missing;
     missing.reserve(count);
     for (const auto lower : std::span(selection.surfaceTiles).first(count)) {
         if (stop.stop_requested()) {
@@ -111,7 +111,7 @@ void TerrainStream::State::prepare(Request request, const std::shared_ptr<const 
         }
         auto retained = previous && previous->surface ? reuseSurface(*previous->surface, lower, source) : nullptr;
         if (!retained) {
-            missing.push_back(lower);
+            missing.push_back({lower, surface.reusedCount});
         } else if (addSurface(surface, std::move(retained))) {
             ++surface.reusedCount;
         }

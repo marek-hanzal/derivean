@@ -52,11 +52,20 @@ SurfaceSet::Tile reuseSurface(const SurfaceSet& previous, voxelGrid::VoxelIndex 
     return rebound;
 }
 
-bool addSurface(SurfaceSet& set, SurfaceSet::Tile tile) {
-    if (set.tiles.size() >= maximumSurfaceTiles || tile->storageBytes > maximumSurfaceBytes - set.storageBytes ||
-        tile->faceCount > maximumSurfaceFaces - set.faceCount) {
+bool addSurface(SurfaceSet& set, SurfaceSet::Tile tile, std::size_t preferredHits) {
+    while (set.tiles.size() >= maximumSurfaceTiles || tile->storageBytes > maximumSurfaceBytes - set.storageBytes ||
+           tile->faceCount > maximumSurfaceFaces - set.faceCount) {
         set.budgetExceeded = true;
-        return false;
+        if (set.reusedCount <= preferredHits) {
+            return false;
+        }
+        // Hits occupy the priority-ordered prefix. Discard its farthest member before sacrificing a
+        // nearer incoming tile. The built suffix is re-sorted by address at publication.
+        auto& farthest = set.tiles[--set.reusedCount];
+        set.storageBytes -= farthest->storageBytes;
+        set.faceCount -= farthest->faceCount;
+        farthest.swap(set.tiles.back());
+        set.tiles.pop_back();
     }
     set.storageBytes += tile->storageBytes;
     set.faceCount += tile->faceCount;

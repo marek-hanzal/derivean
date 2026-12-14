@@ -5,29 +5,29 @@
 
 namespace derivean::engine::terrainStream {
 namespace {
-using Address = voxelGrid::VoxelIndex;
 using Tile = terrainDetail::SurfaceTile;
 } // namespace
 
 void TerrainStream::State::refine(const terrainDetail::Coverage& coverage, SurfaceSet surface,
-                                  std::span<const Address> missing, std::stop_token stop) {
+                                  std::span<const MissingTile> missing, std::stop_token stop) {
     // At most one surface tile is under construction. Publish batches, not one full upload per cell.
     auto nextPublication = Clock::now() + std::chrono::milliseconds(16);
-    for (const auto lower : missing) {
+    for (const auto& request : missing) {
         if (stop.stop_requested()) {
             return;
         }
-        auto built = terrainDetail::buildSurfaceTile(coverage, lower, stop);
+        auto built = terrainDetail::buildSurfaceTile(coverage, request.lower, stop);
         if (!built) {
             throw std::runtime_error(built.error());
         }
-        const bool admitted = addSurface(surface, std::make_shared<const Tile>(std::move(*built)));
+        const bool admitted =
+            addSurface(surface, std::make_shared<const Tile>(std::move(*built)), request.preferredHits);
         const auto now = Clock::now();
         std::unique_lock lock(mutex);
         if (stop.stop_requested()) {
             return;
         }
-        if (!admitted || queued || lower == missing.back() || now >= nextPublication) {
+        if (!admitted || queued || &request == &missing.back() || now >= nextPublication) {
             lock.unlock();
             auto published = sortedSurface(surface);
             lock.lock();
