@@ -71,11 +71,11 @@ Use the same [field interface](../@simulation/src/gravity/fn/Gravity.hpp) before
 
 ### Hydrostatic initialization
 
-`initializePlanet` in `@engine` runs the [calculation graph](#compiled-calculation-graph) at Deep Time step zero. Its iterations have no physical duration. The caller supplies component masses in kg, composition and temperature in K by enclosed mass fraction, any required phase constraints, numerical limits and spatial resolution. In `@simulation`, `derivean::simulation::hydrostatic` couples [material equilibrium](#material-equilibrium) to [spherical mass and pressure balance](hydrostatic.md). The free face carries zero load. Every occupied volume must satisfy the material contract.
+[`initializePlanet`](hydrostatic-graph.md) in `@engine` runs the [calculation graph](#compiled-calculation-graph) at Deep Time step zero. Its iterations have no physical duration. The caller supplies component masses in kg, composition and temperature in K by enclosed mass fraction, any required phase constraints, numerical limits and spatial resolution. In `@simulation`, `derivean::simulation::hydrostatic` couples [material equilibrium](#material-equilibrium) to [spherical mass and pressure balance](hydrostatic.md). The free face carries zero load. Every occupied volume must satisfy the material contract.
 
 The [mesh builder](hydrostatic-geometry.md) partitions each converged shell’s component masses, volume and internal energy among [S01 tetrahedra](matter.md). Recover pressure and phases from those fields alone and [check pressure forces](hydrostatic-balance.md) against [self-gravity](#self-gravity) on the same volumes. Keep gravitational energy separate. Publish the verified inventory and initial time together. On failure retain the previous sample, including the absence of a planet on first construction.
 
-The radial solution is a diagnostic after handoff. Transfers, time changes and section reads use the committed 3D inventory. They cannot restore the starting shells. The [analytical controls](credits.md#hydrostatic-controls) and [laboratory comparisons](hydrostatic-evidence.md) use test inputs. The desktop still has no planet.
+The radial solution is a diagnostic after handoff. Transfers, time changes and [section reads](hydrostatic-rendering.md) use the committed 3D inventory. They cannot restore the starting shells. The [independent integration](hydrostatic-reference.md), [spatial checks](hydrostatic-spatial.md) and [laboratory comparisons](hydrostatic-evidence.md) use test inputs. The desktop still has no planet.
 
 ### Compiled calculation graph
 
