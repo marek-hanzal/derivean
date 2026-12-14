@@ -1,6 +1,7 @@
 #include "AdaptiveProjection.hpp"
 #include "MaterialSubdivision.hpp"
 #include "VisitPlanet.hpp"
+#include "planet-restart/FinalIntervalControl.hpp"
 #include "planet-restart/PlanetEvidence.hpp"
 #include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "planet-run/RunExpectations.hpp"
@@ -21,7 +22,8 @@ using planetRun::Status;
 using simulation::time::ExactSeconds;
 using simulation::time::TimeMode;
 
-constexpr std::uint64_t deepTimeSteps = 1;
+// A single 10 s root for voxel replay. Longer trajectories are exercised separately.
+constexpr std::uint64_t deepTimeSteps = 14'415'511'680'000'000;
 constexpr std::size_t restoredWorkerCount = 2;
 
 enum class Route { unvisited, meridianFirst, poleFirst };
@@ -29,7 +31,14 @@ enum class Route { unvisited, meridianFirst, poleFirst };
 void advance(Status& status, WorkQueue& workers, const std::optional<ExactSeconds>& duration = std::nullopt,
              bool entering = false) {
     planetRun::PlanetModel model;
-    status.snapshot = checked(planetRun::computeBoundary(model, workers, status, {}, duration, entering));
+    const auto next = checked(planetRun::computeBoundary(model, workers, status, {}, duration, entering));
+    if (status.snapshot && !entering) {
+        const auto& report = next->motion;
+        require(report && report->substeps > 0 && report->work.size() == next->sample->matter->fields->extents.size(),
+                "a physical interval needs committed motion and work");
+        compare(report->elapsedSeconds, duration ? duration->convert_to<double>() : 10.0, "motion interval [s]");
+    }
+    status.snapshot = next;
     status.phase = planetRun::Phase::paused;
     status.targetStep = status.snapshot->sample->time.step;
     status.configuration.targetStep = status.targetStep;
@@ -38,12 +47,10 @@ void advance(Status& status, WorkQueue& workers, const std::optional<ExactSecond
 void observe(const std::filesystem::path& directory, std::string_view boundary, const Status& status, bool record) {
     const auto initialCount = planetRun::initialPointCounts.at(status.configuration.surfaceRefinements);
     const auto currentCount = status.snapshot->sample->matter->fields->extents.size();
-    require(status.snapshot->initialPointCount == initialCount, "the initial grid count changed");
-    const auto mustRefine = status.snapshot->sample->time.step > 0 && status.configuration.mixingAmplitude > 0;
-    require(mustRefine ? currentCount > initialCount : currentCount == initialCount,
-            std::format("step {} has {} active volumes from {} initial volumes at mixing amplitude {}",
-                        status.snapshot->sample->time.step, currentCount, initialCount,
-                        status.configuration.mixingAmplitude));
+    const auto step = status.snapshot->sample->time.step;
+    require(status.snapshot->initialPointCount == initialCount && currentCount >= initialCount &&
+                (step != 0 || currentCount == initialCount),
+            std::format("step {} has {} active volumes from {} initial volumes", step, currentCount, initialCount));
     FieldEvidence evidence{directory / boundary, record};
     planetRestart::observePlanet(evidence, *status.snapshot);
     planetRestart::observePlanetOwnership(evidence, *status.snapshot, !record);
@@ -51,15 +58,17 @@ void observe(const std::filesystem::path& directory, std::string_view boundary, 
 }
 
 void visit(const std::filesystem::path& directory, const Status& status, Route route, voxelStream::RegionStream& stream,
-           Visit returnVisit = Visit::compare) {
+           bool dayEntry = false) {
     if (route == Route::unvisited) {
         return;
     }
     std::filesystem::create_directories(directory);
-    const bool record = route == Route::meridianFirst;
-    const auto first = record ? Site::referenceMeridian : Site::northPole;
-    const auto second = record ? Site::northPole : Site::referenceMeridian;
-    const auto visitMode = record ? Visit::record : Visit::compare;
+    const bool meridianFirst = route == Route::meridianFirst;
+    const auto first = meridianFirst ? Site::referenceMeridian : Site::northPole;
+    const auto second = meridianFirst ? Site::northPole : Site::referenceMeridian;
+    // The Day Time control starts with the k=1 inventory. Compare with the very same voxel evidence.
+    const auto visitMode = meridianFirst && !dayEntry ? Visit::record : Visit::compare;
+    const auto returnVisit = !meridianFirst && dayEntry ? Visit::compareAfterZoom : Visit::compare;
     visitPlanet(directory, status.snapshot, stream, first, 1, visitMode);
     visitPlanet(directory, status.snapshot, stream, second, 2, visitMode);
     visitPlanet(directory, status.snapshot, stream, first, 3, returnVisit);
@@ -80,17 +89,26 @@ Status restore(const Status& status) {
 }
 
 void enterDayTime(const std::filesystem::path& directory, Status& status, WorkQueue& workers, bool record) {
+    // Independent initial condition at k=N, with the moving matter computed at k=1.
+    status = planetRestart::finalBoundaryControl(status);
+    planetChecks::checkTime(status.snapshot->sample->time, deepTimeSteps, deepTimeSteps);
     const auto inventory = status.snapshot->sample->matter;
+    require(inventory->fields->revision == deepTimeSteps + 1, "wrong final Deep Time control revision");
     advance(status, workers, {}, true);
     planetChecks::checkTime(status.snapshot->sample->time, deepTimeSteps, deepTimeSteps, TimeMode::DayTime);
     require(status.snapshot->sample->matter == inventory, "Day Time entry changed the final Deep Time inventory");
     observe(directory, "day-entry", status, record);
 }
 
-void finishDayInterval(const std::filesystem::path& directory, Status& status, WorkQueue& workers, bool record) {
+void finishDayInterval(const std::filesystem::path& directory, Status& status, WorkQueue& workers, Route route,
+                       voxelStream::RegionStream& stream) {
     advance(status, workers, ExactSeconds{1, 128});
     planetChecks::checkTime(status.snapshot->sample->time, deepTimeSteps, deepTimeSteps, TimeMode::DayTime, 1);
-    observe(directory, "following-day-interval", status, record);
+    observe(directory, "following-day-interval", status, route == Route::unvisited);
+    if (route != Route::unvisited) {
+        visit(directory / "day-visits", status, route, stream);
+        observe(directory, "following-day-interval", status, false);
+    }
 }
 
 void checkDeepRestore(const std::filesystem::path& directory, const Status& status) {
@@ -107,7 +125,7 @@ void checkDeepRestore(const std::filesystem::path& directory, const Status& stat
     observe(directory, "after-deep-visits", restored, false);
     WorkQueue resumedWorkers{restoredWorkerCount};
     enterDayTime(directory, restored, resumedWorkers, false);
-    finishDayInterval(directory, restored, resumedWorkers, false);
+    finishDayInterval(directory, restored, resumedWorkers, Route::poleFirst, reader);
 }
 
 void run(const std::filesystem::path& directory, Configuration configuration, Route route, std::size_t threads) {
@@ -125,20 +143,26 @@ void run(const std::filesystem::path& directory, Configuration configuration, Ro
     observe(directory, "deep-visit-boundary", status, record);
     visit(directory / "deep-visits", status, route, stream);
     observe(directory, "after-deep-visits", status, record);
-    if (route == Route::meridianFirst && configuration.mixingAmplitude > 0) {
-        checkRefinedMaterial(*original, *status.snapshot);
+    const auto& momenta = status.snapshot->sample->matter->fields->momentumKilogramMetersPerSecond;
+    const auto moving = [](world::Vector3Double momentum) {
+        return momentum != world::Vector3Double{};
+    };
+    require(std::ranges::any_of(momenta, moving), "the first Deep Time interval has no moving matter");
+    if (route == Route::meridianFirst) {
         const auto previousSource = voxelStream::sourceFrom(original).value();
-        const auto refinedSource = voxelStream::sourceFrom(status.snapshot).value();
+        const auto movingSource = voxelStream::sourceFrom(status.snapshot).value();
         const auto referenceSurface = siteSurface(*original, Site::referenceMeridian);
-        checkStableSurface(previousSource, refinedSource, referenceSurface);
-        checkLateCollision(previousSource, refinedSource, referenceSurface);
+        checkStationarySubdivision(*original, referenceSurface);
+        reportSurfaceMotion(*original, *status.snapshot);
+        checkLateCollision(previousSource, movingSource, referenceSurface);
     }
     if (route == Route::poleFirst) {
         checkDeepRestore(directory, status);
     }
+
     enterDayTime(directory, status, workers, record);
-    visit(directory / "day-visits", status, route, stream,
-          route == Route::poleFirst ? Visit::compareAfterZoom : Visit::compare);
+    stream.reset();
+    visit(directory / "deep-visits", status, route, stream, true);
     observe(directory, "after-day-visits", status, record);
     if (route == Route::poleFirst) {
         auto restored = restore(status);
@@ -147,12 +171,13 @@ void run(const std::filesystem::path& directory, Configuration configuration, Ro
                            siteSurface(*restored.snapshot, Site::northPole));
         observe(directory, "after-day-visits", restored, false);
         stream.reset();
-        visitPlanet(directory / "day-visits", restored.snapshot, stream, Site::northPole, 4, Visit::compare);
-        visitPlanet(directory / "day-visits", restored.snapshot, stream, Site::referenceMeridian, 5, Visit::compare);
+        visitPlanet(directory / "deep-visits", restored.snapshot, stream, Site::northPole, 4, Visit::compare);
+        visitPlanet(directory / "deep-visits", restored.snapshot, stream, Site::referenceMeridian, 5, Visit::compare);
         WorkQueue resumedWorkers{restoredWorkerCount};
-        finishDayInterval(directory, restored, resumedWorkers, false);
+        finishDayInterval(directory, restored, resumedWorkers, route, stream);
+        stream.reset();
     }
-    finishDayInterval(directory, status, workers, record);
+    finishDayInterval(directory, status, workers, route, stream);
 }
 
 void verifyCase(const std::filesystem::path& evidenceRoot, Configuration configuration) {
@@ -171,9 +196,11 @@ void verifyCase(const std::filesystem::path& evidenceRoot, Configuration configu
                                                  static_cast<int>(route), threads, failure.what()));
         }
     }
-    std::printf("S09h voxel visits | seed %llu | refinement %u | mixing %.3g | unvisited and opposite routes match "
-                "at k = 0 and k = 1, through mid-route Deep Time restore, Day Time entry and Day Time restore\n",
-                static_cast<unsigned long long>(seed), refinement, amplitude);
+    std::printf("S10 voxel visits | seed %llu | %zu initial volumes | mixing %.3g | unvisited and opposite routes "
+                "match at k=0 and k=1 of %llu (10 s) including Deep Time restore | independent moving k=N control, "
+                "Day Time restore and 1/128 s continuation\n",
+                static_cast<unsigned long long>(seed), planetRun::initialPointCounts.at(refinement), amplitude,
+                static_cast<unsigned long long>(deepTimeSteps));
     std::fflush(stdout);
 }
 
@@ -210,6 +237,6 @@ int main(int argumentCount, char* arguments[]) try {
     }
     return 0;
 } catch (const std::exception& failure) {
-    std::fprintf(stderr, "S09h voxel visits FAIL | %s\n", failure.what());
+    std::fprintf(stderr, "S10 voxel visits FAIL | %s\n", failure.what());
     return 1;
 }

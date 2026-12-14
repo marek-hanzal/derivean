@@ -4,8 +4,10 @@ import time
 from fractions import Fraction
 
 
-# The S10 production route covers the first 600 seconds in six complete root intervals.
-SHORT_STEP_COUNT = 1_441_551_168_000_000
+# Deep Time seconds from docs/intervals.md. MCP transports N as a decimal string even above 2**53.
+DEEP_TIME_SECONDS = 144_155_116_800_000_000
+SHORT_STEP_SECONDS = 10
+SHORT_STEP_COUNT = DEEP_TIME_SECONDS // SHORT_STEP_SECONDS
 
 
 def configuration(seed=42, refinement=1, count=SHORT_STEP_COUNT, target=0, mixing_amplitude=None):
@@ -19,7 +21,7 @@ def sample(state, *, day_seconds=None):
     assert state["worldAvailable"] is True, state
     step, count = int(state["step"]), int(state["stepCount"])
     assert 0 <= step <= count and count > 0, state
-    elapsed = Fraction(step * 144_155_116_800_000_000, count)
+    elapsed = Fraction(step * DEEP_TIME_SECONDS, count)
     if day_seconds is not None:
         assert step == count
         elapsed += day_seconds

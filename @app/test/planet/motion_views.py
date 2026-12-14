@@ -6,9 +6,9 @@ from boundaries import query, query_reply
 from motion_material import GRAVITY, MEAN, MOMENTUM, PRESSURE, RESULTANT, VELOCITY
 from neighborhoods import read_neighborhoods
 from readings import FIRST, SECOND, check_height, site
-from views import capture, check_pixels, edit
+from views import capture, check_pixels, edit, section_color
 from voxel_observation import night_pixels
-from voxel_route import CENTER, leave, ready_frame
+from voxel_route import CENTER, leave, pixel, ready_frame
 from voxel_sites import CAMERAS, capture_projection
 from voxel_surface import VOXEL_EDGE_METERS, coordinate_tolerance, difference, exterior_plane
 
@@ -70,11 +70,21 @@ def inspect_motion(game, state, label):
     evidence["neighborhoods"] = read_neighborhoods(game, cut, FIRST)
     assert frame["neighborhoods"] == evidence["neighborhoods"], frame
     evidence["layers"] = {}
-    for layer in ("pressureAcceleration", "gravityAcceleration", "resultantAcceleration", "speed"):
+    for layer, field in (("pressureAcceleration", PRESSURE), ("gravityAcceleration", GRAVITY),
+                         ("resultantAcceleration", RESULTANT), ("speed", MEAN)):
         cut = edit(game, cut, layer=layer)
-        projected, _, _ = capture(game, cut, f"{label}-{layer}")
+        projected, color, _ = capture(game, cut, f"{label}-{layer}")
         assert projected["reading"] == frame["reading"] and projected["marker"] == frame["marker"], layer
         assert projected["viewport"] == frame["viewport"] and projected["neighborhoods"] == evidence["neighborhoods"]
-        evidence["layers"][layer] = projected["scale"]
+        evidence["layers"][layer] = check_layer_pixel(projected, color, field)
     game.record(checkpoint=label, views=evidence)
     return evidence
+
+
+def check_layer_pixel(frame, color, field):
+    # The open ring leaves its centre unpainted. Speed colors represent the material mean.
+    value = math.hypot(*frame["reading"][field])
+    expected = section_color(value, frame["scale"]["maximum"])
+    actual = pixel(frame, color, frame["marker"])
+    assert all(abs(channel - reference) <= 1 for channel, reference in zip(actual, expected)), (field, actual, expected)
+    return {"scale": frame["scale"], "value": value, "markerColor": actual}

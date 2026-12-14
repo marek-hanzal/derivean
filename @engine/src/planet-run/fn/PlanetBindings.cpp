@@ -1,6 +1,5 @@
 #include "planet-run/schema/PlanetBindings.hpp"
 #include "motion-graph/fn/RecordMotion.hpp"
-#include "planet-motion/fn/EvaluateMotionGravity.hpp"
 #include "planet-run/fn/GravitationalRemapAllowance.hpp"
 #include "planet-run/fn/RefinedPlanetLayers.hpp"
 #include "refinement-execution/fn/RetainedMatterBytes.hpp"
@@ -34,11 +33,18 @@ std::expected<bool, execution::ExecutionFailure> PlanetBindings::repair(
     if (group.complete[motionNode] && group.cut) {
         const auto& occurrence = group.occurrences[motionNode];
         const auto& parameters = *refinementBinding.parameters;
-        if (!parameters.remaining.work ||
+        constexpr auto trial = simulation::graph::detail::findField(PlanetGraph::plan, "motionTrial");
+        const auto& cut = execution::detail::outputAt<trial>(group.results).value;
+        if (!cut || cut->step || !cut->source || cut->source->matter != matter) {
+            return execution::detail::reject(occurrence, "Motion cut lost its initial state");
+        }
+        // Match the law's retry bound for a single unchanged interval start.
+        if (++consecutiveCuts > 24 || !parameters.remaining.work ||
             history.report.substeps + parameters.pendingIntervals + 2 > derivation.motionLimits.maximumSubsteps) {
             const auto& reason = execution::detail::outputAt<decision>(group.results).value.reason;
             return execution::detail::reject(occurrence, "Motion subdivision budget exhausted. " + reason);
         }
+        stage = cut->source;
         auto next = parameters;
         --next.remaining.work;
         ++counts.refinementWork;
@@ -55,9 +61,11 @@ std::expected<bool, execution::ExecutionFailure> PlanetBindings::repair(
     }
     constexpr auto plan = simulation::graph::detail::findField(PlanetGraph::plan, "selectedRefinements");
     const auto& occurrence = group.occurrences[PlanetGraph::plan.fields[plan].producer];
-    if (endpoint) {
+    if (history.report.substeps) {
         return execution::detail::reject(occurrence, "Cannot assign prior integrated work to newly split owners");
     }
+    stage.reset();
+    consecutiveCuts = 0;
     if (auto layers = extendPlanetLayers(layerByPoint, changes, matter->fields->extents.size()); !layers) {
         return execution::detail::reject(occurrence, layers.error());
     }
@@ -67,16 +75,17 @@ std::expected<bool, execution::ExecutionFailure> PlanetBindings::repair(
 std::expected<void, std::string> PlanetBindings::applyMotion(const motion::MotionOutput& output,
                                                              const world::MatterView& base, world::MatterView& matter,
                                                              execution::ExecutionCounts& counts) {
-    if (!output.value || output.value->source != matter || !output.value->result.matter ||
-        !output.value->result.matter->fields) {
+    if (!output.value || !output.value->source || output.value->source->matter != matter || !output.value->step ||
+        !output.value->step->end.matter || !output.value->step->end.matter->fields) {
         return std::unexpected("Missing or superseded motion trial");
     }
-    const auto& result = output.value->result;
+    const auto& result = output.value->step->end;
+    const auto& mechanics = result.gravity.mechanics;
     const auto& fields = result.matter->fields;
     const auto count = fields->extents.size();
-    if (count != layerByPoint.size() || count != result.material.size() || count != result.mechanics.volumes.size() ||
-        !result.mechanics.field || result.mechanics.field->fields != fields ||
-        fields->revision != base->fields->revision || fields->componentOffsets != matter->fields->componentOffsets ||
+    if (count != layerByPoint.size() || count != result.material.states.size() || count != mechanics.volumes.size() ||
+        !mechanics.field || mechanics.field->fields != fields || fields->revision != base->fields->revision ||
+        fields->componentOffsets != matter->fields->componentOffsets ||
         fields->components != matter->fields->components) {
         return std::unexpected("Motion changed owner identity or returned unrelated S04 or S05 fields");
     }
@@ -84,33 +93,34 @@ std::expected<void, std::string> PlanetBindings::applyMotion(const motion::Motio
         return std::unexpected("Motion substep limit exhausted");
     }
 
-    const auto bytes = refinement::retainedMatterBytes(
-        {base.get(), endpoint ? endpoint->source.get() : base.get(), matter.get(), result.matter.get()});
+    const auto bytes =
+        refinement::retainedMatterBytes({base.get(), derivation.source.get(), matter.get(), result.matter.get()});
     if (!refinementBinding.recordFootprint(bytes, counts)) {
         return std::unexpected("Private motion projection exceeds the sample state limit");
     }
 
     // S09e checks the conservative restriction. Compare binding energy before starting the drift.
-    if (!endpoint && matter != base) {
-        auto gravity = motion::evaluateMotionGravity(matter->fields, derivation.cancellation);
-        if (!gravity) {
-            return std::unexpected(gravity.error().reason);
-        }
+    if (!history.report.substeps && matter != base) {
+        const auto& remapped = output.value->source->gravity.mechanics;
         const auto before = derivation.mechanics.potentialEnergyJoules;
-        const auto after = gravity->mechanics.potentialEnergyJoules;
+        const auto after = remapped.potentialEnergyJoules;
         remapAllowanceJoules = gravitationalRemapAllowanceJoules(before);
         if (!(std::abs(after - before) <= *remapAllowanceJoules)) {
             return std::unexpected(std::format("Remap changed binding energy from {} to {} J, limit {} J", before,
                                                after, *remapAllowanceJoules));
         }
-        derivation.mechanics = std::move(gravity->mechanics);
+        derivation.mechanics = remapped;
+        derivation.source = matter;
     }
 
     const auto& root = refinementBinding.parameters->physical;
     if (auto recorded = motion::recordMotion(history, root, derivation.mechanics, *output.value); !recorded) {
         return recorded;
     }
-    endpoint = output.value;
+    previous = matter;
+    // Alias only this completed step. Retaining the source as well would chain all preceding stages.
+    stage = {output.value->step, &result};
+    consecutiveCuts = 0;
     matter = result.matter;
     return {};
 }
@@ -120,11 +130,18 @@ std::expected<world::MatterView, std::string> PlanetBindings::preparePublication
     if (derivation.cancellation.stop_requested()) {
         return std::unexpected("Planet calculation cancelled");
     }
-    if (!endpoint || candidate != endpoint->result.matter ||
+    if (!stage || candidate != stage->matter ||
         history.coveredSeconds != refinementBinding.parameters->physical.durationSeconds ||
         history.report.substeps != counts.acceptedIntervals) {
         return std::unexpected("Motion did not cover the complete physical sample");
     }
-    return refinementBinding.preparePublication(base, candidate, counts);
+    auto publication = refinementBinding.preparePublication(base, candidate, counts);
+    if (publication &&
+        !refinementBinding.recordFootprint(
+            refinement::retainedMatterBytes({base.get(), derivation.source.get(), candidate.get(), publication->get()}),
+            counts)) {
+        return std::unexpected("Motion publication exceeds the sample state limit");
+    }
+    return publication;
 }
 } // namespace derivean::engine::planetRun

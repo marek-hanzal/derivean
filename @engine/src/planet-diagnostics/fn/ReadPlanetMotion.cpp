@@ -1,6 +1,7 @@
 #include "planet-diagnostics/fn/ReadPlanetMotion.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-field/fn/MaterialField.hpp"
+#include "motion-graph/fn/MotionBoundary.hpp"
 #include "planet-diagnostics/fn/SumVector.hpp"
 #include "planet-motion/fn/MotionVelocities.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
@@ -97,7 +98,7 @@ std::expected<simulation::time::ExactSeconds, std::string_view> readMotionDurati
     // The S03 publication checks exact adjacency and coverage. RecordMotion converts the whole root once.
     if (interval.before.runIdentity != snapshot.runIdentity || interval.before.time.mode != interval.after.time.mode ||
         duration <= 0 || !std::isfinite(report.elapsedSeconds) || !(report.elapsedSeconds > 0) ||
-        report.elapsedSeconds != duration.convert_to<double>() ||
+        report.elapsedSeconds != simulation::motion::motionDuration(duration) ||
         report.substeps != interval.counts.acceptedIntervals || !(report.shortestSubstepSeconds > 0) ||
         !(report.longestSubstepSeconds >= report.shortestSubstepSeconds) ||
         !(report.longestSubstepSeconds <= report.elapsedSeconds) || !(report.maximumRelativeError >= 0) ||

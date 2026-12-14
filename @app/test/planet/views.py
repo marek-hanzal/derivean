@@ -47,8 +47,8 @@ def capture(game, state, label, *, day_seconds=None):
             scale = (29.75, 30.25, "%") if layer == "iron" else (0, 160e9, "Pa")
             assert frame["scale"] == dict(zip(("minimum", "maximum", "unit"), scale)), frame["scale"]
         else:
-            assert 0 <= frame["scale"]["minimum"] < frame["scale"]["maximum"] < math.inf, frame["scale"]
-            assert frame["scale"]["unit"], frame["scale"]
+            maximum, unit = (1000, "m/s") if layer == "speed" else (10, "m/s²")
+            assert frame["scale"] == {"minimum": 0, "maximum": maximum, "unit": unit}, frame["scale"]
         assert all(0 <= coordinate <= 1 for coordinate in frame["marker"]), frame
     if "reading" in frame:
         assert frame["reading"] == query(game, state, day_seconds=day_seconds), label
@@ -63,10 +63,10 @@ def iron_color(percent):
     return tuple(round(middle + weight * (end - middle)) for middle, end in zip((242, 240, 224), endpoint))
 
 
-def pressure_color(pascals):
-    # docs/seeded-display.md and @app/test/matter/seeded-planet/Scale.hpp, linear pressure at 0/80/160 GPa.
-    weight = min(1, abs(pascals - 80e9) / 80e9)
-    endpoint = (43, 27, 85) if pascals < 80e9 else (242, 242, 136)
+def section_color(value, maximum):
+    # docs/seeded-display.md linear pressure palette, also used by all four motion layers.
+    weight = min(1, abs(2 * value / maximum - 1))
+    endpoint = (43, 27, 85) if value < maximum / 2 else (242, 242, 136)
     return tuple(round(middle + weight * (end - middle)) for middle, end in zip((39, 154, 165), endpoint))
 
 
@@ -94,7 +94,7 @@ def check_pixels(game, frame, color, layer, *, day_seconds=None):
             expected = (
                 iron_color(reading["ironMassPercent"])
                 if layer == "iron"
-                else pressure_color(reading["pressurePascals"])
+                else section_color(reading["pressurePascals"], 160e9)
             )
         actual = color(*pixel)
         game.record(pixel=pixel, point=reading["point"], actual=actual, expected=expected)
