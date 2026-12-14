@@ -1,6 +1,7 @@
 #include "mcp/fn/PlanetViewTools.hpp"
 #include "mcp/constant/PlanetLayers.hpp"
 #include "mcp/fn/DescribePlanet.hpp"
+#include "mcp/fn/DescribePlanetMotion.hpp"
 #include "mcp/fn/DescribeReading.hpp"
 #include "planet-view/fn/Sphere.hpp"
 #include <array>
@@ -126,6 +127,9 @@ std::expected<nlohmann::json, std::string> queryPlanet(const PlanetControl& plan
     }
     auto data = describePlanet(status, view);
     data["reading"] = describeReading(*reading);
+    if (reading->material) {
+        data["lastIntervalWork"] = describeOwnerWork(*status.snapshot, reading->material->point);
+    }
     addNeighborhoodReadings(data, *reading);
     if (const auto radius = arguments.find("radiusMeters"); radius != arguments.end()) {
         const auto radiusMeters = radius->get<double>();
