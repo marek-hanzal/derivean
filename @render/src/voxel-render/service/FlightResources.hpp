@@ -10,6 +10,8 @@ struct FlightView;
 }
 
 namespace derivean::render {
+class VoxelBuffers;
+struct VoxelTerrain;
 struct FlightRegion;
 struct FlightTerrain;
 
@@ -39,7 +41,13 @@ class FlightResources final {
         return buffers.at(region);
     }
 
+    [[nodiscard]] const VoxelBuffers& voxels(const std::shared_ptr<const VoxelTerrain>& terrain) const {
+        return *nativeBuffers.at(terrain);
+    }
+
   private:
+    using NativeBuffers = std::unordered_map<std::shared_ptr<const VoxelTerrain>, std::shared_ptr<const VoxelBuffers>>;
+    NativeBuffers nativeBuffers;
     using Buffers = std::unordered_map<std::shared_ptr<const FlightRegion>, FlightBuffer>;
     Buffers buffers;
     std::shared_ptr<const engine::camera::FlightView> previousView;

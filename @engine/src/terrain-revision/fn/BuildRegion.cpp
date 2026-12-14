@@ -81,21 +81,25 @@ std::shared_ptr<const Region> buildRegion(const voxelStream::Source& source, Reg
                                           std::vector<Triangle> triangles, const Coverage* previous,
                                           const std::shared_ptr<const Region>& original) {
     // No triangles supplied for an existing region means its whole geometry was retained by the plan.
-    if (original && (triangles.empty() || triangles == original->triangles)) {
-        const auto revision = appearanceRevision(source, previous->source, *original);
+    const auto current = source.revision.revision;
+    RegionRevision revision{current, current, current};
+    if (original && (triangles.empty() || std::ranges::equal(triangles, original->triangles, std::ranges::equal_to{},
+                                                             &Triangle::point, &Triangle::point))) {
+        revision = appearanceRevision(source, previous->source, *original);
+        if (!triangles.empty() && triangles != original->triangles) {
+            revision.geometry = current;
+        }
         if (revision == original->revision) {
             return original;
         }
-        auto region = std::make_shared<Region>(*original);
-        region->revision = revision;
-        return region;
+        if (revision.geometry == original->revision.geometry) {
+            auto region = std::make_shared<Region>(*original);
+            region->revision = revision;
+            return region;
+        }
     }
     // A changed point binding also changes the addresses of both optical columns.
-    const auto revision = source.revision.revision;
-    return std::make_shared<const Region>(Region{identifier,
-                                                 {revision, revision, revision},
-                                                 regionOrigin(identifier),
-                                                 triangleBounds(triangles),
-                                                 std::move(triangles)});
+    return std::make_shared<const Region>(
+        Region{identifier, revision, regionOrigin(identifier), triangleBounds(triangles), std::move(triangles)});
 }
 } // namespace derivean::engine::terrainDetail
