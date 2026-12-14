@@ -71,11 +71,12 @@ Compare them on the same instance before comparing readings.
 ## View properties
 
 Use `longitudeRadians`, `latitudeRadians`, `zoom`, `inspectorVisible`, `daylight` (initially false),
-`section` (boolean),
-`sectionAngleRadians`, `sectionZoom` and `layer` (`iron`, `temperature`, `pressure`,
+`section` (boolean), `sectionAngleRadians`, `sectionZoom` and `layer` (`iron`, `temperature`, `pressure`,
 `density`, `liquid` or `gravity`). Pick with `screen: [x,y]` normalized from the top left
 of the planet viewport, or select `positionMeters: [x,y,z]` in the fixed planet frame.
 Use `depthMeters` to move inward from a selected surface. The two coordinate systems are
 mutually exclusive. In one edit, pick with the updated globe camera in the existing
 viewport and current projection mode, then apply depth, section and inspector changes.
-Both zoom controls range from 0.25 to 32. Returning to the globe with `section: false` keeps the globe camera.
+Selecting a fixed XYZ site reorients an open cut through that site. A screen pick inside
+a cut keeps its plane. Both zoom controls range from 0.25 to 32. Returning to the
+globe with `section: false` keeps the globe camera.

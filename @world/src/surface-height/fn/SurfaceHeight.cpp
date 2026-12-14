@@ -56,7 +56,9 @@ std::expected<std::optional<double>, std::string> readRadialDepth(const MatterVi
     if (!ray) {
         return std::unexpected(ray.error());
     }
-    // An S01-owned tangency can have vacuum immediately outward and another body further along the ray.
+    // An entry at the origin, as on the underside of an overhang, has zero depth even if matter extends outward.
+    // A later first entry or no crossing leaves vacuum immediately outward from an S01-owned tangency.
+    // A first exit gives the depth directly, including zero when the exit is at the origin.
     if (ray->crossings.empty() || ray->crossings.front().entering) {
         return 0.0;
     }

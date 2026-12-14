@@ -2,6 +2,7 @@
 #include "matter/schema/MaterialFields.hpp"
 #include "surface-height/schema/SurfaceCrossing.hpp"
 #include <memory>
+#include <vector>
 
 namespace derivean::world {
 struct SurfaceRayReading {

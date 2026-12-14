@@ -37,3 +37,7 @@ The test compares year zero for seeds 42 and 43 to the S08 initializer with a se
 A separate production run starts at step 2, takes +1 and +2, runs to 7, then requests +5. The final Deep Time clock must still be exactly 4,568,000,000 Julian years. Explicit Day Time entry preserves the same matter handle. Each of 128 subsequent intervals adds exactly 1/128 s and one revision. Every accepted state is compared against the end of Deep Time.
 
 The [short view control](../@engine/test/planet-view/ViewControls.cpp) uses two S01 layers with no S04 measurements. A surface pick has zero depth, four ordered crossings, measured zero iron and no phase fraction. A position in the gap has negative height, no depth and a gravitational field. References and gravity from an unrelated inventory must fail even at the same revision number.
+
+## Step input regression
+
+[The shared input check](../@engine/test/planet-run/CheckStepInputs.hpp) exercises the paused controller at step 2 of 8 and at step 3 of 18,446,744,073,709,551,615. It requires a diagnostic and unchanged target, run, sample, clock and revision after `advance(-1)`, `advance(0)` and `runTo(-1)`. The large count makes an accidental conversion of −1 into an unsigned target observable. Compile-time checks require both commands to accept signed integers and unsigned 64-bit counts, and exclude boolean and floating-point arguments. The history test repeats the step 2 case with seed 42 on 200 and 800 volumes.

@@ -35,6 +35,23 @@ void checkOverhang(int& failures) {
     }
     requireSimulationCondition(failures, !readPosition(view, ray.crossings.front().positionMeters).value().material,
                                "S01 fixed position at the upper face is vacuum");
+    requireSimulationCondition(failures, !readRadialDepth(view, reference, {0.5, 0.5, 1}).value(),
+                               "an excluded upper face has no fixed-position depth despite the ray hit");
+    const Vector3Double underside{0.5, 0.5, 0.75};
+    const auto entry = readSurfaceRay(view, underside, {0, 0, 1}).value();
+    requireSimulationCondition(failures,
+                               entry.crossings.size() == 2 && entry.crossings.front().entering &&
+                                   entry.crossings.front().distanceMeters == 0 &&
+                                   entry.crossings.back().distanceMeters == 0.25 &&
+                                   readRadialDepth(view, reference, underside).value().value() == 0,
+                               "an S01-owned entry at the origin has zero depth despite 0.25 m of matter outward");
+    const Vector3Double bottom{0.5, 0.5, 0};
+    const auto exit = readSurfaceRay(view, bottom, {0, 0, -1}).value();
+    requireSimulationCondition(failures,
+                               exit.crossings.size() == 1 && !exit.crossings.front().entering &&
+                                   exit.crossings.front().distanceMeters == 0 &&
+                                   readRadialDepth(view, reference, bottom).value().value() == 0,
+                               "an S01-owned exit at the origin has zero depth with vacuum immediately outward");
     requireSimulationCondition(failures, !readRadialDepth(view, reference, {0.5, 0.5, 0.5}).value(),
                                "gap has no depth");
     requireSimulationNear(failures, "depth to the upper face of the overhang",

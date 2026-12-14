@@ -27,6 +27,7 @@
         </div>
         <div id="legend">
             <div id="legendTitle" class="caption"></div>
+            <div id="layerValue" class="number"></div>
             <div id="colors" class="line"></div>
             <div class="split number"><div id="low"></div><div id="middle"></div><div id="high"></div></div>
         </div>
@@ -44,7 +45,7 @@
                     <button id="turnLeft">−15°</button><div id="angle" class="number"></div><button id="turnRight">+15°</button>
                 </div>
                 <div class="line layers">
-                    <button id="iron">Iron</button><button id="temperature">Kelvin</button>
+                    <button id="iron">Iron</button><button id="temperature">Temperature</button>
                     <button id="pressure">Pressure</button><button id="density">Density</button>
                     <button id="liquid">Liquid</button><button id="gravity">Gravity</button>
                 </div>
@@ -63,8 +64,8 @@
         </div>
         <div id="technical" class="group">
             <div class="eyebrow">SYSTEM</div>
-            <div class="split">Graphics driver<span id="renderer" class="number"></span></div>
-            <div class="split">Local MCP<span id="connection" class="number"></span></div>
+            <div class="split"><div>Graphics driver</div><span id="renderer" class="number"></span></div>
+            <div class="split"><div>Local MCP</div><span id="connection" class="number"></span></div>
         </div>
     </div>
 
@@ -96,6 +97,7 @@
 
     <div id="setup">
         <div id="form">
+            <div id="setupSystem" class="number"></div>
             <div class="split">
                 <div>
                     <div class="eyebrow">DEEP TIME</div>
@@ -106,7 +108,7 @@
                     <div id="preview" class="number warm"></div>
                 </div>
             </div>
-            <div id="track"><div id="distance"></div><div id="tick"></div></div>
+            <div id="track"><div id="distance"></div><div id="boundaries"></div><div id="tick"></div></div>
             <div class="split endpoints"><div>Formation</div><div id="horizon"></div></div>
             <div class="formRow split">
                 <div class="field">
@@ -115,11 +117,11 @@
                     <div class="note">Repeat a seed to revisit its starting conditions.</div>
                 </div>
                 <div class="field">
-                    <div>Resolution</div>
+                    <div>Total volumes</div>
                     <div id="resolution" class="line">
                         <button id="coarse">200</button><button id="standard">800</button><button id="fine">3 200</button>
                     </div>
-                    <div class="note">Total material volumes across four shells.</div>
+                    <div class="note">Material resolution across four shells.</div>
                 </div>
             </div>
             <div class="formRow split">
@@ -146,28 +148,29 @@
     <div id="guide" class="panel">
         <div class="split"><div class="eyebrow">CONTROLS</div><button id="closeHelp">Close</button></div>
         <div class="group">
-            <div class="split">Inspector<span>I</span></div>
-            <div class="split">New planet<span>N</span></div>
-            <div class="split">Select a place<span>Click</span></div>
-            <div class="split">Rotate<span>Drag / Arrows</span></div>
-            <div class="split">Zoom<span>Wheel / + −</span></div>
-            <div class="split">Daylight<span>D</span></div>
-            <div class="split">Reset camera<span>R</span></div>
+            <div class="split"><div>Inspector</div><span>I</span></div>
+            <div class="split"><div>New planet</div><span>N</span></div>
+            <div class="split"><div>Select a place</div><span>Click</span></div>
+            <div class="split"><div>Rotate</div><span>Drag / Arrows</span></div>
+            <div class="split"><div>Zoom</div><span>Wheel / + −</span></div>
+            <div class="split"><div>Daylight</div><span>D</span></div>
+            <div class="split"><div>Reset camera</div><span>R</span></div>
         </div>
         <div class="group">
-            <div class="split">Surface / section<span>S</span></div>
-            <div class="split">Turn section<span>Left / Right</span></div>
-            <div class="split">Next layer<span>L</span></div>
-            <div class="note">Pick a place first. Set depth in metres or jump to the center in the inspector.</div>
+            <div class="split"><div>Surface / section</div><span>S</span></div>
+            <div class="split"><div>Turn section</div><span>Left / Right</span></div>
+            <div class="split"><div>Next layer</div><span>L</span></div>
+            <div class="note">Click a place, then press S to cut through it. Set the depth in meters or jump to the center.</div>
         </div>
         <div class="group">
-            <div class="split">Advance steps<span>1 / 2 / 5</span></div>
-            <div class="split">Pause / resume<span>Space</span></div>
-            <div class="split">Enter a target<span>G</span></div>
-            <div class="split">Apply<span>Enter</span></div>
-            <div class="split">Next control<span>Tab</span></div>
-            <div class="split">Help<span>F1</span></div>
-            <div class="split">Back / Quit<span>Esc</span></div>
+            <div class="split"><div>Advance steps</div><span>1 / 2 / 5</span></div>
+            <div class="split"><div>Pause / resume</div><span>Space</span></div>
+            <div class="split"><div>Enter a target</div><span>G</span></div>
+            <div class="split"><div>Apply</div><span>Enter</span></div>
+            <div class="split"><div>Next control</div><span>Tab</span></div>
+            <div class="split"><div>Help</div><span>F1</span></div>
+            <div class="split"><div>Scroll panel</div><span>PgUp / PgDn</span></div>
+            <div class="split"><div>Back / Quit</div><span>Esc</span></div>
         </div>
     </div>
 </body>

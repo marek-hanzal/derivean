@@ -1,4 +1,5 @@
 #include "CheckPlanetRun.hpp"
+#include "CheckStepInputs.hpp"
 #include "TransferModel.hpp"
 #include "calculation-samples/EventMatter.hpp"
 #include "planet-view/ViewChecks.hpp"
@@ -160,6 +161,7 @@ void checkInvalidAndLargeInputs() {
     accept(run.start(wide));
     const auto before = settled(run);
     requireBoundary(before, 3, 3);
+    checkStepInputs(run);
     require(before.configuration == wide &&
                 checked(planetRun::ageYears(maximumInteger - 1, maximumInteger)) * maximumInteger ==
                     ExactSeconds{4'568'000'000} * (maximumInteger - 1),
@@ -182,6 +184,7 @@ void checkInvalidAndLargeInputs() {
     fault.store(InitializationFault::none);
     accept(run.resume());
     requireBoundary(settled(run), 2, 2);
+    checkStepInputs(run);
     accept(run.advance(maximumInteger));
     requireBoundary(settled(run), 8, 8);
     reject(run.advance(1), "jump at final boundary");

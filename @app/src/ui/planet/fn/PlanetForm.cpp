@@ -40,7 +40,7 @@ std::expected<double, std::string> readDepth(std::string_view text) {
     const auto end = text.data() + text.size();
     const auto parsed = std::from_chars(text.data(), end, depth);
     if (parsed.ec != std::errc{} || parsed.ptr != end || !std::isfinite(depth) || depth < 0) {
-        return std::unexpected("Enter a non-negative depth in metres.");
+        return std::unexpected("Enter a non-negative depth in meters.");
     }
     return depth;
 }
@@ -79,10 +79,9 @@ void chooseResolution(Rml::ElementDocument& document, unsigned refinement) {
 
 void refreshForm(Rml::ElementDocument& document, bool replacing) {
     const auto configuration = readForm(document);
-    const auto age =
-        configuration
-            ? engine::planetRun::ageYears(configuration->targetStep, configuration->stepCount)
-            : std::expected<engine::planetRun::ExactYears, std::string>(std::unexpected(configuration.error()));
+    const auto age = configuration.and_then([](const engine::planetRun::Configuration& input) {
+        return engine::planetRun::ageYears(input.targetStep, input.stepCount);
+    });
     label(document, "preview", age ? ageLabel(*age) : "—");
     element(document, "validation").SetClass("error", !age);
     label(document, "validation",
@@ -94,6 +93,16 @@ void refreshForm(Rml::ElementDocument& document, bool replacing) {
     element(document, "distance").SetProperty("width", completed);
     element(document, "tick").SetProperty("left", completed);
     show(document, "tick", age.has_value());
+    std::string marks;
+    // At higher counts the ticks would overlap on the smallest desktop.
+    if (configuration && configuration->stepCount <= 48) {
+        for (std::uint64_t step = 1; step < configuration->stepCount; ++step) {
+            if (step != configuration->targetStep) {
+                marks += std::format("<div style='left: {}'></div>", percentage(step, configuration->stepCount));
+            }
+        }
+    }
+    markup(document, "boundaries", marks);
     element(document, "start").SetClass("inactive", !age);
 }
 

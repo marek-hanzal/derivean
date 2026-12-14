@@ -1,4 +1,5 @@
 #include "CheckPlanetRun.hpp"
+#include "CheckStepInputs.hpp"
 #include "PlanetInventory.hpp"
 #include "RunExpectations.hpp"
 #include "planet-run/service/PlanetRun.hpp"
@@ -60,6 +61,9 @@ PlanetHistory runRoute(Configuration configuration, std::initializer_list<std::u
                 "command missed its published boundary");
     };
     checkStop(initial);
+    if (step == 2) {
+        checkStepInputs(run);
+    }
     for (auto request : requests) {
         accept(run.advance(request));
         step += request;
@@ -118,6 +122,7 @@ void checkFinalBoundary(const PlanetHistory& reference) {
     planetRun::PlanetRun run;
     accept(run.start(configuration));
     auto current = boundary(run, configuration, 2);
+    checkStepInputs(run);
     for (unsigned step : {2, 3, 5}) {
         if (step != 2) {
             accept(run.advance(step == 3 ? 1 : 2));
@@ -159,9 +164,8 @@ bool checkPlanetHistory() try {
                 changed.front()->sample->matter->fields->components,
             "seeds 42 and 43 produced identical component columns");
     runRoute({.stepCount = 16, .targetStep = 5}, {});
-    for (unsigned refinement : {0, 2}) {
-        runRoute({.surfaceRefinements = refinement, .targetStep = 5}, {});
-    }
+    runRoute({.surfaceRefinements = 0, .targetStep = 2}, {1, 2});
+    runRoute({.surfaceRefinements = 2, .targetStep = 5}, {});
     std::puts("S09 | every boundary through 6, S01/S04/S05 inventories and independent grids PASS");
     return true;
 } catch (const std::exception& failure) {

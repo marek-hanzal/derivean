@@ -10,6 +10,12 @@ json definitions() {
     const auto add = [&](const char* name, const char* description, const json& properties = json::object(),
                          bool optional = false) {
         json schema{{"type", "object"}, {"properties", properties}, {"additionalProperties", false}};
+        if (properties.contains("screen")) {
+            schema["not"] = {{"required", {"screen", "positionMeters"}}};
+        }
+        if (properties.contains("layer")) {
+            schema["minProperties"] = 1;
+        }
         if (!optional && !properties.empty()) {
             for (const auto& property : properties.items()) {
                 schema["required"].push_back(property.key());

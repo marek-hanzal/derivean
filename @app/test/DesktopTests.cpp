@@ -80,10 +80,10 @@ bool checkControls(render::device::GraphicsDevice& graphics) {
     if (!submitted || desktop.inspectorVisible()) {
         return false;
     }
-    // Click inside the first action on the 640 x 380 logical desktop.
+    // Click the System button on the 640 x 380 logical desktop.
     SDL_Event event{};
-    event.button.x = 170;
-    event.button.y = 260;
+    event.button.x = 545;
+    event.button.y = 28;
     event.button.button = SDL_BUTTON_LEFT;
     event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
     desktop.handleEvent(event);
