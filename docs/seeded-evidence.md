@@ -59,11 +59,11 @@ to the [original pressure profile](initial-planet.md). No observations set
 the number of regions, their size, the reduction towards the free surface
 or the exchange strength.
 
-The [four-shell control](motion-startproof.md) at refinement 1 has
-800 tetrahedra and occupied volume V = 1.05094 × 10²¹ m³. Its equal-volume
-radius is 6307 km and the side of a cube of mean point volume is
-`(V/800)^(1/3)` = 1095 km. The default support radius L = 3000 km lies
-between these scales, about 2.74 such cube sides or 0.48 radii.
+The [four-shell control](motion-startproof.md#spatial-relaxation-at-fixed-composition-and-entropy)
+at refinement zero has 200 tetrahedra and occupied volume V = 1.05230 × 10²¹ m³.
+Its equal-volume radius is 6310 km and the side of a cube of mean point
+volume is `(V/200)^(1/3)` = 1739 km. The default support radius L = 3000 km
+lies between these scales, about 1.72 such cube sides or 0.48 radii.
 
 For one isolated center at distance d ≤ L, write `h = (1 − (d/L)²)²`.
 Before averaging and depth weighting, the magnitude `h/(1 + h)` peaks at
@@ -89,28 +89,30 @@ arithmetic every offer halves. The ratio of the two totals stays fixed,
 so each point's Fe change halves and the mass-weighted variance of the Fe
 fraction in an initially homogeneous shell falls by a factor of four.
 Equilibrium pressure, temperature and phase shares can respond nonlinearly.
-Run `.out/engine/derivean-engine-tests --seeded-planet 4 1 2` after
+Run `.out/engine/derivean-engine-tests --seeded-planet 4 0 2` after
 `mise run test-engine` to compare the [published samples](seeded-checks.md).
 The study also halves and doubles L at the original amplitude. Compare
 the composition differences at the same locations and over separation in
 metres. Broader support changes overlap and the relative amounts available
 on each side. It need not increase variance.
 
-At `45c33794` the mass-weighted Fe mean was 0.3 on each grid. The measured
-variances below use the actual point masses at k = 0, L = 3000 km. The
-zero-amplitude control preserves the S07 matter and S04 states exactly.
+The mass-weighted Fe mean on the relaxed 200-point mesh was 0.3. The
+measured variances below use the actual point masses at k = 0, L = 3000 km.
+The zero-amplitude control preserves the S07 matter and S04 states exactly.
 
-| Points | Seed 42, 0.01 | Seed 42, 0.005 | Seed 43, 0.01 |
-| ---: | ---: | ---: | ---: |
-| 200 | 6.10618 × 10⁻⁸ | 1.52655 × 10⁻⁸ | 1.36620 × 10⁻⁷ |
-| 800 | 7.92536 × 10⁻⁸ | 1.98134 × 10⁻⁸ | 1.92439 × 10⁻⁷ |
+| Revision | Points | Seed 42, 0.01 | Seed 42, 0.005 | Seed 43, 0.01 |
+| --- | ---: | ---: | ---: | ---: |
+| `b3591be5`, relaxed | 200 | 6.69565 × 10⁻⁸ | 1.67391 × 10⁻⁸ | 1.42462 × 10⁻⁷ |
+| `45c33794`, before relaxation | 200 | 6.10618 × 10⁻⁸ | 1.52655 × 10⁻⁸ | 1.36620 × 10⁻⁷ |
+| `45c33794`, before relaxation | 800 | 7.92536 × 10⁻⁸ | 1.98134 × 10⁻⁸ | 1.92439 × 10⁻⁷ |
 
-For example, the 800-point study samples point 787 at (5852861.981,
-1950953.994, 836123.140) m, 1 m below the face. With seed 42, pressure
-rose from 15.52045069 GPa without exchange to 15.52093553 GPa at 0.005
-and 15.52142037 GPa at 0.01. Seed 43 at 0.01 gave 15.52132075 GPa.
-The temperature at zero amplitude was 2872.76935 K. Local responses
-use the component energies carried by the exchange.
+The [equal-depth study](seeded-checks.md#equal-depth-observations) samples
+point 196 at (5639288.737, 1879762.912, 805612.677) m, 1 m below the face.
+With seed 42, pressure rose from 14.64321977 GPa without exchange
+to 14.64421862 GPa at 0.005 and 14.64521747 GPa at 0.01.
+Seed 43 at 0.01 gave 14.64218531 GPa. The temperature at zero amplitude
+was 2842.96564 K. Local responses use the component energies carried by
+the exchange.
 
 ### Sensitivity to volume averaging
 
@@ -118,7 +120,8 @@ An independent calculation of the proposals at `cb936f31` isolates the
 four-point approximation. That calculation assumed a single density
 per shell. Its error ratios describe the earlier geometry. The [current
 construction](motion-startproof.md#closed-integrals-for-the-selected-shells)
-can assign three different densities in the same shell. To reproduce the
+assigns up to three density groups per shell before relaxation.
+The final volumes can vary even within one group. To reproduce the
 earlier calculation, use seed 42, amplitude 0.01 and the four S07
 densities from the [volume check](#a-volume-check-independent-of-the-seed).
 Reconstruct each shell volume as `M Δq / ρ` and use the [80-face partition](hydrostatic-geometry.md#partition).
