@@ -1,6 +1,7 @@
 #include "planet-file/fn/PlanetFile.hpp"
 
 #include <csignal>
+#include <exception>
 #include <sys/resource.h>
 #include <unistd.h>
 
@@ -10,7 +11,7 @@ void stopOnFileSizeLimit(int) {
 }
 } // namespace
 
-int main(int argumentCount, char* arguments[]) {
+int main(int argumentCount, char* arguments[]) try {
     if (argumentCount != 2) {
         return 2;
     }
@@ -27,4 +28,6 @@ int main(int argumentCount, char* arguments[]) {
     }
     const std::vector<std::byte> replacement(8192, std::byte{0x56});
     return derivean::engine::planetFile::writePlanetFileAtomically(arguments[1], replacement) ? 1 : 0;
+} catch (const std::exception&) {
+    return 2;
 }
