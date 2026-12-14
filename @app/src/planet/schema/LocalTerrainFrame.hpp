@@ -2,6 +2,7 @@
 #include "planet-run/schema/Snapshot.hpp"
 #include "planet-view/schema/Reading.hpp"
 #include "voxel-collision/schema/CollisionContact.hpp"
+#include "voxel-render/schema/VoxelLighting.hpp"
 
 namespace derivean::engine::voxelStream {
 struct Frame;
@@ -9,6 +10,10 @@ struct Frame;
 
 namespace derivean::engine::voxelView {
 struct Projection;
+}
+
+namespace derivean::render {
+struct VoxelTerrain;
 }
 
 namespace derivean::application {
@@ -23,6 +28,9 @@ struct LocalTerrainFrame {
     world::Vector3Double focusMeters{};
     double spanMeters = 0;
     bool daylight = false;
+    render::VoxelLighting lighting{};
+    std::shared_ptr<const render::VoxelTerrain> appearance;
+    double appearanceMilliseconds = 0;
     std::shared_ptr<const engine::voxelStream::Frame> terrain;
     std::shared_ptr<const engine::voxelView::Projection> projection;
     std::optional<engine::voxelCollision::CollisionContact> selection;

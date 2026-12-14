@@ -106,12 +106,16 @@ PlanetControl::Result PlanetControl::pickLocalTerrainFrame(const std::shared_ptr
 void PlanetControl::pumpLocalTerrain() {
     if (localTerrainActive()) {
         updateLocalTerrain(read().snapshot);
+    } else {
+        localTerrain_.finishAppearance();
     }
 }
 
 void PlanetControl::updateLocalTerrain(const std::shared_ptr<const engine::planetRun::Snapshot>& snapshot) {
     if (snapshot && localTerrainActive()) {
         localTerrain_.update(snapshot, viewport());
+    } else {
+        localTerrain_.finishAppearance();
     }
 }
 
