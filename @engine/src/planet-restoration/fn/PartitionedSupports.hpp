@@ -5,7 +5,8 @@
 #include <string>
 
 namespace derivean::engine::planetRestoration {
-// Temporary support geometry for validation and recovery of the original spatial layout.
-[[nodiscard]] std::expected<std::vector<world::MaterialVolume>, std::string> recoverSupports(
-    const world::MaterialFields& fields, std::span<const std::size_t> layers, std::size_t initialPointCount);
+// Check the S09e child slots without substituting a coarse volume for any current S01 owner.
+[[nodiscard]] std::expected<void, std::string> checkPartition(const world::MaterialFields& fields,
+                                                              std::span<const std::size_t> layers,
+                                                              std::size_t initialPointCount);
 } // namespace derivean::engine::planetRestoration
