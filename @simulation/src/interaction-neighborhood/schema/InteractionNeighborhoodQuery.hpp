@@ -7,7 +7,7 @@ namespace derivean::simulation {
 struct InteractionNeighborhoodQuery {
     std::uint32_t owner;
     world::Vector3Double centerMeters;
-    double searchRadiusMeters;
+    double searchRadiusMeters; // Finite and strictly positive.
     // The closed numerical/contact crop must fit inside the search sphere.
     world::SpaceBox supportMeters;
 };

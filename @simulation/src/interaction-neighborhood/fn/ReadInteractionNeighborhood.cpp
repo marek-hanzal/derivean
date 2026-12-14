@@ -18,7 +18,7 @@ bool sphereCoversSupport(const InteractionNeighborhoodQuery& query) {
     const auto& support = query.supportMeters;
     if (!world::finitePosition(query.centerMeters) || !world::finitePosition(support.lowerMeters) ||
         !world::finitePosition(support.upperMeters) || !std::isfinite(query.searchRadiusMeters) ||
-        query.searchRadiusMeters < 0 || !world::boxesOverlap(support, support, true)) {
+        query.searchRadiusMeters <= 0 || !world::boxesOverlap(support, support, true)) {
         return false;
     }
 
@@ -65,7 +65,8 @@ InteractionCandidateUse classifyCandidate(std::uint32_t point, std::uint32_t own
 std::expected<InteractionNeighborhood, std::string> readInteractionNeighborhood(
     const world::MatterView& view, const InteractionNeighborhoodQuery& query) {
     if (!sphereCoversSupport(query)) {
-        return std::unexpected("interaction neighborhood requires finite ordered support covered by its search sphere");
+        return std::unexpected(
+            "interaction neighborhood requires finite ordered support inside a finite positive-radius search sphere");
     }
     auto sphere = world::readMatterSphere(view, query.centerMeters, query.searchRadiusMeters);
     if (!sphere) {
