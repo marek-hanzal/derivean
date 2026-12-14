@@ -69,13 +69,13 @@ ContactTriangle exactTriangle(const FaceCorners& corners) {
 
 std::expected<void, std::string> appendPatch(MatterContactReading& reading, const ContactPolygon& polygon,
                                              std::optional<std::uint32_t> opposite, Vector3Double outwardNormal,
-                                             int outward) {
+                                             int outward, bool retainExactCentroids) {
     const auto twiceArea = twiceContactAreaVector(polygon);
     const double area = roundFaceRoot(faceDotProduct(twiceArea, twiceArea) / 4);
     if (!(area > 0) || !std::isfinite(area)) {
         return std::unexpected("unrepresentable positive contact area");
     }
-    const auto center = contactCentroid(polygon, twiceArea);
+    auto center = contactCentroid(polygon, twiceArea);
     auto ownerState = sampleExactMaterialField(*reading.fields, reading.point, center);
     if (!ownerState) {
         return std::unexpected("contact owner trace: " + ownerState.error());
@@ -103,11 +103,15 @@ std::expected<void, std::string> appendPatch(MatterContactReading& reading, cons
         std::ranges::reverse(patch.polygonMeters);
     }
     reading.patches.push_back(std::move(patch));
+    if (retainExactCentroids) {
+        reading.exactCentroidsMeters.push_back(std::move(center));
+    }
     return {};
 }
 
 std::expected<void, std::string> appendFace(MatterContactReading& reading, const MatterSnapshot& snapshot,
-                                            const FaceCorners& face, Vector3Double inside, SpaceBox region) {
+                                            const FaceCorners& face, Vector3Double inside, SpaceBox region,
+                                            bool retainExactCentroids) {
     const SpaceBox bounds = cropFaceBounds(face, region);
     if (!validCrop(bounds)) {
         return {};
@@ -138,7 +142,7 @@ std::expected<void, std::string> appendFace(MatterContactReading& reading, const
         if (twiceContactAreaVector(overlap) == ExactPosition{}) {
             continue;
         }
-        if (auto appended = appendPatch(reading, overlap, other, normal, outward); !appended) {
+        if (auto appended = appendPatch(reading, overlap, other, normal, outward, retainExactCentroids); !appended) {
             return appended;
         }
         std::vector<ContactPolygon> remainder;
@@ -148,16 +152,16 @@ std::expected<void, std::string> appendFace(MatterContactReading& reading, const
         exposed = std::move(remainder);
     }
     for (const auto& piece : exposed) {
-        if (auto appended = appendPatch(reading, piece, std::nullopt, normal, outward); !appended) {
+        if (auto appended = appendPatch(reading, piece, std::nullopt, normal, outward, retainExactCentroids);
+            !appended) {
             return appended;
         }
     }
     return {};
 }
-} // namespace
 
-std::expected<MatterContactReading, std::string> readMatterContacts(const MatterView& view, std::uint32_t point,
-                                                                    SpaceBox region) {
+std::expected<MatterContactReading, std::string> readContacts(const MatterView& view, std::uint32_t point,
+                                                              SpaceBox region, bool retainExactCentroids) {
     if (!view || !view->fields || point >= view->fields->extents.size() || !validCrop(region)) {
         return std::unexpected("matter contact requires a committed owner and finite ordered bounds");
     }
@@ -166,10 +170,22 @@ std::expected<MatterContactReading, std::string> readMatterContacts(const Matter
     for (std::size_t index = 0; index < corners.size(); ++index) {
         const FaceCorners face{corners[(index + 1) % corners.size()], corners[(index + 2) % corners.size()],
                                corners[(index + 3) % corners.size()]};
-        if (auto appended = appendFace(reading, *view, face, corners[index], region); !appended) {
+        if (auto appended = appendFace(reading, *view, face, corners[index], region, retainExactCentroids); !appended) {
             return std::unexpected(std::move(appended.error()));
         }
     }
     return reading;
+}
+} // namespace
+
+std::expected<MatterContactReading, std::string> readMatterContacts(const MatterView& view, std::uint32_t point,
+                                                                    SpaceBox region) {
+    return readContacts(view, point, region, false);
+}
+
+std::expected<MatterContactReading, std::string> readMatterContactsWithExactCentroids(const MatterView& view,
+                                                                                      std::uint32_t point,
+                                                                                      SpaceBox region) {
+    return readContacts(view, point, region, true);
 }
 } // namespace derivean::world
