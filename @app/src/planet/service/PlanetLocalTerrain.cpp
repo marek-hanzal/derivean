@@ -103,7 +103,18 @@ PlanetControl::Result PlanetControl::pickLocalTerrain(double horizontal, double 
 
 PlanetControl::Result PlanetControl::pickLocalTerrainFrame(const std::shared_ptr<const LocalTerrainFrame>& frame,
                                                            double horizontal, double vertical) {
-    auto picked = localTerrain_.pick(frame, horizontal, vertical);
+    if (!frame || !frame->projection) {
+        return std::unexpected("Local terrain is unavailable.");
+    }
+    return pickLocalTerrainRay(frame, localView::cameraRay(*frame->projection, horizontal, vertical));
+}
+
+PlanetControl::Result PlanetControl::pickLocalTerrainRay(const std::shared_ptr<const LocalTerrainFrame>& frame,
+                                                         const std::expected<localView::Ray, std::string>& ray) {
+    if (!ray) {
+        return std::unexpected(ray.error());
+    }
+    auto picked = localTerrain_.pick(frame, *ray);
     pumpLocalTerrain();
     return picked;
 }

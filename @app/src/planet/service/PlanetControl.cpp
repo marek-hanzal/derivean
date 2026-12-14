@@ -1,4 +1,5 @@
 #include "planet/service/PlanetControl.hpp"
+#include "voxel-view/fn/VoxelView.hpp"
 
 namespace derivean::application {
 namespace {
@@ -143,7 +144,21 @@ PlanetControl::Result PlanetControl::pickPixel(double horizontal, double vertica
         return std::unexpected("No planet on screen.");
     }
     const auto viewport = frame->viewport;
-    return pick((horizontal - viewport.x) / viewport.w, (vertical - viewport.y) / viewport.h);
+    const auto column = horizontal - viewport.x;
+    const auto row = vertical - viewport.y;
+    if (frame->localTerrain) {
+        const auto& local = frame->localTerrain;
+        if (!local->projection) {
+            return std::unexpected("Local terrain is unavailable.");
+        }
+        if (!(column >= 0 && column < viewport.w && row >= 0 && row < viewport.h)) {
+            return std::unexpected("The pixel is outside the local viewport.");
+        }
+        return pickLocalTerrainRay(local,
+                                   engine::voxelView::pixelRay(*local->projection, static_cast<std::uint32_t>(column),
+                                                               static_cast<std::uint32_t>(row)));
+    }
+    return pick(column / viewport.w, row / viewport.h);
 }
 
 PlanetControl::Result PlanetControl::pick(double horizontal, double vertical) {

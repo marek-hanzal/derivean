@@ -82,6 +82,8 @@ class PlanetControl final {
     void updateLocalTerrain(const std::shared_ptr<const engine::planetRun::Snapshot>& snapshot);
     [[nodiscard]] Result pickLocalTerrainFrame(const std::shared_ptr<const LocalTerrainFrame>& frame, double horizontal,
                                                double vertical);
+    [[nodiscard]] Result pickLocalTerrainRay(const std::shared_ptr<const LocalTerrainFrame>& frame,
+                                             const std::expected<engine::voxelView::Ray, std::string>& ray);
     engine::planetRun::PlanetRun run_;
     engine::planetStorage::PlanetStorage storage_;
     LocalTerrainControl localTerrain_;

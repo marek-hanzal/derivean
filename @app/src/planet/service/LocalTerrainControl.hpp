@@ -2,6 +2,7 @@
 #include "planet/schema/LocalTerrainAppearance.hpp"
 #include "planet/schema/LocalTerrainFrame.hpp"
 #include "voxel-stream/service/RegionStream.hpp"
+#include "voxel-view/schema/Ray.hpp"
 #include "voxel-view/schema/View.hpp"
 #include <SDL3/SDL_rect.h>
 #include <future>
@@ -19,7 +20,7 @@ class LocalTerrainControl final {
     [[nodiscard]] Result enter(const engine::voxelView::View& camera, SDL_Rect viewport, bool daylight);
     [[nodiscard]] Result changeCamera(const engine::voxelView::View& camera, SDL_Rect viewport);
     void setDaylight(bool daylight);
-    [[nodiscard]] Result pick(const Frame& frame, double horizontal, double vertical);
+    [[nodiscard]] Result pick(const Frame& frame, const engine::voxelView::Ray& ray);
     void update(const Snapshot& snapshot, SDL_Rect viewport);
     void finishAppearance();
     void leave();
