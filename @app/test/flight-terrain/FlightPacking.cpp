@@ -15,15 +15,18 @@ void comparePacking(GraphicsDevice& graphics, const Coverage& coverage, const en
     const auto pack = [&](bool expand) {
         auto tiles = originals;
         for (auto& source : tiles) {
-            require(source->exposures.size() == 1 && source->cells.size() > 1, "expected shared surface exposure");
+            require(source->geometry->exposures.size() == 1 && source->geometry->cells.size() > 1,
+                    "expected shared surface exposure");
             auto copy = std::make_shared<detail::SurfaceTile>(*source);
             copy->singlePlane = false;
             if (expand) {
-                copy->exposures.assign(copy->cells.size(), source->exposures.front());
+                auto geometry = std::make_shared<detail::SurfaceGeometry>(*source->geometry);
+                geometry->exposures.assign(geometry->cells.size(), source->geometry->exposures.front());
                 std::uint32_t next = 0;
-                for (auto& cell : copy->cells) {
+                for (auto& cell : geometry->cells) {
                     cell.firstExposure = next++;
                 }
+                copy->geometry = std::move(geometry);
             }
             source = std::move(copy);
         }
