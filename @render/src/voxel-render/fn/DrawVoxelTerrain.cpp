@@ -3,15 +3,13 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "opaque/fn/OpaquePass.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
-#include "voxel-render/constant/VoxelTextureLayout.hpp"
+#include "voxel-render/fn/MakeVoxelLighting.hpp"
 #include "voxel-render/schema/VoxelPassCamera.hpp"
-#include "voxel-render/schema/VoxelPassLighting.hpp"
 #include "voxel-render/schema/VoxelTerrain.hpp"
 #include "voxel-view/schema/Projection.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <optional>
 
 namespace derivean::render {
@@ -27,17 +25,6 @@ SDL_GPUGraphicsPipeline* createPipeline(const device::GraphicsDevice& graphics) 
         {"shader/voxel-render/VoxelTerrain.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0, 1}, {&layout, 1, attributes, 2});
 }
 
-std::array<float, 4> components(world::Vector3Double vector, double scalar) {
-    return {static_cast<float>(vector.coordinateX), static_cast<float>(vector.coordinateY),
-            static_cast<float>(vector.coordinateZ), static_cast<float>(scalar)};
-}
-
-bool finite(std::array<float, 4> vector) {
-    return std::ranges::all_of(vector, [](float channel) {
-        return std::isfinite(channel);
-    });
-}
-
 std::optional<VoxelPassCamera> makeCamera(const engine::voxelView::Projection& projection,
                                           engine::voxelGrid::VoxelIndex origin) {
     if (!(projection.widthMeters > 0) || !(projection.heightMeters > 0) || !(projection.depthMeters > 0) ||
@@ -49,39 +36,16 @@ std::optional<VoxelPassCamera> makeCamera(const engine::voxelView::Projection& p
     const auto focusOffset =
         world::addVectors(world::subtractVectors(projection.originMeters, anchor), projection.centerRelativeMeters);
     // Keep the convention of voxelView::clipRelativePosition, with translation completed in binary64.
-    VoxelPassCamera camera{components(focusOffset, engine::voxelGrid::VoxelEdgeMeters),
-                           components(world::scaleVector(projection.right, 2 / projection.widthMeters), 0),
-                           components(world::scaleVector(projection.up, 2 / projection.heightMeters), 0),
-                           components(world::scaleVector(projection.towardCamera, -1 / projection.depthMeters), 0.5)};
-    if (!finite(camera.focusOffsetAndVoxelEdge) || !finite(camera.horizontalClip) || !finite(camera.verticalClip) ||
-        !finite(camera.depthClip)) {
+    VoxelPassCamera camera{
+        passComponents(focusOffset, engine::voxelGrid::VoxelEdgeMeters),
+        passComponents(world::scaleVector(projection.right, 2 / projection.widthMeters), 0),
+        passComponents(world::scaleVector(projection.up, 2 / projection.heightMeters), 0),
+        passComponents(world::scaleVector(projection.towardCamera, -1 / projection.depthMeters), 0.5)};
+    if (!finiteComponents(camera.focusOffsetAndVoxelEdge) || !finiteComponents(camera.horizontalClip) ||
+        !finiteComponents(camera.verticalClip) || !finiteComponents(camera.depthClip)) {
         return std::nullopt;
     }
     return camera;
-}
-
-std::optional<VoxelPassLighting> makeLighting(const VoxelLighting& light, world::Vector3Double towardCamera,
-                                              std::uint32_t textureHeight) {
-    const auto [lightX, lightY, lightZ] = light.towardLight;
-    const double lightScale = std::max({std::abs(lightX), std::abs(lightY), std::abs(lightZ)});
-    // Leave room for the narrowest normalized specular lobe and the independent signed S04 emission.
-    if (!(lightScale > 0) || !std::isfinite(lightScale) || !(light.irradianceWattsPerSquareMeter >= 0) ||
-        light.irradianceWattsPerSquareMeter > std::numeric_limits<float>::max() / 64 ||
-        !(light.halfResponseWattsPerSquareMeterSteradian >= std::numeric_limits<float>::min()) ||
-        light.halfResponseWattsPerSquareMeterSteradian > std::numeric_limits<float>::max() || !textureHeight) {
-        return std::nullopt;
-    }
-    // Divide before squaring so both subnormal and very large directions retain their angles.
-    const world::Vector3Double scaledLight{lightX / lightScale, lightY / lightScale, lightZ / lightScale};
-    const auto lightDirection = world::scaleVector(scaledLight, 1 / world::computeVectorLength(scaledLight));
-    VoxelPassLighting lighting{components(lightDirection, light.irradianceWattsPerSquareMeter),
-                               {static_cast<float>(light.halfResponseWattsPerSquareMeterSteradian),
-                                static_cast<float>(VoxelTextureWidth), 1.0f / static_cast<float>(textureHeight), 0},
-                               components(towardCamera, 0)};
-    if (!finite(lighting.directionAndIrradiance) || !finite(lighting.towardCamera)) {
-        return std::nullopt;
-    }
-    return lighting;
 }
 
 bool validViewport(SDL_Rect viewport, unsigned widthPixels, unsigned heightPixels,
@@ -110,7 +74,7 @@ bool drawVoxelTerrain(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* co
     }
 
     const auto camera = makeCamera(projection, terrain->origin);
-    const auto light = makeLighting(lighting, projection.towardCamera, terrain->materialTextureHeight);
+    const auto light = makeVoxelLighting(lighting, projection.towardCamera, terrain->materialTextureHeight);
     if (!camera || !light) {
         return SDL_SetError("Native voxel drawing requires a finite projection and valid lighting");
     }

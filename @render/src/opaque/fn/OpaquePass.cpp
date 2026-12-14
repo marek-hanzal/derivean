@@ -7,7 +7,7 @@ namespace derivean::render {
 SDL_GPUGraphicsPipeline* createOpaquePipeline(const device::GraphicsDevice& graphics,
                                               const device::ShaderLoadSpecification& vertexShader,
                                               const device::ShaderLoadSpecification& fragmentShader,
-                                              SDL_GPUVertexInputState vertexInput) {
+                                              SDL_GPUVertexInputState vertexInput, DepthOrder depthOrder) {
     auto* handle = graphics.deviceHandle();
     const auto release = [handle](SDL_GPUShader* shader) {
         SDL_ReleaseGPUShader(handle, shader);
@@ -30,7 +30,8 @@ SDL_GPUGraphicsPipeline* createOpaquePipeline(const device::GraphicsDevice& grap
     description.rasterizer_state.enable_depth_clip = true;
     description.depth_stencil_state.enable_depth_test = true;
     description.depth_stencil_state.enable_depth_write = true;
-    description.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+    description.depth_stencil_state.compare_op =
+        depthOrder == DepthOrder::nearAtOne ? SDL_GPU_COMPAREOP_GREATER_OR_EQUAL : SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
     description.target_info.color_target_descriptions = &color;
     description.target_info.num_color_targets = 1;
     description.target_info.has_depth_stencil_target = true;
@@ -38,14 +39,15 @@ SDL_GPUGraphicsPipeline* createOpaquePipeline(const device::GraphicsDevice& grap
     return SDL_CreateGPUGraphicsPipeline(handle, &description);
 }
 
-SDL_GPURenderPass* beginOpaquePass(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* image, SDL_GPUTexture* depthTarget) {
+SDL_GPURenderPass* beginOpaquePass(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* image, SDL_GPUTexture* depthTarget,
+                                   DepthOrder depthOrder) {
     SDL_GPUColorTargetInfo color{};
     color.texture = image;
     color.load_op = SDL_GPU_LOADOP_LOAD;
     color.store_op = SDL_GPU_STOREOP_STORE;
     SDL_GPUDepthStencilTargetInfo depth{};
     depth.texture = depthTarget;
-    depth.clear_depth = 1;
+    depth.clear_depth = depthOrder == DepthOrder::nearAtOne ? 0 : 1;
     depth.load_op = SDL_GPU_LOADOP_CLEAR;
     depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
     return SDL_BeginGPURenderPass(commands, &color, 1, &depth);
