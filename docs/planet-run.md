@@ -107,9 +107,10 @@ before releasing the queue and model. See the [C++ thread and mutex contract](cr
 
 ## CPU observations before partitioning
 
-These historical service measurements predate movement. The [current
-measurements](motion-run.md#measurements) include physical substeps. The
-eight-division run below exceeds the present mechanical work budget.
+These historical service measurements predate movement. The [first
+motion measurements](motion-run.md#measurements) on the S07/S08 inventory
+from `c6c27ce5` include physical substeps. The eight-division run below
+exceeds the mechanical work budget for that inventory.
 
 Single release runs on Apple M3 Max, macOS arm64, at `2caf1d3c`. Compare the
 [synchronous S08 control](seeded-checks.md) with the service on the same
