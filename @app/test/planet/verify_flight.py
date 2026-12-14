@@ -9,7 +9,7 @@ from argparse import ArgumentParser
 from pathlib import Path
 
 from boundaries import advance, origin, sample, start, wait_for
-from flight_window import capture, check_fullscreen
+from flight_window import capture, check_fullscreen, observe_distance
 from restart_archives import Archives
 from restart_storage import load, save
 from session import observe
@@ -70,8 +70,17 @@ def orbit(game, state, center, initial, render):
     game.call("game_set_local_view", lookRadians=[0, -pitch])
     if render:
         capture(game, "horizon", ready(game, state), horizon=True)
-    game.call("game_set_local_view", speedDoublings=20)
+    game.call("game_set_local_view", lookRadians=[0, -math.pi / 2])
     game.call("game_set_local_view", flySeconds=[0, 0, 8])
+    above = ready(game, state)
+    if render:
+        observe_distance(game, "above", above)
+    game.call("game_set_local_view", speedDoublings=20)
+    game.call("game_set_local_view", flySeconds=[0, 0, 8 - 8 / 2**20])
+    high = ready(game, state)
+    if render:
+        observe_distance(game, "orbital", high)
+    game.call("game_set_local_view", lookRadians=[0, math.pi / 2])
     start_view = ready(game, state)
     radius = math.dist(start_view["eyeMeters"], center)
     speed = start_view["speedMetersPerSecond"]

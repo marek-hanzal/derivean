@@ -86,3 +86,19 @@ def check_fullscreen(game, initial, check_screen):
     restored = resized(game, initial, False)
     check_screen(game, restored)
     capture(game, "restored", restored)
+
+def observe_distance(game, name, camera):
+    frame, color, _ = game.capture(name)
+    local = frame["localTerrain"]
+    area = frame["viewport"]
+    assert camera == local["camera"] and area == camera["viewport"], frame
+    probe = game.call("game_query_local")
+    assert probe["localTerrain"]["camera"] == camera and probe["matter"]["status"] == "hit", probe
+    # Compare the central half of the 3D viewport with the empty target colour, away from the interface.
+    colors = [color(area["x"] + column, area["y"] + row)
+              for column in range(area["width"] // 4, area["width"] * 3 // 4, 8)
+              for row in range(area["height"] // 4, area["height"] * 3 // 4, 8)]
+    visible = sum(pixel != BACKGROUND_COLOR for pixel in colors)
+    game.record(capture=name, matterDistanceMeters=probe["matter"]["distanceMeters"],
+                visibleSamples=visible, samples=len(colors), frameMilliseconds=local["frameMilliseconds"])
+    print(name, "surface distance", probe["matter"]["distanceMeters"], "m, covered", visible, "/", len(colors), flush=True)
