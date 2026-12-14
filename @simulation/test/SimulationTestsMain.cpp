@@ -1,4 +1,4 @@
-// 267 lines. Keep CPU registrations and their group selection together to assign each check exactly once.
+// 269 lines. Keep CPU registrations and their group selection together to assign each check exactly once.
 #include "SimulationTestSupport.hpp"
 #include "initial-reference/InitialReferenceTests.hpp"
 #include "isentropic/IsentropicTests.hpp"
@@ -58,6 +58,7 @@ int runNarrowVolumeTests();
 int runMatterTests();
 int runMaterialGeometryTests();
 int runMaterialPropertiesTests();
+int runMixingExchangeTests();
 int runMixtureTests();
 int runPhysicalTransferTests();
 int runPlanetChronologyTests();
@@ -128,6 +129,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "matter", .integration = runMatterTests},
     {.name = "materialGeometry", .core = runMaterialGeometryTests},
     {.name = "materialProperties", .core = runMaterialPropertiesTests},
+    {.name = "mixingExchange", .core = runMixingExchangeTests},
     {.name = "mixture", .core = runMixtureTests},
     {.name = "physicalTransfer", .core = runPhysicalTransferTests},
     {.name = "planetChronology", .core = runPlanetChronologyTests},

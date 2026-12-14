@@ -114,7 +114,8 @@ Result<ThermodynamicState> reportState(const Composition& composition, double pr
                                                pressurePascals, temperatureKelvin),
                                    {law->component}});
         }
-        state.components.push_back({law->component, solidMass, liquidMass, solidVolume, liquidVolume});
+        state.components.push_back({law->component, solidMass, liquidMass, solidVolume, liquidVolume,
+                                    phase.specificInternalEnergyJoulesPerKilogram});
     }
     return state;
 }
