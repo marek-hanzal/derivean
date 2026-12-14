@@ -51,6 +51,9 @@ std::size_t compareNative(const SurfaceTile& tile) {
                 std::format("tile ({},{},{}) mask {} versus S09b {}", index.coordinateX, index.coordinateY,
                             index.coordinateZ, cell.exposedFaces, voxel ? voxel->exposedFaces : 0));
         visited[slot] = true;
+        const auto volumes = voxelGrid::volumeContributions(*reference, *voxel);
+        const auto owner = volumes.size() == 1 ? volumes.front().point + 1 : 0;
+        require(owner == cell.volumePointPlusOne, "tile reported a different occupied source than S09b");
         const auto expected = voxelGrid::exposedContributions(*reference, *voxel);
         const auto actual = std::span(tile.geometry->exposures).subspan(cell.firstExposure, cell.exposureCount);
         require(expected.size() == actual.size() && !actual.empty(), "missing material contributions");

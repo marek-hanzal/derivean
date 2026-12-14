@@ -1,6 +1,8 @@
 #include "CheckSurfacePage.hpp"
 #include "TerrainControls.hpp"
 #include "terrain-surface/fn/SurfacePage.hpp"
+#include "terrain-surface/fn/SurfaceVolumePoint.hpp"
+#include "voxel-grid/fn/UniqueVolumePoint.hpp"
 #include "voxel-grid/schema/VoxelFace.hpp"
 #include <cstring>
 #include <limits>
@@ -25,6 +27,18 @@ bool matches(std::uint32_t word, VoxelIndex page, VoxelIndex index, VoxelFace fa
 } // namespace
 
 void checkSurfacePage() {
+    using terrainDetail::surfaceVolumePointPlusOne;
+    using voxelGrid::uniqueVolumePoint;
+    constexpr std::array volumes{world::VolumeContribution{0, 0, 0}, world::VolumeContribution{16383, 0.001, 1},
+                                 world::VolumeContribution{0, 0.0001, 1}};
+    const auto parts = std::span(volumes);
+    require(!uniqueVolumePoint({}) && !uniqueVolumePoint(parts.first(1)) && !uniqueVolumePoint(parts) &&
+                uniqueVolumePoint(parts.first(2)) == 16383 && uniqueVolumePoint(parts.last(1)) == 0,
+            "a mixed or empty cell acquired a unique owner");
+    require(surfaceVolumePointPlusOne(std::nullopt) == 0 && surfaceVolumePointPlusOne(0) == 1 &&
+                surfaceVolumePointPlusOne(16383) == 16384 && surfaceVolumePointPlusOne(16384) == 0 &&
+                surfaceVolumePointPlusOne(std::numeric_limits<std::uint32_t>::max()) == 0,
+            "invalid or absent volume owner aliased a valid point");
     terrainDetail::SurfaceGeometry geometry;
     require(terrainDetail::surfaceTextureBound(geometry) == 0, "empty tile reserved a texture");
     geometry.cells.resize(2048);

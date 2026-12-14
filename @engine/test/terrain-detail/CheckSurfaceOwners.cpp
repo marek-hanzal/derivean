@@ -25,6 +25,7 @@ void checkSurfaceOwners() {
         for (const auto& cell : tile.geometry->cells) {
             require(cell.exposureCount == 1 && cell.exposedFaces == 63, "disconnected cell changed owner or mask");
             const auto owner = tile.geometry->exposures.at(cell.firstExposure).point;
+            require(cell.volumePointPlusOne == owner + 1, "disconnected cell changed volume source");
             require(opticalInput(column.at(owner)) == reference && owners.insert(owner).second,
                     "expected one identical optical state and a distinct owner per cell");
             const voxelGrid::VoxelIndex index{lower.coordinateX + cell.offsetX, lower.coordinateY + cell.offsetY,
