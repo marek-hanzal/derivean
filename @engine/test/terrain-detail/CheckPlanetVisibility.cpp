@@ -9,7 +9,6 @@
 #include <numeric>
 
 namespace derivean::engine::test::terrainChecks {
-namespace {
 double selectedHit(const Coverage& coverage, const terrainDetail::Selection& selection, Vector3Double eye,
                    Vector3Double direction) {
     double nearest = std::numeric_limits<double>::infinity();
@@ -48,6 +47,7 @@ double firstSurface(const Coverage& coverage, Vector3Double eye, Vector3Double d
                                       : physical.crossings.front().distanceMeters;
 }
 
+namespace {
 void checkFootprint(const Coverage& coverage, const camera::FlightView& view) {
     const auto selection = checked(terrainDetail::selectDetail(coverage, view));
     require(selection.surfaceTiles.empty(), "mountain view expanded subpixel voxels");
