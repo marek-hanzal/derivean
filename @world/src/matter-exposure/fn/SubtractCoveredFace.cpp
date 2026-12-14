@@ -146,15 +146,14 @@ struct ExactExposedMatterSurface {
 };
 
 ExposedMatterSurface subtractCoveredFace(std::uint32_t point, const BoundaryPlane& boundary, SpaceBox bounds,
-                                         std::size_t heightAxis, SpaceBox region,
+                                         std::size_t heightAxis, double inwardHeight, SpaceBox region,
                                          std::span<const BoundaryPlane* const> oppositeFaces) {
     auto triangle = projectedTriangle(boundary, region.lowerMeters, heightAxis);
     const auto height = faceHeight(triangle, boundary, region.lowerMeters, heightAxis);
-    const auto coordinate = coordinateAxes[heightAxis];
     const SectionInequality heightMeters{roundRationalToBinary64(height.offset), roundRationalToBinary64(height.across),
                                          roundRationalToBinary64(height.up), 0};
     ExposedMatterSurface surface{point,        bounds,
-                                 heightAxis,   boundary.inward.*coordinate,
+                                 heightAxis,   inwardHeight,
                                  heightMeters, std::hypot(1.0, heightMeters.horizontal, heightMeters.vertical),
                                  {},           {}};
     auto cropped = cropToBox(std::move(triangle), height, region, region.lowerMeters, heightAxis);

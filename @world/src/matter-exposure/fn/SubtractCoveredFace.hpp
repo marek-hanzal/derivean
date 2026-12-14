@@ -5,7 +5,8 @@
 
 namespace derivean::world {
 [[nodiscard]] ExposedMatterSurface subtractCoveredFace(std::uint32_t point, const BoundaryPlane& boundary,
-                                                       SpaceBox bounds, std::size_t heightAxis, SpaceBox region,
+                                                       SpaceBox bounds, std::size_t heightAxis, double inwardHeight,
+                                                       SpaceBox region,
                                                        std::span<const BoundaryPlane* const> oppositeFaces);
 [[nodiscard]] bool hasSharedFaceArea(const BoundaryPlane& first, const BoundaryPlane& second, std::size_t heightAxis,
                                      SpaceBox box);

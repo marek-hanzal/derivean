@@ -11,8 +11,8 @@ struct Face {
     std::size_t volumeIndex;
     std::size_t boundaryIndex;
     const BoundaryPlane* boundary;
+    const LocalMatterPlane* plane;
     SpaceBox bounds;
-    std::size_t heightAxis;
 };
 
 bool coplanar(const BoundaryPlane& first, const BoundaryPlane& second) {
@@ -24,9 +24,9 @@ bool coplanar(const BoundaryPlane& first, const BoundaryPlane& second) {
 }
 
 bool couldCover(const Face& source, const Face& other, SpaceBox region) {
-    const auto height = coordinateAxes[source.heightAxis];
+    const auto height = coordinateAxes[source.plane->dominantAxis];
     if (source.volumeIndex == other.volumeIndex ||
-        (source.boundary->inward.*height > 0) == (other.boundary->inward.*height > 0) ||
+        (source.plane->inward.*height > 0) == (other.plane->inward.*height > 0) ||
         !boxesOverlap(source.bounds, other.bounds, true)) {
         return false;
     }
@@ -65,15 +65,16 @@ LocalMatterBoundary localMatterBoundary(std::span<const LocalMatterVolume> volum
             const auto& corners = boundary.cornersMeters;
             const auto bounds = volumeBounds({{corners[0], corners[1], corners[2], corners[0]}});
             if (boxesOverlap(bounds, region, true)) {
-                faces.push_back({volumeIndex, index, &boundary, bounds, volume.localPlanes[index].dominantAxis});
+                faces.push_back({volumeIndex, index, &boundary, &volume.localPlanes[index], bounds});
             }
         }
     }
     LocalMatterBoundary result;
     std::vector<const BoundaryPlane*> oppositeFaces;
     for (const auto& face : faces) {
-        if (!ownsBoundary(region, face.bounds, face.heightAxis,
-                          face.boundary->inward.*coordinateAxes[face.heightAxis])) {
+        const auto heightAxis = face.plane->dominantAxis;
+        const double inwardHeight = face.plane->inward.*coordinateAxes[heightAxis];
+        if (!ownsBoundary(region, face.bounds, heightAxis, inwardHeight)) {
             continue;
         }
         oppositeFaces.clear();
@@ -100,8 +101,8 @@ LocalMatterBoundary localMatterBoundary(std::span<const LocalMatterVolume> volum
             oppositeFaces.push_back(other.boundary);
         }
         if (!fullyCovered) {
-            auto surface = subtractCoveredFace(volumes[face.volumeIndex].point, *face.boundary, face.bounds,
-                                               face.heightAxis, region, oppositeFaces);
+            auto surface = subtractCoveredFace(volumes[face.volumeIndex].point, *face.boundary, face.bounds, heightAxis,
+                                               inwardHeight, region, oppositeFaces);
             if (!surface.polygons.empty()) {
                 result.exposed.push_back(std::move(surface));
             }
