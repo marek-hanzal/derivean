@@ -1,10 +1,43 @@
 #include "CheckInitialBalance.hpp"
 #include "calculation-acceptance/Expect.hpp"
+#include "initial-planet/ControlInputs.hpp"
 #include "initial-planet/fn/InitializePlanet.hpp"
+#include <cstdio>
 
 namespace derivean::engine::test {
+namespace {
+void checkRejectedScenarios(hydrostatic::Store& store, WorkQueue& workers) {
+    namespace controls = simulation::test::initialControls;
+    const auto base = store.read();
+    const auto revision = base ? base->matter->fields->revision : 0;
+    const auto reject = [&](simulation::initialPlanet::Parameters parameters, std::string_view expected) {
+        auto result =
+            initialPlanet::initializePlanet(store, base, workers, 1, parameters, controls::shellCount, 1, 0, 1. / 6);
+        require(!result && store.read() == base && (!base || base->matter->fields->revision == revision),
+                "S07 rejected scenario published or replaced matter");
+        const auto& reason = result.error().reason;
+        require(reason.contains(expected), reason);
+        std::printf("S07 revision %llu retained | %s\n", static_cast<unsigned long long>(revision), reason.c_str());
+        return reason;
+    };
+    reject({.ironMassFraction = 0.31}, "sum to one");
+    reject({.potentialTemperatureKelvin = 2163}, "Coexistence");
+    reject({.potentialTemperatureKelvin = 2501}, "2501 K");
+    const auto inventory = controls::prepareControl(controls::original, controls::shellCount).inventory;
+    compare(inventory.at(0).kilograms, 1.791651e24, "S07 requested Fe kg", 5.e-16 * 1.791651e24);
+    compare(inventory.at(1).kilograms, 4.180519e24, "S07 requested Mg2SiO4 kg", 5.e-16 * 4.180519e24);
+    const auto failure = reject(controls::original, "outside occupied range");
+    require(failure.contains("component 3") && failure.contains("q=[0, 0.015625]") && failure.contains(" Pa") &&
+                failure.contains("J/(kg K)") && failure.contains("shell mass"),
+            failure);
+}
+} // namespace
+
 void checkInitialBalance(hydrostatic::Store& store, WorkQueue& workers, const hydrostatic::Initialization& initial,
                          const simulation::hydrostatic::RadialInput& input, double forceLimit) {
+    hydrostatic::Store empty;
+    checkRejectedScenarios(empty, workers);
+    checkRejectedScenarios(store, workers);
     const auto& fields = *initial.sample->matter->fields;
     const auto gravity = initial.balance.mechanics.potentialEnergyJoules;
     const auto verify = [&](const world::MaterialFields& candidate) {
