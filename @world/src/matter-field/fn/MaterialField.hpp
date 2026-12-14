@@ -12,9 +12,9 @@
 namespace derivean::world {
 [[nodiscard]] bool hasMaterialFieldGradients(const MaterialFields& fields);
 [[nodiscard]] std::span<const MaterialFieldGradient> pointFieldGradients(const MaterialFields& fields,
-                                                                       std::uint32_t point);
+                                                                         std::uint32_t point);
 [[nodiscard]] Vector3Double fieldGradient(std::span<const MaterialFieldGradient> gradients,
-                                         MaterialFieldQuantity quantity, std::uint32_t component = 0);
+                                          MaterialFieldQuantity quantity, std::uint32_t component = 0);
 
 // Geometry callers integrating moments relative to corner zero can subtract this offset
 // without rounding the centroid back to absolute planet coordinates.
@@ -24,6 +24,6 @@ namespace derivean::world {
 // Evaluate a known owner's trace, including its closed boundary. The caller establishes ownership
 // of the position. A zero-density trace carries no velocity.
 [[nodiscard]] std::expected<MaterialFieldSample, std::string> sampleMaterialField(const MaterialFields& fields,
-                                                                                std::uint32_t point,
-                                                                                Vector3Double positionMeters);
+                                                                                  std::uint32_t point,
+                                                                                  Vector3Double positionMeters);
 } // namespace derivean::world
