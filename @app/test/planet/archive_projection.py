@@ -71,3 +71,29 @@ def check_projection(points, readings):
         assert abs(depth - reading["depthMeters"]) <= tolerance, (name, depth, reading["depthMeters"], tolerance)
         geometry[name] = {"depthMeters": depth, "radiusMeters": surface_radius, "surfacePoint": owner}
     return geometry
+
+
+def check_initial(points, refinement):
+    # Four shells, uniform cube-root mass spacing (docs/hydrostatic.md). S08 exchanges
+    # individual constituents, while every point's total kilograms stay unchanged.
+    total = 0.85 * 5.97217e24
+    angular_faces = 20 * 4**refinement
+    assert len(points) == 10 * angular_faces, (len(points), angular_faces)
+    assert all(not any(point.momentum) and not point.momentum_gradients for point in points)
+    tolerance = 2 ** -40  # S06/S07 projection budget in docs/initial-graph.md.
+    for layer in range(4):
+        owners = [point for point in points if point.layer == layer]
+        parts = 1 if layer == 0 else 3
+        assert len(owners) == parts * angular_faces, (layer, len(owners))
+        expected = total * ((layer + 1) ** 3 - layer**3) / 64
+        masses = [math.fsum(value for _, value in point.components) for point in owners]
+        assert math.isclose(math.fsum(masses), expected, rel_tol=tolerance), (layer, math.fsum(masses), expected)
+        # Within each depth class the projected density is independent of angular triangle area.
+        densities = [mass / volume(point.corners) for point, mass in zip(owners, masses)]
+        for part in range(parts):
+            column = densities[part::parts]
+            assert math.isclose(min(column), max(column), rel_tol=tolerance), (layer, part, min(column), max(column))
+    # ComponentKeys.hpp, docs/initial-planet.md and the 16-epsilon exchange budget in docs/seeded-matter.md.
+    for component, fraction in ((2, 0.30), (3, 0.70)):
+        mass = math.fsum(value for point in points for key, value in point.components if key == component)
+        assert math.isclose(mass, total * fraction, rel_tol=tolerance + 16 * math.ulp(1.0)), (component, mass)

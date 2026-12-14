@@ -1,8 +1,8 @@
 #include "motion-contact/fn/ContactLoad.hpp"
-#include "material-geometry/fn/BoxBounds.hpp"
 #include "matter-section/fn/ExactPlaneGeometry.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 namespace derivean::simulation::motion {
@@ -10,15 +10,14 @@ namespace {
 using world::ExactPosition;
 using Fraction = boost::multiprecision::cpp_rational;
 
-Fraction normalSpacing(const ExactPosition& position, world::Vector3Double normal) {
+Fraction normalSpacing(const ExactPosition& position, const ExactPosition& normal) {
     Fraction total = 0;
     for (std::size_t axis = 0; axis < 3; ++axis) {
         const auto coordinate = std::abs(world::roundRationalToBinary64(position[axis]));
         const auto successor = std::nextafter(coordinate, std::numeric_limits<double>::infinity());
         const auto spacing =
             std::isfinite(successor) ? successor - coordinate : coordinate - std::nextafter(coordinate, 0.);
-        total += world::rationalCoordinate(spacing) *
-                 world::rationalCoordinate(std::abs(normal.*world::coordinateAxes[axis]));
+        total += world::rationalCoordinate(spacing) * abs(normal[axis]);
     }
     return total;
 }
@@ -78,13 +77,17 @@ std::expected<std::optional<ContactConstraint>, MotionError> contactLoads(
     const auto& [firstLoad, firstSite] = *first;
     const auto& [secondLoad, secondSite] = *second;
     if (instant.sampleFraction != 0) {
-        // Bound the lever arm between material sites. A common drift does not change it.
+        // A normal impulse p n contributes p (separation × n) to angular momentum.
+        // Bound that arm independently of the gap along n, at the same projected spacing.
         const auto separation = world::faceDifference(secondSite, firstSite);
-        const auto normal = instant.unitNormalFromFirst;
+        const auto normal = world::exactPlanePosition(instant.unitNormalFromFirst);
         const Fraction resolution = (normalSpacing(firstSite, normal) + normalSpacing(secondSite, normal)) / 2;
+        const Fraction squaredResolution = resolution * resolution;
+        const auto leverArm = world::faceCrossProduct(separation, normal);
         const auto& residual = instant.secondOffsetMeters;
-        if (world::faceDotProduct(separation, separation) > resolution * resolution ||
-            world::faceDotProduct(residual, residual) > resolution * resolution) {
+        if (abs(world::faceDotProduct(separation, normal)) > resolution ||
+            world::faceDotProduct(leverArm, leverArm) > squaredResolution ||
+            world::faceDotProduct(residual, residual) > squaredResolution) {
             return std::nullopt;
         }
     }

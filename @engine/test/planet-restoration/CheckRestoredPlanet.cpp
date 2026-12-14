@@ -120,6 +120,15 @@ void checkWrongMatter(const planetArchive::Archive& archive) {
     fields->components[fields->componentOffsets[201]].kilograms -= movedKilograms;
     rejects(faulty, "Inconsistent S09e layer or composition");
     *fields = *archive.matter;
+    // Keep global stocks and the local Fe fraction fixed while corrupting two layer totals.
+    for (std::size_t component = 0; component < 2; ++component) {
+        auto& donor = fields->components[fields->componentOffsets[199] + component].kilograms;
+        const double transferred = donor / 4096;
+        donor -= transferred;
+        fields->components[fields->componentOffsets[100] + component].kilograms += transferred;
+    }
+    rejects(faulty, "S07 layer 2 retained");
+    *fields = *archive.matter;
     fields->internalEnergyJoules[100] += 1e35;
     fields->internalEnergyJoules[199] -= 1e35;
     rejects(faulty, "Restored motion point 100");

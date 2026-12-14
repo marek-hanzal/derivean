@@ -35,9 +35,10 @@ The queries must confirm that the site, both cubes and the 1 m sphere are empty.
 In `610ad597` the cut used fixed offsets of 3,000 km and the exterior probe
 used Z = 20,000 km.
 
-The whole dry body must report both component masses. At the occupied
-surface, check the local component fractions and phase sums against the
-measured owner.
+The whole dry body must report both component masses. In the zero-mixing
+control, each [S07 owner](../@simulation/src/initial-planet/fn/VerifyEquilibrium.cpp)
+contains both components. At the occupied surface, check their local
+fractions and phase sums against the measured masses.
 
 The socket check explicitly selects the [default division](architecture.md#desktop-lifecycle).
 The player can specify another `N` to change the duration per main step.
@@ -46,12 +47,13 @@ The player can specify another `N` to change the duration per main step.
 
 The [earlier S07/S08 control at `588e5bbf`](https://github.com/marek-hanzal/derivean/issues/474#issuecomment-7716701674)
 used seed 42, four layers, 200 initial volumes and 100 s per main step
-(`N = 1441551168000000`). Pressure exceeded the
-[S04 limit of 170 GPa](forsterite.md#range-and-purpose) near 110.842 s of
-physical time. The second step was rejected. The last accepted boundary
-was 100 s. Zero mixing also encountered the pressure limit. This observation
-belongs to that initial state. Repeat the longer control after changing
-initialization. A 10 s sample alone cannot establish longer pressure coverage.
+(`N = 1441551168000000`). In the second step the [recorded trial at
+110.842439 s](motion-state.md#historical-s07-and-s08-planet-measurements)
+had no joint S04 solution at point 3 within the [170 GPa pressure limit](forsterite.md#range-and-purpose).
+That timestamp identifies a rejected trial. The last accepted boundary was
+100 s. Zero mixing also encountered the limit. These observations belong to
+that initial state. Repeat the longer control after changing initialization.
+A 10 s sample alone cannot establish longer pressure coverage.
 
 ## Cross-checks on one revision
 

@@ -5,7 +5,7 @@
 #include <string>
 
 namespace derivean::simulation::initialPlanet {
-// Check a converged S07 candidate prepared with these parameters. Only the selected grid can be published.
+// Compare successive S06 midpoint solves for the S07 parameters before constructing any occupied points.
 [[nodiscard]] std::expected<void, std::string> verifyCoverage(Parameters parameters,
                                                               const hydrostatic::RadialSolution& selected);
 } // namespace derivean::simulation::initialPlanet

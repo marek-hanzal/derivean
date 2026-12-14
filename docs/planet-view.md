@@ -165,6 +165,8 @@ globe or local view. Emission, section colors and readings stay unchanged.
 | Liquid | 0 | 100 | mass % |
 | Mean gravity magnitude | 0 | 10 | m/s² |
 
+See the [motion windows](motion-view.md#measurements-at-a-committed-endpoint) for acceleration and velocity.
+
 ## Neighborhoods
 
 [Inspect](../@engine/src/planet-view/fn/Inspect.cpp) can read axis-aligned cubes

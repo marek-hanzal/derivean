@@ -1,25 +1,13 @@
 #include "motion-contact/fn/ResolveMotionContact.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter/fn/MaterialTotals.hpp"
-#include "motion-contact/fn/ContactConstraints.hpp"
-#include "planet-motion-force/fn/SolveInertia.hpp"
+#include "motion-contact/fn/ClosedContacts.hpp"
+#include "moving-contact/fn/SweptContact.hpp"
 #include <algorithm>
 #include <limits>
 
 namespace derivean::simulation::motion {
 namespace {
-double projectedSpeed(const MotionContact& contact, const ContactConstraint& constraint,
-                      std::span<const CornerVectors> velocities) {
-    const auto& first = velocities[contact.firstPoint];
-    const auto& second = velocities[contact.secondPoint];
-    world::CompensatedSum result;
-    for (std::size_t corner = 0; corner < 4; ++corner) {
-        accumulate(result, computeDotProduct(constraint[0][corner], subtractVectors(first[corner], first[0])));
-        accumulate(result, computeDotProduct(constraint[1][corner], subtractVectors(second[corner], first[0])));
-    }
-    return combined(result);
-}
-
 // Kinetic change for the same consistent mass as solveInertia, evaluated before another impulse can cancel it.
 bool elastic(std::span<const double> masses, std::span<const CornerVectors> before,
              std::span<const CornerVectors> after) {
@@ -47,14 +35,11 @@ bool elastic(std::span<const double> masses, std::span<const CornerVectors> befo
 std::expected<void, MotionError> reflect(const MotionContact& contact, const ContactConstraint& constraint,
                                          const MotionMesh& mesh, std::span<const double> massesKilograms, double speed,
                                          std::vector<CornerVectors>& velocities) {
-    std::vector<CornerVectors> loads(mesh.nodes.size());
-    loads[contact.firstPoint] = constraint[0];
-    loads[contact.secondPoint] = constraint[1];
-    auto response = solveInertia(mesh, massesKilograms, loads);
+    auto response = contactResponse(contact, constraint, mesh, massesKilograms);
     if (!response) {
         return std::unexpected(response.error());
     }
-    const double inverseMass = projectedSpeed(contact, constraint, *response);
+    const double inverseMass = normalRate(contact, constraint, *response);
     if (!(inverseMass > 0) || !std::isfinite(inverseMass)) {
         return std::unexpected(MotionError{"singular contact inertia", contact.firstPoint});
     }
@@ -98,31 +83,50 @@ bool validInput(const world::MatterView& atContact, const MotionContact& contact
 }
 } // namespace
 
-std::expected<void, MotionError> resolveMotionContact(const world::MatterView& atContact, const MotionContact& contact,
-                                                      const MotionMesh& mesh, std::span<const double> massesKilograms,
-                                                      std::span<CornerVectors> velocitiesMetersPerSecond,
-                                                      std::span<MotionWork> work,
-                                                      std::span<const world::MaterialVolume> trajectoryEnd) try {
-    if (!validInput(atContact, contact, mesh, massesKilograms, velocitiesMetersPerSecond, work)) {
-        return std::unexpected(MotionError{"invalid impact columns or connectivity", contact.firstPoint});
+std::expected<void, MotionError> resolveMotionContacts(const world::MatterView& atContact,
+                                                       std::span<const MotionContact> contacts, const MotionMesh& mesh,
+                                                       std::span<const double> massesKilograms,
+                                                       std::span<CornerVectors> velocitiesMetersPerSecond,
+                                                       std::span<MotionWork> work,
+                                                       std::span<const world::MaterialVolume> trajectoryEnd,
+                                                       std::stop_token cancellation) try {
+    if (contacts.empty() ||
+        !validInput(atContact, contacts.front(), mesh, massesKilograms, velocitiesMetersPerSecond, work) ||
+        std::ranges::any_of(contacts, [&](const MotionContact& contact) {
+            return contact.firstPoint >= mesh.nodes.size() || contact.secondPoint >= mesh.nodes.size() ||
+                   contact.firstPoint == contact.secondPoint || contact.timeFraction != contacts.front().timeFraction;
+        })) {
+        return std::unexpected(MotionError{"invalid impact columns or connectivity"});
     }
-    const auto constraints = contactConstraints(atContact, contact, trajectoryEnd);
-    if (!constraints) {
-        return std::unexpected(constraints.error());
-    }
-    if (constraints->empty()) {
-        return std::unexpected(MotionError{"contact requires a shorter drift", contact.firstPoint});
+    const auto patches = closedContacts(atContact, mesh, contacts, trajectoryEnd, cancellation);
+    if (!patches) {
+        return std::unexpected(patches.error());
     }
     std::vector<CornerVectors> velocities(velocitiesMetersPerSecond.begin(), velocitiesMetersPerSecond.end());
+    const auto& volumes = atContact->fields->extents;
     for (unsigned iteration = 0; iteration < 64; ++iteration) {
-        const auto incoming = std::ranges::find_if(*constraints, [&](const auto& constraint) {
-            return projectedSpeed(contact, constraint, velocities) < 0;
-        });
-        if (incoming != constraints->end()) {
-            const double speed = projectedSpeed(contact, *incoming, velocities);
+        bool changed = false;
+        for (const auto& patch : *patches) {
+            const auto& contact = patch.contact;
+            const auto first = contact.firstPoint, second = contact.secondPoint;
+            if (cancellation.stop_requested()) {
+                return std::unexpected(MotionError{"motion impact cancelled", first});
+            }
+            const auto incoming = std::ranges::find_if(patch.rows, [&](const auto& constraint) {
+                return normalRate(contact, constraint, velocities) < 0;
+            });
+            if (incoming == patch.rows.end() ||
+                (!patch.swept && !world::moving::closesImmediately(volumes[first], volumes[second], velocities[first],
+                                                                   velocities[second]))) {
+                continue;
+            }
+            const double speed = normalRate(contact, *incoming, velocities);
             if (auto result = reflect(contact, *incoming, mesh, massesKilograms, speed, velocities); !result) {
                 return result;
             }
+            changed = true;
+        }
+        if (changed) {
             continue;
         }
         std::vector<world::Vector3Double> impulses(work.size());
@@ -144,7 +148,7 @@ std::expected<void, MotionError> resolveMotionContact(const world::MatterView& a
         }
         return {};
     }
-    return std::unexpected(MotionError{"contact normal iterations did not converge", contact.firstPoint});
+    return std::unexpected(MotionError{"contact normal iterations did not converge", contacts.front().firstPoint});
 } catch (const std::bad_alloc&) {
     return std::unexpected(MotionError{"insufficient storage for contact impulse"});
 } catch (const std::length_error&) {

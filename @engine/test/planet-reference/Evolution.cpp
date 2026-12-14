@@ -15,7 +15,7 @@ Evolution measureEvolution(const planetRun::Snapshot& end, const Projection& ini
                                 (current.kineticJoules - inventory.kineticJoules);
     const double scale = std::abs(inventory.internalJoules) + std::abs(inventory.potentialJoules);
     const double reductionRounding = 64 * std::numeric_limits<double>::epsilon() * scale;
-    compare(energyChange, 0, "five-interval energy difference J", energyAllowanceJoules + reductionRounding);
+    compare(energyChange, 0, "whole run energy difference J", energyAllowanceJoules + reductionRounding);
     require(current.kineticJoules > 0, "no resolved motion on the deformed planet");
     Evolution result{{}, {}, current.volumeCubicMeters - inventory.volumeCubicMeters, current.kineticJoules};
     std::println("evolution volume-change-m^3={:.12g} energy-change-J={:.12g} allowance-J={:.12g}",
