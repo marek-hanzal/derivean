@@ -2,6 +2,7 @@
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "hydrostatic/fn/ShellMechanics.hpp"
 #include "initial-equilibrium-linear/fn/Direction.hpp"
+#include "initial-equilibrium-tangent/constant/MaximumTangentNodeCount.hpp"
 #include "material-geometry/fn/BoxBounds.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter/fn/MaterialTotals.hpp"
@@ -44,11 +45,11 @@ void addPressureTangent(const motion::MotionMesh& mesh, const Trial& trial, std:
 } // namespace
 
 std::expected<Tangent, std::string> initializeTangent(const motion::MotionMesh& mesh, const Trial& trial) {
-    const auto size = 3 * mesh.nodeCount;
-    Tangent result;
-    if (size == 0 || size > result.gravityNewtonsPerMeter.max_size() / size) {
+    if (mesh.nodeCount == 0 || mesh.nodeCount > maximumTangentNodeCount) {
         return std::unexpected("Unrepresentable initial equilibrium tangent");
     }
+    const auto size = 3 * mesh.nodeCount;
+    Tangent result;
     result.gravityNewtonsPerMeter.resize(size * size);
     result.diagonalNewtonsPerMeter.resize(size);
     // Initial search scale from the uniform sphere at the densest occupied state's density.
