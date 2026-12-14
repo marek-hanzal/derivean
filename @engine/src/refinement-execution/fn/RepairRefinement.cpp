@@ -8,6 +8,8 @@
 #include "calculation-execution/schema/ExecutionFailure.hpp"
 #include "calculation-execution/schema/ExecutionGroup.hpp"
 #include "calculation-graph/fn/Connect.hpp"
+#include "interval/fn/Intervals.hpp"
+#include "interval/schema/IntervalPosition.hpp"
 #include "matter-refinement/fn/RefineMatter.hpp"
 #include "matter-refinement/schema/MatterRefinement.hpp"
 #include "refinement-graph/fn/RefinementGraph.hpp"
@@ -75,8 +77,8 @@ std::expected<bool, execution::ExecutionFailure> RefinementBindings::repair(
         return execution::detail::reject(group.occurrences[planner], output.value.error());
     }
     const auto& flux = execution::detail::outputAt<fluxField>(group.results);
-    auto repaired = repairPlan(**output.value, flux.value ? flux.value->get() : nullptr, group.cut.has_value(), base,
-                               matter, counts);
+    const auto* cut = group.cut ? &group.cut->position : nullptr;
+    auto repaired = repairPlan(**output.value, flux.value ? flux.value->get() : nullptr, cut, base, matter, counts);
     if (!repaired) {
         return execution::detail::reject(group.occurrences[planner], repaired.error());
     }
@@ -84,7 +86,8 @@ std::expected<bool, execution::ExecutionFailure> RefinementBindings::repair(
 }
 
 std::expected<bool, std::string> RefinementBindings::repairPlan(const physical::RefinementPlan& plan,
-                                                                const physical::RefinementFluxBatch* flux, bool cutting,
+                                                                const physical::RefinementFluxBatch* flux,
+                                                                const simulation::interval::IntervalPosition* cut,
                                                                 const world::MatterView& base,
                                                                 world::MatterView& matter,
                                                                 execution::ExecutionCounts& counts) {
@@ -103,7 +106,13 @@ std::expected<bool, std::string> RefinementBindings::repairPlan(const physical::
         parameters = std::make_shared<const physical::RefinementParameters>(std::move(next));
         return false;
     }
-    if (cutting) {
+    if (cut) {
+        const auto boundary = simulation::interval::positionIdentity(*cut);
+        if (!boundary) {
+            return std::unexpected("invalid refinement cut boundary");
+        }
+        next.pendingCutBoundaries = plan.knownCutBoundaries;
+        std::erase(next.pendingCutBoundaries, *boundary);
         if (next.remaining.work == 0) {
             return std::unexpected("temporal refinement exceeds the sample refinement work limit");
         }
