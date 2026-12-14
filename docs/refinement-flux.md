@@ -1,8 +1,8 @@
 # Transfers across a refined contact
 
-An S02 law supplies a signed rate for each component, internal energy, resolved kinetic energy and the three momentum coordinates. One proposal names two point indices from the same immutable S09d matter view and the two S02 substeps over which the rate is supplied. The settlement integrates the common face and the exact time overlap, then applies the same transfer with opposite signs. The executive owns the prepared sample, attempt identity and eventual publication.
+An S02 law supplies a signed rate for each component, internal energy, resolved kinetic energy and the three momentum coordinates. One proposal names two point indices from the same immutable S09d matter view and the two S02 substeps over which the rate is supplied. The settlement integrates the selected common footprint and the exact time overlap, then applies the same transfer with opposite signs. The executive owns the prepared sample, attempt identity and eventual publication.
 
-For example, one side uses the whole sample and the other uses thirds. Submit one proposal per fine-side substep with its own rates.
+When one side uses the whole sample and the other uses thirds, give each fine-side substep its own rates. Use `contact` to pass the same matter view and physical crop used to read the contact.
 
 ```cpp
 auto root = interval::rootInterval(sampleIdentity);
@@ -10,19 +10,20 @@ auto firstThird = interval::intervalPart(root, 0, 3);
 // Handle failure from intervalPart before constructing the proposal.
 transfer::RefinementFlux flux{
     coarsePoint, finePoint, root, *firstThird,
-    {{component, massFlux}}, internalEnergyFlux, kineticEnergyFlux, momentumFlux
+    {{component, massFlux}}, internalEnergyFlux, kineticEnergyFlux, momentumFlux,
+    transfer::RefinementContactSelection{latestMatter, contactSupport}
 };
 auto replacements = transfer::resolveRefinementFluxes(
     latestMatter, root, preparedSample.physical, std::span(&flux, 1));
 ```
 
-The sign is first-to-second for each quantity. Reverse both endpoint and interval order and negate all densities to express the same transfer. A pair with no positive-area contact contributes nothing. Competing proposals for the same contact and overlapping exact time interiors are rejected. Adjacent time ranges may share a boundary.
+The sign is first-to-second for each quantity. Reverse both endpoint and interval order and negate all densities to express the same transfer. A pair with no positive-area contact contributes nothing. Equal signed rates on overlapping explicit crops are integrated over their union. Conflicting rates and overlapping proposals with an omitted `contact` reject the batch. Adjacent time ranges may share a boundary. See [interaction transfer](interaction-transfer.md) for spatial partition and provenance.
 
 ## Space and time of a transfer
 
-The pair identifies a face intersection on the current tetrahedral partition. Read the faces from the smaller point index so reversing a proposal uses the same patch. Use the full footprint of those two points. A coarse face can have several distinct fine neighbours, each with its own area and time partition. Exposed area, gaps and edge or vertex contact have zero occupied-to-occupied flux. This operation supports occupied-to-occupied transfer only. Boundary exchange with an external reservoir belongs to a separate law.
+The pair identifies a face intersection on the current tetrahedral partition. Read the faces from the smaller point index so reversing a proposal uses the same patch. Read the footprint inside `contact.region`. An omitted `contact` uses the full footprint of the two points. A coarse face can have several distinct fine neighbours, each with its own area and time partition. Exposed area, gaps and edge or vertex contact have zero occupied-to-occupied flux. This operation supports occupied-to-occupied transfer only. Boundary exchange with an external reservoir belongs to a separate law.
 
-Intersect the physical S03 intervals mapped from the same exact S02 root. For a common patch of area `A` and an overlapping duration `Δt`, an input rate density `f` transfers `f A Δt`. Carry exact seconds and the contact centroid as rationals and reuse the reader's correctly rounded binary64 area. This is the space-time balance of Berger and Colella, applied to common patches of the actual tetrahedral geometry. The law provides a constant density on each proposal's patch and interval. A law that resolves varying rates must supply finer patches or intervals.
+Intersect the physical S03 intervals mapped from the same exact S02 root. For a common patch of area `A` and an overlapping duration `Δt`, an input rate density `f` transfers `f A Δt`. Carry exact seconds and the contact centroid as rationals. Use the correctly rounded binary64 area of each accepted patch or partition piece. This is the space-time balance of Berger and Colella, applied to common patches of the actual tetrahedral geometry. The law provides a constant density on each proposal's patch and interval. A law that resolves varying rates must supply finer patches or intervals.
 
 The signed rate applies continuously on its time intersection. At each point, sum all rates that start or end at the same exact instant, for every component, internal energy, kinetic energy and momentum. Settle the interval up to that boundary using the rates active throughout that slice. Every simultaneous contact and local exchange at the point uses the same starting material. Explicit boundaries between equal rates still need a balance because resolved kinetic energy is nonlinear in momentum. Boundaries in unrelated points require no synchronization.
 
