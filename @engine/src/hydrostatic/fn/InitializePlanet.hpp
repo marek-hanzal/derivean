@@ -19,9 +19,10 @@ namespace derivean::engine::hydrostatic {
 [[nodiscard]] inline std::expected<Initialization, execution::ExecutionFailure> initializePlanet(
     Store& store, const Store::View& base, WorkQueue& queue, std::uint64_t deepTimeStepCount,
     simulation::hydrostatic::RadialInput input, unsigned surfaceRefinements, double emptyMarginMeters,
-    double maximumRelativeForceResidual) {
+    double maximumRelativeForceResidual, InventoryCheck checkInventory = {}) {
     auto attempt = beginPlanetInitialization(store, base, deepTimeStepCount, std::move(input), surfaceRefinements,
                                              emptyMarginMeters, maximumRelativeForceResidual);
+    attempt.bindings.checkInventory = std::move(checkInventory);
     auto status = execution::executeSample(attempt, queue);
     if (!status) {
         return std::unexpected(std::move(status.error()));
