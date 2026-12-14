@@ -1,5 +1,7 @@
+#include "CheckSurfacePage.hpp"
+#include "PageAllocationCounter.hpp"
 #include "TerrainControls.hpp"
-#include "terrain-surface/fn/BuildSurfaceTile.hpp"
+#include "terrain-surface/fn/SurfacePage.hpp"
 #include "voxel-grid/fn/VoxelBoxLayout.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
 #include <algorithm>
@@ -27,6 +29,15 @@ std::size_t compareNative(const SurfaceTile& tile) {
                                          tile.geometry->cells.capacity() * sizeof(terrainDetail::SurfaceCell) +
                                          tile.geometry->exposures.capacity() * sizeof(voxelGrid::ExposedContribution),
             "missing surface geometry or incorrect allocation accounting");
+    PageAllocationCounter counter;
+    std::size_t reservedBytes = 0;
+    {
+        std::pmr::vector<std::uint32_t> words(&counter);
+        words.reserve(tile.faceCount);
+        checkSurfaceWords(terrainDetail::surfacePageOrigin(tile.box.lower), tile, words);
+        reservedBytes = words.capacity() * sizeof(std::uint32_t);
+    }
+    require(counter.balanced(tile.faceCount ? 1 : 0, reservedBytes), "unexpected wall allocation or lifetime");
     const auto reference = checked(voxelGrid::buildGeometry(tile.source.matter, tile.box));
     std::vector<bool> visited(reference->voxelIndices.size());
     std::size_t faces = 0;
@@ -40,6 +51,9 @@ std::size_t compareNative(const SurfaceTile& tile) {
                 std::format("tile ({},{},{}) mask {} versus S09b {}", index.coordinateX, index.coordinateY,
                             index.coordinateZ, cell.exposedFaces, voxel ? voxel->exposedFaces : 0));
         visited[slot] = true;
+        const auto volumes = voxelGrid::volumeContributions(*reference, *voxel);
+        const auto owner = volumes.size() == 1 ? volumes.front().point + 1 : 0;
+        require(owner == cell.volumePointPlusOne, "tile reported a different occupied source than S09b");
         const auto expected = voxelGrid::exposedContributions(*reference, *voxel);
         const auto actual = std::span(tile.geometry->exposures).subspan(cell.firstExposure, cell.exposureCount);
         require(expected.size() == actual.size() && !actual.empty(), "missing material contributions");
@@ -61,6 +75,7 @@ std::size_t compareNative(const SurfaceTile& tile) {
 } // namespace
 
 void checkSurfaceTile() {
+    checkSurfacePage();
     constexpr std::array origins{Vector3Double{}, Vector3Double{-6371000, 0, 20}, Vector3Double{0, 6371000, -24}};
     std::size_t total = 0;
     for (unsigned index = 0; index < origins.size(); ++index) {

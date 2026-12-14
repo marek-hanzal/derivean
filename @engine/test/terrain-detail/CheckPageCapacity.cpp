@@ -1,58 +1,27 @@
 #include "CheckPageCapacity.hpp"
+#include "CheckSurfacePage.hpp"
+#include "PageAllocationCounter.hpp"
 #include "TerrainControls.hpp"
 #include "terrain-stream/fn/SurfaceReuse.hpp"
-#include "terrain-surface/fn/BuildSurfaceTile.hpp"
+#include "terrain-surface/fn/SurfacePage.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <map>
 
 namespace derivean::engine::test::terrainChecks {
-namespace {
 using voxelGrid::VoxelIndex;
-constexpr auto pageSide = 2 * terrainDetail::surfaceEdgeVoxels;
-static_assert(pageSide == 64);
-
-VoxelIndex pageOf(VoxelIndex lower) {
-    const auto anchor = [](auto index) {
-        return index - (index % pageSide + pageSide) % pageSide;
-    };
-    return {anchor(lower.coordinateX), anchor(lower.coordinateY), anchor(lower.coordinateZ)};
-}
-
-// Each isolated plane contributes one owner, at most eight in a 2×2×2 page.
-// Exercise the high texture bits as well as both ends of all signed global axes.
-void checkWord(VoxelIndex page, const terrainDetail::SurfaceTile& tile) {
-    const auto lower = tile.box.lower;
-    const auto column = static_cast<unsigned>(lower.coordinateX - page.coordinateX);
-    const auto row = static_cast<unsigned>(lower.coordinateY - page.coordinateY);
-    const auto layer = static_cast<unsigned>(lower.coordinateZ - page.coordinateZ);
-    const auto slot = 2047U - (column / 32 + row / 16 + layer / 8);
-    for (const auto& cell : tile.geometry->cells) {
-        const auto horizontal = column + cell.offsetX;
-        const auto vertical = row + cell.offsetY;
-        const auto depth = layer + cell.offsetZ;
-        for (unsigned face = 0; face < 6; ++face) {
-            if (!(cell.exposedFaces & (1U << face))) {
-                continue;
-            }
-            const std::uint32_t word = horizontal | (vertical << 6U) | (depth << 12U) | (face << 18U) | (slot << 21U);
-            require((word & 63U) == horizontal && ((word >> 6U) & 63U) == vertical && ((word >> 12U) & 63U) == depth &&
-                        ((word >> 18U) & 7U) == face && (word >> 21U) == slot,
-                    "page compression changed a native corner, face or texture slot");
-        }
-    }
-}
-} // namespace
 
 void checkPageCapacity(const terrainStream::TerrainFrame& frame, const terrainDetail::Selection& selection) {
     std::map<VoxelIndex, std::vector<VoxelIndex>> groups;
     for (auto lower : selection.surfaceTiles) {
-        groups[pageOf(lower)].push_back(lower);
+        groups[terrainDetail::surfacePageOrigin(lower)].push_back(lower);
     }
     std::size_t faces = 0, tiles = 0, storage = 0, compactFaces = 0, activePages = 0, atlasBytes = 0;
+    std::size_t compactPages = 0, reservedBytes = 0, uploadBytes = 0;
+    PageAllocationCounter counter;
     for (const auto& [page, origins] : groups) {
-        bool simple = true;
-        std::size_t pageFaces = 0, cells = 0;
+        std::vector<terrainStream::SurfaceSet::Tile> members;
+        std::size_t pageFaces = 0, textureBound = 0;
         require(origins.size() <= 8, "overlapping page owners");
         for (const auto lower : origins) {
             auto tile = terrainStream::reuseSurface(*frame.surface, lower, frame.coverage->source);
@@ -63,26 +32,40 @@ void checkPageCapacity(const terrainStream::TerrainFrame& frame, const terrainDe
             ++tiles;
             storage += tile->storageBytes;
             pageFaces += tile->faceCount;
-            cells += tile->geometry->cells.size();
+            textureBound += terrainDetail::surfaceTextureBound(*tile->geometry);
             if (tile->singlePlane && !tile->geometry->cells.empty()) {
                 require(tile->geometry->exposures.size() == 1, "isolated plane lost its material owner");
-                checkWord(page, *tile);
-            } else if (!tile->geometry->cells.empty()) {
-                simple = false;
             }
+            members.push_back(std::move(tile));
+        }
+        const bool compact = terrainDetail::surfaceFaceStrideBytes(textureBound) == sizeof(std::uint32_t);
+        if (pageFaces && compact) {
+            // Reserve and examine the exact contiguous byte span a page can upload.
+            // Device transfers and atlas identities are checked separately by the renderer.
+            ++compactPages;
+            std::pmr::vector<std::uint32_t> words(&counter);
+            words.reserve(pageFaces);
+            for (const auto& tile : members) {
+                checkSurfaceWords(page, *tile, words);
+            }
+            reservedBytes += words.capacity() * sizeof(std::uint32_t);
+            uploadBytes += std::as_bytes(std::span(words)).size();
         }
         if (pageFaces) {
             ++activePages;
             faces += pageFaces;
-            compactFaces += simple ? pageFaces : 0;
-            // Each atlas row stores 256 two-texel RGBA32F entries. For a general page
-            // conservatively allow every exposed voxel to choose a different texture.
-            atlasBytes += (simple ? 1 : (cells + 255) / 256) * 8192;
+            compactFaces += compact ? pageFaces : 0;
+            // Each atlas row stores 256 two-texel RGBA32F entries.
+            atlasBytes += (textureBound + 255) / 256 * 8192;
         }
     }
-    const auto compactBytes = 4 * compactFaces + 16 * (faces - compactFaces);
+    require(counter.balanced(compactPages, reservedBytes), "expected one balanced allocation per compact page");
+    require(uploadBytes == 4 * compactFaces && reservedBytes >= uploadBytes, "page packing lost a wall");
+    const auto compactBytes = uploadBytes + 16 * (faces - compactFaces);
     std::printf("all requested before overlap removal | %zu tiles %zu bytes | %zu pages atlas at most %zu bytes | "
-                "%zu faces %zu bytes | %zu compact faces, mixed representation %zu bytes\n",
-                tiles, storage, activePages, atlasBytes, faces, 16 * faces, compactFaces, compactBytes);
+                "%zu faces %zu bytes | %zu compact faces, %zu allocations %zu bytes, upload span %zu bytes, mixed "
+                "representation %zu bytes\n",
+                tiles, storage, activePages, atlasBytes, faces, 16 * faces, compactFaces, counter.allocationCount(),
+                reservedBytes, uploadBytes, compactBytes);
 }
 } // namespace derivean::engine::test::terrainChecks

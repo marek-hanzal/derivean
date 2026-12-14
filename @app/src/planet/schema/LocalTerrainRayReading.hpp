@@ -10,6 +10,7 @@ struct LocalTerrainRayReading {
     std::expected<world::SurfaceRayReading, std::string> matter;
     engine::voxelCollision::CollisionReading collision;
     engine::voxelCollision::CollisionReading support;
+    engine::voxelCollision::CollisionReading selection;
     double nativeMinimumDistanceMeters = 0;
     double nativeMaximumDistanceMeters = 0;
 };

@@ -175,6 +175,16 @@ in `derivean-flight-selection-tests`. In a window, compare
 `presented.localTerrain.camera` and the captured viewport. The headless
 query uses the completed CPU publication.
 
+In flight the first S01 crossing, the native collision face and the visible
+selection are independent results. The [shared ray query](../@app/src/planet/fn/LocalTerrainRay.cpp)
+applies the composite pass's reversed D32 comparisons. A face behind the
+first physical boundary may be displaced by at most one [voxel diagonal](voxel-grid.md#geometric-error).
+It must be strictly closer than the second boundary, including when the
+ray starts in matter. Equal stored depth at the second boundary fails.
+An occluded native contact remains a collision measurement. It supplies
+no selection or voxel readback for the screen pick. The full physical ray
+still reports the first surface and its reading.
+
 On macOS, `python3 @app/test/planet/verify_flight.py` runs the production
 socket checks in isolated profiles. Add `--render` for image checks or
 `--window` for the desktop. With Accessibility permission, `--fullscreen`
@@ -185,6 +195,9 @@ emission at each settled size. The test samples the upper and lower image
 at the horizon. With the camera looking straight down it checks a physical
 intersection and a visible surface after climbing 8 m and 8,388,608 m.
 A build drawing only the native window will fail that visibility check.
+For a separate window pass, `python3 @app/test/planet/verify_flight_orbit.py`
+starts from the same paused globe and records startup, motion acknowledgement,
+time to presentation and screenshot readback for the two heights and return.
 
 The control process takes the same physical steps without visiting the
 planet. Compare the archived physical bytes at step 5 of 16 and again at

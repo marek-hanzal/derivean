@@ -91,8 +91,8 @@ void describeLocalTerrainRay(json& data, const LocalTerrainFrame* local, const j
         data["nativeRayMinimumDistanceMeters"] = reading.nativeMinimumDistanceMeters;
         data["nativeRayMaximumDistanceMeters"] = reading.nativeMaximumDistanceMeters;
     }
-    const auto& hit = reading.collision;
-    data["collision"] = describeCollision(hit, "nativeVoxelFaces");
+    const auto& hit = reading.selection;
+    data["collision"] = describeCollision(reading.collision, "nativeVoxelFaces");
     data["support"] = describeCollision(reading.support, "verifiedSupport");
     data["selection"]["status"] = statusName(hit.status);
     if (hit.contact) {
