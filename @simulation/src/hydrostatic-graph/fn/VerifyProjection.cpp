@@ -1,12 +1,12 @@
 #include "hydrostatic-graph/fn/VerifyProjection.hpp"
 #include "hydrostatic-geometry/constant/LayerVolumeTolerance.hpp"
 #include "hydrostatic-material/fn/Material.hpp"
+#include "hydrostatic/fn/PhaseBranches.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include <cmath>
 #include <format>
-#include <numeric>
 
 namespace derivean::simulation::hydrostatic::binding {
 std::string shellLocation(const RadialShell& shell) {
@@ -19,13 +19,11 @@ using thermodynamics::ThermodynamicState;
 
 std::expected<ThermodynamicState, std::string> expectedShell(const RadialShell& shell, const RadialLayer& layer) {
     const double kilograms = world::componentMassKilograms(shell.components);
-    thermodynamics::PhaseConstraints constraints{layer.liquidMassFractions};
-    if (layer.specificInternalEnergyJoulesPerKilogram) {
-        constraints.internalEnergyJoules = kilograms * *layer.specificInternalEnergyJoulesPerKilogram;
+    if (shell.temperatureKelvin != layer.temperatureKelvin) {
+        return std::unexpected(std::format("Shell differs from prescribed {:.17g} K at {}", layer.temperatureKelvin,
+                                           shellLocation(shell)));
     }
-    const auto middle = std::midpoint(shell.innerMassFraction, shell.outerMassFraction);
-    auto state =
-        evaluateMaterialState({shell.components, middle, shell.pressurePascals, layer.temperatureKelvin, constraints});
+    auto state = evaluateMaterialState(shellRequest(shell, layer));
     if (!state) {
         return std::unexpected(state.error().reason + " at " + shellLocation(shell));
     }
@@ -59,6 +57,11 @@ std::string comparePoint(const world::MaterialFields& fields, std::size_t point,
             share * shell.internalEnergyJoules);
     }
 
+    const double density = world::componentMassKilograms(components) / volumeCubicMeters;
+    if (actual.densityKilogramsPerCubicMeter != density) {
+        return std::format("S04 recovered {:.17g} kg/m³, expected {:.17g} kg/m³ from S01",
+                           actual.densityKilogramsPerCubicMeter, density);
+    }
     // S04 inverse regression budgets, independent of the radial tolerance and force discretization.
     if (!(std::abs(actual.pressurePascals - expected.pressurePascals) <= 0.05 &&
           std::abs(actual.temperatureKelvin - expected.temperatureKelvin) <= 1.e-6)) {
@@ -74,6 +77,10 @@ std::string comparePoint(const world::MaterialFields& fields, std::size_t point,
             kilograms != source.kilograms * share) {
             return std::format("component {} at {:.17g} kg differs from {} at {:.17g} kg", key, kilograms,
                                source.component, source.kilograms * share);
+        }
+        if (!(phases.solidMassKilograms >= 0 && phases.liquidMassKilograms >= 0 && phases.solidVolumeCubicMeters >= 0 &&
+              phases.liquidVolumeCubicMeters >= 0)) {
+            return std::format("component {} has invalid phase masses or volumes", key);
         }
         const double massError =
             std::max(std::abs(phases.solidMassKilograms - share * reference.solidMassKilograms),
