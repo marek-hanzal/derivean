@@ -9,9 +9,4 @@ inline constexpr double transitionReferencePascals =
 inline constexpr double transitionMaximumPascals =
     transitionReferencePascals +
     transitionSlopePascalsPerKelvin * (maximumTemperatureKelvin - referenceTemperatureKelvin);
-
-[[nodiscard]] inline double transitionKelvin(double pressurePascals) {
-    return referenceTemperatureKelvin +
-           (pressurePascals - transitionReferencePascals) / transitionSlopePascalsPerKelvin;
-}
 } // namespace derivean::simulation::forsterite

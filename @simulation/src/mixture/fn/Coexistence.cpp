@@ -85,6 +85,23 @@ Result<PressureTrial> solveCoexistence(const Composition& composition, Inventory
         const double share = required / (required + excess);
         const double lowerVolume = trial.balance.volumeCubicMeters;
         const double upperVolume = upper.volumeCubicMeters;
+        // A two-state melt beside the intersection can meet the enthalpy
+        // budget yet miss the tighter energy check on a repeated query.
+        // For an increasing energy jump the two volume residuals have the
+        // same sign (their ratio is the positive enthalpy/energy jump ratio).
+        const double lowerEnergy = trial.balance.internalEnergyJoules;
+        if (transitions.size() == 1 && lowerEnergy < upper.internalEnergyJoules &&
+            lowerEnergy <= inventory.internalEnergyJoules &&
+            inventory.internalEnergyJoules <= upper.internalEnergyJoules) {
+            const auto index = transitions.front().componentIndex;
+            const auto& endpoints = trial.equilibria[index];
+            if (composition.constituents[index].law->solidusIntersectionPascals &&
+                endpoints.lower.liquidMassFraction != endpoints.upper->liquidMassFraction) {
+                const double energyShare =
+                    (inventory.internalEnergyJoules - lowerEnergy) / (upper.internalEnergyJoules - lowerEnergy);
+                return applyShares(composition, std::move(trial), std::vector<double>(count, energyShare));
+            }
+        }
         // Try the volume lever only when the inner enthalpy tolerance alone could
         // move the volume outside its budget. Still check both sums after interpolation.
         const double shareResolution = energyTolerance(trial.balance, inventory, pressurePascals) / (required + excess);

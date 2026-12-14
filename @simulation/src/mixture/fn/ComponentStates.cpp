@@ -65,6 +65,23 @@ PhaseProperties combineEndpoints(const PhaseProperties& lower, const PhaseProper
                       upperShare)};
 }
 
+// Round toward the admissible side. A rounded-up quotient at the melt endpoint
+// would request more liquid than the law permits on the next query.
+double intersectionLiquidKilograms(double kilograms, double fraction) {
+    const double mass = kilograms * fraction;
+    return mass / kilograms > fraction ? std::nextafter(mass, 0.) : mass;
+}
+
+ComponentEquilibrium atIntersectionFraction(const ComponentEquilibrium& endpoints, double fraction) {
+    const auto& hot = *endpoints.upper;
+    const auto mix = [&](const PhaseProperties& solid) {
+        auto phase = combineEndpoints(solid, hot, fraction / hot.liquidMassFraction);
+        phase.liquidMassFraction = fraction;
+        return phase;
+    };
+    return {mix(endpoints.lower), mix(*endpoints.intermediateSolid)};
+}
+
 void selectShare(ComponentEquilibrium& equilibrium, double upperShare) {
     equilibrium.lower = combineEndpoints(equilibrium.lower, *equilibrium.upper, upperShare);
     equilibrium.upper.reset();
@@ -126,8 +143,18 @@ Result<ThermodynamicState> reportState(const Composition& composition, double pr
         }
         const auto& phase = equilibria[index].lower;
         const double liquid = phase.liquidMassFraction;
-        const double liquidMass = liquid <= 0.5 ? kilograms * liquid : kilograms - kilograms * (1 - liquid);
-        const double solidMass = liquid <= 0.5 ? kilograms - liquidMass : kilograms * (1 - liquid);
+        double liquidMass = liquid <= 0.5 ? kilograms * liquid : kilograms - kilograms * (1 - liquid);
+        double solidMass = liquid <= 0.5 ? kilograms - liquidMass : kilograms * (1 - liquid);
+        if (law->solidusIntersectionPascals == pressurePascals && liquid > 0 && liquid < 1) {
+            const auto endpoints = law->evaluate(pressurePascals, temperatureKelvin, purpose);
+            if (!endpoints) {
+                return std::unexpected(endpoints.error());
+            }
+            if (endpoints->intermediateSolid) {
+                liquidMass = intersectionLiquidKilograms(kilograms, liquid);
+                solidMass = kilograms - liquidMass;
+            }
+        }
         const double solidVolume = kilograms * phase.solidVolumeCubicMetersPerKilogram;
         const double liquidVolume = kilograms * phase.liquidVolumeCubicMetersPerKilogram;
         if ((liquid < 1 && (solidMass == 0 || solidVolume == 0)) ||
