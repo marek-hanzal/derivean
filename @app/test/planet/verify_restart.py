@@ -44,12 +44,19 @@ def main():
     report["pairs"] = {}
     with tempfile.TemporaryDirectory(prefix="profiles-", dir=directory) as home:
         profiles = Path(home)
-        for seed in dict.fromkeys(options.seed or (42, 43)):
+        for seed_index, seed in enumerate(dict.fromkeys(options.seed or (42, 43))):
             for volumes in dict.fromkeys(options.volumes or REFINEMENTS):
                 label = f"{seed}-{volumes}"
                 archives = Archives(profiles / label)
+                first_pair = not report["pairs"]
                 result = verify_pair(
-                    binary, directory / label, seed, REFINEMENTS[volumes], archives, negative_cases=not report["pairs"]
+                    binary,
+                    directory / label,
+                    seed,
+                    REFINEMENTS[volumes],
+                    archives,
+                    negative_cases=first_pair,
+                    switch_grids=first_pair or (seed_index == 0 and volumes in (200, 800)),
                 )
                 report["pairs"][label] = result
                 write_report(directory / label, "results.json", result)

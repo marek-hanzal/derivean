@@ -34,6 +34,8 @@ class PlanetControl final {
     // The result acknowledges acceptance. Read the operation for the outcome and exact boundary.
     [[nodiscard]] Result savePlanet(std::optional<std::string_view> slot = std::nullopt);
     [[nodiscard]] Result loadPlanet(std::optional<std::string_view> slot = std::nullopt);
+    // Window input and MCP share this admission gate, so neither can replace an unseen quit result.
+    void holdStorageForQuit(bool held) noexcept;
     // Publish a completed load between desktop commands and return the active run identity.
     [[nodiscard]] std::uint64_t pumpStorage();
     [[nodiscard]] StorageStatus readWithStorage() const;
@@ -74,6 +76,7 @@ class PlanetControl final {
     Frame prepared_;
     Frame submitted_;
     bool planetVisible_ = false;
+    bool storageHeldForQuit_ = false;
     bool helpVisible_ = false;
 };
 } // namespace derivean::application
