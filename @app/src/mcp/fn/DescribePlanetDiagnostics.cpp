@@ -165,6 +165,14 @@ json describeEndpointBalance(const EndpointBalance& balance) {
              coordinates(balance.angularMomentumKilogramMetersSquaredPerSecond)}};
 }
 
+json describePotentialChange(const CommittedInterval& interval) {
+    const auto& allowance = interval.gravitationalRemapAllowanceJoules;
+    return {{"availability", "available"},
+            {"valueKind", "numericalEstimateDifference"},
+            {"joules", interval.gravitationalPotentialEnergyChangeJoules},
+            {"remapAllowanceJoules", allowance ? json(*allowance) : json(nullptr)}};
+}
+
 json describeInterval(const CommittedInterval& interval) {
     return {{"availability", "available"},
             {"start", describeBoundary(interval.before)},
@@ -176,7 +184,7 @@ json describeInterval(const CommittedInterval& interval) {
                                                          : unavailable("homogeneousEndpointReductionFailed")},
             {"contactTransfers", unavailable("mechanismInactive")},
             {"externalWork", unavailable("mechanismInactive")},
-            {"gravitationalPotentialEnergyChange", unavailable("outsideEndpointBalance")},
+            {"gravitationalPotentialEnergyChange", describePotentialChange(interval)},
             {"subintervalBalances", unavailable("evidenceNotRetained")},
             {"spatialPrecision", unavailable("errorEstimateNotRetained")}};
 }

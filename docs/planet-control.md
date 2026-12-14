@@ -99,11 +99,23 @@ and resolved kinetic energy, linear momentum and angular momentum. Complete
 physical accounting also needs the applicable external work, potential energy
 and subinterval balances. If the two homogeneous material endpoints cannot
 be reduced to a complete supported difference, the endpoint balance reports
-`homogeneousEndpointReductionFailed`. The current production path supplies no active
-contact transfer or external work mechanism. Potential energy change lies
-outside the endpoint balance. The accepted subinterval balances and attained
-spatial error estimates are unavailable. For each unavailable group,
-`reason` describes its coverage limit and the numeric fields are absent.
+`homogeneousEndpointReductionFailed`. The current production path supplies no
+active contact transfer or external work mechanism. The accepted subinterval
+balances and attained spatial error estimates are unavailable. For each
+unavailable group, `reason` describes its coverage limit and the numeric
+fields are absent.
+
+`lastInterval.gravitationalPotentialEnergyChange` reports the signed difference
+of the endpoint S05 estimates in `joules`, with
+`valueKind: "numericalEstimateDifference"`. It is separate from the material
+endpoint balance. During a remap, `remapAllowanceJoules` is the magnitude
+allowed by the existing numerical S05 binding-energy check. This allowance
+describes numerical agreement across partitions. A measurement uncertainty
+would require independent evidence. Outside a remap the allowance is `null`.
+For seed 42, 800 initial owners and 16 Deep Time steps, the first interval
+refines to 802 owners. Its estimated potential changes from approximately
+−1.6790443382366533 × 10³² J to −1.6790443381752411 × 10³² J, a difference of
++6.14122 × 10²¹ J across the remap. [S05 remap allowance](planet-adaptation.md).
 
 `lastInterval.execution` contains the root execution counters, including
 accepted calculation groups per interval, repeated passes, subdivisions,
@@ -116,10 +128,11 @@ state and provides evidence for investigation.
 
 Examples for interpreting a read:
 
-- A retained step with the same material energy at both boundaries legitimately
-  reports `lastInterval.endpointBalance.internalEnergyJoules: 0` for the
-  endpoint difference. Read `instant.inventory.material.internalEnergyJoules`
-  for the material energy in the current inventory.
+- At step 5 of that same run, a retained interval has
+  `lastInterval.endpointBalance.internalEnergyJoules: 0` and
+  `lastInterval.gravitationalPotentialEnergyChange.joules: 0`. These are
+  endpoint differences. The instantaneous inventory still carries the
+  material energy and signed S05 potential.
 - At step 0, `lastInterval.availability` is `unavailable` with
   `reason: "initialBoundary"`. The initial inventory is already available.
   The first committed physical interval can be read after advancing once.
