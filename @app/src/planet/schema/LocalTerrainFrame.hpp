@@ -1,8 +1,13 @@
 #pragma once
+#include "camera/schema/FlightView.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include "planet-view/schema/Reading.hpp"
 #include "voxel-collision/schema/CollisionContact.hpp"
 #include "voxel-render/schema/VoxelLighting.hpp"
+
+namespace derivean::engine::terrainStream {
+struct SurfaceSet;
+}
 
 namespace derivean::engine::voxelStream {
 struct Frame;
@@ -14,7 +19,8 @@ struct Projection;
 
 namespace derivean::render {
 struct VoxelTerrain;
-}
+struct FlightTerrain;
+} // namespace derivean::render
 
 namespace derivean::application {
 enum class LocalTerrainPhase { pending, ready, stale, failed };
@@ -33,6 +39,9 @@ struct LocalTerrainFrame {
     double appearanceMilliseconds = 0;
     std::shared_ptr<const engine::voxelStream::Frame> terrain;
     std::shared_ptr<const engine::voxelView::Projection> projection;
+    std::optional<engine::camera::FlightView> flight;
+    std::shared_ptr<const render::FlightTerrain> flightTerrain;
+    std::shared_ptr<const engine::terrainStream::SurfaceSet> flightSurface;
     std::optional<engine::voxelCollision::CollisionContact> selection;
     std::optional<engine::planetView::Reading> reading;
     std::string error;

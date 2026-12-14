@@ -11,6 +11,9 @@ namespace derivean::engine::camera {
     const FlightState& state, const planetRun::Revision& revision, FlightViewport viewport,
     std::optional<world::Vector3Double> originMeters = std::nullopt);
 
+// Resume the pose that was presented, including its heading at the pitch limits.
+[[nodiscard]] FlightState flightState(const FlightView& view);
+
 // Clip +Y up, reversed depth (1 near, 0 far). Points on or behind the eye plane have no image.
 [[nodiscard]] std::optional<world::Vector3Double> clipPosition(const FlightView& view,
                                                                world::Vector3Double positionMeters);

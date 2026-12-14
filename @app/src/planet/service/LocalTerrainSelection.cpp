@@ -2,6 +2,7 @@
 
 #include "planet-view/fn/PlanetView.hpp"
 #include "planet/fn/LocalTerrainCrossing.hpp"
+#include "planet/fn/LocalTerrainRay.hpp"
 #include "planet/fn/PlanetSource.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
@@ -37,13 +38,14 @@ void LocalTerrainControl::clearSelection() {
 }
 
 LocalTerrainControl::Result LocalTerrainControl::pick(const Frame& frame, const engine::voxelView::Ray& ray) {
-    if (!frame || !frame->terrain || !frame->terrain->collision || !frame->projection) {
+    if (!frame || !frame->terrain || !frame->terrain->collision || (!frame->flight && !frame->projection)) {
         return std::unexpected("Local terrain is unavailable.");
     }
     if (!camera_ || frame->selectionIdentity != selectionIdentity_ || frame->terrain != complete_) {
         return std::unexpected("The local terrain view has changed. Wait for the next image.");
     }
-    const auto hit = engine::voxelView::pick(ray, frame->terrain->collision.get()).matter;
+    const auto nativeRay = nativeSelectionRay(*frame, ray);
+    const auto hit = engine::voxelView::pick(nativeRay, frame->terrain->collision.get()).matter;
     if (hit.status == engine::voxelCollision::CollisionStatus::clear) {
         clearSelection();
         return std::unexpected("No visible voxel at that location.");
@@ -52,7 +54,8 @@ LocalTerrainControl::Result LocalTerrainControl::pick(const Frame& frame, const 
         return std::unexpected("The local matter intersection is unavailable.");
     }
 
-    auto reading = inspectVoxel(planetSource(*frame->snapshot), ray, *hit.contact, camera_->outwardDirection);
+    const auto outward = frame->flight ? frame->flight->outward : camera_->outwardDirection;
+    auto reading = inspectVoxel(planetSource(*frame->snapshot), nativeRay, *hit.contact, outward);
     if (!reading) {
         return std::unexpected(reading.error());
     }

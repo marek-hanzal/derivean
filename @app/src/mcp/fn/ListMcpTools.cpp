@@ -41,6 +41,19 @@ json definitions() {
         layer["enum"].push_back(entry.second);
     }
     add("game_get_state", "Read worldAvailable, the committed sample, requested target and last presented image.");
+    const json previousDiagnosticsCursor{
+        {"type", "object"},
+        {"additionalProperties", false},
+        {"required", {"runIdentity", "revision", "timeMode"}},
+        {"properties",
+         {{"runIdentity", integer},
+          {"revision", integer},
+          {"timeMode", {{"type", "string"}, {"enum", {"deepTime", "dayTime"}}}}}},
+        {"description", "Optional cursor returned by the preceding diagnostic read on this game instance."}};
+    add("game_get_planet_diagnostics",
+        "Read the current committed inventory and latest confirmed physical interval. "
+        "Pass the prior cursor as previous to detect any gap. This does not advance the run.",
+        {{"previous", previousDiagnosticsCursor}}, true);
     add("game_screenshot",
         "Save the submitted image and its own sample identity. Open the local PNG before reading state.");
     auto& start =
@@ -109,9 +122,15 @@ json definitions() {
             "Apply one local terrain action. Use enabled to enter or return to the globe or cut, or enter at "
             "positionMeters. "
             "Orbit by horizontal and vertical radians, magnify by zoomFactor, or pan right and up in meters. "
-            "Use screen to select a native voxel, or daylight to change direct sunlight.",
+            "Use flight true to fly from the selected surface, false to return. In flight, turn right and up with "
+            "lookRadians, adjust speed by speedDoublings, or give signed forward, right and outward flySeconds. "
+            "Use screen to select a site, or daylight to change direct sunlight.",
             {{"enabled", boolean},
              {"positionMeters", position},
+             {"flight", boolean},
+             {"lookRadians", pair},
+             {"speedDoublings", number},
+             {"flySeconds", {{"type", "array"}, {"items", number}, {"minItems", 3}, {"maxItems", 3}}},
              {"orbitRadians", pair},
              {"zoomFactor", {{"type", "number"}, {"exclusiveMinimum", 0}}},
              {"panMeters", pair},

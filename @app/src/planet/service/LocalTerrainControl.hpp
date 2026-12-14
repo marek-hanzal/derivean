@@ -1,6 +1,8 @@
 #pragma once
+#include "camera/schema/FlightState.hpp"
 #include "planet/schema/LocalTerrainAppearance.hpp"
 #include "planet/schema/LocalTerrainFrame.hpp"
+#include "terrain-stream/service/TerrainStream.hpp"
 #include "voxel-stream/service/RegionStream.hpp"
 #include "voxel-view/schema/Ray.hpp"
 #include "voxel-view/schema/View.hpp"
@@ -21,13 +23,22 @@ class LocalTerrainControl final {
     [[nodiscard]] Result changeCamera(const engine::voxelView::View& camera, SDL_Rect viewport);
     void setDaylight(bool daylight);
     [[nodiscard]] Result pick(const Frame& frame, const engine::voxelView::Ray& ray);
-    void update(const Snapshot& snapshot, SDL_Rect viewport);
+    void update(const Snapshot& snapshot, SDL_Rect viewport,
+                const std::optional<engine::camera::FlightState>& flight = std::nullopt);
     void finishAppearance();
     void leave();
     void reset();
 
   private:
+    using FlightFrame = std::shared_ptr<const engine::terrainStream::TerrainFrame>;
+    using FlightTerrain = std::shared_ptr<const render::FlightTerrain>;
+    using FlightResult = std::expected<FlightTerrain, std::string>;
+    void prepareFlightAppearance(const FlightFrame& frame);
+    void finishFlightAppearance();
+    [[nodiscard]] engine::camera::FlightView presentedFlight();
     using Regions = std::vector<engine::voxelStream::RegionCoordinate>;
+    [[nodiscard]] Result changeFlight(const Snapshot& snapshot, SDL_Rect viewport,
+                                      const engine::camera::FlightState& flight);
     void observeRequest();
     void startAppearance();
     void clearRequest();
@@ -40,7 +51,16 @@ class LocalTerrainControl final {
     bool daylight_ = false;
     std::uint64_t selectionIdentity_ = 0;
     std::shared_ptr<const engine::voxelView::Projection> projection_;
+    std::optional<engine::camera::FlightView> flight_;
+    std::optional<engine::camera::FlightView> coveredFlight_;
+    std::optional<engine::terrainStream::TerrainStream> flightStream_;
+    FlightFrame completeFlightSource_;
+    FlightFrame preparingFlightSource_;
+    FlightTerrain completeFlightTerrain_;
+    std::future<FlightResult> preparingFlight_;
+    std::chrono::steady_clock::time_point flightStarted_;
     Regions visibleRegions_;
+    bool flightPending_ = false;
     Snapshot requestedSnapshot_;
     std::optional<engine::voxelStream::Source> requestedSource_;
     Regions requestedRegions_;

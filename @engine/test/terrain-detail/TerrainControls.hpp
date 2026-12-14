@@ -39,4 +39,5 @@ void checkBoundary();
 void checkRevisions();
 void checkSelection();
 void checkSurfaceTile();
+void checkPlanetVisibility(const Coverage& coverage, Vector3Double center, Vector3Double right, Vector3Double normal);
 } // namespace derivean::engine::test::terrainChecks

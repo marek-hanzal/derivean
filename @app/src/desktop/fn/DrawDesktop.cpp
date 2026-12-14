@@ -2,8 +2,12 @@
 
 #include "desktop/schema/DesktopScene.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
+#include "planet-run/fn/DescribeRevision.hpp"
+#include "voxel-render/fn/DrawFlightVoxels.hpp"
 #include "voxel-render/fn/DrawVoxelTerrain.hpp"
+#include "voxel-stream/schema/Frame.hpp"
 #include <chrono>
+#include <utility>
 
 namespace derivean::application {
 namespace {
@@ -42,12 +46,31 @@ bool prepareScene(DesktopScene& scene, ui::DiagnosticHud& desktop) {
 
 bool drawPlanet(render::device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* commands, SDL_GPUTexture* screen,
                 std::uint32_t width, std::uint32_t height, const DesktopScene& scene) {
-    if (const auto& local = scene.prepared->localTerrain) {
-        return !local->appearance ||
-               render::drawVoxelTerrain(graphics, commands, screen, width, height, scene.prepared->viewport,
-                                        local->appearance, *local->projection, local->lighting);
+    if (scene.surface && !render::drawGlobe(graphics, commands, screen, width, height, *scene.surface)) {
+        return false;
     }
-    return !scene.surface || render::drawGlobe(graphics, commands, screen, width, height, *scene.surface);
+    const auto& frame = *scene.prepared;
+    const auto& local = frame.localTerrain;
+    if (!local || !local->appearance) {
+        return true;
+    }
+    if (local->flight) {
+        const auto& view = *local->flight;
+        const auto& viewport = view.viewport;
+        if (!local->snapshot || local->snapshot != frame.status.snapshot || !local->terrain || local->projection ||
+            view.revision != engine::planetRun::describeRevision(*local->snapshot) ||
+            view.revision != local->terrain->source.revision ||
+            !std::cmp_equal(viewport.leftPixels, frame.viewport.x) ||
+            !std::cmp_equal(viewport.topPixels, frame.viewport.y) ||
+            !std::cmp_equal(viewport.widthPixels, frame.viewport.w) ||
+            !std::cmp_equal(viewport.heightPixels, frame.viewport.h)) {
+            return SDL_SetError("Flight geometry, sample and viewport must belong to one image.");
+        }
+        return render::drawFlightVoxels(graphics, commands, screen, width, height, view, local->appearance,
+                                        local->lighting);
+    }
+    return local->projection && render::drawVoxelTerrain(graphics, commands, screen, width, height, frame.viewport,
+                                                         local->appearance, *local->projection, local->lighting);
 }
 
 bool clearTarget(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* screen) {
