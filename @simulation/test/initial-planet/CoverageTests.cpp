@@ -73,11 +73,12 @@ int runInitialCoverageTests() {
     for (const auto count : {shellCount, 2 * shellCount}) {
         checkCoverage(failures, lighterMetal, count, false);
     }
-    for (const double scale : {0.85, 0.88}) {
-        for (auto parameters : {reference, richer, warmer}) {
-            parameters.massKilograms *= scale;
-            checkCoverage(failures, parameters, shellCount, true);
-        }
+    for (const auto& parameters : variants(initialPlanet::Parameters{})) {
+        checkCoverage(failures, parameters, shellCount, true);
+    }
+    for (auto parameters : {reference, richer, warmer}) {
+        parameters.massKilograms *= 0.88;
+        checkCoverage(failures, parameters, shellCount, true);
     }
     return failures;
 }
