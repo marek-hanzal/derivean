@@ -1,7 +1,8 @@
-// This 264-line file keeps the focused clipping controls together in their one engine suite entry.
+// This 266-line file keeps the focused clipping controls together in their one engine suite entry.
 #include "ClipChecks.hpp"
 #include "material-geometry/fn/IntersectVolumeMoments.hpp"
 #include "material-geometry/fn/IntersectVolumeMomentsExact.hpp"
+#include "material-geometry/fn/ScaledInteger.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "material-geometry/schema/MaterialVolume.hpp"
 #include "material-geometry/schema/SpaceBox.hpp"
@@ -212,7 +213,8 @@ void checkUnderflow() {
     // V = 2^-364 m^3 is representable, but Qxx = 2^-1084/3 m^5 rounds to zero.
     constexpr SpaceBox thin{{}, {0x1p-360, 0.25, 0.25}};
     const auto thinExact = world::intersectVolumeMomentsExact(unitTetrahedron, thin, {});
-    require(thinExact.has_value() && thinExact->moments.volumeCubicMeters == 0x1p-364 &&
+    const auto expectedThinVolume = world::rationalCoordinate(0x1p-364);
+    require(thinExact.has_value() && thinExact->moments.volumeCubicMeters == expectedThinVolume &&
                 thinExact->moments.secondMomentMetersToFifth[0][0] > 0,
             "a thin box with representable volume must retain a positive exact XX moment");
     if (const auto rounded = world::intersectVolumeMoments(unitTetrahedron, thin, {})) {
