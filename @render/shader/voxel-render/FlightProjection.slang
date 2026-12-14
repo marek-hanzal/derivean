@@ -3,6 +3,7 @@ struct FlightProjection {
     float4 horizontalAndDepthSlope;
     float4 verticalAndDepthOffset;
     float4 forward;
+    float4 eyeFromLattice;
 };
 
 [[vk::binding(0, 1)]] ConstantBuffer<FlightProjection> projection : register(b0, space1);

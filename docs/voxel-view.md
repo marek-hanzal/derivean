@@ -74,8 +74,11 @@ clock between events. Each interval contributes at most 100 ms so a stall
 cannot send the camera through a long unobserved flight. Pause and a busy
 simulation worker leave these controls available. Changing focus, opening
 a modal or editing text releases relative mode and clears held movement.
-Key repeat cannot restart it. Replacing the run or restoring an archive
-also discards the flight. A newer revision of the same run keeps the
+Key repeat cannot restart it. Tab opens the [observer map](observer-map.md)
+at the last submitted eye and direction. Returning keeps the displayed
+position, heading, pitch and speed even if a later move was waiting for
+coverage. Inspecting the map never moves that eye. Replacing
+the run or restoring an archive also discards the flight. A newer revision of the same run keeps the
 requested eye in planet XYZ. These actions have no physical inputs.
 See [SDL input and GPU conventions](credits.md#third-party-libraries--fonts).
 
@@ -159,12 +162,28 @@ remain separate.
 `game_query_local` uses normalized screen coordinates, defaulting to
 the optical center. The full flight ray can report a physical S01
 intersection far outside the loaded voxel region. It makes no claim of
-collision coverage or verified support there. Native picks retain the
-same near point and direction. Their maximum length is the diagonal of
-the local collision box (256√3 m). Coverage can end earlier. A ray that
-exits coverage without a hit reports unavailable. In a window, compare
+collision coverage or verified support there. Intersect the original
+near-to-far ray with each published native region. Extend those boxes by
+one voxel to include closed outer faces in a nonzero segment even for
+grazing rays. Cast from the earliest entry to the last exit, both within
+the collision query limits. Report contact distances from the original
+near point. The optional `nativeRayMinimumDistanceMeters` and
+`nativeRayMaximumDistanceMeters` delimit this segment. An uncovered part
+of the original ray prevents claiming clearance from a miss. See
+[flight selection checks](../@app/test/flight-selection/FlightSelectionTests.cpp)
+in `derivean-flight-selection-tests`. In a window, compare
 `presented.localTerrain.camera` and the captured viewport. The headless
 query uses the completed CPU publication.
+
+In flight the first S01 crossing, the native collision face and the visible
+selection are independent results. The [shared ray query](../@app/src/planet/fn/LocalTerrainRay.cpp)
+applies the composite pass's reversed D32 comparisons. A face behind the
+first physical boundary may be displaced by at most one [voxel diagonal](voxel-grid.md#geometric-error).
+It must be strictly closer than the second boundary, including when the
+ray starts in matter. Equal stored depth at the second boundary fails.
+An occluded native contact remains a collision measurement. It supplies
+no selection or voxel readback for the screen pick. The full physical ray
+still reports the first surface and its reading.
 
 On macOS, `python3 @app/test/planet/verify_flight.py` runs the production
 socket checks in isolated profiles. Add `--render` for image checks or
@@ -176,6 +195,9 @@ emission at each settled size. The test samples the upper and lower image
 at the horizon. With the camera looking straight down it checks a physical
 intersection and a visible surface after climbing 8 m and 8,388,608 m.
 A build drawing only the native window will fail that visibility check.
+For a separate window pass, `python3 @app/test/planet/verify_flight_orbit.py`
+starts from the same paused globe and records startup, motion acknowledgement,
+time to presentation and screenshot readback for the two heights and return.
 
 The control process takes the same physical steps without visiting the
 planet. Compare the archived physical bytes at step 5 of 16 and again at

@@ -4,6 +4,8 @@
 #include "planet/service/LocalTerrainControl.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "terrain-detail/TerrainControls.hpp"
+#include "terrain-stream/CheckFlightLight.hpp"
+#include "terrain-stream/CheckFlightRecovery.hpp"
 #include "terrain-stream/CheckFlightReturn.hpp"
 #include "voxel-control/IronMatter.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
@@ -52,6 +54,9 @@ LocalTerrainControl::Frame settle(LocalTerrainControl& terrain, const LocalTerra
             lastProgress = now;
             ++batches;
         }
+        if (frame->flightTerrain) {
+            checkFlightLight(*frame);
+        }
         if (frame->phase == LocalTerrainPhase::ready) {
             if (now - started >= 10s) {
                 std::printf("[flight-stream] %.2f seconds for %zu batches at (%.3f, %.3f, %.3f) m\n",
@@ -85,6 +90,7 @@ LocalTerrainControl::Frame settle(LocalTerrainControl& terrain, const LocalTerra
 } // namespace
 
 void checkFlightPublication() {
+    checkFlightRecovery(sample(), sample(2), sample(3));
     checkFlightReturn();
     const auto snapshot = sample();
     LocalTerrainControl terrain;
@@ -135,6 +141,12 @@ void checkFlightPublication() {
             "distant-only appearance lost exterior coverage");
     const auto repeated = settle(terrain, snapshot, camera);
     require(repeated == distant, "paused image was republished");
+    terrain.setDaylight(false);
+    const auto unlit = settle(terrain, snapshot, camera);
+    require(!unlit->daylight && unlit->flightTerrain == distant->flightTerrain,
+            "reflection toggle rebuilt the committed geometry");
+    terrain.setDaylight(true);
+    require(settle(terrain, snapshot, camera)->daylight, "flight daylight did not return");
     const auto next = sample(2);
     terrain.update(next, {0, 0, 2880, 900}, camera);
     auto restricted = *distant->flight;
@@ -145,6 +157,7 @@ void checkFlightPublication() {
                 resizing->snapshot == snapshot && resizing->flight == restricted &&
                 resizing->flightTerrain == distant->flightTerrain && resizing->flightSurface == distant->flightSurface,
             "a wider viewport exposed unselected rays or mixed the waiting revision into the held image");
+    checkFlightLight(*resizing);
     const auto unchanged = settle(terrain, next, camera);
     require(unchanged->flightTerrain->regions == distant->flightTerrain->regions,
             "confirmed unchanged material lost shared exterior products");

@@ -55,7 +55,7 @@ bool DiagnosticHud::handleFlightEvent(const SDL_Event& event) {
     }
     if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F && !event.key.repeat &&
         !(event.key.mod & (SDL_KMOD_GUI | SDL_KMOD_CTRL | SDL_KMOD_ALT)) && flightFocused_ && planet_ &&
-        globeAvailable_ && !planet_->localTerrainActive() && !setupVisible_ && !helpVisible_ &&
+        globeAvailable_ && !planet_->mapActive() && !planet_->localTerrainActive() && !setupVisible_ && !helpVisible_ &&
         !input::editing(*context_)) {
         const auto result = planet_->enterFlight();
         feedback_ = result ? "" : result.error();
@@ -98,6 +98,10 @@ bool DiagnosticHud::handleFlightEvent(const SDL_Event& event) {
         return true;
     }
     if (!wheel && !button) {
+        return false;
+    }
+    if (!planet_->presented()) {
+        // The last stage under the pointer can still be the map or globe.
         return false;
     }
     if (!flightMouse_.captured()) {

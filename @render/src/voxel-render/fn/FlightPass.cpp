@@ -2,6 +2,7 @@
 #include "voxel-grid/constant/VoxelScale.hpp"
 #include "voxel-render/fn/MakeVoxelLighting.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
+#include <cmath>
 #include <limits>
 
 namespace derivean::render {

@@ -88,6 +88,10 @@ void PlanetControl::resetView(std::uint64_t runIdentity) {
     viewRunIdentity_ = runIdentity;
     flight_.reset();
     localTerrain_.reset();
+    if (mapActive()) {
+        inspectorVisible_ = map_.inactiveInspectorVisible;
+    }
+    map_ = {};
     view_ = {};
     helpVisible_ = false;
     prepared_.reset();

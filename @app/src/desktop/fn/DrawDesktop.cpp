@@ -3,6 +3,7 @@
 #include "desktop/schema/DesktopScene.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
+#include "planet/fn/PreparePlanetSurface.hpp"
 #include "voxel-render/fn/DrawFlightTerrain.hpp"
 #include "voxel-render/fn/DrawVoxelTerrain.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
@@ -15,9 +16,8 @@ namespace {
 
 bool prepareScene(DesktopScene& scene, ui::DiagnosticHud& desktop) {
     const auto density = desktop.displayDensityScale();
-    // A replacement run closes the guide when updatePlanet consumes the new identity.
-    const auto previousRun = scene.prepared ? scene.prepared->status.runIdentity : 0;
-    const bool guide = desktop.helpVisible() && scene.planet.read().runIdentity == previousRun;
+    // Changing views can discard the prepared scene without replacing the run displayed by the HUD.
+    const bool guide = desktop.helpVisible() && desktop.helpVisible(scene.planet.read().runIdentity);
     scene.planet.resizeViewport(desktop.widthPixels(), desktop.heightPixels(), density, guide);
     auto candidate = scene.planet.prepare();
     if (!candidate) {
@@ -27,19 +27,11 @@ bool prepareScene(DesktopScene& scene, ui::DiagnosticHud& desktop) {
         return true;
     }
     const auto& frame = **candidate;
-    if (frame.projection) {
-        auto surface = render::prepareGlobe(planetSource(*frame.status.snapshot), *frame.projection, frame.viewport,
-                                            frame.view.daylight, density, scene.cache);
-        if (!surface) {
-            return SDL_SetError("Could not prepare globe: %s", surface.error().c_str());
-        }
-        scene.surface = std::move(*surface);
-    } else {
-        scene.surface.reset();
-        if (!frame.localTerrain) {
-            scene.cache = {};
-        }
+    auto surface = preparePlanetSurface(frame, density, scene.cache);
+    if (!surface) {
+        return SDL_SetError("Could not prepare planet: %s", surface.error().c_str());
     }
+    scene.surface = std::move(*surface);
     scene.prepared = std::move(*candidate);
     desktop.updatePlanet(frame);
     return true;
@@ -59,6 +51,11 @@ bool drawPlanet(render::device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* 
         const auto& view = *local->flight;
         const auto& viewport = view.viewport;
         const auto& terrain = local->flightTerrain;
+        // A terminal first-build failure has only the HUD to present. If an earlier
+        // complete image survived, draw and publish it with its own view and snapshot.
+        if (!terrain && local->phase == LocalTerrainPhase::failed) {
+            return true;
+        }
         if (!terrain || !local->snapshot || local->snapshot != frame.status.snapshot || local->projection ||
             view.revision != engine::planetRun::describeRevision(*local->snapshot) ||
             view.revision != terrain->revision || terrain->native != local->appearance ||
@@ -130,7 +127,8 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
             graphicsDevice.voxelTerrainResources().clear();
         }
         // Keep the last complete presentation while awaiting the first exterior. Jolt detail is optional.
-        if (local && local->flight && !local->flightTerrain && !desktop.setupVisible()) {
+        if (local && local->flight && !local->flightTerrain && local->phase != LocalTerrainPhase::failed &&
+            !desktop.setupVisible()) {
             return DesktopFrameResult::Retry;
         }
     }

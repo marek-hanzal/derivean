@@ -4,6 +4,9 @@
 
 namespace derivean::application {
 PlanetControl::Result editLocalTerrain(PlanetControl& planet, bool headless, const nlohmann::json& arguments) {
+    if (planet.mapActive()) {
+        return std::unexpected("Close the map before changing local terrain.");
+    }
     if (arguments.contains("flight")) {
         if (arguments.at("flight").get<bool>()) {
             return planet.enterFlight();

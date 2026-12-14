@@ -47,8 +47,10 @@ uniform component and internal energy densities before using the same mesh
 and atlas path. A momentum gradient can coexist with these optical inputs.
 The live planet uses the validated publication column.
 
-The incident light uses the globe's white directional irradiance and camera
-response. Rescale the light direction by its largest absolute component
+The incident light uses the globe's [stellar source and camera
+response](planetary-light.md). The displayed sample also supplies the
+horizon at the current projection center and the sky behind the native
+terrain. Rescale the light direction by its largest absolute component
 before forming a unit vector. For unit outward normal **n**, unit light
 direction **l**, and unit camera direction **v**, let `c = max(0, n · l)`, `k` be the material gloss,
 `D` be its base reflectance and `r` be its roughness. The normalized modified
@@ -59,8 +61,9 @@ sets the width of the highlight. Coefficients stay inside the model's
 unit reflectance budget. The surface approximation uses one directional
 light, with no transport between faces.
 
-The shader multiplies the reflected term by irradiance and `c` and adds the
-signed emitted radiance from S04. Irradiance zero leaves the emission intact
+The shader multiplies the reflected term by visible irradiance and `c`.
+The camera exposes that radiance and the signed S04 emission separately,
+then combines them for display. Irradiance zero leaves the emission intact
 on every outward face. The same [thermal display
 response](thermal-rendering.md#emissivity-illumination-and-exposure) clips
 negative channels after the addition, maps positive radiance using the
@@ -91,7 +94,7 @@ rectangle's top left is applied by the viewport and scissor, once.
 
 For near and far distances `n` and `f`, the only affine clip numerator
 that maps the near plane to 1 and the far plane to 0 is
-`n(f − d)/(f − n)`. Both passes clear D32 to zero and keep greater or
+`n(f − d)/(f − n)`. All three passes clear D32 to zero and keep greater or
 equal depth. This uses the distribution of floating-point depth described
 by Nathan Reed in [Visualizing Depth Precision](https://developer.nvidia.com/blog/visualizing-depth-precision/).
 For an interior normal binary32 depth, a relative storage error of at most
@@ -100,6 +103,47 @@ order. At 8192 m this contribution is below 0.49 mm. Vertex arithmetic,
 raster coverage and the physical accuracy of S01 are separate errors.
 The perspective fragment shader evaluates the specular direction at the
 actual surface point. Both flight passes use the S09b radiance response.
+
+For the [stellar background](planetary-light.md), use the displayed
+sample even when the requested revision is newer. The disc projection
+takes ray slopes from the same flight basis and vertical tangent. Its
+horizontal tangent is the vertical tangent times the drawable aspect
+ratio. Draw the disc first, preserving its color in the terrain pass.
+The full exterior supplies the horizon even when collision data is absent.
+A local receiver's occlusion flag applies only to its native group. It has
+no spatial support on another page or on a distant triangle. Those retain
+the incident flux before local occlusion. Their response accounts for
+incidence but does not compute cast shadows. Display exposure multiplies
+only reflected light before the sum with the signed S04 emission.
+
+### Precision at native page corners
+
+The 3 × 3 × 3 collision window spans 6 m per axis. The larger render
+page spans 8 m. A visible corner at forward distance `d` has an anchor
+offset bounded per axis by the side length plus `d × c`, where `c` is the
+length of the corner ray per unit depth. With a 3456 × 2168 viewport and
+62° vertical field of view, the focal length is 1804.079 px and `c` is
+1.50946. The near plane is 0.015625 m. The two anchor bounds there are
+6.02359 and 8.02359 m. The bounds grow with distance.
+
+For a vector error of length at most `e < d`, the absolute projected
+error on each axis is at most `hypot(focal, halfExtent) × e / (d − e)`.
+This follows by subtracting the two perspective ratios and bounding the
+numerator by the length of its coefficient vector. Narrowing the entire
+anchor first has `e` at most √3 times half a binary32 spacing in the
+respective range. At 0.125 m the resulting X/Y bounds are 0.00826/0.00696 px
+and 0.01651/0.01391 px for the window and page. At the near plane these
+become 0.06603/0.05563 px and 0.13206/0.11126 px.
+
+[The native flight camera](../@render/src/voxel-render/fn/DrawVoxelTerrain.cpp)
+uses the nearest 0.125 m lattice point to the eye. Both native shaders
+use the same vertex calculation. Add the page offset and the corner
+as exact binary32 lattice coordinates before subtracting the common eye
+remainder. The grid is exact within 2²¹ m of the eye. The remainder is
+at most 0.0625 m per axis with a maximum conversion error of 2⁻²⁹ m.
+Its contribution to the near plane X/Y bounds is below 0.00052/0.00044 px.
+These estimates isolate offset conversion from the final vector addition,
+basis projection, clipping and rasterization.
 
 ### Exterior precision and reuse
 
@@ -131,8 +175,11 @@ when the coverage builder retained its identity, including geometry, point
 bindings and optical inputs. Clipped buffers also depend on eye, basis,
 frustum and viewport. A change to light alone only affects uniforms.
 The resident payload limit is 256 MiB and the exterior has at most 16384
-region buffers. The optional second D32 and the native payload count
-against this limit. The device's existing primary D32, transfer staging
+region buffers. The optional second-crossing and native D32 attachments and the
+native payload count against this limit. Together these two extra attachments
+consume eight bytes per drawable pixel (10,368,000 bytes at 1440 × 900,
+59,940,864 bytes at 3456 × 2168). Release both when no native faces remain.
+The device's existing primary D32, transfer staging
 and driver allocations are additional. During replacement, old and new
 sets can coexist and SDL may defer resource release until queued draws
 finish. An error stops submission of the replacement as a complete frame.
@@ -140,12 +187,21 @@ finish. An error stops submission of the replacement as a complete frame.
 ### Coverage at a native boundary
 
 Draw the complete selected exterior first, including internal passages and
-disconnected volumes. Preserve its depth. Native faces use a second
-reversed D32 for their own ordering. A point-sampled comparison against
-the exterior rejects a native fragment when the nearest true surface
-along that ray is more than one voxel diagonal in front of it. Compare
-at the same physical pixel by multiplying the fragment's drawable position
-by the reciprocal target dimensions. Leave both actual depths unchanged.
+disconnected volumes. Preserve its nearest depth. With native detail present,
+rasterize the same two-sided triangles again. [FlightBoundary](../@render/shader/voxel-render/FlightBoundary.frag.slang)
+discards every fragment at or in front of that first D32 sample. The nearest
+remaining depth is the next crossing, which can be the exit of a thin
+sheet or an entry into another volume when the eye starts inside matter.
+
+Native faces use a third reversed D32 for their own ordering. Given
+increasing distances from the near plane, a native hit must satisfy both
+`native ≤ first + √3 × 0.125 m` and `native < second`. Missing crossings
+leave the cleared far depth. Equality at the second interface belongs to
+the exterior. Point-sample both comparisons at the same physical pixel
+using the fragment's drawable position and reciprocal target dimensions.
+No depth is displaced. The [foreground test](../@app/test/flight-terrain/FlightForeground.cpp)
+checks S01 and Jolt independently at this pixel, including a detached
+0.03125 m sheet in both directions and valid 0.046875 m displacements.
 The allowance comes from the one-way [native face bound](voxel-grid.md#geometric-error).
 It is a display rule limiting the tolerated axial disagreement along a
 ray. The bound proves proximity to some interface, and does not guarantee
@@ -174,12 +230,43 @@ the page builder, since a page can arrive after the window.
 
 A camera change may retain the same tile identities, exclusions and native
 geometry. A new source revision has to bind its own S04 column, including on
-a motionless eye and unchanged exposure mask. Re-evaluate the appearance,
-then retain the uploaded payload only if the page origin, ordered face
-instances, atlas dimensions and texels are equal. A different run identity
+a motionless eye and unchanged exposure mask. A page may reuse its appearance
+when all tile boxes and immutable geometries, the exclusions and every
+exposed point's S04 purpose, temperature, volume, component identifiers
+and phase volumes agree. Otherwise repack and retain the uploaded payload
+only if the page origin, ordered face instances, atlas dimensions and
+texels are equal. A different run identity
 discards the previous preparation. The device keeps strong references to
 prepared payloads while they are selected. These payloads contain the
 actual draw data and no reference to a planetary snapshot.
+
+### Directional response of unresolved steps
+
+A planar patch of area `A` and outward unit vector `n` projects area
+`A × |nᵢ|` onto the lattice plane perpendicular to axis `i`. For an
+isolated monotone staircase this counts the area of its axis-aligned
+risers or treads, up to cells intersecting the patch boundary. The
+projected area for viewing direction `v` has another factor `|vᵢ|`.
+Use the signs of `nᵢ` for the outward face normals. Retain the orientations
+facing the observed side of the interface, including rays leaving matter
+when the eye is inside. For each contributing orientation, sum reflection
+and emission and apply the same display transform as for a resolved
+voxel up to its linear display value. Average these values using normalized
+projected weights, then apply sRGB encoding once to the result. This is a display
+filter. It does not change S04 emission or the light arriving at any face.
+Averaging reflected radiance before the nonlinear display transform
+would brighten the unlit portion of the footprint. The true S01
+triangles still supply coverage and depth.
+
+This approximation estimates the orientation mix of an unresolved
+surface. It assumes equal visible fractions among the contributing
+orientations. It does not resolve mutual occlusion between subpixel
+steps, finite boundary-cell counts or mixed materials within a single
+native cell. At a grazing silhouette these approximations can dominate.
+The resolved pass retains each actual face normal and one material per
+voxel. The inclined-plane control compares the area average of RGB8
+over the same central 16 × 16 voxel patch. A second draw with reflection
+disabled isolates coverage and emission from this directional response.
 
 ### Flight image checks
 
@@ -213,3 +300,18 @@ target and reads the RGB24 result after submission.
   The 64-body transfer control starts with an empty terrain cache on an
   initialized device. It separates a repeat, movement of one body and
   movement of all bodies.
+
+An explicit `--only flight-terrain-profile` runs the asynchronous terrain
+stream and production passes on the same planet (seed 42, refinement 1,
+step 0 of 8). Start at the first exterior triangle's centroid, 1.5 m along
+its outward normal, looking level. Travel along its first edge by offsets
+0, 0.125, 4, 8, 4 and 0 m, repeating the path once. Look straight down
+from 448 m with the projected focal length at 1×, 2× and 1×, then rise to
+16,000 km. Repeat with a fresh stream at 3456 × 2168 after 1440 × 900.
+The target includes a 17-column and 9-row guard beyond the viewport.
+Each new publication is packed and submitted when observed. First and
+settled times include the readback and worker wait. Packing and recording
+are cumulative across observed publications for that pose. The paused
+repeat must match every channel with zero upload. Peak device payload is
+logical storage, excluding pending driver releases. Use process-level
+memory measurements separately.

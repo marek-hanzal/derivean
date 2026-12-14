@@ -98,6 +98,10 @@ nlohmann::json describeLocalTerrain(const LocalTerrainFrame& local) {
               {"irradianceWattsPerSquareMeter", local.lighting.irradianceWattsPerSquareMeter},
               {"halfResponseWattsPerSquareMeterSteradian", local.lighting.halfResponseWattsPerSquareMeterSteradian},
               {"voxelEdgeMeters", engine::voxelGrid::VoxelEdgeMeters}};
+    if (local.daylight && local.lighting.distanceMeters > 0) {
+        data["starDistanceMeters"] = local.lighting.distanceMeters;
+        data["directLightOccluded"] = local.lighting.occluded;
+    }
     if (local.snapshot) {
         const auto boundary = engine::planetRun::describeRevision(*local.snapshot);
         data["runIdentity"] = std::to_string(boundary.runIdentity);
