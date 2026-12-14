@@ -51,7 +51,7 @@ void checkOverhangPassage(const world::MatterView& matter, const engine::voxelCo
         -start.coordinateX - std::sqrt(blockedRadiusMeters * blockedRadiusMeters - halfGapMeters * halfGapMeters);
     requireNear(blocked.contact->distanceMeters, expectedTravelMeters, collisionToleranceMeters,
                 "Jolt travel to supported overhang lip (m)");
-    requireNear(collisionGapMeters, imageGapMeters, 2 * collisionToleranceMeters, "Metal to Jolt overhang opening (m)");
+    requireNear(collisionGapMeters, imageGapMeters, 2 * collisionToleranceMeters, "GPU to Jolt overhang opening (m)");
     std::printf("[voxel-terrain] passage at base Z %.1f m | physical gap %.9f m | Jolt %.9f m | GPU %.9f m | "
                 "radius 0.2 m clears | radius 0.3 m hits after %.9f m (analytic %.9f m)\n",
                 heightOffsetMeters, physicalGapMeters, collisionGapMeters, imageGapMeters,
