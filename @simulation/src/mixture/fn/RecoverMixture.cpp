@@ -128,10 +128,11 @@ Result<ThermodynamicState> refinePressure(const Composition& composition, Invent
         if (!coveredLeft && !coveredRight && (!left || !right)) {
             break;
         }
-        const double pressure = coveredLeft && coveredRight
-                                    ? bracketTrial(lower, upper, volumeResidual(*left, inventory),
-                                                   volumeResidual(*right, inventory), iteration)
-                                    : std::midpoint(lower, upper);
+        const double pressure =
+            coveredLeft && coveredRight
+                ? bracketTrial(lower, upper, volumeResidual(*left, inventory), volumeResidual(*right, inventory),
+                               iteration, composition.constituents)
+                : std::midpoint(lower, upper);
         if (!(pressure > lower && pressure < upper)) {
             break;
         }

@@ -108,10 +108,13 @@ void checkSolidusIntersection(int& failures) {
     const double energy = std::midpoint(
         hot.specificInternalEnergyJoulesPerKilogram,
         std::midpoint(cold.specificInternalEnergyJoulesPerKilogram, middle.specificInternalEnergyJoulesPerKilogram));
-    const auto constrained =
-        hydrostatic::evaluateMaterial({components, .5, pressure, temperature, {fractions, energy}});
-    requireSimulationCondition(failures, constrained && !constrained->pressurePascals,
-                               "Hydrostatic material must keep both constraints at the solidus intersection");
+    for (const double trial : {pressure, pressure * .99, pressure * 1.01}) {
+        reject({components, .5, trial, temperature, {{}, energy}});
+        const auto constrained =
+            hydrostatic::evaluateMaterial({components, .5, trial, temperature, {fractions, energy}});
+        requireSimulationCondition(failures, constrained && constrained->pressurePascals.value_or(trial) == pressure,
+                                   "Hydrostatic material must keep both constraints at the solidus intersection");
+    }
 }
 
 void checkMultiplePressures(int& failures) {

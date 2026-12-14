@@ -5,6 +5,7 @@
 #include "thermodynamics/schema/ThermodynamicError.hpp"
 #include <cstdint>
 #include <expected>
+#include <optional>
 
 namespace derivean::simulation::thermodynamics {
 struct ComponentLaw {
@@ -17,5 +18,7 @@ struct ComponentLaw {
     std::expected<ComponentEquilibrium, ThermodynamicError> (*evaluate)(double pressurePascals,
                                                                         double temperatureKelvin,
                                                                         EvaluationPurpose purpose);
+    // A pressure where two solid limits meet the melting branch at one temperature.
+    std::optional<double> solidusIntersectionPascals{};
 };
 } // namespace derivean::simulation::thermodynamics

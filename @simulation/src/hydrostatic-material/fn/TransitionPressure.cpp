@@ -80,6 +80,15 @@ std::vector<Bracket> transitionBrackets(const ComponentLaw& law, double temperat
     constexpr int lowerSubdivisions = 40;
     constexpr unsigned branchRefinements = 12;
     std::vector<Bracket> brackets;
+    // Where two transitions merge, unequal branch counts exclude the exact intersection
+    // from ordinary brackets. Test that pressure separately under the original constraints.
+    if (includeSolids && law.solidusIntersectionPascals) {
+        for (const auto& boundary : transitions(law, *law.solidusIntersectionPascals, true)) {
+            if (boundary.temperatureKelvin == temperature) {
+                brackets.emplace_back(boundary, boundary);
+            }
+        }
+    }
     double start = law.minimumPressurePascals;
     auto previous = transitions(law, start, includeSolids);
     for (int index = -lowerSubdivisions; index <= subdivisions; ++index) {

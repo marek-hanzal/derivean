@@ -196,6 +196,7 @@ ComponentLaw forsteriteLaw() {
             forsterite::maximumPressurePascals,
             -2.e6,
             temperatureRange,
-            evaluate};
+            evaluate,
+            forsterite::solidusIntersectionPascals()};
 }
 } // namespace derivean::simulation::thermodynamics
