@@ -42,8 +42,6 @@ void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame) {
     const auto count = status.configuration.stepCount;
     label(document, "phase", phaseLabel(status));
     label(document, "step", std::format("Step {} / {}", time ? std::to_string(time->step) : "—", count));
-    label(document, "age", time ? ageLabel(engine::planetRun::ageYears(*time)) : "Age pending");
-    label(document, "goal", std::format("Target {}", status.targetStep));
     element(document, "elapsed").SetProperty("width", time ? percentage(time->step, count) : "0%");
     element(document, "timeline").SetClass("long", count > 99999999);
     const bool waiting = status.phase == Phase::pauseRequested;
@@ -52,11 +50,16 @@ void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame) {
     const bool finished = time && time->step == count;
     const bool day = time && time->mode == simulation::time::TimeMode::DayTime;
     if (day) {
-        const auto boundary = simulation::time::deepTimeBoundary(count, count);
-        if (boundary) {
-            const auto elapsed = time->elapsedSeconds - boundary->elapsedSeconds;
-            label(document, "goal", std::format("+{:.8g} s", elapsed.convert_to<double>()));
-        }
+        const auto boundary = simulation::time::deepTimeBoundary(count, count).value();
+        const simulation::time::ExactSeconds elapsed = time->elapsedSeconds - boundary.elapsedSeconds;
+        // A second is smaller than the precision of a floating-point age at the Deep Time boundary.
+        label(document, "age", ageLabel(engine::planetRun::ageYears(boundary)));
+        const auto seconds = elapsed.str();
+        label(document, "goal",
+              seconds.size() <= 21 ? "+" + seconds + " s" : std::format("+≈{:.10g} s", elapsed.convert_to<double>()));
+    } else {
+        label(document, "age", time ? ageLabel(engine::planetRun::ageYears(*time)) : "Age pending");
+        label(document, "goal", std::format("Target {}", status.targetStep));
     }
     show(document, "targetControls", !finished);
     show(document, "enterDayTime", finished && !day && stopped);

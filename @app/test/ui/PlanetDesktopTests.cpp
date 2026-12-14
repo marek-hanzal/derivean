@@ -175,9 +175,14 @@ void checkTime(const Player& player) {
     require(ui::element(player.document, "goal").GetInnerRML() == "+0 s", "missing Day Time clock");
     player.press("oneSecond");
     player.waitFor(8);
-    require(ui::element(player.document, "goal").GetInnerRML() == "+1 s", "invisible Day Time second");
+    require(ui::element(player.document, "goal").GetInnerRML() == "+1 s" &&
+                ui::element(player.document, "age").GetInnerRML() == "4 568 000 000 yr",
+            "invisible Day Time second or rounded age");
     player.press("oneSecond", 2);
     require(player.waitFor(8).status.snapshot->sample->time.elapsedSeconds == elapsed + 1, "duplicate day interval");
+    player.planet.advanceDayTime(simulation::time::ExactSeconds{1, 3}).value();
+    player.waitFor(8);
+    require(ui::element(player.document, "goal").GetInnerRML() == "+4/3 s", "lost fractional day interval");
 }
 
 } // namespace
