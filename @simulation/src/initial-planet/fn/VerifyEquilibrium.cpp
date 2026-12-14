@@ -3,6 +3,7 @@
 #include "hydrostatic-balance/fn/PressureForces.hpp"
 #include "hydrostatic-geometry/constant/LayerVolumeTolerance.hpp"
 #include "hydrostatic-graph/fn/VerifyProjection.hpp"
+#include "initial-planet/fn/VerifyCorners.hpp"
 #include "isentropic/fn/Isentropic.hpp"
 #include "matter-field/fn/MaterialField.hpp"
 #include "matter/fn/MaterialFields.hpp"
@@ -179,7 +180,12 @@ std::expected<hydrostatic::HydrostaticBalance, std::string> verifyEquilibrium(
         const auto& failure = diagnostics.error();
         return std::unexpected(failure.diagnostics ? "S07 " + failure.reason : locate(failure));
     }
+    const auto corners = verifyCorners(forces->accelerationMetersPerSecondSquared,
+                                       forces->gravityMetersPerSecondSquared, *shells, maximumRelativeForceResidual);
+    if (!corners) {
+        return std::unexpected(std::move(corners.error()));
+    }
     return hydrostatic::HydrostaticBalance{std::move(mechanics), std::move(pressureNewtons), std::move(gravityNewtons),
-                                           *diagnostics};
+                                           *diagnostics, *corners};
 }
 } // namespace derivean::simulation::initialPlanet
