@@ -71,6 +71,25 @@ bool validViewport(SDL_Rect viewport, unsigned widthPixels, unsigned heightPixel
            static_cast<unsigned>(viewport.h) == projection.heightPixels;
 }
 
+std::optional<FlightPassCamera> voxelCamera(const engine::camera::FlightView& view,
+                                            engine::voxelGrid::VoxelIndex origin) {
+    const auto anchor = engine::voxelGrid::voxelCornerMeters(origin);
+    auto camera = flightPassCamera(view, anchor);
+    if (!camera) {
+        return std::nullopt;
+    }
+    // The eye remainder is common to every page. Anchor and corner are exact on this lattice,
+    // even for the last vertex of an 8 m page within millimetres of the near plane.
+    constexpr auto edge = engine::voxelGrid::VoxelEdgeMeters;
+    const auto& eye = view.eyeMeters;
+    const world::Vector3Double remainder{std::remainder(eye.coordinateX, edge), std::remainder(eye.coordinateY, edge),
+                                         std::remainder(eye.coordinateZ, edge)};
+    const auto lattice = world::subtractVectors(eye, remainder);
+    camera->originFromEyeAndEdge = passComponents(world::subtractVectors(anchor, lattice), edge);
+    camera->eyeFromLattice = passComponents(remainder, 0);
+    return camera;
+}
+
 template <class Camera>
 void drawFaces(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, const VoxelBuffers& resources,
                const VoxelTerrain& terrain, const Camera& camera, const VoxelPassLighting& light) {
@@ -146,7 +165,7 @@ bool drawFlightVoxels(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* co
         graphics.voxelTerrainResources().clear();
         return true;
     }
-    const auto camera = flightPassCamera(view, engine::voxelGrid::voxelCornerMeters(terrain->origin));
+    const auto camera = voxelCamera(view, terrain->origin);
     auto light = makeVoxelLighting(lighting, world::scaleVector(view.forward, -1), terrain->materialTextureHeight);
     if (!camera || !light) {
         return SDL_SetError("Native flight requires a finite perspective projection and valid lighting");
@@ -186,7 +205,7 @@ bool compositeFlightVoxels(device::GraphicsDevice& graphics, SDL_GPUCommandBuffe
         if (!geometry || geometry->faces.empty()) {
             return true;
         }
-        const auto local = flightPassCamera(view, engine::voxelGrid::voxelCornerMeters(geometry->origin));
+        const auto local = voxelCamera(view, geometry->origin);
         auto light = makeVoxelLighting(lighting, world::scaleVector(view.forward, -1), geometry->materialTextureHeight);
         if (!local || !light) {
             return SDL_SetError("Invalid native flight page camera or material");
