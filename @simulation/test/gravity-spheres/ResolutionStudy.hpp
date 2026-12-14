@@ -16,7 +16,7 @@ inline int measureResolution() try {
             const auto probes =
                 shape == Shape::solid ? std::span<const Probe>(solidProbes) : std::span<const Probe>(shellProbes);
             for (auto probe : probes) {
-                const auto position = scaleVector(direction, probe.fraction * radiusMeters);
+                const auto position = scaleVector(direction, probe.fraction * sphereRadiusMeters());
                 const auto sample = checked(gravityAt(field, position), "probe");
                 checkShape(failures, "study", surface, densityKilogramsPerCubicMeter, position, sample);
                 const auto ideal = idealSample(probe.fraction, shape);

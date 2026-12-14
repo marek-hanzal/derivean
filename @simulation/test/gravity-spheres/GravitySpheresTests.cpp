@@ -16,9 +16,9 @@ void checkBindingEnergy(int& failures) {
                        .dilationJoules;
     };
     const double smooth = -3 * newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared * massKilograms *
-                          massKilograms / (5 * radiusMeters);
+                          massKilograms / (5 * sphereRadiusMeters());
     // Independent rounded values at the specified mass, density and nominal G (docs/gravity-spheres.md).
-    requireSimulationNear(failures, "smooth radius", radiusMeters, 841945.15, 0.005, "m");
+    requireSimulationNear(failures, "smooth radius", sphereRadiusMeters(), 841945.15, 0.005, "m");
     requireSimulationNear(failures, "smooth surface",
                           computeVectorLength(idealSample(1, Shape::solid).accelerationMetersPerSecondSquared),
                           0.941539, 5e-7, "m/s^2");

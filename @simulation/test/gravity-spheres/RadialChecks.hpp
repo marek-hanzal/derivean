@@ -4,14 +4,16 @@
 namespace derivean::simulation::test::gravitySpheres {
 inline constexpr double massKilograms = 1e22;
 inline constexpr double densityKilogramsPerCubicMeter = 4000;
-inline const double radiusMeters =
-    std::cbrt(3 * massKilograms / (4 * std::numbers::pi * densityKilogramsPerCubicMeter));
 inline constexpr world::Vector3Double direction{2. / 7, 3. / 7, 6. / 7};
+
+inline double sphereRadiusMeters() {
+    return std::cbrt(3 * massKilograms / (4 * std::numbers::pi * densityKilogramsPerCubicMeter));
+}
 
 inline std::vector<world::MaterialPointInput> radialInventory(Shape shape, unsigned refinement,
                                                               world::Vector3Double centerMeters = {}) {
     std::vector<world::MaterialPointInput> points;
-    for (auto extent : sphereVolumes(radiusMeters, refinement, shape)) {
+    for (auto extent : sphereVolumes(sphereRadiusMeters(), refinement, shape)) {
         const double kilograms = densityKilogramsPerCubicMeter * materialVolumeCubicMeters(extent);
         for (auto& corner : extent.cornersMeters) {
             corner = addVectors(corner, centerMeters);
@@ -24,7 +26,7 @@ inline std::vector<world::MaterialPointInput> radialInventory(Shape shape, unsig
 // Integrate concentric shells inward from zero potential at infinity (docs/gravity-spheres.md).
 inline gravity::GravitySample idealSample(double radialFraction, Shape shape) {
     const double potentialScale =
-        newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared * massKilograms / radiusMeters;
+        newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared * massKilograms / sphereRadiusMeters();
     const auto solid = [=](double radiusFraction) -> gravity::GravitySample {
         const double massFraction = radiusFraction * radiusFraction * radiusFraction;
         const double potential =
@@ -33,7 +35,7 @@ inline gravity::GravitySample idealSample(double radialFraction, Shape shape) {
                 : -potentialScale * massFraction / radialFraction;
         const double inward =
             radialFraction < radiusFraction ? radialFraction : massFraction / (radialFraction * radialFraction);
-        return {potential, scaleVector(direction, -inward * potentialScale / radiusMeters)};
+        return {potential, scaleVector(direction, -inward * potentialScale / sphereRadiusMeters())};
     };
     auto sample = solid(1);
     if (shape == Shape::shell) {
@@ -65,7 +67,8 @@ inline void checkRadialField(int& failures, Shape shape, std::span<const Probe> 
     const auto points = radialInventory(shape, 1);
     checkInventory(failures, name, points, hollow ? massKilograms * 7 / 8 : massKilograms,
                    densityKilogramsPerCubicMeter, {});
-    const auto nearLayout = world::SpatialLayout{{{-1e6, -1e6, -1e6}, {1e6, 1e6, 1e6}}, radiusMeters / 2, 1'000'000};
+    const auto nearLayout =
+        world::SpatialLayout{{{-1e6, -1e6, -1e6}, {1e6, 1e6, 1e6}}, sphereRadiusMeters() / 2, 1'000'000};
     const auto matter = checked(world::makeMatterView(points, 1, nearLayout), name);
     auto expanded = nearLayout;
     expanded.coverage = {{-1e7, -1e7, -1e7}, {1e7, 1e7, 1e7}};
@@ -82,7 +85,7 @@ inline void checkRadialField(int& failures, Shape shape, std::span<const Probe> 
     const auto central = checked(gravityAt(field, {}), name + " center");
     for (const auto& probe : probes) {
         const auto inputs = std::format("{} r/R={}", name, probe.fraction);
-        const auto position = scaleVector(direction, probe.fraction * radiusMeters);
+        const auto position = scaleVector(direction, probe.fraction * sphereRadiusMeters());
         const auto reading = checked(readPosition(matter, position), inputs);
         if (probe.fraction != 1) {
             const bool inside = !hollow && probe.fraction < 1;
