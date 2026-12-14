@@ -71,8 +71,12 @@ std::expected<ExecutionStatus, ExecutionFailure> run(Attempt& attempt, auto& que
         return reject(attempt.current, "superseded sample or session");
     }
     if (!attempt.working) {
-        const auto& base = **attempt.lease;
-        attempt.working.emplace(workingCopy(*base.matter->fields, base.continuation));
+        if constexpr (Attempt::initializing) {
+            attempt.working.emplace();
+        } else {
+            const auto& base = **attempt.lease;
+            attempt.working.emplace(workingCopy(*base.matter->fields, base.continuation));
+        }
     }
     while (!attempt.groups.empty()) {
         if (attempt.work.empty()) {
