@@ -91,7 +91,16 @@ root. A smaller requested interval can place the split at a new starting
 boundary. A state outside S04 validity can still fail at any resolution.
 Reducing the step duration cannot extend the range of a material law.
 
-## Initial column check
+## Historical controls with the initial planet at c6c27ce5
+
+All measurements below use the original S07/S08 at `c6c27ce5`, with
+initial mixing algorithm 1, total mass 0.85 × 5.97217 × 10²⁴ kg, Fe mass
+fraction 0.30 and potential temperature 2,400 K. They record the earlier
+initial condition only. The S10 stage at `225d3b6f` supplied the first
+200-volume comparison, `4ee89772` the reuse comparison and 800-volume
+check, and `3be8556f` the mode and subdivision controls.
+
+### Initial column check
 
 Compare the pressure recovered from the original S08 fields and the S05
 binding energy in the motion stage with the corresponding S08 initialization
@@ -112,7 +121,7 @@ and the S03 clock remain unchanged. The S10 stage is used consistently for
 the first interval and restoration to avoid a change of integration method
 in the measured energy balance.
 
-## Measurements
+### Measurements
 
 Release CPU checks on macOS arm64 used seed 42, four shells, zero surface
 refinements, 200 initial tetrahedra, the default S08 amplitude and two queue
@@ -122,7 +131,7 @@ stability or the validity of later material states.
 
 * Start with `N = 14415511680000000`. Prepare six successive Deep Time
   samples. With 10 s per sample the run reached 60 s and revision 7. A
-  standalone run before retaining the last stage took 8.54 s including
+  standalone run at `ecb37430` before retaining the last stage took 8.54 s including
   initialization and used 7,569,408 peak resident bytes. Each sample
   accepted one interval. The largest displacement of a material corner in
   the fifth interval was 6,883.62 m. This statistic includes interior
@@ -179,7 +188,7 @@ They failed at the first assessment in 0.42 and 0.50 s respectively, after
 initialization. The exact requested durations were 144,155,116,800,000,000
 and 18,019,389,600,000,000 s.
 
-## Sensitivity to time subdivision
+### Sensitivity to time subdivision
 
 Keep the original 200-volume state, seed 42 and first 10 s sample fixed.
 In a separate calculation driver, set
@@ -201,7 +210,7 @@ the temporal subdivision only. The local mechanical acceptance criterion
 does not bound the relative error in every derived reading. The combined
 comparison took 17.89 s and 8,159,232 peak resident bytes.
 
-## The 800-volume desktop preset
+### The 800-volume desktop preset
 
 On the same CPU with two participants, seed 42, four shells, **one**
 surface refinement, default mixing and `N = 14415511680000000`, a direct
@@ -216,7 +225,7 @@ on its own geometry. The limit depends on the state at each evaluation.
 Later samples can require cuts or fail, and the 10 s choice does not
 remove an initial force imbalance.
 
-## Rejected material trials
+### Rejected material trials
 
 For seed 42 on 200 volumes, the isolated 100 s control committed once.
 In a separate direct integration a trial at 110.842439 s queried point 3
@@ -232,6 +241,6 @@ the corresponding unresolved parent interval. A shorter attempt may succeed.
 The diagnostic expires when the whole parent interval is covered.
 If the root fails, the terminal failure and the last still relevant S04
 trial are reported separately. An unsuccessful predictor contributes no
-elapsed time, impulse or work to the published run. In this example the
-last valid publication stays at 100 s. A successful beginning with six
+elapsed time, impulse or work to the published run. For this historical initial state,
+the last valid publication stayed at 100 s. A successful beginning with six
 10 s samples covers only 60 s.
