@@ -58,7 +58,7 @@ PeakPartition measurePartition(const world::MatterView& source, world::SpaceBox 
 }
 } // namespace
 
-PeakExperiment measurePeak(const world::MatterView& source, const ProfileLinear& reference) {
+PeakMeasurement measurePeak(const world::MatterView& source, const ProfileLinear& reference) {
     const auto whole = fixtures::peakBox(0, 1);
     // Locate the witness once, before timing either partition strategy.
     const auto range = fixtures::checked(

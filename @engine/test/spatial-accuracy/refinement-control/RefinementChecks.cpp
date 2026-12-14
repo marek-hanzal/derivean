@@ -77,6 +77,12 @@ void checkPeakControls(double positionMeters, const decltype(coarseCoordinatesMe
                 !samplesOnly.bounds.maximumUpper,
             std::format("incorrect evidence at peak x={} m and tolerance {} kg/m^3", positionMeters, tolerance));
         const auto readouts = compareReadouts(source, reference, tolerance);
+        constexpr auto coarseCellCount = coarseCoordinatesMeters.size() - 1;
+        fixtures::require(
+            expected == ActivityAssessment::active
+                ? readouts.local.cells.size() < readouts.uniform.cells.size()
+                : readouts.local.cells.size() == coarseCellCount && readouts.uniform.cells.size() == coarseCellCount,
+            std::format("unexpected cut sizes at peak x={} m and tolerance {} kg/m^3", positionMeters, tolerance));
         verifyPreservedReadout(volume.local.matter, readouts.local);
         verifyPreservedReadout(volume.uniform.matter, readouts.uniform);
         std::puts(std::format("  cut tolerance {} kg/m^3 | known {} | five samples unresolved", tolerance,

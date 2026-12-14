@@ -6,7 +6,7 @@
 #include <vector>
 
 namespace derivean::engine::test::spatialAccuracy::refinementControl {
-struct LoadExperiment {
+struct LoadMeasurement {
     double localPeakNewtons;
     double thresholdNewtons;
     PartitionMeasurement idle;
@@ -15,5 +15,5 @@ struct LoadExperiment {
     std::vector<std::array<double, 2>> loadedFootprints;
 };
 
-[[nodiscard]] LoadExperiment measureLoad(const world::MatterView& source);
+[[nodiscard]] LoadMeasurement measureLoad(const world::MatterView& source);
 } // namespace derivean::engine::test::spatialAccuracy::refinementControl

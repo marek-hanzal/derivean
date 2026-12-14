@@ -37,7 +37,7 @@ world::MatterView densityFixture(std::optional<double> peakMeters) {
         }
     }
     return fixtures::checked(world::makeMatterView(inputs, fixtures::peakRevision, fixtures::peakLayout(0.25)),
-                             "commit S09e refinement control control");
+                             "commit S09e refinement control");
 }
 
 double densityReading(const world::MatterView& source, double coordinateMeters) {
