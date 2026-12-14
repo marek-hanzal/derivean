@@ -27,6 +27,9 @@ The thin lever case uses a 3 m by `W = 2⁻³⁰ m` right triangle. Its centroid
 
 The graph control first delivers a valid batch to a one-participant queue. A second run rejects a duplicate space-time transfer expressed from the opposite side. The confirmed view, revision and clock must survive. Retrying with a two-participant queue reverses the proposal order and pauses after one evaluation. It then publishes one revision and one 4 s advance. The resulting fields must match the clean run and the independent integral.
 
+
+The within-step reversal control runs two initially stationary 1 kg bodies across a 0.5 m² face. A momentum flux of `+2 kg/(m·s²)` for one second is followed by `−2 kg/(m·s²)` for one second, with no supplied energy. Each body reaches an impulse magnitude of 1 kg·m/s at the midpoint and therefore needs at least 0.5 J of resolved kinetic energy. Both a single two-second settlement and a step split at one second must reject at flux settlement and preserve the original published sample.
+
 ## Variable-density kinetic check
 
 Two unit tetrahedra meet at `Z = 0 m` and start at rest with density `1 + |Z| kg/m³`. An imposed surface impulse sends 1/16 kg·m/s along Y to the upper body and the opposite impulse to the lower. At height `h = |Z|` each cross-section has area `(1 − h)²/2 m²`. With constant momentum density in each cross-section, the zeroth moment of the upper Y momentum density is 1/16 kg·m/s and its height moment is zero. Solving these two linear equations gives the density `1 − 5h/2 kg/(m²·s)`. The lower density of Y momentum has the opposite sign. Integrating kinetic energy via polynomial division gives `49 ln(2)/4 − 1625/192 ≈ 0.0275112951926634 J` on each side. The transfer must fail without this conversion from internal energy. The accepted state must have the prescribed mass and momentum densities at all four corners of each tetrahedron and lose that amount of internal energy per side.
