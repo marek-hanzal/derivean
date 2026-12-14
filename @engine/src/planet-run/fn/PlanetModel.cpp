@@ -1,6 +1,7 @@
+#include "planet-run/schema/PlanetModel.hpp"
+#include "planet-run/fn/CheckConfiguration.hpp"
 #include "planet-run/schema/InitializationQueue.hpp"
 #include "planet-run/schema/PlanetBindings.hpp"
-#include "planet-run/service/PlanetRun.hpp"
 #include "seeded-planet/fn/InitializePlanet.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include <cmath>
@@ -26,6 +27,9 @@ PlanetModel::Result describe(Snapshot state) {
 
 PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::uint64_t runIdentity,
                                             std::stop_token cancellation, WorkQueue& queue) {
+    if (auto valid = checkConfiguration(configuration); !valid) {
+        return std::unexpected(std::move(valid.error()));
+    }
     // Same four-shell partition and S06 angular force budget as S08 (docs/seeded-graph.md).
     constexpr std::size_t shellCount = 4;
     const auto refinements = configuration.surfaceRefinements;
@@ -51,6 +55,9 @@ PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::ui
 
 PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation::time::PreparedSample& prepared,
                                          WorkQueue& queue) {
+    if (!base.sample || !base.sample->matter || !base.sample->matter->fields) {
+        return std::unexpected("Planet step requires a committed sample");
+    }
     // S03 publishes privately until the derived columns have been rebound and verified.
     seededPlanet::Store store{*base.sample};
     const auto root = simulation::interval::rootInterval(base.sample->matter->fields->revision);

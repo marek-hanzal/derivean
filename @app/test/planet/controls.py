@@ -1,0 +1,88 @@
+"""No-display control, live pause, supersession, zero seed and independent resolutions."""
+
+import time
+
+from boundaries import advance, configuration, day_time, origin, sample, start, wait_for
+from readings import FIRST, SECOND, probes, site
+from views import capture, edit
+
+
+def no_display(game, expected):
+    state = start(game, target=5)
+    assert "presented" not in state and not state["inspectorVisible"], state
+    assert probes(game, state) == expected
+    state = advance(game, state, 1)
+    assert probes(game, state) == expected
+    assert "presented" not in state, state
+
+
+def running(game):
+    maximum = 2**64 - 1
+    request = configuration(seed=maximum, refinement=0, count=maximum, target=maximum - 1)
+    accepted = game.call("game_start_planet", **request)
+    assert request.items() <= accepted.items(), accepted
+    assert not accepted["worldAvailable"] and "elapsedSeconds" not in accepted, accepted
+    game.reject("game_query", positionMeters=FIRST)
+    before = wait_for(game, accepted, "running")
+    assert request.items() <= before.items(), before
+    sample(before)
+    game.reject("game_advance", **origin(before), steps=1)
+    turned = game.call("game_set_view", inspectorVisible=True, longitudeRadians=0.9, positionMeters=FIRST)
+    assert turned["phase"] == "running" and turned["inspectorVisible"], turned
+    frame, _, _ = game.capture("running")
+    result = game.call("game_query")
+    paused = wait_for(game, game.call("game_pause"))
+    # Calls are sequential. The next state may be newer than the retained frame.
+    for observation in (frame, result, paused):
+        sample(observation)
+        assert observation["runIdentity"] == before["runIdentity"], observation
+        assert observation["targetStep"] == request["targetStep"], observation
+    assert frame["phase"] == result["phase"] == "running"
+    assert int(before["step"]) <= int(frame["step"]) <= int(result["step"]) <= int(paused["step"])
+    assert frame["reading"] == result["reading"] == site(game, paused)
+    selected = edit(game, paused, positionMeters=SECOND)
+    assert capture(game, selected, "paused")[0]["reading"] == site(game, selected, SECOND)
+    resumed = game.call("game_resume")
+    assert resumed["targetStep"] == paused["targetStep"], resumed
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        later = game.call("game_get_state")
+        assert later["phase"] == "running" and later["runIdentity"] == paused["runIdentity"]
+        if int(later["step"]) > int(paused["step"]):
+            sample(later)
+            return later
+        time.sleep(0.01)
+    raise TimeoutError("Resume did not advance beyond the paused boundary")
+
+
+def restart(game, initial):
+    unfinished = running(game)
+    state = start(game, refinement=0)
+    assert state["runIdentity"] != unfinished["runIdentity"], state
+    game.reject("game_advance", **origin(unfinished), steps=1)
+    coarse = site(game, state)
+    assert coarse["depthMeters"] != initial["depthMeters"], (coarse, initial)
+    state = advance(game, state, 5)
+    assert site(game, state) == coarse
+    capture(game, state, "42-5-coarse")
+    state = advance(game, state, 5)
+    day_time(game, state)
+
+
+def resolution(game, refined):
+    zero = start(game, seed=0)
+    # docs/seeded-checks.md reports Fe mass fraction at the buried point 307.
+    reading = site(game, zero, [1_947_391.275, 649_130.425, 278_198.754])
+    assert int(reading["point"]) == 307 and abs(reading["ironMassPercent"] / 100 - 0.300205381) <= 5.01e-10
+    game.reject("game_start_planet", **configuration(count=0))
+    game.reject("game_run_to", targetStep=9)
+    assert sample(game.call("game_get_state")) == sample(zero)
+    state = start(game, refinement=0, count=16, target=5)
+    assert state["ageYears"] == "1427500000", state
+    site(game, state)
+    if refined:
+        state = start(game, refinement=2, target=5)
+        reading = site(game, state)
+        assert int(reading["point"]) == 1615 and abs(reading["depthMeters"] - 2_399_006.789) <= 0.000501
+        assert abs(reading["ironMassPercent"] - 29.983704) <= 0.000000501
+        capture(game, state, "42-5-refined")
