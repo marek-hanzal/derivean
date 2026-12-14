@@ -53,10 +53,12 @@ its state and check its run, revision, exact clock and view against the query.
   including the section axes and center.
   Reenter at the exact original site. Compare readings and voxel identity against
   the first visit and after restoring the archived sample in a new process.
-- Compare a run with no local visits, a run visiting the equatorial site then
-  the pole, and a run in the opposite order. Compare serialized physical state
-  at the visit boundary and at subsequent confirmed boundaries. Exercise local
-  terrain in Day Time and compare the result of an explicit next interval. The
+- Compare a run with no local visits and both visit orders. Save the forward
+  run after the equatorial visit at k = 5, then finish the route. In a fresh
+  process, load that save, visit the pole and return to the equatorial site.
+  Compare the serialized physical state immediately after reopening, after
+  the route, at k = 6, on entering Day Time and after the first 1/128 s interval.
+  Compare the local visits at k = 5 and in Day Time. The
   [archive format](planet-archive.md#binary-layout-version-2) defines the byte
   ranges included. Ignore only the process-local writer identity and validate
   the checksum before comparing the payload. Whole-field comparisons in memory,
@@ -64,18 +66,24 @@ its state and check its run, revision, exact clock and view against the query.
   to the independent native tests.
 
 Run the short engine controls with `mise run test-engine`. The independent
-[visit replay](../@app/test/voxel-replay/VisitPlanet.cpp) compares the retained
-planet in memory and all eight texture channels and the identifier for each
-rendered voxel before and after restoring the committed v2 archive. It checks a
+[visit replay](../@app/test/voxel-replay/VoxelVisitTestsMain.cpp) uses one
+Deep Time step. It visits the settled k = 1 partition in both orders and
+restores its v2 archive between the pole and meridian visits. It compares the
+whole in-memory state, a refined owner outside the streamed site, every
+streamed voxel's occupancy, contributions and texture, and the center ray pick. It
+checks the Day Time entry and the first 1/128 s interval against the
+unvisited run. A separate restore starts in Day Time. The runner also checks a
 split crop against its joined crop at both surface sites and compares geometric
 occupancy and component inventories against an exact S01 volume query. A second
 crop straddles the shared interior face of two actual refined children. Both
 children must contribute and the subdivision must create no exposed face there.
 The optical control independently projects each child's S04 state at the same
-exposed area as its parent. A delayed Jolt build must remain bound to its old source across both a change of partition
-and the replacement of the run during restoration. The restored Day Time path
-continues with a different worker count. With both seed and refinement omitted,
-the runner includes both seeds at every supported initial resolution and the
+exposed area as its parent. A delayed Jolt build must remain bound to its old
+source across a change of partition and the replacement of the run during
+restoration. The visit replay uses 1, 2 and 4 workers. The
+[S09g control](adaptive-replay.md#affine-control) reverses work order and
+checks a subsequent transfer that depends on the restored detail. With both
+seed and refinement omitted, the runner includes both seeds at every supported initial resolution and the
 standard resolution at zero mixing amplitude. Add `42 2` to repeat one configuration.
 
 ```sh

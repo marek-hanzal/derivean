@@ -1,5 +1,6 @@
 #include "VisitPlanet.hpp"
 #include "AdaptiveProjection.hpp"
+#include "material-geometry/fn/VolumeGeometry.hpp"
 #include "planet-restart/FieldEvidence.hpp"
 #include "planet-run/RunExpectations.hpp"
 #include "planet-view/fn/PlanetView.hpp"
@@ -149,6 +150,13 @@ void visitPlanet(const std::filesystem::path& directory, const std::shared_ptr<c
     const auto source = voxelStream::sourceFrom(snapshot);
     require(source.has_value(), "visit source is missing the committed S01 or S04 snapshot");
     auto frame = requestView(stream, *source, projection, camera.surfaceMeters, selection);
+    const auto& supports = source->matter->fields->extents;
+    if (supports.size() > snapshot->initialPointCount) {
+        const auto detailRegion = voxelStream::regionContaining(world::volumeCentroid(supports.back()));
+        require(detailRegion &&
+                    !std::ranges::contains(frame->regions, *detailRegion, &voxelStream::RegionEntry::coordinate),
+                "the appended owner probed by the whole-planet replay must remain outside the streamed site");
+    }
     if (visit == Visit::compareAfterZoom) {
         const auto wideProjection = checked(voxelView::project(checked(voxelView::zoom(camera, 1.0 / 16)), 321, 321));
         const auto wideFrame = requestView(stream, *source, wideProjection, camera.surfaceMeters, selection);
