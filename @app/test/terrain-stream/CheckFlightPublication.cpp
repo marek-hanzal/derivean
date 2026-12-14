@@ -3,8 +3,11 @@
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "planet/service/LocalTerrainControl.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
+#include "terrain-detail/TerrainControls.hpp"
 #include "voxel-control/IronMatter.hpp"
+#include "voxel-render/schema/FlightTerrain.hpp"
 #include <chrono>
+#include <numbers>
 #include <thread>
 
 namespace derivean::application::test {
@@ -14,17 +17,18 @@ using engine::test::require;
 namespace control = engine::test::voxelControl;
 constexpr SDL_Rect viewport{4, 5, 1440, 900};
 
-LocalTerrainControl::Snapshot sample() {
+LocalTerrainControl::Snapshot sample(std::uint64_t revision = 1, double temperatureKelvin = 1000,
+                                     std::uint64_t runIdentity = 516) {
     auto points = control::slope();
-    control::assignIron(points, 1000);
-    const auto matter = control::commit(points);
-    const auto column = control::ironColumn(matter);
+    engine::test::terrainChecks::addBox(points, {512, 0, 0}, {520, 8, 8});
+    const auto source = engine::test::terrainChecks::makeSource(std::move(points), revision, temperatureKelvin);
     using Sample = engine::seededPlanet::Store::Sample;
-    auto committed =
-        std::make_shared<const Sample>(Sample{matter, simulation::time::deepTimeBoundary(0, 8).value(), {}});
+    auto committed = std::make_shared<const Sample>(Sample{source.matter, source.revision.time, {}});
     return std::make_shared<const engine::planetRun::Snapshot>(
-        516, std::move(committed), engine::planetRun::MaterialColumn::States(column->begin(), column->end()),
-        simulation::gravity::GravityMechanics{}, std::vector<std::size_t>(points.size()), world::SurfaceReference{});
+        runIdentity, std::move(committed),
+        engine::planetRun::MaterialColumn::States(source.material->begin(), source.material->end()),
+        simulation::gravity::GravityMechanics{}, std::vector<std::size_t>(source.material->size()),
+        world::SurfaceReference{});
 }
 
 LocalTerrainControl::Frame settle(LocalTerrainControl& terrain, const LocalTerrainControl::Snapshot& snapshot,
@@ -35,10 +39,10 @@ LocalTerrainControl::Frame settle(LocalTerrainControl& terrain, const LocalTerra
         const auto frame = terrain.frame();
         require(frame && frame->error.empty(), frame ? frame->error : "missing flight terrain publication");
         if (frame->phase == LocalTerrainPhase::ready) {
-            require(frame->flight && !frame->projection && frame->terrain && frame->terrain->collision &&
-                        frame->appearance &&
+            require(frame->flight && !frame->projection && frame->flightTerrain &&
+                        frame->flightTerrain->native == frame->appearance &&
                         frame->flight->revision == engine::planetRun::describeRevision(*frame->snapshot) &&
-                        frame->snapshot == snapshot && frame->terrain->source.revision == frame->flight->revision &&
+                        frame->snapshot == snapshot && frame->flightTerrain->revision == frame->flight->revision &&
                         frame->flight->eyeMeters == camera.eyeMeters,
                     "published flight terrain mixes revisions or camera modes");
             return frame;
@@ -57,10 +61,10 @@ void checkFlightPublication() {
     engine::camera::FlightState camera{{0, -1, 1}, {1, 0, 0}, {0, 0, 1}};
     const auto first = settle(terrain, snapshot, camera);
     camera.eyeMeters.coordinateX += 0.125;
-    terrain.update(snapshot, viewport, camera);
-    const auto moved = terrain.frame();
-    require(moved && moved->flight && moved->flight->eyeMeters == camera.eyeMeters &&
-                moved->terrain == first->terrain && moved->appearance == first->appearance &&
+    const auto moved = settle(terrain, snapshot, camera);
+    require(first->appearance && first->terrain && first->terrain->collision && moved && moved->flight &&
+                moved->flight->eyeMeters == camera.eyeMeters && moved->terrain == first->terrain &&
+                moved->appearance == first->appearance &&
                 moved->flight->viewport == engine::camera::FlightViewport{4, 5, 1440, 900},
             "motion within native coverage rebuilt products or retained the previous camera");
     camera.eyeMeters.coordinateX += 10;
@@ -74,8 +78,32 @@ void checkFlightPublication() {
                 waiting->snapshot == moved->snapshot,
             "flight fallback after a 10 m jump and resize must use the covered eye and viewport (2,3,640,480)");
     const auto arrived = settle(terrain, snapshot, camera);
-    require(arrived->terrain != first->terrain && arrived->appearance != first->appearance,
+    require(!arrived->terrain && !arrived->appearance && arrived->flightTerrain,
             "new native viewport retained the old region products");
+    camera.eyeMeters = {256, 0, 1024};
+    camera.pitchRadians = -std::numbers::pi / 2;
+    const auto distant = settle(terrain, snapshot, camera);
+    require(!distant->terrain && distant->flightTerrain->regions.size() == 2,
+            "distant-only appearance lost exterior coverage");
+    const auto repeated = settle(terrain, snapshot, camera);
+    require(repeated == distant, "paused image was republished");
+    const auto next = sample(2);
+    const auto unchanged = settle(terrain, next, camera);
+    require(unchanged->flightTerrain->regions == distant->flightTerrain->regions,
+            "confirmed unchanged material lost shared exterior products");
+    const auto hot = settle(terrain, sample(3, 2400), camera);
+    require(hot->flightTerrain->regions.size() == 2 &&
+                hot->flightTerrain->regions.front() != distant->flightTerrain->regions.front() &&
+                hot->flightTerrain->regions.front()->triangles.front().material.emissionAndGloss !=
+                    distant->flightTerrain->regions.front()->triangles.front().material.emissionAndGloss,
+            "temperature change at a stationary eye retained old emission");
+    const auto replacement = sample(1, 1000, 517);
+    terrain.update(replacement, viewport, camera);
+    require(terrain.frame() && terrain.frame()->snapshot == replacement && !terrain.frame()->flightTerrain,
+            "new run drew previous appearance");
+    const auto restored = settle(terrain, replacement, camera);
+    require(restored->flightTerrain->regions.front() != distant->flightTerrain->regions.front(),
+            "old run survived restoration at the same revision");
     terrain.reset();
     require(!terrain.frame(), "reset retained an earlier flight frame");
 }

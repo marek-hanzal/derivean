@@ -15,7 +15,8 @@ struct Projection;
 
 namespace derivean::render {
 struct VoxelTerrain;
-}
+struct FlightTerrain;
+} // namespace derivean::render
 
 namespace derivean::application {
 enum class LocalTerrainPhase { pending, ready, stale, failed };
@@ -35,6 +36,7 @@ struct LocalTerrainFrame {
     std::shared_ptr<const engine::voxelStream::Frame> terrain;
     std::shared_ptr<const engine::voxelView::Projection> projection;
     std::optional<engine::camera::FlightView> flight;
+    std::shared_ptr<const render::FlightTerrain> flightTerrain;
     std::optional<engine::voxelCollision::CollisionContact> selection;
     std::optional<engine::planetView::Reading> reading;
     std::string error;

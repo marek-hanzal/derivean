@@ -8,7 +8,6 @@
 #include <chrono>
 #include <cstdio>
 #include <numbers>
-#include <numeric>
 #include <thread>
 
 namespace derivean::engine::test {
@@ -87,14 +86,7 @@ void checkScene(const Frame& frame, int offset, bool present) {
 } // namespace
 
 void checkDistantSequence() {
-    TerrainStream stream(terrainDetail::buildCoverage,
-                         [](const terrainDetail::Coverage& coverage, const camera::FlightView&,
-                            std::span<const voxelStream::RegionCoordinate>) {
-                             terrainDetail::Selection result;
-                             result.visibleRegions.resize(coverage.regions.size());
-                             std::iota(result.visibleRegions.begin(), result.visibleRegions.end(), 0);
-                             return result;
-                         });
+    TerrainStream stream;
     std::uint64_t revision = 0;
     for (const bool widespread : {false, true}) {
         std::size_t reused = 0, peak = 0;
