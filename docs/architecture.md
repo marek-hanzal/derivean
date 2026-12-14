@@ -77,6 +77,12 @@ The [mesh builder](hydrostatic-geometry.md) partitions each converged shell’s 
 
 The radial solution is a diagnostic after handoff. Transfers, time changes and [section reads](hydrostatic-rendering.md) use the committed 3D inventory. They cannot restore the starting shells. The [independent integration](hydrostatic-reference.md), [spatial checks](hydrostatic-spatial.md) and [laboratory comparisons](hydrostatic-evidence.md) use test inputs. The desktop still has no planet.
 
+### Initial mixing
+
+[`seededPlanet::initializePlanet`](seeded-graph.md) in `@engine` extends the [dry scenario](initial-graph.md) within one step-zero initialization. The verified S07 projection on the selected grid stays private. In `@simulation`, the seed, dimensionless amplitude and length in metres control [regional proposals](seeded-region.md) only. Zero amplitude preserves the S07 control. The [paired exchange](seeded-exchange.md) trades equal masses of Fe and Mg₂SiO₄ with their original component energies. Each occupied tetrahedron keeps its mass, geometry and zero momentum. The [evidence and limits](seeded-evidence.md) distinguish the game assumptions from the material laws.
+
+Check the [material balances](seeded-matter.md), recover each final equilibrium and verify gravity against the source before publishing matter and time together. Pressure can change. Do not restore hydrostatic balance after exchange. Failure leaves the previous sample intact. The initialization result retains the scenario, resolution, settings and algorithm version for reproduction. [Continuation](seeded-replay.md) consumes the published sample alone. Neither subsequent steps nor [display](seeded-display.md) generate regions again. See the [seed and resolution comparisons](seeded-checks.md).
+
 ### Compiled calculation graph
 
 [`CompileGraph.hpp`](../@simulation/src/calculation-graph/fn/CompileGraph.hpp) exposes `derivean::simulation::graph`. A `Graph<Entries...>` is a C++ type. Constant evaluation checks every declaration before exposing `Graph::plan`. It holds the same immutable wiring for Deep Time and Day Time. Runtime areas, material points, work items, revisions, interval choices and scratch values stay outside the plan. The CPU and section targets supply the current graphs. No control calculation runs in the desktop.

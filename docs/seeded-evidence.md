@@ -1,0 +1,193 @@
+# Incomplete mixing at year zero
+
+[S08](https://github.com/marek-hanzal/derivean/issues/472) allows points
+at the same depth in a hot planet to start with different compositions.
+The [S07 scenario](initial-planet.md) supplies the whole inventory.
+The seed selects the regions and amounts for paired exchanges. The component
+energies travel with those masses.
+
+## What survives a giant impact
+
+[Deng et al. (2019)](credits.md#initial-mixing) model two **differentiated**
+bodies, each with a 30% iron core and 70% dunite mantle by mass. Their
+meshless finite mass calculations use ANEOS/M-ANEOS. The initial surface is
+near 2000 K. Table 1 evaluates the outcomes at least 40 hours after impact.
+
+| Run | Collision | Impact speed / escape speed | Fraction of upper mantle silicate from the target |
+| ---: | --- | ---: | ---: |
+| 5 | Canonical | 1.00 | 0.81 |
+| 13 | Hit and run | 1.20 | 0.79 |
+
+[Figure 1b](https://arxiv.org/pdf/1904.02407v1#page=18) cuts through run 13.
+Panels c and d average over spherical shells in both runs. The target fraction
+falls towards the surface as more impactor silicate remains in the outer mantle.
+The entropy rise near an enclosed mass of 0.7 M⊕ corresponds by mass to
+roughly 1000 km depth in today's mantle (p. 4). That depth locates a radial
+transition. The fractions above identify the parent body of the silicate.
+Neither quantity gives a lateral length or a metallic Fe mass fraction.
+
+Extended Data Fig. 2 compares run 13 at about 500,000 and two million
+particles. The authors report similar composition profiles and greater
+pressure fluctuations and core melting at lower resolution. This checks one
+calculation. There are no experimental error bars for the lateral contrast
+of dispersed Fe in our [dry, unsegregated body](initial-evidence.md).
+We take only the possibility of incomplete mixing from this study.
+
+## Reproducible choices
+
+[Salmon et al. (2011)](credits.md#initial-mixing), equations 2–3, replace a
+sequence of state updates with a direct evaluation, first `xₙ = b(n)` and
+then `xₙ = bₖ(n)`. Section 5.1 permits counters built from stable application
+identities. The [region, purpose, attempt and version](seeded-region.md)
+identify a draw independently of the worker evaluating it. The seed supplies
+the 64-bit key. Philox4×32-10 permutes the 128-bit counter in ten rounds
+for that key. The one-to-one property applies to entire blocks at fixed key.
+Individual words can repeat.
+
+The [Random123 reference](credits.md#initial-mixing) checks the four output
+words in order for all bits clear, all bits set and a nonuniform counter and key
+from the hexadecimal digits of π. An exact match checks the integer mapping.
+It cannot establish spatial isotropy, repeatability of floating-point sums
+or physical accuracy.
+
+## Choosing the perturbation
+
+The [regional settings](seeded-region.md) are game choices. We want several
+distinguishable areas at the selected resolution with a small disturbance
+to the [original pressure profile](initial-planet.md). No observations set
+the number of regions, their size, the reduction towards the free surface
+or the exchange strength.
+
+The [four-shell control](initial-graph.md#default-graph-and-sensitivity) has
+800 tetrahedra and occupied volume V = 1.04519 × 10²¹ m³. Its equal-volume
+radius is 6296 km and the side of a cube of mean point volume is
+`(V/800)^(1/3)` = 1093 km. The default support radius L = 3000 km lies
+between these scales, about 2.74 such cube sides or 0.48 radii.
+
+For one isolated center at distance d ≤ L, write `h = (1 − (d/L)²)²`.
+Before averaging and depth weighting, the magnitude `h/(1 + h)` peaks at
+1/2. It falls to 1/4 at `d = L √(1 − 1/√3)`, about 1950 km at the default.
+Doubling L doubles that distance. In the actual body 64 contributions can
+reinforce or cancel. The [four-point rule](credits.md#initial-mixing) of
+Hammer, Marlowe and Stroud samples their combined weight within each
+tetrahedron. It can miss narrow regions. The spatial scale of the final
+composition must be measured independently.
+
+At amplitude 0.01 a point can offer at most 1% of its available donor
+component. For S07's 30/70 mixture this bounds the Fe change between
+−0.30 and +0.70 percentage points before rounding. This keeps both components
+present and gives a smaller perturbation than the [one percentage point
+composition control](initial-graph.md#default-graph-and-sensitivity).
+That control changes the whole inventory and recomputes the geometry.
+Its pressure margin cannot certify a local exchange at fixed volume.
+
+Keep the seed, grid and L fixed and halve a nonzero amplitude. In exact
+arithmetic every offer halves. The ratio of the two totals stays fixed,
+so each point's Fe change halves and the mass-weighted variance of the Fe
+fraction in an initially homogeneous shell falls by a factor of four.
+Equilibrium pressure, temperature and phase shares can respond nonlinearly.
+Repeat with the original amplitude and a different L. Compare the
+[measured composition differences](seeded-checks.md) at the same locations
+and over separation in metres. Broader support changes overlap and the
+relative amounts available on each side. It need not increase variance.
+
+### Sensitivity to volume averaging
+
+An independent calculation of the proposals at `cb936f31` isolates the
+four-point approximation. Use seed 42, amplitude 0.01 and the four S07
+densities from the [volume check](#a-volume-check-independent-of-the-seed).
+Reconstruct each shell volume as `M Δq / ρ` and use the [80-face partition](hydrostatic-geometry.md#partition).
+Keep these 800 points, their masses, depth factors and region centers fixed.
+
+1. Split each tetrahedron at the midpoint of its longest edge, keeping
+   the other two vertices. Repeat on each child D times. For ties within
+   10⁻¹² relative length, take the first edge in vertex index order to
+   suppress roundoff differences. Each child inherits the vertex order
+   with one endpoint replaced by the midpoint.
+2. Average the regional weight over all `4 × 2ᴰ` equally weighted samples
+   per original point. Form both lists of offers. Scale the larger total
+   down proportionally to match the smaller. Each point offers only one
+   component, so its Fe fraction change xᴰ is the resulting offer divided
+   by point mass, negative for Fe donors. This bypasses pair matching.
+3. Use `R(y) = √(Σ mᵢ yᵢ² / Σ mᵢ)` across the original points. All entries
+   below are dimensionless Fe mass fractions. D = 0 uses the original rule.
+
+| L (km) | R(x⁰) | R(x⁰ − x⁸) | R(x⁶ − x⁸) |
+| ---: | ---: | ---: | ---: |
+| 1500 | 2.440 × 10⁻⁴ | 2.002 × 10⁻⁵ | 2.536 × 10⁻⁷ |
+| 3000 | 2.784 × 10⁻⁴ | 5.127 × 10⁻⁶ | 5.378 × 10⁻⁸ |
+| 6000 | 1.376 × 10⁻⁴ | 2.615 × 10⁻⁷ | 3.618 × 10⁻⁹ |
+
+At 3000 km the difference from the refined estimate is 1.84% of the
+composition signal. Halving L raises that ratio to 8.20%. Doubling L
+reduces it to 0.19% but roughly halves the signal. This tradeoff motivates
+the default on this grid. The last column checks the reference resolution.
+It gives no rigorous error bound. This comparison tests spatial sampling
+alone, before rounding, energy transfer or material recovery.
+
+## Why two points can respond differently
+
+[Benjelloun, §4, equations 22–23](credits.md#equilibrium-of-condensed-mixtures)
+give additive volume and internal energy for immiscible constituents in
+equilibrium at fixed composition. Use these relations separately at each
+endpoint of the construction. They supply no transport law between endpoints.
+
+Consider two points initially at the same pressure, temperature and phase
+shares in one [S07 shell](hydrostatic-geometry.md). Let A trade δm kg of
+Fe for the same mass of silicate from B. Write u in J/kg and v in m³/kg
+for the source component properties, including both phases. If A kept the
+old pressure, temperature and phase shares, its new mixture would require
+
+```text
+ΔU = δm (u_silicate − u_Fe)    J
+ΔV = δm (v_silicate − v_Fe)    m³
+```
+
+The exchange delivers exactly this energy change in real arithmetic. The
+occupied volume stays fixed. When the two specific volumes differ, the old
+state cannot satisfy both constraints. For sources at different depths even
+the incoming specific energy can differ from its local counterpart.
+[S04 recovery](mixture.md#recovering-pressure-and-temperature) determines
+pressure, temperature and phase shares from the resulting kilograms, joules
+and volume. The original entropy constraint ends with the S07 construction.
+
+Adding a constant c to every specific energy of one component changes each
+point's stored energy by c times its kilograms of that component. Transferring
+the same offset with the component preserves this identity after exchange.
+This is why a local change in signed joules alone cannot diagnose heating.
+
+### A volume check independent of the seed
+
+At `21698ff3`, run `mise run test` followed by
+`.out/simulation/simulation-tests --only initialPlanet --verbose`. Take
+the [default four-shell samples](../@simulation/test/initial-planet/Profile.cpp)
+at enclosed mass fraction q. Sum each component's two reported volume
+fractions to get φ. For component mass fraction w and point density ρ,
+`v = φ/(ρ w)`. The table shows the innermost and outermost samples.
+
+| q | ρ (kg/m³) | φ for Fe | v for Fe (cm³/kg) | v for silicate (cm³/kg) |
+| ---: | ---: | ---: | ---: | ---: |
+| 0.0078125 | 6106.63 | 0.167707 | 91.54 | 194.70 |
+| 0.7109375 | 4423.80 | 0.164800 | 124.18 | 269.71 |
+
+Replacing 1 g of Fe per kg of mixture with silicate from the same shell
+would require an extra 0.103 and 0.146 cm³ per kg respectively at the
+old state. Reversing the exchange reverses the sign. This unit perturbation
+illustrates the volume constraint using S04 properties. It specifies no
+exchange amplitude or measured material uncertainty.
+
+## Consequences for terrain
+
+The exchange leaves the mass distribution, density, gravity and surface
+geometry unchanged to numerical precision. A pressure difference can disturb
+the initial mechanical balance even when both points remain at rest. The
+temperature and phase response belongs to the actual material. A section
+can expose an interior difference that the opaque surface hides.
+
+The [material limits](initial-evidence.md#where-the-material-laws-apply)
+still apply to every occupied point, including the outermost ones. No
+vacuum face supplies a sample. Passing recovery on a coarse grid gives no
+guarantee for the unresolved surface layer. The initial distribution also
+gives no prediction of melt persistence, later displacement or relief.
+After initialization only the published matter can carry these differences
+into the physical evolution.
