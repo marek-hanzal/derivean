@@ -140,8 +140,8 @@ struct Bindings {
 struct IncompleteBindings : Bindings {
     using SpatialFieldProjection = execution::SpatialFieldProjectionFor<Graph, IncompleteBindings>;
 
-    void preparePublication(const world::MatterView&, const world::MatterView&,
-                            execution::ExecutionCounts&) const = delete;
+  private:
+    using Bindings::preparePublication;
 };
 
 struct InheritedBindings : Bindings {};
