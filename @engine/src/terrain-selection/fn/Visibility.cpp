@@ -82,6 +82,14 @@ std::vector<world::Vector3Double> detailPolygon(const Visibility& view, const Tr
     for (const auto vertex : triangle.cornersMeters) {
         polygon.push_back(world::subtractVectors(vertex, view.eyeMeters));
     }
+    return clipForSelection(std::move(polygon), planes);
+}
+
+std::vector<world::Vector3Double> clipForSelection(std::vector<world::Vector3Double> polygon,
+                                                   std::span<const VisibilityPlane> planes) {
+    if (polygon.empty()) {
+        return {};
+    }
     std::vector<world::Vector3Double> next;
     next.reserve(9);
     for (const auto& plane : planes) {

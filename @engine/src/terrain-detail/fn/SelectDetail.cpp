@@ -1,5 +1,6 @@
 #include "terrain-detail/fn/SelectDetail.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "terrain-selection/fn/SurfaceRequests.hpp"
 #include "terrain-selection/fn/Visibility.hpp"
 #include "voxel-grid/constant/VoxelScale.hpp"
 #include "voxel-stream/fn/RegionCoordinates.hpp"
@@ -102,6 +103,7 @@ std::expected<Selection, std::string> selectDetail(
             if (polygon.empty()) {
                 continue;
             }
+            requestSurfaceTiles(result, *projection, polygon);
             const auto candidate = nearest(polygon, triangle.outward, target);
             const auto distance = world::computeVectorLengthSquared(world::subtractVectors(candidate, target));
             if (distance < closest) {
@@ -110,6 +112,7 @@ std::expected<Selection, std::string> selectDetail(
             }
         }
     }
+    prioritizeTiles(result, view.eyeMeters);
     if (std::isfinite(closest)) {
         auto window = nativeWindow(focus, previousNativeRegions);
         if (!window) {

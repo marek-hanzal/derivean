@@ -22,6 +22,9 @@ void checkSelection() {
                 close.nativeRegions.size() <= voxelStream::maximumRequestedRegions &&
                 std::ranges::contains(close.nativeRegions, voxelStream::RegionCoordinate{-1, -1, -1}),
             "wrong near region or frustum rejected visible surface");
+    require(!close.surfaceTiles.empty() && !close.surfaceTileBudgetExceeded &&
+                std::ranges::contains(close.surfaceTiles, voxelGrid::VoxelIndex{-32, -32, -32}),
+            "missing surface tile across signed origin");
     const auto pixelShift = [&](const camera::FlightView& projection, double edge) {
         const auto first = camera::clipPosition(projection, {0, 0, 0});
         const auto second = camera::clipPosition(projection, {edge, 0, 0});
@@ -31,7 +34,8 @@ void checkSelection() {
     compare(pixelShift(view, 0.125), close.focalLengthPixels * 0.125 / 1.5, "projected native edge [px]", 1e-12);
     view.originMeters = {-6371000, 1234, 6371000};
     const auto rebased = checked(terrainDetail::selectDetail(coverage, view));
-    require(close.visibleRegions == rebased.visibleRegions && close.nativeRegions == rebased.nativeRegions,
+    require(close.visibleRegions == rebased.visibleRegions && close.nativeRegions == rebased.nativeRegions &&
+                close.surfaceTiles == rebased.surfaceTiles,
             "rebasing changed global selection");
     view.eyeMeters.coordinateX = -0.01;
     const auto retained = checked(terrainDetail::selectDetail(coverage, view, close.nativeRegions));
@@ -55,7 +59,8 @@ void checkSelection() {
     require(!checked(terrainDetail::selectDetail(coverage, view)).nativeRegions.empty(), "drawable resolution ignored");
     view = project(500000);
     const auto orbit = checked(terrainDetail::selectDetail(coverage, view));
-    require(orbit.visibleRegions.size() == coverage.regions.size() && orbit.nativeRegions.empty(),
+    require(orbit.visibleRegions.size() == coverage.regions.size() && orbit.nativeRegions.empty() &&
+                orbit.surfaceTiles.empty(),
             "orbit lost distant exterior or expanded subpixel voxels");
     view.forward.coordinateZ = 1;
     require(checked(terrainDetail::selectDetail(coverage, view)).visibleRegions.empty(), "behind-eye terrain selected");

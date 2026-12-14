@@ -13,5 +13,6 @@ struct Selection {
     double focalLengthPixels = 0;
     // Ordered global lower corners of 32³ display tiles, including the native collision window.
     std::vector<voxelGrid::VoxelIndex> surfaceTiles{};
+    bool surfaceTileBudgetExceeded = false;
 };
 } // namespace derivean::engine::terrainDetail
