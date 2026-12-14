@@ -1,10 +1,10 @@
 #include "planet-motion/fn/AdvanceMotion.hpp"
 #include "material-geometry/fn/RoundRational.hpp"
+#include "motion-balance/fn/AccumulateMotionWork.hpp"
 #include "planet-motion-stage/fn/AdvanceMotionStage.hpp"
 #include "planet-motion-stage/fn/EvaluateStage.hpp"
 #include "planet-motion-stage/fn/StepResolution.hpp"
 #include "planet-motion/fn/CheckMotionBalance.hpp"
-#include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
 #include <stdexcept>
 
@@ -16,22 +16,19 @@ MotionResult finish(MotionStage&& stage, MotionReport&& report) {
             std::move(report)};
 }
 
-void includeTrial(MotionReport& report, const MotionStepTrial& trial, double seconds) {
+std::expected<void, MotionError> includeTrial(MotionReport& report, std::span<MotionWork> roundoff,
+                                              const MotionStepTrial& trial, double seconds, bool last) {
     for (std::size_t point = 0; point < report.work.size(); ++point) {
-        auto& accumulated = report.work[point];
-        const auto& addition = trial.work[point];
-        accumulated.pressureWorkJoules += addition.pressureWorkJoules;
-        accumulated.gravityWorkJoules += addition.gravityWorkJoules;
-        accumulated.pressureImpulseKilogramMetersPerSecond = addVectors(
-            accumulated.pressureImpulseKilogramMetersPerSecond, addition.pressureImpulseKilogramMetersPerSecond);
-        accumulated.gravityImpulseKilogramMetersPerSecond = addVectors(
-            accumulated.gravityImpulseKilogramMetersPerSecond, addition.gravityImpulseKilogramMetersPerSecond);
+        if (!detail::accumulateMotionWork(report.work[point], roundoff[point], trial.work[point], last)) {
+            return std::unexpected(MotionError{"unrepresentable motion work or impulse", point, report.elapsedSeconds});
+        }
     }
     report.shortestSubstepSeconds = report.substeps ? std::min(report.shortestSubstepSeconds, seconds) : seconds;
     report.longestSubstepSeconds = std::max(report.longestSubstepSeconds, seconds);
     report.maximumRelativeError = std::max(report.maximumRelativeError, trial.relativeError);
     report.balance = trial.balance;
     ++report.substeps;
+    return {};
 }
 
 std::expected<double, MotionError> chooseDuration(const MotionStage& stage, double remaining, MotionLimits limits,
@@ -73,6 +70,7 @@ std::expected<MotionResult, MotionError> advanceMotion(const world::MatterView& 
     }
     const auto initial = stage->gravity.mechanics;
     report.work.resize(start->fields->extents.size());
+    std::vector<MotionWork> roundoff(report.work.size());
     std::optional<MotionError> materialLimit;
     // As in S03, retain exact interval boundaries and round a duration only when passing it to the law.
     // Rounding a running sum could credit a short impact with a full spacing of the accumulated time.
@@ -94,7 +92,9 @@ std::expected<MotionResult, MotionError> advanceMotion(const world::MatterView& 
             }
             auto trial = advanceMotionStage(*stage, revision, *seconds, material, cancellation, limits);
             if (trial) {
-                includeTrial(report, *trial, *seconds);
+                if (auto added = includeTrial(report, roundoff, *trial, *seconds, *seconds == remaining); !added) {
+                    return std::unexpected(added.error());
+                }
                 if (*seconds == remaining) {
                     uncovered = 0;
                 } else {
