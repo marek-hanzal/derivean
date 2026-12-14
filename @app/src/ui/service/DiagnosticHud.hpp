@@ -83,7 +83,7 @@ class DiagnosticHud final : public Rml::EventListener {
     void updateLayout();
     void updateFeedback();
     void requestStorage(engine::planetStorage::OperationKind kind);
-    void updateStorage(const PlanetFrame& frame);
+    void updateStorage(const PlanetFrame& frame, bool runChanged);
     void updateStorageButtons(bool pending);
     void handleKeyboard(const SDL_KeyboardEvent& event);
     void handlePointer(const SDL_Event& event);

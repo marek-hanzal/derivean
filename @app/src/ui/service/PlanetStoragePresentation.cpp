@@ -14,12 +14,14 @@ void showStorageNotice(Rml::ElementDocument& document, const std::string& messag
     show(document, "storageNotice", !message.empty());
 }
 
-std::string pendingMessage(OperationKind kind) {
-    return kind == OperationKind::save ? "Saving planet…" : "Loading planet…";
+std::string pendingMessage(OperationKind kind, bool previousPlanet = false) {
+    return std::format("{} {}…", kind == OperationKind::save ? "Saving" : "Loading",
+                       previousPlanet ? "previous planet" : "planet");
 }
 
-std::string failureMessage(OperationKind kind, std::string_view error) {
-    return std::format("Could not {} planet. {}", kind == OperationKind::save ? "save" : "load", error);
+std::string failureMessage(OperationKind kind, std::string_view error, bool previousPlanet = false) {
+    return std::format("Could not {} {}. {}", kind == OperationKind::save ? "save" : "load",
+                       previousPlanet ? "previous planet" : "planet", error);
 }
 } // namespace
 
@@ -44,7 +46,7 @@ void DiagnosticHud::requestStorage(OperationKind kind) {
     showStorageNotice(*document_, pendingMessage(kind));
 }
 
-void DiagnosticHud::updateStorage(const PlanetFrame& frame) {
+void DiagnosticHud::updateStorage(const PlanetFrame& frame, bool runChanged) {
     if (!interactive_) {
         return;
     }
@@ -58,26 +60,34 @@ void DiagnosticHud::updateStorage(const PlanetFrame& frame) {
         return;
     }
     const auto state = std::pair{operation->number, operation->phase};
-    if (displayedStorageState_ == state) {
+    if (!runChanged && displayedStorageState_ == state) {
         return;
     }
     displayedStorageState_ = state;
+    const bool saving = operation->kind == OperationKind::save;
+    const bool previousPlanet =
+        saving && operation->revision && operation->revision->runIdentity != frame.status.runIdentity;
     switch (operation->phase) {
     case OperationPhase::pending:
-        showStorageNotice(*document_, pendingMessage(operation->kind));
+        showStorageNotice(*document_, pendingMessage(operation->kind, previousPlanet));
         break;
     case OperationPhase::failed:
-        showStorageNotice(*document_, failureMessage(operation->kind, operation->error), true);
+        showStorageNotice(*document_, failureMessage(operation->kind, operation->error, previousPlanet), true);
         break;
     case OperationPhase::succeeded: {
-        const auto action = operation->kind == OperationKind::save ? "Saved" : "Loaded";
+        if (!saving && frame.status.origin != operation->revision) {
+            showStorageNotice(*document_, "");
+            break;
+        }
+        const auto action = saving ? "Saved" : "Loaded";
         if (!operation->revision) {
             showStorageNotice(*document_, std::format("{} planet", action));
             break;
         }
         const auto& boundary = *operation->revision;
         const auto mode = boundary.time.mode == simulation::time::TimeMode::DeepTime ? "Deep Time" : "Day Time";
-        showStorageNotice(*document_, std::format("{} step {} / {} · {} · Revision {}", action, boundary.time.step,
+        const auto summary = previousPlanet ? "Saved previous planet · Step" : saving ? "Saved step" : "Loaded step";
+        showStorageNotice(*document_, std::format("{} {} / {} · {} · Revision {}", summary, boundary.time.step,
                                                   boundary.time.stepCount, mode, boundary.revision));
         break;
     }

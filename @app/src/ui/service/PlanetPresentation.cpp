@@ -164,7 +164,8 @@ void DiagnosticHud::updateFeedback() {
 
 void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
     const auto& status = frame.status;
-    if (displayedRun_ != status.runIdentity) {
+    const bool runChanged = displayedRun_ != status.runIdentity;
+    if (runChanged) {
         displayedRun_ = status.runIdentity;
         displayedTarget_.reset();
         field(*document_, "depth").SetValue("");
@@ -183,7 +184,7 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         globeAvailable_ = available;
         updateLayout();
     }
-    updateStorage(frame);
+    updateStorage(frame, runChanged);
     if (!displayedRun_) {
         return;
     }

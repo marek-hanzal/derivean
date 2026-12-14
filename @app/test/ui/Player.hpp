@@ -4,6 +4,7 @@
 #include "planet/service/PlanetControl.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/service/DiagnosticHud.hpp"
+#include <RmlUi/Core/Core.h>
 #include <format>
 #include <stdexcept>
 
@@ -124,5 +125,19 @@ struct Player {
         throw std::runtime_error(std::format("timed out waiting for step {}", step));
     }
 };
+
+template <typename Check>
+void withDesktopPlayer(render::device::GraphicsDevice& graphics, const input::DesktopEventQueue& events, Check check) {
+    PlanetControl planet;
+    ui::DiagnosticHud desktop;
+    constexpr unsigned width = 1440, height = 900, scale = 2;
+    require(desktop.initialize(graphics, width * scale, height * scale, scale, false, true), "desktop initialization");
+    desktop.bindPlanet(planet);
+    auto* context = Rml::GetContext("derivean-diagnostics-overlay");
+    require(context && context->GetDocument(0), "missing RmlUi document");
+    Player player{desktop, planet, *context->GetDocument(0), events, SDL_GetWindowID(graphics.windowHandle())};
+    player.size(width, height, scale);
+    check(player);
+}
 
 } // namespace derivean::application::test

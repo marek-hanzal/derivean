@@ -1,4 +1,5 @@
 #include "ui/PlanetStoragePresentationTests.hpp"
+#include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "ui/Player.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
@@ -36,7 +37,21 @@ void checkStorageWithoutPlanet(const Player& player) {
                 notice.IsVisible(true) && notice.IsClassSet("error") &&
                 notice.GetInnerRML().contains("&lt;missing&gt;"),
             "failed load hid the setup form, valid retry, or escaped error");
-    player.update();
+
+    using namespace engine::planetRun;
+    const Configuration configuration{43, 0, 8, 0};
+    engine::WorkQueue workers;
+    const auto snapshot = PlanetModel::initialize(configuration, 7, {}, workers).value();
+    const auto archive = engine::planetRestoration::encode({7, configuration, 0, Phase::paused, {}, snapshot}).value();
+    frame.status = engine::planetRestoration::decode(archive, 1).value();
+    frame.storageOperation = Operation{2, OperationKind::load, OperationPhase::succeeded, frame.status.origin, {}};
+    ui::field(player.document, "seed").SetValue("123");
+    present(player, frame);
+    require(!player.desktop.setupVisible() && ui::readForm(player.document) == configuration &&
+                ui::element(player.document, "identity").GetInnerRML().contains("Seed 43") &&
+                ui::element(player.document, "phase").GetInnerRML() == "Paused" &&
+                notice.GetInnerRML().starts_with("Loaded step 0 / 8 · Deep Time · Revision "),
+            "successful startup load left the opening form active or displayed an incorrect loaded state");
 }
 
 void checkStorageReceipts(const Player& player) {
@@ -65,6 +80,15 @@ void checkStorageReceipts(const Player& player) {
                         bounds.y, notice.GetOffsetWidth(), notice.GetOffsetHeight(), notice.GetScrollHeight(),
                         notice.GetClientHeight()));
 
+    PlanetFrame replacement;
+    replacement.status.runIdentity = frame.status.runIdentity + 1;
+    replacement.status.phase = engine::planetRun::Phase::initializing;
+    replacement.storageOperation = frame.storageOperation;
+    present(player, replacement);
+    require(notice.GetInnerRML() == "Saved previous planet · Step 5 / 8 · Deep Time · Revision 5",
+            "the save receipt appeared to describe the newly created planet");
+    player.update();
+
     player.key(SDLK_N);
     player.update();
     ui::field(player.document, "depth").SetValue("3000");
@@ -87,5 +111,10 @@ void checkStorageReceipts(const Player& player) {
                 ui::element(player.document, "runDetails").GetInnerRML().contains("Run 9 · Revision 17") &&
                 notice.GetInnerRML() == "Loaded step 8 / 8 · Day Time · Revision 17",
             "the load left old setup values or selection, or lost its source boundary");
+
+    replacement.status.runIdentity = frame.status.runIdentity + 1;
+    replacement.storageOperation = frame.storageOperation;
+    present(player, replacement);
+    require(!notice.IsVisible(true), "an earlier load receipt stayed visible on a new planet");
 }
 } // namespace derivean::application::test
