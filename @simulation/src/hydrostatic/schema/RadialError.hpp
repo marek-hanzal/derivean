@@ -12,6 +12,7 @@ struct RadialError {
     double innerMassFraction{};
     double outerMassFraction{1};
     double pressurePascals{};
+    // NaN when the isentropic solve failed before a local temperature was available.
     double temperatureKelvin{};
     RadialDiagnostics diagnostics{};
     std::optional<thermodynamics::ThermodynamicError> materialError{};
