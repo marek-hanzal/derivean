@@ -35,10 +35,14 @@ float3 encodeDisplayColor(float3 radiance, float halfResponse) {
     return select(linear <= 0.0031308, 12.92 * linear, 1.055 * pow(linear, 1.0 / 2.4) - 0.055);
 }
 
+float4 displayVoxel(float3 emitted, float3 reflected) {
+    // Signed observer channels are added before display gamut clipping. The light never modulates emission.
+    const float3 radiance = emitted + reflected;
+    return float4(encodeDisplayColor(radiance, voxelLighting.exposureAndTextureSize.x), 1);
+}
+
 float4 shadeVoxel(float4 diffuseAndRoughness, float4 emissionAndGloss, float3 normal, float3 towardEye) {
     const float3 reflected = sampleReflectedRadiance(diffuseAndRoughness.rgb, diffuseAndRoughness.a,
                                                     emissionAndGloss.a, normal, towardEye);
-    // Signed observer channels are added before display gamut clipping. The light never modulates emission.
-    const float3 radiance = emissionAndGloss.rgb + reflected;
-    return float4(encodeDisplayColor(radiance, voxelLighting.exposureAndTextureSize.x), 1);
+    return displayVoxel(emissionAndGloss.rgb, reflected);
 }
