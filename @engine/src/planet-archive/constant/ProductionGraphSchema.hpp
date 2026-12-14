@@ -2,5 +2,5 @@
 #include "planet-archive/schema/GraphSchema.hpp"
 
 namespace derivean::engine::planetArchive {
-inline constexpr GraphSchema productionGraphSchema{0x5950482d4e414552, 1};
+inline constexpr GraphSchema productionGraphSchema{0x54454E414C505244, 1};
 } // namespace derivean::engine::planetArchive

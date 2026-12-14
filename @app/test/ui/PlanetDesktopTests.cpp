@@ -1,4 +1,5 @@
 #include "ui/PlanetDesktopTests.hpp"
+#include "ui/PlanetStoragePresentationTests.hpp"
 #include "ui/Player.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
@@ -230,10 +231,12 @@ bool verifyPlanetDesktop(render::device::GraphicsDevice& graphics, const input::
         require(context && context->GetDocument(0), "missing RmlUi document");
         Player player{desktop, planet, *context->GetDocument(0), events, SDL_GetWindowID(graphics.windowHandle())};
         player.size(width, height, scale);
+        checkStorageWithoutPlanet(player);
         createPlanet(player);
         checkInputs(player);
         checkSection(player);
         checkTime(player);
+        checkStorageReceipts(player);
         return true;
     } catch (const std::exception& failure) {
         std::fprintf(stderr, "[planet-desktop] %s\n", failure.what());

@@ -37,8 +37,7 @@ Never infer completion from an accepted command, an image, or the passage of wal
 ## Saving and loading
 
 Omit `slot` to use the same default slot as the desktop Save and Load controls.
-A named slot is an isolated save location for MCP. Provide a short ASCII identifier.
-The tools have no path argument.
+Use 1–32 lowercase ASCII letters, digits, hyphens or underscores in a named MCP slot.
 
 An accepted command returns a regular state observation with `storage`, and subsequent
 `game_get_state` observations retain the latest accepted operation. Read `storage.operationId`
@@ -50,6 +49,7 @@ game instance. A single storage operation can be pending at a time.
   of a successful load. It has `runIdentity`, `revision`, `step`, `stepCount`, `timeMode`,
   `elapsedSeconds` and `ageYears` in the same formats as the live sample. For a save,
   wait for `phase: "succeeded"` to confirm that the boundary reached the slot.
+  Success includes the archive size in `byteCount` as a decimal string.
 - A failed operation has an `error` string. Immediate refusals, such as a save without
   a committed planet or another request while storage is busy, are normal tool errors.
   A rejected request leaves the latest accepted operation available.

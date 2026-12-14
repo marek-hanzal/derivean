@@ -129,9 +129,10 @@ class Session:
 
 
 @contextmanager
-def observe(binary, directory, *, window=False, render=True, review=False):
+def observe(binary, directory, *, window=False, render=True, review=False, required_tools=(), environment=None):
     directory.mkdir()
-    environment = None if render else dict(os.environ, SDL_VIDEO_DRIVER="invalid", SDL_GPU_DRIVER="invalid")
+    if not render:
+        environment = dict(environment or os.environ, SDL_VIDEO_DRIVER="invalid", SDL_GPU_DRIVER="invalid")
     started = time.monotonic()
     with game_process(binary, headless=not window, environment=environment) as (process, endpoint):
         instances = invoke({"name": "game_instances"})["structuredContent"]["instances"]
@@ -151,9 +152,11 @@ def observe(binary, directory, *, window=False, render=True, review=False):
                 "game_enter_day_time",
                 "game_advance_day_time",
             }
-            assert required <= tools.keys(), required - tools.keys()
+            missing = (required | set(required_tools)) - tools.keys()
+            assert not missing, missing
             game = Session(client, endpoint, directory, started, review)
-            game.record(instance=endpoint.parent.name, tools=tools)
+            game.metrics.update(instance=endpoint.parent.name, processIdentifier=process.pid)
+            game.record(instance=endpoint.parent.name, processIdentifier=process.pid, tools=tools)
             if render:
                 frame, _, captured = game.capture("startup")
                 game.metrics["startupToImageSeconds"] = captured - started

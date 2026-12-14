@@ -6,8 +6,9 @@
 
 namespace derivean::engine::planetStorage {
 template <class Model>
-StorageController<Model>::StorageController(planetRun::RunController<Model>& run, StorageCodec<State> codec)
-    : run(run), codec(std::move(codec)), worker([this] {
+StorageController<Model>::StorageController(planetRun::RunController<Model>& run, StorageCodec<State> codec,
+                                            PathResolver resolvePath)
+    : run(run), codec(std::move(codec)), resolvePath(std::move(resolvePath)), worker([this] {
           work();
       }) {
 }
@@ -40,20 +41,24 @@ auto StorageController<Model>::requestOperation(std::filesystem::path path, Oper
         return std::unexpected("Planet storage operation number exhausted");
     }
 
-    auto base = run.read();
-    StorageRequest<State> accepted{std::move(path), base.runIdentity, {}};
+    StorageRequest<State> accepted{std::move(path), 0, {}};
     Operation next{operation ? operation->number + 1 : 1, kind, OperationPhase::pending, {}, {}};
     if (kind == OperationKind::save) {
+        auto base = run.read();
         if (!base.snapshot) {
             return std::unexpected("No committed planet to save");
         }
+        accepted.runIdentity = base.runIdentity;
         next.revision = planetRun::describeRevision(*base.snapshot);
         const auto step = next.revision->time.step;
         base.configuration.targetStep = step;
         accepted.saved = planetRun::RunStatus<State>{
             base.runIdentity, base.configuration, step, planetRun::Phase::paused, {}, std::move(base.snapshot)};
-    } else if (base.runIdentity == maximum) {
-        return std::unexpected("Planet run identity exhausted");
+    } else {
+        accepted.runIdentity = run.readIdentity();
+        if (accepted.runIdentity == maximum) {
+            return std::unexpected("Planet run identity exhausted");
+        }
     }
     request = std::move(accepted);
     operation = std::move(next);
@@ -90,13 +95,21 @@ template <class Model> void StorageController<Model>::work() {
         changed.wait(lock, [this] {
             return closing || request.has_value();
         });
-        if (closing && !request) {
+        if (closing && (!request || !request->saved)) {
             return;
         }
         auto accepted = std::move(*request);
         request.reset();
         lock.unlock();
         try {
+            if (resolvePath) {
+                auto resolved = resolvePath(accepted.path, accepted.saved.has_value());
+                if (!resolved) {
+                    fail(std::move(resolved.error()));
+                    continue;
+                }
+                accepted.path = std::move(*resolved);
+            }
             if (accepted.saved) {
                 save(accepted);
             } else {

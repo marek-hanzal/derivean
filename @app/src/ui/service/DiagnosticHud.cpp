@@ -93,6 +93,8 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
     setupVisible_ = interactive_;
     updateLayout();
     updateFeedback();
+    updateStorageButtons(false);
+    show(*document_, "storageNotice", false);
     document_->Show();
     return true;
 }
