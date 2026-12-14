@@ -107,7 +107,7 @@ std::expected<void, std::string> takeArchiveMatter(std::span<const std::byte>& b
         if (componentCount == 0 || componentCount > componentBytes.size() / componentRecordBytes) {
             return std::unexpected("Invalid component range at point " + std::to_string(point));
         }
-        auto& [extent, components, energy, momentum] = points.emplace_back();
+        auto& [extent, components, energy, momentum, gradients] = points.emplace_back();
         for (auto& corner : extent.cornersMeters) {
             corner = takeVector(pointsBytes);
         }
