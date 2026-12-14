@@ -31,6 +31,33 @@ auto checkCrossing(const world::MaterialVolume& initial, const world::MaterialVo
     return world::moving::projectedContactSites(paths, *event);
 }
 
+void checkChangingSeparator() {
+    // The X face comes first. It stops separating at 1/2, but the Z face still separates just afterwards.
+    constexpr world::MaterialVolume lower{{{{0, 0, 0}, {0, 1, 0}, {0, 0, -1}, {1, 0, 0}}}};
+    constexpr world::MaterialVolume upper{{{{-1, 0, 2}, {-1, 1, 1}, {0, 1, 0}, {-1, 0.1, 1}}}};
+    auto target = upper;
+    target.cornersMeters[3] = {1, 0.1, -1 + 2 * spacing};
+    require(world::moving::preservesOrientation(lower, lower) && world::moving::preservesOrientation(upper, target),
+            "singular changing separator fixture");
+    world::moving::CornerPaths paths;
+    for (std::size_t corner = 0; corner < 4; ++corner) {
+        paths[corner].fill(lower.cornersMeters[corner]);
+        paths[corner + 4] = {upper.cornersMeters[corner], target.cornersMeters[corner]};
+    }
+    const boost::multiprecision::cpp_rational expected = 1 / (2 - world::rationalCoordinate(2 * spacing));
+    const world::ExactPosition tip{2 * expected - 1, world::rationalCoordinate(0.1), 0};
+    for (bool connected : {false, true}) {
+        const auto hit = checked(world::moving::sweptContact(paths, connected), "sweep changing separator");
+        require(hit.has_value(), "missed closing edge after the X face stopped separating");
+        require(hit->timeFraction == 0.5 && hit->sampleFraction == expected &&
+                    hit->unitNormalFromFirst == Vector3Double{0, 0, 1} &&
+                    hit->secondOffsetMeters == world::ExactPosition{} &&
+                    std::ranges::is_permutation(hit->polygonMeters, world::ContactPolygon{{0, 1, 0}, tip}),
+                std::format("expected an edge on Z = 0 m at {}, got {} sites at {}", expected.str(),
+                            hit->polygonMeters.size(), hit->sampleFraction.str()));
+    }
+}
+
 void checkCoincidentCorners() {
     // Stretch both bases. The separating triple product is proportional to (1+s)^2 (1-3s).
     world::moving::CornerPaths paths;
@@ -104,6 +131,7 @@ void checkClosureAfterGraze(double finalWidthMeters, double finalCoordinateX) {
 } // namespace
 
 void checkContactCrossings() {
+    checkChangingSeparator();
     checkCoincidentCorners();
     checkClosureAfterGraze(2, 0.125);
     checkClosureAfterGraze(2, 0.0625);
