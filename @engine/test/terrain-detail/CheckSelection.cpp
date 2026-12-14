@@ -1,9 +1,11 @@
 #include "TerrainControls.hpp"
 #include "camera/fn/FlightProjection.hpp"
+#include "material-geometry/fn/BoxBounds.hpp"
 #include "terrain-detail/fn/SelectDetail.hpp"
 #include "terrain-selection/fn/Visibility.hpp"
 #include "voxel-stream/constant/RegionBudget.hpp"
 #include "voxel-stream/fn/RegionCoordinates.hpp"
+#include <format>
 #include <numbers>
 
 namespace derivean::engine::test::terrainChecks {
@@ -31,6 +33,42 @@ void checkImageCorners() {
             "subpixel tile at the image centre retained the corner bound");
     const auto repeated = checked(terrainDetail::selectDetail(coverage, view, selection.nativeRegions));
     require(selection.surfaceTiles == repeated.surfaceTiles, "stationary selection expanded on the second frame");
+}
+
+void checkNearThreshold() {
+    // At 96 m the former centre numerator and minimum denominator together
+    // exceeded one pixel, though every native edge of the tile was smaller.
+    ControlPoints terrain;
+    addBox(terrain, {0, 0, -4}, {4, 4, 0});
+    const auto coverage = checked(terrainDetail::buildCoverage(makeSource(terrain, 1)));
+    for (double altitude : {93.5, 96.}) {
+        const auto view = checked(camera::projectFlight({{2, 2, altitude}, {1, 0, 0}, {0, 0, 1}, -std::numbers::pi / 2},
+                                                        coverage.source.revision, {0, 0, 1440, 900}));
+        double maximum = 0;
+        for (auto axis : world::coordinateAxes) {
+            for (unsigned column = 0; column <= 32; ++column) {
+                for (unsigned row = 0; row <= 32; ++row) {
+                    for (unsigned layer = 0; layer <= 32; ++layer) {
+                        const Vector3Double lower{column * .125, row * .125, layer * .125 - 4};
+                        auto upper = lower;
+                        upper.*axis += .125;
+                        if (upper.coordinateX > 4 || upper.coordinateY > 4 || upper.coordinateZ > 0) {
+                            continue;
+                        }
+                        const auto start = camera::clipPosition(view, lower);
+                        const auto end = camera::clipPosition(view, upper);
+                        require(start && end, "missing grid edge");
+                        maximum = std::max(maximum, std::hypot((start->coordinateX - end->coordinateX) * 720,
+                                                               (start->coordinateY - end->coordinateY) * 450));
+                    }
+                }
+            }
+        }
+        const auto selection = checked(terrainDetail::selectDetail(coverage, view));
+        const auto retained = std::ranges::contains(selection.surfaceTiles, voxelGrid::VoxelIndex{0, 0, -32});
+        require(retained == (maximum >= 1.) && retained == (altitude == 93.5),
+                std::format("native edge {:.9f} px at {} m, retained {}", maximum, altitude, retained));
+    }
 }
 
 void checkPartitioning() {
@@ -75,6 +113,7 @@ void checkRequestLimit() {
 
 void checkSelection() {
     checkImageCorners();
+    checkNearThreshold();
     checkPartitioning();
     checkRequestLimit();
     ControlPoints terrain;

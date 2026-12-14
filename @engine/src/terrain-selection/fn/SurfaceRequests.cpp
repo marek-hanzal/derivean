@@ -34,6 +34,19 @@ world::Vector3Double relativeCenter(voxelGrid::VoxelIndex index, world::Vector3D
     return world::subtractVectors(center, eyeMeters);
 }
 
+// For world axis i the perspective derivative has numerator |z e_i - w_i p|,
+// with p relative to the eye, forward w and depth z. Use all three world axes.
+double maximumNumerator(world::Vector3Double center, world::Vector3Double forward, double depth) {
+    const double squared = world::computeVectorLengthSquared(center);
+    double maximum = 0;
+    for (auto axis : world::coordinateAxes) {
+        const double component = forward.*axis;
+        const double correction = component * (component * squared - 2 * depth * (center.*axis));
+        maximum = std::max(maximum, depth * depth + correction);
+    }
+    return std::sqrt(maximum);
+}
+
 bool resolvable(const Visibility& view, voxelGrid::VoxelIndex index) {
     const auto center = relativeCenter(index, view.eyeMeters);
     const auto forward = view.planes[4].inward;
@@ -42,18 +55,35 @@ bool resolvable(const Visibility& view, voxelGrid::VoxelIndex index) {
     if (nearest <= 0) {
         return true;
     }
-    // Project the three actual world axes. At the tile centre, the numerator for axis i is
-    // |depth * unit_i - forward_i * center|. This map annihilates axis i and has norm one,
-    // so the radius of a transverse square bounds the variation. Both depths are at least nearest.
     constexpr double radius = std::numbers::sqrt2 * sideMeters / 2;
-    const double squared = world::computeVectorLengthSquared(center);
-    double maximum = 0;
-    for (auto axis : world::coordinateAxes) {
-        const double component = forward.*axis;
-        const double correction = component * (component * squared - 2 * depth * (center.*axis));
-        maximum = std::max(maximum, depth * depth + correction);
+    // Leave room for the 1e-10 basis tolerance and finite precision at planetary origins.
+    constexpr auto projectionGuard = 1. + 1.e-8;
+    const auto scale = view.focalLengthPixels * voxelGrid::VoxelEdgeMeters * projectionGuard;
+    const auto maximum = maximumNumerator(center, forward, depth);
+    if (scale * maximum >= depth * depth) {
+        return true;
     }
-    return view.focalLengthPixels * voxelGrid::VoxelEdgeMeters * (std::sqrt(maximum) + radius) >= nearest * nearest;
+    // The numerator annihilates axis i, so a transverse square bounds its variation.
+    if (scale * (maximum + radius) < nearest * nearest) {
+        return false;
+    }
+
+    // Only boundary tiles need the tighter test. The numerator is convex in p.
+    // The tangent d (2 z - d) at centre depth d bounds z² from below everywhere.
+    // If all eight corners pass, every edge within this tile projects below a pixel.
+    constexpr double half = sideMeters / 2;
+    for (const auto horizontal : {-half, half}) {
+        for (const auto vertical : {-half, half}) {
+            for (const auto layer : {-half, half}) {
+                const auto corner = world::addVectors(center, {horizontal, vertical, layer});
+                const auto distance = world::computeDotProduct(corner, forward);
+                if (scale * maximumNumerator(corner, forward, distance) >= depth * (2 * distance - depth)) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
 }
 
 std::pair<std::int64_t, std::int64_t> range(std::span<const world::Vector3Double> polygon, std::size_t axis,
