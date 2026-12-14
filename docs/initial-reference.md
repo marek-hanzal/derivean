@@ -1,8 +1,10 @@
 # Independent integration of the year-zero isentrope
 
-The [original S07 input](initial-planet.md) exceeds current [Mg₂SiO₄ coverage](forsterite.md#range-and-purpose). With the specified 30/70 mixture and 2400 K potential temperature, assigning **170 GPa at the center** gives **5.419464 × 10²⁴ kg**, about **90.7453%** of the requested 5.97217 × 10²⁴ kg. The result is a different mass. The calculation supplies no state for the missing pressure range. No test chooses a replacement scenario.
+For the approved [S07 input](initial-planet.md), the independent spherical integration gives **160.08073 GPa at the center, 5240.049 K there and a radius of 6330.314 km**. The [default parameters](../@simulation/src/initial-planet/schema/Parameters.hpp) specify 0.85 M, 30/70 Fe and Mg₂SiO₄ by mass and a 2400 K potential temperature. Here M is the original Earth mass scale of 5.97217 × 10²⁴ kg. The center has 9.91927 GPa of margin to the [silicate ceiling](forsterite.md#range-and-purpose). The inner 4.93% of the mass reaches the continuation above 136 GPa, where physical uncertainties remain.
 
-Run `mise run test-integration --only initialReference` and `.out/simulation/simulation-tests --only initialReference --verbose` with the S07 suite registered. The [suite](../@simulation/test/initial-reference/InitialReferenceTests.cpp) is an explicit CPU study. It uses no seed, time step, display, 3D geometry or world publication. All results below use the S04 laws with the [Fe intersection handling](iron.md) at `fa650a2a`. The table values include more digits than the physical evidence warrants so a change in numerical method can be detected.
+At four shells the calculated central pressure is **155.52310 GPa**. The first occupied sample is at **148.54022 GPa and 4967.303 K**. Use the actual shell values for the [selected grid](initial-graph.md). The reference measures spatial error and cannot supply missing resolution or set a production state.
+
+Run `mise run test-integration --only initialReference` and `.out/simulation/simulation-tests --only initialReference --verbose`. This [explicit CPU study](../@simulation/test/initial-reference/InitialReferenceTests.cpp) starts from `initialPlanet::Parameters{}`. It uses no seed, time step, display, 3D geometry or world publication. The tables record the [S04 laws](thermodynamics.md) at `be625505`. Extra digits expose numerical changes and carry no claim of experimental precision.
 
 ## Thermodynamic reference
 
@@ -29,9 +31,74 @@ Use [Ralston (1962), equations 4.10–4.11](credits.md#hydrostatic-controls), sa
 
 For comparison at a shell's exact half-mass q, set z = q^(2/3). The pressure slope from hydrostatic balance is −3GM²/(8π(r/∛q)⁴), with r/∛q tending to (3Mv₀/(4π))^(1/3) at the origin. Add a correction t(1−t)[(1−t)(h p′₀−Δp) + t(Δp−h p′₁)] to the straight line in z, where t spans 0 to 1 across a step of width h. Differentiation gives the specified slopes at both ends. Only p is interpolated. Evaluate T, density, u and phase contributions directly from the isentrope there.
 
-## Rejection and conditional estimates
+## Approved scenario and sensitivity
 
-Let M denote the requested mass. Holding central pressure fixed, the integrated mass rises across the sampled 100, 120, 136, 150, 160 and 170 GPa trials on each path. The endpoint results at N = 1024 agree with N = 256 within 1.7 × 10⁻⁸ relative in mass. The sampled trend does not prove global uniqueness.
+The first four rows use the [production default and three controls](../@simulation/test/initial-planet/ControlInputs.hpp). Vary the Fe fraction, potential temperature and mass separately. The default mass is 5.0763445 × 10²⁴ kg. A 10% decrease gives 4.56871005 × 10²⁴ kg. The last three rows use 0.88 M for comparison only. All rows use N = 1024.
+
+| Mass | Fe | Potential T (K) | Central p (GPa) | Central T (K) | R (km) | U (10³¹ J) | Ω (10³² J) | Fraction above 136 GPa |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.85 M | 30% | 2400 | 160.08073 | 5240.049 | 6330.314 | 1.866243 | −1.693853 | 0.04928 |
+| 0.85 M | 31% | 2400 | 161.93664 | 5284.346 | 6312.757 | 1.872818 | −1.698615 | 0.05414 |
+| 0.85 M | 30% | 2500 | 158.57331 | 5204.141 | 6345.972 | 1.949060 | −1.690068 | 0.04563 |
+| 0.765 M | 30% | 2400 | 145.60403 | 4898.910 | 6143.170 | 1.595107 | −1.412907 | 0.01429 |
+| 0.88 M | 30% | 2400 | 165.24541 | 5363.519 | 6392.934 | 1.966815 | −1.798169 | 0.06291 |
+| 0.88 M | 31% | 2400 | 167.18036 | 5409.915 | 6375.160 | 1.973973 | −1.803251 | 0.06806 |
+| 0.88 M | 30% | 2500 | 163.59986 | 5324.115 | 6408.837 | 2.051645 | −1.794067 | 0.05891 |
+
+At fixed mass, raising potential temperature lowers central pressure enough to lower the central coexistence temperature while increasing total internal energy. The center stays on the modeled melting curve. The actual fraction of each phase must still come from the entropy balance.
+
+The default profile below samples the center and the lower-pressure side of each boundary. Fe is liquid throughout. The Fe column uses total volume. The final two columns use the mass and volume of silicate respectively.
+
+| q | p (GPa) | T (K) | ρ (kg/m³) | u (MJ/kg) | Fe volume fraction | Silicate liquid mass fraction | Silicate liquid volume fraction |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 160.080732 | 5240.049 | 6232.107 | 7.236946 | 0.168652 | 0.518498 | 0.528555 |
+| 0.03686095 | 140.179993 | 4773.999 | 6017.154 | 6.376766 | 0.167127 | 0.809147 | 0.807327 |
+| 0.03772697 | 139.873920 | 4768.475 | 6014.382 | 6.366040 | 0.167125 | 0.812385 | 0.810418 |
+| 0.04928378 | 136 | 4732.524 | 5983.269 | 6.246789 | 0.167300 | 0.812575 | 0.810385 |
+| 0.84123291 | 14.556438 | 2839.967 | 3928.767 | 1.907989 | 0.156803 | 1 | 1 |
+
+### Coverage at interfaces
+
+The [isobar checks](../@simulation/test/initial-reference/Compare.cpp) compare both sides at equal pressure. For the default, each cell below gives the result 1 MPa below and 1 MPa above the indicated pressure, in that order. The 136 GPa row tracks the pressure range of the model. It introduces no additional phase.
+
+| Boundary (GPa) | Temperature (K) | Silicate liquid mass fraction | Change with increasing pressure |
+| ---: | ---: | ---: | --- |
+| 14.556438 | 2839.942 / 2840.001 | 1 / 0.999989 | First solid periclase |
+| 136 | 4732.515 / 4732.533 | 0.812576 / 0.812575 | Model continuation |
+| 139.873920 | 4768.465 / 4768.493 | 0.812385 / 0.812375 | Entry into solidus coexistence |
+| 140.179993 | 4773.981 / 4774.022 | 0.809157 / 0.809283 | Change of coexisting solid |
+
+- **Silicate.** At 140179993053.6 Pa ± 1 Pa on the 2400 K path, the two 30/70 densities are 6017.15442 and 6017.33617 kg/m³. The silicate liquid mass fractions are 0.80914656 and 0.80929824. A change of solid branch intersects the solidus. The precise intersection is a consequence of extending the [Tsuchiya et al. slope](credits.md#condensed-magnesium-silicate) far from its calculation near 125 GPa and 2750 K. Each side recovers separately. Half the volume and joules of each 1 kg state together give 0.000166189003664 m³ and 6377117.624 J. Recovery rejects this unresolved combination with opposite volume residuals of about 2.51 × 10⁻⁹ m³ on adjacent binary64 pressures. The 31% Fe path shows the same gap. The 2500 K path crosses that pressure at 4935.434 K above onset and its midpoint inventory recovers. No mass belongs to the single mathematical interface. A finite sample requiring three independent endpoints remains unresolved.
+- **Iron.** The three [Fe intersections](iron.md) at 5.36028253, 7.34533884 and 79.68363932 GPa have excluded temperatures away from the hot paths. At each pressure and ±2 Pa the hot solution survives independent inversion and volume and energy recovery. The 30/70, 2400 K temperatures at the three pressures are 2586.260, 2646.681 and 4115.107 K.
+- **Free surface.** Bisect the pressure at which the entropy at the common upper temperature reaches s₀, between 1000 and 5000 Pa. Both components are then liquid. The limits are 1506.608 Pa for either 2400 K case and 3126.082 Pa for 2500 K. Test rejection 0.1 Pa below each and recovery 0.1 Pa above. For the seven profiles the [pressure-band bound](thermal-limits.md#how-much-material-could-the-surface-approximation-affect) using the respective computed radius gives less than 9.1 × 10¹⁶ kg at 2400 K and 1.9 × 10¹⁷ kg at 2500 K below these guards, conditional on spherical balance through that band. No vapor or missing surface mass is modeled. At 128 shells the last occupied midpoint of the default profile is at q = 0.98837256, 0.996620 GPa and 2437.753 K. The outer face has 0 Pa and no material temperature.
+
+## Spatial error on the selected grid
+
+At four shells, compare each occupied sample with the N = 256 reference at precisely the same q. Each pair is production / reference. The last column uses the mass of silicate alone. The phase amounts of the first shell are sensitive to the 4.40 GPa difference in pressure. The outermost midpoint still lies deeper than the disappearance of solid periclase. No occupied midpoint resolves the fully molten exterior in this discretization.
+
+| q | Pressure (GPa) | T (K) | Density (kg/m³) | u (MJ/kg) | Silicate liquid mass fraction |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.0078125 | 148.540 / 152.942 | 4967.303 / 5070.680 | 6106.627 / 6154.257 | 6.728245 / 6.919287 | 0.682506 / 0.618329 |
+| 0.0703125 | 125.787 / 129.696 | 4634.520 / 4672.601 | 5898.280 / 5931.341 | 5.931733 / 6.052438 | 0.813369 / 0.813012 |
+| 0.2734375 | 84.013 / 86.997 | 4170.801 / 4208.175 | 5486.825 / 5520.985 | 4.617932 / 4.714339 | 0.823702 / 0.822393 |
+| 0.7109375 | 27.246 / 28.087 | 3206.322 / 3226.861 | 4423.796 / 4451.350 | 2.487374 / 2.526083 | 0.911087 / 0.907511 |
+
+Solve the default anew for each shell count. Against N = 1024 the absolute errors of the spherical solution are as follows. Energy differences use the corresponding reference magnitude.
+
+| Shells | Central pressure (MPa) | Radius (m) | U (%) | Ω (%) |
+| ---: | ---: | ---: | ---: | ---: |
+| 4 | 4557.632 | 34735.50 | 3.08671 | 0.84150 |
+| 8 | 1503.160 | 3893.01 | 1.55004 | 0.31794 |
+| 16 | 348.190 | 4086.22 | 0.32225 | 0.07204 |
+| 64 | 24.428 | 868.04 | 0.02381 | 0.00534 |
+| 128 | 6.043 | 194.27 | 0.00587 | 0.00133 |
+| 512 | 0.393 | 10.40 | 0.00039 | 0.00009 |
+
+The radius error grows slightly from eight to sixteen shells because volume errors cancel differently. Interpolate cumulative reference volume 4πr³/3 linearly in enclosed mass at each face and subtract successive values. In units of 10¹⁸ m³, the positive and negative volume errors at eight shells sum separately to +0.740 and −2.699. At sixteen shells the sums shrink to +0.167 and −2.224, yet the net deficit grows from 1.959 to 2.056. Repeating at N = 512 changes each sum by less than 0.001 in these units.
+
+## Rejection at the original Earth mass
+
+The integrated mass rises across the sampled 100, 120, 136, 150, 160 and 170 GPa trials on each path. The endpoint results at N = 1024 agree with N = 256 within 1.7 × 10⁻⁸ relative in mass. The sampled trend does not prove global uniqueness.
 
 | Fe mass fraction | Potential T (K) | s₀ (J/(kg K)) | Mass at 170 GPa (10²⁴ kg) | Fraction of M | Central T (K) | Silicate liquid mass fraction |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -41,7 +108,7 @@ Let M denote the requested mass. Holding central pressure fixed, the integrated 
 
 At M the [S06 iteration](initial-planet.md#coverage-of-the-original-earth-mass-input) rejects all three paths at four and 64 shells. Check the first shell's q interval, the Mg₂SiO₄ key, pressure above coverage, unsupported-state error and unavailable local temperature. The rejected trial pressure, rejected shell mass and difference between the table mass and M each describe different quantities. None measures the mass above 170 GPa in a converged planet.
 
-Coarse discretization can conceal the failure. In a separate check at `fa650a2a`, `solveRadial` accepted all three M inputs with one shell (central estimates 156.772, 158.498 and 155.319 GPa in table order). At two shells it also accepted the 2500 K input with 169.909 GPa. Three shells rejected all three inputs. Convergence of a coarse discrete system alone cannot establish that the center of the requested planet is covered.
+Coarse discretization can conceal the failure. For example, at two shells the 2500 K input converges at 169.909 GPa. The [S07 coverage check](initial-planet.md#checking-pressure-coverage-before-publication) rejects it on refinement. A single shell fails in preparation.
 
 **Sensitivity to missing compression data only.** To size a possible extension, let ρ₁₆₀ and ρ₁₇₀ be the two supported densities on the path. In the mechanical equations alone, beyond 170 GPa try ρ = ρ₁₇₀ + k (ρ₁₇₀ − ρ₁₆₀)(p/GPa − 170)/10 for k = 0, 1, 2. Split the integration at 170 GPa. Starting from 185 GPa, subtract 172 GPa times (computed mass/M − 1) until relative mass error is below 10⁻⁹. The factor approximates the inverse mass slope near 170 GPa. Repeating at N = 128 and 256 changed P by less than 0.022 MPa. The temperature column merely extends the 160–170 GPa coexistence slope of 23.9493 K/GPa. No thermodynamic solution, phase inventory, energy or physical uncertainty interval follows from these assumptions.
 
@@ -53,42 +120,11 @@ Coarse discretization can conceal the failure. In a separate check at `fa650a2a`
 
 The [S04 calibration](forsterite.md#verification-and-limits) already depends on assumptions below its pressure ceiling. The [evidence](initial-evidence.md) distinguishes a model comparison from independent experimental validation. In particular the 136 GPa eutectic of 5420 ± 180 K in [Yao, Figs. 5.2 and 5.7](credits.md#condensed-magnesium-silicate) exceeds S04 onset near 4700 K. An equilibrium melt fraction at greater pressure remains poorly constrained.
 
-## Supported diagnostic calculations
-
-Multiply only the original mass by the stated factor and vary composition or potential temperature independently. For 0.85 M use 5.0763445 × 10²⁴ kg. For 0.88 M use 5.2555096 × 10²⁴ kg. The following N = 1024 values come from the reference.
-
-| Mass | Fe | Potential T (K) | Central p (GPa) | Central T (K) | R (km) | U (10³¹ J) | Ω (10³² J) | Fraction above 136 GPa |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0.85 M | 30% | 2400 | 160.08073 | 5240.049 | 6330.314 | 1.866243 | −1.693853 | 0.04928 |
-| 0.85 M | 31% | 2400 | 161.93664 | 5284.346 | 6312.757 | 1.872818 | −1.698615 | 0.05414 |
-| 0.85 M | 30% | 2500 | 158.57331 | 5204.141 | 6345.972 | 1.949060 | −1.690068 | 0.04563 |
-| 0.88 M | 30% | 2400 | 165.24541 | 5363.519 | 6392.934 | 1.966815 | −1.798169 | 0.06291 |
-| 0.88 M | 31% | 2400 | 167.18036 | 5409.915 | 6375.160 | 1.973973 | −1.803251 | 0.06806 |
-| 0.88 M | 30% | 2500 | 163.59986 | 5324.115 | 6408.837 | 2.051645 | −1.794067 | 0.05891 |
-
-At fixed mass, raising potential temperature lowers central pressure enough to lower the central coexistence temperature while increasing total internal energy. The center stays on the modeled melting curve. The actual fraction of each phase must still come from the entropy balance.
-
-For 0.88 M, 30/70, 2400 K, the reference gives these samples on the lower-pressure side of each boundary. Fe is liquid throughout this example. The Fe column uses total volume. The final two columns use the mass and volume of silicate respectively.
-
-| q | p (GPa) | T (K) | ρ (kg/m³) | u (MJ/kg) | Fe volume fraction | Silicate liquid mass fraction | Silicate liquid volume fraction |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0 | 165.245407 | 5363.519 | 6288.696 | 7.471807 | 0.169115 | 0.449698 | 0.461054 |
-| 0.04969637 | 140.179993 | 4773.999 | 6017.154 | 6.376766 | 0.167127 | 0.809147 | 0.807327 |
-| 0.05062604 | 139.873920 | 4768.475 | 6014.382 | 6.366040 | 0.167125 | 0.812385 | 0.810418 |
-| 0.06291345 | 136 | 4732.524 | 5983.269 | 6.246789 | 0.167300 | 0.812575 | 0.810385 |
-| 0.84570201 | 14.556438 | 2839.967 | 3928.767 | 1.907989 | 0.156803 | 1 | 1 |
-
-### Coverage at interfaces
-
-- **Silicate.** At 140179993053.6 Pa ± 1 Pa on the 2400 K path, the two 30/70 densities are 6017.15442 and 6017.33617 kg/m³. The silicate liquid mass fractions are 0.80914656 and 0.80929824. A change of solid branch intersects the solidus. The precise intersection is a consequence of extending the [Tsuchiya et al. slope](credits.md#condensed-magnesium-silicate) far from its calculation near 125 GPa and 2750 K. Each side recovers separately. Half the volume and joules of each 1 kg state together give 0.000166189003664 m³ and 6377117.624 J. Recovery rejects this unresolved combination with opposite volume residuals of about 2.51 × 10⁻⁹ m³ on adjacent binary64 pressures. The 31% Fe path shows the same gap. The 2500 K path crosses that pressure at 4935.434 K above onset and its midpoint inventory recovers. No mass belongs to the single mathematical interface. A finite sample requiring three independent endpoints remains unresolved.
-- **Iron.** The three [Fe intersections](iron.md) at 5.36028253, 7.34533884 and 79.68363932 GPa have excluded temperatures away from the hot paths. At each pressure and ±2 Pa the hot solution survives independent inversion and volume and energy recovery. The 30/70, 2400 K temperatures at the three pressures are 2586.260, 2646.681 and 4115.107 K.
-- **Free surface.** Bisect the pressure at which the entropy at the common upper temperature reaches s₀, between 1000 and 5000 Pa. Both components are then liquid. The limits are 1506.608 Pa for either 2400 K case and 3126.082 Pa for 2500 K. Test rejection 0.1 Pa below each and recovery 0.1 Pa above. For the six diagnostics the [pressure-band bound](thermal-limits.md#how-much-material-could-the-surface-approximation-affect) using the respective computed radius gives less than 9.1 × 10¹⁶ kg at 2400 K and 1.9 × 10¹⁷ kg at 2500 K below these guards, conditional on spherical balance through that band. No vapor or missing surface mass is modeled. At 128 shells in the example the last occupied midpoint is at q = 0.98837256, 1.027024 GPa and 2438.879 K. The outer face has 0 Pa and no material temperature.
-
 ## Numerical checks and cost
 
 For 10²² kg at uniform 4000 kg/m³, the exact [sphere](credits.md#hydrostatic-controls) gives R = 841945.15048 m. At N = 256 the mass, radius and U for constant u = 1 MJ/kg agree within 10⁻¹² relative. These integrals reduce to constant reduced quantities and a quadratic energy slope. The quartic binding-energy slope gives a relative error of 1.24 × 10⁻⁸ against −3GM²/(5R), inside 2 × 10⁻⁸ at this third-order step size.
 
-For the six diagnostic paths compare N = 64, 128 and 256. Require at least fourfold reduction in successive changes of P, R, U and Ω, allowing margin against the third-order factor of eight. The 128 to 256 caps are 0.03 MPa, 1 m and 10⁻⁶ relative for both energies. At each production midpoint the two reference pressures must agree within 0.05 MPa. The maximum measured difference there was 0.01793 MPa. To reproduce the extended study, evaluate `matchMass(path, massKilograms, 170.e9, resolution)` for the same six paths at 512 and 1024 as well. Use `fromCenter(path, 170.e9, resolution)` for the pressure ceiling. The table shows the largest absolute changes over the six solved paths. The energy columns are relative to the finer result.
+For all seven supported profiles compare N = 64, 128 and 256. Require at least fourfold reduction in successive changes of P, R, U and Ω, allowing margin against the third-order factor of eight. The 128 to 256 caps are 0.03 MPa, 1 m and 10⁻⁶ relative for both energies. At each production midpoint the two reference pressures must agree within 0.05 MPa. The maximum measured difference there was 0.01793 MPa. To reproduce the extended study, evaluate `matchMass(path, massKilograms, 170.e9, resolution)` for the same seven profiles at 512 and 1024 as well. Use `fromCenter(path, 170.e9, resolution)` for the pressure ceiling. The table shows the largest absolute changes over the seven solved profiles. The energy columns are relative to the finer result.
 
 | N | ΔP (Pa) | ΔT at center (K) | ΔR (m) | Relative ΔU | Relative ΔΩ |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -97,14 +133,18 @@ For the six diagnostic paths compare N = 64, 128 and 256. Require at least fourf
 | 256 → 512 | 2219 | 0.000054 | 0.059 | 3.25 × 10⁻⁸ | 5.90 × 10⁻⁸ |
 | 512 → 1024 | 281 | 0.000007 | 0.0074 | 4.09 × 10⁻⁹ | 7.40 × 10⁻⁹ |
 
-Against N = 256 compare all production midpoints at equal q. The table gives maxima over all six controls. The phase columns are absolute errors in the component liquid fractions. The largest entropy discrepancy at the production points was 5.01 × 10⁻¹² J/(kg K).
+Against N = 256 compare all production midpoints at equal q. The table gives maxima over all seven profiles. The phase columns are absolute errors in the component liquid fractions. The largest entropy discrepancy at the production points was 5.01 × 10⁻¹² J/(kg K).
 
 | Shells | Pressure (MPa) | T (K) | Density (kg/m³) | u (J/kg) | Mass fraction | Volume fraction |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 4687.85 | 111.368 | 51.543 | 208144 | 0.066963 | 0.063787 |
+| 8 | 1564.14 | 37.458 | 17.275 | 71129 | 0.021593 | 0.020598 |
 | 16 | 374.73 | 8.988 | 4.141 | 17135 | 0.005107 | 0.004879 |
 | 64 | 26.38 | 0.633 | 0.292 | 1208 | 0.000361 | 0.000344 |
 | 128 | 6.521 | 0.157 | 0.074 | 299 | 0.000090 | 0.000085 |
 
-Use second-order midpoint budgets C/n² in production shell count n. The ceilings round up the measured error coefficients with margin for placement of transitions. For local properties take C = 200 GPa, 4000 K, 3000 kg/m³, 9 MJ/kg and 2.5 for either fraction. For the whole sphere use 130 GPa and 5 × 10⁶ m, with at least twofold error reduction on refinement. Relative coefficients for volume, U and Ω are 2.5, 1.5 and 0.4. The mass allowance of 4 × 10⁻¹⁵ covers binary64 products and summation. These are regression budgets for the stated resolutions. They do not establish uniform convergence of pointwise phase amounts across a jump.
+Use second-order midpoint budgets C/n² in production shell count n. The ceilings round up the measured error coefficients with margin for placement of transitions. For local properties take C = 200 GPa, 4000 K, 3000 kg/m³, 9 MJ/kg and 2.5 for either fraction. For the whole sphere use 130 GPa and 5 × 10⁶ m, with at least twofold error reduction from 16 to 64 and 64 to 128 shells. At four and eight shells enforce the same C/n² limits without assuming monotonic reduction. Relative coefficients for volume, U and Ω are 2.5, 1.5 and 0.4. The mass allowance of 4 × 10⁻¹⁵ covers binary64 products and summation. These are regression budgets for the stated resolutions. They do not establish uniform convergence of pointwise phase amounts across a jump.
 
-On macOS arm64 release, a separate sweep of `solveRadial` at 4 through 512 shells by powers of two took 11.37 s with 3.10 MB peak resident memory for 72 attempts. At all eight resolutions each of the three M inputs was rejected and all six lower-mass diagnostics converged. The five-resolution reference sweep including 1024 took 19.79 s and 2.51 MB. These measurements cover the test processes with xmake-built CPU objects, excluding compilation and 3D initialization.
+On macOS arm64 release, `mise run test-integration --only initialReference` took 8.98 s for 19,645 checks including incremental build. The separate verbose process took 8.85 s and 3.41 MB peak resident memory. Before adding the 10% mass decrease and the four- and eight-shell comparisons, the same task took 7.70 s for 15,998 checks at `e2a36041`.
+
+A separate sweep of `solveRadial` at 4 through 512 shells by powers of two took 14.72 s with 3.24 MB peak resident memory for 80 attempts. At all eight resolutions each of the three M inputs was rejected and all seven lower-mass profiles converged. The five-resolution reference sweep including 1024 took 23.37 s and 2.46 MB. These measurements cover the test processes with xmake-built CPU objects, excluding compilation and 3D initialization.
