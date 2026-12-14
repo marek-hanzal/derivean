@@ -4,5 +4,6 @@
 #include <string>
 
 namespace derivean::application {
-[[nodiscard]] std::expected<nlohmann::json, std::string> parseMcpArguments(const nlohmann::json& parameters);
+[[nodiscard]] std::expected<nlohmann::json, std::string> parseMcpArguments(nlohmann::json arguments,
+                                                                           const nlohmann::json& schema);
 } // namespace derivean::application

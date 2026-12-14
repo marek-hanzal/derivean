@@ -78,10 +78,8 @@ nlohmann::json describeReading(const engine::planetView::Reading& reading) {
         data["ironMassPercent"] = reading.ironMassPercent;
         data["liquidMassPercent"] = reading.liquidMassPercent;
         data["meanGravityMetersPerSecondSquared"] = reading.meanGravityMetersPerSecondSquared;
-    }
-    if (reading.state) {
-        data["temperatureKelvin"] = reading.state->temperatureKelvin;
-        data["pressurePascals"] = reading.state->pressurePascals;
+        data["temperatureKelvin"] = reading.state ? json(reading.state->temperatureKelvin) : json(nullptr);
+        data["pressurePascals"] = reading.state ? json(reading.state->pressurePascals) : json(nullptr);
     }
     return data;
 }

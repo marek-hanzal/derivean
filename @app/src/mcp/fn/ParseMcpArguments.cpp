@@ -1,5 +1,4 @@
 #include "mcp/fn/ParseMcpArguments.hpp"
-#include "mcp/fn/ListMcpTools.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -61,16 +60,7 @@ bool normalize(const json& property, json& value) {
 }
 } // namespace
 
-std::expected<nlohmann::json, std::string> parseMcpArguments(const nlohmann::json& parameters) {
-    const auto& tools = listMcpTools().at("tools");
-    const auto definition = std::ranges::find_if(tools, [&](const json& tool) {
-        return tool.at("name") == parameters.at("name");
-    });
-    if (definition == tools.end()) {
-        return std::unexpected("Operation unavailable. Use tools/list for available operations.");
-    }
-    auto arguments = parameters.value("arguments", json::object());
-    const auto& schema = definition->at("inputSchema");
+std::expected<nlohmann::json, std::string> parseMcpArguments(nlohmann::json arguments, const nlohmann::json& schema) {
     const auto& properties = schema.at("properties");
     for (auto& [key, value] : arguments.items()) {
         const auto property = properties.find(key);
