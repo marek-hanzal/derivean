@@ -30,9 +30,12 @@ using SettlementOutput =
                                                       const ParametersInput& parameters, const PlanOutput& plan,
                                                       const FluxOutput& fluxes);
 
-struct RefinementGraph
-    : graph::Graph<graph::Source<MatterInput>, graph::Source<IntervalInput>, graph::Source<ParametersInput>,
-                   graph::Node<"planRefinement", "localRefinement", planRefinement>,
-                   graph::Node<"proposeRefinementFluxes", "localRefinement", proposeRefinementFluxes>,
-                   graph::Node<"settleRefinementFluxes", "localRefinement", settleRefinementFluxes>> {};
+template <class... Entries>
+using RefinementGraphWith =
+    graph::Graph<graph::Source<MatterInput>, graph::Source<IntervalInput>, graph::Source<ParametersInput>,
+                 graph::Node<"planRefinement", "localRefinement", planRefinement>,
+                 graph::Node<"proposeRefinementFluxes", "localRefinement", proposeRefinementFluxes>,
+                 graph::Node<"settleRefinementFluxes", "localRefinement", settleRefinementFluxes>, Entries...>;
+
+struct RefinementGraph : RefinementGraphWith<> {};
 } // namespace derivean::simulation::refinement

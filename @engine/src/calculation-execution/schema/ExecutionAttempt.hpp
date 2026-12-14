@@ -18,13 +18,16 @@ struct RefinementBindings;
 }
 
 namespace derivean::engine::execution {
+// Open this path only for a graph and binding that together validate and publish full MatterViews.
+template <class Graph, class Bindings>
+inline constexpr bool hasSpatialFieldProjection = std::same_as<Graph, simulation::refinement::RefinementGraph> &&
+                                                  std::same_as<Bindings, refinement::RefinementBindings>;
+
 template <class Graph, class Time, class Continuation, class Bindings, bool initialization = false>
 struct ExecutionAttempt {
     static constexpr bool initializing = initialization;
     // This graph reads and projects the complete affine inventory by MatterView.
-    static constexpr bool preservesSpatialFields = !initialization &&
-                                                   std::same_as<Graph, simulation::refinement::RefinementGraph> &&
-                                                   std::same_as<Bindings, refinement::RefinementBindings>;
+    static constexpr bool preservesSpatialFields = !initialization && hasSpatialFieldProjection<Graph, Bindings>;
     using Plan = Graph;
     SampleStore<Time, Continuation>& store;
     typename SampleStore<Time, Continuation>::Lease lease;

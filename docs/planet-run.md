@@ -56,11 +56,15 @@ identifies the mixing algorithm and stays fixed as matter revisions advance.
 For each following boundary the worker prepares one exact S03 transition.
 [PlanetModel](../@engine/src/planet-run/fn/PlanetModel.cpp) seeds a private
 S03 store with the previous sample, retaining its immutable S01 inventory.
-The same [S09e plan and binding](../@engine/src/refinement-execution/fn/BeginRefinementSample.hpp)
-run in both time modes. [The composition accuracy request](planet-adaptation.md)
-can divide the material around a resolved S08 interface. The executive checks
-both sides of the partition, rebuilds the index and assigns the successor
-revision. No planet law currently supplies a mass, energy or momentum flux.
+The same [production graph](../@engine/src/planet-run/fn/PlanetGraph.hpp)
+runs in both time modes using the shared S09e plan and executive.
+[The composition accuracy request](planet-adaptation.md) can divide the
+material around a resolved S08 interface. S09e checks both sides of the
+partition and rebuilds the index. The S04 and S05 nodes both depend on the
+accepted S09e settlement and evaluate its exact candidate view. Their decisions
+can reject the interval before S03 assigns the successor revision. The current
+planet settlement retains the existing component, energy and momentum fields
+across the new supports.
 
 [The S04 column](../@engine/src/planet-run/service/MaterialColumn.cpp) owns
 a shared immutable vector and the exact S01 fields it describes. At construction
