@@ -114,3 +114,16 @@ bytes between step 0 and step 5. The most expensive observed load was the
 and observation by the client. A 64 MiB plus one byte input was rejected
 before decoding. The live test covers the production refinement cap.
 The separate affine fixture covers persistence of spatial coefficients.
+
+In each matched pair the first state poll found the save complete. Thus the
+state round trips below cover post-save response. Load polling in the first
+table measures state response while a load was pending.
+
+| Seed | Initial points | State round trip with / without save ms | Step 5 → 10 with / without save ms |
+| --- | ---: | ---: | ---: |
+| 42 | 200 | 18.86 / 18.12 | 37.26 / 36.14 |
+| 42 | 800 | 17.98 / 18.48 | 35.79 / 35.91 |
+| 42 | 3,200 | 17.57 / 18.08 | 36.04 / 36.78 |
+| 43 | 200 | 15.95 / 17.68 | 36.56 / 37.44 |
+| 43 | 800 | 16.31 / 16.42 | 37.21 / 33.69 |
+| 43 | 3,200 | 18.92 / 18.45 | 37.47 / 37.56 |
