@@ -8,12 +8,15 @@
 #include "matter/schema/ComponentMass.hpp"
 #include "physical-transfer/schema/TransferSettlement.hpp"
 #include "world-vector/schema/Vector3Double.hpp"
+#include <expected>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace derivean::world {
 struct MaterialFields;
+struct MatterSnapshot;
 } // namespace derivean::world
 
 namespace derivean::simulation::gravity {
@@ -29,6 +32,13 @@ namespace derivean::simulation::thermodynamics {
 struct ComponentLaw;
 struct ThermodynamicState;
 } // namespace derivean::simulation::thermodynamics
+
+namespace derivean::simulation::refinement {
+struct RefinementParameters;
+struct RefinementPlan;
+struct RefinementFluxBatch;
+struct RefinementSettlement;
+} // namespace derivean::simulation::refinement
 
 namespace derivean::simulation::graph {
 // Include CalculationContext.hpp when binding the physical clock. Other graphs need no clock arithmetic.
@@ -83,6 +93,19 @@ template <Quantity quantity> consteval auto measure() {
     } else if constexpr (quantity == Quantity::radialIteration) {
         return Measurement<std::shared_ptr<const hydrostatic::RadialIteration>>{"kg, m, m^3, Pa, K, J",
                                                                                 Shape::radialIteration};
+    } else if constexpr (quantity == Quantity::matterView) {
+        return Measurement<std::shared_ptr<const world::MatterSnapshot>>{"m, kg, J, kg m/s", Shape::matterView};
+    } else if constexpr (quantity == Quantity::refinementParameters) {
+        return Measurement<std::shared_ptr<const refinement::RefinementParameters>>{"1", Shape::refinementParameters};
+    } else if constexpr (quantity == Quantity::refinementPlan) {
+        using Result = std::expected<std::shared_ptr<const refinement::RefinementPlan>, std::string>;
+        return Measurement<Result>{"1", Shape::refinementPlan};
+    } else if constexpr (quantity == Quantity::refinementFluxBatch) {
+        using Result = std::expected<std::shared_ptr<const refinement::RefinementFluxBatch>, std::string>;
+        return Measurement<Result>{"kg/(m^2 s), J/(m^2 s), kg m/(m^2 s^2)", Shape::refinementFluxBatch};
+    } else if constexpr (quantity == Quantity::refinementSettlement) {
+        using Result = std::expected<std::shared_ptr<const refinement::RefinementSettlement>, std::string>;
+        return Measurement<Result>{"kg, J, kg m/s", Shape::refinementSettlement};
     } else if constexpr (quantity == Quantity::settlement) {
         return Measurement<transfer::TransferSettlement>{"kg, J, kg m/s", Shape::settlement};
     }

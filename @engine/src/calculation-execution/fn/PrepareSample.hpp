@@ -26,9 +26,14 @@ template <typename Attempt> Evaluation prepare(Attempt& attempt, const auto& bas
     if (base && (!base->matter || !base->matter->fields)) {
         return reject(attempt.current, "invalid sample inventory");
     }
-    if constexpr (!Attempt::initializing) {
+    if constexpr (!Attempt::initializing && !Attempt::preservesSpatialFields) {
         if (base && world::hasMaterialFieldGradients(*base->matter->fields)) {
             return reject(attempt.current, "S03 execution cannot evolve matter with spatial gradients");
+        }
+    }
+    if constexpr (Attempt::preservesSpatialFields) {
+        if (auto valid = std::as_const(attempt.bindings).validateBase(base->matter); !valid) {
+            return reject(attempt.current, valid.error());
         }
     }
     if constexpr (requires { std::as_const(attempt.bindings).validateTime(base->time, attempt.targetTime); }) {
