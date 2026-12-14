@@ -75,10 +75,29 @@ def restart(game, initial):
     assert coarse["depthMeters"] != initial["depthMeters"], (coarse, initial)
     state = advance(game, state, 5)
     after = site(game, state)
-    for key in ("depthMeters", "referenceRadiusMeters"):
-        assert abs(after[key] - coarse[key]) <= 64 * math.ulp(coarse["referenceRadiusMeters"]), (key, after, coarse)
+    # For seed 42 on this grid, A is outside the two partitioned supports.
+    for key in (
+        "point", "cornersMeters", "components", "temperatureKelvin", "pressurePascals", "ironMassPercent",
+        "liquidMassPercent", "volumeCubicMeters", "massKilograms", "internalEnergyJoules",
+    ):
+        assert after[key] == coarse[key], (key, after[key], coarse[key])
+    # The same occupied geometry and point field can round differently after regrouping mass sources.
+    position_tolerance = 64 * math.ulp(coarse["referenceRadiusMeters"])
+    for key in ("depthMeters", "referenceRadiusMeters", "signedHeightMeters"):
+        assert abs(after[key] - coarse[key]) <= position_tolerance, (key, after[key], coarse[key], position_tolerance)
+    assert math.dist(after["centerOfMassMeters"], coarse["centerOfMassMeters"]) <= position_tolerance, (after, coarse)
+    gravity_tolerance = 64 * math.ulp(coarse["gravityMetersPerSecondSquared"])
+    assert math.dist(after["accelerationMetersPerSecondSquared"], coarse["accelerationMetersPerSecondSquared"]) <= (
+        gravity_tolerance
+    ), (after, coarse, gravity_tolerance)
+    potential_tolerance = 64 * math.ulp(coarse["potentialJoulesPerKilogram"])
+    assert abs(after["potentialJoulesPerKilogram"] - coarse["potentialJoulesPerKilogram"]) <= potential_tolerance, (
+        after, coarse, potential_tolerance
+    )
     capture(game, state, "42-5-coarse")
     state = advance(game, state, 5)
+    # Once the partition is fixed, the whole reading, including the estimated owner mean, repeats exactly.
+    assert site(game, state) == after, after
     day_time(game, state)
 
 
