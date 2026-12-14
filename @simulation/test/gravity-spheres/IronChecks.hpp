@@ -59,6 +59,21 @@ inline world::Vector3Double totalForce(std::span<const gravity::VolumeGravity> v
     return total;
 }
 
+struct PairReference {
+    world::Vector3Double forceOnNegativeNewtons;
+    world::Vector3Double forceOnPositiveNewtons;
+    double mutualEnergyJoules;
+};
+
+inline PairReference pairReference(Surface facets, double density, unsigned panels) {
+    const auto half = facets.size() / 2;
+    const auto negative = facets.first(half);
+    const auto positive = facets.last(half);
+    const auto first = integrateBoundary(negative, positive, density, panels);
+    const auto second = integrateBoundary(positive, negative, density, panels);
+    return {first.forceNewtons, second.forceNewtons, (first.dilationJoules + second.dilationJoules) / 5};
+}
+
 struct PairReading {
     gravity::GravitySample sample;
     world::Vector3Double forceOnNegativeNewtons;
@@ -106,16 +121,12 @@ inline PairReading checkPair(int& failures, const std::string& inputs,
     checkVector(failures, inputs + " positive vs smooth", second, scaleVector(expected, -1), tolerance, "N");
     checkVector(failures, inputs + " total", addVectors(first, second), {}, 2e7, "N");
 
-    const auto negative = Surface(facets).first(half);
-    const auto positive = Surface(facets).last(half);
-    const auto negativeReference = integrateBoundary(negative, positive, density, 1);
-    const auto positiveReference = integrateBoundary(positive, negative, density, 1);
-    checkVector(failures, inputs + " negative vs shape", first, negativeReference.forceNewtons, 2e-6 * smoothForce,
+    const auto reference = pairReference(facets, density, 1);
+    checkVector(failures, inputs + " negative vs shape", first, reference.forceOnNegativeNewtons, 2e-6 * smoothForce,
                 "N");
-    checkVector(failures, inputs + " positive vs shape", second, positiveReference.forceNewtons, 2e-6 * smoothForce,
+    checkVector(failures, inputs + " positive vs shape", second, reference.forceOnPositiveNewtons, 2e-6 * smoothForce,
                 "N");
-    return {sample, first, std::move(mechanics),
-            (negativeReference.dilationJoules + positiveReference.dilationJoules) / 5};
+    return {sample, first, std::move(mechanics), reference.mutualEnergyJoules};
 }
 
 inline void checkIronPairs(int& failures) {
