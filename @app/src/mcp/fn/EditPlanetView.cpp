@@ -2,6 +2,8 @@
 #include "mcp/fn/PlanetViewTools.hpp"
 #include "mcp/fn/SelectPlanetSite.hpp"
 
+#include <utility>
+
 namespace derivean::application {
 namespace {
 using nlohmann::json;
@@ -67,7 +69,7 @@ PlanetControl::Result editPlanetView(PlanetControl& planet, const nlohmann::json
     if (auto result = editSection(view, source, arguments); !result) {
         return result;
     }
-    if (auto result = planet.setView(view); !result) {
+    if (auto result = planet.setView(std::move(view), snapshot); !result) {
         return result;
     }
     if (arguments.contains("inspectorVisible")) {
