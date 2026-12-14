@@ -63,6 +63,13 @@ void checkCrossings(int& failures, const ComponentLaw& law, double pressure, std
         if (!complete) {
             continue;
         }
+        const auto preceding = law.evaluate(pressure, std::nextafter(temperature, 0.), occupied);
+        const auto following = law.evaluate(pressure, std::nextafter(temperature, 6000.), occupied);
+        requireSimulationCondition(failures,
+                                   preceding && !preceding->upper && following && !following->upper &&
+                                       std::abs(volume(preceding->lower) - volume(endpoints->lower)) < 1.e-15 &&
+                                       std::abs(volume(following->lower) - volume(*endpoints->upper)) < 1.e-15,
+                                   std::format("{} has single adjacent limits", description).c_str());
         const auto& first = endpoints->lower;
         const auto& second = *endpoints->upper;
         const double change =
