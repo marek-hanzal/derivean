@@ -171,6 +171,33 @@ void checkRestrictedRange(int& failures) {
             "Both pressure ends too cold, supported interior");
 }
 
+void checkAlternativeInterval(int& failures) {
+    ComponentLaw bounded[]{analyticLaw<false>()};
+    bounded[0].temperatureRange = [](double pressure,
+                                     EvaluationPurpose) -> std::expected<TemperatureRange, ThermodynamicError> {
+        const double gigapascals = pressure / 1e9;
+        if (gigapascals < 0.2) {
+            return std::unexpected(
+                ThermodynamicError{ThermodynamicFailure::unsupportedState, "No state below 0.2 GPa"});
+        }
+        const double offset = gigapascals - 1;
+        return TemperatureRange{1000, 2000 + 0.2 * gigapascals + offset * offset * offset};
+    };
+    bounded[0].evaluate = [](double pressure, double temperature,
+                             EvaluationPurpose) -> std::expected<ComponentEquilibrium, ThermodynamicError> {
+        const double gigapascals = pressure / 1e9;
+        return ComponentEquilibrium{{0, (250 - 5 * gigapascals) * 1e-6, 0,
+                                     1000 * (temperature - 2000) + 2500 * gigapascals * gigapascals,
+                                     1000 * std::log(temperature / 2000)}};
+    };
+    // H requires T = 2000 + 2.5 (1 - p)² with p in GPa. At 2 GPa this exceeds the ceiling,
+    // but V = 245 cm³ fixes p = 1 GPa inside the interval whose low end rejects all states.
+    compare(failures, recoverFromVolumeAndEnergy(pure, bounded, 245e-6, 2500), 1e9, 2000, 0,
+            "Alternative pressure interval with one missing and one temperature-limited endpoint");
+    rejected(failures, recoverFromVolumeAndEnergy(pure, bounded, 249.5e-6, 25), ThermodynamicFailure::unsupportedState,
+             "The pressure required for 249.5 cm³ is below the 0.2 GPa limit");
+}
+
 void checkTrace(int& failures) {
     for (double trace : {0.5, 1e-4, 1e-10, 1e-18, 0.0}) {
         const world::ComponentMass sample[]{{31, 1}, {57, trace}};
@@ -194,6 +221,7 @@ void checkCompressible(int& failures) {
     checkPressureLimits(failures);
     checkEnergyResolution(failures);
     checkRestrictedRange(failures);
+    checkAlternativeInterval(failures);
     checkAdditivity(failures);
     checkTrace(failures);
 }

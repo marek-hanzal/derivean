@@ -78,6 +78,9 @@ void checkOccupiedLimits(int& failures) {
     verify(1, 1e9, 2550, 0.00015247895784403412, 2078154.1113402934);
     verify(0.3, 100, 1573.8812157191605, 0.00027054716851778257, -265595.66364918463);
     verify(0.3, 10000, 1573.8826379317447, 0.00027054715991148113, -265594.22072702652);
+    verify(0.3, 1e7, 1575.3138982009646, 0.00027055353699248058, -263976.09141603688);
+    verify(0.95, 2.32e9, 2616, 0.00016067106317716706, 2063337.7241244472);
+    verify(1, 1.28e9, 2564, 0.00015199056117878144, 2078691.1978412007);
     verify(1 - 1e-12, 1e9, 1001, 0.00012993279561505098, 583300.55023841676);
     verify(0, 23e9, 1905.2029584817828, 0.00025053020851484515, 82457.394488205682);
     verify(1, 70e9, 6000, 0.00011360398962605789, 4526904.7089040065);
@@ -86,6 +89,12 @@ void checkOccupiedLimits(int& failures) {
     const world::ComponentMass metal[]{{iron.component, 1}};
     const world::ComponentMass blend[]{{iron.component, 0.3}, {silicate.component, 0.7}};
     using enum ThermodynamicFailure;
+    const auto cooler = recoverFromVolumeAndEnergy(metal, laws, 0.00015199056117878144, 2078690.1978412007);
+    if (accepted(failures, cooler, "One joule below the 1.28 GPa Fe ceiling")) {
+        requireSimulationCondition(failures, cooler->temperatureKelvin < 2564, "Cooling Fe lowers temperature");
+    }
+    rejected(failures, recoverFromVolumeAndEnergy(metal, laws, 0.00015199056117878144, 2078692.1978412007),
+             unsupportedState, "One extra joule at the 1.28 GPa, 2564 K volume");
     rejected(failures, recoverFromVolumeAndEnergy(metal, laws, 0.00011360398962605789, 4526905.7089040065),
              unsupportedState, "One extra joule at the 70 GPa, 6000 K volume");
     rejected(failures, evaluateAtPressureAndTemperature(metal, laws, 1e9, std::nextafter(2550., 2600.)),
