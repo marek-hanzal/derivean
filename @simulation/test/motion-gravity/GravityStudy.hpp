@@ -2,8 +2,10 @@
 #include "gravity-spheres/SphereGeometry.hpp"
 #include "gravity/fn/Gravity.hpp"
 #include "matter/fn/MaterialFields.hpp"
+#include "motion-gravity/GravityComparison.hpp"
 #include "planet-motion/fn/EvaluateMotionGravity.hpp"
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <stdexcept>
 
@@ -31,32 +33,61 @@ inline Fields displaced(const Fields& source, double fraction) {
     return candidate;
 }
 
-inline void compare(const gravity::GravityMechanics& current, const gravity::GravityMechanics& reference) {
-    double maximumForce = 0;
-    double maximumTorque = 0;
-    double maximumAcceleration = 0;
-    double maximumSelfEnergy = 0;
+inline GravityComparison comparisonErrors(const gravity::GravityMechanics& current,
+                                          const gravity::GravityMechanics& reference) {
+    if (reference.volumes.empty()) {
+        throw std::invalid_argument("Gravity comparison requires a nonempty reference");
+    }
+    GravityComparison result;
+    result.relativeEnergy = current.potentialEnergyJoules / reference.potentialEnergyJoules - 1;
+    const auto length = [](world::Vector3Double vector) {
+        return std::hypot(vector.coordinateX, vector.coordinateY, vector.coordinateZ);
+    };
     for (std::size_t point = 0; point < reference.volumes.size(); ++point) {
         const auto& measured = current.volumes.at(point);
         const auto& expected = reference.volumes[point];
-        const double magnitude = computeVectorLength(expected.forceNewtons);
+        const double magnitude = length(expected.forceNewtons);
         double radius = 0;
         for (auto corner : reference.field->fields->extents[point].cornersMeters) {
-            radius = std::max(radius, computeVectorLength(subtractVectors(corner, expected.centroidMeters)));
+            radius = std::max(radius, length(subtractVectors(corner, expected.centroidMeters)));
         }
-        const double difference = computeVectorLength(subtractVectors(measured.forceNewtons, expected.forceNewtons));
-        maximumForce = std::max(maximumForce, difference / magnitude);
-        maximumAcceleration = std::max(maximumAcceleration, difference / reference.field->massesKilograms[point]);
-        const auto torqueDifference =
-            subtractVectors(measured.torqueAboutCentroidNewtonMeters, expected.torqueAboutCentroidNewtonMeters);
-        maximumTorque = std::max(maximumTorque, computeVectorLength(torqueDifference) / (radius * magnitude));
-        maximumSelfEnergy =
-            std::max(maximumSelfEnergy, std::abs(measured.selfEnergyJoules / expected.selfEnergyJoules - 1));
+        const double difference = length(subtractVectors(measured.forceNewtons, expected.forceNewtons));
+        const double torqueDifference =
+            length(subtractVectors(measured.torqueAboutCentroidNewtonMeters, expected.torqueAboutCentroidNewtonMeters));
+        const double torqueScale = radius * magnitude;
+        // An isolated volume has no mutual force. Keep its absolute errors out of the dimensionless maxima.
+        if (magnitude > 0 && torqueScale > 0 && std::isfinite(torqueScale)) {
+            result.maximumRelativeForce = std::max(result.maximumRelativeForce, difference / magnitude);
+            result.maximumScaledTorque = std::max(result.maximumScaledTorque, torqueDifference / torqueScale);
+        } else {
+            ++result.unscaledVolumes;
+            result.maximumUnscaledForceNewtons = std::max(result.maximumUnscaledForceNewtons, difference);
+            result.maximumUnscaledTorqueNewtonMeters =
+                std::max(result.maximumUnscaledTorqueNewtonMeters, torqueDifference);
+        }
+        result.maximumAccelerationMetersPerSecondSquared = std::max(
+            result.maximumAccelerationMetersPerSecondSquared, difference / reference.field->massesKilograms[point]);
+        result.maximumRelativeSelfEnergy = std::max(
+            result.maximumRelativeSelfEnergy, std::abs(measured.selfEnergyJoules / expected.selfEnergyJoules - 1));
     }
-    std::printf(
-        "energy %.9g relative, force %.9g relative, acceleration %.9g m/s^2, torque %.9g scaled, self %.9g relative\n",
-        current.potentialEnergyJoules / reference.potentialEnergyJoules - 1, maximumForce, maximumAcceleration,
-        maximumTorque, maximumSelfEnergy);
+    return result;
+}
+
+inline void compare(const gravity::GravityMechanics& current, const gravity::GravityMechanics& reference) {
+    const auto errors = comparisonErrors(current, reference);
+    std::printf("energy %.9g relative", errors.relativeEnergy);
+    if (errors.unscaledVolumes < reference.volumes.size()) {
+        std::printf(", force %.9g relative, acceleration %.9g m/s^2, torque %.9g scaled", errors.maximumRelativeForce,
+                    errors.maximumAccelerationMetersPerSecondSquared, errors.maximumScaledTorque);
+    } else {
+        std::printf(", acceleration %.9g m/s^2", errors.maximumAccelerationMetersPerSecondSquared);
+    }
+    if (errors.unscaledVolumes) {
+        std::printf(", absolute force %.9g N, absolute torque %.9g N m (unscaled count %zu)",
+                    errors.maximumUnscaledForceNewtons, errors.maximumUnscaledTorqueNewtonMeters,
+                    errors.unscaledVolumes);
+    }
+    std::printf(", self %.9g relative\n", errors.maximumRelativeSelfEnergy);
 }
 
 inline double work(const motion::MotionGravity& first, const motion::MotionGravity& second) {
