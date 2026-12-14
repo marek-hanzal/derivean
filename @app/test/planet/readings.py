@@ -3,6 +3,7 @@
 import json
 import math
 import subprocess
+import sys
 
 from boundaries import query
 
@@ -15,7 +16,23 @@ PUBLISHED = {
 }
 
 
+def check_inventory(state, inventory):
+    # S07 scenario mass and S08 projection tolerance, docs/seeded-checks.md.
+    mass = state["massKilograms"]
+    energy = state["internalEnergyJoules"]
+    assert math.isclose(mass, 5.0763445e24, rel_tol=16 * sys.float_info.epsilon), mass
+    assert math.isfinite(energy) and energy > 0, energy
+    if state["pointCount"] == 800:
+        assert abs(energy - 1.8086372763e31) <= 5e20, energy
+    totals = {"massKilograms": mass, "internalEnergyJoules": energy}
+    previous = inventory.setdefault(state["runIdentity"], totals)
+    assert previous == totals, (state["runIdentity"], previous, totals)
+
+
 def check_height(reading):
+    assert reading["heightZero"] == "equalVolumeSphere", reading
+    acceleration = math.hypot(*reading["accelerationMetersPerSecondSquared"])
+    assert abs(acceleration - reading["gravityMetersPerSecondSquared"]) <= 4 * math.ulp(acceleration), reading
     radius = reading["referenceRadiusMeters"]
     distance = math.dist(reading["positionMeters"], reading["centerOfMassMeters"])
     height = distance - radius
@@ -29,6 +46,17 @@ def site(game, state, position=FIRST):
     assert 0 <= reading["liquidMassPercent"] <= 100 and reading["components"], reading
     assert 0 < reading["ironMassPercent"] < 100 and reading["gravityMetersPerSecondSquared"] > 0, reading
     check_height(reading)
+    mass = reading["massKilograms"]
+    components = {component["name"]: component for component in reading["components"]}
+    assert components.keys() == {"iron", "forsterite"}, components
+    assert len(reading["cornersMeters"]) == 4 and len(reading["components"]) == 2, reading
+    assert abs(math.fsum(item["massKilograms"] for item in components.values()) - mass) <= 2 * math.ulp(mass)
+    for item in components.values():
+        amount = item["massKilograms"]
+        assert item["massFraction"] == amount / mass, item
+        phases = item["solidMassKilograms"] + item["liquidMassKilograms"]
+        assert abs(phases - amount) <= 4 * math.ulp(amount), item
+    assert reading["ironMassPercent"] == 100 * components["iron"]["massFraction"], reading
     return reading
 
 

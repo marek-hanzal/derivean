@@ -34,6 +34,7 @@ def sample(state, *, day_seconds=None):
 def query(game, state, **arguments):
     result = game.call("game_query", **arguments)
     assert sample(result) == sample(state), (state, result)
+    assert result["view"] == state["view"] and result["targetStep"] == state["targetStep"], (state, result)
     return result["reading"]
 
 
@@ -59,12 +60,21 @@ def complete(game, started, accepted, target):
     return state
 
 
+def begin(game, request):
+    accepted = game.call("game_start_planet", **request)
+    assert request.items() <= accepted.items(), accepted
+    if accepted["worldAvailable"]:
+        sample(accepted)
+    else:
+        unavailable = {"step", "revision", "elapsedSeconds", "ageYears", "pointCount", "reading", "presented"}
+        assert unavailable.isdisjoint(accepted), accepted
+    return accepted
+
+
 def start(game, seed=42, refinement=1, count=8, target=0):
     request = configuration(seed, refinement, count, target)
     began = time.monotonic()
-    accepted = game.call("game_start_planet", **request)
-    assert request.items() <= accepted.items(), accepted
-    assert not accepted["worldAvailable"] and "step" not in accepted, accepted
+    accepted = begin(game, request)
     state = complete(game, began, accepted, target)
     assert request.items() <= state.items(), state
     label = f"{seed}-{state['pointCount']}-{count}-{target}"
