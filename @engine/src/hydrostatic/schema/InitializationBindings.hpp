@@ -1,0 +1,118 @@
+#pragma once
+#include "calculation-execution/schema/Occurrence.hpp"
+#include "calculation-execution/schema/WorkingState.hpp"
+#include "hydrostatic-balance/fn/Balance.hpp"
+#include "hydrostatic-geometry/fn/HydrostaticGeometry.hpp"
+#include "hydrostatic-graph/fn/HydrostaticGraph.hpp"
+#include "hydrostatic-graph/fn/VerifyProjection.hpp"
+#include "hydrostatic-material/fn/Material.hpp"
+#include "hydrostatic/schema/Initialization.hpp"
+#include <format>
+
+namespace derivean::engine::hydrostatic {
+namespace binding = simulation::hydrostatic::binding;
+
+struct InitializationBindings {
+    using State = execution::WorkingState<std::monostate>;
+    simulation::hydrostatic::RadialInput input;
+    unsigned surfaceRefinements;
+    double emptyMarginMeters;
+    double maximumRelativeForceResidual;
+
+    // Projection and publication are serial and private to this attempt.
+    mutable Initialization result{};
+    mutable world::SpatialLayout layout{};
+
+    std::expected<binding::Initial, std::string> read(std::type_identity<binding::Initial>, const State&,
+                                                      const execution::Occurrence&) const {
+        return binding::initialize(input);
+    }
+
+    std::expected<void, std::string> apply(const binding::Next& next, State& state,
+                                           const execution::Occurrence& occurrence) const {
+        if (!next.value || !next.value->converged ||
+            next.value->solution.diagnostics.iterations != occurrence.iteration) {
+            return std::unexpected("hydrostatic projection requires a converged graph pass");
+        }
+        const auto& solution = next.value->solution;
+        std::vector<simulation::hydrostatic::GeometryLayer> layers;
+        layers.reserve(solution.shells.size());
+        for (const auto& shell : solution.shells) {
+            layers.push_back({shell.components, shell.volumeCubicMeters, shell.internalEnergyJoules});
+        }
+        auto geometry =
+            simulation::hydrostatic::buildHydrostaticGeometry(layers, surfaceRefinements, emptyMarginMeters);
+        if (!geometry) {
+            return std::unexpected(std::move(geometry.error()));
+        }
+        state.points = std::move(geometry->points);
+        layout = geometry->layout;
+        result.radial = solution;
+        result.layerByPoint = std::move(geometry->layerByPoint);
+        return {};
+    }
+
+    std::expected<void, std::string> apply(const binding::Convergence&, State&, const execution::Occurrence&) const {
+        return {};
+    }
+
+    std::expected<void, std::string> validate(const State& before, const State& candidate) const {
+        if (!before.points.empty() || candidate.points.empty() ||
+            candidate.points.size() != result.layerByPoint.size()) {
+            return std::unexpected("hydrostatic initialization requires one new inventory with complete shell mapping");
+        }
+        return {};
+    }
+
+    world::SpatialLayout initialLayout() const {
+        return layout;
+    }
+
+    std::string locate(std::optional<std::size_t> point) const {
+        if (!point || *point >= result.layerByPoint.size()) {
+            return {};
+        }
+        return std::format(" at point {} {}", *point,
+                           binding::shellLocation(result.radial.shells.at(result.layerByPoint[*point])));
+    }
+
+    std::expected<void, std::string> validateInitialMatter(const world::MatterView& matter) {
+        auto material = simulation::hydrostatic::recoverMaterialStates(*matter->fields);
+        if (!material) {
+            const auto& error = material.error();
+            return std::unexpected(error.materialError.reason + locate(error.point));
+        }
+        if (auto match =
+                binding::verifyProjection(*matter->fields, *material, result.layerByPoint, input, result.radial);
+            !match) {
+            return match;
+        }
+        std::vector<double> pressuresPascals;
+        pressuresPascals.reserve(material->size());
+        for (const auto& state : *material) {
+            pressuresPascals.push_back(state.pressurePascals);
+        }
+        auto balance = simulation::hydrostatic::assessHydrostaticBalance(
+            matter->fields, result.layerByPoint, pressuresPascals, maximumRelativeForceResidual);
+        if (!balance) {
+            const auto& error = balance.error();
+            auto reason = error.reason + locate(error.point);
+            if (error.diagnostics) {
+                const auto& diagnostics = *error.diagnostics;
+                reason += std::format(" relative force residual {:.17g} (limit {:.17g}), direction {:.17g} rad, "
+                                      "acceleration {:.17g} m/s^2",
+                                      diagnostics.maximumRelativeForceResidual, maximumRelativeForceResidual,
+                                      diagnostics.maximumDirectionErrorRadians,
+                                      diagnostics.maximumResidualMetersPerSecondSquared);
+            }
+            return std::unexpected(std::move(reason));
+        }
+        if (!balance->mechanics.field || balance->mechanics.field->fields != matter->fields) {
+            return std::unexpected("gravity does not belong to the initial inventory");
+        }
+        result.material = std::move(*material);
+        result.balance = std::move(*balance);
+        return {};
+    }
+};
+} // namespace derivean::engine::hydrostatic
