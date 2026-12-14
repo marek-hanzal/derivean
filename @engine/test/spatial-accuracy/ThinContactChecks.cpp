@@ -133,6 +133,7 @@ void checkProjection(const ThinContactBody& body) {
 
 planetArchive::Archive makeArchive(const world::MatterView& matter, const clock::SampleTime& time) {
     std::vector<std::size_t> layers;
+    layers.reserve(matter->fields->extents.size());
     for (std::uint32_t point = 0; point < matter->fields->extents.size(); ++point) {
         layers.push_back(layerAt(matter, point) - lowerLayerComponent);
     }
