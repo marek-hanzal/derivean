@@ -1,6 +1,8 @@
 #include "mcp/fn/DescribePlanetDiagnostics.hpp"
 #include "mcp/fn/DescribePlanetBoundary.hpp"
+#include "mcp/fn/DescribePlanetMotion.hpp"
 #include "mcp/fn/DescribeReading.hpp"
+#include "planet-archive/constant/ProductionGraphSchema.hpp"
 #include "planet-diagnostics/fn/ReadPlanetInventory.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
@@ -9,15 +11,15 @@
 #include <string_view>
 
 namespace derivean::application {
+nlohmann::json unavailableDiagnostic(std::string_view reason) {
+    return {{"availability", "unavailable"}, {"reason", reason}};
+}
+
 namespace {
 using engine::planetInterval::CommittedInterval;
 using engine::planetInterval::EndpointBalance;
 using engine::planetRun::Revision;
 using nlohmann::json;
-
-json unavailable(std::string_view reason) {
-    return {{"availability", "unavailable"}, {"reason", reason}};
-}
 
 json gap(std::string_view reason) {
     return {{"status", "gap"}, {"reason", reason}};
@@ -97,9 +99,9 @@ json describeMaterial(const engine::planetDiagnostics::PlanetMaterialTotals& mat
             {"linearMomentumKilogramMetersPerSecond", coordinates(material.momentumKilogramMetersPerSecond)}};
 }
 
-json describeMotion(const engine::planetDiagnostics::HomogeneousMotion& motion) {
+json describeMotion(const engine::planetDiagnostics::ResolvedMotion& motion, std::string_view scope) {
     return {{"availability", "available"},
-            {"scope", "wholePlanetHomogeneousMaterial"},
+            {"scope", scope},
             {"kineticEnergyJoules", motion.kineticEnergyJoules},
             {"angularMomentumOriginMeters", {0, 0, 0}},
             {"angularMomentumKilogramMetersSquaredPerSecond",
@@ -112,7 +114,7 @@ json describeThermodynamics(const engine::planetDiagnostics::PlanetThermodynamic
             {"valueKind", "modelEstimate"},
             {"temperatureKelvin", describeRange(thermodynamics.temperatureKelvin)},
             {"pressurePascals", describeRange(thermodynamics.pressurePascals)},
-            {"measurementOrExtrapolation", unavailable("provenanceNotRetained")},
+            {"measurementOrExtrapolation", unavailableDiagnostic("provenanceNotRetained")},
             {"liquidMassKilograms", thermodynamics.liquidMassKilograms},
             {"coveredMassKilograms", thermodynamics.coveredMassKilograms},
             {"liquidMassFraction", thermodynamics.liquidMassFraction}};
@@ -121,17 +123,22 @@ json describeThermodynamics(const engine::planetDiagnostics::PlanetThermodynamic
 json describeInventory(const engine::planetRun::Snapshot& snapshot) {
     const auto inventory = engine::planetDiagnostics::readPlanetInventory(snapshot);
     const auto& potential = inventory.gravitationalPotentialEnergyJoules;
-    return {{"material",
-             inventory.material ? describeMaterial(*inventory.material) : unavailable(inventory.material.error())},
-            {"homogeneousMotion", inventory.homogeneousMotion ? describeMotion(*inventory.homogeneousMotion)
-                                                              : unavailable(inventory.homogeneousMotion.error())},
+    return {{"material", inventory.material ? describeMaterial(*inventory.material)
+                                            : unavailableDiagnostic(inventory.material.error())},
+            {"motion", describeInstantMotion(snapshot)},
+            {"resolvedMotion", inventory.resolvedMotion
+                                   ? describeMotion(*inventory.resolvedMotion, "wholePlanetMaterial")
+                                   : unavailableDiagnostic(inventory.resolvedMotion.error())},
+            {"homogeneousMotion", inventory.homogeneousMotion
+                                      ? describeMotion(*inventory.homogeneousMotion, "wholePlanetHomogeneousMaterial")
+                                      : unavailableDiagnostic(inventory.homogeneousMotion.error())},
             {"thermodynamics", inventory.thermodynamics ? describeThermodynamics(*inventory.thermodynamics)
-                                                        : unavailable(inventory.thermodynamics.error())},
+                                                        : unavailableDiagnostic(inventory.thermodynamics.error())},
             {"gravitationalPotentialEnergy", potential ? json{{"availability", "available"},
                                                               {"scope", "wholePlanetS05Sources"},
                                                               {"valueKind", "numericalEstimate"},
                                                               {"joules", *potential}}
-                                                       : unavailable(potential.error())}};
+                                                       : unavailableDiagnostic(potential.error())}};
 }
 
 json describeExecution(const engine::execution::ExecutionCounts& counts) {
@@ -154,7 +161,8 @@ json describeExecution(const engine::execution::ExecutionCounts& counts) {
 
 json describeEndpointBalance(const EndpointBalance& balance) {
     return {{"availability", "available"},
-            {"scope", "wholePlanetHomogeneousMaterialEndpoints"},
+            {"scope",
+             balance.spatiallyVarying ? "wholePlanetMaterialEndpoints" : "wholePlanetHomogeneousMaterialEndpoints"},
             {"quantityKind", "endMinusStart"},
             {"componentMassChanges", describeComponentMasses(balance.components)},
             {"internalEnergyJoules", balance.internalEnergyJoules},
@@ -175,7 +183,7 @@ json describePotentialChange(const CommittedInterval& interval) {
             {"remapAllowanceJoules", allowance ? json(*allowance) : json(nullptr)}};
 }
 
-json describeInterval(const CommittedInterval& interval) {
+json describeInterval(const CommittedInterval& interval, const engine::planetRun::Snapshot& snapshot) {
     return {{"availability", "available"},
             {"start", describeBoundary(interval.before)},
             {"end", describeBoundary(interval.after)},
@@ -183,12 +191,13 @@ json describeInterval(const CommittedInterval& interval) {
             {"materialVolumesAfter", std::to_string(interval.materialVolumesAfter)},
             {"execution", describeExecution(interval.counts)},
             {"endpointBalance", interval.endpointBalance ? describeEndpointBalance(*interval.endpointBalance)
-                                                         : unavailable("homogeneousEndpointReductionFailed")},
-            {"contactTransfers", unavailable("mechanismInactive")},
-            {"externalWork", unavailable("mechanismInactive")},
+                                                         : unavailableDiagnostic("materialEndpointReductionFailed")},
+            {"motion", describeIntervalMotion(snapshot)},
+            {"contactTransfers", unavailableDiagnostic("evidenceNotRetained")},
+            {"externalWork", unavailableDiagnostic("mechanismInactive")},
             {"gravitationalPotentialEnergyChange", describePotentialChange(interval)},
-            {"subintervalBalances", unavailable("evidenceNotRetained")},
-            {"spatialPrecision", unavailable("errorEstimateNotRetained")}};
+            {"subintervalBalances", unavailableDiagnostic("evidenceNotRetained")},
+            {"spatialPrecision", unavailableDiagnostic("errorEstimateNotRetained")}};
 }
 
 json describeConfiguration(const engine::planetRun::Status& status) {
@@ -198,6 +207,7 @@ json describeConfiguration(const engine::planetRun::Status& status) {
             {"stepCount", std::to_string(configuration.stepCount)},
             {"mixingAmplitude", configuration.mixingAmplitude},
             {"initializationVersion", status.snapshot->version},
+            {"simulationVersion", engine::planetArchive::productionGraphSchema.version},
             {"initialPointCount", std::to_string(status.snapshot->initialPointCount)}};
 }
 } // namespace
@@ -205,7 +215,9 @@ json describeConfiguration(const engine::planetRun::Status& status) {
 nlohmann::json describePlanetDiagnostics(const engine::planetRun::Status& status,
                                          std::optional<PlanetDiagnosticsCursor> previous) {
     if (!status.snapshot) {
-        return {{"worldAvailable", false}, {"continuity", gap("noWorld")}, {"lastInterval", unavailable("noWorld")}};
+        return {{"worldAvailable", false},
+                {"continuity", gap("noWorld")},
+                {"lastInterval", unavailableDiagnostic("noWorld")}};
     }
     const auto& snapshot = *status.snapshot;
     const auto boundary = engine::planetRun::describeRevision(snapshot);
@@ -221,7 +233,7 @@ nlohmann::json describePlanetDiagnostics(const engine::planetRun::Status& status
               {"elapsedSeconds", boundary.time.elapsedSeconds.str()},
               {"inventory", describeInventory(snapshot)}}},
             {"continuity", describeContinuity(previous, current, interval)},
-            {"lastInterval",
-             interval ? describeInterval(*interval) : unavailable(missingIntervalReason(status, boundary))}};
+            {"lastInterval", interval ? describeInterval(*interval, snapshot)
+                                      : unavailableDiagnostic(missingIntervalReason(status, boundary))}};
 }
 } // namespace derivean::application
