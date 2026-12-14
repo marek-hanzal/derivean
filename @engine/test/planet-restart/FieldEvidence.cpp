@@ -77,6 +77,7 @@ void observeMatter(FieldEvidence& evidence, const world::MatterSnapshot& matter)
             evidence.member = entry * cell.size() + axis;
             evidence.field("spatial.cell", "index", cell[axis]);
         }
+        evidence.member = entry;
         evidence.field("spatial.point", "index", point);
     }
     evidence.region = evidence.member = 0;
@@ -85,7 +86,8 @@ void observeMatter(FieldEvidence& evidence, const world::MatterSnapshot& matter)
     evidence.field("matter.componentOffsets.size", "entries", componentOffsets.size());
     evidence.field("matter.energy.size", "entries", internalEnergy.size());
     evidence.field("matter.momentum.size", "entries", momentumByPoint.size());
-    require(componentOffsets.size() == extents.size() + 1 && internalEnergy.size() == extents.size() &&
+    require(componentOffsets.size() == extents.size() + 1 && componentOffsets.front() == 0 &&
+                componentOffsets.back() == components.size() && internalEnergy.size() == extents.size() &&
                 momentumByPoint.size() == extents.size(),
             "incomplete S01 evidence");
     std::map<std::uint32_t, world::CompensatedSum> componentTotals;
