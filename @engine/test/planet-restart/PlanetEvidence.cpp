@@ -31,12 +31,9 @@ void observeMaterial(FieldEvidence& evidence, const simulation::thermodynamics::
 }
 
 std::array<world::Vector3Double, 2> planetSites(const planetRun::Snapshot& snapshot) {
-    constexpr world::Vector3Double initialSite{-2'496'000, 1'872'000, 2'340'000};
-    constexpr world::Vector3Double distantSite{2'496'000, -1'872'000, -2'340'000};
     const auto& supports = snapshot.sample->matter->fields->extents;
-    const auto firstSite =
-        supports.size() > snapshot.initialPointCount ? world::volumeCentroid(supports.back()) : initialSite;
-    return {firstSite, distantSite};
+    // Follow two interiors even when the previous world coordinates have become vacuum.
+    return {world::volumeCentroid(supports.back()), world::volumeCentroid(supports.front())};
 }
 } // namespace
 
@@ -54,6 +51,8 @@ void observePlanet(FieldEvidence& evidence, const planetRun::Snapshot& snapshot)
     require(gravitySource == matter->fields && snapshot.material.size() == count &&
                 snapshot.layerByPoint.size() == count && gravityByPoint.size() == count && masses.size() == count,
             "incomplete, unrelated or misaligned physical columns");
+    require(snapshot.motion && snapshot.motion->acceleration.size() == count,
+            "missing instantaneous accelerations for the confirmed inventory");
     evidence.field("initialPointCount", "regions", snapshot.initialPointCount);
     evidence.field("initializationVersion", "version", snapshot.version);
     evidence.vector("surface.centerOfMass", "m", centerOfMass);
@@ -63,6 +62,9 @@ void observePlanet(FieldEvidence& evidence, const planetRun::Snapshot& snapshot)
         evidence.region = region;
         evidence.field("material.layer", "index", snapshot.layerByPoint[region]);
         observeMaterial(evidence, snapshot.material.at(region));
+        const auto& [pressure, gravity] = snapshot.motion->acceleration[region];
+        evidence.vector("motion.pressureAcceleration", "m/s^2", pressure);
+        evidence.vector("motion.gravityAcceleration", "m/s^2", gravity);
         const auto& [centroid, acceleration, force, torque, selfEnergy] = gravityByPoint[region];
         evidence.field("gravity.sourceMass", "kg", masses[region]);
         evidence.vector("gravity.centroid", "m", centroid);
@@ -92,18 +94,15 @@ void observePlanetOwnership(FieldEvidence& evidence, const planetRun::Snapshot& 
         evidence.field("ownership.energyDensity", "J/m^3", point.sample->internalEnergyJoulesPerCubicMeter);
         evidence.field("ownership.density", "kg/m^3", point.sample->densityKilogramsPerCubicMeter);
     }
-    if (matter->fields->extents.size() > snapshot.initialPointCount) {
-        require(points.front().material->point == matter->fields->extents.size() - 1,
-                "adaptive replay probe did not resolve to the appended child");
-    }
+    require(points.front().material->point == matter->fields->extents.size() - 1 && points.back().material->point == 0,
+            "replay centroid resolved to the wrong moving owner");
 }
 
 void observePlanetSites(FieldEvidence& evidence, const planetRun::Snapshot& snapshot, bool reverse) {
     constexpr std::array halfWidthsMeters{100'000.0, 500'000.0};
-    const auto& matter = snapshot.sample->matter;
-    const auto fineOwner = matter->fields->extents.size() - 1;
+    const auto lastOwner = snapshot.sample->matter->fields->extents.size() - 1;
     const auto positions = planetSites(snapshot);
-    const planetView::Source source{matter, snapshot.material, snapshot.mechanics, snapshot.reference};
+    const planetView::Source source{snapshot};
     std::array<planetView::Reading, positions.size()> readings;
     for (std::size_t visit = 0; visit < readings.size(); ++visit) {
         const auto site = reverse ? readings.size() - visit - 1 : visit;
@@ -113,6 +112,12 @@ void observePlanetSites(FieldEvidence& evidence, const planetRun::Snapshot& snap
         require(reading.material && reading.state && reading.depthMeters &&
                     reading.neighborhoods.size() == halfWidthsMeters.size(),
                 "planet replay lost an occupied point or one of its two neighborhoods");
+        require(reading.velocityMetersPerSecond && reading.acceleration && reading.resultantMetersPerSecondSquared,
+                "planet replay lost its motion reading");
+        evidence.vector("site.velocity", "m/s", *reading.velocityMetersPerSecond);
+        evidence.vector("site.pressureAcceleration", "m/s^2", reading.acceleration->pressureMetersPerSecondSquared);
+        evidence.vector("site.gravityAcceleration", "m/s^2", reading.acceleration->gravityMetersPerSecondSquared);
+        evidence.vector("site.resultant", "m/s^2", *reading.resultantMetersPerSecondSquared);
         evidence.vector("site.position", "m", reading.positionMeters);
         evidence.field("site.owner", "index", reading.material->point);
         evidence.field("site.layer", "index", snapshot.layerByPoint.at(reading.material->point));
@@ -122,7 +127,7 @@ void observePlanetSites(FieldEvidence& evidence, const planetRun::Snapshot& snap
         observeMaterial(evidence, *reading.state);
         for (const auto& neighborhood : reading.neighborhoods) {
             const auto& volume = neighborhood.volume;
-            require(volume.fields == matter->fields && neighborhood.massWeightedTemperatureKelvin &&
+            require(volume.fields == snapshot.sample->matter->fields && neighborhood.massWeightedTemperatureKelvin &&
                         neighborhood.occupiedVolumeWeightedPressurePascals && neighborhood.liquidMassKilograms,
                     "restored neighborhood returned stale or incomplete physical data");
             evidence.field("site.halfWidth", "m", neighborhood.halfWidthMeters);
@@ -138,7 +143,7 @@ void observePlanetSites(FieldEvidence& evidence, const planetRun::Snapshot& snap
             }
         }
     }
-    require(readings.front().material->point == fineOwner && readings.back().material->point != fineOwner,
-            "planet replay failed to sample a fine owner and a distinct distant owner");
+    require(readings.front().material->point == lastOwner && readings.back().material->point == 0,
+            "planet replay failed to sample the first and last moving owners");
 }
 } // namespace derivean::engine::test::planetRestart

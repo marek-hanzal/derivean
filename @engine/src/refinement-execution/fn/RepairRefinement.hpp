@@ -7,7 +7,7 @@ namespace derivean::engine::refinement {
 template <class Graph>
 std::expected<bool, execution::ExecutionFailure> RefinementBindings::repair(
     const execution::detail::ExecutionGroup<Graph>& group, const world::MatterView& base, world::MatterView& matter,
-    execution::ExecutionCounts& counts) {
+    execution::ExecutionCounts& counts, std::vector<world::MatterPartitionChange>* changes) {
     constexpr auto planField = simulation::graph::detail::findField(Graph::plan, "selectedRefinements");
     constexpr auto settlementField = simulation::graph::detail::findField(Graph::plan, "settledRefinementFluxes");
     constexpr auto fluxField = simulation::graph::detail::findField(Graph::plan, "proposedRefinementFluxes");
@@ -23,7 +23,8 @@ std::expected<bool, execution::ExecutionFailure> RefinementBindings::repair(
     }
     const auto& flux = execution::detail::outputAt<fluxField>(group.results);
     const auto* cut = group.cut ? &group.cut->position : nullptr;
-    auto repaired = repairPlan(**output.value, flux.value ? flux.value->get() : nullptr, cut, base, matter, counts);
+    auto repaired =
+        repairPlan(**output.value, flux.value ? flux.value->get() : nullptr, cut, base, matter, counts, changes);
     if (!repaired) {
         return execution::detail::reject(group.occurrences[planner], repaired.error());
     }
