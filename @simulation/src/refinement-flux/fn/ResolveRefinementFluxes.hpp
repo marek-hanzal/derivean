@@ -13,8 +13,10 @@
 namespace derivean::simulation::transfer {
 // Submit at most one oriented flux for a contact and any overlapping time interior.
 // Empty time intersections and pairs without a positive-area contact produce no change.
+// An empty settlement interval uses the whole sample root. Energy exchange is prescribed for the settlement interval.
 // Returns validated replacements in point order, bound to the exact input view by the caller's attempt.
 [[nodiscard]] std::expected<std::vector<RefinementFluxPoint>, std::string> resolveRefinementFluxes(
     const world::MatterView& base, const interval::Interval& root, const time::PhysicalInterval& sample,
-    std::span<const RefinementFlux> fluxes, std::span<const RefinementEnergyExchange> energyExchanges = {});
+    std::span<const RefinementFlux> fluxes, std::span<const RefinementEnergyExchange> energyExchanges = {},
+    const interval::Interval& settlementInterval = {});
 } // namespace derivean::simulation::transfer
