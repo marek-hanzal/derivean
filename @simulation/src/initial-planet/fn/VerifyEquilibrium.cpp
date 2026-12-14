@@ -4,10 +4,12 @@
 #include "hydrostatic-geometry/constant/LayerVolumeTolerance.hpp"
 #include "hydrostatic-graph/fn/VerifyProjection.hpp"
 #include "initial-planet/fn/VerifyCorners.hpp"
+#include "isentropic/fn/EntropySection.hpp"
 #include "isentropic/fn/Isentropic.hpp"
 #include "matter-field/fn/MaterialField.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "mixture/fn/PressureTrial.hpp"
 #include "planet-motion-force/fn/MotionForces.hpp"
 #include "planet-motion-mesh/fn/ConnectMotion.hpp"
 #include "planet-motion/fn/EvaluateMotionGravity.hpp"
@@ -83,8 +85,23 @@ std::expected<void, std::string> verifyProjection(const world::MaterialFields& f
             if (source.extent.cornersMeters != fields.extents[point].cornersMeters) {
                 return reject("S01 differs from the equilibrium geometry");
             }
-            const auto reference = thermodynamics::evaluateAtPressureAndEntropy(
-                source.components, laws, pressure, *layer.specificEntropyJoulesPerKilogramKelvin);
+            const double entropy = *layer.specificEntropyJoulesPerKilogramKelvin;
+            auto reference = thermodynamics::evaluateAtPressureAndEntropy(source.components, laws, pressure, entropy);
+            // At the three-phase intersection p and s alone leave one free phase share. S01 fixes V.
+            if (!reference && reference.error().failure == thermodynamics::ThermodynamicFailure::ambiguousState &&
+                pressure == laws.back().solidusIntersectionPascals) {
+                const auto composition = thermodynamics::mixture::bindComposition(source.components, laws);
+                if (!composition) {
+                    return reject(composition.error().reason);
+                }
+                const auto volume = properties.volumeCubicMeters;
+                reference = thermodynamics::isentropic::entropySection(*composition, pressure, entropy, volume);
+                if (reference && !(std::abs(reference->volumeCubicMeters - volume) <=
+                                   thermodynamics::mixture::volumeTolerance({volume, source.internalEnergyJoules}))) {
+                    return reject(std::format("Three-phase volume {} m³ does not cover {} m³ at {} Pa",
+                                              reference->volumeCubicMeters, volume, pressure));
+                }
+            }
             if (!reference) {
                 return reject(reference.error().reason);
             }
