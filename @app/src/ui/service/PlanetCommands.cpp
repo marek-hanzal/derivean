@@ -156,6 +156,10 @@ void DiagnosticHud::activate(const std::string& action) {
         }
         if (action == "toggleMap" || planet_->mapActive()) {
             const auto result = planet_->toggleMap();
+            if (result) {
+                auto& depth = field(*document_, "depth");
+                depth.SetValue(std::exchange(inactiveDepth_, depth.GetValue()));
+            }
             feedback_ = result ? "" : result.error();
         } else if (planet_->localTerrainActive()) {
             planet_->leaveLocalTerrain();

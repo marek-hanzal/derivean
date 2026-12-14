@@ -1,5 +1,6 @@
 #include "input/keyboard/fn/DesktopKeys.hpp"
 #include "planet/service/PlanetControl.hpp"
+#include "ui/map/fn/ReleasePointer.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include <algorithm>
@@ -14,10 +15,7 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
         return;
     }
     const auto switchView = [&](const char* action) {
-        // Release outside every control before changing modes. Never dispatch another release from a click callback.
-        context_->ProcessMouseMove(-1, -1, 0);
-        context_->ProcessMouseButtonUp(0, 0);
-        context_->ProcessMouseLeave();
+        releasePointer(*context_);
         activate(action);
     };
     if (key == SDLK_ESCAPE) {

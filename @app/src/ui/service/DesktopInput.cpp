@@ -1,5 +1,6 @@
 #include "input/keyboard/fn/DesktopKeys.hpp"
 #include "planet/service/PlanetControl.hpp"
+#include "ui/map/fn/ReleasePointer.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include <algorithm>
 #include <cmath>
@@ -13,6 +14,14 @@ void DiagnosticHud::movePointer(float horizontal, float vertical) {
 }
 
 void DiagnosticHud::handlePointer(const SDL_Event& event) {
+    // The old layout can still receive a complete click before the replacement view is submitted.
+    if (planet_ && globeAvailable_ && !setupVisible_ && !helpVisible_ && !planet_->presented()) {
+        dragOrigin_.reset();
+        if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT) {
+            releasePointer(*context_);
+        }
+        return;
+    }
     const auto overPlanet = [&] {
         const auto* hover = context_->GetHoverElement();
         return globeAvailable_ && !setupVisible_ && !helpVisible_ && hover && hover->GetId() == "stage";

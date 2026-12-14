@@ -1,5 +1,6 @@
 #include "planet/service/PlanetControl.hpp"
 #include "ui/map/fn/MapPresentation.hpp"
+#include "ui/map/fn/ReleasePointer.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/planet/fn/Inspector.hpp"
 #include "ui/planet/fn/LocalTerrainPresentation.hpp"
@@ -184,7 +185,11 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
     // The form and guide cover the inspector without changing its requested state.
     const bool requested = planet_ ? planet_->inspectorVisible() : frame.inspectorVisible;
     const bool localTerrain = available && frame.localTerrain != nullptr;
+    if (!localTerrain && !frame.mapObserver) {
+        inactiveDepth_.clear();
+    }
     if (localTerrainVisible_ != localTerrain || runChanged) {
+        releasePointer(*context_);
         dragOrigin_.reset();
     }
     if (inspectorVisible_ != requested || globeAvailable_ != available || localTerrainVisible_ != localTerrain) {
