@@ -97,12 +97,12 @@ void checkInventory(const planetRun::Snapshot& snapshot) {
                 inventory.homogeneousMotion->angularMomentumKilogramMetersSquaredPerSecond == world::Vector3Double{},
             prefix + " | zero momentum in every source volume must give zero linear momentum, kinetic energy and "
                      "angular momentum");
-    const auto& thermo = *inventory.thermodynamics;
-    checkRange(thermo.temperatureKelvin, temperature, totalMass, prefix + " | temperature K");
-    checkRange(thermo.pressurePascals, pressure, totalMass, prefix + " | pressure Pa");
-    expectStock(thermo.coveredMassKilograms, totalMass, prefix + " | S04 covered kg");
-    expectStock(thermo.liquidMassKilograms, liquidMass, prefix + " | liquid kg");
-    expectStock(thermo.liquidMassFraction, liquidMass / totalMass, prefix + " | liquid mass fraction");
+    const auto& thermodynamicInventory = *inventory.thermodynamics;
+    checkRange(thermodynamicInventory.temperatureKelvin, temperature, totalMass, prefix + " | temperature K");
+    checkRange(thermodynamicInventory.pressurePascals, pressure, totalMass, prefix + " | pressure Pa");
+    expectStock(thermodynamicInventory.coveredMassKilograms, totalMass, prefix + " | S04 covered kg");
+    expectStock(thermodynamicInventory.liquidMassKilograms, liquidMass, prefix + " | liquid kg");
+    expectStock(thermodynamicInventory.liquidMassFraction, liquidMass / totalMass, prefix + " | liquid mass fraction");
     require(std::bit_cast<std::uint64_t>(*inventory.gravitationalPotentialEnergyJoules) ==
                 std::bit_cast<std::uint64_t>(snapshot.mechanics.potentialEnergyJoules),
             prefix + " | reported gravity energy J differs from the committed S05 source");
@@ -110,8 +110,8 @@ void checkInventory(const planetRun::Snapshot& snapshot) {
                 "temperature=%.17g K pressure=%.17g Pa liquid=%.17g kg motion=0 J\n",
                 static_cast<unsigned long long>(fields.revision), material.materialOwnerCount, material.massKilograms,
                 material.internalEnergyJoules, *inventory.gravitationalPotentialEnergyJoules,
-                thermo.temperatureKelvin.massWeightedMean, thermo.pressurePascals.massWeightedMean,
-                thermo.liquidMassKilograms);
+                thermodynamicInventory.temperatureKelvin.massWeightedMean,
+                thermodynamicInventory.pressurePascals.massWeightedMean, thermodynamicInventory.liquidMassKilograms);
 }
 
 void checkRemapBalance(const planetRun::Snapshot& before, const planetRun::Snapshot& after) {
@@ -119,6 +119,15 @@ void checkRemapBalance(const planetRun::Snapshot& before, const planetRun::Snaps
     const auto& balance = *after.lastInterval->endpointBalance;
     const auto& openingFields = *before.sample->matter->fields;
     const auto& closingFields = *after.sample->matter->fields;
+    require(std::ranges::all_of(closingFields.momentumKilogramMetersPerSecond,
+                                [](auto momentum) {
+                                    return momentum == world::Vector3Double{};
+                                }),
+            "revision 2 S01 owners must remain at rest after remap");
+    compare(balance.resolvedKineticEnergyJoules, 0, "revision 2 remap endpoint kinetic energy in J");
+    require(balance.linearMomentumKilogramMetersPerSecond == world::Vector3Double{} &&
+                balance.angularMomentumKilogramMetersSquaredPerSecond == world::Vector3Double{},
+            "revision 2 remap endpoint must retain zero linear momentum in kg m/s and angular momentum in kg m²/s");
     const auto energy = [](const world::MaterialFields& fields) {
         ExactNumber total = 0;
         for (const double joules : fields.internalEnergyJoules) {
@@ -165,15 +174,25 @@ void checkRemapBalance(const planetRun::Snapshot& before, const planetRun::Snaps
                 receipt.gravitationalPotentialEnergyChangeJoules, allowanceJoules);
 }
 
-void checkUnrelatedColumns(const planetRun::Snapshot& snapshot, const planetRun::Snapshot& earlier) {
+void checkUnrelatedColumns(const planetRun::Snapshot& snapshot, const planetRun::Snapshot& unrelated) {
+    const auto& source = snapshot.sample->matter->fields;
+    const auto& foreignSource = unrelated.sample->matter->fields;
+    require(source != foreignSource && source->extents.size() == foreignSource->extents.size() &&
+                snapshot.material.belongsTo(source) && unrelated.material.belongsTo(foreignSource) &&
+                snapshot.mechanics.field->fields == source && unrelated.mechanics.field->fields == foreignSource,
+            "the column ownership control requires independent S01 sources and equal owner counts");
+
     auto mixed = snapshot;
-    mixed.material = earlier.material;
-    mixed.mechanics = earlier.mechanics;
+    const auto shared = planetDiagnostics::readPlanetInventory(mixed);
+    require(shared.thermodynamics && shared.gravitationalPotentialEnergyJoules,
+            "sharing the correct S04 and S05 columns with a snapshot copy must keep both readings available");
+    mixed.material = unrelated.material;
+    mixed.mechanics = unrelated.mechanics;
     const auto result = planetDiagnostics::readPlanetInventory(mixed);
     require(!result.thermodynamics && !result.thermodynamics.error().empty() &&
                 !result.gravitationalPotentialEnergyJoules &&
                 !result.gravitationalPotentialEnergyJoules.error().empty(),
-            "S04 and S05 columns from an earlier revision must have explicit unavailability");
+            "equal-sized S04 and S05 columns owned by a different S01 source must have explicit unavailability");
     require(result.material && result.homogeneousMotion && result.homogeneousMotion->kineticEnergyJoules == 0,
             "unrelated S04 and S05 columns hid S01 and its measured zero motion");
 }

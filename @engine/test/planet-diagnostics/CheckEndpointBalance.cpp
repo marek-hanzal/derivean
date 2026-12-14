@@ -7,27 +7,65 @@
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include <array>
 #include <cstdio>
+#include <limits>
 
 namespace derivean::engine::test {
 namespace {
 world::MaterialPointInput owner(double originMeters, double energyJoules,
-                                world::Vector3Double momentumKilogramMetersPerSecond = {}) {
+                                world::Vector3Double momentumKilogramMetersPerSecond = {}, double massKilograms = 2) {
     const world::MaterialVolume support{{
         world::Vector3Double{originMeters, 0, 0},
         {originMeters + 1, 0, 0},
         {originMeters, 1, 0},
         {originMeters, 0, 1},
     }};
-    return {support, {{simulation::thermodynamics::ironComponent, 2}}, energyJoules, momentumKilogramMetersPerSecond};
+    return {support,
+            {{simulation::thermodynamics::ironComponent, massKilograms}},
+            energyJoules,
+            momentumKilogramMetersPerSecond};
+}
+
+void checkEqualEnergyAcrossRevisions() {
+    // All three energy coefficients are identical at both endpoints. Their orders of magnitude differ enough
+    // to produce a spurious residual if the small remainders of the two reductions are accumulated in sequence.
+    const std::array stored{
+        owner(0, 0x1.780000000000cp+14, {}, 750),
+        owner(2, 0x1.f000000000000p+66, {}, 750),
+        owner(4, 0x1.200000000001cp+6, {}, 750),
+    };
+    const auto opening = planetChecks::checked(world::assembleMaterialFields(stored, 1));
+    const auto closing = planetChecks::checked(world::assembleMaterialFields(stored, 2));
+    const auto difference = planetInterval::compareMaterialEndpoints(*opening, *closing);
+    require(difference.has_value(), "identical valid energy columns on revisions 1 and 2 must have a balance");
+    require(difference->internalEnergyJoules == 0,
+            std::format("identical energy columns on revisions 1 and 2 returned {:a} J, expected 0 J",
+                        difference->internalEnergyJoules));
+}
+
+void checkUnavailableInventory(const world::MaterialFields& valid, const world::MaterialFields& invalid,
+                               std::string_view problem) {
+    const auto stock = planetDiagnostics::readPlanetMaterialTotals(invalid);
+    require(!stock && !stock.error().empty(), std::format("{} must make the material totals unavailable", problem));
+    require(!planetInterval::compareMaterialEndpoints(valid, invalid) &&
+                !planetInterval::compareMaterialEndpoints(invalid, valid),
+            std::format("{} must make the balance unavailable at either endpoint", problem));
 }
 } // namespace
 
 bool checkPlanetEndpointBalance() try {
+    checkEqualEnergyAcrossRevisions();
     constexpr double backgroundJoules = 0x1p60;
     const auto before =
         planetChecks::checked(world::assembleMaterialFields(std::array{owner(0, backgroundJoules), owner(2, 32)}, 1));
     const auto after =
         planetChecks::checked(world::assembleMaterialFields(std::array{owner(0, backgroundJoules), owner(2, 40)}, 2));
+    auto invalidEnergy = *after;
+    invalidEnergy.internalEnergyJoules.back() = std::numeric_limits<double>::quiet_NaN();
+    checkUnavailableInventory(*before, invalidEnergy, "non-finite energy");
+    auto negativeMass = *after;
+    negativeMass.components.back().kilograms = -1;
+    checkUnavailableInventory(*before, negativeMass, "negative component mass");
+
     const auto originalStock = planetDiagnostics::readPlanetMaterialTotals(*before);
     const auto changedStock = planetDiagnostics::readPlanetMaterialTotals(*after);
     require(originalStock && changedStock, "control material columns must have complete inventories");
