@@ -162,6 +162,8 @@ void checkInvalidAndLargeInputs() {
     const auto before = settled(run);
     requireBoundary(before, 3, 3);
     checkStepInputs(run);
+    require(!planetRun::ageYears(5, -1) && !planetRun::ageYears(-1, maximumInteger) && !planetRun::ageYears(0, 0),
+            "age preview accepted a negative index or nonpositive step count");
     require(before.configuration == wide &&
                 checked(planetRun::ageYears(maximumInteger - 1, maximumInteger)) * maximumInteger ==
                     ExactSeconds{4'568'000'000} * (maximumInteger - 1),

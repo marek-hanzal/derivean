@@ -8,6 +8,12 @@ concept AcceptsJump = requires(Run& run, Number number) { run.advance(number); }
 template <class Run, class Number>
 concept AcceptsTarget = requires(Run& run, Number number) { run.runTo(number); };
 
+template <class Number>
+concept AcceptsAgeInput = requires(Number number) { planetRun::ageYears(5, number); } ||
+                          requires(Number number) { planetRun::ageYears(number, 8); };
+
+static_assert(!AcceptsAgeInput<double> && !AcceptsAgeInput<bool>);
+
 template <class Run> void checkStepInputs(Run& run) {
     static_assert(AcceptsJump<Run, int> && AcceptsTarget<Run, int>);
     static_assert(AcceptsJump<Run, std::uint64_t> && AcceptsTarget<Run, std::uint64_t>);
