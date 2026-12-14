@@ -55,8 +55,9 @@ worker counts.
 
 ## Rejection and publication
 
-On the first selected pair, load a missing slot, a truncated archive, an
-incorrect checksum, a v1 version, and an incompatible graph version.
+On the first selected pair, load a missing slot, a truncated archive, a
+file one byte above the 64 MiB limit, an incorrect checksum, a v1 version,
+and an incompatible graph version.
 Also test a component-range error, coincident vertices and zero mass in
 one point. The malformed payloads have updated checksums so table and
 physical checks must reject them. The previous run, boundary, view and

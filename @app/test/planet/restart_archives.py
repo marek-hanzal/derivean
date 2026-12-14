@@ -5,11 +5,12 @@ import secrets
 import struct
 import subprocess
 
-from voxel_archives import FORMAT_VERSION_OFFSET, GRAPH_VERSION_OFFSET, material_tables, with_replacement
+from voxel_archives import FORMAT_VERSION_OFFSET, GRAPH_VERSION_OFFSET, MAX_ARCHIVE_BYTES, material_tables, with_replacement
 
 REJECTIONS = {
     "missing": None,
     "truncated": "length",
+    "oversized": "size limit",
     "damaged": "checksum",
     "legacy": "unsupported planet archive version",
     "oldPhysics": "physics graph",
@@ -72,6 +73,8 @@ class Archives:
         ):
             with self.path(name).open("xb") as stream:
                 stream.write(contents)
+        with self.path("oversized").open("xb") as stream:
+            stream.truncate(MAX_ARCHIVE_BYTES + 1)
 
     def sizes(self, names):
         return {name: self.path(name).stat().st_size for name in names}

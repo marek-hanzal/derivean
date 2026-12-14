@@ -149,7 +149,7 @@ def verify_pair(binary, directory, seed, refinement, archives, *, negative_cases
     with observe(binary, directory / "reader", **session_options) as reader:
         distinct_process(writer, reader)
         restored, timings["load-five"] = load(reader, slots["five"], five)
-        assert "localTerrain" not in restored and "positionMeters" not in restored["view"], restored
+        assert not restored["inspectorVisible"], restored
         compare_readback(reader, "five", restored, "step-5")
         current = reader.call("game_get_state")
         match("restored interface", read_interface(reader, current, geometry), checkpoints["interface"])
