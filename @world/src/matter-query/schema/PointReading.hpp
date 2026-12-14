@@ -5,6 +5,7 @@
 #include "matter/schema/PointProperties.hpp"
 #include <memory>
 #include <optional>
+#include <string>
 
 namespace derivean::world {
 struct PointReading {
@@ -15,5 +16,6 @@ struct PointReading {
     std::optional<Vector3Double> towardDirection;
     std::optional<MaterialFieldSample> sample;
     QueryNumericalQuality quality = QueryNumericalQuality::analytic;
+    std::string reason;
 };
 } // namespace derivean::world

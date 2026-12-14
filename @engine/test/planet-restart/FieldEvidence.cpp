@@ -1,8 +1,59 @@
 #include "FieldEvidence.hpp"
+#include "matter-field/schema/MaterialFieldGradient.hpp"
+#include "matter-field/schema/MaterialFieldGradientRange.hpp"
+#include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include <array>
 #include <map>
+#include <span>
+#include <stdexcept>
 
 namespace derivean::engine::test::planetRestart {
+namespace {
+std::string_view gradientUnit(world::MaterialFieldQuantity quantity) {
+    switch (quantity) {
+    case world::MaterialFieldQuantity::componentMass:
+        return "kg/m^4";
+    case world::MaterialFieldQuantity::internalEnergy:
+        return "J/m^4";
+    case world::MaterialFieldQuantity::momentumX:
+    case world::MaterialFieldQuantity::momentumY:
+    case world::MaterialFieldQuantity::momentumZ:
+        return "kg/(m^3 s)";
+    }
+    throw std::invalid_argument("unknown quantity in gradient evidence");
+}
+
+void observeGradients(FieldEvidence& evidence, std::size_t pointCount,
+                      std::span<const world::MaterialFieldGradientRange> ranges,
+                      std::span<const world::MaterialFieldGradient> gradients) {
+    evidence.field("matter.gradientRanges.size", "entries", ranges.size());
+    evidence.field("matter.gradients.size", "entries", gradients.size());
+    std::size_t next = 0;
+    for (std::size_t index = 0; index < ranges.size(); ++index) {
+        const auto& [point, offset, count] = ranges[index];
+        require(point < pointCount && (index == 0 || ranges[index - 1].point < point) && offset == next && count > 0 &&
+                    count <= gradients.size() - next,
+                std::format("invalid gradient range {} for point {}", index, point));
+        evidence.region = point;
+        evidence.member = index;
+        evidence.field("matter.gradientRange.point", "index", point);
+        evidence.field("matter.gradientRange.offset", "index", offset);
+        evidence.field("matter.gradientRange.count", "entries", count);
+        for (std::size_t member = 0; member < count; ++member) {
+            const auto& [quantity, component, derivative] = gradients[offset + member];
+            evidence.member = member;
+            evidence.field("matter.gradient.quantity", "enum", static_cast<int>(quantity));
+            evidence.field("matter.gradient.component", "key", component);
+            evidence.vector("matter.gradient.derivative", gradientUnit(quantity), derivative);
+        }
+        next += count;
+    }
+    require(next == gradients.size(), "unreferenced material gradients in S01 evidence");
+    evidence.region = evidence.member = 0;
+}
+} // namespace
+
 FieldEvidence::FieldEvidence(const std::filesystem::path& path, bool record)
     : stream(path, std::ios::binary | (record ? std::ios::out | std::ios::trunc : std::ios::in)),
       boundary(path.filename().string()), recording(record) {
@@ -61,7 +112,8 @@ void observeTime(FieldEvidence& evidence, const simulation::time::SampleTime& ti
 
 void observeMatter(FieldEvidence& evidence, const world::MatterSnapshot& matter) {
     const auto& [fields, layout, entries] = matter;
-    const auto& [revision, extents, componentOffsets, components, internalEnergy, momentumByPoint] = *fields;
+    const auto& [revision, extents, componentOffsets, components, internalEnergy, momentumByPoint, gradientRanges,
+                 gradients] = *fields;
     evidence.field("matter.revision", "revision", revision);
     const auto& [coverage, cellWidth, maximumReferences] = layout;
     const auto& [lower, upper] = coverage;
@@ -119,6 +171,7 @@ void observeMatter(FieldEvidence& evidence, const world::MatterSnapshot& matter)
     }
     evidence.region = evidence.member = 0;
     evidence.field("matter.finalComponentOffset", "index", componentOffsets.back());
+    observeGradients(evidence, extents.size(), gradientRanges, gradients);
     for (const auto& [component, amount] : componentTotals) {
         evidence.member = component;
         evidence.field("balance.componentMass", "kg", world::combined(amount));

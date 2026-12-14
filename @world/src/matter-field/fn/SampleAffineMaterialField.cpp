@@ -58,9 +58,11 @@ std::expected<MaterialFieldSample, std::string> sampleAffineMaterialField(
     }
     result.densityKilogramsPerCubicMeter = roundRationalToBinary64(density);
     result.internalEnergyJoulesPerCubicMeter = roundRationalToBinary64(energy);
-    if (!representable(density, result.densityKilogramsPerCubicMeter) ||
-        !representable(energy, result.internalEnergyJoulesPerCubicMeter)) {
-        return std::unexpected("unrepresentable affine mass or energy density");
+    if (!representable(density, result.densityKilogramsPerCubicMeter)) {
+        return std::unexpected("unrepresentable total mass density");
+    }
+    if (!representable(energy, result.internalEnergyJoulesPerCubicMeter)) {
+        return std::unexpected("unrepresentable internal energy density");
     }
     Vector3Double velocity{};
     const std::array axes{&Vector3Double::coordinateX, &Vector3Double::coordinateY, &Vector3Double::coordinateZ};
