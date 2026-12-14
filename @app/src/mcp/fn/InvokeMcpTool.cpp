@@ -1,5 +1,6 @@
 #include "mcp/fn/InvokeMcpTool.hpp"
 #include "mcp/fn/DescribePlanet.hpp"
+#include "mcp/fn/DescribePlanetDiagnostics.hpp"
 #include "mcp/fn/ListMcpTools.hpp"
 #include "mcp/fn/LocalTerrainTools.hpp"
 #include "mcp/fn/ParseMcpArguments.hpp"
@@ -20,6 +21,17 @@ json error(const std::string& message) {
 json success(json data) {
     return {{"content", json::array({{{"type", "text"}, {"text", data.dump()}}})},
             {"structuredContent", std::move(data)}};
+}
+
+std::optional<PlanetDiagnosticsCursor> previousDiagnosticsCursor(const json& arguments) {
+    const auto previous = arguments.find("previous");
+    if (previous == arguments.end()) {
+        return std::nullopt;
+    }
+    return PlanetDiagnosticsCursor{previous->at("runIdentity").get<std::uint64_t>(),
+                                   previous->at("revision").get<std::uint64_t>(),
+                                   previous->at("timeMode") == "deepTime" ? simulation::time::TimeMode::DeepTime
+                                                                          : simulation::time::TimeMode::DayTime};
 }
 
 PlanetControl::Result advance(PlanetControl& planet, const json& arguments) {
@@ -82,9 +94,9 @@ nlohmann::json invokeMcpTool(const nlohmann::json& parameters, const McpTools& t
     const auto definition = std::ranges::find_if(definitions, [&](const json& tool) {
         return tool.at("name") == name;
     });
-    const bool missingPlanet = name != "game_get_state" && name != "game_screenshot" && name != "game_start_planet" &&
-                               name != "game_save_planet" && name != "game_load_planet" &&
-                               tools.planet.read().phase == Phase::empty;
+    const bool missingPlanet = name != "game_get_state" && name != "game_get_planet_diagnostics" &&
+                               name != "game_screenshot" && name != "game_start_planet" && name != "game_save_planet" &&
+                               name != "game_load_planet" && tools.planet.read().phase == Phase::empty;
     if (definition == definitions.end()) {
         std::string message = "Unknown game tool. Use tools/list for available operations.";
         if (missingPlanet) {
@@ -99,6 +111,9 @@ nlohmann::json invokeMcpTool(const nlohmann::json& parameters, const McpTools& t
         parseMcpArguments(parameters.value("arguments", json::object()), definition->at("inputSchema"));
     if (!arguments) {
         return error(arguments.error());
+    }
+    if (name == "game_get_planet_diagnostics") {
+        return success(describePlanetDiagnostics(tools.planet.read(), previousDiagnosticsCursor(*arguments)));
     }
     if (name == "game_screenshot") {
         auto data = tools.screenshot();

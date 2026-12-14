@@ -1,5 +1,6 @@
 #pragma once
 #include "sample-time/schema/SampleTime.hpp"
+#include <cstdint>
 
 namespace derivean::application {
 struct PlanetDiagnosticsCursor {

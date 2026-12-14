@@ -1,0 +1,210 @@
+#include "mcp/fn/DescribePlanetDiagnostics.hpp"
+#include "mcp/fn/DescribePlanetBoundary.hpp"
+#include "mcp/fn/DescribeReading.hpp"
+#include "planet-diagnostics/fn/ReadPlanetInventory.hpp"
+#include "planet-run/fn/DescribeRevision.hpp"
+#include <span>
+#include <string>
+#include <string_view>
+
+namespace derivean::application {
+namespace {
+using engine::planetInterval::CommittedInterval;
+using engine::planetInterval::EndpointBalance;
+using engine::planetRun::Revision;
+using nlohmann::json;
+
+json unavailable(std::string_view reason) {
+    return {{"availability", "unavailable"}, {"reason", reason}};
+}
+
+json gap(std::string_view reason) {
+    return {{"status", "gap"}, {"reason", reason}};
+}
+
+PlanetDiagnosticsCursor cursorFor(const Revision& boundary) {
+    return {boundary.runIdentity, boundary.revision, boundary.time.mode};
+}
+
+json describeCursor(const PlanetDiagnosticsCursor& cursor) {
+    return {{"runIdentity", std::to_string(cursor.runIdentity)},
+            {"revision", std::to_string(cursor.revision)},
+            {"timeMode", timeModeName(cursor.timeMode)}};
+}
+
+json describeContinuity(std::optional<PlanetDiagnosticsCursor> previous, const PlanetDiagnosticsCursor& current,
+                        const CommittedInterval* interval) {
+    if (!previous) {
+        return {{"status", "untracked"}};
+    }
+    if (previous->runIdentity != current.runIdentity) {
+        return gap("runChanged");
+    }
+    if (previous->timeMode != current.timeMode) {
+        return gap("timeModeChanged");
+    }
+    if (*previous == current) {
+        return {{"status", "unchanged"}};
+    }
+    if (previous->revision > current.revision) {
+        return gap("cursorAhead");
+    }
+    if (!interval) {
+        return gap("noConfirmedInterval");
+    }
+    if (*previous == cursorFor(interval->before)) {
+        return {{"status", "adjacent"}};
+    }
+    return gap("revisionsSkipped");
+}
+
+std::string_view missingIntervalReason(const engine::planetRun::Status& status, const Revision& boundary) {
+    if (status.origin && status.origin->revision == boundary.revision && status.origin->time == boundary.time) {
+        return "restoredBoundary";
+    }
+    if (boundary.time.step == 0) {
+        return "initialBoundary";
+    }
+    if (boundary.time.mode == simulation::time::TimeMode::DayTime) {
+        return "dayTimeBoundary";
+    }
+    return "noConfirmedInterval";
+}
+
+json describeComponentMasses(std::span<const world::ComponentMass> masses) {
+    auto components = json::array();
+    for (const auto& mass : masses) {
+        components.push_back({{"component", mass.component}, {"massKilograms", mass.kilograms}});
+    }
+    return components;
+}
+
+json describeRange(const engine::planetDiagnostics::MassWeightedRange& range) {
+    return {{"minimum", range.minimum}, {"maximum", range.maximum}, {"massWeightedMean", range.massWeightedMean}};
+}
+
+json describeMaterial(const engine::planetDiagnostics::PlanetMaterialTotals& material) {
+    return {{"availability", "available"},
+            {"scope", "wholePlanetMaterialOwners"},
+            {"materialOwnerCount", std::to_string(material.materialOwnerCount)},
+            {"componentMasses", describeComponentMasses(material.componentMasses)},
+            {"massKilograms", material.massKilograms},
+            {"internalEnergyJoules", material.internalEnergyJoules},
+            {"linearMomentumKilogramMetersPerSecond", coordinates(material.momentumKilogramMetersPerSecond)}};
+}
+
+json describeMotion(const engine::planetDiagnostics::HomogeneousMotion& motion) {
+    return {{"availability", "available"},
+            {"scope", "wholePlanetHomogeneousMaterial"},
+            {"kineticEnergyJoules", motion.kineticEnergyJoules},
+            {"angularMomentumOriginMeters", {0, 0, 0}},
+            {"angularMomentumKilogramMetersSquaredPerSecond",
+             coordinates(motion.angularMomentumKilogramMetersSquaredPerSecond)}};
+}
+
+json describeThermodynamics(const engine::planetDiagnostics::PlanetThermodynamics& thermodynamics) {
+    return {{"availability", "available"},
+            {"scope", "committedOccupiedVolumeEstimates"},
+            {"temperatureKelvin", describeRange(thermodynamics.temperatureKelvin)},
+            {"pressurePascals", describeRange(thermodynamics.pressurePascals)},
+            {"measurementOrExtrapolation", unavailable("provenanceNotRetained")},
+            {"liquidMassKilograms", thermodynamics.liquidMassKilograms},
+            {"coveredMassKilograms", thermodynamics.coveredMassKilograms},
+            {"liquidMassFraction", thermodynamics.liquidMassFraction}};
+}
+
+json describeInventory(const engine::planetRun::Snapshot& snapshot) {
+    const auto inventory = engine::planetDiagnostics::readPlanetInventory(snapshot);
+    const auto& potential = inventory.gravitationalPotentialEnergyJoules;
+    return {{"material",
+             inventory.material ? describeMaterial(*inventory.material) : unavailable(inventory.material.error())},
+            {"homogeneousMotion", inventory.homogeneousMotion ? describeMotion(*inventory.homogeneousMotion)
+                                                              : unavailable(inventory.homogeneousMotion.error())},
+            {"thermodynamics", inventory.thermodynamics ? describeThermodynamics(*inventory.thermodynamics)
+                                                        : unavailable(inventory.thermodynamics.error())},
+            {"gravitationalPotentialEnergy",
+             potential ? json{{"availability", "available"}, {"scope", "wholePlanetS05Sources"}, {"joules", *potential}}
+                       : unavailable(potential.error())}};
+}
+
+json describeExecution(const engine::execution::ExecutionCounts& counts) {
+    return {{"availability", "available"},
+            {"scope", "committedRootExecution"},
+            {"evaluations", std::to_string(counts.evaluations)},
+            {"batches", std::to_string(counts.batches)},
+            {"repetitions", std::to_string(counts.repetitions)},
+            {"subdivisions", std::to_string(counts.subdivisions)},
+            {"wakes", std::to_string(counts.wakes)},
+            {"acceptedIntervals", std::to_string(counts.acceptedIntervals)},
+            {"refinementWork", std::to_string(counts.refinementWork)},
+            {"spatialRepairs", std::to_string(counts.spatialRepairs)},
+            {"refinedParents", std::to_string(counts.refinedParents)},
+            {"invalidatedReaders", std::to_string(counts.invalidatedReaders)},
+            {"deferredRefinements", std::to_string(counts.deferredRefinements)},
+            {"copiedFieldBytes", std::to_string(counts.copiedFieldBytes)},
+            {"peakCandidateBytes", std::to_string(counts.peakCandidateBytes)}};
+}
+
+json describeEndpointBalance(const EndpointBalance& balance) {
+    return {{"availability", "available"},
+            {"scope", "wholePlanetHomogeneousMaterialEndpoints"},
+            {"quantityKind", "endMinusStart"},
+            {"componentMassChanges", describeComponentMasses(balance.components)},
+            {"internalEnergyJoules", balance.internalEnergyJoules},
+            {"resolvedKineticEnergyJoules", balance.resolvedKineticEnergyJoules},
+            {"linearMomentumKilogramMetersPerSecond", coordinates(balance.linearMomentumKilogramMetersPerSecond)},
+            {"angularMomentumOriginMeters", {0, 0, 0}},
+            {"angularMomentumKilogramMetersSquaredPerSecond",
+             coordinates(balance.angularMomentumKilogramMetersSquaredPerSecond)}};
+}
+
+json describeInterval(const CommittedInterval& interval) {
+    return {{"availability", "available"},
+            {"start", describeBoundary(interval.before)},
+            {"end", describeBoundary(interval.after)},
+            {"materialVolumesBefore", std::to_string(interval.materialVolumesBefore)},
+            {"materialVolumesAfter", std::to_string(interval.materialVolumesAfter)},
+            {"execution", describeExecution(interval.counts)},
+            {"endpointBalance", interval.endpointBalance ? describeEndpointBalance(*interval.endpointBalance)
+                                                         : unavailable("endpointBalanceUnavailable")},
+            {"contactTransfers", unavailable("mechanismInactive")},
+            {"externalWork", unavailable("mechanismInactive")},
+            {"gravitationalPotentialEnergyChange", unavailable("outsideEndpointBalance")},
+            {"subintervalBalances", unavailable("evidenceNotRetained")},
+            {"spatialPrecision", unavailable("errorEstimateNotRetained")}};
+}
+
+json describeConfiguration(const engine::planetRun::Status& status) {
+    const auto& configuration = status.configuration;
+    return {{"seed", std::to_string(configuration.seed)},
+            {"surfaceRefinements", configuration.surfaceRefinements},
+            {"stepCount", std::to_string(configuration.stepCount)},
+            {"mixingAmplitude", configuration.mixingAmplitude},
+            {"initializationVersion", status.snapshot->version},
+            {"initialPointCount", std::to_string(status.snapshot->initialPointCount)}};
+}
+} // namespace
+
+nlohmann::json describePlanetDiagnostics(const engine::planetRun::Status& status,
+                                         std::optional<PlanetDiagnosticsCursor> previous) {
+    if (!status.snapshot) {
+        return {{"worldAvailable", false}, {"continuity", gap("noWorld")}, {"lastInterval", unavailable("noWorld")}};
+    }
+    const auto& snapshot = *status.snapshot;
+    const auto boundary = engine::planetRun::describeRevision(snapshot);
+    const auto current = cursorFor(boundary);
+    // Only the interval whose exact successor is this sample can accompany the instantaneous inventory.
+    const auto* interval =
+        snapshot.lastInterval && snapshot.lastInterval->after == boundary ? &*snapshot.lastInterval : nullptr;
+    return {{"worldAvailable", true},
+            {"cursor", describeCursor(current)},
+            {"configuration", describeConfiguration(status)},
+            {"instant",
+             {{"step", std::to_string(boundary.time.step)},
+              {"elapsedSeconds", boundary.time.elapsedSeconds.str()},
+              {"inventory", describeInventory(snapshot)}}},
+            {"continuity", describeContinuity(previous, current, interval)},
+            {"lastInterval",
+             interval ? describeInterval(*interval) : unavailable(missingIntervalReason(status, boundary))}};
+}
+} // namespace derivean::application

@@ -17,6 +17,7 @@ Ages are in Julian years. Vectors are arrays in planet X, Y, Z order.
 | Tool | Arguments | Result |
 | --- | --- | --- |
 | `game_get_state` | none | Current state and last presented frame, if any. |
+| `game_get_planet_diagnostics` | optional `previous` cursor | Inventory at one committed sample, latest confirmed physical interval and cursor continuity. |
 | `game_screenshot` | none | Local PNG and metadata of that submitted frame. |
 | `game_start_planet` | `seed`, `surfaceRefinements` (0, 1 or 2), `stepCount`, `targetStep`, optional `mixingAmplitude` (number from 0 to 1) | Start a new four-shell run with 200, 800 or 3200 initial volumes. |
 | `game_save_planet` | optional `slot` | Save the committed boundary observed at acceptance. |
@@ -42,6 +43,88 @@ planet at the selected resolution. Both `0` and `-0` start a run with amplitude 
 The amplitude specifies the initial composition together with the seed and stays
 fixed for the run, including after saving and loading. The desktop new-planet form
 uses the same input.
+
+## Reading confirmed diagnostics
+
+1. Discover the selected game instance and verify that `tools/list` includes
+   `game_get_planet_diagnostics`. Keep each cursor on the same unique instance
+   and discard it when changing or restarting the process.
+2. Call the tool with `{}` to read the current committed sample. When
+   `worldAvailable` is true, save the returned `cursor` locally. Send that whole
+   object as `previous` on the next read. It contains `runIdentity`, `revision`
+   and `timeMode`. A malformed cursor is a tool error. A well-formed cursor
+   without continuity returns a structured gap and the available readings.
+3. For a contiguous trace, start the run with `targetStep: "0"` and wait for a
+   paused boundary. Advance one Deep Time step with `game_advance`, or request
+   one exact rational interval with `game_advance_day_time`. Wait for the
+   requested boundary to be committed and paused before issuing the next
+   advance. Read diagnostics with the previous cursor and consume the interval
+   once when `continuity.status` is `adjacent`. `unchanged` repeats the same
+   boundary and can return the same interval. A first read with a world and
+   no cursor is `untracked`.
+
+A gap gives a reason. `noWorld` omits the cursor, configuration, physical time
+and inventory. `runChanged` includes starting a new run or loading a saved
+boundary. `timeModeChanged` includes entry to Day Time at the same revision and
+elapsed time. `cursorAhead` identifies a future revision within the run and
+mode. `noConfirmedInterval` means the cursor precedes the sample and there is
+no retained interval to link them. `revisionsSkipped` means the supplied
+cursor precedes the start of the latest interval. After a gap with an
+available world, use the returned cursor to start a new contiguous segment.
+The socket retains no cursor or subscription per client.
+
+`configuration` records the seed, refinement setting, number of Deep Time steps,
+mixing amplitude, initialization version and initial owner count. `instant` gives
+the main step, exact elapsed seconds and the inventory of that single boundary.
+The available inventory groups use the following scopes.
+
+| Group | Scope and units |
+| --- | --- |
+| `material` | S01 committed material owners across the planet. Component masses and the total are in kilograms, internal energy in joules and linear momentum in kg·m/s. `componentMasses` is ordered by the same component keys as `game_query` (2 iron, 3 forsterite). |
+| `homogeneousMotion` | Kinetic energy of homogeneous material in joules and angular momentum in kg·m²/s about `angularMomentumOriginMeters: [0,0,0]`. |
+| `thermodynamics` | Range of the S04 estimates in committed occupied volumes, in kelvin and pascals. The extremes span the covered owners. The mean weights each owner by its S01 mass. `liquidMassFraction` divides the summed estimated liquid mass by `coveredMassKilograms`. The available group covers the complete material inventory. `measurementOrExtrapolation` is unavailable because the committed column lacks source-range classification for the estimates. |
+| `gravitationalPotentialEnergy` | Signed S05 potential in joules, including self energy and each unordered source pair once. |
+
+An available `lastInterval` carries complete `start` and `end` boundaries
+using the same exact time strings as `game_get_state`. It can cover the latest
+interval even when earlier revisions were skipped. At initialization, after
+restoration and immediately after entry to Day Time, it is unavailable with
+`initialBoundary`, `restoredBoundary` or `dayTimeBoundary` respectively.
+
+`lastInterval.endpointBalance` reports signed changes from the start to the
+end of the whole homogeneous material inventory on the production
+retained-matter or conservative-remap path. It covers component mass, internal
+and resolved kinetic energy, linear momentum and angular momentum. Complete
+physical accounting also needs the applicable external work, potential energy
+and subinterval balances. The current production path supplies no active
+contact transfer or external work mechanism. Potential energy change lies
+outside the endpoint balance. The accepted subinterval balances and attained
+spatial error estimates are unavailable. For each unavailable group,
+`reason` describes its coverage limit and the numeric fields are absent.
+
+`lastInterval.execution` contains the root execution counters, including
+accepted calculation groups per interval, repeated passes, subdivisions,
+spatial repairs and deferred refinement requests. `materialVolumesBefore` and
+`materialVolumesAfter` count endpoint owners. A deferred refinement count
+records postponed requests. Assessing the remaining physical error requires
+an error estimate at the relevant spatial scale. Counts and byte quantities
+in this tool use decimal strings. The diagnostic only observes confirmed
+state and provides evidence for investigation.
+
+Examples for interpreting a read:
+
+- A retained step with the same material energy at both boundaries legitimately
+  reports `lastInterval.endpointBalance.internalEnergyJoules: 0` for the
+  endpoint difference. Read `instant.inventory.material.internalEnergyJoules`
+  for the material energy in the current inventory.
+- At step 0, `lastInterval.availability` is `unavailable` with
+  `reason: "initialBoundary"`. The initial inventory is already available.
+  The first committed physical interval can be read after advancing once.
+- A separate synthetic balance control sets one owner's internal energy to
+  2⁶⁰ J and changes another owner's internal energy from 32 J to 40 J with no
+  work or transfer. The whole-planet totals round to the same binary64 value,
+  while the endpoint comparison detects **+8 J**. The unexplained energy
+  change is a balance error in that control. The control runs outside the game.
 
 ## Saving and loading
 
