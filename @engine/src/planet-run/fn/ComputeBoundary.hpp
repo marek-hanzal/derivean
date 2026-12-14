@@ -23,7 +23,7 @@ BoundaryResult<State> verifyPublication(BoundaryResult<State> result, std::uint6
         return std::unexpected("Missing publication of the expected run, matter revision and exact clock");
     }
     if (world::hasMaterialFieldGradients(*state->sample->matter->fields)) {
-        return std::unexpected("Planet publication cannot retain spatial gradients with S04/S05 and archive version 1");
+        return std::unexpected("Planet publication requires homogeneous S04 and S05 sources");
     }
     return result;
 }
