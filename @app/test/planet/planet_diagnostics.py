@@ -101,10 +101,11 @@ class Diagnostic:
     def check_potential_change(self, result, start, refined_parents):
         change = result["lastInterval"]["gravitationalPotentialEnergyChange"]
         assert change["availability"] == "available" and change["valueKind"] == "numericalEstimateDifference", change
+        assert change["scope"] == "wholePlanetS05SourceEndpoints" and change["quantityKind"] == "endMinusStart", change
         joules = change["joules"]
         allowance = change["remapAllowanceJoules"]
         if refined_parents:
-            assert 0 < abs(joules) <= allowance < math.inf, change
+            assert 0 < allowance < math.inf and abs(joules) <= allowance, change
             if start is not None:
                 # The independently stated bound in docs/planet-adaptation.md applies to the start estimate.
                 expected_allowance = (2e-4 + 1e-10 + 1024 * sys.float_info.epsilon) * abs(start)

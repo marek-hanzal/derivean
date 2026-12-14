@@ -125,18 +125,15 @@ def restored(binary, directory, archives, checkpoints, states, diagnostic):
 @contextmanager
 def reconnect(game):
     game.client.close()
+    disconnected_at = time.monotonic()
     # Leave the endpoint unconnected long enough for the native loop to observe EOF.
     time.sleep(0.05)
     with connected(game.endpoint) as client:
+        reconnected_at = time.monotonic()
         assert TOOL in discover(client)
         game.client = client
         game.last_reply = time.monotonic()
-        yield
-
-
-def queue_call(client, name, arguments):
-    client.identifier += 1
-    client.send({"id": client.identifier, "method": "tools/call", "params": {"name": name, "arguments": arguments}})
+        yield disconnected_at, reconnected_at
 
 
 def slow_reader(binary, directory, archives, checkpoints, states, diagnostic, hold_seconds):
@@ -147,9 +144,12 @@ def slow_reader(binary, directory, archives, checkpoints, states, diagnostic, ho
         connection.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
         accepted = game.call("game_advance", **origin(zero), steps=STEP_COUNT)
         assert accepted["runIdentity"] == zero["runIdentity"] and accepted["targetStep"] == str(STEP_COUNT), accepted
+        unread_since = game.last_reply
         queued_requests = 32
         for _ in range(queued_requests):
-            queue_call(game.client, TOOL, {"previous": cursor(zero)})
+            game.client.identifier += 1
+            game.client.send({"id": game.client.identifier, "method": "tools/call",
+                              "params": {"name": TOOL, "arguments": {"previous": cursor(zero)}}})
         # Leave the single client's response queue unread across the initial refinement.
         time.sleep(0.1)
         buffered = connection.recv(1024 * 1024, socket.MSG_PEEK)
@@ -161,15 +161,17 @@ def slow_reader(binary, directory, archives, checkpoints, states, diagnostic, ho
         assert last_buffered["cursor"]["runIdentity"] == zero["runIdentity"], last_buffered
         buffered_step = int(last_buffered["instant"]["step"])
         assert buffered_step < STEP_COUNT, ("Jump already finished when the socket filled", last_buffered)
-        game.record(queuedDiagnosticRequests=queued_requests, unreadBytes=len(unread),
-                    bufferedCompleteReplies=len(replies), holdSeconds=hold_seconds, lastBufferedStep=buffered_step)
-
-        with reconnect(game):
-            first = game.call("game_get_state")
-            game.record(firstStepAfterReconnect=int(first["step"]), lastBufferedStep=buffered_step)
-            assert int(first["step"]) > buffered_step, ("No observed progress across backpressure", first, last_buffered)
-            final = wait_for(game, accepted)
-            assert final["step"] == str(STEP_COUNT), final
+        with reconnect(game) as (disconnected_at, reconnected_at):
+            final = game.call("game_get_state")
+            unread_seconds = disconnected_at - unread_since
+            game.record(queuedDiagnosticRequests=queued_requests, unreadBytes=len(unread),
+                        bufferedCompleteReplies=len(replies), unreadSeconds=unread_seconds,
+                        reconnectToFirstReadSeconds=game.last_reply - reconnected_at,
+                        disconnectToFirstReadSeconds=game.last_reply - disconnected_at,
+                        lastBufferedStep=buffered_step, firstStepAfterReconnect=int(final["step"]))
+            assert unread_seconds < 8 and game.last_reply - unread_since < 10, (
+                "Backpressure observation exceeded its deadline", unread_seconds, game.last_reply - unread_since)
+            assert final["phase"] == "paused" and final["step"] == str(STEP_COUNT), ("Jump incomplete at first read", final)
             interval_start = {**states["deep-15"], "runIdentity": zero["runIdentity"]}
             diagnostic.gap(game, final, cursor(zero), "revisionsSkipped", interval_start)
             actual = {}
@@ -235,8 +237,8 @@ def main():
             report["metrics"]["restored"] = restored(
                 binary, directory / "restored", archives, control, states, diagnostic
             )
-            # Allow headroom above the paired control before the transport's ten-second stall expiry.
-            hold = min(9, max(1, 1.5 * sum(report["metrics"]["control"]["deepBoundarySeconds"][1:])))
+            hold = max(1, 1.5 * sum(report["metrics"]["control"]["deepBoundarySeconds"][1:]))
+            assert hold + 0.1 < 8, ("Control workload leaves insufficient time to measure backpressure", hold)
             report["metrics"]["slowReader"] = slow_reader(
                 binary, directory / "slow", Archives(profiles / "slow"), control, states, diagnostic, hold
             )
