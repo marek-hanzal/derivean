@@ -116,13 +116,17 @@ The sky and the parallel foreground differ geometrically off axis,
 especially near the edges of a wide field. Neither the equal-volume
 radius nor a fixed tangent plane decides visibility.
 
-For direct reflection in the metre-scale local view, trace the central
-beam from the selected site with the exact S01 surface query. Any exit
-beyond one voxel edge blocks the beam. This suppresses illumination
-through the planet, including on outward-facing voxel steps. The first
-12.5 cm accommodate a rounded surface pick inside the material. This
-site test can miss an obstruction within that span or a change of shadow
-within the patch. The eye and the surface can see different parts of a
+For direct reflection in the local view, the first S01 crossing along
+the current center ray within its four-metre depth represents the patch.
+If the center misses, use the displayed focus as the representative point.
+A pan and a direct visit to the same projection must agree. From this
+point trace the central beam toward the star on the displayed inventory.
+Any exit beyond one voxel edge blocks it. The first 12.5 cm accommodate
+a rounded contact inside the material. This can miss an obstruction
+within that span. All faces in the current patch (at most four metres
+across) share one test, which cannot resolve changes of shadow across
+the patch. If the center misses, a focus in vacuum or buried in matter
+can give a different result from a visible face. The eye and the surface can see different parts of a
 rising disc. Use per-receiver visibility for a larger terrain view. The
 globe uses incidence on exposed triangles, without cast shadows.
 Neither path integrates absorbed energy.

@@ -78,6 +78,7 @@ void checkGlobe(Graphics& graphics, const engine::planetView::Source& source) {
 } // namespace
 
 void checkStellarSky(Graphics& graphics, const engine::planetView::Source& source) {
+    checkLightRoute();
     checkHorizon(graphics, source.matter);
     checkGlobe(graphics, source);
 }

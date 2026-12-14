@@ -49,7 +49,8 @@ The live planet uses the validated publication column.
 
 The incident light uses the globe's [stellar source and camera
 response](planetary-light.md). The displayed sample also supplies the
-horizon at the selected site and the sky behind the native terrain. Rescale the light direction by its largest absolute component
+horizon at the current projection center and the sky behind the native
+terrain. Rescale the light direction by its largest absolute component
 before forming a unit vector. For unit outward normal **n**, unit light
 direction **l**, and unit camera direction **v**, let `c = max(0, n · l)`, `k` be the material gloss,
 `D` be its base reflectance and `r` be its roughness. The normalized modified
