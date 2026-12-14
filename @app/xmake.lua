@@ -123,11 +123,11 @@ target("derivean-gpu-tests")
     set_warnings("all", "extra")
     add_rules("embed-application-resources")
     add_files("test/**.cpp", "src/ui/**.cpp", "src/input/**.cpp", "src/planet/**.cpp",
-        "src/frame-capture/service/PresentedFrame.cpp", "src/desktop/fn/DrawDesktop.cpp")
+        "src/frame-capture/service/PresentedFrame.cpp", "src/desktop/fn/DrawDesktop.cpp", "src/mcp/fn/EditPlanetView.cpp")
     remove_files("test/matter/**.cpp", "test/voxel-replay/**.cpp")
     add_includedirs("src", "test", "../@simulation/test", "../@engine/test")
     add_deps("derivean-engine", "derivean-simulation", "derivean-world", "derivean-render", "derivean-section")
-    add_packages("libsdl3", "rmlui")
+    add_packages("libsdl3", "rmlui", "nlohmann_json")
     set_targetdir("../.out/app")
 
     if is_plat("macosx") then

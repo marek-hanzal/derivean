@@ -5,6 +5,7 @@
 #include "planet-motion-step/fn/PressureKick.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
+#include <cmath>
 #include <numeric>
 
 namespace derivean::simulation::motion {
@@ -60,7 +61,9 @@ std::expected<std::optional<double>, MotionError> safeDuration(const MotionStage
                 return std::nullopt;
             }
             if (!bracketed) {
-                probe = upper;
+                // A cut just before impact can be many orders shorter than the full interval.
+                // Keep the bracket local so subdivision resolves the exponent of the event time.
+                probe = iteration == 0 ? std::min(upper, 2 * probe) : upper;
                 continue;
             }
         }
@@ -91,6 +94,7 @@ std::unexpected<MotionError> refineContactTime(const MotionStage& start, std::ui
     std::vector<MotionWork> work(count);
     double seconds = original;
     double previous = 0;
+    double previousResidual = 0;
     for (unsigned iteration = 0; iteration < 12; ++iteration) {
         // The midpoint load depends on the cut. Reusing the longer chord leaves a second, sometimes
         // unrepresentably short interval before impact. Freeze only the new mean velocity for this search.
@@ -111,13 +115,32 @@ std::unexpected<MotionError> refineContactTime(const MotionStage& start, std::ui
             return std::unexpected(result.error());
         }
         if (!*result) {
+            // With zero initial closing speed, a displacement fraction s corresponds to sqrt(s)
+            // of the duration for constant acceleration. The linear cut can leave no hit at all.
+            if (iteration == 0) {
+                seconds = sweptSeconds * std::sqrt(contact.timeFraction);
+                continue;
+            }
             break;
         }
-        const double next = **result;
-        if (next == seconds || next == previous) {
-            return request(std::min(next, seconds));
+        const double residual = **result - seconds;
+        if (residual == 0) {
+            return request(seconds);
+        }
+        double next = **result;
+        if (iteration == 0 && next > seconds) {
+            // For zero initial approach speed the frozen-speed map is C / h. Its positive fixed
+            // point is the geometric mean of the trial and the inferred time.
+            next = std::sqrt(seconds) * std::sqrt(next);
+        } else if (previous != 0 && (residual < 0) != (previousResidual < 0)) {
+            // Interpolate the zero between opposite residuals. The full law retests every cut.
+            next = std::lerp(seconds, previous, residual / (residual - previousResidual));
+            if (next == seconds || next == previous) {
+                return request(std::min(seconds, previous));
+            }
         }
         previous = seconds;
+        previousResidual = residual;
         seconds = next;
     }
     return request(0.5 * original);
