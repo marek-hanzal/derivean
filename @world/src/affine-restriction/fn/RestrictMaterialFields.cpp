@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <expected>
 #include <limits>
+#include <span>
 #include <string>
 #include <utility>
 
@@ -129,24 +130,29 @@ std::expected<MaterialPointInput, std::string> restrictChild(const MaterialField
 }
 } // namespace
 
-std::expected<std::array<MaterialPointInput, 2>, std::string> restrictMaterialFields(
-    const MaterialFields& source, std::uint32_t owner, const std::array<MaterialVolume, 2>& extents,
-    const ExactMaterialFieldVector& angularMomentumOrigin, const ExactMaterialFieldNumber& relativeTolerance) {
+std::expected<void, std::string> restrictMaterialFields(const MaterialFields& source, std::uint32_t owner,
+                                                        std::span<const MaterialVolume> extents,
+                                                        std::span<MaterialPointInput> output,
+                                                        const ExactMaterialFieldVector& angularMomentumOrigin,
+                                                        const ExactMaterialFieldNumber& relativeTolerance) {
     const auto parent = exactMaterialFieldGeometry(source.extents[owner]);
-    const std::array children{exactMaterialFieldGeometry(extents[0]), exactMaterialFieldGeometry(extents[1])};
-    if (children[0].volumeCubicMeters <= 0 || children[1].volumeCubicMeters <= 0 ||
-        children[0].volumeCubicMeters + children[1].volumeCubicMeters != parent.volumeCubicMeters) {
-        return std::unexpected("refinement did not exactly partition the original volume");
-    }
-    std::array<MaterialPointInput, 2> result;
-    for (std::size_t child = 0; child < children.size(); ++child) {
-        auto restricted = restrictChild(source, owner, extents[child], parent, children[child], angularMomentumOrigin,
-                                        relativeTolerance);
+    ExactMaterialFieldNumber totalVolume = 0;
+    for (std::size_t child = 0; child < extents.size(); ++child) {
+        const auto geometry = exactMaterialFieldGeometry(extents[child]);
+        if (geometry.volumeCubicMeters <= 0) {
+            return std::unexpected("refinement child has zero exact volume");
+        }
+        totalVolume += geometry.volumeCubicMeters;
+        auto restricted =
+            restrictChild(source, owner, extents[child], parent, geometry, angularMomentumOrigin, relativeTolerance);
         if (!restricted) {
             return std::unexpected("child " + std::to_string(child) + ": " + restricted.error());
         }
-        result[child] = std::move(*restricted);
+        output[child] = std::move(*restricted);
     }
-    return result;
+    if (totalVolume != parent.volumeCubicMeters) {
+        return std::unexpected("refinement did not exactly partition the original volume");
+    }
+    return {};
 }
 } // namespace derivean::world
