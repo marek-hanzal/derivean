@@ -41,6 +41,17 @@ boundary on repeated calls. Bounds alone never certify a state. Both calls must
 reject uncovered regimes with a reason, including gaps in validity. Never bracket
 through a gap or clamp inputs to the nearest supported state.
 
+At a [three-branch Fe intersection](iron.md#stable-crossings), list the last
+supported binary64 temperature below the excluded interval and the first one
+above it as separate branch boundaries. Both have unique states. No
+coexistence share connects them. The ordered searches for [entropy](isentropic.md)
+and [enthalpy](mixture.md#recovering-pressure-and-temperature) can therefore
+use either supported interval independently. A target strictly between the
+edge values requires an interior evaluation. Every such temperature fails
+with `unsupportedState` before a residual can update the search or supply a
+state. The endpoints alone never authorize interpolation of material across
+the gap. A direct temperature request inside it fails the same way.
+
 At given pressure and temperature, `evaluate` returns the following data.
 
 - `PhaseProperties` describes **one kilogram of the entire component**.

@@ -1,10 +1,13 @@
 #include "Projection.hpp"
 #include "../GravityReport.hpp"
 #include "calculation-acceptance/Expect.hpp"
+#include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
+#include "matter/fn/MaterialTotals.hpp"
 #include "thermodynamic-graph/schema/ThermodynamicReading.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <cstdio>
+#include <numbers>
 #include <numeric>
 
 namespace derivean::application::test::hydrostatic {
@@ -32,6 +35,18 @@ double commonMetersPerPixel(const engine::hydrostatic::Initialization& first,
     const double extent = std::max(framingRadiusMeters(first), framingRadiusMeters(second));
     // Round the camera scale up to whole kilometres per pixel, with half a pixel of framing margin.
     return 1000 * std::ceil(extent / ((framingRadiusPixels - 0.5) * 1000));
+}
+
+double volumeRadiusMeters(const engine::hydrostatic::Initialization& body) {
+    const auto& fields = body.sample->matter->fields;
+    world::CompensatedSum volume;
+    for (const auto& extent : fields->extents) {
+        world::accumulate(volume, world::materialVolumeCubicMeters(extent));
+    }
+    const double radius = std::cbrt(3 * world::combined(volume) / (4 * std::numbers::pi));
+    // The per-shell relative volume budget also bounds relative error in its cube root.
+    compare(radius, body.radial.radiusMeters, "S06 equal-volume radius m", 0x1p-40 * radius);
+    return radius;
 }
 
 simulation::thermal::ThermodynamicView retainedStates(engine::hydrostatic::Initialization& body) {

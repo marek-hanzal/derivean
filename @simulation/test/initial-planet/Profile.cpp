@@ -75,6 +75,8 @@ ThermodynamicState checkRecovery(int& failures, const std::string& location, con
     return std::move(*recovered);
 }
 
+} // namespace
+
 void reportSample(const std::string& inputs, double coordinate, const ThermodynamicState& state, double kilograms) {
     const auto row =
         std::format("[sample] {} q={} p={} Pa T={} K density={} kg/m^3 u={} J/kg s={} J/(kg K)", inputs, coordinate,
@@ -89,7 +91,6 @@ void reportSample(const std::string& inputs, double coordinate, const Thermodyna
     }
     std::printf("%s%s\n", row.c_str(), phases.c_str());
 }
-} // namespace
 
 Measurements inspectShells(int& failures, const std::string& inputs, const initialPlanet::Parameters& parameters,
                            double referenceEntropy, const hydrostatic::RadialSolution& solution) {
