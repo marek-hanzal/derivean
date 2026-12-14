@@ -88,7 +88,7 @@ class Diagnostic:
         assert counts["acceptedIntervals"] > 0, counts
         added = state["pointCount"] - previous["pointCount"]
         assert counts["refinedParents"] <= added <= 3 * counts["refinedParents"], counts
-        check_motion_interval(interval, counts)
+        check_motion_interval(interval, counts, result["instant"]["inventory"])
         assert 0 <= counts["spatialRepairs"] <= counts["refinedParents"], counts
         assert bool(counts["spatialRepairs"]) == bool(counts["refinedParents"]), counts
         for field, reason in (

@@ -9,6 +9,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from boundaries import SHORT_STEP_COUNT, SHORT_STEP_SECONDS, advance, origin, sample, start, wait_for
+from planet_interfaces import child_coverage
 from restart_archives import Archives
 from restart_storage import STORAGE_TOOLS, load
 from restart_views import match
@@ -89,6 +90,8 @@ def verify_pair(binary, directory, seed, refinement, archives, window, terminal)
                 match(f"{route}/deep-time", visits, expected_visits)
                 match(f"{route}/day-time", day_visits, expected_day)
         results[route] = game.metrics
+    points = [visit["fixedMatter"]["point"] for visit in expected_visits.values()]
+    results["visitedChildren"] = child_coverage(control_state, points)
     return results
 
 
@@ -124,7 +127,7 @@ def main():
                 result = verify_pair(binary, directory / label, seed, REFINEMENTS[volumes], archives, options.window, options.terminal_archive)
                 report["pairs"][label] = result
                 write_report(directory / label, "results.json", result)
-                print(f"Verified voxel visits for seed {seed}, {volumes} volumes", flush=True)
+                print(f"Verified visits for {seed}/{volumes}, child sites {result['visitedChildren']}", flush=True)
     write_report(directory, "results.json", report)
 
 
