@@ -102,24 +102,29 @@ nlohmann::json queryLocalTerrain(const PlanetControl& planet, bool headless, con
     auto status = planet.read();
     const auto active = planet.localTerrain();
     const auto* submitted = headless ? nullptr : planet.presented();
-    // Window queries follow the same submitted camera as clicks. A new mode or publication can be pending.
-    const bool submittedMatches = active && submitted && submitted->localTerrain &&
-                                  submitted->localTerrain->selectionIdentity == active->selectionIdentity &&
-                                  submitted->localTerrain->terrain == active->terrain;
-    const auto local = submittedMatches ? submitted->localTerrain : headless ? active : nullptr;
-    if (local && local->snapshot) {
+    // Camera and lighting edits can share the previous terrain geometry while awaiting submission.
+    const bool submittedMatches =
+        active && submitted && submitted->status.runIdentity == status.runIdentity && submitted->localTerrain == active;
+    const auto* local = headless || submittedMatches ? active.get() : nullptr;
+    if (headless && local && local->snapshot) {
         status.snapshot = local->snapshot;
     }
     auto data = submittedMatches ? describePlanetFrame(*submitted, planet.presentedFrameNumber())
                                  : describePlanet(status, planet.view());
     data.erase("reading");
-    if (!submittedMatches) {
-        data["localTerrain"] = active ? describeLocalTerrain(*active) : json{{"phase", "inactive"}};
+    if (!active) {
+        data["localTerrain"] = {{"phase", "inactive"}};
+    } else if (headless || (!submittedMatches && active->phase == LocalTerrainPhase::failed)) {
+        data["localTerrain"] = describeLocalTerrain(*active);
+    } else if (!submittedMatches) {
+        data["localTerrain"] = {{"phase", "pending"},
+                                {"selectionIdentity", std::to_string(active->selectionIdentity)},
+                                {"requestedRevision", std::to_string(active->requestedRevision)}};
     }
     if (const auto coordinate = arguments.find("voxelCoordinates"); coordinate != arguments.end()) {
-        data["voxel"] = describeVoxel(local.get(), {coordinate->at(0), coordinate->at(1), coordinate->at(2)});
+        data["voxel"] = describeVoxel(local, {coordinate->at(0), coordinate->at(1), coordinate->at(2)});
     } else {
-        addRayQuery(data, local.get(), arguments);
+        addRayQuery(data, local, arguments);
     }
     return data;
 }

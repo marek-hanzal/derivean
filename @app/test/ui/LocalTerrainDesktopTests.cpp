@@ -58,9 +58,11 @@ void verifySilhouettePick(const Player& player) {
             const auto& picked = localFrame(player.update()).selection;
             require(picked && picked->voxel == center.contact->voxel,
                     std::format("desktop click on silhouette pixel ({}, {}) missed its covered center", column, row));
-            const auto continuous = player.planet.pickLocalTerrain(horizontal, vertical);
-            require(!continuous && continuous.error() == "No visible voxel at that location.",
-                    "the continuous local ray at the empty pixel corner did not miss");
+            const auto currentRay = player.planet.pickLocalTerrain(horizontal, vertical);
+            const auto presentedRay = player.planet.pick(horizontal, vertical);
+            require(!currentRay && !presentedRay && currentRay.error() == "No visible voxel at that location." &&
+                        presentedRay.error() == currentRay.error(),
+                    "a continuous local pick at the empty pixel corner did not miss");
             return;
         }
     }
