@@ -121,6 +121,48 @@ void checkGeometry(int& failures) {
     }
 }
 
+// Independent projected triangles at 65 and 95 decimal digits. See docs/gravity-kernel.md.
+void checkThinFaces(int& failures) {
+    const auto probe = [&](double thickness, Vector3Double shift, Vector3Double position, double potential,
+                           Vector3Double acceleration) {
+        auto source = wedge;
+        source.cornersMeters.back().coordinateZ = thickness;
+        for (auto& corner : source.cornersMeters) {
+            corner = subtractVectors(corner, shift);
+        }
+        const auto description = std::format("thin face at thickness {} m", thickness);
+        const double tolerance = thickness == 0x1p-18 ? 1.e-9 : 1.e-13;
+        check(failures, description.c_str(), position, potential, acceleration, tolerance, tolerance, source);
+        for (auto& corner : source.cornersMeters) {
+            corner = rotateAndTriple(corner);
+        }
+        for (unsigned order = 0; order < 4; ++order) {
+            const auto rotation = std::format("{} rotated with first vertex {}", description, order);
+            check(failures, rotation.c_str(), rotateAndTriple(position), potential / 3,
+                  scaleVector(rotateAndTriple(acceleration), 1. / 27), tolerance / 3, tolerance / 3, source);
+            std::ranges::rotate(source.cornersMeters, source.cornersMeters.begin() + 1);
+        }
+    };
+    probe(0x1p-18, {}, {1, .5, 0x1p-20}, -.69978101887894606,
+          {-13.740164808514685, .55356647023830974, 1.0558385356737612e-6});
+    // This thinner wedge exercises the kernel beyond S01's accepted shape range.
+    probe(0x1p-44, {}, {1, .5, 0x1p-46}, -.69978176789356938,
+          {-31.761991503116512, .55356946629233506, 1.5733390520503304e-14});
+    check(failures, "thin edge exterior", {1 + 1.e-10, .3, 0}, -.55731956677024319,
+          {-8.2896127179911616, .82755662866819701, .94193607176849969}, 1.e-9, 1.e-9,
+          MaterialVolume{{{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {1, 1, 0x1p-18}}}});
+    check(failures, "S01 thin edge at translated X", {1.e-20, .3, 0}, -.55732010689083644,
+          {-18.271014332534193, .82756022640605587, .94247632400265413}, 1.e-13, 1.e-13,
+          MaterialVolume{{{{-1, 0, 0}, {0, 0, 0}, {0, 1, 0}, {0, 1, 0x1p-42}}}});
+    // Center the projected edge first so 10^-20 m survives rotation and binary64 storage.
+    probe(0x1p-18, {1, .5, 0}, {-1.e-10, 0, 0}, -.69978027117026353,
+          {-13.046935274161282, .55356347647511273, 1.5713630225128181});
+    probe(0x1p-42, {1, .5, 0}, {-1.e-20, 0, 0}, -.69978176789349134,
+          {-29.682549823267976, .55356946629202253, 1.5707978438017696});
+    probe(0x1p-44, {1, .5, 0}, {1.e-20, 0, 0}, -.69978176789355828,
+          {-31.068843769881806, .55356946629229042, 1.5707907465257442});
+}
+
 void checkDistantField(int& failures) {
     const double transition = .75 + std::sqrt(350.);
     for (double offset : {-1.e-11, 1.e-11}) {
@@ -194,6 +236,7 @@ int runGravityKernelTests() {
     int failures = 0;
     checkBoundaries(failures);
     checkGeometry(failures);
+    checkThinFaces(failures);
     checkDistantField(failures);
     checkScaleRange(failures);
     checkRejections(failures);

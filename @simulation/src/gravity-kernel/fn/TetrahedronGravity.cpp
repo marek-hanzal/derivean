@@ -79,11 +79,15 @@ std::expected<GravitySample, std::string> tetrahedronGravity(const world::Materi
     if (distant) {
         sample = distantIntegral(volume, positionMeters, inverseLength, potentialScale, accelerationScale);
     } else if (determinant < 0x1p-18 * radiusMeters * std::max(squaredRadius, squaredDistance)) {
-        sample = kernel::surfaceIntegral<boost::multiprecision::cpp_bin_float_quad>(
+        sample = kernel::surfaceIntegral<boost::multiprecision::cpp_bin_float_quad, true>(
             volume, positionMeters, inverseLength, potentialScale, accelerationScale);
+    } else if (determinant < 0x1p-9 * cubedRadius) {
+        // A thin face can lose precision twice, in the normal or solid angle and then in division by volume.
+        sample = kernel::surfaceIntegral<double, true>(volume, positionMeters, inverseLength, potentialScale,
+                                                       accelerationScale);
     } else {
-        sample =
-            kernel::surfaceIntegral<double>(volume, positionMeters, inverseLength, potentialScale, accelerationScale);
+        sample = kernel::surfaceIntegral<double, false>(volume, positionMeters, inverseLength, potentialScale,
+                                                        accelerationScale);
     }
     if (!(sample.potentialJoulesPerKilogram < 0) || !std::isfinite(sample.potentialJoulesPerKilogram) ||
         !finitePosition(sample.accelerationMetersPerSecondSquared)) {
