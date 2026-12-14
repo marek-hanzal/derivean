@@ -30,9 +30,84 @@ auto checkCrossing(const world::MaterialVolume& initial, const world::MaterialVo
     compare(world::roundExactPosition(event->positionMeters), center, 0, "first support centroid (m)");
     return world::moving::projectedContactSites(paths, *event);
 }
+
+void checkCoincidentCorners() {
+    // Stretch both bases. The separating triple product is proportional to (1+s)^2 (1-3s).
+    world::moving::CornerPaths paths;
+    for (std::size_t corner = 0; corner < 4; ++corner) {
+        const double coordinateX = corner == 1 ? 1 : 0;
+        const double coordinateY = corner == 2 ? 1 : 0;
+        const double height = corner == 0 ? 0 : 1;
+        paths[corner] = {Vector3Double{coordinateX, coordinateY, -height},
+                         Vector3Double{2 * coordinateX, 2 * coordinateY, -height}};
+        paths[corner + 4] = {Vector3Double{coordinateX, coordinateY, 1 + height},
+                             Vector3Double{2 * coordinateX, 2 * coordinateY, height - 2}};
+    }
+    const auto hit = checked(world::moving::sweptContact(paths, false), "sweep stretching tetrahedra");
+    require(hit && hit->sampleFraction == boost::multiprecision::cpp_rational{1, 3} &&
+                hit->positionMeters == world::ExactPosition{} && hit->secondOffsetMeters == world::ExactPosition{},
+            "expected coincident corners at the origin at 1/3");
+
+    // A later coincidence must not mask an earlier face hit inside the same binary64 bracket.
+    paths[1] = {Vector3Double{1, 0, 0}, Vector3Double{2, 0, 0}};
+    paths[2] = {Vector3Double{0, 1, 0}, Vector3Double{0, 2, 0}};
+    paths[4] = {Vector3Double{0, 0, 1}, Vector3Double{0, 0, -1 + 3 * spacing}};
+    paths[5] = {Vector3Double{0.25, 0.25, 1}, Vector3Double{0.25, 0.25, -1 + spacing}};
+    paths[6].fill({0, 0.5, 1.25});
+    paths[7].fill({0, 0, 2});
+    const auto earlier = checked(world::moving::sweptContact(paths, false), "sweep before coincident corners");
+    require(earlier && earlier->sampleFraction < 1 / (2 - 3 * world::rationalCoordinate(spacing)) &&
+                earlier->positionMeters == world::exactPlanePosition({0.25, 0.25, 0}),
+            "later coincidence masked an earlier face hit");
+}
+
+void checkClosureAfterGraze(double finalWidthMeters, double finalCoordinateX) {
+    using Fraction = boost::multiprecision::cpp_rational;
+    // The origin persists. Against Z = -5 s X, corner 5 has gap (5 s - 2)^2 and only grazes at 2/5.
+    world::moving::CornerPaths paths{};
+    paths[1] = {Vector3Double{4, 0, 0}, Vector3Double{4, 0, -20}};
+    paths[2] = {Vector3Double{0, 1, 0}, Vector3Double{0, finalWidthMeters, 0}};
+    paths[3].fill({0, 0, -1});
+    paths[5] = {Vector3Double{0, 0.25, 4}, Vector3Double{5, 0.25, -16}};
+    paths[6] = {Vector3Double{0.125, 1, 1}, Vector3Double{finalCoordinateX, 1, -1.125}};
+    paths[7].fill({-1, 0, 8});
+    const auto hit = checked(world::moving::sweptContact(paths, false), "sweep beyond persistent corner");
+    require(hit.has_value(), "missed closure after a graze");
+    if (finalCoordinateX == 0.125) {
+        // The determinant 4 (1+s) (1-3s/2) vanishes exactly when corner 6 joins the origin.
+        const world::ExactPosition tip{Fraction{1, 8}, 1, Fraction{-5, 12}};
+        const world::ExactPosition center{Fraction{1, 16}, Fraction{1, 2}, Fraction{-5, 24}};
+        require(hit->sampleFraction == Fraction{2, 3} && hit->positionMeters == center &&
+                    hit->secondOffsetMeters == world::ExactPosition{} &&
+                    std::ranges::is_permutation(hit->polygonMeters, world::ContactPolygon{{}, tip}),
+                std::format("expected the whole closing segment at 2/3, got {} sites at {}", hit->polygonMeters.size(),
+                            hit->sampleFraction.str()));
+        return;
+    }
+    // With X = 1/8 - s/16 the gap has an irrational root. Verify the bracket and both actual features.
+    const auto gap = [](double fraction) -> Fraction {
+        const auto time = world::rationalCoordinate(fraction);
+        return 16 - 24 * time - 5 * time * time;
+    };
+    require(gap(hit->timeFraction) > 0 && gap(std::nextafter(hit->timeFraction, 1.)) < 0,
+            std::format("wrong bracket for the curved gap at {}", hit->timeFraction));
+    const auto& time = hit->sampleFraction;
+    const auto& first = hit->positionMeters;
+    const auto& offset = hit->secondOffsetMeters;
+    const Fraction along = first[1] + offset[1];
+    require(first[2] == -5 * time * first[0] && along > 0 && along <= 1 &&
+                16 * (first[0] + offset[0]) == along * (2 - time) &&
+                8 * (first[2] + offset[2]) == along * (8 - 17 * time) &&
+                (finalWidthMeters == 1 ? first[0] + 4 * first[1] == 4 : along == 1),
+            "lost the incoming tip or clipped edge at an irrational root");
+}
 } // namespace
 
 void checkContactCrossings() {
+    checkCoincidentCorners();
+    checkClosureAfterGraze(2, 0.125);
+    checkClosureAfterGraze(2, 0.0625);
+    checkClosureAfterGraze(1, 0.0625);
     world::MaterialVolume upper{{{{0.125, 0.125, 1}, {0.5, 0.125, 1}, {0.125, 0.5, 1.25}, {0.125, 0.125, 2}}}};
     auto target = upper;
     target.cornersMeters[0].coordinateZ = -1 + spacing;
