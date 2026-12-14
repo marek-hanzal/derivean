@@ -20,8 +20,9 @@ struct CrossingReference {
 };
 
 void checkCrossing(int& failures, double heightMeters, double halfLengthMeters, double angleRadians,
-                   Vector3Double shiftMeters, const CrossingReference& reference, bool transformed = false) {
-    const double gapMeters = heightMeters / 10;
+                   Vector3Double shiftMeters, const CrossingReference& reference, bool transformed = false,
+                   double gapFraction = 0.1) {
+    const double gapMeters = heightMeters * gapFraction;
     const auto description = std::format(
         "crossing h={} m, gap={} m, half-length={} m, angle={} rad, shift=({}, {}) m, transformed={}", heightMeters,
         gapMeters, halfLengthMeters, angleRadians, shiftMeters.coordinateX, shiftMeters.coordinateY, transformed);
@@ -161,6 +162,18 @@ void checkMovingCrossing(int& failures, double halfLengthMeters, double widthMet
 void checkSlenderGravity(int& failures) {
     checkMovingCrossing(failures, 1, 0.0004373094789373604, 1.101893707003671e-6, 1, 2.53008517e-12, 9.4244195e-10);
     checkMovingCrossing(failures, 32, 0.024, 0.002, 3.5427850167622386, 4.79689949e-14, 1.153236449e-11);
+    constexpr CrossingReference shallow{-7.8125579738175,
+                                        {15.19492127077, -494.12180670033, 630.4128024092},
+                                        {-0.00586330164352, -280.43628779971, -59.60051767858},
+                                        {0.023755125878, -3.24804835365, -162.75360971516}};
+    checkCrossing(failures, 1e-4, 1.000000000001, 0.006, {0.45, 0, 0}, shallow, false, 0.5);
+    checkCrossing(failures, 1e-4, 1.000000000001, 0.006, {0.45, 0, 0}, shallow, true, 0.5);
+    checkCrossing(failures, 1e-4, 1.000000000001, 0.007, {0.45, 0, 0},
+                  {-7.6610844718885,
+                   {14.879967137014, -426.80402316234, 548.13993725715},
+                   {-0.00512231893117, -244.28472876612, -50.84982040219},
+                   {0.02039606011889, -2.37685092659, -141.21132072171}},
+                  false, 0.5);
     constexpr double perpendicular = std::numbers::pi / 2;
     constexpr CrossingReference standard{-4.204370296707,
                                          {0.004519107475, -0.004519107425, 14.1088785622165},
