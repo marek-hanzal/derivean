@@ -28,6 +28,7 @@ int runGravityTreeTests();
 int runHydrostaticReferenceTests();
 int runHydrostaticAnalyticalTests();
 int runHydrostaticVolumeTests();
+int runHydrostaticMaterialTests();
 int runInsolationTests();
 int runIntervalTests();
 int runIronTests();
@@ -87,6 +88,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "hydrostaticReference", .core = runHydrostaticReferenceTests},
     {.name = "hydrostaticAnalytical", .core = runHydrostaticAnalyticalTests},
     {.name = "hydrostaticVolume", .integration = runHydrostaticVolumeTests},
+    {.name = "hydrostaticMaterial", .core = runHydrostaticMaterialTests},
     {.name = "insolation", .core = runInsolationTests},
     {.name = "intervals", .core = runIntervalTests},
     {.name = "iron", .core = runIronTests},
