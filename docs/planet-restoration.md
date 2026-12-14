@@ -42,8 +42,11 @@ The same pass also totals the actual masses by layer of origin. S07
 prescribes enclosed fractions (i / 4)³ at four radial boundaries. The
 [layer projection](../@simulation/src/initial-equilibrium/fn/Project.cpp)
 assigns individual densities and energies to the actual tetrahedra while
-preserving layer mass shares of 1, 7, 19 and 37 over 64. S08 may change
-the Fe and Mg₂SiO₄ amounts in each layer through exchange. It preserves
+preserving layer mass shares of 1, 7, 19 and 37 over 64. The subsequent
+[spatial relaxation](../@simulation/src/initial-equilibrium/fn/Relax.cpp)
+changes the positions and energies while checking each owner's original
+component masses exactly. S08 may change the Fe and Mg₂SiO₄ amounts in
+each layer through exchange. It preserves
 the total mass of each owner. Material motion preserves that total and
 subdivision redistributes it within the same origin layer.
 
