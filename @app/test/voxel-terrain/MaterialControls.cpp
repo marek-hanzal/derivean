@@ -43,13 +43,17 @@ MaterialScene prepare(control::ControlPoints points, bool heatComponentB = false
 
 render::VoxelMaterial appearance(const MaterialScene& scene, const grid::Voxel& voxel) {
     const auto result = checked(render::projectVoxelMaterial(*scene.geometry, voxel, *scene.input.column));
-    require(result.has_value(), "a visible control voxel has no assigned texture");
+    if (!result) {
+        throw std::runtime_error("a visible control voxel has no assigned texture");
+    }
     return *result;
 }
 
 render::VoxelMaterial appearance(const MaterialScene& scene, grid::VoxelIndex index) {
     const auto* voxel = grid::findVoxel(*scene.geometry, index);
-    require(voxel != nullptr, "a texture control voxel is missing");
+    if (!voxel) {
+        throw std::runtime_error("a texture control voxel is missing");
+    }
     return appearance(scene, *voxel);
 }
 
@@ -99,24 +103,33 @@ void checkTextureAcrossViews(render::device::GraphicsDevice& graphics) {
                 "the first voxel used a face-specific material or resolved the exposed-area tie incorrectly");
         if (tied) {
             checkTie(scene);
-            require(first.texture == second.texture, "equal physical material must share a texture");
+            require(first.texture == second.texture && first.textureIdentifier == second.textureIdentifier,
+                    "equal physical material must share the same texture and identifier");
         } else {
             require(first.texture != second.texture, "adjacent voxels lost their independent texture assignment");
         }
         const auto frontImage = draw(graphics, scene.terrain, front, light);
         const auto topImage = draw(graphics, scene.terrain, top, light);
+        const auto firstFront = pixelAt(frontImage, front, firstVoxelCenter);
+        const auto secondFront = pixelAt(frontImage, front, secondVoxelCenter);
+        const auto firstTop = pixelAt(topImage, top, firstVoxelCenter);
+        const auto secondTop = pixelAt(topImage, top, secondVoxelCenter);
+        const auto frontBackground = pixel(frontImage, 0, 0);
+        const auto topBackground = pixel(topImage, 0, 0);
+        require(firstFront != frontBackground && secondFront != frontBackground && firstTop != topBackground &&
+                    secondTop != topBackground,
+                "a texture control voxel is missing from the front or top image");
         // The illumination and view angles are mirror-symmetric between the +Z and −Y faces.
-        requireSameColor(pixelAt(frontImage, front, firstVoxelCenter), pixelAt(topImage, top, firstVoxelCenter), 1,
+        requireSameColor(firstFront, firstTop, 1,
                          "rotating from the B-rich side to the pure A top changed the first voxel appearance");
-        requireSameColor(pixelAt(frontImage, front, secondVoxelCenter), pixelAt(topImage, top, secondVoxelCenter), 1,
-                         "rotating changed the pure A neighbor appearance");
-        if (!tied) {
-            require(pixelAt(frontImage, front, firstVoxelCenter) != pixelAt(frontImage, front, secondVoxelCenter),
-                    "the GPU image lost the adjacent texture transition");
+        requireSameColor(secondFront, secondTop, 1, "rotating changed the pure A neighbor appearance");
+        if (tied) {
+            requireSameColor(firstFront, secondFront, 1, "the tied voxel differs from its pure A neighbor");
+            saveImage(frontImage, "texture-tie", graphics);
+        } else {
+            require(firstFront != secondFront, "the GPU image lost the adjacent texture transition");
             saveImage(frontImage, "texture-front", graphics);
             saveImage(topImage, "texture-top", graphics);
-        } else {
-            saveImage(frontImage, "texture-tie", graphics);
         }
         require(allTextures(scene) == allTextures(reordered), "the voxel texture table depends on point order");
         requireSameImage(frontImage, draw(graphics, reordered.terrain, front, light));
@@ -161,15 +174,24 @@ void checkEmission(render::device::GraphicsDevice& graphics) {
                 coldTexture.temperatureKelvin, coldColor[0], coldColor[1], coldColor[2], hotTexture.temperatureKelvin,
                 hotColor[0], hotColor[1], hotColor[2]);
     require(hotColor[0] - coldColor[0] > 4, "the exposed hot voxel does not emit red light without a lamp");
-    requireSameColor(pixelAt(coldImage, top, secondVoxelCenter), pixelAt(hotImage, top, secondVoxelCenter), 0,
-                     "the hot source changed its independent cold neighbor");
+    const auto coldNeighbor = pixelAt(coldImage, top, secondVoxelCenter);
+    const auto hotNeighbor = pixelAt(hotImage, top, secondVoxelCenter);
+    require(coldNeighbor != pixel(coldImage, 0, 0) && hotNeighbor != pixel(hotImage, 0, 0),
+            "the independent cold neighbor disappeared from a night image");
+    requireSameColor(coldNeighbor, hotNeighbor, 0, "the hot source changed its independent cold neighbor");
     saveImage(hotImage, "hot-exposure-night", graphics);
 
     const auto coldCoating = prepare(coatedVoxel());
     const auto hotCoating = prepare(coatedVoxel(), true);
     requireNear(hotCoating.input.column->at(0).temperatureKelvin, 2700, 0.01, "hidden core S04 temperature (K)");
+    const auto coating = appearance(hotCoating, grid::VoxelIndex{});
+    require(coating.component == material::ironComponent, "the hot core must retain an exposed iron shell");
     require(allTextures(coldCoating) == allTextures(hotCoating), "the covered B core contaminated the voxel texture");
     const auto hidden = draw(graphics, hotCoating.terrain, top, darkness);
+    const auto shellColor = pixelAt(hidden, top, firstVoxelCenter);
+    require(shellColor != pixel(hidden, 0, 0), "the iron shell disappeared from the night image");
+    requireSameColor(shellColor, nightResponse(coating.texture, darkness.halfResponseWattsPerSquareMeterSteradian), 1,
+                     "the iron shell's night color disagrees with its own S04 emission");
     requireSameImage(hidden, draw(graphics, coldCoating.terrain, top, darkness));
     saveImage(hidden, "hidden-hot-core-night", graphics);
 

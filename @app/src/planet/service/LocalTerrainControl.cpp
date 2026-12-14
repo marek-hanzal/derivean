@@ -5,6 +5,7 @@
 #include "voxel-view/fn/VoxelView.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
+#include <utility>
 
 namespace derivean::application {
 namespace {
@@ -50,7 +51,11 @@ LocalTerrainControl::Result LocalTerrainControl::enter(const engine::voxelView::
 
 LocalTerrainControl::Result LocalTerrainControl::changeCamera(const engine::voxelView::View& camera,
                                                               SDL_Rect viewport) {
-    auto projection = engine::voxelView::project(camera, viewport.w, viewport.h);
+    if (viewport.w <= 0 || viewport.h <= 0) {
+        return std::unexpected("The local terrain viewport must have positive dimensions.");
+    }
+    auto projection = engine::voxelView::project(camera, static_cast<std::uint32_t>(viewport.w),
+                                                 static_cast<std::uint32_t>(viewport.h));
     if (!projection) {
         return std::unexpected(projection.error());
     }
@@ -125,13 +130,19 @@ void LocalTerrainControl::request(const Snapshot& snapshot) {
         return;
     }
     const auto outcome = stream_->request(*requestedSource_, selectionIdentity_, visibleRegions_);
-    requestError_ = outcome ? std::string{} : outcome.error();
+    if (!outcome) {
+        // The stream keeps its preceding publication after a rejected request.
+        requestedSource_.reset();
+        requestError_ = outcome.error();
+    } else {
+        requestError_.clear();
+    }
 }
 
 void LocalTerrainControl::update(const Snapshot& snapshot, SDL_Rect viewport) {
     std::string projectionError;
-    if (viewport.w != static_cast<int>(projection_->widthPixels) ||
-        viewport.h != static_cast<int>(projection_->heightPixels)) {
+    if (!std::cmp_equal(viewport.w, projection_->widthPixels) ||
+        !std::cmp_equal(viewport.h, projection_->heightPixels)) {
         const auto resized = changeCamera(*camera_, viewport);
         if (!resized) {
             projectionError = resized.error();
