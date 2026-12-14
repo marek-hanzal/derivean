@@ -33,6 +33,14 @@ def verify_neighborhoods(client, state, site, surface):
     assert client.call("game_get_state") == state
 
 
+def vacuum_position(reading):
+    # A probe well beyond the starting body, with room for the largest inspector cube.
+    # Whole metres keep the cube span exact when adding and subtracting the half-width.
+    radius = reading["referenceRadiusMeters"]
+    assert radius > 0 and math.isfinite(radius), reading
+    return [0, 0, math.ceil(reading["centerOfMassMeters"][2] + 4 * radius + max(SCALES))]
+
+
 def verify_vacuum(client, surface):
     # Center the cube 10 km beyond the convex surface along the radius. The cube still encloses the crossing.
     crossing = surface["positionMeters"]
@@ -46,7 +54,7 @@ def verify_vacuum(client, surface):
     assert 0 < partly_occupied["occupiedCubicMeters"] < partly_occupied["queryCubicMeters"], partly_occupied
     assert partly_occupied["massKilograms"] > 0 and partly_occupied["components"], partly_occupied
 
-    position = {"positionMeters": [0, 0, 20_000_000]}
+    position = {"positionMeters": vacuum_position(surface)}
     vacuum = client.call("game_query", position)
     assert not vacuum["reading"]["occupied"] and vacuum["reading"]["gravityMetersPerSecondSquared"] > 0
     for width in SCALES:

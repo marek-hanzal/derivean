@@ -5,8 +5,13 @@ from pathlib import Path
 
 
 def verify_section(client):
-    client.call("game_set_view", {"positionMeters": [3_000_000, 0, 0], "section": True, "sectionAngleRadians": 0.3})
-    position = [0, 3_000_000, 0]
+    reading = client.call("game_query", {"screen": [0.5, 0.5]})["reading"]
+    offset = reading["referenceRadiusMeters"] / 2
+    first = reading["centerOfMassMeters"].copy()
+    first[0] += offset
+    client.call("game_set_view", {"positionMeters": first, "section": True, "sectionAngleRadians": 0.3})
+    position = reading["centerOfMassMeters"].copy()
+    position[1] += offset
     client.call("game_set_view", {"positionMeters": position})
     image = client.call("game_screenshot")
     assert Path(image["path"]).read_bytes().startswith(b"\x89PNG")
