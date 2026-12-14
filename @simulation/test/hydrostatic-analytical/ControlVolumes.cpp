@@ -39,6 +39,7 @@ bool occupied(const world::MatterSnapshot& snapshot, world::Vector3Double positi
 void checkControlVolumes(int& failures, Control control) {
     const auto solution = controlSolution(controlInput(control, shellCount));
     std::vector<hydrostatic::GeometryLayer> layers;
+    layers.reserve(solution.shells.size());
     for (const auto& shell : solution.shells) {
         layers.push_back({shell.components, shell.volumeCubicMeters, shell.internalEnergyJoules});
     }
