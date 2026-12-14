@@ -4,6 +4,7 @@
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include "terrain-stream/CheckDistantSequence.hpp"
+#include "terrain-stream/CheckFlightContinuation.hpp"
 #include "terrain-stream/CheckSurfaceStream.hpp"
 #include "terrain-stream/constant/CoverageBudget.hpp"
 #include "terrain-stream/service/TerrainStream.hpp"
@@ -222,5 +223,6 @@ void checkTerrainStream() {
     checkContinuous();
     checkDistantSequence();
     checkSurfaceStream();
+    checkFlightContinuation();
 }
 } // namespace derivean::engine::test
