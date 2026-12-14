@@ -145,11 +145,11 @@ Result<ThermodynamicState> solveBranch(const Composition& composition, double pr
         }
     }
     const double resolution = adjacentTolerance(colder, hotter, minimumKelvin, maximumKelvin, lower, upper);
-    const double lowerDistance = target - lower;
-    const double upperDistance = upper - target;
-    if (resolution > 0 && std::min(lowerDistance, upperDistance) <= resolution) {
-        const auto nearest =
-            sample(composition, pressurePascals, lowerDistance < upperDistance ? minimumKelvin : maximumKelvin);
+    const bool chooseLower = minimumKelvin > colder.temperatureKelvin &&
+                             (maximumKelvin == hotter.temperatureKelvin || target - lower < upper - target);
+    const double temperature = chooseLower ? minimumKelvin : maximumKelvin;
+    if (resolution > 0 && temperature > colder.temperatureKelvin && temperature < hotter.temperatureKelvin) {
+        const auto nearest = sample(composition, pressurePascals, temperature);
         if (!nearest) {
             return std::unexpected(nearest.error());
         }
