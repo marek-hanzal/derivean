@@ -13,10 +13,10 @@ DeRivean is a desktop voxel game. [V5 #463](https://github.com/marek-hanzal/deri
 | Module | Active responsibilities |
 | --- | --- |
 | [@app](../@app) | SDL process, window, events, RmlUi interface, frame capture, private socket, stdio bridges and resource packaging. |
-| [@render](../@render) | SDL_GPU device, swapchain, shader and pipeline loading, upload helpers and the two interface shaders. The device allocates depth only on explicit request. The separate section library projects queried material polygons for diagnostics. |
+| [@render](../@render) | SDL_GPU device, swapchain, shader and pipeline loading, uploads, interface drawing and opaque surfaces. The device allocates depth only on explicit request. The separate section library projects material polygons and [thermal surfaces](thermal-rendering.md) from committed readings. |
 | [@engine](../@engine) | [Direct CPU sample execution](#cpu-sample-execution), worker batches, atomic publication and native thread scheduling hints used by the PNG writer. The engine tests exercise independent camera matrices, rays and Jolt type registration. The application creates no Jolt world or player. |
 | [@world](../@world) | [Finite material fields, spatial index, point, volume and section queries](matter.md), vectors, spherical geometry and error-free summation. |
-| [@simulation](../@simulation) | [Compiled calculation graph](#compiled-calculation-graph), [dimensionless intervals and exact sample time](intervals.md), [physical transfer allocation and balance](#transfer-ownership-and-balances), validation and handoff of explicit material inventories, standalone split clock, calendars, reference astronomy, geographic coordinates, illumination geometry and isolated material relations. The CPU and section tests supply the inputs. The desktop target has no dependency on this library or its reference ephemeris. |
+| [@simulation](../@simulation) | [Compiled calculation graph](#compiled-calculation-graph), [dimensionless intervals and exact sample time](intervals.md), [physical transfer allocation and balance](#transfer-ownership-and-balances), [material equilibrium](#material-equilibrium), validation and handoff of explicit inventories, standalone split clock, calendars, reference astronomy, geographic coordinates and illumination geometry. The CPU, engine and section tests supply the inputs. The desktop target has no dependency on this library or its reference ephemeris. |
 
 ## MCP control
 
@@ -54,6 +54,14 @@ Authoritative planetary physics in `@simulation` is governed by continuous physi
 - **Algorithmic guards and experimental switches.** Input validation, finiteness checks, atomic rejection and cancellation are legitimate. Set controlled experimental switches at initialization. Keep them fixed throughout the run. Only skip negligible fluxes after verifying equivalence to the continuous law within the declared tolerance.
 - **No mechanical smoothing or aesthetic tuning.** Never replace a boolean with a `float` mechanically, interpolate mutually exclusive enums, insert arbitrary `smoothstep` transition widths, or tune constants to force Earth-like geography. Earth is an empirical reference, never a mandatory simulation outcome; every model change must be physically or numerically defensible and conservative.
 - **Validation of physical transitions.** Validate new or modified physical transitions with independent tests appropriate to the regime: one-sided sweeps immediately below and above critical thresholds, local-state invariance under remote planetary perturbations, forward/reverse hysteresis checks, timestep and spatial-resolution sensitivity, and multi-seed long-term integration verifying conservation invariants without forcing identical geography.
+
+### Material equilibrium
+
+The [point contract](thermodynamics.md) keeps [iron](iron.md) and [Mg₂SiO₄](forsterite.md) as separate inventories through melting and cooling. The [mixture solver](mixture.md) derives pressure, temperature, density and phase amounts from component masses, occupied volume and internal energy. Initialization can solve for volume and energy at prescribed pressure and temperature. An unresolved phase split needs another constraint. The [condensed reference at 0 Pa](thermal-limits.md) supplies entropy for a thermal profile and cannot establish the validity of an occupied surface volume.
+
+The [transfer graph](thermodynamic-graph.md) recovers each point from the joint settlement before dependent calculations run. It checks the combined candidate before publication and rejects the sample if recovery fails. The current control holds geometry fixed. Density contrasts inform future buoyancy calculations. The [surface and section](thermal-rendering.md) read the same retained point as the numerical query. Drawing its emission leaves the energy balance unchanged.
+
+Run `mise run test-core` for component laws, analytical mixture controls and radiance. Run `mise run test-integration --only thermalLimits` for the two material laws together, including rejection outside coverage. The [engine cycle](thermodynamic-graph.md#reproducing-the-control) and [visible control](thermal-rendering.md#from-a-committed-point-to-a-pixel) use separate targets.
 
 ### Compiled calculation graph
 

@@ -1,4 +1,5 @@
 #include "SimulationTestSupport.hpp"
+#include "thermal-limits/ThermalLimitsTests.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -14,10 +15,12 @@ int runAstronomyCalendarAndBoundaryTests();
 int runAstronomyOrbitalAndTidalSpinTests();
 int runCalculationGraphTests();
 int runEclipseAstronomyTests();
+int runForsteriteTests();
 int runGeographicCoordinatesTests();
 int runGraphRejectionTests();
 int runInsolationTests();
 int runIntervalTests();
+int runIronTests();
 int runLunarAstronomyTests();
 int runOwnershipTests();
 int runSpatialIndexTests();
@@ -33,6 +36,7 @@ int runNarrowVolumeTests();
 int runMatterTests();
 int runMaterialGeometryTests();
 int runMaterialPropertiesTests();
+int runMixtureTests();
 int runPhysicalTransferTests();
 int runPlanetChronologyTests();
 int runSampleTimeTests();
@@ -60,10 +64,12 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "astronomyOrbitalTidalSpin", .core = runAstronomyOrbitalAndTidalSpinTests},
     {.name = "calculationGraph", .core = runCalculationGraphTests},
     {.name = "eclipseAstronomy", .integration = runEclipseAstronomyTests},
+    {.name = "forsterite", .core = runForsteriteTests},
     {.name = "geographicCoordinates", .core = runGeographicCoordinatesTests},
     {.name = "graphRejection", .core = runGraphRejectionTests},
     {.name = "insolation", .core = runInsolationTests},
     {.name = "intervals", .core = runIntervalTests},
+    {.name = "iron", .core = runIronTests},
     {.name = "lunarAstronomy", .integration = runLunarAstronomyTests},
     {.name = "matterOwnership", .integration = runOwnershipTests},
     {.name = "spatialIndex", .integration = runSpatialIndexTests},
@@ -79,6 +85,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "matter", .integration = runMatterTests},
     {.name = "materialGeometry", .core = runMaterialGeometryTests},
     {.name = "materialProperties", .core = runMaterialPropertiesTests},
+    {.name = "mixture", .core = runMixtureTests},
     {.name = "physicalTransfer", .core = runPhysicalTransferTests},
     {.name = "planetChronology", .core = runPlanetChronologyTests},
     {.name = "sampleTime", .core = runSampleTimeTests},
@@ -89,6 +96,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "solarCorona", .core = runSolarCoronaTests},
     {.name = "solarOrbit", .integration = runSolarOrbitTests},
     {.name = "synchronousTidalSpin", .core = runSynchronousTidalSpinTests},
+    {.name = "thermalLimits", .integration = runThermalLimitsTests},
     {.name = "tidalClampedFloor", .core = runTidalClampedFloorContinuityTests},
     {.name = "tidalDeepEpochPrecision", .core = runTidalDeepEpochPrecisionTests},
     {.name = "tidalRotationIntegral", .core = runTidalRotationIntegralTests},
