@@ -39,7 +39,7 @@ struct Reading {
 
 Reading measure(const Image& image, const FlightView& view, unsigned scale) {
     const auto [left, top, width, height] = view.viewport;
-    const auto row = static_cast<unsigned>(height / 2 - 560 * height / (2 * view.tangentHalfVertical * depthMeters));
+    const auto row = static_cast<unsigned>(height / 2. - 560 * height / (2 * view.tangentHalfVertical * depthMeters));
     Reading result{};
     result.topPixels = height;
     for (unsigned vertical = 0; vertical < height; ++vertical) {
@@ -147,7 +147,8 @@ Coverage blocks(unsigned moved, unsigned revision, const Coverage* previous) {
     ControlPoints shapes;
     for (unsigned index = 0; index < 64; ++index) {
         const double left = 1000. * (index % 8) - 4000;
-        const double lower = 1000. * (index / 8) - 4000;
+        const unsigned row = index / 8;
+        const double lower = 1000. * row - 4000;
         const double bottom = index < moved ? 100. : 0.;
         addBox(shapes, {left, lower, bottom}, {left + 960, lower + 960, bottom + 10});
     }

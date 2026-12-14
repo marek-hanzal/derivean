@@ -131,7 +131,7 @@ std::expected<void, std::string> prepareFlightPages(FlightTerrain& terrain,
             }
             // Rebinding S01 geometry to another revision always re-evaluates S04. Reuse device
             // storage only if the resulting origin, faces, material addresses and texels agree.
-            page.appearance = retained && *retained->appearance == **result ? retained->appearance : std::move(*result);
+            page.appearance = retained && *retained->appearance == **result ? retained->appearance : *result;
         }
         terrain.pages.push_back(std::move(page));
     }

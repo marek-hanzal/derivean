@@ -97,8 +97,7 @@ std::expected<void, std::string> prepareNative(FlightTerrain& terrain, const eng
     if (!prepared) {
         return std::unexpected(prepared.error());
     }
-    terrain.native =
-        previous && previous->native && *previous->native == **prepared ? previous->native : std::move(*prepared);
+    terrain.native = previous && previous->native && *previous->native == **prepared ? previous->native : *prepared;
     return {};
 }
 } // namespace

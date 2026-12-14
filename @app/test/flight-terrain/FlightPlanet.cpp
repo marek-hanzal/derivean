@@ -54,7 +54,7 @@ void footprint(const Coverage& coverage, const FlightView& view, const Image& im
     const auto radius = static_cast<int>(std::ceil(4000 * focal / 8192.));
     const auto centerX = static_cast<int>(window.widthPixels / 2);
     const auto centerY = static_cast<int>(window.heightPixels / 2);
-    require(radius < centerX && radius < centerY, "8 km square outside the drawable");
+    require(radius < std::min(centerX, centerY), "8 km square outside the drawable");
     for (int row = centerY - radius; row < centerY + radius; ++row) {
         const auto* line = static_cast<const std::uint8_t*>(image->pixels) + row * image->pitch;
         for (int column = centerX - radius; column < centerX + radius; ++column) {

@@ -13,7 +13,7 @@ namespace derivean::render {
 namespace {
 using namespace engine::voxelGrid;
 
-constexpr std::uint8_t exposedFaceMask = (1U << 6) - 1U;
+constexpr std::uint8_t exposedFaceMask = (1U << 6U) - 1U;
 constexpr std::uint64_t maximumLocalVoxels = std::uint64_t{1} << 20U;
 
 bool validRegionBox(VoxelBox box, VoxelIndex origin) {
