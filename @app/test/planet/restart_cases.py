@@ -77,7 +77,7 @@ def switch_running(game, seed, source, slot):
     selected = edit(game, loaded, positionMeters=FIRST, inspectorVisible=True)
     rendered, _, _ = capture(game, selected, "replacement")
     assert rendered["reading"] == location_readings(game, selected)["readings"][0], rendered
-    return loaded, timing
+    return selected, timing
 
 
 def distinct_process(writer, reader):
