@@ -128,6 +128,7 @@ void checkRejections(int& failures) {
     };
     const double undefined = std::numeric_limits<double>::quiet_NaN();
     reject({}, invalidInput, 0);
+    reject({}, invalidInput, 1);
     reject({}, invalidInput, std::numeric_limits<std::size_t>::max());
     reject({.massKilograms = 0}, invalidInput);
     reject({.massKilograms = -1}, invalidInput);
