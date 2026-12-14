@@ -12,7 +12,8 @@ from verify_sphere import verify_sphere_queries, verify_sphere_schema
 
 
 NATIVE_TOOLS = {
-    "game_get_state", "game_screenshot", "game_start_planet", "game_advance", "game_run_to",
+    "game_get_state", "game_get_planet_diagnostics", "game_screenshot", "game_start_planet",
+    "game_advance", "game_run_to",
     "game_save_planet", "game_load_planet", "game_pause", "game_resume", "game_enter_day_time",
     "game_advance_day_time", "game_set_view", "game_query", "game_set_local_view", "game_query_local",
 }

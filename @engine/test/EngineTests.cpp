@@ -7,6 +7,7 @@
 #include "initial-planet/CheckInitialPlanet.hpp"
 #include "jolt/service/JoltLibrary.hpp"
 #include "planet-archive/CheckPlanetArchive.hpp"
+#include "planet-diagnostics/CheckEndpointBalance.hpp"
 #include "planet-file/CheckPlanetFile.hpp"
 #include "planet-restoration/CheckPlanetRestoration.hpp"
 #include "planet-run/CheckPlanetRun.hpp"
@@ -95,13 +96,14 @@ int main(int argumentCount, char* arguments[]) {
         return 1;
     }
     const bool planet = derivean::engine::test::checkPlanetControls();
+    const bool planetEndpointBalance = derivean::engine::test::checkPlanetEndpointBalance();
     const bool planetArchive = derivean::engine::test::checkPlanetArchive();
     const bool planetFile = derivean::engine::test::checkPlanetFile();
     const bool planetRestoration = derivean::engine::test::checkPlanetRestoration();
     const bool planetStorage = derivean::engine::test::checkPlanetStorage();
     const bool voxelControls = derivean::engine::test::voxelControl::checkVoxelControls();
     const bool passed = camera && registration && queue && activation && execution && acceptance && thermodynamics &&
-                        gravity && hydrostatic && planet && planetArchive && planetFile && planetRestoration &&
-                        planetStorage && voxelControls;
+                        gravity && hydrostatic && planet && planetEndpointBalance && planetArchive && planetFile &&
+                        planetRestoration && planetStorage && voxelControls;
     return passed ? 0 : 1;
 }

@@ -13,6 +13,7 @@ namespace derivean::engine::test::planetRestart {
 class FieldEvidence final {
   public:
     FieldEvidence(const std::filesystem::path& path, bool record);
+    FieldEvidence(std::iostream& stream, std::string boundaryName, bool record);
     void finish();
 
     template <class Value>
@@ -43,7 +44,8 @@ class FieldEvidence final {
     [[noreturn]] void difference(std::string_view name, std::string_view unit, std::string_view actual,
                                  std::string_view expected) const;
 
-    std::fstream stream;
+    std::fstream file;
+    std::iostream& stream;
     std::string boundary;
     bool recording;
 };

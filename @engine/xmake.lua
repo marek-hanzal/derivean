@@ -106,7 +106,7 @@ target("derivean-engine-tests")
     set_languages("cxx23")
     add_files("test/**.cpp")
     remove_files("test/planet-restart/**.cpp", "test/planet-file-writer/**.cpp", "test/spatial-accuracy/**.cpp",
-        "test/planet-reference/**.cpp", "test/spatial-interaction/**.cpp")
+        "test/planet-reference/**.cpp", "test/spatial-interaction/**.cpp", "test/planet-diagnostics-replay/**.cpp")
     if is_plat("macosx") then
         add_deps("derivean-planet-file-writer", {inherit = false})
     end
@@ -152,6 +152,17 @@ target("derivean-spatial-interaction-tests")
     set_warnings("all", "extra")
     set_languages("cxx23")
     add_files("test/spatial-interaction/**.cpp", "test/spatial-accuracy/flux/FluxReference.cpp")
+    add_includedirs("test", "../@simulation/test")
+    add_deps("derivean-engine", "derivean-simulation", "derivean-world")
+    set_targetdir("../.out/engine")
+
+target("derivean-planet-diagnostics-tests")
+    set_kind("binary")
+    set_default(false)
+    set_warnings("all", "extra")
+    set_languages("cxx23")
+    add_files("test/planet-diagnostics-replay/**.cpp", "test/planet-restart/FieldEvidence.cpp",
+        "test/planet-restart/PlanetEvidence.cpp")
     add_includedirs("test", "../@simulation/test")
     add_deps("derivean-engine", "derivean-simulation", "derivean-world")
     set_targetdir("../.out/engine")

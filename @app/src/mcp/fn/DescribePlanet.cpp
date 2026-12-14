@@ -2,6 +2,7 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include "mcp/constant/PlanetLayers.hpp"
 #include "mcp/fn/DescribeLocalTerrain.hpp"
+#include "mcp/fn/DescribePlanetBoundary.hpp"
 #include "mcp/fn/DescribeReading.hpp"
 #include "mcp/schema/McpTools.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
@@ -32,17 +33,6 @@ const char* phaseName(Phase phase) {
         return "failed";
     }
     throw std::logic_error("Unknown planet run phase");
-}
-
-json describeBoundary(const engine::planetRun::Revision& boundary) {
-    const auto& time = boundary.time;
-    return {{"runIdentity", std::to_string(boundary.runIdentity)},
-            {"revision", std::to_string(boundary.revision)},
-            {"step", std::to_string(time.step)},
-            {"stepCount", std::to_string(time.stepCount)},
-            {"timeMode", time.mode == simulation::time::TimeMode::DeepTime ? "deepTime" : "dayTime"},
-            {"elapsedSeconds", time.elapsedSeconds.str()},
-            {"ageYears", engine::planetRun::ageYears(time).str()}};
 }
 
 const char* operationPhaseName(OperationPhase phase) {
