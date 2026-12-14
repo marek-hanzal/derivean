@@ -62,6 +62,8 @@ The layer surfaces can tilt or bend. Their height ranges can overlap at differen
 
 On macOS arm64, the initially touching pair opened to 55.141 µm, then 109.667 µm. In the 0.5 m gap check the measured pressure impulses on the complete layers had magnitudes 0 and 1.57 × 10⁻¹⁵ N·s. The inward gravitational impulse was 3.86683 × 10⁻⁸ N·s per layer and the total energy residual was −1.68 × 10⁻¹³ J.
 
+The initially separated pair approached to 487.315 µm. The next 1/4,096 s took six substeps with a total energy residual of −8.64 × 10⁻¹⁵ J. The gap then lay in [130.338, 130.343] µm and after another 1/8,192 s in [256.751, 256.757] µm, rounded outwards. Two local release runs of `checkMotionLayers()` alone printed identical measurements. They took 6.41 and 5.64 s wall time with a maximum resident size of 10,534,912 bytes each. These timings exclude compilation and the sphere checks.
+
 ## Error budgets and limits
 
 Use `512 ε` with binary64 ε = 2⁻⁵², or about 1.14 × 10⁻¹³ relative to the uncancelled scale. The fixture has at most 18 tetrahedra, four traces per owner, a few products per trace and two small sums per moment. The 512 factor leaves room for corner reconstruction and summation on these well-conditioned metre-scale tetrahedra. The speed scale is 8 m/s (the largest prescribed speed is √62 m/s), the arm scale is 1 m, and the total impulse scale is 1,500 kg × 8 m/s. Use the sum of absolute owner impulses for pressure cancellation. These are numerical budgets for the stated fixtures.
