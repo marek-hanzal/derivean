@@ -26,9 +26,13 @@ For displacement **d** from probe to source, outward unit normal **n** and signe
 
 For each oriented edge let **t** be its unit tangent, **a** the displacement to its first endpoint, b = |**a** × **t**| and p = **n**·(**a** × **t**). Fan the face about the projection of the probe. At edge coordinate s = **d**·**t** the radial parameter u runs from the projection to the edge. The signed area element is p u du ds. The squared distance is h² + u²(b²+s²−h²). Integrating u leaves p ds/(√(b²+s²)+|h|). With s = b sinh v this becomes p dv/(1 + |h|/(b cosh v)). A collinear edge has p = b = 0 and contributes zero. Sum the three oriented integrals, including negative areas when the projection is outside.
 
-Use [seven-point Gauss–Legendre quadrature](credits.md#spherical-gravity-controls) on each equal panel. At a fixed mesh compare four and eight panels per edge. Over the radial study the largest changes were below 2 × 10⁻⁷ J/kg and 10⁻¹¹ m/s². The production comparisons allow ten times those budgets, including the translated runs. Smooth comparisons separately include shape error. The [per-probe budgets](../@simulation/test/gravity-spheres/RadialChecks.hpp) round the independently integrated level 1 discrepancies upward. The center uses 10⁻¹² m/s² absolute. The cavity allows 2 J/kg variation relative to the center, versus 1.53 J/kg from the faces. Compare nonzero directions with atan2 of the cross-product norm and dot product.
+Use [seven-point Gauss–Legendre quadrature](credits.md#spherical-gravity-controls) on each equal panel. At a fixed mesh compare four and eight panels per edge. Over the radial study the largest changes were below 2 × 10⁻⁷ J/kg and 10⁻¹¹ m/s². The production comparisons allow ten times those budgets, including the translated runs. Smooth comparisons separately include shape error. The [per-probe budgets](../@simulation/test/gravity-spheres/RadialChecks.hpp) round the independently integrated level 1 discrepancies upward. The center uses 10⁻¹² m/s² absolute. The cavity allows 2 J/kg variation relative to the center, versus 1.53 J/kg from the faces.
 
-For an independent net force on A use **F** = −ρ ∫∂A **n** ΦB dS. For energy, dilate the source and target by the same factor λ at fixed density. Two volumes supply λ⁶ and the inverse distance supplies λ⁻¹. Thus the derivative at λ = 1 is 5U. Differentiating the two integration domains gives ρ ∫∂A (**n**·**x**) ΦA dS for the self energy derivative, since the identical terms cancel the factor ½. For mutual energy sum the two boundary integrals, each using the other body’s potential. Integrate each target triangle in barycentric coordinates with limits [0,1] and [0,1−u]. For the single sphere the 20 parent faces are congruent, so one parent with all its children supplies one twentieth of the total.
+At the center and inside the cavity the smooth acceleration vanishes. Check the vector in m/s² and report the angle as undefined. Where a direction is required, [the comparison](../@simulation/test/gravity-spheres/SphereChecks.hpp) first requires both lengths to be finite and positive. For unit vectors **u** and **v** the angle is atan2(|**u** × **v**|, **u**·**v**) in radians. A missing vector therefore fails a required comparison before atan2(0,0) can suggest alignment.
+
+For an independent net force on A translate A in the potential of B. The negative gradient of ∫A ρ ΦB dV gives **F** = −ρ ∫∂A **n** ΦB dS by the divergence theorem. For energy, dilate both integration domains by the same factor λ at fixed density. Two volumes supply λ⁶ and the inverse distance supplies λ⁻¹. Thus the derivative at λ = 1 is 5U. Write D(A,B) = ρ ∫∂A (**n**·**x**) ΦB dS in joules. Differentiating each domain gives one such term from the normal displacement **n**·**x**. For a single body the identical terms cancel the factor ½, giving U = D(A,A)/5. For two bodies the mutual energy is [D(A,B) + D(B,A)]/5.
+
+Integrate each target triangle in barycentric coordinates with limits [0,1] and [0,1−u]. On a flat face **n**·**x** is constant, so its contribution to D is minus the dot product of any face vertex with that face’s force. For the centered sphere the 20 congruent parent faces contribute equally. The code therefore multiplies the integral over one parent and its children by 20/5 = 4, using the entire surface as the source.
 
 ## Resolution study
 
@@ -44,13 +48,19 @@ The table gives production differences from smooth bodies along the fixed ray. D
 
 These are five independent S01 resolutions, with 1 through 256 triangles per parent. The nominal surface can move from a face toward a vertex as the mesh changes. Local convergence need not be monotone. Over these radial probes the production residuals against the eight-panel shape calculation were below 7 × 10⁻⁹ J/kg and 4 × 10⁻¹⁵ m/s². At 2R the 80-point solid and 240-point shell gave 0.235397892 and 0.205974787 m/s², respectively. Their center accelerations were below 7 × 10⁻¹⁶ m/s².
 
-| Solid points | Production U (10²⁷ J) | Boundary U (10²⁷ J) | Panels | Relative shape error | Relative solver error |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 20 | −4.73651595 | −4.73652554 | 8 | 0.00416655 | 2.02 × 10⁻⁶ |
-| 80 | −4.75469249 | −4.75469669 | 8 | 0.00034615 | 8.83 × 10⁻⁷ |
-| 320 | −4.75623083 | −4.75623101 | 2 | 0.00002356 | 3.80 × 10⁻⁸ |
+### Binding energy
 
-For 80 points, 1, 2, 4 and 8 panels in each integral gave magnitudes 4.754697303, 4.754696765, 4.754696699 and 4.754696691 × 10²⁷ J. The suite compares one and two panels within 2 × 10⁻⁷ relative and uses two panels. Allow 5 × 10⁻⁶ relative for mechanics against this reference, covering quadrature uncertainty and the measured discrepancies at all three meshes. The 4 × 10⁻⁴ smooth budget includes the independently measured shape error. For 320 points the last panel doubling changed U by 1.48 × 10⁻⁸ relative, comparable to the reported residual. These estimates apply to the stated controls.
+The [mechanical total](gravity.md#mechanical-results) includes each tetrahedron’s [self energy](gravity-interaction.md#self-energy-of-a-uniform-tetrahedron) and each distinct pair once. The boundary calculation uses only the outer surface. For smooth energy U₀, boundary estimate B and mechanical total U, the shape discrepancy is |B − U₀|/|U₀| and the solver residual is |U − B|/|B|. Both include the uncertainty of B. These comparisons test the whole body independently of the [adaptive indicator](gravity.md#adaptive-interaction-error) for individual interactions.
+
+| Solid points | Production U (10²⁷ J) | Boundary B (10²⁷ J) | Panels | Relative shape discrepancy | Relative solver residual |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 20 | −4.73652612803 | −4.73652553906 | 8 | 0.00416655 | 1.24 × 10⁻⁷ |
+| 80 | −4.75469685856 | −4.75469669059 | 8 | 0.00034615 | 3.53 × 10⁻⁸ |
+| 320 | −4.75623110434 | −4.75623101118 | 2 | 0.00002356 | 1.96 × 10⁻⁸ |
+
+For 80 points, 1, 2, 4 and 8 panels in each integral gave magnitudes 4.754697303, 4.754696765, 4.754696699 and 4.754696691 × 10²⁷ J. The fast suite compares one and two panels within 2 × 10⁻⁷ relative. Its two-panel residual is 1.97 × 10⁻⁸. The 5 × 10⁻⁶ budget covers reference uncertainty and the measured residuals at all three meshes. The relative difference from the smooth sphere is 3.46 × 10⁻⁴, within the 4 × 10⁻⁴ budget including shape error.
+
+At 320 points the change in B from one to two panels was 1.48 × 10⁻⁸ relative, comparable to the solver residual. A separate run with four and eight panels gave −4.75623100253 and −4.75623100146 × 10²⁷ J. The final doubling changed B by 2.26 × 10⁻¹⁰ relative, leaving a solver residual of 2.16 × 10⁻⁸. To repeat this extra check, use the level 2 solid and evaluate `4 * integrateBoundary(Surface(surface).first(16), surface, densityKilogramsPerCubicMeter, panels).dilationJoules` for each panel count.
 
 ## Two iron spheres
 
@@ -60,15 +70,21 @@ The first 20 tetrahedra are centered together at −a on X, the next 20 at +a. R
 
 At the fixed probe (a,a,0) sum Gm **d**/|**d**|³ with **d** pointing to each center. For X the two displacements in units of a are (−2,−1,0) and (0,−1,0), giving −(Gm/a²)(2/(5√5),1+1/(5√5),0). Reflection across x=y exchanges X and Y in the result. The finite shape has the corresponding mirror symmetry. On X the smooth components are (−0.043256779,−0.263441133,0) m/s². Production gives (−0.043256340,−0.263197878,0) to this precision. At 160 points the Y component is −0.263430827 and at 10,240 points it is −0.263440983. At 40 points the shape accounts for 34.9 J/kg, 0.0002433 m/s² and 0.0001462 rad. The smooth budgets are 45 J/kg, 0.0003 m/s² and 0.0002 rad.
 
-The smooth attraction is Gm²/(4a²) = 2.190244778 × 10²⁰ N. Summing each group of 20 actual volume forces gives opposite axial forces of magnitude 2.190177168 × 10²⁰ N for both X and Y. The boundary integral gives 2.190177169 × 10²⁰ N. Moving only +X to +Y shortens separation to √2 a and doubles the smooth force. Each horizontal component on the untouched group should now be √2 times the original magnitude. Production gives (3.09884472,3.09884472,0) × 10²⁰ N. The corresponding change in gravitational energy is −1.81485421 × 10²⁶ J, compared with −1.81485427 × 10²⁶ J from the independent mutual integral. This is external displacement work, separate from thermal energy.
+The smooth attraction is Gm²/(4a²) = 2.190244778 × 10²⁰ N. Summing each group of 20 actual volume forces gives opposite axial forces of magnitude 2.190177168 × 10²⁰ N for both X and Y. The boundary integral gives 2.190177169 × 10²⁰ N. Moving only +X to +Y shortens separation to √2 a and doubles the smooth force. Its direction on the untouched group is (1,1,0)/√2, so each horizontal component is √2 times the original magnitude. Production gives (3.09884472,3.09884472,0) × 10²⁰ N to this precision.
 
-At one versus two panels the mutual force changes by less than 10⁻¹⁰ relative. One panel suffices for the 2 × 10⁻⁶ relative budgets on force and displacement energy. Shape errors relative to smooth attraction are 3.09 × 10⁻⁵ on axis and 4.43 × 10⁻⁴ after the single move. Allow 4 × 10⁻⁵ and 5 × 10⁻⁴ respectively, combining both contributions for the force change. Net forces use absolute limits of 2 × 10⁷ N for the pairs and 2 × 10⁸ N for the 80-point solid. These cover binary64 accumulation of 20 or 80 forces with summed norms of order 5 × 10²¹ N and 7 × 10²¹ N. The largest measured residual was below 4 × 10⁵ N.
+Shape errors relative to smooth attraction are 3.09 × 10⁻⁵ on axis and 4.43 × 10⁻⁴ after the single move. Allow 4 × 10⁻⁵ and 5 × 10⁻⁴ respectively, combining both contributions for the force change. Net forces use absolute limits of 2 × 10⁷ N for the pairs and 2 × 10⁸ N for the 80-point solid. These cover binary64 accumulation of 20 or 80 forces with summed norms of order 5 × 10²¹ N and 7 × 10²¹ N. The largest resultant among the three pairs was 2.94 × 10⁵ N. The solid gave 4.12 × 10⁵ N.
 
-For an exact quarter turn the same corner slots, lengths and quadrature rules should give the same total energy and all 40 self energies. A relative 10⁻⁹ bound on this difference catches changes in integration geometry independently of absolute accuracy. The two totals were both −2.53191702208904 × 10²⁷ J. Across all 24 proper signed axis permutations the relative total variation was at most 2.23 × 10⁻¹⁶.
+### Energy under rotation and displacement
+
+The [fast suite](../@simulation/test/gravity-spheres/IronChecks.hpp) compares the total energy and all 40 tetrahedron self energies before and after the exact quarter turn. The relative bound of 10⁻⁹ checks rotation invariance separately from absolute accuracy. X and Y both gave −2.531921521158456 × 10²⁷ J. The largest relative change of an individual self energy was 1.64 × 10⁻¹⁶. In a separate check, apply each of the 24 signed axis permutations with determinant +1 to every original corner, preserving masses and slots. The largest absolute total change divided by the original magnitude was 2.17 × 10⁻¹⁶.
+
+Write U = U₋ + U₊ + Uₘ, where U₋ and U₊ each include all interactions within one sphere. A rigid move preserves these two terms, so ΔU equals the change in mutual energy Uₘ. The single move gave U = −2.713406942053930 × 10²⁷ J and ΔU = −1.814854209 × 10²⁶ J. The two-panel boundary calculation gave Uₘ = −4.380470127 × 10²⁶ J on X and −6.195324399 × 10²⁶ J after the move. Its difference of −1.814854272 × 10²⁶ J agrees with ΔU within 3.48 × 10⁻⁸ relative. This is the change in gravitational energy under imposed displacement. Thermal inventories stay fixed.
+
+The separate refinement study doubles the panel count from one to two in both target coordinates and each source edge for all three 40-point configurations. For each force use |**F**₁ − **F**₂|/|**F**₂|, and use the analogous absolute ratio for the energies. The largest changes were 4.69 × 10⁻¹² on the negative group, 4.41 × 10⁻¹² on the positive group and 4.31 × 10⁻¹³ for mutual energy. The change in ΔU from X to the single move was 1.47 × 10⁻¹² relative. All ten checks require less than 10⁻¹⁰. The fast suite uses one panel with a force allowance of 2 × 10⁻⁶ times the smooth magnitude and a relative allowance of 2 × 10⁻⁶ for ΔU.
 
 ## Reproducing the study
 
-The fast suite uses level 1 for the smooth controls and level 0 for the two-body checks. To repeat the larger measurements outside the suite on macOS arm64, use the xmake-built test object and release libraries from the repository root. [ResolutionStudy.hpp](../@simulation/test/gravity-spheres/ResolutionStudy.hpp) reports the production and reference energies in that order. The three iron rows per level are X, Y and the single move.
+Measurements use revision `d6fdf6cdd4f91b7645e877c328c4310cf36214e6` on macOS arm64. The fast suite passed 557 checks using level 1 for the smooth controls and level 0 for the two-body checks. The [resolution study](../@simulation/test/gravity-spheres/ResolutionStudy.hpp) passed 310 checks. It reports the solid’s production and reference energies in that order. The three iron probe rows per level are X, Y and the single move. The level 0 comparisons report one panel first and two panels second. Run the study separately from the repository root using the xmake-built test object and release libraries.
 
 ```sh
 mise run test-core
@@ -82,14 +98,14 @@ CPP
 .out/simulation/sphere-study
 ```
 
-Measured on macOS arm64 with the production code at `f37bb616`, one thread, release build. Median of nine batches after warm-up. Each batch builds the field 1000 times from the same validated S01 fields, queries 100 times or evaluates mechanics once. Times exclude S01 validation and the independent integrals. The timing process peaked at 3.03 MB resident.
+Separate timings on an Apple M3 Max use one thread and a release build. Each entry is the median time per call over nine batches after warm-up. Each batch builds the field 1000 times from the same validated S01 fields, queries 100 times or evaluates mechanics once. Times exclude S01 validation and the independent integrals. The timing process peaked at 3.10 MB resident.
 
 | Geometry | Assembly (µs) | One query (µs) | Mechanics (ms) |
 | --- | ---: | ---: | ---: |
-| 40 iron points, X | 0.281 | 5.40 | 50.44 |
-| 40 iron points, Y | 0.283 | 5.40 | 49.41 |
-| 40 iron points, one move | 0.283 | 5.39 | 50.10 |
-| 80 solid points at R | 0.501 | 12.21 | 124.29 |
-| 240 shell points at R/4 | 1.358 | 31.87 | unmeasured |
+| 40 iron points, X | 0.282 | 4.49 | 43.34 |
+| 40 iron points, Y | 0.274 | 4.49 | 43.34 |
+| 40 iron points, one move | 0.267 | 4.50 | 43.50 |
+| 80 solid points at R | 0.481 | 9.48 | 87.57 |
+| 240 shell points at R/4 | 1.295 | 27.16 | 591.23 |
 
 These checks cover prescribed static bodies in the Newtonian regime. They establish neither accuracy for arbitrary meshes nor a full-planet performance budget. They do not test equilibrium, changes of phase, time evolution, or Windows x64.
