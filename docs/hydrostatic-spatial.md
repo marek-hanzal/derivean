@@ -56,17 +56,13 @@ For the negative control copy the 200-point cold Fe fields. Supply 15 kJ/kg of e
 
 ## Reproduction
 
-Run `mise run test-integration --only hydrostaticSpatial` from the root. The release binary with `--only hydrostaticSpatial --verbose` ran 5407 checks in 3.64 s at 5767168 bytes peak RSS on macOS arm64. Run the [resolution study](../@simulation/test/hydrostatic-spatial/ResolutionStudy.hpp) separately using the xmake-built S05 test object.
+Run `mise run test-integration --only hydrostaticSpatial` from the root. The release binary with `--only hydrostaticSpatial --verbose` ran 5407 checks in 3.64 s at 5767168 bytes peak RSS on macOS arm64. The [resolution study](../@simulation/test/hydrostatic-spatial/ResolutionStudy.hpp) builds with the same xmake target. The runner skips it during ordinary CPU and integration runs. Select it explicitly from the repository root. The first command builds and runs the checks. The second repeats them with per-case measurements.
 
 ```sh
-build=.out/simulation/build
-clang++ -std=c++23 -O3 -I@world/src -I@simulation/src -I@simulation/test -x c++ - -x none \
-  "$build"/.objs/simulation-tests/macosx/arm64/release/test/gravity-spheres/ShapeReference.cpp.o \
-  -L"$build"/macosx/arm64/release -lderivean-simulation -lderivean-world -o .out/simulation/spatial-study <<'CPP'
-#include "hydrostatic-spatial/ResolutionStudy.hpp"
-int main() { return derivean::simulation::test::hydrostaticSpatial::measureResolution(); }
-CPP
-/usr/bin/time -l .out/simulation/spatial-study
+mise run test-integration --only hydrostaticSpatialStudy
+.out/simulation/simulation-tests --only hydrostaticSpatialStudy --verbose
 ```
+
+To check the runner integration, compare the two summaries. Both must count the same checks. The study emits no summary of its own. Only the verbose run prints the nine case measurements and the interface column integral.
 
 With the production code at `71a3a941` the study passed 72449 checks in 53.59 s, peak RSS 12664832 bytes. Table times measure one run from radial solve through spatial checks, excluding the outward reference, the extra column integral and reporting. S01 bytes include owned material and index capacities. Timings can vary with concurrent builds. These runs cover static CPU controls on macOS arm64. They establish no Windows timing, evolution stability or real planet calibration.
