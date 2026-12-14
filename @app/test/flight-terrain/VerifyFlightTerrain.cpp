@@ -82,6 +82,33 @@ void nativeSeam(GraphicsDevice& graphics) {
         "[flight-terrain] split native and S01 overhang | exact image | 50 seam columns | Jolt and S01 publication\n");
 }
 
+void nearWideInterface(GraphicsDevice& graphics) {
+    // At this extent one regional binary32 step is larger than the vertical separation from the eye.
+    ControlPoints points;
+    addBox(points, {-1048576, 0, -1}, {1048576, 1, 0.03125});
+    const auto coverage = checked(buildCoverage(makeSource(points, 1)));
+    const auto view = side(coverage, {0, -1, 0});
+    const auto terrain = prepare(coverage);
+    const auto image = renderImage(graphics, view, *terrain);
+    const auto crossing = checked(world::readSurfaceRay(coverage.source.matter, {0, 0.5, 1}, {0, 0, -1}));
+    require(!crossing.crossings.empty(), "missing S01 top of the wide interface");
+    const double height = crossing.crossings.front().positionMeters.coordinateZ;
+    const double focal = drawable.heightPixels / (2 * view.tangentHalfVertical);
+    const double expected = drawable.heightPixels * 0.5 - focal * height;
+    double worst = 0;
+    for (unsigned column = 0; column < drawable.widthPixels; ++column) {
+        unsigned row = 0;
+        while (row < drawable.heightPixels &&
+               pixel(image, drawable.leftPixels + column, drawable.topPixels + row) == Color{}) {
+            ++row;
+        }
+        worst = std::max(worst, std::abs(row - expected));
+    }
+    std::printf("[flight-terrain] 2097152 m interface | eye at 1 m | S01 height %.6f m | worst %.4f px = %.6f m\n",
+                height, worst, worst / focal);
+    requireNear(worst, 0, 0.51, "near eye on a planetary-scale interface (px)");
+}
+
 void depthOrder(GraphicsDevice& graphics) {
     ControlPoints points;
     addBox(points, {-128, 8192, -128}, {128, 8192.125, 128});
@@ -120,6 +147,7 @@ bool verifyFlightTerrain(render::device::GraphicsDevice& graphics) {
         flightTerrain::nativeSeam(graphics);
         flightTerrain::depthOrder(graphics);
         flightTerrain::checkMotion(graphics);
+        flightTerrain::nearWideInterface(graphics);
         return true;
     } catch (const std::exception& failure) {
         std::fprintf(stderr, "[flight-terrain] FAIL | %s\n", failure.what());
