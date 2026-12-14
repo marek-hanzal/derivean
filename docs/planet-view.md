@@ -185,9 +185,11 @@ in Pa. Its liquid mass for each component is the sum of that component's
 S04 liquid mass in each cell times Vᵢ/Wᵢ. The liquid share divides the
 sum of those liquid masses by the sampled total mass. For a cube
 containing vacuum and matter, occupied mean density divides the sampled
-mass by ΣVᵢ. Temperature, pressure and phase totals are absent in a
-cube without occupied volume. Individual committed cells can be on
-opposite sides of a phase transition. The thermal query integrates their
+mass by ΣVᵢ. With S04 available, a cube wholly in vacuum has 0 kg of
+liquid and no material density, temperature, pressure or liquid mass
+percentage. Omitting S04 leaves the cube's thermodynamic measurements
+unavailable. Individual committed cells can be on opposite sides of a
+phase transition. The thermal query integrates their
 independent S04 solutions with the original [applicability limits](mixture.md).
 The view rejects affine fields. Integrating a transition within an
 affine cell requires a separate law and verification.

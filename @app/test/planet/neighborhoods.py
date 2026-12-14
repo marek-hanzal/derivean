@@ -51,9 +51,10 @@ def check_integral(position, neighborhood, point_count):
     assert_near(position, "occupiedCubicMeters", occupied, accounted_volume, 128 * math.ulp(occupied))
     if occupied == 0:
         assert mass == neighborhood["internalEnergyJoules"] == 0 and not components, neighborhood
+        assert neighborhood["liquidMassKilograms"] == 0, neighborhood
         for key in (
             "occupiedMeanDensityKilogramsPerCubicMeter", "massWeightedTemperatureKelvin",
-            "volumeWeightedPressurePascals", "liquidMassKilograms", "liquidMassPercent",
+            "volumeWeightedPressurePascals", "liquidMassPercent",
         ):
             assert neighborhood[key] is None, (key, neighborhood)
         return

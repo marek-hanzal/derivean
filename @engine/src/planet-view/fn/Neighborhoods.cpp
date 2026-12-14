@@ -38,8 +38,8 @@ std::expected<NeighborhoodReading, std::string> readNeighborhood(const Source& s
     result.massWeightedTemperatureKelvin = thermal->massWeightedTemperatureKelvin;
     result.occupiedVolumeWeightedPressurePascals = thermal->volumeWeightedPressurePascals;
     result.liquidComponents = std::move(thermal->liquidComponents);
+    result.liquidMassKilograms = world::componentMassKilograms(result.liquidComponents);
     if (!result.volume.contributions.empty()) {
-        result.liquidMassKilograms = world::componentMassKilograms(result.liquidComponents);
         result.liquidMassPercent = 100 * (*result.liquidMassKilograms / world::totalMassKilograms(result.volume));
     }
     return result;

@@ -141,9 +141,10 @@ A neighborhood entry contains the following measurements in SI.
 | `components` | Intersected mass and mass fraction for each component, with solid and liquid masses when available. |
 | `contributions` | `point` indices in this revision, with `occupiedCubicMeters` and `fractionOfPoint` for each intersected volume. `fractionOfPoint` divides by that point's full geometric volume. |
 
-A cube wholly in vacuum has zero occupied volume, mass and internal energy, empty
-lists and null material density, temperature, pressure and phase values. A point
-in vacuum can have a partly occupied cube. The region phase totals integrate local
+A cube wholly in vacuum has zero occupied volume, mass, internal energy and liquid
+mass. Its component and contribution lists are empty. Material density, temperature,
+pressure and liquid mass percentage are null. A point in vacuum can have a partly
+occupied cube. The region phase totals integrate local
 phase masses across interfaces. The point gravity reports the field at the selected
 XYZ, and the gravity layer uses the magnitude of the containing material volume's
 mean acceleration. Neighborhood entries contain material and thermodynamic quantities.

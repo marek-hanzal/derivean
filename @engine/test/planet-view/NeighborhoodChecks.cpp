@@ -101,8 +101,9 @@ void checkInterface(const Source& source, const planetRun::MaterialColumn& mater
             "cube order, bounds or source differ from the request");
     require(empty.volume.occupiedCubicMeters == 0 && empty.volume.components.empty() &&
                 empty.volume.contributions.empty() && !empty.massWeightedTemperatureKelvin &&
-                !empty.occupiedVolumeWeightedPressurePascals && !empty.liquidMassKilograms && !empty.liquidMassPercent,
-            "a tangent cube must contain vacuum and no thermal averages");
+                !empty.occupiedVolumeWeightedPressurePascals && empty.liquidMassKilograms == 0 &&
+                empty.liquidComponents.empty() && !empty.liquidMassPercent,
+            "a tangent cube must report zero liquid kilograms and absent thermal averages");
     // Intersect 1/8 m³ of 4000 kg/m³ solid and 1/4 m³ of 8000 kg/m³ liquid.
     compare(wide.volume.queryCubicMeters, 1, "cube m³");
     compare(wide.volume.occupiedCubicMeters, 0.375, "occupied m³");

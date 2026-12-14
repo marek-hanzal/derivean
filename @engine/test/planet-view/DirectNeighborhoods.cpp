@@ -61,10 +61,10 @@ planetView::NeighborhoodReading directNeighborhood(const world::MatterView& matt
     for (const auto& [component, kilograms] : liquidComponents) {
         result.liquidComponents.push_back({component, static_cast<double>(kilograms)});
     }
+    result.liquidMassKilograms = static_cast<double>(liquid);
     if (occupied > 0) {
         result.massWeightedTemperatureKelvin = static_cast<double>(temperatureIntegral / mass);
         result.occupiedVolumeWeightedPressurePascals = static_cast<double>(pressureIntegral / occupied);
-        result.liquidMassKilograms = static_cast<double>(liquid);
         result.liquidMassPercent = static_cast<double>(100 * liquid / mass);
     }
     return result;

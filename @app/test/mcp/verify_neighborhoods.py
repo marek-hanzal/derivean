@@ -53,9 +53,10 @@ def verify_vacuum(client, surface):
         empty = read_neighborhood(client, position, width, vacuum)
         assert empty["queryCubicMeters"] == (2 * width) ** 3, empty
         assert empty["occupiedCubicMeters"] == empty["massKilograms"] == empty["internalEnergyJoules"] == 0, empty
+        assert empty["liquidMassKilograms"] == 0, empty
         assert empty["components"] == empty["contributions"] == [], empty
         for field in ("occupiedMeanDensityKilogramsPerCubicMeter", "massWeightedTemperatureKelvin",
-                      "volumeWeightedPressurePascals", "liquidMassKilograms", "liquidMassPercent"):
+                      "volumeWeightedPressurePascals", "liquidMassPercent"):
             assert empty[field] is None, (field, empty)
 
 
