@@ -10,6 +10,8 @@ inline constexpr int framingRadiusPixels = 124;
 [[nodiscard]] double commonMetersPerPixel(const engine::hydrostatic::Initialization& first,
                                           const engine::hydrostatic::Initialization& second);
 [[nodiscard]] double volumeRadiusMeters(const engine::hydrostatic::Initialization& body);
+[[nodiscard]] double findExitMeters(const world::MatterView& matter, world::Vector3Double insideMeters,
+                                    world::Vector3Double ray, double outsideMeters);
 [[nodiscard]] double findBoundaryMeters(const world::MatterView& matter, std::pair<int, int> step,
                                         double outsideMeters);
 [[nodiscard]] simulation::thermal::ThermodynamicView retainedStates(engine::hydrostatic::Initialization& body);

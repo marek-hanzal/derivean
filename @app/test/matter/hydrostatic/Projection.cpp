@@ -60,14 +60,20 @@ simulation::thermal::ThermodynamicView retainedStates(engine::hydrostatic::Initi
     return std::make_shared<const simulation::thermal::ThermodynamicReading>(fields, states);
 }
 
-// Only for this filled, convex control. Bracket from an occupied center to known vacuum.
 double findBoundaryMeters(const world::MatterView& matter, std::pair<int, int> step, double outsideMeters) {
-    const auto direction = world::normalizeVector({double(step.first), double(step.second), 0});
+    return findExitMeters(matter, {}, {double(step.first), double(step.second), 0}, outsideMeters);
+}
+
+// Only for filled convex controls. Bracket from an occupied position to known vacuum.
+double findExitMeters(const world::MatterView& matter, Vector3Double insideMeters, Vector3Double ray,
+                      double outsideMeters) {
+    const auto direction = world::normalizeVector(ray);
     const auto occupied = [&](double distance) {
-        return checked(world::readPosition(matter, world::scaleVector(direction, distance))).material.has_value();
+        const auto position = world::addVectors(insideMeters, world::scaleVector(direction, distance));
+        return checked(world::readPosition(matter, position)).material.has_value();
     };
     double inner = 0;
-    require(occupied(inner) && !occupied(outsideMeters), "S06 boundary not bracketed by center and vacuum");
+    require(occupied(inner) && !occupied(outsideMeters), "boundary not bracketed by occupied start and vacuum");
     for (;;) {
         const double middle = std::midpoint(inner, outsideMeters);
         if (middle == inner || middle == outsideMeters) {

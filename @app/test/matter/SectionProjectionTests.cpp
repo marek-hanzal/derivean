@@ -1,10 +1,43 @@
 #include "SectionReport.hpp"
 #include "matter/ControlVolumes.hpp"
 #include "section/fn/ProjectSection.hpp"
+#include <limits>
 #include <stdexcept>
 
 namespace derivean::application::test {
 using namespace simulation::test;
+
+namespace {
+void checkFieldProjection(world::SectionReading section, SDL_FRect viewport) {
+    const auto& fields = *section.fields;
+    const auto duplicate = fields;
+    std::array colors{SDL_FColor{0, 0.5f, 1, 1}};
+    const auto draw = [&] {
+        return render::projectFieldSection(section, viewport, fields, colors);
+    };
+    const auto valid = draw().value();
+    if (valid.size() != 3 || valid.front().color.g != 0.5f ||
+        render::projectFieldSection(section, viewport, duplicate, colors) ||
+        render::projectFieldSection(section, viewport, fields, {}) ||
+        render::projectFieldSection(section, {}, fields, colors)) {
+        throw std::runtime_error("field section must bind the exact inventory, point count and viewport");
+    }
+    colors.front().r = std::numeric_limits<float>::quiet_NaN();
+    if (draw()) {
+        throw std::runtime_error("field section accepted a nonfinite color");
+    }
+    colors.front().r = 0;
+    colors.front().a = 0;
+    if (draw()) {
+        throw std::runtime_error("field section accepted a missing color on an exposed point");
+    }
+    colors.front().a = 1;
+    section.patches.front().point = 1;
+    if (draw()) {
+        throw std::runtime_error("field section accepted an unknown point");
+    }
+}
+} // namespace
 
 void checkSectionProjection() {
     // Every component has the same color. Its projection must be independent
@@ -20,6 +53,7 @@ void checkSectionProjection() {
     const auto full = world::readSection(current, frontSection(1, 0)).value();
     const std::vector<SDL_FColor> colors(count, {1, 1, 1, 1});
     const SDL_FRect viewport{0, 0, 1, 1};
+    checkFieldProjection(full, viewport);
     const auto white = render::projectSection(full, viewport, colors).value();
     if (white.empty() || !std::ranges::all_of(white, [](const SDL_Vertex& vertex) {
             return vertex.color.r == 1 && vertex.color.g == 1 && vertex.color.b == 1;
