@@ -107,6 +107,36 @@ void measureProjection(const Coverage& coverage, const camera::FlightView& view)
     }
 }
 
+void measureApproach(const Coverage& coverage, camera::FlightViewport viewport, Vector3Double center,
+                     Vector3Double right, Vector3Double normal) {
+    for (const double zoom : {1., 2.}) {
+        std::size_t limited = 0, maximum = 0, views = 0;
+        double worstHeight = 0, worstPitch = 0;
+        for (const auto pitch : {0., -0.55, -std::numbers::pi / 2}) {
+            std::vector<voxelStream::RegionCoordinate> previous;
+            for (const double height : {1.5,  4.,   16.,  32.,  64.,  96.,  128., 160., 192., 224., 256.,
+                                        288., 320., 352., 384., 416., 448., 480., 512., 640., 768., 8192.}) {
+                const auto eye = world::addVectors(center, world::scaleVector(normal, height));
+                auto view =
+                    checked(camera::projectFlight({eye, right, normal, pitch}, coverage.source.revision, viewport));
+                view.tangentHalfVertical /= zoom;
+                auto selection = checked(terrainDetail::selectDetail(coverage, view, previous));
+                previous = std::move(selection.nativeRegions);
+                ++views;
+                limited += selection.surfaceTileBudgetExceeded;
+                if (selection.surfaceTiles.size() > maximum) {
+                    maximum = selection.surfaceTiles.size();
+                    worstHeight = height;
+                    worstPitch = pitch;
+                }
+            }
+        }
+        std::printf("approach %ux%u zoom %.0f | limited %zu/%zu | peak %zu requests at %.1f m pitch %.6f rad\n",
+                    viewport.widthPixels, viewport.heightPixels, zoom, limited, views, maximum, worstHeight,
+                    worstPitch);
+    }
+}
+
 void measurePlanet() {
     WorkQueue queue(2);
     const auto snapshot = checked(planetRun::PlanetModel::initialize({42, 1, 8, 0}, 517, {}, queue));
@@ -141,6 +171,7 @@ void measurePlanet() {
     }
     for (const double altitude : {8192., 16000000.}) {
         const auto above = world::addVectors(center, world::scaleVector(triangle.outward, altitude));
+        measureApproach(coverage, viewport, center, right, triangle.outward);
         measureProjection(coverage,
                           checked(camera::projectFlight({above, right, triangle.outward, -std::numbers::pi / 2},
                                                         source.revision, {0, 0, 1440, 900})));
