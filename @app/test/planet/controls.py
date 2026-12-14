@@ -4,10 +4,11 @@ import math
 import time
 
 from boundaries import (
+    SHORT_STEP_COUNT,
+    SHORT_STEP_SECONDS,
     advance,
     begin,
     configuration,
-    day_time,
     origin,
     sample,
     start,
@@ -20,15 +21,15 @@ from views import capture, edit
 def no_display(game, expected):
     state = start(game, target=5)
     assert "presented" not in state and not state["inspectorVisible"], state
-    assert probes(game, state) == expected
+    assert probes(game, state) == expected["refined"]["readings"]
     state = advance(game, state, 1)
-    assert probes(game, state) == expected
+    assert probes(game, state) == expected["continuation"]
     assert "presented" not in state, state
 
 
 def running(game):
     maximum = 2**64 - 1
-    # Keep a resting control while the clock may cross different committed revisions between socket replies.
+    # Use zero initial mixing while the clock may cross different committed revisions between socket replies.
     request = configuration(seed=maximum, refinement=0, count=maximum, target=maximum - 1, mixing_amplitude=0)
     accepted = begin(game, request)
     before = wait_for(game, accepted, "running")
@@ -50,7 +51,13 @@ def running(game):
         assert observation["targetStep"] == request["targetStep"], observation
     assert frame["phase"] == result["phase"] == "running"
     assert int(before["step"]) <= int(frame["step"]) <= int(result["step"]) <= int(paused["step"])
-    assert frame["reading"] == result["reading"] == site(game, paused)
+    by_revision = {}
+    for observation in (frame, result):
+        reading = observation["reading"]
+        assert reading["positionMeters"] == FIRST and reading["occupied"], reading
+        assert by_revision.setdefault(observation["revision"], reading) == reading, observation
+    stopped = site(game, paused)
+    assert by_revision.setdefault(paused["revision"], stopped) == stopped, paused
     selected = edit(game, paused, positionMeters=SECOND)
     assert capture(game, selected, "paused")[0]["reading"] == site(game, selected, SECOND)
     resumed = game.call("game_resume")
@@ -75,30 +82,15 @@ def restart(game, initial):
     assert coarse["depthMeters"] != initial["depthMeters"], (coarse, initial)
     state = advance(game, state, 5)
     after = site(game, state)
-    # For seed 42 on this grid, A is outside the two partitioned supports.
-    for key in (
-        "point", "cornersMeters", "components", "temperatureKelvin", "pressurePascals", "ironMassPercent",
-        "liquidMassPercent", "volumeCubicMeters", "massKilograms", "internalEnergyJoules",
-    ):
-        assert after[key] == coarse[key], (key, after[key], coarse[key])
-    # The same occupied geometry and point field can round differently after regrouping mass sources.
-    position_tolerance = 64 * math.ulp(coarse["referenceRadiusMeters"])
-    for key in ("depthMeters", "referenceRadiusMeters", "signedHeightMeters"):
-        assert abs(after[key] - coarse[key]) <= position_tolerance, (key, after[key], coarse[key], position_tolerance)
-    assert math.dist(after["centerOfMassMeters"], coarse["centerOfMassMeters"]) <= position_tolerance, (after, coarse)
-    gravity_tolerance = 64 * math.ulp(coarse["gravityMetersPerSecondSquared"])
-    assert math.dist(after["accelerationMetersPerSecondSquared"], coarse["accelerationMetersPerSecondSquared"]) <= (
-        gravity_tolerance
-    ), (after, coarse, gravity_tolerance)
-    potential_tolerance = 64 * math.ulp(coarse["potentialJoulesPerKilogram"])
-    assert abs(after["potentialJoulesPerKilogram"] - coarse["potentialJoulesPerKilogram"]) <= potential_tolerance, (
-        after, coarse, potential_tolerance
-    )
+    assert after["cornersMeters"] != coarse["cornersMeters"], (after, coarse)
+    tolerance = 64 * math.ulp(coarse["referenceRadiusMeters"])
+    assert math.dist(after["centerOfMassMeters"], coarse["centerOfMassMeters"]) <= tolerance, (after, coarse)
     capture(game, state, "42-5-coarse")
-    state = advance(game, state, 5)
-    # Once the partition is fixed, the whole reading, including the estimated owner mean, repeats exactly.
-    assert site(game, state) == after, after
-    day_time(game, state)
+    # Repeat via a direct target and check the same XYZ after a further physical interval.
+    next_reading = site(game, advance(game, state, 1))
+    repeated = start(game, refinement=0, target=5)
+    assert site(game, repeated) == after, repeated
+    assert site(game, advance(game, repeated, 1)) == next_reading, repeated
 
 
 def resolution(game, refined):
@@ -107,15 +99,15 @@ def resolution(game, refined):
     reading = site(game, zero, [1_947_391.275, 649_130.425, 278_198.754])
     assert abs(reading["ironMassPercent"] / 100 - 0.300205381) <= 5.01e-10, reading
     game.reject("game_start_planet", **configuration(count=0))
-    game.reject("game_run_to", targetStep=9)
+    game.reject("game_run_to", targetStep=str(SHORT_STEP_COUNT + 1))
     assert sample(game.call("game_get_state")) == sample(zero)
-    state = start(game, refinement=0, count=16, target=5)
-    assert state["ageYears"] == "1427500000", state
+    state = start(game, refinement=0, count=2 * SHORT_STEP_COUNT, target=5)
+    assert state["elapsedSeconds"] == str(5 * SHORT_STEP_SECONDS // 2), state
     site(game, state)
     if refined:
-        state = start(game, refinement=2, target=5)
+        state = start(game, refinement=2)
         reading = site(game, state)
         # docs/seeded-display.md, site A at 3200 volumes, seed 42. Half a final digit plus conversion roundoff.
         assert abs(reading["depthMeters"] - 2_399_006.789) <= 0.000501, reading
         assert abs(reading["ironMassPercent"] - 29.983704) <= 0.000000501
-        capture(game, state, "42-5-refined")
+        capture(game, advance(game, state, 5), "42-5-refined")

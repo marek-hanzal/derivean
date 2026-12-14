@@ -101,6 +101,16 @@ void describeGeometry(const simulation::hydrostatic::RadialSolution& radial, std
     }
 }
 
+std::vector<Vector3Double> probePositions(std::span<const OccupiedShell> shells, const spherical::Profile& sphere) {
+    std::vector<Vector3Double> positions{{}, {-2496000, 1872000, 2340000}, {4400000, -1800000, 1200000}};
+    for (const auto& shell : shells) {
+        positions.push_back(shell.closestSurfaceMeters);
+        positions.push_back(shell.farthestSurfaceMeters);
+    }
+    positions.push_back({sphere.back().radiusMeters * 1.1, 0, 0});
+    return positions;
+}
+
 std::vector<Vector3Double> measureField(const GravityMechanics& mechanics, std::span<const OccupiedShell> shells,
                                         const spherical::Profile& sphere) {
     spherical::Profile equivalent{{}};
@@ -108,12 +118,7 @@ std::vector<Vector3Double> measureField(const GravityMechanics& mechanics, std::
         equivalent.push_back({.radiusMeters = shell.outerRadiusMeters, .massKilograms = shell.enclosedMassKilograms});
     }
 
-    std::vector<Vector3Double> positions{{}, {-2496000, 1872000, 2340000}, {4400000, -1800000, 1200000}};
-    for (const auto& shell : shells) {
-        positions.push_back(shell.closestSurfaceMeters);
-        positions.push_back(shell.farthestSurfaceMeters);
-    }
-    positions.push_back({sphere.back().radiusMeters * 1.1, 0, 0});
+    const auto positions = probePositions(shells, sphere);
     std::vector<Vector3Double> readings;
     for (const auto position : positions) {
         const double radius = computeVectorLength(position);

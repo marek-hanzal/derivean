@@ -37,6 +37,27 @@ void checkFieldProjection(world::SectionReading section, SDL_FRect viewport) {
         throw std::runtime_error("field section accepted an unknown point");
     }
 }
+
+void checkMovingProjection(const world::MaterialVolume& extent) {
+    using world::MaterialFieldQuantity;
+    ControlPoints points{{extent, {{1, 10}}, 100, {30, 40, 0}, {{MaterialFieldQuantity::momentumX, 0, {40, 0, 0}}}}};
+    const SDL_FRect viewport{0, 0, 1, 1};
+    const auto section = [](const ControlPoints& input) {
+        const auto matter = world::makeMatterView(input, 1, controlLayout).value();
+        return world::readSection(matter, frontSection(1, 0.125)).value();
+    };
+    checkFieldProjection(section(points), viewport);
+    const std::array colors{SDL_FColor{0, 0.5f, 1, 1}};
+    for (const auto quantity : {MaterialFieldQuantity::componentMass, MaterialFieldQuantity::internalEnergy}) {
+        auto& gradient = points.front().fieldGradients.front();
+        gradient = {quantity, quantity == MaterialFieldQuantity::componentMass ? 1u : 0u, {1, 0, 0}};
+        const auto varying = section(points);
+        if (render::projectFieldSection(varying, viewport, *varying.fields, colors)) {
+            throw std::runtime_error("a nonuniform thermal field was painted as a single value");
+        }
+    }
+}
+
 } // namespace
 
 void checkSectionProjection() {
@@ -54,6 +75,7 @@ void checkSectionProjection() {
     const std::vector<SDL_FColor> colors(count, {1, 1, 1, 1});
     const SDL_FRect viewport{0, 0, 1, 1};
     checkFieldProjection(full, viewport);
+    checkMovingProjection(extent);
     const auto white = render::projectSection(full, viewport, colors).value();
     if (white.empty() || !std::ranges::all_of(white, [](const SDL_Vertex& vertex) {
             return vertex.color.r == 1 && vertex.color.g == 1 && vertex.color.b == 1;

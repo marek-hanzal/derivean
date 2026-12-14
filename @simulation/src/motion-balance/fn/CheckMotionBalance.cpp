@@ -55,6 +55,9 @@ std::expected<MotionBalance, MotionError> checkMotionBalance(const gravity::Grav
         if (!std::ranges::equal(world::pointComponents(before, point), world::pointComponents(after, point))) {
             return failure("motion changed the owner's component keys or mass in kg", point);
         }
+        if (durationSeconds == 0 && before.extents[point].cornersMeters != after.extents[point].cornersMeters) {
+            return failure("instantaneous impulse moved material corners", point);
+        }
         const MotionWork exchange = work.empty() ? MotionWork{} : work[point];
         if (!validWork(exchange)) {
             return failure("nonfinite motion work or impulse", point);

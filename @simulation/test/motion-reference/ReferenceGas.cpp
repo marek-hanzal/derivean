@@ -1,6 +1,5 @@
 #include "motion-reference/ReferenceGas.hpp"
 #include "matter/fn/MaterialFields.hpp"
-#include "motion-reference/ExactMotion.hpp"
 #include <cmath>
 
 namespace derivean::simulation::test::motionReference {

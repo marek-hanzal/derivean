@@ -1,4 +1,5 @@
 #include "ui/planet/fn/PlanetForm.hpp"
+#include "chronology/constant/JulianTime.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include <array>
 #include <charconv>
@@ -12,6 +13,12 @@ constexpr std::array resolutions{"coarse", "standard", "fine"};
 
 std::string ageLabel(const engine::planetRun::ExactYears& years) {
     if (denominator(years) != 1) {
+        const simulation::time::ExactSeconds seconds =
+            years * static_cast<std::uint64_t>(simulation::chronology::secondsPerJulianYear);
+        if (seconds < static_cast<std::uint64_t>(simulation::chronology::secondsPerJulianDay) &&
+            denominator(seconds) == 1) {
+            return numerator(seconds).str() + " s";
+        }
         // Preview only. The exact Deep Time ratio has a 64-bit step count as its largest denominator.
         const double rounded = numerator(years).convert_to<double>() / denominator(years).convert_to<double>();
         return rounded < 0.001 ? std::format("≈ {:.3g} yr", rounded) : std::format("≈ {:.3f} yr", rounded);
@@ -54,9 +61,9 @@ std::expected<engine::planetRun::Configuration, std::string> readForm(Rml::Eleme
     if (!seed) {
         return std::unexpected(seed.error());
     }
-    const auto steps = readWholeNumber(field(document, "stepCount").GetValue(), "Main steps");
+    const auto steps = readWholeNumber(field(document, "stepCount").GetValue(), "Total steps");
     if (!steps || !*steps) {
-        return std::unexpected(steps ? "Choose at least one main step." : steps.error());
+        return std::unexpected(steps ? "Choose at least one step." : steps.error());
     }
     const auto target = readWholeNumber(field(document, "targetStep").GetValue(), "Target step");
     if (!target || *target > *steps) {
@@ -88,6 +95,10 @@ void refreshForm(Rml::ElementDocument& document, bool replacing) {
     const auto age = configuration.and_then([](const engine::planetRun::Configuration& input) {
         return engine::planetRun::ageYears(input.targetStep, input.stepCount);
     });
+    const auto duration = configuration.and_then([](const engine::planetRun::Configuration& input) {
+        return engine::planetRun::ageYears(1, input.stepCount);
+    });
+    label(document, "stepDuration", duration ? ageLabel(*duration) + " per step" : "—");
     label(document, "preview", age ? ageLabel(*age) : "—");
     element(document, "validation").SetClass("error", !age);
     label(document, "validation",

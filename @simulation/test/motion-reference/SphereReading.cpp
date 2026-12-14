@@ -3,7 +3,8 @@
 #include "matter-field/fn/MaterialField.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "motion-reference/Compare.hpp"
-#include "motion-reference/ExactMotion.hpp"
+#include "motion-reference/ReferenceGas.hpp"
+#include "motion-reference/SphereConditions.hpp"
 
 namespace derivean::simulation::test::motionReference {
 namespace {

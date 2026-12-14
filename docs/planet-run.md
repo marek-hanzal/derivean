@@ -15,6 +15,9 @@ Read the resulting status to find out which boundary it has reached.
   division and the current number of material owners are separate. A positive
   step count and a target from zero through that count are required.
   The S08 mixing amplitude in [0, 1] belongs to the initial configuration.
+  The default division of 14,415,511,680,000,000 gives exactly 10 s per
+  Deep Time step. A request for five steps asks for five successive commits.
+  The division, destination and internal substep count are independent.
 - Each start gets a new identity within the controller. An empty or initializing
   run has no measurements. Keep the immutable snapshot returned by one `read()`
   for a whole frame or query. Use its sample for revision, step, mode and exact
@@ -39,7 +42,9 @@ Read the resulting status to find out which boundary it has reached.
   indices and instant. Its new snapshot differs in clock mode. No excess jump
   enters Day Time. `advanceDayTime` accepts one positive exact duration per
   request. Both operations are asynchronous. A mode change alone cannot be
-  identified from a matter revision number.
+  identified from a matter revision number. Following a failed Day Time step,
+  a new positive duration replaces the failed request at the retained boundary.
+  `resume()` retries its original duration if no replacement was requested.
 
 ## Publication and cancellation
 
@@ -53,33 +58,37 @@ A later target needs no acknowledgment from the display. Each snapshot
 retains the S08 algorithm version returned by initialization. The version
 identifies the mixing algorithm and stays fixed as matter revisions advance.
 
+At the initial boundary the worker evaluates the forces using the
+[same motion law](motion-run.md) used for a moving planet. This binds the
+endpoint pressure and gravity accelerations to the original S08 inventory.
+At zero elapsed duration there is no interval work. The initial hydrostatic
+construction and seeded exchange finish here.
+
 For each following boundary the worker prepares one exact S03 transition.
 [PlanetModel](../@engine/src/planet-run/fn/PlanetModel.cpp) seeds a private
-S03 store with the previous sample, retaining its immutable S01 inventory.
-The same [production graph](../@engine/src/planet-run/fn/PlanetGraph.hpp)
-runs in both time modes using the shared S09e plan and executive.
-[The composition accuracy request](planet-adaptation.md) can divide the
-material around a resolved S08 interface. S09e checks both sides of the
-partition and rebuilds the index. The S04 and S05 nodes both depend on the
-accepted S09e settlement and evaluate its exact candidate view. Their decisions
-can reject the interval before S03 assigns the successor revision. The current
-planet settlement retains the existing component, energy and momentum fields
-across the new supports.
+S03 store with the previous sample. Both time modes use the same
+[production graph](../@engine/src/planet-run/fn/PlanetGraph.hpp).
+[Spatial accuracy](../@simulation/src/motion-accuracy/fn/MotionAccuracy.cpp)
+depends on the motion at material contacts. S09e checks each requested
+partition and rebuilds the index. The [motion node](motion-run.md) requests
+shorter intervals as needed. S03 keeps every intermediate result private
+until the entire physical interval and its balances pass. A request outside
+the numerical or material limits fails at its last published boundary.
 
 [The S04 column](../@engine/src/planet-run/service/MaterialColumn.cpp) owns
-a shared immutable vector and the exact S01 fields it describes. At construction
-the [S08 inventory check](seeded-matter.md) compares occupied volume, density,
-internal energy, ordered components and phase masses against those fields.
-A copied column from another inventory is rejected before the next attempt,
-even at the same seed and revision. With unchanged fields the successor shares
-the recovered states and binds them to the new revision. A fresh gravity field
-must match every ordered mass and vertex bit for bit before retaining the
-mechanical results. On partition, recover S04 and integrate S05 over the
-actual children and all other owners before publishing.
+a shared immutable vector and the exact S01 fields it describes.
+[Source verification](../@simulation/src/spatial-thermal/fn/MaterialStateSource.cpp)
+compares occupied volume, density, internal energy, ordered components and phase
+masses against those fields. Momentum may vary across a material volume.
+The single recovered thermal state requires uniform component and internal
+energy densities. A copied column from another inventory is rejected before the
+next attempt, even at the same seed and revision. A fresh gravity field must
+match every ordered mass and vertex bit for bit before retaining the accepted
+endpoint mechanics on the successor revision.
 
 [The surface reference](surface-height.md) is measured once for each new
-inventory. The sample, S04 states, S05 mechanics, shell mapping and reference
-become visible together. [Publication](../@engine/src/planet-run/fn/ComputeBoundary.hpp)
+inventory. The sample, S04 states, S05 mechanics, motion report, original shell
+mapping and reference become visible together. [Publication](../@engine/src/planet-run/fn/ComputeBoundary.hpp)
 requires the expected run identity, successor revision and exact clock.
 Failure discards the private candidate. Under the status lock the worker
 checks that the request still belongs to the active run. Readers can retain
@@ -97,6 +106,10 @@ before noticing cancellation. Destruction wakes and joins the coordinator
 before releasing the queue and model. See the [C++ thread and mutex contract](credits.md#sample-execution-and-transfers).
 
 ## CPU observations before partitioning
+
+These historical service measurements predate movement. The [current
+measurements](motion-run.md#measurements) include physical substeps. The
+eight-division run below exceeds the present mechanical work budget.
 
 Single release runs on Apple M3 Max, macOS arm64, at `2caf1d3c`. Compare the
 [synchronous S08 control](seeded-checks.md) with the service on the same

@@ -39,7 +39,7 @@ void checkInterior(Graphics& graphics) {
     render::GlobeCache cache;
     const auto capture = [&](const auto& states) {
         const Source source{matter, states, mechanics, {{}, 1, matter->fields}};
-        const auto surface = checked(render::prepareGlobe(source, projection, {0, 0, 721, 721}, false, 1, cache));
+        const auto surface = checked(render::prepareGlobe(source, projection, {0, 0, 721, 721}, nullptr, 1, cache));
         return draw(graphics, surface);
     };
     for (int step = 0; step < 16; ++step) {
@@ -76,7 +76,7 @@ void checkContact(Graphics& graphics, double shift, double upperBaseMeters) {
     Projection projection{};
     projection.fields = matter->fields;
     projection.camera = {{0.5, 0.5, 0.5}, {0, 0, 1}, {1, 0, 0}, {0, 1, 0}, 2, 2, 3};
-    const auto surface = checked(render::prepareGlobe(source, projection, {0, 0, 400, 400}, false, 1, cache));
+    const auto surface = checked(render::prepareGlobe(source, projection, {0, 0, 400, 400}, nullptr, 1, cache));
     const auto image = draw(graphics, surface);
     comparePixel(image, 250, 200, {168, 124, 78});
     require((pixel(image, 150, 200)[2] > 200) == (shift > 0), "partial contact changed the exposed lower surface");

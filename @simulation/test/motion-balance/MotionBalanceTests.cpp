@@ -55,10 +55,44 @@ void checkDrift(int& failures) {
                                "require complete endpoint mechanics");
 }
 
+void checkCoordinateResolution(int& failures) {
+    constexpr double position = 6'371'000;
+    const auto body = simplex({position, 0, 0}, {3, 40, 0});
+    const auto start = endpoint(std::array{body});
+    auto moved = body;
+    for (auto& corner : moved.extent.cornersMeters) {
+        corner = world::addVectors(corner, {3.0 / 80, 0.5, 0});
+    }
+    const auto drift = checkMotionBalance(start, endpoint(std::array{moved}), 0.5, std::array{MotionWork{}});
+    requireSimulationCondition(failures, drift.has_value(),
+                               "rounding the 3/80 m drift at 6371 km is within the represented arm resolution");
+    if (drift) {
+        const double expected = 40 * ((position + 3.0 / 80) - position) - 1.5;
+        requireSimulationNear(failures, "rounded 3/80 m drift retains the signed angular residual",
+                              drift->angularMomentumResidualKilogramSquareMetersPerSecond.coordinateZ, expected,
+                              4 * std::numeric_limits<double>::epsilon(), "kg m^2/s");
+    }
+    for (auto& corner : moved.extent.cornersMeters) {
+        corner.coordinateX += 4 * 0x1p-30;
+    }
+    const auto excessive = checkMotionBalance(start, endpoint(std::array{moved}), 0.5, std::array{MotionWork{}});
+    requireSimulationCondition(failures, !excessive && excessive.error().reason.contains("angular momentum"),
+                               "four additional units of coordinate spacing exceed the angular budget");
+}
+
 void checkLocalChanges(int& failures) {
     const auto owners = std::array{simplex({-2, 0, 0}), simplex({2, 0, 0})};
     const auto start = endpoint(owners);
     const std::array<MotionWork, 2> noWork{};
+    auto displaced = owners;
+    for (auto& corner : displaced[0].extent.cornersMeters) {
+        corner.coordinateX += 0.125;
+    }
+    for (auto& corner : displaced[1].extent.cornersMeters) {
+        corner.coordinateX -= 0.125;
+    }
+    requireSimulationCondition(failures, !checkMotionBalance(start, endpoint(displaced), 0, noWork),
+                               "zero-time impact cannot teleport two volumes while preserving their common center");
     auto modified = owners;
     modified[0].components[0].kilograms -= 1;
     modified[0].components[1].kilograms += 1;
@@ -108,6 +142,35 @@ void checkAngularMomentum(int& failures) {
     const auto unforced = checkMotionBalance(before, after, 1, std::array{MotionWork{}});
     requireSimulationCondition(failures, !unforced && unforced.error().reason.contains("momentum"),
                                "reject 1 kg m/s of unaccounted momentum");
+}
+
+void checkPressureResolution(int& failures) {
+    auto owners = std::array{simplex({-2, 0, 0}), simplex({2, 0, 0})};
+    owners[0].internalEnergyJoules = 325;
+    owners[1].internalEnergyJoules = 488;
+    const auto start = endpoint(owners);
+    // Both stocks lie in [256, 512) J. Opposite rounding errors cancel in every signed system sum.
+    constexpr double spacingJoules = 0x1p-44;
+    const auto transfer = [&](double spacings) {
+        auto updated = owners;
+        const double change = spacings * spacingJoules;
+        updated[0].internalEnergyJoules += change;
+        updated[1].internalEnergyJoules -= change;
+        std::array<MotionWork, 2> work{};
+        work[0].pressureWorkJoules = change;
+        work[1].pressureWorkJoules = -change;
+        return checkMotionBalance(start, endpoint(updated), 1, work);
+    };
+    const auto resolved = transfer(1);
+    requireSimulationCondition(failures,
+                               resolved && resolved->energyExchangeJoules == 2 * spacingJoules &&
+                                   resolved->energyResidualJoules == 0,
+                               "one spacing of pressure work per owner is representable at 325 and 488 J");
+    const auto lost = transfer(0.25);
+    requireSimulationCondition(failures, !lost && lost.error().reason.contains("absolute pressure work"),
+                               "opposite quarter-spacing pressure works lost on both owners cannot cancel");
+    requireSimulationCondition(failures, !transfer(249.75) && transfer(250.25),
+                               "opposite quarter-spacing errors straddle the per-thousand limit at 250 spacings");
 }
 
 // Manufactured accounting boundary, with independent signed changes of all three energies.
@@ -160,8 +223,10 @@ void checkWork(int& failures) {
 int runMotionBalanceTests() {
     int failures = runMotionIntegralChecks();
     checkDrift(failures);
+    checkCoordinateResolution(failures);
     checkLocalChanges(failures);
     checkAngularMomentum(failures);
+    checkPressureResolution(failures);
     checkWork(failures);
     return failures;
 }

@@ -130,6 +130,7 @@ std::expected<nlohmann::json, std::string> queryPlanet(const PlanetControl& plan
     if (reading->material) {
         data["lastIntervalWork"] = describeOwnerWork(*status.snapshot, reading->material->point);
     }
+    addTrackedMaterial(data, *site, *reading);
     addNeighborhoodReadings(data, *reading);
     if (const auto radius = arguments.find("radiusMeters"); radius != arguments.end()) {
         const auto radiusMeters = radius->get<double>();

@@ -6,7 +6,7 @@ import struct
 import sys
 from typing import NamedTuple
 
-from voxel_archives import EXACT_SECONDS_OFFSET, material_tables
+from voxel_archives import EXACT_SECONDS_OFFSET, material_tables, retain
 from voxel_surface import difference, dot
 
 POINT = struct.Struct("<III16d")
@@ -139,3 +139,55 @@ def check_momentum(name, material, motion, reference, previous=None):
             if field.startswith("angular"):
                 scale = reference["angularProductScale"][axis] + (previous["angularProductScale"][axis] if previous else 0)
             close_inventory(name, f"{field}[{axis}]", actual, end - start, scale=scale)
+
+
+def component_masses(records):
+    keys = [record["component"] for record in records]
+    assert all(type(key) is int and 0 <= key < 2**32 for key in keys), records
+    assert keys == sorted(set(keys)), records
+    return dict(zip(keys, (record["massKilograms"] for record in records)))
+
+
+def check_thermodynamics(thermodynamics, total_mass):
+    assert thermodynamics["availability"] == "available", thermodynamics
+    assert thermodynamics["scope"] == "committedOccupiedVolumeEstimates", thermodynamics
+    assert thermodynamics["valueKind"] == "modelEstimate", thermodynamics
+    assert thermodynamics["measurementOrExtrapolation"] == {"availability": "unavailable", "reason": "provenanceNotRetained"}
+    close_inventory("thermodynamics", "coveredMassKilograms", thermodynamics["coveredMassKilograms"], total_mass)
+    for variable in ("temperatureKelvin", "pressurePascals"):
+        reported = thermodynamics[variable]
+        assert 0 < reported["minimum"] <= reported["massWeightedMean"] <= reported["maximum"], reported
+    fraction = thermodynamics["liquidMassFraction"]
+    assert 0 <= fraction <= 1, thermodynamics
+    close_inventory("thermodynamics", "liquidMassFraction", fraction,
+                    thermodynamics["liquidMassKilograms"] / thermodynamics["coveredMassKilograms"])
+
+
+def compare_delta(name, balance, current, previous):
+    assert balance["availability"] == "available", (name, balance)
+    affine = current["gradientCount"] or previous["gradientCount"]
+    scope = "wholePlanetMaterialEndpoints" if affine else "wholePlanetHomogeneousMaterialEndpoints"
+    assert balance["scope"] == scope and balance["quantityKind"] == "endMinusStart"
+    assert balance["angularMomentumOriginMeters"] == [0, 0, 0], balance
+    components = component_masses(balance["componentMassChanges"])
+    assert components.keys() == current["componentMasses"].keys() == previous["componentMasses"].keys(), balance
+    for component, actual in components.items():
+        end, start = current["componentMasses"][component], previous["componentMasses"][component]
+        close_inventory(name, f"component {component} delta kg", actual, end - start, scale=abs(end) + abs(start))
+    for field in ("internalEnergyJoules", "kineticEnergyJoules"):
+        end, start = current[field], previous[field]
+        wire_field = "resolvedKineticEnergyJoules" if field == "kineticEnergyJoules" else field
+        close_inventory(name, wire_field, balance[wire_field], end - start, scale=abs(end) + abs(start))
+    check_momentum(name, balance, balance, current, previous)
+
+
+def checkpoint(game, archives, route, name, state, checkpoints):
+    slot = f"{route}-{name}" if route else name
+    checkpoints[name] = retain(game, archives, slot, state)
+    reference = inventory(archives.path(slot).read_bytes())
+    for field in ("elapsedSeconds", "pointCount"):
+        assert state[field] == reference[field], (name, field, state[field], reference[field])
+    for field in ("massKilograms", "internalEnergyJoules"):
+        close_inventory(name, field, state[field], reference[field])
+    game.record(checkpoint=name, archiveInventory=reference)
+    return reference

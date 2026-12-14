@@ -42,8 +42,13 @@ def capture(game, state, label, *, day_seconds=None):
     viewport = frame["viewport"]
     assert frame["aspectRatio"] == viewport["width"] / viewport["height"], label
     if state["view"]["section"]:
-        scale = (29.75, 30.25, "%") if state["view"]["layer"] == "iron" else (0, 160e9, "Pa")
-        assert frame["scale"] == dict(zip(("minimum", "maximum", "unit"), scale)), frame["scale"]
+        layer = state["view"]["layer"]
+        if layer in ("iron", "pressure"):
+            scale = (29.75, 30.25, "%") if layer == "iron" else (0, 160e9, "Pa")
+            assert frame["scale"] == dict(zip(("minimum", "maximum", "unit"), scale)), frame["scale"]
+        else:
+            maximum, unit = (1000, "m/s") if layer == "speed" else (10, "m/s²")
+            assert frame["scale"] == {"minimum": 0, "maximum": maximum, "unit": unit}, frame["scale"]
         assert all(0 <= coordinate <= 1 for coordinate in frame["marker"]), frame
     if "reading" in frame:
         assert frame["reading"] == query(game, state, day_seconds=day_seconds), label
@@ -58,10 +63,10 @@ def iron_color(percent):
     return tuple(round(middle + weight * (end - middle)) for middle, end in zip((242, 240, 224), endpoint))
 
 
-def pressure_color(pascals):
-    # docs/seeded-display.md and @app/test/matter/seeded-planet/Scale.hpp, linear pressure at 0/80/160 GPa.
-    weight = min(1, abs(pascals - 80e9) / 80e9)
-    endpoint = (43, 27, 85) if pascals < 80e9 else (242, 242, 136)
+def section_color(value, maximum):
+    # docs/seeded-display.md linear pressure palette, also used by all four motion layers.
+    weight = min(1, abs(2 * value / maximum - 1))
+    endpoint = (43, 27, 85) if value < maximum / 2 else (242, 242, 136)
     return tuple(round(middle + weight * (end - middle)) for middle, end in zip((39, 154, 165), endpoint))
 
 
@@ -83,17 +88,21 @@ def check_pixels(game, frame, color, layer, *, day_seconds=None):
             assert entry["distanceMeters"] < exit_crossing["distanceMeters"], reading
             assert entry["positionMeters"] == reading["positionMeters"] and entry["point"] == reading["point"], reading
             # docs/seeded-display.md, Metal emission-only readback for the unlit S08 exterior at fixed exposure.
-            expected = (168, 124, 78)
+            expected = (168, 124, 78) if frame["step"] == "0" else None
         else:
             assert reading["depthMeters"] > 0, reading
             expected = (
                 iron_color(reading["ironMassPercent"])
                 if layer == "iron"
-                else pressure_color(reading["pressurePascals"])
+                else section_color(reading["pressurePascals"], 160e9)
             )
         actual = color(*pixel)
         game.record(pixel=pixel, point=reading["point"], actual=actual, expected=expected)
-        assert all(abs(first - second) <= 1 for first, second in zip(actual, expected)), (pixel, actual, expected)
+        if expected is not None:
+            assert all(abs(first - second) <= 1 for first, second in zip(actual, expected)), (pixel, actual, expected)
+        else:
+            # At later times compare with the exposed owner's actual emission in motion_views.surface_probe.
+            assert reading["temperatureKelvin"] > 0 and actual != (12, 16, 21), (pixel, actual, reading)
         colors.append(actual)
     return colors
 
@@ -197,7 +206,9 @@ def player_path(game):
             assert fixed[key] == frame["reading"][key], (step, key, fixed, frame)
         assert int(frame["step"]) == step, frame
         checkpoints[str(step)] = {"sample": sample(frame), "reading": fixed}
-    assert checkpoints["2"]["reading"] == checkpoints["3"]["reading"] == checkpoints["5"]["reading"]
+    for earlier, later in (("2", "3"), ("3", "5")):
+        before, after = checkpoints[earlier]["reading"], checkpoints[later]["reading"]
+        assert before["positionMeters"] == after["positionMeters"] and before["cornersMeters"] != after["cornersMeters"]
     selected = query(game, state)
     closed = edit(game, state, inspectorVisible=False)
     reopened = edit(game, closed, inspectorVisible=True)
@@ -206,13 +217,11 @@ def player_path(game):
     began = time.monotonic()
     state = complete(game, began, game.call("game_run_to", targetStep=6), 6)
     continuation = probes(game, state)
-    assert continuation == refined["readings"]
-    state = advance(game, state, 1)
-    state = advance(game, state, 5)
     globe = edit(game, state, section=False, inspectorVisible=False)
-    capture(game, globe, "42-8-globe")
+    capture(game, globe, "42-6-globe")
     assert probes(game, globe) == continuation
-    return {"initial": initial, "refined": refined, "start": initial_sample, "checkpoints": checkpoints, "end": sample(state)}
+    return {"initial": initial, "refined": refined, "start": initial_sample, "checkpoints": checkpoints,
+            "continuation": continuation, "end": sample(state)}
 
 
 def other_seed(game, previous):

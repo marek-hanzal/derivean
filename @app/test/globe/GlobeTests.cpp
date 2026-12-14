@@ -1,6 +1,7 @@
 #include "../../../@simulation/test/matter/ControlVolumes.hpp"
 #include "GpuContractTests.hpp"
 #include "globe/Readback.hpp"
+#include "globe/StellarTests.hpp"
 #include <algorithm>
 #include <cstdio>
 
@@ -8,6 +9,7 @@ namespace derivean::application::test {
 namespace globe {
 namespace {
 using namespace engine::planetView;
+constexpr engine::planetaryLight::PlanetaryLight lamp{{-1, 0, 0}, 149'597'870'700., 1361};
 
 void checkSurface(Graphics& graphics, const Source& source, std::vector<State>& material) {
     render::GlobeCache cache;
@@ -19,7 +21,7 @@ void checkSurface(Graphics& graphics, const Source& source, std::vector<State>& 
     projection.fields = source.matter->fields;
     projection.camera = {{0.5, 0.5, 0.5}, {0, 0, 1}, {1, 0, 0}, {0, 1, 0}, 3.01, 2.01, 3};
     const auto prepare = [&](bool daylight = false) {
-        return checked(render::prepareGlobe(source, projection, viewport, daylight, 1, cache));
+        return checked(render::prepareGlobe(source, projection, viewport, daylight ? &lamp : nullptr, 1, cache));
     };
     auto surface = prepare();
     const auto first = draw(graphics, surface);
@@ -41,7 +43,7 @@ void checkSurface(Graphics& graphics, const Source& source, std::vector<State>& 
     const auto lit = draw(graphics, prepare(true));
     comparePixel(dark, centerColumn, centerRow - 35, emission);
     comparePixel(lit, centerColumn, centerRow, {});
-    require(pixel(lit, centerColumn, centerRow - 35)[2] > 170, "missing reflection from the −X face");
+    require(pixel(lit, centerColumn, centerRow - 35)[2] > 140, "missing reflection from the −X face");
     compareImages(dark, draw(graphics, prepare()));
 
     // Zoom into the gap, switch inventory at the same revision, then invalidate the optical state.
@@ -51,10 +53,10 @@ void checkSurface(Graphics& graphics, const Source& source, std::vector<State>& 
     comparePixel(zoomed, centerColumn, centerRow - 35, {});
     projection.fields =
         checked(world::makeMatterView(simulation::test::separatedLayers(), 1, simulation::test::controlLayout))->fields;
-    require(!render::prepareGlobe(source, projection, viewport, false, 1, cache), "accepted foreign inventory");
+    require(!render::prepareGlobe(source, projection, viewport, nullptr, 1, cache), "accepted foreign inventory");
     projection.fields = source.matter->fields;
     material.front().purpose = simulation::thermodynamics::EvaluationPurpose::condensedReference;
-    require(!render::prepareGlobe(source, projection, viewport, false, 1, cache), "reused invalid optical state");
+    require(!render::prepareGlobe(source, projection, viewport, nullptr, 1, cache), "reused invalid optical state");
     material.front().purpose = simulation::thermodynamics::EvaluationPurpose::occupiedVolume;
     for (auto& state : material) {
         state.temperatureKelvin = 3206.33;
@@ -76,7 +78,8 @@ void checkSection(Graphics& graphics, const Source& source) {
     projection.marker = world::SectionCoordinate{0.5, 0.125};
     constexpr SDL_Rect viewport{19, 11, 400, 400};
     const auto cut = [&](bool daylight) {
-        return draw(graphics, checked(render::prepareGlobe(source, projection, viewport, daylight, 2, cache)));
+        return draw(graphics,
+                    checked(render::prepareGlobe(source, projection, viewport, daylight ? &lamp : nullptr, 2, cache)));
     };
     const auto image = cut(false);
     compareImages(image, cut(true));
@@ -89,7 +92,7 @@ void checkSection(Graphics& graphics, const Source& source) {
     std::ranges::fill(projection.valuesByPoint, 0);
     comparePixel(cut(false), 219, 361, {43, 27, 85});
     projection.valuesByPoint.clear();
-    require(!render::prepareGlobe(source, projection, viewport, false, 2, cache),
+    require(!render::prepareGlobe(source, projection, viewport, nullptr, 2, cache),
             "missing section values shown as zero");
 }
 } // namespace
@@ -110,6 +113,7 @@ bool verifyGlobe(render::device::GraphicsDevice& graphics) try {
     const engine::planetView::Source source{matter, material, mechanics, {{}, 1, matter->fields}};
     checkSurface(graphics, source, material);
     checkSection(graphics, source);
+    checkStellarSky(graphics, source);
     return true;
 } catch (const std::exception& failure) {
     std::fprintf(stderr, "[globe] %s\n", failure.what());

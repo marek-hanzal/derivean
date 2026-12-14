@@ -32,6 +32,7 @@ struct RadialIteration;
 
 namespace derivean::simulation::motion {
 struct MotionLimits;
+struct MotionStage;
 struct MotionTrial;
 } // namespace derivean::simulation::motion
 
@@ -119,6 +120,9 @@ template <Quantity quantity> consteval auto measure() {
         return Measurement<std::stop_token>{"1", Shape::cancellation};
     } else if constexpr (quantity == Quantity::motionLimits) {
         return Measurement<motion::MotionLimits>{"s, 1", Shape::motionLimits};
+    } else if constexpr (quantity == Quantity::motionStage) {
+        return Measurement<std::shared_ptr<const motion::MotionStage>>{"m, kg, J, kg m/s, Pa, K, N, m/s^2",
+                                                                       Shape::motionStage};
     } else if constexpr (quantity == Quantity::motionTrial) {
         return Measurement<std::shared_ptr<const motion::MotionTrial>>{"s, m, kg, J, kg m/s, Pa, K, N, m/s^2",
                                                                        Shape::motionTrial};

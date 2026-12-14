@@ -3,7 +3,7 @@
 #include "matter-field/fn/MaterialField.hpp"
 #include "matter-refinement/fn/RefineMatter.hpp"
 #include "matter/ControlVolumes.hpp"
-#include "planet-motion/fn/MotionVelocities.hpp"
+#include "planet-motion-mesh/fn/ConnectMotion.hpp"
 #include "planet-motion/fn/TransferMotion.hpp"
 #include <algorithm>
 #include <cstdio>
@@ -55,10 +55,13 @@ world::MatterView startingLayers(const TransferCase& input) {
 
 double checkCorners(const TransferCase& input, const world::MaterialFields& before,
                     const world::MaterialFields& fields) {
-    const auto corners = checked(motion::motionVelocities(fields), "read transferred velocities");
-    require(corners.size() == fields.extents.size(), "incomplete mechanical corner set");
+    const auto mesh = checked(motion::connectMotion(fields), "connect transferred mechanical corners");
+    require(mesh.velocities.size() == fields.extents.size() && mesh.components.size() == fields.extents.size() &&
+                mesh.components.at(0) != mesh.components.at(6),
+            "mechanics lost a layer or joined disconnected layers");
     double maximumSpeedError = 0;
     for (std::uint32_t owner = 0; owner < fields.extents.size(); ++owner) {
+        require(mesh.components[owner] == mesh.components[6 * layerOf(owner)], "mechanics split a continuous layer");
         const auto& positions = fields.extents[owner].cornersMeters;
         require(positions == before.extents[owner].cornersMeters, "motion transfer moved a corner");
         for (std::size_t corner = 0; corner < 4; ++corner) {
@@ -76,7 +79,7 @@ double checkCorners(const TransferCase& input, const world::MaterialFields& befo
                         "affine internal energy (J/m^3)");
             }
             const auto expected = velocity(input, layerOf(owner), positions[corner]);
-            const auto error = world::subtractVectors(corners[owner][corner], expected);
+            const auto error = world::subtractVectors(mesh.velocities[owner][corner], expected);
             const double speedError = world::computeVectorLength(error);
             compare(speedError, 0, rounding * 8, std::format("owner {} corner {} velocity error (m/s)", owner, corner));
             maximumSpeedError = std::max(maximumSpeedError, speedError);

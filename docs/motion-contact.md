@@ -46,7 +46,8 @@ at ½ by de Casteljau, clearing the common denominator eight.
 [Min Tang, Ruofeng Tong, Zhendong Wang and Dinesh Manocha (2014), ACM Transactions on Graphics 33(6), article 186, §3.4, Eq. 11 and supplementary coplanarity proof](https://wangzhendong619.github.io/papers/BSC.pdf#page=3)
 give the moving face polynomial. The triple product expansion also covers
 edge axes. Midpoint subdivision avoids the inflection formula issue in
-[Bolun Wang, Zachary Ferguson, Teseo Schneider, Xin Jiang, Marco Attene and Daniele Panozzo (2021), ACM Transactions on Graphics 40(5), article 188, Appendix C](https://continuous-collision-detection.github.io/tight_inclusion/CCD-benchmark-paper-350ppi.pdf#page=16).
+[Wang et al. (2021)](credits.md#moving-contact),
+[Appendix C](https://continuous-collision-detection.github.io/tight_inclusion/CCD-benchmark-paper-350ppi.pdf#page=16).
 The solver uses neither a minimum distance in metres nor a coplanarity tolerance.
 
 Use the same cubic for a tetrahedron's determinant, requiring the original
