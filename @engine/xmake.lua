@@ -167,13 +167,24 @@ target("derivean-spatial-interaction-tests")
     add_deps("derivean-engine", "derivean-simulation", "derivean-world")
     set_targetdir("../.out/engine")
 
-target("derivean-planet-diagnostics-tests")
-    set_kind("binary")
-    set_default(false)
-    set_warnings("all", "extra")
-    set_languages("cxx23")
-    add_files("test/planet-diagnostics-replay/**.cpp", "test/planet-restart/FieldEvidence.cpp",
-        "test/planet-restart/PlanetEvidence.cpp")
-    add_includedirs("test", "../@simulation/test")
-    add_deps("derivean-engine", "derivean-simulation", "derivean-world")
-    set_targetdir("../.out/engine")
+for _, name in ipairs({"planet-diagnostics", "motion-replay"}) do
+    target("derivean-" .. name .. "-tests")
+        set_kind("binary")
+        set_default(false)
+        set_warnings("all", "extra")
+        set_languages("cxx23")
+        add_files("test/planet-diagnostics-replay/**.cpp", "test/motion-replay/Replay.cpp",
+            "test/motion-replay/Routes.cpp", "test/planet-restart/FieldEvidence.cpp",
+            "test/planet-restart/PlanetEvidence.cpp")
+        if name == "motion-replay" then
+            remove_files("test/planet-diagnostics-replay/PlanetDiagnosticsReplayMain.cpp")
+            add_files("test/motion-replay/MotionReplayMain.cpp", "test/motion-replay/DayTime.cpp",
+                "test/motion-replay/Rollback.cpp", "test/motion-replay/PressureLimit.cpp",
+                "test/planet-run/CheckPlanetDerivation.cpp",
+                "test/planet-run/CheckPlanetRefinement.cpp")
+        end
+        add_includedirs("test", "../@simulation/test")
+        add_deps("derivean-engine", "derivean-simulation", "derivean-world")
+        set_targetdir("../.out/engine")
+    target_end()
+end
