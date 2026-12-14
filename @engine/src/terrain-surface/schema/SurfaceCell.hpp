@@ -10,8 +10,8 @@ struct SurfaceCell {
     std::uint8_t exposedFaces;
     std::uint32_t firstExposure;
     std::uint16_t exposureCount;
-    // Zero for an ambiguous owner. Positive values identify the sole point with
-    // volume in this cell, independently of the S04 owner chosen for appearance.
+    // Zero means unknown. A single volume point uses its ordinal plus one.
+    // The high bit selects a sparse list via surfaceVolumePoints instead.
     std::uint16_t volumePointPlusOne = 0;
 };
 
