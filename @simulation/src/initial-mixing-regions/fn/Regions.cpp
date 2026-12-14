@@ -25,6 +25,10 @@ double sample(const Centers& centers, double squaredLength, world::Vector3Double
 } // namespace
 
 std::expected<Centers, std::string> chooseCenters(std::uint64_t seed, double outerRadiusMeters) {
+    if (!(outerRadiusMeters > 0 && std::isnormal(outerRadiusMeters * outerRadiusMeters))) {
+        return std::unexpected(
+            std::format("mixing requires a positive radius with representable square, got {} m", outerRadiusMeters));
+    }
     Centers centers;
     for (std::uint32_t region = 0; region < centers.size(); ++region) {
         for (std::uint32_t attempt = 0;; ++attempt) {

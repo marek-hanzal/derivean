@@ -32,7 +32,8 @@ The ideal independent probability per region is (1 − π/6)¹²⁸. A rejection
 only that region's trial counter.
 
 Scale the accepted vector by 3R/4 where R is the largest S01 corner distance
-from the origin in metres. The [S06 angular mesh](hydrostatic-geometry.md#partition)
+from the origin in metres. Center selection requires a positive radius with
+a normal, finite binary64 square, the same domain used for squared distances. The [S06 angular mesh](hydrostatic-geometry.md#partition)
 starts with a regular icosahedron. Its unit vertices on one face have pairwise
 dot product 1/√5, so the distance to the face is √((1 + 2/√5)/3) ≈ 0.79465.
 Normalizing an edge midpoint moves it outward along its ray. Each replacement
@@ -92,8 +93,14 @@ The largest possible absolute change in iron mass fraction before rounding is
 A D (32/33) times the donating component's original mass fraction. That fraction
 comes from the inventory. No prescribed composition is embedded in the generator.
 
-Sort each side by mean squared corner radius, offered kg and stable point number.
-Use [S01 compensated totals](matter.md#intersections-and-balances) in this order.
+Sort each side by mean squared corner radius and offered kg. On an exact tie,
+sort each tetrahedron's four (x, y, z) triples lexicographically in metres and
+compare the two ordered lists lexicographically. Equal lists would imply
+identical interiors, which distinct occupied S01 points cannot have. This
+prevents an array permutation from changing the partner of an equal offer
+and thus the incoming specific energy. Point numbers only address the result
+in the supplied storage order. Use [S01 compensated totals](matter.md#intersections-and-balances)
+in this geometric order.
 Scale the larger pool by the smaller total divided by the larger total, then
 pair the two lists from the inside outward. This favors similar source depths
 without requiring a partner on the same shell. Each request consumes the lesser
@@ -116,6 +123,17 @@ and two four-layer synthetic bodies. The 10⁻¹⁵ absolute weight allowance co
 the square root and arithmetic in the single-center identity. Rotation of a
 64-center sum allows 10⁻¹⁴. Replay, halving A, doubling positions and L together
 and reversing storage with remapped identities require exact kg.
+
+The [equal-offer control](../@simulation/test/initial-mixing-regions/OrderingTests.cpp)
+uses a unit icosahedron, seed 42, A = 1 and L = 0.5 m. The two iron sources
+at indices 0 and 2 have D = 1/4. Give each four times the other's positive
+regional weight in kg. Both then offer the same product. Give every point
+1 kg of silicate at (10 + original index) J/kg and iron at 1 J/kg. Reverse
+the complete point records and inventories, remap the indices, and require
+identical ordered pairs, requested kg and settled kg and J at every location.
+At `2bbf974d` an index tie-break changed all nine pairs and moved point 0
+from 12.402234192191113 to 11.977084572370524 J with unchanged component kg.
+The geometry key gives 12.402234192191113 J in both orders on macOS arm64.
 
 The following CPU measurements used release builds on Apple M3 Max, macOS arm64.
 For each resolution prepare the default S07 radial solution, build S06 geometry

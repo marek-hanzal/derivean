@@ -11,6 +11,8 @@
 #include <stdexcept>
 
 namespace derivean::simulation::test {
+void checkTiedOffers(int& failures);
+
 namespace {
 using namespace initialMixing;
 
@@ -121,6 +123,7 @@ void checkRejections(int& failures, const world::MaterialFields& fields, std::ve
     for (double invalid : {-1., 0., 1.e-200, 1.e200, infinity, undefined}) {
         requireSimulationCondition(failures, !propose(fields, inventory, {42, 0.01, invalid}),
                                    "invalid support radius");
+        requireSimulationCondition(failures, !chooseCenters(42, invalid), "invalid squared body radius");
     }
     requireSimulationCondition(failures, !propose(fields, inventory, {42, 0.01, 1.}),
                                "a one-metre radius unresolved on this grid cannot silently return a uniform planet");
@@ -237,6 +240,7 @@ void checkRegions(int& failures, unsigned refinement) {
 
 int runMixingRegionsTests() {
     int failures = 0;
+    checkTiedOffers(failures);
     checkDraws(failures);
     checkWeights(failures);
     checkRegions(failures, 0);
