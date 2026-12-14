@@ -6,13 +6,16 @@
 #include "hydrostatic-graph/CheckHydrostaticGraph.hpp"
 #include "initial-planet/CheckInitialPlanet.hpp"
 #include "jolt/service/JoltLibrary.hpp"
+#include "seeded-planet/CheckSeededPlanet.hpp"
 #include "thermodynamic-graph/CheckThermodynamicGraph.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include "work-queue/WorkQueueTests.hpp"
 
 #include <cmath>
 #include <cstdio>
+#include <exception>
 #include <glm/geometric.hpp>
+#include <string_view>
 #include <thread>
 
 namespace {
@@ -45,10 +48,11 @@ bool checkJolt() {
 
 int main(int argumentCount, char* arguments[]) {
     if (argumentCount > 1) {
-        return derivean::engine::test::checkInitialPlanet(
-                   std::span(arguments + 1, static_cast<std::size_t>(argumentCount - 1)))
-                   ? 0
-                   : 1;
+        const std::span options(arguments + 1, static_cast<std::size_t>(argumentCount - 1));
+        const bool passed = std::string_view(options.front()).starts_with("--seeded")
+                                ? derivean::engine::test::checkSeededPlanet(options)
+                                : derivean::engine::test::checkInitialPlanet(options);
+        return passed ? 0 : 1;
     }
     using namespace derivean::engine::threading;
     std::jthread worker([] {
@@ -68,6 +72,13 @@ int main(int argumentCount, char* arguments[]) {
     const bool thermodynamics = derivean::engine::test::checkThermodynamicGraph();
     const bool gravity = derivean::engine::test::checkGravityGraph();
     const bool hydrostatic = derivean::engine::test::checkHydrostaticGraph();
+    try {
+        derivean::engine::test::checkSeededControls();
+        std::puts("S08 | seeded controls PASS");
+    } catch (const std::exception& failure) {
+        std::fprintf(stderr, "S08 controls failed | %s\n", failure.what());
+        return 1;
+    }
     const bool passed = camera && registration && queue && activation && execution && acceptance && thermodynamics &&
                         gravity && hydrostatic;
     return passed ? 0 : 1;
