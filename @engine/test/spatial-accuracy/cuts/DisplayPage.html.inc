@@ -14,7 +14,6 @@ R"CUTS(<!doctype html>
   --border: #344a55;
   --thin: #eab96d;
   --matter: #6699a8;
-  --upper: #80ae91;
   --empty: #22343e;
   --reference: #ffd18c;
 }
@@ -41,7 +40,6 @@ output { color: var(--thin); white-space: nowrap; }
 .swatch { display: inline-block; flex: 0 0 20px; height: 12px; border-radius: 2px; border: 1px solid #879ba3; }
 .matter-key { background: var(--matter); }
 .thin-key { background: var(--thin); }
-.upper-key { background: var(--upper); }
 .empty-key { background: var(--empty); }
 .unknown-key { background: repeating-linear-gradient(135deg, #151e25 0 3px, #4b626e 3px 4px); }
 .reference-key { height: 0; border: 0; border-top: 2px dashed var(--reference); }
@@ -54,7 +52,6 @@ output { color: var(--thin); white-space: nowrap; }
 .known { fill: var(--empty); }
 .matter { fill: var(--matter); }
 .thin { fill: var(--thin); }
-.upper { fill: var(--upper); }
 .index-boundary, .grid-line, .crop-edge, .reference { fill: none; vector-effect: non-scaling-stroke; }
 .grid-line { stroke: #a9c2cc; stroke-opacity: .22; }
 .crop-edge { stroke: #7d969f; }
@@ -99,9 +96,8 @@ fieldset { display: flex; gap: 6px 12px; flex-wrap: wrap; margin: 0 0 10px; padd
 <p id="plane" class="plane"></p>
 <p id="description" class="note"></p>
 <ul class="legend" aria-label="Legenda">
-  <li><i class="swatch matter-key" aria-hidden="true"></i><span id="matter-label">Hmota</span></li>
+  <li><i class="swatch matter-key" aria-hidden="true"></i>Hmota</li>
   <li id="thin-legend"><i class="swatch thin-key" aria-hidden="true"></i>Vrstva 5 cm ve směru Z</li>
-  <li id="upper-legend" hidden><i class="swatch upper-key" aria-hidden="true"></i>Horní vrstva</li>
   <li><i class="swatch empty-key" aria-hidden="true"></i>Známé prázdno v řezu</li>
   <li><i class="swatch unknown-key" aria-hidden="true"></i>Mimo rozsah exportu</li>
   <li id="reference-legend" hidden><i class="swatch reference-key" aria-hidden="true"></i>Analytický obrys</li>
