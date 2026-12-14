@@ -5,9 +5,11 @@
 #include "matter-query/fn/ReadMatter.hpp"
 #include "matter-refinement/fn/RefineMatter.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
+#include "planet-restoration/fn/PartitionedSupports.hpp"
 #include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "planet-restoration/fn/RestoreInventory.hpp"
 #include "planet-run/RunExpectations.hpp"
+#include "spatial-accuracy/remap/ShiftedTetrahedra.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/Mixture.hpp"
@@ -65,9 +67,31 @@ void checkContacts(const world::MatterView& source, const world::MatterView& res
     }
     require(foundSharedFace, "recovery must rebuild the contact shared by both children");
 }
+
+void checkMixedSubdivision() {
+    namespace remap = spatialAccuracy::remap;
+    const world::MaterialPointInput regular{remap::shiftedRegular, {{0, 6}}, -3, {}};
+    const world::MaterialPointInput adjacent{remap::adjacentRight, {{1, 3}}, 2, {}};
+    const world::SpatialLayout layout{{{0, 0, 0}, {2, 2, 2}}, 2, 6};
+    for (const auto& points : {std::array{regular, adjacent}, std::array{adjacent, regular}}) {
+        const auto source = checked(world::makeMatterView(points, 1, layout));
+        const auto refined = checked(world::refineMatter(source, std::array<std::uint32_t, 2>{0, 1}));
+        require(refined.work.parentsSplit == 2 && refined.work.childrenValidated == 6,
+                "control needs both an edge bisection and an interior coning");
+        const auto time = simulation::time::deepTimeBoundary(0, 16).value();
+        const planetArchive::Archive archive{{1, 42, 1, 0}, refined.matter->fields, time, {0, 0, 0, 0, 0, 0}, {}};
+        const auto bytes = checked(planetArchive::encodeArchive(archive));
+        const auto opened = checked(planetArchive::decodeArchive(bytes));
+        const auto recovered = checked(planetRestoration::recoverSupports(*opened.matter, opened.layerByPoint, 2));
+        require(recovered[0].cornersMeters == points[0].extent.cornersMeters &&
+                    recovered[1].cornersMeters == points[1].extent.cornersMeters,
+                "mixed subdivision did not recover both original support geometries");
+    }
+}
 } // namespace
 
 void checkRestoredGeometry() {
+    checkMixedSubdivision();
     const auto source = splitWithGap();
     const auto time = simulation::time::deepTimeBoundary(0, 16).value();
     planetArchive::Archive archive{{1, 42, 1, 0, 0.125}, source->fields, time, {2, 1, 2}, {}};
