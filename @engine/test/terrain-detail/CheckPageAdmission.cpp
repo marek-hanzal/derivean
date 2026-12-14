@@ -29,6 +29,23 @@ void sameContents(const SurfaceSet& before, const SurfaceSet& after) {
             "rejected addition changed previous contents");
 }
 
+void checkPublication() {
+    SurfaceSet set;
+    set.requestedCount = 3;
+    require(addSurface(set, charge(0, 300, 6)) && addSurface(set, charge(-32, 400, 6)), "failed to reserve two pages");
+    set.reusedCount = 1;
+    const auto snapshot = terrainStream::sortedSurface(set);
+    require(snapshot->pages.empty() && set.pages.size() == 2 && snapshot->tiles.front() == set.tiles.back() &&
+                snapshot->tiles.back() == set.tiles.front() && snapshot->storageBytes == 700 &&
+                snapshot->faceCount == 12 && snapshot->atlasBytes == 16384 && snapshot->faceBytes == 48 &&
+                snapshot->requestedCount == 3 && snapshot->reusedCount == 1 && !snapshot->budgetExceeded,
+            "publication lost totals or leaked the working index");
+    require(addSurface(set, charge(-64, 500, 6)) && set.pages.size() == 2 && set.tiles.size() == 3 &&
+                snapshot->tiles.size() == 2 && snapshot->storageBytes == 700 && set.storageBytes == 1200 &&
+                set.atlasBytes == snapshot->atlasBytes && set.faceBytes == 72,
+            "adding a neighbour broke the immutable publication or copied the worker index");
+}
+
 void checkRollback() {
     SurfaceSet set;
     constexpr auto third = terrainStream::maximumSurfaceBytes / 3;
@@ -69,7 +86,7 @@ void checkSparsePages() {
     SurfaceSet sparse;
     constexpr auto pages = terrainStream::maximumSurfacePageBytes / (8192 + 4);
     for (std::size_t page = 0; page < pages; ++page) {
-        require(addSurface(sparse, charge(static_cast<std::int64_t>(page * 64), 256, 1)),
+        require(addSurface(sparse, charge(static_cast<std::int64_t>(page) * 64, 256, 1)),
                 "sparse atlas stopped below its permitted size");
     }
     require(!addSurface(sparse, charge(pages * 64, 256, 1)) && sparse.tiles.size() == pages &&
@@ -77,7 +94,7 @@ void checkSparsePages() {
             "sparse atlas exceeded the combined instance and texture budget");
     SurfaceSet empty;
     for (std::size_t index = 0; index < terrainStream::maximumSurfaceTiles; ++index) {
-        require(addSurface(empty, charge(static_cast<std::int64_t>(index * 32), 256, 0, 0)),
+        require(addSurface(empty, charge(static_cast<std::int64_t>(index) * 32, 256, 0, 0)),
                 "empty tiles were charged a device allocation");
     }
     require(!addSurface(empty, charge(terrainStream::maximumSurfaceTiles * 32, 256, 0, 0)) && empty.budgetExceeded &&
@@ -87,6 +104,7 @@ void checkSparsePages() {
 } // namespace
 
 void checkPageAdmission() {
+    checkPublication();
     checkRollback();
     checkRepricing();
     checkSparsePages();

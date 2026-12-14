@@ -82,8 +82,18 @@ std::size_t uniqueSurfaceBytes(std::span<const SurfaceSet* const> sets) {
     return bytes;
 }
 
-std::shared_ptr<const SurfaceSet> sortedSurface(SurfaceSet set) {
-    std::ranges::sort(set.tiles, {}, lowerCorner);
-    return std::make_shared<const SurfaceSet>(std::move(set));
+std::shared_ptr<const SurfaceSet> sortedSurface(const SurfaceSet& set) {
+    // Only the worker prices neighbours. Never duplicate its page tree in a snapshot.
+    auto snapshot = std::make_shared<SurfaceSet>();
+    snapshot->tiles = set.tiles;
+    snapshot->requestedCount = set.requestedCount;
+    snapshot->reusedCount = set.reusedCount;
+    snapshot->storageBytes = set.storageBytes;
+    snapshot->faceCount = set.faceCount;
+    snapshot->budgetExceeded = set.budgetExceeded;
+    snapshot->faceBytes = set.faceBytes;
+    snapshot->atlasBytes = set.atlasBytes;
+    std::ranges::sort(snapshot->tiles, {}, lowerCorner);
+    return snapshot;
 }
 } // namespace derivean::engine::terrainStream

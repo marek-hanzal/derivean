@@ -10,5 +10,5 @@ namespace derivean::engine::terrainStream {
 [[nodiscard]] std::size_t uniqueSurfaceBytes(std::span<const SurfaceSet* const> sets);
 [[nodiscard]] bool addSurface(SurfaceSet& set, SurfaceSet::Tile tile,
                               std::size_t preferredHits = std::numeric_limits<std::size_t>::max());
-[[nodiscard]] std::shared_ptr<const SurfaceSet> sortedSurface(SurfaceSet set);
+[[nodiscard]] std::shared_ptr<const SurfaceSet> sortedSurface(const SurfaceSet& set);
 } // namespace derivean::engine::terrainStream

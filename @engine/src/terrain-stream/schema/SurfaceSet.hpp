@@ -17,6 +17,7 @@ struct SurfaceSet {
     // slot eligibility and row rounding as the eventual renderer.
     std::size_t faceBytes = 0;
     std::size_t atlasBytes = 0;
+    // Transient worker index. Immutable publications keep this empty.
     std::map<voxelGrid::VoxelIndex, SurfacePageUsage> pages;
 };
 } // namespace derivean::engine::terrainStream
