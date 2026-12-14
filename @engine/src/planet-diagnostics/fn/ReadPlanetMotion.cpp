@@ -1,19 +1,22 @@
 #include "planet-diagnostics/fn/ReadPlanetMotion.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter-field/fn/MaterialField.hpp"
 #include "planet-diagnostics/fn/SumVector.hpp"
+#include "planet-motion/fn/MotionVelocities.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include <cmath>
 
 namespace derivean::engine::planetDiagnostics {
 namespace {
-bool observe(MotionMaximum& maximum, std::size_t point, world::Vector3Double vector) {
+bool observe(MotionMaximum& maximum, std::size_t point, world::Vector3Double vector,
+             std::optional<std::size_t> corner = {}) {
     const auto magnitude = std::hypot(vector.coordinateX, vector.coordinateY, vector.coordinateZ);
     if (!std::isfinite(magnitude)) {
         return false;
     }
-    if (point == 0 || magnitude > maximum.magnitude) {
-        maximum = {point, vector, magnitude};
+    if ((point == 0 && corner.value_or(0) == 0) || magnitude > maximum.magnitude) {
+        maximum = {point, vector, magnitude, corner};
     }
     return true;
 }
@@ -51,8 +54,26 @@ std::expected<PlanetMotion, std::string_view> readPlanetMotion(const planetRun::
         if (!observe(result.meanVelocityMetersPerSecond, point, velocity) ||
             !observe(result.pressureAccelerationMetersPerSecondSquared, point, pressure) ||
             !observe(result.gravityAccelerationMetersPerSecondSquared, point, gravitational) ||
-            !observe(result.netAccelerationMetersPerSecondSquared, point, world::addVectors(pressure, gravitational))) {
+            !observe(result.resultantAccelerationMetersPerSecondSquared, point,
+                     world::addVectors(pressure, gravitational))) {
             return std::unexpected("nonfiniteMotionMaximum");
+        }
+    }
+    if (!world::hasMaterialFieldGradients(*fields)) {
+        result.cornerVelocityMetersPerSecond = result.meanVelocityMetersPerSecond;
+        result.cornerVelocityMetersPerSecond.corner = 0;
+        return result;
+    }
+    const auto corners = simulation::motion::motionVelocities(*fields);
+    if (!corners) {
+        return std::unexpected("unavailableCornerVelocity");
+    }
+    for (std::size_t point = 0; point < count; ++point) {
+        const auto& velocities = (*corners)[point];
+        for (std::size_t corner = 0; corner < velocities.size(); ++corner) {
+            if (!observe(result.cornerVelocityMetersPerSecond, point, velocities[corner], corner)) {
+                return std::unexpected("nonfiniteCornerVelocity");
+            }
         }
     }
     return result;
