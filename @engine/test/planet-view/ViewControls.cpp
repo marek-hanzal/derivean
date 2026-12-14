@@ -120,6 +120,23 @@ void checkOffsetSection(const planetView::Source& source) {
     require(initial.offsetMeters.vertical > 0, "near-center pick requires a displaced section");
     const double centerVertical = 0.5 + initial.offsetMeters.vertical / camera.heightMeters;
     const double centerHorizontal = 0.5 - initial.offsetMeters.horizontal / camera.widthMeters;
+    const auto center = source.reference.centerOfMassMeters;
+    const auto picked = checked(pick(source, view, aspectRatio, centerHorizontal, centerVertical));
+    require(picked.positionMeters == center && picked.anchorMeters == center && picked.centerDirection == camera.up,
+            "a pick at the projected center must select C exactly and retain screen up");
+    const auto nearby =
+        centerHorizontal + 32 * std::numeric_limits<double>::epsilon() * camera.depthMeters / camera.widthMeters;
+    const auto neighbor = checked(pick(source, view, aspectRatio, nearby, centerVertical));
+    require(neighbor.positionMeters != center &&
+                neighbor.positionMeters == imagePosition(camera, nearby, centerVertical),
+            "center rounding moved a separate screen pick");
+    auto explicitSite = center;
+    explicitSite.coordinateX = std::nextafter(center.coordinateX, 1.);
+    require(checked(inspect(source, {explicitSite})).positionMeters == explicitSite,
+            "center rounding moved a direct XYZ measurement");
+    auto invalid = view;
+    invalid.section->rotation.value().up = {};
+    require(!makeSection(source, invalid, 0), "accepted a degenerate starting plane for a return turn");
     for (double horizontal : {centerHorizontal, centerHorizontal + 0.0001}) {
         view.selection = checked(pick(source, view, aspectRatio, horizontal, centerVertical));
         const auto position = view.selection->positionMeters;
