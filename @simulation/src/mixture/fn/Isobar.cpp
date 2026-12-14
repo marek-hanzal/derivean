@@ -114,6 +114,22 @@ Result<PressureTrial> solveIsobar(const Composition& composition, Inventory inve
                                        std::format("Decreasing enthalpy across transition at {} Pa and {} K",
                                                    pressurePascals, temperature)});
             }
+            // Summing separate solid and liquid volumes can put H* above
+            // the melt vertex even though U* is still inside the triangle.
+            // Test the energy section at this temperature before heating.
+            if (inventory.internalEnergyJoules <= upper->internalEnergyJoules &&
+                inventory.volumeCubicMeters - upper->volumeCubicMeters <= volumeTolerance(inventory) &&
+                std::ranges::any_of(trial->equilibria, [](const auto& state) {
+                    return state.intermediateSolid &&
+                           state.upper->specificInternalEnergyJoulesPerKilogram >
+                               std::max(state.lower.specificInternalEnergyJoulesPerKilogram,
+                                        state.intermediateSolid->specificInternalEnergyJoulesPerKilogram);
+                })) {
+                auto intersection = solveCoexistence(composition, inventory, pressurePascals, *trial, *upper);
+                if (!intersection || withinResidualBudgets(*intersection, inventory, pressurePascals)) {
+                    return intersection;
+                }
+            }
             for (auto& equilibrium : trial->equilibria) {
                 if (equilibrium.upper) {
                     selectShare(equilibrium, 1);
