@@ -6,6 +6,7 @@
 #include "voxel-stream/schema/Frame.hpp"
 #include <algorithm>
 #include <map>
+#include <vector>
 
 namespace derivean::render {
 namespace {
@@ -39,7 +40,14 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> pack(const Fligh
     }
     output->faces.reserve(count);
     VoxelTextureSlots slots;
+    std::vector<VoxelBox> excluded;
     for (const auto& tile : page.tiles) {
+        excluded.clear();
+        for (const auto& box : page.excluded) {
+            if (boxesOverlap(tile->box, box)) {
+                excluded.push_back(box);
+            }
+        }
         const auto lower = tile->box.lower;
         std::optional<std::uint32_t> common;
         for (const auto& cell : tile->cells) {
@@ -50,7 +58,7 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> pack(const Fligh
                 cell.exposureCount > tile->exposures.size() - cell.firstExposure) {
                 return std::unexpected("Incomplete or out-of-range surface tile cell");
             }
-            if (std::ranges::any_of(page.excluded, [index](VoxelBox box) {
+            if (std::ranges::any_of(excluded, [index](VoxelBox box) {
                     return containsVoxel(box, index);
                 })) {
                 continue;
@@ -69,7 +77,8 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> pack(const Fligh
                 if (!slot) {
                     return std::unexpected("Flight page exceeded material atlas capacity");
                 }
-                if (tile->singlePlane && tile->exposures.size() == 1) {
+                // Every validated nonempty subspan of a singleton has the same material input.
+                if (tile->exposures.size() == 1) {
                     common = slot;
                 }
             }
