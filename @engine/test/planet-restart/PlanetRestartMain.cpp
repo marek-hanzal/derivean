@@ -1,3 +1,4 @@
+#include "AdaptiveRestart.hpp"
 #include "EventHistory.hpp"
 #include "PlanetHistory.hpp"
 #include <cstdio>
@@ -10,9 +11,11 @@ int main(int argumentCount, char* arguments[]) try {
     if (scenario == "clock-oracle" && argumentCount == 2) {
         checkSkippedPlanetStep();
         std::puts("S09a skipped-step control | step 11 rejected when step 10 was expected PASS");
-    } else if (scenario == "planet" && argumentCount == 7) {
+    } else if (scenario == "planet" && argumentCount == 8) {
         runPlanet(arguments[2], arguments[3], static_cast<unsigned>(std::stoul(arguments[4])),
-                  std::stoull(arguments[5]), arguments[6]);
+                  std::stoull(arguments[5]), arguments[6], std::string_view{arguments[7]} == "quiet");
+    } else if (scenario == "affine" && argumentCount == 4) {
+        runAdaptive(arguments[2], arguments[3]);
     } else if (scenario == "event" && argumentCount == 6) {
         runEvent(arguments[2], arguments[3], arguments[4], arguments[5]);
     } else {
@@ -20,6 +23,6 @@ int main(int argumentCount, char* arguments[]) try {
     }
     return 0;
 } catch (const std::exception& failure) {
-    std::fprintf(stderr, "S09a restart failed | %s\n", failure.what());
+    std::fprintf(stderr, "Planet restart failed | %s\n", failure.what());
     return 1;
 }
