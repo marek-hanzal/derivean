@@ -1,6 +1,8 @@
 #pragma once
 #include "planet-run/schema/Configuration.hpp"
+#include "planet-run/schema/Revision.hpp"
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace derivean::engine::planetRun {
@@ -13,5 +15,6 @@ template <class State> struct RunStatus {
     Phase phase = Phase::empty;
     std::string error;
     std::shared_ptr<const State> snapshot;
+    std::optional<Revision> origin = {};
 };
 } // namespace derivean::engine::planetRun
