@@ -27,8 +27,12 @@ class PlanetControl final {
     void showInspector(bool visible);
     [[nodiscard]] bool inspectorVisible() const;
 
+    void resizeViewport(std::uint32_t widthPixels, std::uint32_t heightPixels, float pixelDensity);
+    [[nodiscard]] double aspectRatio() const;
+
     // prepare has no publication side effects. Submit exactly this handle after successful rendering.
     [[nodiscard]] bool needsRedraw() const;
+    [[nodiscard]] std::expected<Frame, std::string> prepare();
     [[nodiscard]] std::expected<Frame, std::string> prepare(double aspectRatio);
     void publish(Frame frame);
     [[nodiscard]] const PlanetFrame* presented() const;
@@ -37,7 +41,10 @@ class PlanetControl final {
     engine::planetRun::PlanetRun run_;
     engine::planetView::View view_;
     bool inspectorVisible_ = false;
-    bool changed_ = true;
+    std::uint32_t widthPixels_ = 1440;
+    std::uint32_t heightPixels_ = 900;
+    float pixelDensity_ = 1;
+    Frame prepared_;
     Frame presented_;
 };
 } // namespace derivean::application

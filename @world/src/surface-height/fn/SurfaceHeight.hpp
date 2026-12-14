@@ -11,12 +11,13 @@ namespace derivean::world {
 
 // All transitions between vacuum and matter along a nonzero direction, nearest first, including distance zero.
 [[nodiscard]] std::expected<SurfaceRayReading, std::string> readSurfaceRay(const MatterView& view,
-                                                                        Vector3Double originMeters,
-                                                                        Vector3Double direction);
+                                                                           Vector3Double originMeters,
+                                                                           Vector3Double direction);
 
 // Fixed position, using S01 ownership. Vacuum has no depth. At the mass center supply an outward direction.
 // A picked SurfaceCrossing already has zero depth and its own material owner.
-[[nodiscard]] std::expected<std::optional<double>, std::string> readRadialDepth(
-    const MatterView& view, const SurfaceReference& reference, Vector3Double positionMeters,
-    Vector3Double centerDirection = {});
+[[nodiscard]] std::expected<std::optional<double>, std::string> readRadialDepth(const MatterView& view,
+                                                                                const SurfaceReference& reference,
+                                                                                Vector3Double positionMeters,
+                                                                                Vector3Double centerDirection = {});
 } // namespace derivean::world

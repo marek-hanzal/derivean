@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ui/planet/fn/PlanetViewport.hpp"
 #include "ui/service/InterfaceFileBackend.hpp"
 #include "ui/service/InterfaceRenderBackend.hpp"
 #include "ui/service/InterfaceSystemBackend.hpp"
@@ -9,7 +10,11 @@
 #include <RmlUi/Core/EventListener.h>
 #include <SDL3/SDL.h>
 
-namespace derivean::application::ui {
+namespace derivean::application {
+class PlanetControl;
+struct PlanetFrame;
+
+namespace ui {
 
 class DiagnosticHud final : public Rml::EventListener {
   public:
@@ -24,6 +29,14 @@ class DiagnosticHud final : public Rml::EventListener {
                                   std::uint32_t height, float displayDensityScale, bool inspectorVisible,
                                   bool localControl);
     void resizeViewport(std::uint32_t width, std::uint32_t height, float displayDensityScale);
+
+    void bindPlanet(PlanetControl& planet) noexcept {
+        planet_ = &planet;
+    }
+
+    // Drawable pixels from the top left. Use this same rectangle for projection, rendering and picking.
+    [[nodiscard]] SDL_Rect planetViewport() const noexcept;
+    void updatePlanet(const PlanetFrame& frame);
     [[nodiscard]] bool renderOverlay(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* target);
     void finishFrameSubmission(bool wasSubmitted) noexcept;
     void handleEvent(const SDL_Event& event);
@@ -50,6 +63,7 @@ class DiagnosticHud final : public Rml::EventListener {
     void showInspector(bool visible);
     void movePointer(float horizontal, float vertical);
 
+    PlanetControl* planet_ = nullptr;
     InterfaceSystemBackend systemBackend_;
     InterfaceFileBackend fileBackend_;
     InterfaceRenderBackend renderBackend_;
@@ -63,4 +77,5 @@ class DiagnosticHud final : public Rml::EventListener {
     float displayDensityScale_ = 1.0f;
 };
 
-} // namespace derivean::application::ui
+} // namespace ui
+} // namespace derivean::application

@@ -1,42 +1,185 @@
 #pragma once
-#include "planet-run/fn/AgeYears.hpp"
-#include "planet-run/schema/RunStatus.hpp"
-#include "work-queue/service/WorkQueue.hpp"
+#include "planet-run/fn/ComputeBoundary.hpp"
 #include <condition_variable>
 #include <mutex>
-#include <optional>
-#include <stop_token>
 #include <thread>
 
 namespace derivean::engine::planetRun {
 using CommandResult = std::expected<void, std::string>;
 
+// Commands and boundary publication share a lock. No calculation, cancellation or join runs under it.
 template <class Model> class RunController final {
   public:
     using State = typename Model::Snapshot;
-    using Result = std::expected<std::shared_ptr<const State>, std::string>;
+    using Result = BoundaryResult<State>;
 
-    explicit RunController(Model model = {});
-    ~RunController();
+    explicit RunController(Model model = {})
+        : model(std::move(model)), worker([this] {
+              work();
+          }) {
+    }
+
+    ~RunController() {
+        {
+            const std::lock_guard lock(mutex);
+            closing = true;
+        }
+        cancellation.request_stop();
+        changed.notify_one();
+        // The last member joins before the model, queue and synchronization objects are destroyed.
+    }
+
     RunController(const RunController&) = delete;
     RunController& operator=(const RunController&) = delete;
 
-    [[nodiscard]] RunStatus<State> read() const;
-    [[nodiscard]] CommandResult start(Configuration configuration);
-    [[nodiscard]] CommandResult advance(std::uint64_t steps);
-    [[nodiscard]] CommandResult runTo(std::uint64_t targetStep);
-    [[nodiscard]] CommandResult pause();
-    [[nodiscard]] CommandResult resume();
-    [[nodiscard]] CommandResult enterDayTime();
-    [[nodiscard]] CommandResult advanceDayTime(simulation::time::ExactSeconds durationSeconds);
+    [[nodiscard]] RunStatus<State> read() const {
+        const std::lock_guard lock(mutex);
+        return status;
+    }
+
+    [[nodiscard]] CommandResult start(Configuration configuration) {
+        if (const auto age = ageYears(configuration.targetStep, configuration.stepCount); !age) {
+            return std::unexpected(age.error());
+        }
+        if (configuration.surfaceRefinements > 2) {
+            return std::unexpected("Unsupported surface refinement. Choose 0, 1 or 2");
+        }
+        std::stop_source replacement;
+        RunStatus<State> next{0, configuration, configuration.targetStep, Phase::initializing, {}, {}};
+        {
+            const std::lock_guard lock(mutex);
+            if (status.runIdentity == std::numeric_limits<std::uint64_t>::max()) {
+                return std::unexpected("Planet run identity exhausted");
+            }
+            next.runIdentity = status.runIdentity + 1;
+            std::swap(status, next);
+            cancellation.swap(replacement);
+            computing = false;
+            entering = false;
+            dayDuration.reset();
+        }
+        replacement.request_stop();
+        changed.notify_one();
+        return {};
+    }
+
+    [[nodiscard]] CommandResult advance(std::uint64_t steps) {
+        const std::lock_guard lock(mutex);
+        if (!status.snapshot) {
+            return std::unexpected("No committed planet");
+        }
+        const auto target = simulation::time::deepTimeTarget(status.snapshot->sample->time, steps);
+        if (!target) {
+            return std::unexpected("Jump requires Deep Time");
+        }
+        return setTarget(*target);
+    }
+
+    [[nodiscard]] CommandResult runTo(std::uint64_t targetStep) {
+        const std::lock_guard lock(mutex);
+        return setTarget(targetStep);
+    }
+
+    [[nodiscard]] CommandResult pause() {
+        const std::lock_guard lock(mutex);
+        if (status.phase != Phase::initializing && status.phase != Phase::running) {
+            return std::unexpected("No active planet calculation to pause");
+        }
+        status.phase = computing || !status.snapshot || entering || dayDuration ? Phase::pauseRequested : Phase::paused;
+        return {};
+    }
+
+    [[nodiscard]] CommandResult resume() {
+        const std::lock_guard lock(mutex);
+        if (status.phase != Phase::failed &&
+            (status.phase != Phase::paused || status.snapshot->sample->time.step >= status.targetStep)) {
+            return std::unexpected("No unfinished request to resume");
+        }
+        schedule();
+        return {};
+    }
+
+    [[nodiscard]] CommandResult enterDayTime() {
+        const std::lock_guard lock(mutex);
+        if (status.phase != Phase::paused || !simulation::time::enterDayTime(status.snapshot->sample->time)) {
+            return std::unexpected("Day Time requires the final paused Deep Time boundary");
+        }
+        entering = true;
+        schedule();
+        return {};
+    }
+
+    [[nodiscard]] CommandResult advanceDayTime(simulation::time::ExactSeconds durationSeconds) {
+        const std::lock_guard lock(mutex);
+        if (status.phase != Phase::paused ||
+            !simulation::time::prepareDayTimeSample(status.snapshot->sample->time, durationSeconds)) {
+            return std::unexpected("A positive duration and a paused Day Time sample are required");
+        }
+        dayDuration = std::move(durationSeconds);
+        schedule();
+        return {};
+    }
+
     CommandResult advanceDayTime(std::floating_point auto) = delete;
 
   private:
-    CommandResult setTarget(std::uint64_t targetStep);
-    void schedule();
-    void work();
-    Result compute(const RunStatus<State>& base, std::stop_token cancellation,
-                   const std::optional<simulation::time::ExactSeconds>& dayDuration, bool entering);
+    CommandResult setTarget(std::uint64_t targetStep) {
+        if (status.phase != Phase::paused && status.phase != Phase::failed) {
+            return std::unexpected("Wait for a paused planet before changing the target");
+        }
+        if (!status.snapshot || status.snapshot->sample->time.mode != simulation::time::TimeMode::DeepTime) {
+            return std::unexpected("A committed Deep Time sample is required");
+        }
+        if (targetStep <= status.snapshot->sample->time.step || targetStep > status.configuration.stepCount) {
+            return std::unexpected("Target must be ahead of the committed step and within the step count");
+        }
+        status.targetStep = targetStep;
+        schedule();
+        return {};
+    }
+
+    void schedule() {
+        status.error.clear();
+        status.phase = status.snapshot ? Phase::running : Phase::initializing;
+        changed.notify_one();
+    }
+
+    void work() {
+        for (;;) {
+            std::unique_lock lock(mutex);
+            changed.wait(lock, [this] {
+                return closing || status.phase == Phase::initializing || status.phase == Phase::running ||
+                       status.phase == Phase::pauseRequested;
+            });
+            if (closing) {
+                return;
+            }
+            computing = true;
+            const auto base = status;
+            const auto token = cancellation.get_token();
+            const auto duration = dayDuration;
+            const auto transition = entering;
+            lock.unlock();
+
+            auto result = computeBoundary(model, queue, base, token, duration, transition);
+            lock.lock();
+            if (!closing && status.runIdentity == base.runIdentity) {
+                computing = false;
+                if (!result) {
+                    status.phase = Phase::failed;
+                    status.error = std::move(result.error());
+                } else {
+                    status.snapshot = std::move(*result);
+                    entering = false;
+                    dayDuration.reset();
+                    const auto reached = status.snapshot->sample->time.step == status.targetStep;
+                    status.phase = reached || status.phase == Phase::pauseRequested ? Phase::paused : Phase::running;
+                }
+            }
+            // Release old or superseded snapshots outside the reader lock.
+            lock.unlock();
+        }
+    }
 
     Model model;
     WorkQueue queue{4};
