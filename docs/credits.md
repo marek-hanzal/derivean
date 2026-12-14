@@ -62,6 +62,10 @@ The [previous implementation and its sources](https://github.com/marek-hanzal/de
 - **Temme, N. M. (2010, online edition accessed 2026).** [Numerical Methods, §3.5(v)](https://dlmf.nist.gov/3.5.v), *NIST Digital Library of Mathematical Functions*, equations 3.5.18–21. Gauss–Legendre nodes and weights for the independent [shape comparison](gravity-graph.md#independent-comparisons) on well-separated volumes.
 - **DeRivean project (2026).** [V5 S05](https://github.com/marek-hanzal/derivean/issues/469), GitHub Issues, two-sphere acceptance case. The controlled positions, probe and prescribed changes belong to the test target.
 
+## Mutual gravity of spatial groups
+
+- **Dehnen, W. (2014).** [A fast multipole method for stellar dynamics](https://arxiv.org/pdf/1405.2255), *Computational Astrophysics and Cosmology* 1, 1. Section 2.2.2, equations 5–10 and appendix A, equations 41, 46–48 and 52. The [gravity tree](gravity-tree.md) uses the dual tree walk, finite support radii and harmonic translations. The tetrahedron integrals, moving centers and integrated error bounds are derived for S01 below the linked contract.
+
 ## Calculation graph
 
 - **Kahn, A. B. (1962).** [Topological sorting of large networks](https://doi.org/10.1145/368996.369025), Communications of the ACM 5(11), 558–562. **Lee, E. A., & Seshia, S. A. (2017).** [Introduction to Embedded Systems, second edition, Appendix B, Algorithm B.1, p. 519](https://ptolemy.berkeley.edu/books/leeseshia/releases/LeeSeshia_DigitalV2_2.pdf#page=539), MIT Press. The ready set and elimination of incoming dependencies in `orderNodes`. DeRivean orders each ready set by operation name and keeps initial iteration dependencies separate from wake routes.
@@ -132,6 +136,11 @@ The [surface inventory estimate and mixture checks](thermal-limits.md) use the f
 
 - **Moon, S., Kim, W.-T., & Ostriker, E. C. (2019).** [A Fast Poisson Solver of Second-order Accuracy for Isolated Systems in Three-dimensional Cartesian and Cylindrical Coordinates](https://doi.org/10.3847/1538-4365/ab09e9), *The Astrophysical Journal Supplement Series* 241, 24. [§1, equations 1–2 and the definition immediately below equation 2](https://arxiv.org/pdf/1902.08369#page=1). The open boundary and continuous Green’s function give the linear sum over finite volumes in [the field query](gravity.md#point-query). The grid solver is outside this calculation.
 - **Mullen, P. D., Hanawa, T., & Gammie, C. F. (2021).** [An Extension of the Athena++ Framework for Fully Conservative Self-gravitating Hydrodynamics](https://doi.org/10.3847/1538-4365/abcfbd), *The Astrophysical Journal Supplement Series* 252, 30. [§2.1, equations 3, 6 and 11](https://arxiv.org/pdf/2012.01340#page=3). Force density, acceleration sign and the factor of one half in [the system energy](gravity.md#mechanical-results). No hydrodynamic update is applied here.
+
+## Crossing slender volumes
+
+- **Hänninen, I., Taskinen, M., & Sarvas, J. (2006).** [Singularity Subtraction Integral Formulae for Surface Integral Equations with RWG, Rooftop and Hybrid Basis Functions](https://aaltodoc.aalto.fi/bitstreams/beab44f6-70f5-4e8b-867f-f427c99dadd6/download#page=13), *Progress In Electromagnetics Research* 63, 243–278, equations 40, 47, 63 and Appendix B.1. The inverse-distance line integral and polygon surface reduction apply to the parallelogram of separation vectors in [filament integration](../@simulation/src/gravity-slender/fn/FilamentInteraction.hpp). Our signed height points from the origin towards the polygon. The gravitational moments follow by mixed differentiation of distance.
+- **Maddock, J., and Boost.Math contributors (2015–2026).** [Gauss–Legendre quadrature](https://www.boost.org/doc/libs/latest/libs/math/doc/html/math_toolkit/gauss.html), Boost.Math 1.92.0, “Choosing the number of points” and [gauss.hpp](https://github.com/boostorg/math/blob/boost-1.92.0/include/boost/math/quadrature/gauss.hpp). Nonnegative abscissae and weights for the [remaining four integrals](../@simulation/src/gravity-slender/fn/FilamentQuadrature.hpp), using the [NIST rule](#gravity-across-a-prescribed-displacement).
 
 ## Physical constants and blackbody color
 
