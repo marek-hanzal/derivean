@@ -68,7 +68,7 @@ PlanetControl::Result PlanetControl::setView(engine::planetView::View view) {
         return std::unexpected("No planet available.");
     }
     engine::planetView::adjustSectionZoom(planetSource(*status.snapshot), view_, view);
-    auto frame = buildFrame(std::move(status), view, viewport(), inspectorVisible_);
+    auto frame = buildFrame(std::move(status), view, viewport(), inspectorVisible_ && !helpVisible_);
     if (!frame) {
         return std::unexpected(frame.error());
     }
@@ -78,7 +78,8 @@ PlanetControl::Result PlanetControl::setView(engine::planetView::View view) {
 }
 
 bool PlanetControl::needsRedraw() const {
-    return !submitted_ || prepared_ != submitted_ || !sameStatus(submitted_->status, read());
+    // The setup form hides the timeline and the entire globe. Closing it is a redraw event.
+    return !submitted_ || prepared_ != submitted_ || (planetVisible_ && !sameStatus(submitted_->status, read()));
 }
 
 std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare() {
@@ -86,7 +87,7 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare() {
     if (prepared_ && sameStatus(prepared_->status, status)) {
         return prepared_;
     }
-    auto frame = buildFrame(std::move(status), view_, viewport(), inspectorVisible_);
+    auto frame = buildFrame(std::move(status), view_, viewport(), inspectorVisible_ && !helpVisible_);
     if (frame) {
         prepared_ = *frame;
     }

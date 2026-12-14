@@ -7,7 +7,10 @@ namespace derivean::application {
 namespace {
 
 bool prepareScene(DesktopScene& scene, ui::DiagnosticHud& desktop, float density) {
-    scene.planet.resizeViewport(desktop.widthPixels(), desktop.heightPixels(), density);
+    // A replacement run closes the guide when updatePlanet consumes the new identity.
+    const auto previousRun = scene.prepared ? scene.prepared->status.runIdentity : 0;
+    const bool guide = desktop.helpVisible() && scene.planet.read().runIdentity == previousRun;
+    scene.planet.resizeViewport(desktop.widthPixels(), desktop.heightPixels(), density, guide);
     auto candidate = scene.planet.prepare();
     if (!candidate) {
         return SDL_SetError("Could not project planet: %s", candidate.error().c_str());
@@ -17,8 +20,8 @@ bool prepareScene(DesktopScene& scene, ui::DiagnosticHud& desktop, float density
     }
     const auto& frame = **candidate;
     if (frame.projection) {
-        auto surface = render::prepareGlobe(planetSource(*frame.status.snapshot), *frame.projection,
-                                            desktop.planetViewport(), frame.view.daylight, density, scene.cache);
+        auto surface = render::prepareGlobe(planetSource(*frame.status.snapshot), *frame.projection, frame.viewport,
+                                            frame.view.daylight, density, scene.cache);
         if (!surface) {
             return SDL_SetError("Could not prepare globe: %s", surface.error().c_str());
         }
@@ -99,7 +102,8 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
         SDL_CancelGPUCommandBuffer(commands);
         return DesktopFrameResult::Failed;
     }
-    const bool planetDrawn = !scene || !scene->surface ||
+    const bool visible = !desktop.setupVisible();
+    const bool planetDrawn = !visible || !scene || !scene->surface ||
                              render::drawGlobe(graphicsDevice, commands, screen, width, height, *scene->surface);
     const bool drawn = planetDrawn && desktop.renderOverlay(commands, screen);
     auto outcome = drawn ? DesktopFrameResult::Complete : DesktopFrameResult::Retry;
@@ -115,11 +119,13 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
     if (outcome == DesktopFrameResult::Complete) {
         FrameIdentity identity{desktop.inspectorVisible()};
         if (scene) {
-            identity.planet = scene->prepared;
-            if (scene->surface) {
-                identity.viewport = scene->surface->viewport;
+            scene->planet.publish(scene->prepared, visible);
+            if (visible) {
+                identity.planet = scene->prepared;
+                if (scene->surface) {
+                    identity.viewport = scene->surface->viewport;
+                }
             }
-            scene->planet.publish(scene->prepared);
         }
         frame.publish(std::move(identity));
     }
