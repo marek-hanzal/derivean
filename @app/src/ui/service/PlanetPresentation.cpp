@@ -73,10 +73,13 @@ void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame) {
     }
     element(document, "runTo").SetClass("inactive", !canAdvance && !failed);
     label(document, "hint",
-          !time                ? "Preparing the first complete state"
-          : frame.localTerrain ? "Click a voxel   /   Shift + drag to pan"
-          : frame.view.section ? "Click to sample   /   L  Layer   /   S  Surface"
-                               : "Drag to rotate   /   Scroll to zoom   /   Click to inspect");
+          !time ? "Preparing the first complete state"
+          : frame.localTerrain && frame.localTerrain->flight
+              ? "WASD  Fly   /   E Q  Up and down   /   Hold right button to look"
+          : frame.localTerrain   ? "Click a voxel   /   Shift + drag to pan"
+          : frame.view.selection ? "F  Fly   /   V  Local terrain   /   Click to inspect"
+          : frame.view.section   ? "Click to sample   /   L  Layer   /   S  Surface"
+                                 : "Drag to rotate   /   Scroll to zoom   /   Click to inspect");
 }
 } // namespace
 
