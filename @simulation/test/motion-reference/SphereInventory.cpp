@@ -2,6 +2,7 @@
 #include "hydrostatic-geometry/fn/ShellSurface.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "motion-reference/Compare.hpp"
 #include "motion-reference/ReferenceGas.hpp"
 #include "motion-reference/SphereConditions.hpp"
 #include <stdexcept>
@@ -82,6 +83,8 @@ world::MatterView initialSphere(const SphereInventory& inventory) {
     if (!sphere) {
         throw std::runtime_error("Initial motion reference sphere: " + sphere.error());
     }
+    compare("initial sphere mass", world::componentMassKilograms((*sphere)->fields->components), massKilograms,
+            1e-14 * massKilograms, "kg");
     return *sphere;
 }
 } // namespace derivean::simulation::test::motionReference
