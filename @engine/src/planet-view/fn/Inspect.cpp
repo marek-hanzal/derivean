@@ -1,0 +1,82 @@
+#include "gravity/fn/Gravity.hpp"
+#include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter-query/fn/ReadMatter.hpp"
+#include "planet-view/fn/PlanetView.hpp"
+#include "planet-view/fn/PointValues.hpp"
+#include "surface-height/fn/SurfaceHeight.hpp"
+#include <algorithm>
+
+namespace derivean::engine::planetView {
+namespace {
+std::expected<void, std::string> readSite(const Source& source, const Selection& selection, Reading& result) {
+    if (selection.surfaceRay) {
+        const auto& ray = *selection.surfaceRay;
+        auto surface = world::readSurfaceRay(source.matter, ray.originMeters, ray.direction);
+        if (!surface) {
+            return std::unexpected(surface.error());
+        }
+        result.crossings = std::move(surface->crossings);
+        // Only the same crossing can supply a one-sided reading. The rounded XYZ may be just outside S01.
+        const auto hit =
+            std::ranges::find(result.crossings, selection.positionMeters, &world::SurfaceCrossing::positionMeters);
+        if (hit != result.crossings.end()) {
+            result.material = world::pointProperties(*source.matter->fields, hit->point);
+            result.depthMeters = 0;
+            return {};
+        }
+    }
+    const auto point = world::readPosition(source.matter, selection.positionMeters);
+    if (!point) {
+        return std::unexpected(point.error());
+    }
+    if (point->material) {
+        auto depth = world::readRadialDepth(source.matter, source.reference, selection.positionMeters,
+                                            selection.centerDirection);
+        if (!depth) {
+            return std::unexpected(depth.error());
+        }
+        result.material = point->material;
+        result.depthMeters = *depth;
+    }
+    return {};
+}
+} // namespace
+
+std::expected<Reading, std::string> inspect(const Source& source, const Selection& selection) {
+    if (auto valid = validateSource(source); !valid) {
+        return std::unexpected(valid.error());
+    }
+    Reading result{};
+    result.reference = source.reference;
+    result.positionMeters = selection.positionMeters;
+    result.signedHeightMeters = world::signedHeightMeters(result.reference, result.positionMeters);
+    if (!std::isfinite(result.signedHeightMeters)) {
+        return std::unexpected("unrepresentable height at the selected position");
+    }
+    if (auto site = readSite(source, selection, result); !site) {
+        return std::unexpected(site.error());
+    }
+    if (result.material) {
+        const auto point = result.material->point;
+        result.ironMassPercent = pointValue(source, point, Layer::iron);
+        result.meanGravityMetersPerSecondSquared = pointValue(source, point, Layer::gravity);
+        if (!source.material.empty()) {
+            result.state = source.material[point];
+            result.liquidMassPercent = pointValue(source, point, Layer::liquid);
+        }
+    }
+
+    // S05 supports a local probe even outside occupied space. Keep the point and volume supports separate.
+    auto gravity = simulation::gravity::gravityAt(source.mechanics.field, result.positionMeters);
+    if (!gravity) {
+        return std::unexpected(gravity.error());
+    }
+    result.gravity = *gravity;
+    result.gravityMetersPerSecondSquared = world::computeVectorLength(gravity->accelerationMetersPerSecondSquared);
+    if (!std::isfinite(result.gravityMetersPerSecondSquared) ||
+        (result.meanGravityMetersPerSecondSquared && !std::isfinite(*result.meanGravityMetersPerSecondSquared))) {
+        return std::unexpected("gravity magnitude exceeds representable range");
+    }
+    return result;
+}
+} // namespace derivean::engine::planetView
