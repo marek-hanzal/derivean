@@ -82,8 +82,10 @@ the [majority rule](voxel-grid.md). Distant coverage always retains the physical
 The separate local window uses a 1 px entry and 0.75 px exit threshold on the broad
 bound, with a quarter-region dead band for movement. Its 27 regions follow the closest
 visible patch to a point 2 m along the optical axis. Its retention cannot enlarge the
-display request footprint on a second identical view. A raw list of 131,072 addresses
-including duplicates occupies 3 MiB. On overflow `surfaceTileBudgetExceeded` is set and
+display request footprint on a second identical view. The limit is 131,072 distinct
+addresses (3 MiB of payload). Sort and deduplicate at twice that count and again
+before prioritization. This allows up to 3 MiB more for transient duplicate addresses,
+excluding allocator overhead and capacity rounding. On overflow `surfaceTileBudgetExceeded` is set and
 only the complete exterior and separate local window remain requested. Stream limits
 on resident faces, bytes and tiles are independent.
 

@@ -12,9 +12,20 @@ namespace derivean::engine::terrainDetail {
 namespace {
 constexpr double sideMeters = surfaceEdgeVoxels * voxelGrid::VoxelEdgeMeters;
 constexpr double paddingMeters = std::numbers::sqrt3 * voxelGrid::VoxelEdgeMeters;
-// At 24 bytes per address, bound the raw request list (including duplicates) to 3 MiB.
-// The stream separately budgets completed products. Overflow keeps the complete exterior.
-constexpr std::size_t maximumRawRequests = 131072;
+// Retain up to 3 MiB of distinct addresses. A second 3 MiB of scratch gives every
+// successful compaction room for at least one full batch, even at the distinct limit.
+constexpr std::size_t maximumDistinctTiles = 131072;
+
+void compact(Selection& selection) {
+    auto& tiles = selection.surfaceTiles;
+    std::ranges::sort(tiles);
+    tiles.erase(std::unique(tiles.begin(), tiles.end()), tiles.end());
+    if (tiles.size() > maximumDistinctTiles) {
+        selection.surfaceTileBudgetExceeded = true;
+        tiles.clear();
+    }
+}
+
 using Polygon = std::vector<world::Vector3Double>;
 
 world::Vector3Double relativeCenter(voxelGrid::VoxelIndex index, world::Vector3Double eyeMeters) {
@@ -91,24 +102,23 @@ void requestSurfaceTiles(Selection& selection, const Visibility& view, std::span
                 if (!resolvable(view, lower)) {
                     continue;
                 }
-                if (selection.surfaceTiles.size() == maximumRawRequests) {
-                    selection.surfaceTileBudgetExceeded = true;
-                    selection.surfaceTiles.clear();
-                    return;
-                }
                 selection.surfaceTiles.push_back(lower);
+                if (selection.surfaceTiles.size() == 2 * maximumDistinctTiles) {
+                    compact(selection);
+                    if (selection.surfaceTileBudgetExceeded) {
+                        return;
+                    }
+                }
             }
         }
     }
 }
 
 void prioritizeTiles(Selection& selection, world::Vector3Double eyeMeters) {
-    auto& tiles = selection.surfaceTiles;
-    std::ranges::sort(tiles);
-    tiles.erase(std::unique(tiles.begin(), tiles.end()), tiles.end());
+    compact(selection);
     const auto priority = [eyeMeters](voxelGrid::VoxelIndex index) {
         return std::pair{world::computeVectorLengthSquared(relativeCenter(index, eyeMeters)), index};
     };
-    std::ranges::sort(tiles, {}, priority);
+    std::ranges::sort(selection.surfaceTiles, {}, priority);
 }
 } // namespace derivean::engine::terrainDetail

@@ -33,6 +33,33 @@ void checkImageCorners() {
     require(selection.surfaceTiles == repeated.surfaceTiles, "stationary selection expanded on the second frame");
 }
 
+void checkPartitioning() {
+    // At 448 m the 2x view resolves a vertical or horizontal voxel edge. On the aligned
+    // top plane both adjacent tile layers are candidates for the same physical patch.
+    const auto select = [](unsigned strips, double zoom) {
+        ControlPoints terrain;
+        const double width = 256. / strips;
+        for (unsigned index = 0; index < strips; ++index) {
+            const auto left = -128 + index * width;
+            addBox(terrain, {left, -128, -0.125}, {left + width, 128, 0});
+        }
+        const auto coverage = checked(terrainDetail::buildCoverage(makeSource(terrain, 1)));
+        auto view = checked(camera::projectFlight({{0, 0, 448}, {1, 0, 0}, {0, 0, 1}, -std::numbers::pi / 2},
+                                                  coverage.source.revision, {0, 0, 3456, 2168}));
+        view.tangentHalfVertical /= zoom;
+        return checked(terrainDetail::selectDetail(coverage, view));
+    };
+    for (double zoom : {1., 2.}) {
+        const auto complete = select(1, zoom);
+        const auto split = select(256, zoom);
+        std::printf("S10c | 448 m zoom %.0f | whole %zu split %zu overflow %d\n", zoom, complete.surfaceTiles.size(),
+                    split.surfaceTiles.size(), split.surfaceTileBudgetExceeded);
+        require(!complete.surfaceTileBudgetExceeded && !split.surfaceTileBudgetExceeded &&
+                    complete.surfaceTiles == split.surfaceTiles && complete.surfaceTiles.empty() == (zoom == 1),
+                "partitioning identical matter changed tile demand or priority");
+    }
+}
+
 void checkRequestLimit() {
     ControlPoints terrain;
     addBox(terrain, {-2048, -2048, -1}, {2048, 2048, 0});
@@ -48,6 +75,7 @@ void checkRequestLimit() {
 
 void checkSelection() {
     checkImageCorners();
+    checkPartitioning();
     checkRequestLimit();
     ControlPoints terrain;
     addBox(terrain, {-4, -4, -1}, {4, 4, 0});
