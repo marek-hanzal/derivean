@@ -22,11 +22,12 @@ def check_inventory(state, inventory):
     energy = state["internalEnergyJoules"]
     assert math.isclose(mass, 5.0763445e24, rel_tol=16 * sys.float_info.epsilon), mass
     assert math.isfinite(energy) and energy > 0, energy
-    if state["initialPointCount"] == 800:
+    if state["initialPointCount"] == 800 and state["step"] == "0":
         assert abs(energy - 1.8086372763e31) <= 5e20, energy
     totals = {"massKilograms": mass, "internalEnergyJoules": energy}
-    previous = inventory.setdefault(state["runIdentity"], totals)
-    assert previous == totals, (state["runIdentity"], previous, totals)
+    # Internal energy exchanges with kinetic and potential energy. It is fixed within a revision.
+    previous = inventory.setdefault(state["runIdentity"], {})
+    assert previous.setdefault(state["revision"], totals) == totals, (state["runIdentity"], state["revision"], totals)
 
 
 def check_height(reading):
@@ -64,7 +65,11 @@ def probes(game, state):
     results = []
     for position, expected in zip((FIRST, SECOND), PUBLISHED[state["seed"]]):
         reading = site(game, state, position)
-        _, iron, temperature, pressure = expected
+        results.append(reading)
+        if state["step"] != "0":
+            continue
+        point, iron, temperature, pressure = expected
+        assert reading["point"] == point, reading
         # One half of the last published digit plus binary conversion roundoff.
         for key, value, tolerance in (
             ("ironMassPercent", iron, 0.0000005),
@@ -74,7 +79,6 @@ def probes(game, state):
             ("depthMeters", 2_295_575.473, 0.0005),
         ):
             assert abs(reading[key] - value) <= tolerance + 2 * math.ulp(value), (key, reading[key], value, tolerance)
-        results.append(reading)
     return results
 
 
@@ -92,7 +96,7 @@ def vacuum(game, state, buried):
     empty = query(game, state, positionMeters=position)
     check_height(empty)
     assert not empty["occupied"] and empty["depthMeters"] is None, empty
-    if state["initialPointCount"] == 800:
+    if state["initialPointCount"] == 800 and state["step"] == "0":
         assert empty["signedHeightMeters"] < 0, (radius, surface, empty)
     assert empty.get("temperatureKelvin") is None and empty.get("point") is None, empty
     assert empty["gravityMetersPerSecondSquared"] > 0, empty

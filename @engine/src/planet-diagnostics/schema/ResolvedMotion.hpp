@@ -3,7 +3,7 @@
 
 namespace derivean::engine::planetDiagnostics {
 // Planetary XYZ, with angular momentum taken about the fixed origin (0, 0, 0) m.
-struct HomogeneousMotion {
+struct ResolvedMotion {
     double kineticEnergyJoules;
     world::Vector3Double angularMomentumKilogramMetersSquaredPerSecond;
 };

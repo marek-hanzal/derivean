@@ -1,6 +1,8 @@
 #pragma once
 #include "gravity/schema/GravitySample.hpp"
 #include "matter/schema/PointProperties.hpp"
+#include "planet-motion/schema/MotionAcceleration.hpp"
+#include "planet-view/schema/MaterialObservation.hpp"
 #include "planet-view/schema/NeighborhoodReading.hpp"
 #include "surface-height/schema/SurfaceCrossing.hpp"
 #include "surface-height/schema/SurfaceReference.hpp"
@@ -22,5 +24,10 @@ struct Reading {
     double gravityMetersPerSecondSquared;
     std::vector<world::SurfaceCrossing> crossings;
     std::vector<NeighborhoodReading> neighborhoods;
+    // Endpoint accelerations belong to the owning volume. The velocity samples the selected S01 trace.
+    std::optional<simulation::motion::MotionAcceleration> acceleration{};
+    std::optional<world::Vector3Double> resultantMetersPerSecondSquared{};
+    std::optional<world::Vector3Double> velocityMetersPerSecond{};
+    std::optional<MaterialObservation> trackedMaterial{};
 };
 } // namespace derivean::engine::planetView

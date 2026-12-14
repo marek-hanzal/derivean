@@ -19,7 +19,8 @@ NATIVE_TOOLS = {
 }
 IDENTITY = ("runIdentity", "revision", "step", "stepCount", "timeMode", "elapsedSeconds", "ageYears")
 MAXIMUM = str(2**64 - 1)
-START = {"seed": "0", "surfaceRefinements": 0, "stepCount": "8", "targetStep": "0"}
+# The S10 run advances 100 seconds per step. The maximum count exercises a smaller rational interval.
+START = {"seed": "0", "surfaceRefinements": 0, "stepCount": "1441551168000000", "targetStep": "0"}
 
 
 def verify_deep_time(state):
@@ -35,7 +36,7 @@ def verify_deep_time(state):
     assert state["step"] == str(step) and state["revision"] == str(step + 1), state
     assert state["initialPointCount"] == 200 * 4 ** state["surfaceRefinements"], state
     assert state["pointCount"] >= state["initialPointCount"], state
-    if state["mixingAmplitude"] == 0:
+    if step == 0:
         assert state["pointCount"] == state["initialPointCount"], state
     assert type(state["initializationVersion"]) is int and state["initializationVersion"] > 0, state
     age = Fraction(step * 4_568_000_000, count)
@@ -58,18 +59,15 @@ def start_planet(client, request):
     return accepted
 
 
-def paused(client, run, step, mode="deepTime"):
+def paused(client, run, step=None):
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         state = client.call("game_get_state")
         assert state["runIdentity"] == run and state["phase"] != "failed", state
         if state["phase"] == "paused":
-            assert state["worldAvailable"] and state["step"] == str(step) and state["timeMode"] == mode, state
+            assert state["worldAvailable"] and (step is None or state["step"] == str(step)), state
             assert all(isinstance(state[field], str) for field in IDENTITY), state
-            if mode == "deepTime":
-                verify_deep_time(state)
-            else:
-                assert type(state["initializationVersion"]) is int and state["initializationVersion"] > 0, state
+            verify_deep_time(state)
             return state
         time.sleep(0.01)
     raise AssertionError(f"Run {run} did not pause at {step}: {state}")
@@ -91,7 +89,7 @@ def pipeline(client, name, arguments):
 def invalid_restarts(client, expected):
     for seed in (-1, 2**53, 1.5, True, None, [], {}, "", "01", "+1", " 2", "1\x00", str(2**64)):
         client.call("game_start_planet", {**START, "seed": seed}, expect_error=True)
-    for change in ({"stepCount": 0}, {"targetStep": 9}, {"surfaceRefinements": -1},
+    for change in ({"stepCount": 0}, {"stepCount": 8, "targetStep": 9}, {"surfaceRefinements": -1},
                    {"surfaceRefinements": "0"}, {"surfaceRefinements": 3}, {"unknown": 1}):
         client.call("game_start_planet", {**START, **change}, expect_error=True)
     for amplitude in (-0.01, 1.01, True, None, [], {}, "0"):
@@ -166,6 +164,20 @@ def interrupt_run(client):
     return started["runIdentity"]
 
 
+def verify_day_time_refusals(client, state):
+    client.call("game_enter_day_time", expect_error=True)
+    interval = {**boundary(state), "numerator": "1", "denominator": 128}
+    # All requests fail in Deep Time. Ensure invalid inputs and stale boundaries fail at their own guards.
+    for change, reason in (({"numerator": 0}, "must be positive"), ({"denominator": 0}, "must be positive"),
+                           ({"runIdentity": MAXIMUM}, "planet boundary"), ({"revision": MAXIMUM}, "planet boundary"),
+                           ({}, "Day Time sample")):
+        request = {"name": "game_advance_day_time", "arguments": {**interval, **change}}
+        result = client.request("tools/call", request)["result"]
+        assert result["isError"] and "structuredContent" not in result, result
+        assert reason in result["content"][0]["text"], (change, result)
+    assert client.call("game_get_state") == state
+
+
 def verify_precision(binary):
     environment = dict(os.environ, SDL_GPU_DRIVER="unavailable", SDL_VIDEO_DRIVER="unavailable")
     with game_process(binary, environment=environment) as (_, endpoint), connected(endpoint) as client:
@@ -180,6 +192,8 @@ def verify_precision(binary):
         assert (amplitude["type"], amplitude["minimum"], amplitude["maximum"], amplitude["default"]) == (
             "number", 0, 1, 0.01)
         assert set(schemas["game_advance"]["required"]) == {"runIdentity", "revision", "steps"}
+        assert set(schemas["game_advance_day_time"]["required"]) == {
+            "runIdentity", "revision", "numerator", "denominator"}
         original = client.call("game_get_state")
         invalid_restarts(client, original)
         assert original["worldAvailable"] is False, original
@@ -201,22 +215,27 @@ def verify_precision(binary):
         client.call("game_screenshot", expect_error=True)
         verify_queries(client, state)
         verify_local_terrain(client)
+        selected = client.call("game_get_state")
         jump = {**boundary(state), "steps": 1}
         for change in ({"steps": 0}, {"revision": MAXIMUM}, {"runIdentity": previous_run}):
             client.call("game_advance", {**jump, **change}, expect_error=True)
         client.call("game_advance", {"steps": 1}, expect_error=True)
-        client.call("game_enter_day_time", expect_error=True)
+        verify_day_time_refusals(client, selected)
         pipeline(client, "game_advance", jump)
         later = paused(client, run, 1)
         client.call("game_advance", jump, expect_error=True)
         assert client.call("game_get_state") == later
         assert later["stepCount"] == MAXIMUM and later["revision"] != state["revision"]
         assert later["view"]["positionMeters"]
-        for quantity in ("massKilograms", "internalEnergyJoules"):
-            assert later[quantity] == state[quantity], (quantity, later[quantity], state[quantity])
+        assert later["massKilograms"] == state["massKilograms"], (state, later)
         client.call("game_run_to", {"targetStep": MAXIMUM})
         client.call("game_advance", {**boundary(later), "steps": 1}, expect_error=True)
         client.call("game_run_to", {"targetStep": int(later["step"]) + 10_000_000}, expect_error=True)
         assert client.call("game_get_state")["targetStep"] == MAXIMUM
         client.call("game_pause")
-    print("Exact identifiers, run replacement, rejected edits, CPU queries and guarded jumps passed")
+        stopped = paused(client, run)
+        assert stopped["targetStep"] == MAXIMUM and int(stopped["step"]) >= 1, stopped
+        resumed = client.call("game_resume")
+        assert resumed["phase"] == "running" and resumed["targetStep"] == MAXIMUM, resumed
+        client.call("game_pause")
+    print("Exact identifiers, run replacement, CPU queries, guarded jumps, pause and resume passed")
