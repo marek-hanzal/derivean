@@ -1,6 +1,7 @@
 #pragma once
 
 #include "device/schema/ShaderLoadSpecification.hpp"
+#include "voxel-render/service/VoxelTerrainResources.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
@@ -41,6 +42,10 @@ class GraphicsDevice {
     SDL_GPUTexture* createTextureRgba8(const std::uint8_t* pixelData, std::uint32_t widthPixels,
                                        std::uint32_t heightPixels) const;
 
+    [[nodiscard]] VoxelTerrainResources& voxelTerrainResources() noexcept {
+        return voxelTerrainResources_;
+    }
+
     SDL_GPUDevice* deviceHandle() const noexcept {
         return gpuDevice_;
     }
@@ -70,6 +75,7 @@ class GraphicsDevice {
     }
 
   private:
+    VoxelTerrainResources voxelTerrainResources_;
     SDL_Window* window_ = nullptr;
     SDL_GPUDevice* gpuDevice_ = nullptr;
     SDL_GPUTextureFormat swapchainFormat_ = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;

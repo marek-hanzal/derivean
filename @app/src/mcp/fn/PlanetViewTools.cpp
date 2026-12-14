@@ -47,8 +47,8 @@ PlanetControl::Result editSection(inspection::View& view, const inspection::Sour
 } // namespace
 
 PlanetControl::Result editPlanetView(PlanetControl& planet, const nlohmann::json& arguments) {
-    if (arguments.empty()) {
-        return std::unexpected("Provide at least one view property.");
+    if (planet.localTerrainActive()) {
+        return std::unexpected("Return to the globe or cut to edit that view, or use game_set_local_view.");
     }
     const auto status = planet.read();
     if (!status.snapshot) {
@@ -94,6 +94,9 @@ PlanetControl::Result editPlanetView(PlanetControl& planet, const nlohmann::json
 }
 
 std::expected<nlohmann::json, std::string> queryPlanet(const PlanetControl& planet, const nlohmann::json& arguments) {
+    if (planet.localTerrainActive() && !arguments.contains("positionMeters")) {
+        return std::unexpected("Use game_query_local for the local viewport, or give a fixed positionMeters.");
+    }
     const auto status = planet.read();
     if (!status.snapshot) {
         return std::unexpected("There is no planet available to query.");
