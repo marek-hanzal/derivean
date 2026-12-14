@@ -30,12 +30,13 @@ def continue_planet(game, state, archives, route, sites):
     day = wait_for(game, game.call("game_enter_day_time"))
     sample(day, day_seconds=0)
     assert day["runIdentity"] == state["runIdentity"], (day, state)
+    day_entry = retain(game, archives, f"{route}-day-entry", day)
     day_visits = visit_sites(game, day, sites, day_seconds=0) if sites else {}
     later = wait_for(game, game.call("game_advance_day_time", **origin(day), numerator="1", denominator="128"))
     sample(later, day_seconds=Fraction(1, 128))
     assert later["runIdentity"] == day["runIdentity"] and int(later["revision"]) == int(day["revision"]) + 1, later
     next_day_time = retain(game, archives, f"{route}-next-day", later)
-    return {"next-deep": next_deep_time, "next-day": next_day_time}, day_visits
+    return {"next-deep": next_deep_time, "day-entry": day_entry, "next-day": next_day_time}, day_visits
 
 
 def verify_pair(binary, directory, seed, refinement, archives, window):
@@ -45,6 +46,7 @@ def verify_pair(binary, directory, seed, refinement, archives, window):
     results = {}
     with observe(binary, directory / "control", render=False, **required) as control:
         control_state = start(control, **settings)
+        assert control_state["pointCount"] > control_state["initialPointCount"], control_state
         visit_archive = retain(control, archives, "control-visit", control_state)
         control_archives, _ = continue_planet(control, control_state, archives, "control", ())
         control_archives["visit"] = visit_archive
@@ -54,17 +56,26 @@ def verify_pair(binary, directory, seed, refinement, archives, window):
     expected_day = None
     writer_state = None
     writer_process = None
-    routes = (("forward", SITES), ("reverse", tuple(reversed(SITES))), ("restart", SITES))
+    reverse_sites = tuple(reversed(SITES))
+    routes = (("forward", SITES), ("reverse", reverse_sites), ("restart", reverse_sites))
     for route, sites in routes:
         with observe(binary, directory / route, window=window, **required) as game:
             if route == "restart":
                 assert game.metrics["instance"] != writer_process, (game.metrics, writer_process)
-                state, timing = load(game, archives.slots["forward-visit"], writer_state)
+                state, timing = load(game, archives.slots["forward-mid-route"], writer_state)
                 game.metrics["load"] = timing
-                assert "localTerrain" not in state, state
+                restored = retain(game, archives, "restart-loaded", state)
+                compare("restart/loaded", control_archives["visit"], restored)
             else:
                 state = start(game, **settings)
-            visits = visit_sites(game, state, sites)
+            if route == "forward":
+                visits = visit_sites(game, state, sites[:1])
+                midpoint = retain(game, archives, "forward-mid-route", state)
+                compare("forward/mid-route", control_archives["visit"], midpoint)
+                writer_state, writer_process = state, game.metrics["instance"]
+                visits.update(visit_sites(game, state, sites[1:]))
+            else:
+                visits = visit_sites(game, state, sites)
             visit_archive = retain(game, archives, f"{route}-visit", state)
             compare(f"{route}/visit", control_archives["visit"], visit_archive)
             continuation, day_visits = continue_planet(game, state, archives, route, sites)
@@ -72,7 +83,6 @@ def verify_pair(binary, directory, seed, refinement, archives, window):
                 compare(f"{route}/{boundary}", control_archives[boundary], payload)
             if route == "forward":
                 expected_visits, expected_day = visits, day_visits
-                writer_state, writer_process = state, game.metrics["instance"]
             else:
                 match(f"{route}/deep-time", visits, expected_visits)
                 match(f"{route}/day-time", day_visits, expected_day)
