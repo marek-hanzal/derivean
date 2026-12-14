@@ -61,8 +61,9 @@ The driver, decoder and CPU reference are separate processes.
 
 ## What the observations check
 
-All runs have four radial shells. Compare [exact sample times](intervals.md#deep-time-and-day-time)
-within a run by its identity and committed revision. For eight steps the
+All runs use four radial shells and [mixing version 1](seeded-checks.md).
+Compare [exact sample times](intervals.md#deep-time-and-day-time) within a
+run by its identity and committed revision. For eight steps the
 selected boundaries carry these exact Julian ages.
 
 | Step | 0 | 2 | 3 | 5 | 6 | 7 | 8 |
@@ -73,11 +74,15 @@ selected boundaries carry these exact Julian ages.
   zero, advances by two, turns the camera to the far side and picks the
   viewport center. It selects a depth of 1,000,000 m. It measures the
   horizontal span between (0.39, 0.5) and (0.61, 0.5) in a pressure cut
-  at 1.125× zoom, then turns the cut by 0.36 rad and returns to unit zoom.
+  at 1.125× zoom, returns to unit zoom, then turns the cut by 0.36 rad.
   The change in length and angle checks the actual projection independently
   of camera metadata. Subtracting the two points cancels any translation
-  during zoom. Follow the same pressure reading on steps 2, 3 and 5. Replaying a
-  consumed relative command must fail. An absolute request reaches 6.
+  during zoom. Query the enlarged frame's marker at the same normalized
+  coordinates in all three views. It must keep its volume and pressure.
+  Allow 64 binary64 units in the last place of the reference radius for
+  [round-trip projection](planet-view.md). Follow this pressure reading
+  on steps 2, 3 and 5. Replaying a consumed relative command must fail.
+  An absolute request reaches 6.
   After one more step, +5 ends at 8 in Deep Time.
 - For seeds 42 and 43 at steps 0 and 5, use the unlit S08 globe camera
   and an iron section through A at unit zoom. [A and B](seeded-display.md#geometry-and-point-queries)
@@ -118,13 +123,16 @@ selected boundaries carry these exact Julian ages.
 
 ## Release observations on macOS arm64
 
-The game and engine test came from commit `a89e95a4`. The two window runs
-used the same game executable as the headless study. The SHA-256 digests were
+The original offscreen and two window runs used commit `a89e95a4`. A
+second offscreen study on `c518050d` includes the enlarged pressure cut.
+The SHA-256 digests identify the actual executables.
 
-| Binary | SHA-256 |
-| --- | --- |
-| Game | `83a706a5ff23b8aee9820162132bd7042309811a821a405104339d879c3b1332` |
-| Engine test | `7cc46f717faf25c21235c257221a985723407888f632635d46cab880d0d49c41` |
+| Revision | Binary | SHA-256 |
+| --- | --- | --- |
+| `a89e95a4` | Game | `83a706a5ff23b8aee9820162132bd7042309811a821a405104339d879c3b1332` |
+| `a89e95a4` | Engine test | `7cc46f717faf25c21235c257221a985723407888f632635d46cab880d0d49c41` |
+| `c518050d` | Game | `2629b493f1c6c8269b249765aacafc805852c19497769a3051898fb00d02d7ea` |
+| `c518050d` | Engine test | `82493150556112d08de8d7fa8f9cfe57af3ce9c726f47fd63c1d1991e1c9f4fc` |
 
 With seed 42, A gave the following readings on step 5 of 8. The 800-volume
 reading also matched the direct CPU measurement at step 0. For all three
@@ -141,31 +149,42 @@ faceted surfaces.
 At 800 volumes, the gap probe above A read −50,001.719 m in vacuum. The far
 surface pick read −35,132.741 m at zero depth. The pressure section then
 kept point 759 at (3093352.486, 4124469.981, 1045089.320) m on revisions
-3, 4 and 6. The 1440 × 900 offscreen and 2880 × 1800 window selections
-agreed. Across the 18 offscreen PNGs and two sets of ten window PNGs, all
-50 sampled pixels matched their predicted channels exactly. Offscreen pixel
-(415, 338) selected volume 338 in both iron sections. Seeds 42 and 43 gave
-(228, 174, 156) and (117, 153, 203) there. Both sampled surface rays stayed
-at (168, 124, 78) with daylight off.
+3, 4 and 6. On `a89e95a4` the 1440 × 900 offscreen and 2880 × 1800 window
+selections agreed. Across its 18 offscreen PNGs and two sets of ten window
+PNGs, all 50 sampled pixels matched their predicted channels exactly.
+On `c518050d` all 24 checks across 19 offscreen PNGs also matched exactly.
+Offscreen pixel (415, 338) selected volume 338 in both iron sections. Seeds
+42 and 43 gave (228, 174, 156) and (117, 153, 203) there. Both sampled
+surface rays stayed at (168, 124, 78) with daylight off.
 
-During the long run the saved frame retained step 42, revision 43. The
-subsequent state had reached step 129 and still described that same frame.
-The independent query read step 143. The pause request at step 156 settled
-on 157. The run resumed and reached at least 169 before replacement.
-All observed whole inventories retained 5.0763445 × 10²⁴ kg and
-1.8086372763179061 × 10³¹ J internal energy.
+At step 2 a separate check on `a89e95a4` missed the selected site by
+657,555.771 m after switching from a 1.125× pressure cut to a full cut
+turned by 0.36 rad. On `c518050d` the marker at (0.5, 0.1369408040)
+retained point 759 and 27.232952 GPa through enlargement, restoration
+and rotation. The largest numerical position difference was 9.39 × 10⁻¹⁰ m.
+This measures camera arithmetic. The site still represents one volume.
 
-| Path | Startup PNG s | Seed 42 to step 0 s | Seed 42 to globe PNG s | Peak resident MB |
-| --- | ---: | ---: | ---: | ---: |
-| Offscreen | 5.437 | 6.629 | 10.132 | 118.13 |
-| Window | 0.300 | 3.315 | 3.438 | 178.08 |
-| Window repeat | 0.301 | 3.235 | 3.398 | 186.45 |
+During the long run on `c518050d` the saved frame retained step 42, revision
+43. The subsequent state had reached step 122 and still described that
+same frame. The independent query read step 136. The pause request at step
+150 settled on 151. The run resumed and reached at least 164 before
+replacement. All observed whole inventories retained 5.0763445 × 10²⁴ kg
+and 1.8086372763179061 × 10³¹ J internal energy.
 
-These single runs shared the machine with other work. The offscreen jumps
-from 0 to 2, 2 to 3 and 3 to 5 took 25.3, 25.3 and 22.8 ms respectively.
-The separate seed 42 control without graphics reached 5 directly in
-3.282 s and peaked at 15.89 MB. A direct start to 5 on 3200 volumes took
-22.24 s. In the first window run the gaps from the previous tool response
+| Revision | Path | Startup PNG s | Seed 42 to step 0 s | Seed 42 to globe PNG s | Peak resident MB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `a89e95a4` | Offscreen | 5.437 | 6.629 | 10.132 | 118.13 |
+| `a89e95a4` | Window | 0.300 | 3.315 | 3.438 | 178.08 |
+| `a89e95a4` | Window repeat | 0.301 | 3.235 | 3.398 | 186.45 |
+| `c518050d` | Offscreen | 0.252 | 3.173 | 3.240 | 118.42 |
+
+These single runs shared the machine with other work. On `c518050d` the
+offscreen jumps from 0 to 2, 2 to 3 and 3 to 5 took 24.9, 24.5 and 25.2 ms
+respectively. The separate seed 42 control without graphics reached 5
+directly in 3.323 s and peaked at 16.14 MB. A direct start to 5 on 3200
+volumes took 21.79 s.
+
+In the first window run the gaps from the previous tool response
 to the far-side and step 3 screenshots reached 13.016 s and 2.929 s.
 A second run timed each call separately. The ten screenshot round trips
 took 103–230 ms, with 125 ms and 230 ms at those two views. The pre-request

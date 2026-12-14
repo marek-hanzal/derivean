@@ -187,16 +187,9 @@ void DiagnosticHud::selectPlace(float horizontal, float vertical) {
     if (!planet_ || !globeAvailable_) {
         return;
     }
-    const auto* displayed = planet_->presented();
-    if (!displayed) {
-        return;
-    }
     // A queued inspector toggle can change the next projection before this click reaches us.
-    const auto viewport = ui::planetViewport(viewportWidthPixels_, viewportHeightPixels_, displayDensityScale_,
-                                             displayed->inspectorVisible);
     const double density = displayDensityScale_;
-    const auto result =
-        planet_->pick((horizontal * density - viewport.x) / viewport.w, (vertical * density - viewport.y) / viewport.h);
+    const auto result = planet_->pickPixel(horizontal * density, vertical * density);
     feedback_ = result ? "" : result.error();
     updateFeedback();
     if (result) {

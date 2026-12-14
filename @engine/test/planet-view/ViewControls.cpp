@@ -2,7 +2,7 @@
 #include "gravity/fn/Gravity.hpp"
 #include "matter/ControlVolumes.hpp"
 #include "planet-run/RunExpectations.hpp"
-#include "planet-view/fn/PlanetView.hpp"
+#include "planet-view/fn/Camera.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include <numbers>
 
@@ -31,6 +31,48 @@ void checkDepthAnchor(const planetView::Source& source) {
                 restored.material->point == original.material.value().point,
             "depth zero failed to restore the one-sided surface reading");
 }
+
+void checkOffsetSection(const planetView::Source& source) {
+    using namespace planetView;
+    constexpr double aspectRatio = 1.6;
+    View view{.latitudeRadians = std::numbers::pi / 2 - 0.25};
+    view.selection = checked(pick(source, view, aspectRatio, 0.53, 0.44));
+    view.section = checked(makeSection(source, view, 0.75));
+    const auto full = view;
+    view.section->zoom = 2;
+    adjustSectionZoom(source, full, view);
+    const auto initial = *view.section;
+    const auto camera = checked(makeCamera(source, view, aspectRatio));
+    require(initial.offsetMeters.vertical > 0, "near-center pick requires a displaced section");
+    const double centerVertical = 0.5 + initial.offsetMeters.vertical / camera.heightMeters;
+    const double centerHorizontal = 0.5 - initial.offsetMeters.horizontal / camera.widthMeters;
+    for (double horizontal : {centerHorizontal, centerHorizontal + 0.0001}) {
+        view.selection = checked(pick(source, view, aspectRatio, horizontal, centerVertical));
+        const auto position = view.selection->positionMeters;
+        for (double turn : {0., std::numbers::pi / 12}) {
+            view.section = checked(makeSection(source, view, initial.angleRadians + turn));
+            if (turn != 0) {
+                require(view.section->right != initial.right || view.section->up != initial.up,
+                        "near-center selection blocked a section turn");
+                view.section = checked(makeSection(source, view, initial.angleRadians));
+            }
+            require(view.section->right == initial.right && view.section->up == initial.up &&
+                        view.section->offsetMeters == initial.offsetMeters &&
+                        checked(inspect(source, *view.selection)).positionMeters == position,
+                    std::format("pick ({}, {}) changed the section or XYZ after turning by {} rad and back", horizontal,
+                                centerVertical, turn));
+        }
+    }
+    const auto offPlane =
+        world::addVectors(source.reference.centerOfMassMeters, world::scaleVector(camera.towardCamera, 1e-7));
+    view.selection = Selection{offPlane};
+    view.section = checked(makeSection(source, view, initial.angleRadians));
+    const auto redirected = checked(makeCamera(source, view, aspectRatio));
+    const auto direction =
+        world::normalizeVector(world::subtractVectors(offPlane, source.reference.centerOfMassMeters));
+    compare(world::computeDotProduct(redirected.towardCamera, direction), 0,
+            "redirected section normal against selected direction", 64 * std::numeric_limits<double>::epsilon());
+}
 } // namespace
 
 void checkViewControls() {
@@ -42,6 +84,7 @@ void checkViewControls() {
         simulation::gravity::assembleGravityField(matter->fields).and_then(simulation::gravity::gravityMechanics));
     const Source source{matter, {}, mechanics, reference};
     checkDepthAnchor(source);
+    checkOffsetSection(source);
     const View view{.latitudeRadians = std::numbers::pi / 2};
     const auto hit = checked(pick(source, view, 1, 0.5, 0.5));
     const auto surface = checked(inspect(source, hit));

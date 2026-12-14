@@ -89,14 +89,18 @@ void DiagnosticHud::updateLayout() {
     stage.SetProperty("top", std::format("{}px", viewport.y));
     stage.SetProperty("width", std::format("{}px", viewport.w));
     stage.SetProperty("height", std::format("{}px", viewport.h));
-    // On square and portrait views keep the scale away from the selectable material.
-    auto& legend = element(document, "legend");
-    auto& owner =
-        inspectorVisible() && viewport.w < 840 * displayDensityScale_ ? element(document, "inspection") : stage;
-    if (legend.GetParentNode() != &owner) {
-        auto* next = &owner == &stage ? &element(document, "feedback") : &element(document, "depthControls");
-        owner.InsertBefore(legend.GetParentNode()->RemoveChild(&legend), next);
-    }
+    // Keep controls clear of the sampled surface when the planet fills a narrow stage.
+    const auto place = [&](const char* identifier, float threshold, const char* before) {
+        auto& control = element(document, identifier);
+        const bool panel = (inspectorVisible() || helpVisible_) && viewport.w < threshold * displayDensityScale_;
+        auto& owner = panel ? element(document, "inspection") : stage;
+        if (control.GetParentNode() != &owner) {
+            auto& next = element(document, panel ? before : "feedback");
+            owner.InsertBefore(control.GetParentNode()->RemoveChild(&control), &next);
+        }
+    };
+    place("navigation", 480, "surfaceControls");
+    place("legend", 840, "depthControls");
     show(document, "actions", interactive_);
     show(document, "setup", setupVisible_);
     show(document, "guide", helpVisible_);
