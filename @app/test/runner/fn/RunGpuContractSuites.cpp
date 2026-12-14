@@ -40,7 +40,10 @@ bool runSelectedGpuContract(const char* selector, const GpuContractContext& cont
         return !name.empty() && name == entry.selector;
     });
     bool passed = false;
-    if (suite == std::end(suites)) {
+    // Keep the high-resolution stream profile out of routine correctness runs.
+    if (name == "flight-terrain-profile") {
+        passed = measureFlightTerrain(context.graphicsDevice);
+    } else if (suite == std::end(suites)) {
         std::fprintf(stderr, "[test-gpu] unknown --only suite: %s\n", selector);
     } else {
         passed = suite->run(context);
