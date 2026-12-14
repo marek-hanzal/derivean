@@ -1,7 +1,11 @@
 #include "refinement-budget/fn/FreezeRefinements.hpp"
 #include "interval/fn/Intervals.hpp"
+#include "interval/schema/LocalCoordinate.hpp"
+#include "interval/schema/PositionIdentity.hpp"
 #include "material-geometry/schema/SpaceBox.hpp"
+#include "refinement-budget/schema/FrozenRefinement.hpp"
 #include "refinement-budget/schema/LocatedRefinement.hpp"
+#include "refinement-budget/schema/RefinementCandidate.hpp"
 #include "refinement-request/fn/RefinementRegion.hpp"
 #include "refinement-request/schema/AccuracyRequest.hpp"
 #include "refinement-request/schema/AccuracyTolerance.hpp"
@@ -9,12 +13,17 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <map>
 #include <optional>
+#include <span>
+#include <string>
 #include <string_view>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 namespace derivean::simulation::refinement {
 namespace {
