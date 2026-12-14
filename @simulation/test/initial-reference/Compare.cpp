@@ -19,7 +19,9 @@ double liquidVolumeFraction(const PhaseProperties& phase) {
            (phase.solidVolumeCubicMetersPerKilogram + phase.liquidVolumeCubicMetersPerKilogram);
 }
 
-const std::array laws{thermodynamics::ironLaw(), thermodynamics::forsteriteLaw()};
+auto componentLaws() {
+    return std::array{thermodynamics::ironLaw(), thermodynamics::forsteriteLaw()};
+}
 
 // Match p and dp/d(q^(2/3)) at both ends. The derivative follows directly from hydrostatic balance.
 double pressureAt(const Profile& profile, double massFraction, double centralVolume) {
@@ -49,12 +51,13 @@ double pressureAt(const Profile& profile, double massFraction, double centralVol
 
 void checkPhases(int& failures, const std::string& label, const thermodynamics::ThermodynamicState& actual,
                  const Point& reference, double tolerance) {
+    constexpr std::array keys{thermodynamics::ironComponent, thermodynamics::forsteriteComponent};
     const auto check = [&](std::size_t index, const PhaseProperties& phase) {
         const auto& component = actual.components.at(index);
         const double mass = component.solidMassKilograms + component.liquidMassKilograms;
         const double volume = component.solidVolumeCubicMeters + component.liquidVolumeCubicMeters;
-        const auto input = std::format("{} component {}", label, laws[index].component);
-        requireSimulationCondition(failures, component.component == laws[index].component, input.c_str());
+        const auto input = std::format("{} component {}", label, keys[index]);
+        requireSimulationCondition(failures, component.component == keys[index], input.c_str());
         requireSimulationNear(failures, input.c_str(), component.liquidMassKilograms / mass, phase.liquidMassFraction,
                               tolerance, "liquid mass fraction");
         requireSimulationNear(failures, input.c_str(), component.liquidVolumeCubicMeters / volume,
@@ -66,6 +69,7 @@ void checkPhases(int& failures, const std::string& label, const thermodynamics::
 
 void compareShells(int& failures, const Path& path, const Profile& coarse, const Profile& fine,
                    const hydrostatic::RadialSolution& solution) {
+    const auto laws = componentLaws();
     const double centralVolume =
         occupiedPoint(path.isentrope, fine.front().pressurePascals).specificVolumeCubicMetersPerKilogram;
     const double coarseVolume =
@@ -103,6 +107,7 @@ void compareShells(int& failures, const Path& path, const Profile& coarse, const
 } // namespace
 
 void checkIsobars(int& failures, const Path& path) {
+    const auto laws = componentLaws();
     const auto& isentrope = path.isentrope;
     const std::array<world::ComponentMass, 2> components{
         {{thermodynamics::ironComponent, isentrope.ironMassFraction},
