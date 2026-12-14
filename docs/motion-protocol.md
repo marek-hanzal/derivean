@@ -71,6 +71,6 @@ inventory and interval unchanged.
 A maximum-size jump checks the capped target at acceptance. The suite interrupts
 the request and starts seed 42 on 800 initial volumes for the orientation and
 local frame controls. It never waits for a traversal of Deep Time. A successful
-transition to Day Time needs a prepared final boundary in a separate replay
-test. These checks cover protocol consistency and published measurements.
+transition to Day Time uses a prepared final boundary in the separate
+[restart control](planet-checks.md#whole-planet-histories). These checks cover protocol consistency and published measurements.
 Validation of the motion law and restart equivalence requires independent controls.
