@@ -33,7 +33,14 @@ LocalTerrainControl::Result LocalTerrainControl::enter(const engine::voxelView::
     if (stream_) {
         stream_->deactivate();
     } else {
-        stream_.emplace();
+        try {
+            stream_.emplace();
+        } catch (const std::exception& failure) {
+            camera_.reset();
+            projection_.reset();
+            visibleRegions_.clear();
+            return std::unexpected(failure.what());
+        }
     }
     ++selectionIdentity_;
     clearRequest();

@@ -6,8 +6,9 @@ The same native tools are available through either bridge, in a window and with
 `content[0].text`. Tool errors have `isError: true`, an explanation and no readings.
 Read `tools/list` on the selected instance. Unsupported keys are errors.
 
-Use unsigned decimal strings without leading zeros for 64-bit inputs. Integer JSON numbers from 0 through
-9007199254740991 are also accepted. All 64-bit outputs are decimal strings.
+Use unsigned decimal strings without leading zeros for 64-bit seeds, identities and time controls.
+Integer JSON numbers from 0 through 9007199254740991 are also accepted for these arguments.
+Local voxel coordinates use signed integers as described below. All 64-bit identifiers are decimal strings.
 Times are exact reduced rational strings such as `"0"`, `"2855000000"` or `"1/128"`.
 Ages are in Julian years. Vectors are arrays in planet X, Y, Z order.
 
@@ -150,12 +151,17 @@ While the local mode is open, use `game_query` with `positionMeters` for a physi
 point reading, or `game_query_local` for a viewport ray. Leave the local mode to
 edit the retained globe or cut with `game_set_view`.
 
-`game_get_state.localTerrain` describes the active request. The `phase` is `pending`,
-`ready`, `stale` or `failed`. Poll for `ready`. Compare `requestedRevision` to the
-`runIdentity` and `revision` of the retained sample. `selectionIdentity` identifies the
-local visit. A captured or presented frame has
-its own `localTerrain` and viewport. Match the `frameNumber` when comparing a visible
-frame with a local query. The headless CPU query can run without a submitted image.
+`game_get_state.localTerrain` describes the active request. A `pending` request awaits
+terrain or appearance. `ready` covers the requested revision. `stale` describes a
+complete publication at an earlier `revision` while `requestedRevision` advances.
+`failed` includes an error. `selectionIdentity` identifies the local visit.
+
+A submitted frame has its own `localTerrain` and viewport. In a window, poll
+`presented.localTerrain` for the expected publication before probing the viewport.
+Match the decimal string `frameNumber` when comparing a screenshot and a local
+query on the same instance. Each submission can advance this number with the same
+physical revision. A headless CPU query uses the retained local publication
+without a submitted frame number.
 
 - `localTerrain` reports `focusMeters`, `spanMeters`, `voxelEdgeMeters` and `daylight`,
   along with `towardLight`, `irradianceWattsPerSquareMeter` and
@@ -177,8 +183,8 @@ frame with a local query. The headless CPU query can run without a submitted ima
   A click stores `localTerrain.selection` and its inspection `localTerrain.reading`
   for the selected voxel. A click into known empty space clears the selection.
 - A selected or requested voxel has `voxel.status` of `unavailable`, `empty` or `occupied`.
-  Occupied voxels have `coordinates`, `exposedFaces`, `volumeContributions` and
-  `exposedContributions`. `texture`, when present, gives the one texture `identifier`,
+  It gives `coordinates` and, within a loaded region, `regionCoordinates`.
+  Occupied voxels have `exposedFaces`, `volumeContributions` and `exposedContributions`. `texture`, when present, gives the one texture `identifier`,
   the source material and the S04 channel values used by the renderer.
 
 Compare the fixed XYZ reading, local projection and collision using the same

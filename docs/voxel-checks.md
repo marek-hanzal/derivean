@@ -1,10 +1,21 @@
 # Verify native voxel visits
 
-Run the production game privately through the [local socket](planet-control.md).
+Run the [visit driver](../@app/test/planet/verify_voxel_visits.py) from a macOS
+checkout with the production game binary and its source commit.
+
+```sh
+python3 -B @app/test/planet/verify_voxel_visits.py \
+  --binary .out/app/derivean --revision HEAD
+```
+
+The driver runs the game privately through the [local socket](planet-control.md).
 Use the [S09a restart isolation](planet-restart.md) for all saves. The test owns
 its application support directory and never opens a player slot. The writer must
 exit before the restart process opens its archive. Save and load preserve the
 physical boundary. Reopen local terrain explicitly from the restored matter.
+Use `--seed 42 --volumes 800` for one run configuration or `--window` to collect
+visible-frame timings with the same route. Results, observations and PNGs stay
+under the directory printed at startup. The test removes its private profiles.
 
 ## Production comparison
 
@@ -20,10 +31,13 @@ its state and check its run, revision, exact clock and view against the query.
   Measure the matter in fixed planet XYZ before and after the visit. Keep that
   S01 reading separate from the voxel picked on the local frame. Record signed
   height, depth, temperature, phase, voxel coordinates, exposed matter, texture,
-  collision and support. In the unlit view require positive emission from
-  exposed hot matter at the reported exposure. An occupied liquid selection can
-  have no support. Independent control bodies cover nontrivial support and the
-  quantitative equality of the rendered and collision surfaces.
+  collision and support. In the unlit view compute the expected pixel from the
+  selected texture's emission and the submitted exposure, then compare the PNG
+  at that screen ray within one 8-bit channel value. Compare the same voxel by
+  signed coordinates, query the empty space at the front of the ray and observe
+  its unavailable status after exit. An occupied liquid selection can have no
+  support. Independent control bodies cover nontrivial support and the quantitative
+  equality of the rendered and collision surfaces.
 - Move the local camera to view the surface from the side. Move across a native
   region boundary and record both region keys. Leave local terrain and require
   the original globe or section to return, including the section axes and center.
@@ -44,14 +58,16 @@ its state and check its run, revision, exact clock and view against the query.
 Record the build commit, binary digest, platform, seed, refinement, physical
 boundary, viewport and route. Keep identical camera commands on the first pass
 and return. Record the observed time from entry to the first ready screenshot,
-the ready-state observation and the separately reported internal times for
-geometry, collision and rendering. Log region and face counts. Sample frame
-times over the camera sweep and keep the raw values. Report peak resident bytes
-per normally exited game process using the S09a OS resource path.
+the ready-state observation and the separately reported internal times for geometry,
+collision, appearance preparation and rendering. Log region and face counts and the
+total native face area. Sample frame times over the three-step camera sweep and keep
+the raw values. Report peak resident bytes per normally exited game process using
+the S09a OS resource path.
 
 Client times include dispatch, the socket round trip and polling delay. The
 screenshot round trip includes image production and transfer of the reply. The
-PNG copy and decode are separate test costs. Report only timings exposed by the
-production path and identify missing measurements. A headless screenshot sweep
-measures the offscreen path, while an interactive frame-time claim requires a
-visible-window run. Record graphics backend and host conditions with results.
+production `frameMilliseconds` measures desktop draw entry through submission,
+before GPU readback, PNG encoding and the socket reply. The PNG copy and decode
+are separate test costs. A headless screenshot sweep measures the offscreen path.
+Use the window run for visible-frame timings and record the backend and host
+conditions with results.
