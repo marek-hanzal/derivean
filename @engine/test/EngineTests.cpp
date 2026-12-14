@@ -6,6 +6,7 @@
 #include "hydrostatic-graph/CheckHydrostaticGraph.hpp"
 #include "initial-planet/CheckInitialPlanet.hpp"
 #include "jolt/service/JoltLibrary.hpp"
+#include "planet-run/CheckPlanetRun.hpp"
 #include "seeded-planet/CheckSeededPlanet.hpp"
 #include "thermodynamic-graph/CheckThermodynamicGraph.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
@@ -49,6 +50,9 @@ bool checkJolt() {
 int main(int argumentCount, char* arguments[]) {
     if (argumentCount > 1) {
         const std::span options(arguments + 1, static_cast<std::size_t>(argumentCount - 1));
+        if (options.size() == 1 && std::string_view(options.front()) == "--planet-controls") {
+            return derivean::engine::test::checkPlanetControls() ? 0 : 1;
+        }
         const bool passed = std::string_view(options.front()).starts_with("--seeded")
                                 ? derivean::engine::test::checkSeededPlanet(options)
                                 : derivean::engine::test::checkInitialPlanet(options);
@@ -79,7 +83,8 @@ int main(int argumentCount, char* arguments[]) {
         std::fprintf(stderr, "S08 controls failed | %s\n", failure.what());
         return 1;
     }
+    const bool planet = derivean::engine::test::checkPlanetControls();
     const bool passed = camera && registration && queue && activation && execution && acceptance && thermodynamics &&
-                        gravity && hydrostatic;
+                        gravity && hydrostatic && planet;
     return passed ? 0 : 1;
 }
