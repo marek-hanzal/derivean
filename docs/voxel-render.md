@@ -153,3 +153,63 @@ a matching intersection along a grazing ray. At such a disagreement the
 foreground exterior can remain visible. Pixels with no native fragment
 retain their true exterior, including subvoxel details. The renderer never
 extends an edge, caps a hole or advances a time sample.
+
+### Native detail outside the collision window
+
+The [page builder](../@render/src/voxel-render/fn/PrepareFlightPages.cpp)
+packs up to eight 4 m display tiles into one 8 m cube with its own local
+origin. Negative indices use floor division. Each cube can hold at most
+64³ distinct exposed cells and fits the 512 × 2048 two-texel atlas even
+with a different material on every cell. Each nonempty page consumes
+16 bytes per face and one 8192-byte row per started group of 256 materials.
+The stream can omit unavailable tiles. Coverage still comes from the
+same committed exterior.
+
+An exposed cell belongs exclusively to the completed native window when
+its index falls inside one of the window's half-open boxes. This exclusion
+works through the middle of a tile. The same source, ready geometry and
+collision snapshot are required for the window. Display tiles supply no
+additional collision data. Cache hits still pass the entire window to
+the page builder, since a page can arrive after the window.
+
+A camera change may retain the same tile identities, exclusions and native
+geometry. A new source revision has to bind its own S04 column, including on
+a motionless eye and unchanged exposure mask. Re-evaluate the appearance,
+then retain the uploaded payload only if the page origin, ordered face
+instances, atlas dimensions and texels are equal. A different run identity
+discards the previous preparation. The device keeps strong references to
+prepared payloads while they are selected. These payloads contain the
+actual draw data and no reference to a planetary snapshot.
+
+### Flight image checks
+
+Build the separate GPU runner with
+`mise -C @app exec -- xmake build -j 3 derivean-gpu-tests` and run
+`.out/app/derivean-gpu-tests --only flight-terrain`. Images are written to
+`.out/app/voxel-terrain/`. The suite uses the production pass on a render
+target and reads the RGB24 result after submission.
+
+* The pole control splits the native window through two separated layers.
+  Compare all pixels against the standalone native draw, change the working
+  origin and test the open passage. Two layers 0.25 m apart at 8192 m test
+  reversed depth with the draw order reversed and no incident light.
+* On the seeded planet, compare five columns of the orbit and horizon
+  against S01 rays. Bisect each edge 26 times. With pixel-centre coverage
+  a single projected edge rounds by at most half a pixel. The extra 0.01
+  pixel in the test covers raster subpixel rounding and ray bisection. The
+  metre error is transverse at the crossing depth. The standoff control
+  also checks S01 along the viewing direction.
+* On a certified inclined plane, compare the native and compact paths at
+  one, two and four pixels per 0.125 m edge on approach and return. Test
+  partial and total exclusion by the collision window. A separate thermal
+  change keeps the same camera and exposed cells.
+* The moving controls provide successive committed inputs outside the game.
+  The reference projects at twice the viewport dimensions, using the same
+  physical geometry. A separate analytic edge projection checks the front
+  location, direction and displacement per committed sample. Readback time
+  includes target allocation, submission, synchronization and download.
+  CPU recording time is the interval spent inside the production draw.
+  Neither number measures isolated GPU execution or swapchain presentation.
+  The 64-body transfer control starts with an empty terrain cache on an
+  initialized device. It separates a repeat, movement of one body and
+  movement of all bodies.
