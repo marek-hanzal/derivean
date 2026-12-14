@@ -1,6 +1,7 @@
 #include "device/fn/UploadDeviceResources.hpp"
 
 #include <cstring>
+#include <limits>
 
 namespace derivean::render::device {
 
@@ -40,17 +41,19 @@ template <typename CopyCallback>
     return submitted;
 }
 
-} // namespace
-
-SDL_GPUTexture* uploadTextureRgba8(SDL_GPUDevice* gpuDevice, const std::uint8_t* pixelData, std::uint32_t widthPixels,
-                                   std::uint32_t heightPixels) noexcept {
-    if (gpuDevice == nullptr || pixelData == nullptr || widthPixels == 0U || heightPixels == 0U) {
+SDL_GPUTexture* uploadSampledTexture(SDL_GPUDevice* gpuDevice, const void* pixelData, std::uint32_t widthPixels,
+                                     std::uint32_t heightPixels, SDL_GPUTextureFormat format,
+                                     std::uint32_t bytesPerPixel) noexcept {
+    constexpr auto maximumBytes = std::numeric_limits<std::uint32_t>::max();
+    if (gpuDevice == nullptr || pixelData == nullptr || widthPixels == 0 || heightPixels == 0 ||
+        widthPixels > maximumBytes / bytesPerPixel / heightPixels) {
+        SDL_SetError("Invalid sampled texture upload");
         return nullptr;
     }
 
     SDL_GPUTextureCreateInfo textureInformation{};
     textureInformation.type = SDL_GPU_TEXTURETYPE_2D;
-    textureInformation.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    textureInformation.format = format;
     textureInformation.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
     textureInformation.width = widthPixels;
     textureInformation.height = heightPixels;
@@ -63,7 +66,7 @@ SDL_GPUTexture* uploadTextureRgba8(SDL_GPUDevice* gpuDevice, const std::uint8_t*
         return nullptr;
     }
 
-    const std::uint32_t byteCount = widthPixels * heightPixels * 4U;
+    const std::uint32_t byteCount = widthPixels * heightPixels * bytesPerPixel;
     const bool uploaded = submitOneShotStagingUpload(
         gpuDevice, pixelData, byteCount, [&](SDL_GPUCopyPass* copyPass, SDL_GPUTransferBuffer* stagingBuffer) noexcept {
             SDL_GPUTextureTransferInfo transferSource{};
@@ -82,6 +85,48 @@ SDL_GPUTexture* uploadTextureRgba8(SDL_GPUDevice* gpuDevice, const std::uint8_t*
         return nullptr;
     }
     return textureHandle;
+}
+
+} // namespace
+
+SDL_GPUTexture* uploadTextureRgba8(SDL_GPUDevice* gpuDevice, const std::uint8_t* pixelData, std::uint32_t widthPixels,
+                                   std::uint32_t heightPixels) noexcept {
+    return uploadSampledTexture(gpuDevice, pixelData, widthPixels, heightPixels, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+                                4);
+}
+
+SDL_GPUTexture* uploadFourChannelFloatTexture(SDL_GPUDevice* gpuDevice, std::span<const float> channels,
+                                              std::uint32_t widthPixels, std::uint32_t heightPixels) noexcept {
+    const auto pixelCount = static_cast<std::uint64_t>(widthPixels) * heightPixels;
+    if (channels.size() % 4 || channels.size() / 4 != pixelCount) {
+        SDL_SetError("Four-channel float texture dimensions differ from its pixel data");
+        return nullptr;
+    }
+    return uploadSampledTexture(gpuDevice, channels.data(), widthPixels, heightPixels,
+                                SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT, 4 * sizeof(float));
+}
+
+SDL_GPUBuffer* uploadVertexBuffer(SDL_GPUDevice* gpuDevice, std::span<const std::byte> bytes) noexcept {
+    if (gpuDevice == nullptr || bytes.empty() || bytes.size() > std::numeric_limits<std::uint32_t>::max()) {
+        SDL_SetError("Invalid vertex buffer upload");
+        return nullptr;
+    }
+    const auto size = static_cast<std::uint32_t>(bytes.size());
+    const SDL_GPUBufferCreateInfo allocation{SDL_GPU_BUFFERUSAGE_VERTEX, size, 0};
+    auto* buffer = SDL_CreateGPUBuffer(gpuDevice, &allocation);
+    if (!buffer) {
+        return nullptr;
+    }
+    if (!submitOneShotStagingUpload(gpuDevice, bytes.data(), size,
+                                    [&](SDL_GPUCopyPass* copyPass, SDL_GPUTransferBuffer* transferBuffer) {
+                                        const SDL_GPUTransferBufferLocation source{transferBuffer, 0};
+                                        const SDL_GPUBufferRegion region{buffer, 0, size};
+                                        SDL_UploadToGPUBuffer(copyPass, &source, &region, false);
+                                    })) {
+        SDL_ReleaseGPUBuffer(gpuDevice, buffer);
+        return nullptr;
+    }
+    return buffer;
 }
 
 } // namespace derivean::render::device
