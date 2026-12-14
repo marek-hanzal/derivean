@@ -24,7 +24,7 @@ class FieldEvidence final {
             Value expected{};
             stream.read(reinterpret_cast<char*>(&expected), sizeof(expected));
             if (!stream) {
-                difference(name, unit, std::format("{}", actual), "missing");
+                difference(std::format("{}{}", name, coordinate), unit, std::format("{}", actual), "missing");
             }
             using Representation = std::array<std::byte, sizeof(Value)>;
             if (std::bit_cast<Representation>(actual) != std::bit_cast<Representation>(expected)) {
