@@ -1,6 +1,6 @@
 #include "CheckSeededPlanet.hpp"
+#include "ObservedQueue.hpp"
 #include "Study.hpp"
-#include "calculation-acceptance/CompletionOrder.hpp"
 #include "initial-planet/CheckColumn.hpp"
 #include "initial-planet/fn/InitializePlanet.hpp"
 #include "planet-run/schema/Configuration.hpp"
@@ -24,25 +24,6 @@ struct Grid {
     // Same S06 resolution budget as the S07 manual graph (docs/hydrostatic-balance.md).
     double forceLimit() const {
         return std::ldexp(1. / 3, -static_cast<int>(refinements));
-    }
-};
-
-struct ObservedQueue {
-    OrderedBatches scheduling;
-    const seededPlanet::Store& store;
-    std::size_t materialBatches = 0;
-
-    void runBatch(std::size_t count, auto&& evaluate) {
-        if (count > 1) {
-            ++materialBatches;
-        }
-        scheduling.runBatch(count, [&](std::size_t point) {
-            if (point == 0 || point + 1 == count) {
-                require(!store.read(), "S08 exposed a partial planet inside an initialization batch");
-            }
-            evaluate(point);
-        });
-        require(!store.read(), "S08 exposed a partial planet before the last check");
     }
 };
 
@@ -75,7 +56,7 @@ Initialization measure(Grid grid, std::size_t threads, Settings settings,
                        CompletionOrder order = CompletionOrder::unrestricted) {
     seededPlanet::Store store;
     WorkQueue workers{threads};
-    ObservedQueue batches{{workers, order}, store};
+    ObservedQueue batches{{workers, order}, store, store.read()};
     const auto label = std::format("seed {} amplitude {:.17g} length {:.17g} m | {} shells refinement {} workers {} {}",
                                    settings.seed, settings.amplitude, settings.lengthMeters, grid.shells,
                                    grid.refinements, threads, order == CompletionOrder::reverse ? "reverse" : "native");
@@ -105,8 +86,10 @@ Initialization measure(Grid grid, std::size_t threads, Settings settings,
     std::printf("S08 v%u %s | %zu points, %.6f s, largest batch %zu, fields %zu bytes, index %zu bytes\n",
                 result->version, label.c_str(), count, elapsed.count(), batches.scheduling.largestBatch,
                 world::materialStorageBytes(fields(*result)), world::indexStorageBytes(*result->sample->matter));
-    require(batches.materialBatches >= 2 && batches.scheduling.largestBatch == count,
-            "S08 did not visit the source and final material with the selected scheduler");
+    batches.check(count);
+    std::printf("S08 batches | S04 %zu and %zu points, gravity %zu before and %zu between, largest %zu pairs\n",
+                batches.materialSizes[0], batches.materialSizes[1], batches.pairCounts[0], batches.pairCounts[1],
+                batches.largestPairBatch);
     inspect(*result, original);
     if (settings.amplitude == 0) {
         checkRest(*result);
