@@ -4,6 +4,7 @@
 #include "Layout.hpp"
 #include "Panel.hpp"
 #include "calculation-acceptance/Expect.hpp"
+#include "hydrostatic-thermal/ThermalInput.hpp"
 #include "hydrostatic/fn/InitializePlanet.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include <chrono>
@@ -16,19 +17,14 @@ using engine::test::compare;
 using engine::test::require;
 using gravity::checked;
 using Clock = std::chrono::steady_clock;
+using simulation::test::hydrostaticReference::Profile;
 
 namespace {
-engine::hydrostatic::Initialization initializeIron(double temperatureKelvin, unsigned refinements) {
-    using namespace simulation::hydrostatic;
+engine::hydrostatic::Initialization initializeIron(Profile profile, unsigned refinements) {
     constexpr auto iron = simulation::thermodynamics::ironComponent;
-    constexpr double massKilograms = 1e22;
     const double limit = refinements == 1 ? 1.0 / 6 : 1.0 / 12;
-    RadialInput input{{{iron, massKilograms}},
-                      {{1, 4, {{iron, 1}}, temperatureKelvin, {}, {}, ShellSpacing::uniformCubeRootMass}},
-                      evaluateMaterial,
-                      4e9,
-                      128,
-                      1e-12};
+    auto input = simulation::test::hydrostaticReference::thermalInput(profile, 4);
+    const double temperatureKelvin = input.layers.front().temperatureKelvin;
     engine::WorkQueue queue{1};
     engine::hydrostatic::Store store;
     auto result =
@@ -91,11 +87,11 @@ void compareBodies(const std::array<Panel, 2>& panels) {
 bool saveHydrostaticReport(const char* destination, unsigned surfaceRefinements) {
     using namespace hydrostatic;
     // Independent stores at time zero. Limit the entire comparison to two workers, including the caller.
-    constexpr std::array temperaturesKelvin{1500., 2400.};
-    std::array<engine::hydrostatic::Initialization, temperaturesKelvin.size()> bodies{};
+    constexpr std::array controls{Profile::solidIron, Profile::liquidIron};
+    std::array<engine::hydrostatic::Initialization, controls.size()> bodies{};
     const auto initializationStart = Clock::now();
     engine::WorkQueue{bodies.size()}.runBatch(bodies.size(), [&](std::size_t index) {
-        bodies[index] = initializeIron(temperaturesKelvin[index], surfaceRefinements);
+        bodies[index] = initializeIron(controls[index], surfaceRefinements);
     });
     const auto start = Clock::now();
     auto& [cooler, hotter] = bodies;
@@ -105,8 +101,8 @@ bool saveHydrostaticReport(const char* destination, unsigned surfaceRefinements)
                           std::chrono::duration<double>(start - initializationStart).count())
                   .c_str());
     const double extent = std::max(framingRadiusMeters(cooler), framingRadiusMeters(hotter));
-    // Keep the outermost vertex between pixel centers, including on an axis-aligned mesh.
-    const double scale = extent / (framingRadiusPixels - 0.5);
+    // Round the camera scale up to whole kilometres per pixel, with half a pixel of framing margin.
+    const double scale = 1000 * std::ceil(extent / ((framingRadiusPixels - 0.5) * 1000));
     const std::array panels{inspectBody(std::move(cooler), scale), inspectBody(std::move(hotter), scale)};
     compareBodies(panels);
     const double arrowScale = 40 * scale / panels.front().observations.back().gravity.magnitudeMetersPerSecondSquared;

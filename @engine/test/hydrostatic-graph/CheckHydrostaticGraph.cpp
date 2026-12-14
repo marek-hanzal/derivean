@@ -2,8 +2,8 @@
 #include "HeatTransfer.hpp"
 #include "calculation-acceptance/Expect.hpp"
 #include "hydrostatic-analytical/ControlMaterial.hpp"
+#include "hydrostatic-thermal/ThermalInput.hpp"
 #include "hydrostatic/fn/InitializePlanet.hpp"
-#include "thermodynamics/constant/ComponentKeys.hpp"
 #include <chrono>
 #include <cstdio>
 
@@ -18,17 +18,10 @@ using hydrostatic::Store;
 constexpr double forceLimit = 1. / 3;
 
 model::RadialInput iron(double temperatureKelvin) {
-    constexpr auto component = simulation::thermodynamics::ironComponent;
-    return {.inventory = {{component, 1.e22}},
-            .layers = {{.outerMassFraction = 1,
-                        .shellCount = 4,
-                        .components = {{component, 1}},
-                        .temperatureKelvin = temperatureKelvin,
-                        .spacing = model::ShellSpacing::uniformCubeRootMass}},
-            .material = model::evaluateMaterial,
-            .initialCentralPressurePascals = 4.e9,
-            .maximumIterations = 128,
-            .relativeTolerance = 1.e-12};
+    namespace reference = simulation::test::hydrostaticReference;
+    auto input = reference::thermalInput(reference::Profile::solidIron, 4);
+    input.layers.front().temperatureKelvin = temperatureKelvin;
+    return input;
 }
 
 void checkEmpty(Store& store, WorkQueue& workers) {
@@ -74,6 +67,16 @@ void checkRejections(Store& store, WorkQueue& workers) {
     reject(std::move(shortAttempt), forceLimit, "iteration limit");
     reject(iron(1.e5), forceLimit, "100000 K");
     reject(iron(1500), 1. / 6, "relative force residual");
+    auto thin = iron(1500);
+    thin.layers.front().shellCount = 1;
+    thin.layers.resize(3, thin.layers.front());
+    thin.layers[0].outerMassFraction = 0.5;
+    thin.layers[1].outerMassFraction = 0.5 + 1.e-8;
+    reject(std::move(thin), forceLimit, "at shell 1 q=[0.5,");
+
+    // The test-only density law has no S04 component. Even converged shells cannot become published matter.
+    namespace analytical = simulation::test::hydrostaticAnalytical;
+    reject(analytical::controlInput(analytical::Control::incompressible, 4), forceLimit, "Material point 0");
 
     // A recoverable volume at a different prescribed temperature must fail before gravity is accepted.
     auto inconsistent = iron(1500);

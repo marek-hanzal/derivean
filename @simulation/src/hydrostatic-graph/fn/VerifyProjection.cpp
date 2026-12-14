@@ -1,4 +1,5 @@
 #include "hydrostatic-graph/fn/VerifyProjection.hpp"
+#include "hydrostatic-geometry/constant/LayerVolumeTolerance.hpp"
 #include "hydrostatic-material/fn/Material.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
@@ -123,9 +124,9 @@ std::expected<void, std::string> verifyProjection(const world::MaterialFields& f
             // Same shell volume requirement as the geometry owner. No point can compensate another shell.
             const double error =
                 std::abs(world::combined(occupied) - shell.volumeCubicMeters) / shell.volumeCubicMeters;
-            if (!(error <= 0x1p-40)) {
-                return std::unexpected(
-                    std::format("Relative occupied volume error {:.17g} at {}", error, shellLocation(shell)));
+            if (!(error <= relativeLayerVolumeTolerance)) {
+                return std::unexpected(std::format("Relative occupied volume error {:.17g} exceeds {:.17g} at {}",
+                                                   error, relativeLayerVolumeTolerance, shellLocation(shell)));
             }
         }
     }

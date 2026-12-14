@@ -63,6 +63,14 @@ Require both maxima, total and component relative mass errors within the supplie
 
 This is a fixed-point iteration. Convergence depends on compressibility, phase changes and starting pressure. Local convergence cannot certify a unique global equilibrium across disconnected branches. The accepted 3D state carries matter and energy. Later evolution and observation use that state without invoking this initializer again.
 
+## Conditional check for a second phase
+
+A starting pressure can put an unconstrained shell on either side of melting. [Check the converged body](../@simulation/src/hydrostatic/fn/PhaseBranches.cpp) before returning success. A material that can distinguish phases supplies `differentPhase`. For each such shell, hold its composition, temperature and phase constraints fixed. Probe halfway in pressure from the material point toward each face, inner face first. The probe must be strictly interior and report a supported, distinct phase. An unavailable comparison supplies no alternative. These are numerical probes, with no modification to a material transition temperature or phase fraction.
+
+If any shell has an alternative, retain the first solution and start one further solve. Use the first qualifying probe per affected shell simultaneously and keep the other pressures. Both solves share the same iteration counter and limit. Every new sweep still goes through `iterateRadial`. Require the same mass, material and local pressure checks for the second candidate. Two equilibria with a confirmed phase difference at any corresponding point cause `ambiguousState`, reporting both pressures and the affected mass interval. If the second solve returns to the first phases, retain the original checked solution. The retained solution also survives an auxiliary trial outside material coverage. No unsupported trial value reaches it. An unsupported primary state, unresolved material ambiguity, numerical failure or exhausted iteration budget still prevents handoff.
+
+This bounded check can miss a narrow transition between probes, a branch outside the sampled pressure span, combinations requiring separate changes to several shells, and distinct solutions with the same phase signature. A material without a comparison function receives only the ordinary convergence checks.
+
 ## Radial checks
 
 The [independent controls](credits.md#hydrostatic-controls) exercise the production interface with test-only laws. Pesch and van der Vegt (2008), §2.2.3, equation 12, explain why internal energy at fixed temperature cannot identify pressure for an ideal incompressible fluid. Chavanis, appendix D, equations D37–D39, give the mathematical solution for the index-one polytrope. No astronomical material parameters from that solution enter the calculation.

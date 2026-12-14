@@ -10,5 +10,7 @@ struct RadialIteration {
     RadialSolution solution;
     bool converged{};
     std::optional<RadialError> error{};
+    // Present only during a conditional replay from a different admissible phase.
+    std::optional<RadialSolution> phaseReference{};
 };
 } // namespace derivean::simulation::hydrostatic
