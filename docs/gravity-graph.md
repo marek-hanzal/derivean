@@ -62,7 +62,7 @@ Replays use exact equality for identical numerical inputs within one build.
 
 | Quantity | On X | Both turned | Positive sphere only |
 | --- | ---: | ---: | ---: |
-| Gravitational energy (J) | −2.53191702209 × 10²⁷ | −2.53191702209 × 10²⁷ | −2.71340244298 × 10²⁷ |
+| Gravitational energy (J) | −2.53192152116 × 10²⁷ | −2.53192152116 × 10²⁷ | −2.71340694205 × 10²⁷ |
 | External change in gravitational energy (J) | 0 | 0 | −1.81485420895 × 10²⁶ |
 | Change in material internal energy (J) | 0 | 0 | 0 |
 
@@ -70,8 +70,9 @@ The X and Y probe components in m/s² change from (−0.04325634034,
 −0.26319787806) to (−0.26319787806, −0.04325634034) when both bodies turn.
 The absolute Z residual stays below 1.2 × 10⁻¹⁷ m/s². Moving only the positive
 body gives the unchanged body a force of (3.09884472312 × 10²⁰,
-3.09884472312 × 10²⁰, 5265) N, with the last component a numerical residual.
-Gravitational energy includes self energy, using [the separate energy
+3.09884472312 × 10²⁰, −8047.12) N, with the last component a numerical residual.
+Gravitational energy includes [analytic self energy](gravity-interaction.md#self-energy-of-a-uniform-tetrahedron),
+using [the separate energy
 convention](credits.md#isolated-gravitational-field). The control supplies
 no equation of motion or mechanism to convert that change into heat.
 
@@ -134,13 +135,53 @@ setting up these small points. The initial interaction succeeds. After the
 turn the probe still resolves but pair 0, 1 exhausts the refinement budget.
 The mechanics decision rejects the whole sample in both time modes.
 
+### Overflow of the total energy
+
+The numerical range control uses two right tetrahedra with legs L = 2.29 ×
+10⁶² m and equal masses m = 1.3849370539 × 10¹⁹⁰ kg. Keep the same density
+and specific internal energy as in the sphere control. This extreme size
+only exercises arithmetic. The Newtonian model has no physical validity
+at this compactness. In units of L, both horizontal base triangles have
+vertices (16, 0), (17, 0), (16, 1) after the move. They lie at Z = ±1
+with apices at (16, 0, ±2). Start the upper body a quarter turn back.
+The [mutual binding energy](gravity-interaction.md#resultants-for-mechanics)
+in units of Gm²/L has magnitude below 1/20 initially and at least 1/√18
+after the move, using the minimum and maximum possible distances.
+
+Bound each self energy independently of the vertex potentials. For two
+uniform points in a unit right tetrahedron the density of their displacement
+is [6(1−t)³](gravity-interaction.md#independent-checks), where t is the
+larger of the sums of positive and absolute negative coordinates. In each
+octant write the displacement as t times a direction. The radial integral
+including [the factor ½](credits.md#isolated-gravitational-field) is
+3∫₀¹ t(1−t)³ dt = 3/20. Multiply this by the integral over the unit square
+of the following weights divided by the corresponding direction lengths.
+
+| Absolute direction coordinates | Weight including multiplicity |
+| --- | ---: |
+| (u, (1−u)v, (1−u)(1−v)) | 2(1−u) |
+| (u, 1−u, v) | 6 |
+| (uv, (1−u)v, 1) | 6v |
+
+The first row covers equal signs. In the six mixed cases the like-signed
+pair sums either to t or to tv. Bound each factor by its endpoints in
+each square cell, dividing the smallest weight by the largest length for
+the lower sum and conversely for the upper sum. At 128² and 256² cells
+the respective bounds on the magnitude are [1.53458, 1.56280] and
+[1.54157, 1.55569]. Use the wider [1.53, 1.57] in the test. The binary64
+maximum is 3.216 in the same units, between 2 × 1.57 + 1/20 and
+2 × 1.53 + 1/√18. Both probes still resolve. S03 must reject the total
+energy after the turn and preserve the initial −1.75560168 × 10³⁰⁸ J.
+
+### Cost
+
 On Apple M3 Max, macOS arm64 release, run the engine test binary five times
 under `/usr/bin/time -lp`. With 40 points, the one-thread median assembly
-on the initial fields and rebuild on the moved fields each took 0.289 µs.
-A retained-field probe took 5.469 µs. Each run takes the median of five
+on the initial fields took 0.272 µs and the rebuild after motion took 0.256 µs.
+A retained-field probe took 4.546 µs. Each run takes the median of five
 batches of 128 assemblies or 32 probes after warm-up. These costs exclude
 S01 construction and mechanical integration. The two-thread Day Time
 cycle including both thermal reads, integration and S03 publication took
-116.934 ms median (115.387–189.365 ms during concurrent work). Peak RSS
-across the five full engine test processes was 8,781,824 bytes. These
+99.019 ms median (98.412–100.831 ms). Peak RSS across the five full
+engine test processes was 8,617,984 bytes. These
 measurements cover a small control and give no planetary throughput estimate.
