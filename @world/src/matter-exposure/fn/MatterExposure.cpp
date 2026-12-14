@@ -1,0 +1,144 @@
+#include "matter-exposure/fn/MatterExposure.hpp"
+#include "material-geometry/fn/BoxBounds.hpp"
+#include "material-geometry/fn/Orientation.hpp"
+#include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter-exposure/fn/SubtractCoveredFace.hpp"
+#include "matter-section/fn/SectionClipping.hpp"
+
+namespace derivean::world {
+namespace {
+struct Face {
+    std::size_t volumeIndex;
+    std::size_t boundaryIndex;
+    const BoundaryPlane* boundary;
+    SpaceBox bounds;
+    std::size_t heightAxis;
+};
+
+bool coplanar(const BoundaryPlane& first, const BoundaryPlane& second) {
+    const auto& corners = first.cornersMeters;
+    return std::ranges::all_of(second.cornersMeters, [&](Vector3Double point) {
+        return std::ranges::find(corners, point) != corners.end() ||
+               orientationSign({corners[0], corners[1]}, {corners[0], corners[2]}, {corners[0], point}) == 0;
+    });
+}
+
+bool couldCover(const Face& source, const Face& other, SpaceBox region) {
+    const auto height = coordinateAxes[source.heightAxis];
+    if (source.volumeIndex == other.volumeIndex ||
+        (source.boundary->inward.*height > 0) == (other.boundary->inward.*height > 0) ||
+        !boxesOverlap(source.bounds, other.bounds, true)) {
+        return false;
+    }
+    for (auto coordinate : coordinateAxes) {
+        if (coordinate == height) {
+            continue;
+        }
+        const double lower = std::max({source.bounds.lowerMeters.*coordinate, other.bounds.lowerMeters.*coordinate,
+                                       region.lowerMeters.*coordinate});
+        const double upper = std::min({source.bounds.upperMeters.*coordinate, other.bounds.upperMeters.*coordinate,
+                                       region.upperMeters.*coordinate});
+        if (lower >= upper) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool ownsBoundary(SpaceBox box, SpaceBox faceBounds, std::size_t heightAxis, double inwardHeight) {
+    const auto height = coordinateAxes[heightAxis];
+    const double lower = faceBounds.lowerMeters.*height;
+    if (lower != faceBounds.upperMeters.*height) {
+        return true;
+    }
+    return (lower != box.lowerMeters.*height || inwardHeight > 0) &&
+           (lower != box.upperMeters.*height || inwardHeight < 0);
+}
+} // namespace
+
+LocalMatterBoundary localMatterBoundary(std::span<const LocalMatterVolume> volumes, SpaceBox region) {
+    std::vector<Face> faces;
+    for (std::size_t volumeIndex = 0; volumeIndex < volumes.size(); ++volumeIndex) {
+        const auto& volume = volumes[volumeIndex];
+        for (std::size_t index = 0; index < volume.boundaries.size(); ++index) {
+            const auto& boundary = volume.boundaries[index];
+            const auto& corners = boundary.cornersMeters;
+            const auto bounds = volumeBounds({{corners[0], corners[1], corners[2], corners[0]}});
+            if (boxesOverlap(bounds, region, true)) {
+                faces.push_back({volumeIndex, index, &boundary, bounds, volume.localPlanes[index].dominantAxis});
+            }
+        }
+    }
+    LocalMatterBoundary result;
+    std::vector<const BoundaryPlane*> oppositeFaces;
+    for (const auto& face : faces) {
+        if (!ownsBoundary(region, face.bounds, face.heightAxis,
+                          face.boundary->inward.*coordinateAxes[face.heightAxis])) {
+            continue;
+        }
+        oppositeFaces.clear();
+        bool fullyCovered = false;
+        for (const auto& other : faces) {
+            if (!couldCover(face, other, region) || !coplanar(*face.boundary, *other.boundary)) {
+                continue;
+            }
+            if (face.volumeIndex < other.volumeIndex) {
+                SpaceBox commonBounds;
+                for (auto coordinate : coordinateAxes) {
+                    commonBounds.lowerMeters.*coordinate =
+                        std::max(face.bounds.lowerMeters.*coordinate, other.bounds.lowerMeters.*coordinate);
+                    commonBounds.upperMeters.*coordinate =
+                        std::min(face.bounds.upperMeters.*coordinate, other.bounds.upperMeters.*coordinate);
+                }
+                result.contacts.push_back(
+                    {face.volumeIndex, face.boundaryIndex, other.volumeIndex, other.boundaryIndex, commonBounds});
+            }
+            if (face.boundary->cornersMeters == other.boundary->cornersMeters) {
+                fullyCovered = true;
+                break;
+            }
+            oppositeFaces.push_back(other.boundary);
+        }
+        if (!fullyCovered) {
+            auto surface = subtractCoveredFace(volumes[face.volumeIndex].point, *face.boundary, face.bounds,
+                                               face.heightAxis, region, oppositeFaces);
+            if (!surface.polygons.empty()) {
+                result.exposed.push_back(std::move(surface));
+            }
+        }
+    }
+    return result;
+}
+
+double clippedExposure(const ExposedMatterSurface& surface, SpaceBox planetBox, SpaceBox localBox) {
+    if (!boxesOverlap(surface.planetBounds, planetBox, true) ||
+        !ownsBoundary(planetBox, surface.planetBounds, surface.heightAxis, surface.inwardHeight)) {
+        return 0;
+    }
+    const auto height = coordinateAxes[surface.heightAxis];
+    const auto across = coordinateAxes[(surface.heightAxis + 1) % coordinateAxes.size()];
+    const auto up = coordinateAxes[(surface.heightAxis + 2) % coordinateAxes.size()];
+    const auto& lower = localBox.lowerMeters;
+    const auto& upper = localBox.upperMeters;
+    const auto& elevation = surface.heightMeters;
+    const std::array<SectionInequality, 6> cuts{
+        SectionInequality{-(lower.*across), 1, 0, 0},
+        {-(lower.*up), 0, 1, 0},
+        {upper.*across, -1, 0, 0},
+        {upper.*up, 0, -1, 0},
+        {elevation.offset - lower.*height, elevation.horizontal, elevation.vertical, 0},
+        {upper.*height - elevation.offset, -elevation.horizontal, -elevation.vertical, 0}};
+    double area = 0;
+    for (const auto& polygon : surface.polygons) {
+        auto clipped = polygon;
+        for (const auto& cut : cuts) {
+            clipped = clipSectionPolygon(clipped, cut);
+            if (clipped.empty()) {
+                break;
+            }
+        }
+        area += sectionPolygonArea(clipped);
+    }
+    return area * surface.areaScale;
+}
+} // namespace derivean::world

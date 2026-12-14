@@ -14,6 +14,7 @@
 #include "seeded-planet/CheckSeededPlanet.hpp"
 #include "thermodynamic-graph/CheckThermodynamicGraph.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
+#include "voxel-control/CheckVoxelControls.hpp"
 #include "work-queue/WorkQueueTests.hpp"
 
 #include <cmath>
@@ -63,6 +64,9 @@ int main(int argumentCount, char* arguments[]) {
         if (options.size() == 1 && std::string_view(options.front()) == "--planet-controls") {
             return derivean::engine::test::checkPlanetControls() ? 0 : 1;
         }
+        if (options.size() == 1 && std::string_view(options.front()) == "--voxel-controls") {
+            return derivean::engine::test::voxelControl::checkVoxelControls() ? 0 : 1;
+        }
         const bool passed = std::string_view(options.front()).starts_with("--seeded")
                                 ? derivean::engine::test::checkSeededPlanet(options)
                                 : derivean::engine::test::checkInitialPlanet(options);
@@ -98,8 +102,9 @@ int main(int argumentCount, char* arguments[]) {
     const bool planetFile = derivean::engine::test::checkPlanetFile();
     const bool planetRestoration = derivean::engine::test::checkPlanetRestoration();
     const bool planetStorage = derivean::engine::test::checkPlanetStorage();
+    const bool voxelControls = derivean::engine::test::voxelControl::checkVoxelControls();
     const bool passed = camera && registration && queue && activation && execution && acceptance && thermodynamics &&
                         gravity && hydrostatic && planet && planetArchive && planetFile && planetRestoration &&
-                        planetStorage;
+                        planetStorage && voxelControls;
     return passed ? 0 : 1;
 }

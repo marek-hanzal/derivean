@@ -1,11 +1,11 @@
 #include "planet/service/LocalTerrainControl.hpp"
 
-#include "planet/fn/PlanetSource.hpp"
 #include "planet-view/fn/PlanetView.hpp"
+#include "planet/fn/PlanetSource.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
-#include "voxel-view/fn/VoxelView.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
+#include "voxel-view/fn/VoxelView.hpp"
 #include <algorithm>
 
 namespace derivean::application {
