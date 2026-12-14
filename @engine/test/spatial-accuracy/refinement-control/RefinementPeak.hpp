@@ -13,7 +13,7 @@ struct PeakPartition {
     double densityError;
 };
 
-struct PeakExperiment {
+struct PeakMeasurement {
     PeakPartition local;
     PeakPartition uniform;
     double originalDensityError;
@@ -21,5 +21,5 @@ struct PeakExperiment {
     std::vector<std::array<double, 2>> changedFootprints;
 };
 
-[[nodiscard]] PeakExperiment measurePeak(const world::MatterView& source, const ProfileLinear& reference);
+[[nodiscard]] PeakMeasurement measurePeak(const world::MatterView& source, const ProfileLinear& reference);
 } // namespace derivean::engine::test::spatialAccuracy::refinementControl

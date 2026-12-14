@@ -26,7 +26,7 @@ ExactMaterialFieldNumber square(const ExactMaterialFieldNumber& value) {
 }
 
 double roundedUpperRoot(const ExactMaterialFieldNumber& meanSquaredError) {
-    fixtures::require(meanSquaredError >= 0, "negative squared density error in the refinement control control");
+    fixtures::require(meanSquaredError >= 0, "negative squared density error in the refinement control");
     double result = std::sqrt(world::roundRationalToBinary64(meanSquaredError));
     while (square(world::rationalCoordinate(result)) < meanSquaredError) {
         result = std::nextafter(result, std::numeric_limits<double>::infinity());

@@ -17,7 +17,7 @@
 #include <vector>
 
 namespace derivean::engine::test::spatialAccuracy::refinementControl {
-LoadExperiment measureLoad(const world::MatterView& source) {
+LoadMeasurement measureLoad(const world::MatterView& source) {
     using namespace simulation::refinement;
 
     struct PrescribedLoad {
