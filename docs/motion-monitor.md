@@ -5,6 +5,11 @@ retained snapshot per request. A physical interval is one Deep Time step or
 one requested Day Time interval. The game retains only the latest confirmed
 interval. Passive reads neither evaluate a trial nor advance a clock.
 
+The instantaneous maxima, interval balance and owner work require the motion
+report and S01 fields paired when constructing the [snapshot](../@engine/src/planet-run/schema/Snapshot.hpp).
+An equal owner count and matching clock cannot establish that pairing. The
+independent S01 inventory remains readable without the report.
+
 ## What moved
 
 Use `instant.inventory.motion` to locate large values. The maximum of each
@@ -196,6 +201,12 @@ about a physically accepted planet step.
   count of one made coverage unavailable. A separate ⅓ s Day Time interval
   retained the exact duration at the end of Deep Time. A missing work row,
   nonfinite work or lost material origin yielded no substitute measurement.
+- Copy the three-owner snapshot and replace only its report with another
+  covering the same 100 s at the same revision. At `b60dbf55`, this changed
+  the reported pressure acceleration peak from 5 to 42 m/s² and pressure work
+  from 8 to 32 J. Repeat with the original report and a different set of
+  material fields. In both cases the reader must withhold the motion maxima,
+  balance, total work and owner work. An unchanged copy retains the readings.
 
 A separate control at `3f1302dd` used three copies of the unit tetrahedron
 at X offsets of 0, 10 and 20 m with zero momentum. Double all coordinates.
