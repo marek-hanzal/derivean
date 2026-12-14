@@ -81,12 +81,13 @@ ThresholdDecision decideThreshold(double threshold, double lowerBoundOnPeak, std
 }
 
 void checkSparseEvidence(ProfileAssertions& checks, const ProfileLinear& prescribed) {
-    const ProfileLinear knownZero{{{0.0, 0.0}, {0.25, 0.0}, {0.5, 0.0}, {0.75, 0.0}, {1.0, 0.0}}};
+    const ProfileLinear knownZero{{{0.0, 0.0}, {0.5, 0.0}, {1.0, 0.0}}};
+    constexpr std::array sampleCoordinatesMetres{0.0, 0.25, 0.5, 0.75, 1.0};
     double sampledMaximum = 0.0;
-    for (const auto& sample : knownZero) {
-        const double observed = readProfileDensity(prescribed, sample.coordinateMetres);
-        checks.near("samples", "density", "kg/m^3", {sample.coordinateMetres, sample.coordinateMetres}, observed,
-                    readProfileDensity(knownZero, sample.coordinateMetres));
+    for (const double coordinateMetres : sampleCoordinatesMetres) {
+        const double observed = readProfileDensity(prescribed, coordinateMetres);
+        checks.near("samples", "density", "kg/m^3", {coordinateMetres, coordinateMetres}, observed,
+                    readProfileDensity(knownZero, coordinateMetres));
         sampledMaximum = std::max(sampledMaximum, observed);
     }
     const double zeroMaximum = readProfileRegion(knownZero, profileDomain).peakDensityKilogramsPerCubicMetre;
@@ -197,10 +198,9 @@ void checkConstantErrors(ProfileAssertions& checks, const char* name, const Prof
 }
 
 bool checkTriangle(const TriangleFixture& fixture) {
-    const std::array<ProfileKnot, 3> residual{
+    const ProfileLinear linear{
         {{fixture.support.lowerMetres, 0.0}, {fixture.peakMetres, peakDensity}, {fixture.support.upperMetres, 0.0}}};
-    const ProfileLinear linear{{{0.0, 0.0}, residual[0], residual[1], residual[2], {1.0, 0.0}}};
-    const ProfileHybrid hybrid{fixture.refinedCell, 0.0, residual};
+    const ProfileHybrid hybrid{fixture.refinedCell, 0.0, linear};
     const std::array alignedBoundaries{0.0,
                                        fixture.support.lowerMetres,
                                        std::lerp(fixture.support.lowerMetres, fixture.peakMetres, 0.25),
