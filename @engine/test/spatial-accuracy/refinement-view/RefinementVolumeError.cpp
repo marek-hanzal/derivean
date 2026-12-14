@@ -45,7 +45,8 @@ double volumeDensityError(const world::MatterView& source) {
             world::fieldGradient(world::pointFieldGradients(fields, point), world::MaterialFieldQuantity::componentMass,
                                  fixtures::peakComponent));
 
-        // Lasserre (2020), theorem 1.1 at degree two. Centered vertex values sum to zero.
+        // Lasserre (2021), theorem 1.1 at degree two, preprint v2 (2020), p. 2 (docs/credits.md).
+        // Centered vertex values sum to zero.
         ExactMaterialFieldNumber squaredDeviations = 0;
         for (const auto& corner : extent.cornersMeters) {
             const auto cornerPosition = world::exactMaterialFieldPosition(corner);

@@ -26,7 +26,8 @@ LoadExperiment measureLoad(const world::MatterView& source) {
     double localPeak = 0;
     for (const auto& load : loads) {
         resultant = world::addVectors(resultant, load.forceNewtons);
-        // Widnall and Peraire, L10, p. 3: the moment of each force about the fixed origin is r × F.
+        // Widnall and Peraire (2008), lecture L10, p. 3, derivation of equation (3) (docs/credits.md).
+        // The moment of each force about the fixed origin is r × F.
         moment = world::addVectors(moment, world::computeCrossProduct(load.positionMeters, load.forceNewtons));
         localPeak = std::max(localPeak, world::computeVectorLength(load.forceNewtons));
     }
