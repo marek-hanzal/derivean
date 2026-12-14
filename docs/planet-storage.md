@@ -43,3 +43,8 @@ destruction of the previous snapshot outside desktop locks. A prepared load
 keeps its operation pending until the pump either installs or rejects it.
 The completed operation includes the byte count on success. On shutdown
 the worker finishes an accepted save and discards any unpublished load.
+
+The application supplies a resolver that translates its slot identifier
+into a filesystem path. The worker calls the resolver before opening or
+creating the file. The engine's standalone tests can pass an isolated path
+directly.

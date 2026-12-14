@@ -12,7 +12,8 @@ from verify_section import verify_orientation, verify_section
 
 NATIVE_TOOLS = {
     "game_get_state", "game_screenshot", "game_start_planet", "game_advance", "game_run_to",
-    "game_pause", "game_resume", "game_enter_day_time", "game_advance_day_time", "game_set_view", "game_query",
+    "game_save_planet", "game_load_planet", "game_pause", "game_resume", "game_enter_day_time",
+    "game_advance_day_time", "game_set_view", "game_query",
 }
 IDENTITY = ("runIdentity", "revision", "step", "stepCount", "timeMode", "elapsedSeconds", "ageYears")
 MAXIMUM = str(2**64 - 1)
