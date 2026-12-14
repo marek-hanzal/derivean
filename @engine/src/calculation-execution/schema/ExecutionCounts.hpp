@@ -9,5 +9,11 @@ struct ExecutionCounts {
     std::uint64_t subdivisions = 0;
     std::uint64_t wakes = 0;
     std::uint64_t acceptedIntervals = 0;
+    std::uint64_t spatialRepairs = 0;
+    std::uint64_t refinedParents = 0;
+    std::uint64_t invalidatedReaders = 0;
+    std::uint64_t deferredRefinements = 0;
+    std::uint64_t copiedFieldBytes = 0;
+    std::uint64_t peakCandidateBytes = 0;
 };
 } // namespace derivean::engine::execution
