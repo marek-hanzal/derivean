@@ -4,28 +4,56 @@
 #include "material-geometry/fn/Orientation.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include <algorithm>
+#include <utility>
 
 namespace derivean::world {
 namespace {
-LocalMatterPlane localPlane(const BoundaryPlane& boundary, int interiorOrientation, Vector3Double originMeters) {
-    const auto& corners = boundary.cornersMeters;
-    const auto inequality = preciseCartesianInequality(corners, originMeters, interiorOrientation);
-    const Vector3Double inward{inequality.horizontal, inequality.vertical, inequality.changePerMeter};
+ExactLocalMatterPlane exactPlane(const std::array<Vector3Double, 3>& corners, int interiorOrientation) {
+    const int coordinateExponent = commonExponent({corners[0], corners[1], corners[2]});
+    auto normal = exactNormal(relativePosition(corners[1], corners[0], coordinateExponent),
+                              relativePosition(corners[2], corners[0], coordinateExponent));
     std::size_t dominant = 0;
-    for (std::size_t axis = 1; axis < coordinateAxes.size(); ++axis) {
-        if (std::abs(inward.*coordinateAxes[axis]) > std::abs(inward.*coordinateAxes[dominant])) {
+    for (std::size_t axis = 0; axis < coordinateAxes.size(); ++axis) {
+        normal[axis] *= interiorOrientation;
+        if (abs(normal[axis]) > abs(normal[dominant])) {
             dominant = axis;
         }
     }
-    const auto coordinate = coordinateAxes[dominant];
-    const double scale = std::abs(inward.*coordinate);
-    const bool coordinatePlane =
-        corners[0].*coordinate == corners[1].*coordinate && corners[0].*coordinate == corners[2].*coordinate;
-    return {{inward.coordinateX / scale, inward.coordinateY / scale, inward.coordinateZ / scale},
-            inequality.offset / scale,
-            dominant,
-            interiorOrientation,
-            coordinatePlane};
+    const Integer magnitude = abs(normal[dominant]);
+    const int dominantExponent = static_cast<int>(boost::multiprecision::msb(magnitude));
+    const double dominantSignificand = scaledInteger(magnitude, dominantExponent);
+    Integer offset = -projection(normal, relativePosition(corners[0], {}, coordinateExponent));
+    return {std::move(normal), std::move(offset), coordinateExponent, dominant, dominantExponent, dominantSignificand};
+}
+
+double offsetAt(const LocalMatterPlane& plane, const ExactLocalMatterPlane& exact, Vector3Double faceCorner,
+                Vector3Double originMeters) {
+    if (plane.coordinatePlane) {
+        const auto coordinate = coordinateAxes[plane.dominantAxis];
+        return plane.inward.*coordinate * (originMeters.*coordinate - faceCorner.*coordinate);
+    }
+    // The integer normal's scale cancels from the ratio. Translate the cached plane before rounding.
+    const int exponent = std::min(exact.coordinateExponent, commonExponent({originMeters}));
+    Integer numerator = projection(exact.inward, relativePosition(originMeters, {}, exponent));
+    const int shift = exact.coordinateExponent - exponent;
+    numerator += shift == 0 ? exact.offset : exact.offset * powerOfTwo(shift);
+    if (numerator == 0) {
+        return 0;
+    }
+    const int numeratorExponent = static_cast<int>(boost::multiprecision::msb(abs(numerator)));
+    const double significand = scaledInteger(numerator, numeratorExponent) / exact.dominantSignificand;
+    return std::ldexp(significand,
+                      numeratorExponent - exact.dominantExponent + exponent - std::numeric_limits<double>::digits);
+}
+
+LocalMatterPlane localPlane(const ExactLocalMatterPlane& exact, int interiorOrientation) {
+    const auto coefficient = [&](std::size_t axis) {
+        return scaledInteger(exact.inward[axis], exact.dominantExponent) / exact.dominantSignificand;
+    };
+    const auto dominant = exact.dominantAxis;
+    const bool coordinatePlane = exact.inward[(dominant + 1) % coordinateAxes.size()] == 0 &&
+                                 exact.inward[(dominant + 2) % coordinateAxes.size()] == 0;
+    return {{coefficient(0), coefficient(1), coefficient(2)}, 0, dominant, interiorOrientation, coordinatePlane};
 }
 
 double evaluationRoundoff(const LocalMatterPlane& plane, Vector3Double point) {
@@ -67,14 +95,19 @@ LocalMatterVolume localMatterVolume(std::uint32_t point, const MaterialVolume& v
                                     Vector3Double originMeters) {
     const auto boundaries = volumePlanes(volume);
     std::array<LocalMatterPlane, 4> localPlanes;
+    std::array<ExactLocalMatterPlane, 4> exactPlanes;
     for (std::size_t index = 0; index < boundaries.size(); ++index) {
         const auto& boundary = boundaries[index];
         const auto& corners = boundary.cornersMeters;
         const int interiorOrientation = orientationSign({corners[0], corners[1]}, {corners[0], corners[2]},
                                                         {corners[0], volume.cornersMeters[index]});
-        localPlanes[index] = localPlane(boundary, interiorOrientation, originMeters);
+        auto& exact = exactPlanes[index];
+        exact = exactPlane(corners, interiorOrientation);
+        auto& plane = localPlanes[index];
+        plane = localPlane(exact, interiorOrientation);
+        plane.offsetMeters = offsetAt(plane, exact, corners[0], originMeters);
     }
-    return {point, bounds, materialVolumeCubicMeters(volume), boundaries, localPlanes};
+    return {point, bounds, materialVolumeCubicMeters(volume), boundaries, localPlanes, std::move(exactPlanes)};
 }
 
 double intersectLocalMatter(const LocalMatterVolume& prepared, const MaterialVolume& volume, SpaceBox planetBox,
@@ -99,15 +132,10 @@ double intersectLocalMatter(const LocalMatterVolume& prepared, const MaterialVol
             return 0;
         }
         // The clipped polyhedron must have identical inputs in the voxel's owner and in any halo.
-        if (plane.coordinatePlane) {
-            const auto coordinate = coordinateAxes[plane.dominantAxis];
-            auto anchored = plane;
-            anchored.offsetMeters =
-                plane.inward.*coordinate * (planetBox.lowerMeters.*coordinate - boundary.cornersMeters[0].*coordinate);
-            cuts[count++] = anchored;
-        } else {
-            cuts[count++] = localPlane(boundary, plane.interiorOrientation, planetBox.lowerMeters);
-        }
+        auto anchored = plane;
+        anchored.offsetMeters =
+            offsetAt(plane, prepared.exactPlanes[index], boundary.cornersMeters[0], planetBox.lowerMeters);
+        cuts[count++] = anchored;
     }
     const double queryCubicMeters = boxVolume(planetBox);
     if (count == 0) {
