@@ -3,6 +3,7 @@
 #include "planet-storage/schema/Operation.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "planet/schema/LocalTerrainFrame.hpp"
+#include "voxel-view/schema/View.hpp"
 #include <SDL3/SDL_rect.h>
 
 namespace derivean::application {
@@ -19,5 +20,6 @@ struct PlanetFrame {
     std::shared_ptr<const LocalTerrainFrame> localTerrain{};
     std::optional<std::string> neighborhoodError{};
     std::optional<engine::planetView::Ray> mapObserver{};
+    std::optional<engine::voxelView::View> localCamera{};
 };
 } // namespace derivean::application

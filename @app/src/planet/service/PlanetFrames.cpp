@@ -41,10 +41,11 @@ void readInspectorNeighborhoods(PlanetFrame& frame, const PlanetFrame* previous)
     }
 }
 
-std::expected<PlanetControl::Frame, std::string> buildFrame(
-    PlanetControl::StorageStatus status, const engine::planetView::View& view, SDL_Rect viewport, bool inspectorVisible,
-    const PlanetFrame* previous, const std::optional<engine::planetView::Ray>& observer,
-    std::shared_ptr<const LocalTerrainFrame> localTerrain = {}) {
+std::expected<PlanetControl::Frame, std::string> buildFrame(PlanetControl::StorageStatus status,
+                                                            const engine::planetView::View& view, SDL_Rect viewport,
+                                                            bool inspectorVisible, const PlanetFrame* previous,
+                                                            const std::optional<engine::planetView::Ray>& observer,
+                                                            const LocalTerrainControl* localTerrain = nullptr) {
     if (viewport.w <= 0 || viewport.h <= 0) {
         return std::unexpected("The planet viewport must have a positive finite aspect ratio.");
     }
@@ -56,8 +57,9 @@ std::expected<PlanetControl::Frame, std::string> buildFrame(
     frame->viewport = viewport;
     frame->aspectRatio = static_cast<double>(viewport.w) / viewport.h;
     frame->inspectorVisible = inspectorVisible;
-    frame->localTerrain = std::move(localTerrain);
-    if (frame->localTerrain) {
+    if (localTerrain) {
+        frame->localTerrain = localTerrain->frame();
+        frame->localCamera = localTerrain->camera();
         frame->selection = frame->localTerrain->reading;
     } else if (frame->status.snapshot) {
         const auto source = planetSource(*frame->status.snapshot);
@@ -157,7 +159,7 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare() {
     }
     const auto* previous = prepared_ ? prepared_.get() : submitted_.get();
     auto frame = buildFrame(std::move(status), view_, viewport(), inspectorVisible_ && !helpVisible_, previous,
-                            map_.observer, std::move(local));
+                            map_.observer, local ? &localTerrain_ : nullptr);
     if (frame) {
         prepared_ = *frame;
     }

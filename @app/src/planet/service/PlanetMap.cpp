@@ -29,13 +29,21 @@ PlanetControl::Result PlanetControl::toggleMap() {
         map_.observer.reset();
     } else {
         const auto* frame = presented();
-        if (!frame || !frame->status.snapshot || !frame->localTerrain || !frame->localTerrain->projection ||
-            frame->status.runIdentity != viewRunIdentity_ || !localTerrainActive()) {
+        if (!frame || !frame->status.snapshot || !frame->localCamera || !frame->localTerrain ||
+            !frame->localTerrain->projection || frame->status.runIdentity != viewRunIdentity_ ||
+            !localTerrainActive()) {
             return std::unexpected("Wait for the local camera to appear.");
         }
         const auto ray = engine::voxelView::cameraRay(*frame->localTerrain->projection, 0.5, 0.5);
         if (!ray) {
             return std::unexpected(ray.error());
+        }
+        // A drag and Tab can share a batch. Resume the submitted camera, including its pan and zoom.
+        const auto current = localTerrain_.frame();
+        if (!current || current->projection != frame->localTerrain->projection) {
+            if (auto restored = localTerrain_.changeCamera(*frame->localCamera, frame->viewport); !restored) {
+                return restored;
+            }
         }
         map_.observer = engine::planetView::Ray{ray->originMeters, ray->direction};
         if (!map_.inactiveView) {
