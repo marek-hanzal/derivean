@@ -32,3 +32,17 @@ Reject unresolved contributions, nonnegative potential from a positive finite so
 - U = ½ ∫ Φ dm in J counts each unordered mutual interaction once. Each volume also contributes its own negative ½ ∫ᵥᵢ Φᵢ dm, where Φᵢ is due to that volume alone. Internal pairs exert zero net self force and torque by equal and opposite central attraction. No energy is added to the [thermal inventory](thermodynamics.md).
 
 Check field identity, cardinality, centroids, finite mechanical outputs and energy signs before returning the complete result. Integration failure has no partial output. This calculation neither applies forces nor updates the geometry, momentum, clock or temperature.
+
+## Independent cube control
+
+Run `mise run test-core --only gravityField` and `.out/simulation/simulation-tests --only gravityField --verbose`. The [control](../@simulation/test/gravity/GravityFieldTests.cpp) fills a cube of side L = 1 m with six tetrahedra of 1,000 kg each. Density is 6,000 kg/m³. The analytical comparison uses the whole rectangular volume. This shape has no approximation error from representing a curved boundary.
+
+In units of L, let A(h) be the integral of 1/√(h² + u² + v²) over the unit square. Integrate first in u to get asinh(1/√(h² + v²)). Integration by parts in v gives A(0) = 2 asinh(1) and A(1) = 2 asinh(1/√2) − π/6. This is a direct derivation from the [isolated volume integral](#point-query).
+
+- At the origin, the cube occupies the positive octant. Integrate the X component along X first. Its value is GρL [A(0) − A(1)]. Permutation symmetry gives the other two components. Translating the cube one side towards negative X reverses only the X component at that fixed corner.
+- For the potential integrate div(**y** / |**y**|) = 2 / |**y**|. Each of the three opposite faces contributes A(1) and the near faces have zero flux. A vanishing sphere around the corner has vanishing flux. Thus Φ = −3GρL² A(1)/2. At the center, eight copies scaled by ½ double the potential and the acceleration cancels.
+- The absolute comparison scales are GρL² and GρL. Allow 256 binary64 epsilons of each scale for six well-shaped sources, four faces per source, transcendental functions and summation. This is a regression allowance for this geometry, including the zero at the center. It gives no global relative error guarantee near cancellation. Neither this allowance nor an observed residual is a softening length.
+
+For a separate numerical check, split the positive cube by the largest coordinate. On the X region write **y** = t(1,u,v) with Jacobian t² and integrate t from 0 to 1. Adding the three permutations leaves square integrands −3/(2s) for normalized potential and (1 + u + v)/s³ for each normalized acceleration component, where s = √(1 + u² + v²). Composite midpoint integration with 256, 512 and 1,024 intervals per side gave absolute potential errors 5.51 × 10⁻⁷, 1.38 × 10⁻⁷ and 3.44 × 10⁻⁸. Component errors were 1.72 × 10⁻⁶, 4.29 × 10⁻⁷ and 1.07 × 10⁻⁷. The tests compare against the closed form.
+
+The cancellation control puts a 1 kg source between two reflected 2⁶⁰ kg sources in summation order. In this binary geometry the reflected contributions are exact opposites. The small vector must survive exactly. A separate underflow case makes the second mass the smallest positive binary64 number in kg. An unresolved contribution must fail the whole query with its source index.
