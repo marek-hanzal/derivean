@@ -1,0 +1,62 @@
+#pragma once
+#include "gravity-interaction/schema/GravityBody.hpp"
+#include "gravity-interaction/schema/GravityInteraction.hpp"
+#include "gravity-interaction/schema/QuadratureNode.hpp"
+#include "material-geometry/fn/VolumeGeometry.hpp"
+#include <algorithm>
+
+namespace derivean::simulation::gravity {
+template <std::size_t cornerCount>
+world::Vector3Double quadraturePosition(const std::array<world::Vector3Double, cornerCount>& corners,
+                                        const QuadratureNode<cornerCount>& node) {
+    auto position = corners.front();
+    for (std::size_t index = 1; index < cornerCount; ++index) {
+        position = addVectors(position,
+                              scaleVector(subtractVectors(corners[index], corners.front()), node.coordinates[index]));
+    }
+    return position;
+}
+
+inline void accumulateInteraction(GravityInteraction& total, const GravityInteraction& term, double factor = 1.0) {
+    total.energyJoules += factor * term.energyJoules;
+    total.forceOnFirstNewtons = addVectors(total.forceOnFirstNewtons, scaleVector(term.forceOnFirstNewtons, factor));
+    total.firstTorqueNewtonMeters =
+        addVectors(total.firstTorqueNewtonMeters, scaleVector(term.firstTorqueNewtonMeters, factor));
+    total.secondTorqueNewtonMeters =
+        addVectors(total.secondTorqueNewtonMeters, scaleVector(term.secondTorqueNewtonMeters, factor));
+}
+
+inline GravityInteraction exchanged(GravityInteraction result) {
+    result.forceOnFirstNewtons = scaleVector(result.forceOnFirstNewtons, -1.0);
+    std::swap(result.firstTorqueNewtonMeters, result.secondTorqueNewtonMeters);
+    return result;
+}
+
+inline bool resolvedNumbers(const GravityInteraction& result) {
+    return std::isnormal(result.energyJoules) && result.energyJoules < 0 &&
+           finitePosition(result.forceOnFirstNewtons) && finitePosition(result.firstTorqueNewtonMeters) &&
+           finitePosition(result.secondTorqueNewtonMeters);
+}
+
+inline double interactionDifference(GravityInteraction coarse, const GravityInteraction& fine, const GravityBody& first,
+                                    const GravityBody& second, const GravityInteraction& scale) {
+    accumulateInteraction(coarse, fine, -1.0);
+    const double energyChange = std::abs(coarse.energyJoules / scale.energyJoules);
+    if (&first == &second) {
+        return energyChange;
+    }
+    const double forceScale = computeVectorLength(scale.forceOnFirstNewtons);
+    if (!std::isnormal(forceScale)) {
+        return INFINITY;
+    }
+    const double forceChange = computeVectorLength(coarse.forceOnFirstNewtons) / forceScale;
+    const double firstTorqueChange =
+        computeVectorLength(coarse.firstTorqueNewtonMeters) / forceScale / first.radiusMeters;
+    const double secondTorqueChange =
+        computeVectorLength(coarse.secondTorqueNewtonMeters) / forceScale / second.radiusMeters;
+    return std::max({energyChange, forceChange, firstTorqueChange, secondTorqueChange});
+}
+
+// Per interaction, relative to |energy|, |force| and |force| times each body's radius.
+inline constexpr double integrationTolerance = 1.0e-4;
+} // namespace derivean::simulation::gravity
