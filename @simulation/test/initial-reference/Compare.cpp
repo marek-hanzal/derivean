@@ -197,7 +197,7 @@ void compareRadial(int& failures, const Path& path, const Profile& coarse, const
                    initialPlanet::Parameters parameters) {
     double previousPressureError = 1.e11;
     double previousRadiusError = 1.e6;
-    for (const auto count : {16U, 64U, 128U}) {
+    for (const auto count : {4U, 8U, 16U, 64U, 128U}) {
         const auto label = initialControls::describe(parameters, count);
         const auto solution = hydrostatic::solveRadial(initialControls::prepareControl(parameters, count));
         if (!solution) {
@@ -229,8 +229,11 @@ void compareRadial(int& failures, const Path& path, const Profile& coarse, const
                                        solution->shells.back().outerPressurePascals == 0 &&
                                        solution->shells.back().pressurePascals > 0,
                                    (label + " free face and occupied interior").c_str());
-        previousPressureError = std::abs(solution->centralPressurePascals - centralPressure);
-        previousRadiusError = std::abs(solution->radiusMeters - surface.radiusMeters);
+        // Coarse shell errors can cancel in the total volume. Check contraction on the 16, 64, 128 series.
+        if (count >= 16) {
+            previousPressureError = std::abs(solution->centralPressurePascals - centralPressure);
+            previousRadiusError = std::abs(solution->radiusMeters - surface.radiusMeters);
+        }
         compareShells(failures, path, coarse, fine, *solution);
     }
 }
