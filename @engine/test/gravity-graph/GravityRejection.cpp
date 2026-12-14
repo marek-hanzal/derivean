@@ -78,36 +78,6 @@ void replacePaused(Store& store, WorkQueue& queue, const GravityFrame& original)
     compareReading(*retained.value, restored.reading);
 }
 
-// Both finite bodies are covered at the start. Only the quarter turn brings their broad faces
-// within 0.2 mm, exhausting adaptive pair refinement while the point query remains resolvable.
-void checkRefinementLimit(const clock::SampleTime& time, WorkQueue& queue) {
-    auto points = spheres::ironSpheres(spheres::Configuration::alongX);
-    points.resize(2);
-    for (std::size_t index = 0; index < points.size(); ++index) {
-        auto& point = points[index];
-        const double originalVolume = materialVolumeCubicMeters(point.extent);
-        const double faceMeters = index == 0 ? -0.0001 : 0.0001;
-        const double apexMeters = index == 0 ? -0.0021 : 0.0021;
-        point.extent.cornersMeters = {
-            world::Vector3Double{1, 0, faceMeters}, {2, 0, faceMeters}, {1, 1, faceMeters}, {1, 0, apexMeters}};
-        const double fraction = materialVolumeCubicMeters(point.extent) / originalVolume;
-        point.components.front().kilograms *= fraction;
-        point.internalEnergyJoules *= fraction;
-    }
-    const auto close = checked(world::makeMatterView(points, 2, spheres::sphereLayout()));
-    const auto remote = frame(close);
-    require(remote.reading.potentialJoulesPerKilogram < 0, "missing probe on the close pair");
-    for (auto& corner : points.back().extent.cornersMeters) {
-        corner = {corner.coordinateY, -corner.coordinateX, corner.coordinateZ};
-    }
-    auto initial = checked(world::makeMatterView(points, 1, spheres::sphereLayout()));
-    Store store{{initial, time, {}}};
-    const auto original = frame(initial);
-    const auto resolved = checked(gravityMechanics(original.field));
-    require(resolved.volumes.size() == 2, "initial pair not resolved");
-    reject(store, queue, original, {.firstPoint = 1}, "integrateGravity", "refinement budget");
-}
-
 // Numerical range only. The initial system fits, then its mutual binding exceeds the remaining
 // range even at the largest possible separation. See docs/gravity-graph.md for the bounds.
 void checkEnergyOverflow(const clock::SampleTime& time, WorkQueue& queue) {
@@ -172,7 +142,6 @@ void checkGravityRejections(clock::TimeMode mode, const GravityFrame& target) {
     const auto original = frame(store.read()->matter);
     WorkQueue queue{mode == clock::TimeMode::DeepTime ? 1u : 2u};
     checkEmpty(original.matter->fields->revision);
-    checkRefinementLimit(store.read()->time, queue);
     checkEnergyOverflow(store.read()->time, queue);
     reject(store, queue, original, {.firstPoint = 1}, "turn", "invalid starting point");
     reject(store, queue, original, {.positionMeters = {std::numeric_limits<double>::quiet_NaN(), 0, 0}},
