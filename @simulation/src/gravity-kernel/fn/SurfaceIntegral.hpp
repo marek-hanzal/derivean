@@ -115,8 +115,8 @@ Scalar angleDenominator(const std::array<Triple<Scalar>, 4>& rays, const std::ar
                         std::size_t third) {
     using std::abs;
     const Scalar scale = distances[first] * distances[second] * distances[third];
-    const Scalar denominator = scale + distances[first] * products[second][third] +
-                               distances[second] * products[third][first] + distances[third] * products[first][second];
+    Scalar denominator = scale + distances[first] * products[second][third] +
+                         distances[second] * products[third][first] + distances[third] * products[first][second];
     if (!conditionThinFaces || abs(denominator) >= scale / 4) {
         return denominator;
     }
