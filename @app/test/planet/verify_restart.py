@@ -63,7 +63,7 @@ def main():
                 )
                 report["pairs"][label] = result
                 write_report(directory / label, "results.json", result)
-                print(f"Verified seed {seed}, {volumes} volumes", flush=True)
+                print(f"Verified seed {seed}, {volumes} volumes, restored child {result['restoredChildQuery']}", flush=True)
                 if options.measure:
                     measurement = directory / label / "measurement"
                     measurement.mkdir()

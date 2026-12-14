@@ -32,6 +32,19 @@ def edit(game, state, *, day_seconds=None, **changes):
     return updated
 
 
+def section_maximum(frame):
+    scales = {
+        "iron": (29.75, 30.25, "%"), "pressure": (0, 160e9, "Pa"), "speed": (0, 1000, "m/s"),
+        "pressureAcceleration": (0, 10, "m/s²"), "gravityAcceleration": (0, 10, "m/s²"),
+        "resultantAcceleration": (0, 10, "m/s²"),
+    }
+    layer = frame["view"]["layer"]
+    assert frame["view"]["section"] and layer in scales, frame["view"]
+    minimum, maximum, unit = scales[layer]
+    assert frame["scale"] == {"minimum": minimum, "maximum": maximum, "unit": unit}, frame["scale"]
+    return maximum
+
+
 def capture(game, state, label, *, day_seconds=None):
     frame, color, captured = game.capture(label)
     latest = game.call("game_get_state")
@@ -43,13 +56,7 @@ def capture(game, state, label, *, day_seconds=None):
     viewport = frame["viewport"]
     assert frame["aspectRatio"] == viewport["width"] / viewport["height"], label
     if state["view"]["section"]:
-        layer = state["view"]["layer"]
-        if layer in ("iron", "pressure"):
-            scale = (29.75, 30.25, "%") if layer == "iron" else (0, 160e9, "Pa")
-            assert frame["scale"] == dict(zip(("minimum", "maximum", "unit"), scale)), frame["scale"]
-        else:
-            maximum, unit = (1000, "m/s") if layer == "speed" else (10, "m/s²")
-            assert frame["scale"] == {"minimum": 0, "maximum": maximum, "unit": unit}, frame["scale"]
+        section_maximum(frame)
         assert all(0 <= coordinate <= 1 for coordinate in frame["marker"]), frame
     if "reading" in frame:
         assert frame["reading"] == query(game, state, day_seconds=day_seconds), label
@@ -72,6 +79,8 @@ def section_color(value, maximum):
 
 
 def check_pixels(game, frame, color, layer, *, day_seconds=None):
+    assert layer in ("globe", "iron", "pressure"), layer
+    assert layer == (frame["view"]["layer"] if frame["view"]["section"] else "globe"), frame["view"]
     viewport = frame["viewport"]
     width, height = viewport["width"], viewport["height"]
     colors = []
@@ -92,11 +101,8 @@ def check_pixels(game, frame, color, layer, *, day_seconds=None):
             expected = display_color(globe_emission(reading["temperatureKelvin"]))
         else:
             assert reading["depthMeters"] > 0, reading
-            expected = (
-                iron_color(reading["ironMassPercent"])
-                if layer == "iron"
-                else section_color(reading["pressurePascals"], 160e9)
-            )
+            expected = (iron_color(reading["ironMassPercent"]) if layer == "iron"
+                        else section_color(reading["pressurePascals"], section_maximum(frame)))
         actual = color(*pixel)
         game.record(pixel=pixel, point=reading["point"], actual=actual, expected=expected)
         assert all(abs(first - second) <= 1 for first, second in zip(actual, expected)), (pixel, actual, expected)

@@ -13,7 +13,7 @@ from boundaries import advance, start
 from diagnostic_archives import archived_points, close_inventory, inventory
 from motion_material import check_trace
 from neighborhoods import HALF_WIDTHS, read_neighborhood, read_neighborhoods
-from planet_interfaces import detail_position, interface_positions, read_interface
+from planet_interfaces import child_coverage, detail_position, interface_positions, read_interface
 from readings import compare_engine, vacuum
 from restart_archives import Archives
 from restart_storage import STORAGE_TOOLS
@@ -119,15 +119,18 @@ def case(binary, engine, directory, archives, seed, refinement, amplitude):
         if five["pointCount"] > five["initialPointCount"]:
             position = detail_position(updated, five)
             observations["detail"] = inspect(game, current, "step-5-detail", near=position)
-            assert observations["detail"]["readings"]["near"]["point"] >= five["initialPointCount"], observations["detail"]
         compare("camera visits", before_visits, retain(game, archives, "after-visits", five))
     cpu_errors = {
         label: compare_cpu(engine, directory, label, state, observations[label])
         for label, state in (("zero", zero), ("five", five))
     }
-    if "detail" in observations and seed == 42 and refinement == REFINEMENTS[800]:
+    probes = []
+    if "detail" in observations:
         cpu_errors["detail"] = compare_cpu(engine, directory, "detail", five, observations["detail"])
-    return {"observations": observations, "tables": tables, "measurements": game.metrics, "cpuErrors": cpu_errors}
+        probes.append(observations["detail"]["readings"]["near"]["point"])
+    coverage = child_coverage(five, probes, require_if_split=True)
+    return {"observations": observations, "tables": tables, "measurements": game.metrics,
+            "cpuErrors": cpu_errors, "childQueryAndCpu": coverage}
 
 
 def main():
@@ -140,6 +143,7 @@ def main():
     parser.add_argument("--seed", type=int, choices=(42, 43), action="append", help="repeat to select seeds")
     parser.add_argument("--volumes", type=int, choices=tuple(REFINEMENTS), action="append", help="repeat to select grids")
     parser.add_argument("--mixing-amplitude", type=float, choices=(0, 0.01), action="append", help="default covers both")
+    parser.add_argument("--require-child", action="store_true", help="require a child query and CPU comparison in each selected case")
     options = parser.parse_args()
     binary, engine = (path.resolve(strict=True) for path in (options.binary, options.engine))
     revision = subprocess.check_output(
@@ -162,8 +166,12 @@ def main():
                     result = case(binary, engine, directory / label, Archives(Path(home) / label), seed, REFINEMENTS[volumes], amplitude)
                     report["cases"][label] = result
                     write_report(directory / label, "results.json", result)
-                    print(f"Verified adaptive readings for {label}", flush=True)
+                    print(f"Verified readings for {label}, child query and CPU {result['childQueryAndCpu']}", flush=True)
     write_report(directory, "results.json", report)
+    if options.require_child:
+        missing = [label for label, item in report["cases"].items() if item["childQueryAndCpu"]["status"] != "covered"]
+        if missing:
+            raise SystemExit(f"No appended child with an independent CPU comparison for {missing}")
 
 
 if __name__ == "__main__":
