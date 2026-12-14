@@ -80,7 +80,8 @@ bool transfersAnything(const detail::ContactFluxTransfer& transfer) {
 
 std::expected<std::vector<RefinementFluxPoint>, std::string> resolveRefinementFluxes(
     const world::MatterView& base, const interval::Interval& root, const time::PhysicalInterval& sample,
-    std::span<const RefinementFlux> fluxes, std::span<const RefinementEnergyExchange> energyExchanges) {
+    std::span<const RefinementFlux> fluxes, std::span<const RefinementEnergyExchange> energyExchanges,
+    const interval::Interval&) {
     const auto transfers = detail::readContactFluxes(base, root, sample, fluxes);
     if (!transfers) {
         return std::unexpected(transfers.error());
