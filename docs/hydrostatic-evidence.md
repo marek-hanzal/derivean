@@ -4,16 +4,9 @@
 
 ## What the comparison can establish
 
-The [S06](https://github.com/marek-hanzal/derivean/issues/470) controls compare separate equilibria at fixed mass. They prescribe temperature and composition by enclosed mass fraction q. They describe neither the heating path nor the heat required to move a planet between those states. Rotation, tides, sustained shear, atmospheric loading and appreciable inertia would change the force balance. Even a static profile can be unstable to later motion.
+The [S06](https://github.com/marek-hanzal/derivean/issues/470) controls compare [spherical equilibria](hydrostatic.md#physical-scope) at 10²² kg with prescribed temperature and composition by enclosed mass fraction q. They describe neither the heating path nor the heat required to move a body between states. The [outward integration](hydrostatic-reference.md#material-profiles) and the inward sweep share [the Fe model](iron.md). Refinement tests the integration. A separate comparison with experiments tests the material.
 
-For 10²² kg, run `integrateProfile` in [ThermalReference.hpp](../@simulation/test/hydrostatic-reference/ThermalReference.hpp) for `solidIron`, `liquidIron` and `layered` at 256, 512 and 1024 steps per region. The table gives the two pure Fe results at 1024 steps. Across all three cases, the last doubling changed the radius by at most 0.024 mm. The outward reference and the inward sweep share [the Fe model](iron.md). Refinement tests the integration. A separate comparison with experiments tests the material.
-
-| Isotherm | Phase | Radius (m) | Central pressure (GPa) | Central density (kg/m³) |
-| --- | --- | ---: | ---: | ---: |
-| 1500 K | Solid | 680443.00 | 3.76400 | 7721.20 |
-| 2400 K | Liquid | 708271.12 | 3.23011 | 6917.38 |
-
-The hotter body has a 27.83 km larger radius. Its central pressure is lower by 534 MPa and its central density by 804 kg/m³. No measurement here determines the radius or central pressure of either body. Bower et al. Figure 10 distinguishes a contracting silicate surface from an atmosphere extending to 10 mbar. Their fixed Earth core and mantle evolution cannot validate either Fe isotherm. The radial boundary, the radius of a sphere of equal occupied volume and the local 3D surface are separate observables.
+Use the [reference study](hydrostatic-reference.md#reproduction-and-cost) at 1024 steps per region. The 2400 K pure Fe body has a 27.83 km larger radius than the 1500 K body. Its central pressure is lower by 534 MPa and its central density by 804 kg/m³. No measurement here determines the radius or central pressure of either body. Bower et al. Figure 10 distinguishes a contracting silicate surface from an atmosphere extending to 10 mbar. Their fixed Earth core and mantle evolution cannot validate either Fe isotherm. The radial boundary, the radius of a sphere of equal occupied volume and the [local 3D surface](hydrostatic-rendering.md#three-different-distances) are separate observables.
 
 ## Material at low pressure
 

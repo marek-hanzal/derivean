@@ -64,8 +64,8 @@ inline void checkBranchSelection(int& failures) {
                 input.layers.front().temperatureKelvin = coexistenceTemperatureKelvin;
                 input.initialCentralPressurePascals = estimate / scale;
                 const auto result = hydrostatic::solveRadial(input);
-                const auto inputs = std::format("Fe {} kg, {} K, central estimate {} Pa", mass,
-                                                coexistenceTemperatureKelvin, input.initialCentralPressurePascals);
+                auto inputs = std::format("Fe {} kg, {} K, central estimate {} Pa", mass, coexistenceTemperatureKelvin,
+                                          input.initialCentralPressurePascals);
                 if (factor == 1) {
                     const bool ambiguous =
                         !result && result.error().failure == hydrostatic::RadialFailure::materialFailure &&
@@ -74,18 +74,22 @@ inline void checkBranchSelection(int& failures) {
                         result.error().innerMassFraction == 0 && result.error().outerMassFraction == 1 &&
                         result.error().temperatureKelvin == coexistenceTemperatureKelvin &&
                         result.error().pressurePascals > 0 && !result.error().reason.empty();
-                    const auto outcome =
-                        result ? std::format("expected ambiguity, accepted {} Pa", result->shells.at(0).pressurePascals)
-                               : result.error().reason;
-                    requireSimulationCondition(failures, ambiguous, (inputs + " | " + outcome).c_str());
+                    inputs += " | ";
+                    if (result) {
+                        inputs +=
+                            std::format("expected ambiguity, accepted {} Pa", result->shells.at(0).pressurePascals);
+                    } else {
+                        inputs += result.error().reason;
+                    }
+                    requireSimulationCondition(failures, ambiguous, inputs.c_str());
                 } else if (result && (liquid || solid)) {
                     const double expected = liquid ? *liquid : *solid;
                     requireSimulationNear(failures, inputs.c_str(), result->shells.at(0).pressurePascals, expected,
                                           0.05, "Pa");
                 } else {
-                    requireSimulationCondition(
-                        failures, false,
-                        (inputs + (result ? " | missing reference" : " | " + result.error().reason)).c_str());
+                    inputs += " | ";
+                    inputs += result ? "missing reference" : result.error().reason;
+                    requireSimulationCondition(failures, false, inputs.c_str());
                 }
             }
         }
