@@ -10,6 +10,8 @@
 #include "voxel-render/fn/PrepareVoxelTerrain.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <map>
 #include <numbers>
 
@@ -120,6 +122,19 @@ void checkTextureAcrossViews(render::device::GraphicsDevice& graphics) {
     }
 }
 
+Color nightResponse(const render::VoxelMaterialTexture& texture, double halfResponse) {
+    // At zero irradiance the S04 emission goes directly through the documented exposure and sRGB transfer.
+    const auto& emission = texture.emissionAndGloss;
+    const double peak = std::max({0.0, double(emission[0]), double(emission[1]), double(emission[2])});
+    Color output{};
+    for (std::size_t channel = 0; channel < output.size(); ++channel) {
+        const double linear = std::max(0.0, double(emission[channel])) / (halfResponse + peak);
+        const double display = linear <= 0.0031308 ? 12.92 * linear : 1.055 * std::pow(linear, 1 / 2.4) - 0.055;
+        output[channel] = static_cast<int>(std::lround(255 * display));
+    }
+    return output;
+}
+
 void checkEmission(render::device::GraphicsDevice& graphics) {
     constexpr render::VoxelLighting darkness{0};
     const auto top = controlProjection(focus, 0.375, std::numbers::pi / 2);
@@ -136,6 +151,13 @@ void checkEmission(render::device::GraphicsDevice& graphics) {
     const auto hotImage = draw(graphics, hot.terrain, top, darkness);
     const auto coldColor = pixelAt(coldImage, top, firstVoxelCenter);
     const auto hotColor = pixelAt(hotImage, top, firstVoxelCenter);
+    requireSameColor(coldColor, nightResponse(coldTexture.texture, darkness.halfResponseWattsPerSquareMeterSteradian),
+                     1, "cold S04 emission after the display response");
+    requireSameColor(hotColor, nightResponse(hotTexture.texture, darkness.halfResponseWattsPerSquareMeterSteradian), 1,
+                     "hot S04 emission after the display response");
+    std::printf("[voxel-terrain] night S04 %.1f K → RGB (%d, %d, %d), %.1f K → RGB (%d, %d, %d)\n",
+                coldTexture.temperatureKelvin, coldColor[0], coldColor[1], coldColor[2], hotTexture.temperatureKelvin,
+                hotColor[0], hotColor[1], hotColor[2]);
     require(hotColor[0] - coldColor[0] > 4, "the exposed hot voxel does not emit red light without a lamp");
     requireSameColor(pixelAt(coldImage, top, secondVoxelCenter), pixelAt(hotImage, top, secondVoxelCenter), 0,
                      "the hot source changed its independent cold neighbor");
