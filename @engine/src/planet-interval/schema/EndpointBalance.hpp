@@ -1,6 +1,6 @@
 #pragma once
-#include "world-vector/schema/Vector3Double.hpp"
 #include "matter/schema/ComponentMass.hpp"
+#include "world-vector/schema/Vector3Double.hpp"
 #include <vector>
 
 namespace derivean::engine::planetInterval {

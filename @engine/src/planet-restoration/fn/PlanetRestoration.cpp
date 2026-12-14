@@ -43,9 +43,9 @@ std::expected<std::vector<std::byte>, std::string> encode(const planetRun::Statu
     if (!status.snapshot || status.runIdentity == 0 || status.runIdentity != status.snapshot->runIdentity) {
         return std::unexpected("No committed sample belongs to the selected planet run");
     }
-    const auto& [runIdentity, sample, material, mechanics, layers, reference, version, initialPointCount] =
-        *status.snapshot;
-    if (version == 0) {
+    const auto& snapshot = *status.snapshot;
+    const auto& sample = snapshot.sample;
+    if (snapshot.version == 0) {
         return std::unexpected("Missing planet initialization version");
     }
     if (!sample || !sample->matter || !sample->matter->fields) {
@@ -66,10 +66,11 @@ std::expected<std::vector<std::byte>, std::string> encode(const planetRun::Statu
     if (auto valid = checkBoundary(clock, fields->revision); !valid) {
         return std::unexpected(std::move(valid.error()));
     }
-    if (initialPointCount != planetRun::initialPointCounts[surfaceRefinements]) {
+    if (snapshot.initialPointCount != planetRun::initialPointCounts[surfaceRefinements]) {
         return std::unexpected("Planet snapshot and run configuration disagree about the initial point count");
     }
-    const auto layout = archivedLayout(*fields, layers, initialPointCount, clock.step != 0 && mixingAmplitude != 0);
+    const auto layout = archivedLayout(*fields, snapshot.layerByPoint, snapshot.initialPointCount,
+                                       clock.step != 0 && mixingAmplitude != 0);
     if (!layout) {
         return std::unexpected(layout.error());
     }
@@ -80,13 +81,17 @@ std::expected<std::vector<std::byte>, std::string> encode(const planetRun::Statu
         layout->maximumReferences != liveLayout.maximumReferences) {
         return std::unexpected("Live planet index layout does not match the layout recoverable from the archive");
     }
-    if (!material.belongsTo(fields) || material.size() != fields->extents.size() || !mechanics.field ||
-        mechanics.field->fields != fields || mechanics.volumes.size() != fields->extents.size() ||
-        reference.fields != fields) {
+    if (!snapshot.material.belongsTo(fields) || snapshot.material.size() != fields->extents.size() ||
+        !snapshot.mechanics.field || snapshot.mechanics.field->fields != fields ||
+        snapshot.mechanics.volumes.size() != fields->extents.size() || snapshot.reference.fields != fields) {
         return std::unexpected("Selected planet run has incomplete or unrelated S04, S05 or surface columns");
     }
     return planetArchive::encodeArchive(
-        {{runIdentity, seed, version, surfaceRefinements, mixingAmplitude}, fields, clock, layers, {}});
+        {{snapshot.runIdentity, seed, snapshot.version, surfaceRefinements, mixingAmplitude},
+         fields,
+         clock,
+         snapshot.layerByPoint,
+         {}});
 } catch (const std::exception& failure) {
     return std::unexpected(failure.what());
 }

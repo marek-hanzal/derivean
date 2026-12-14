@@ -50,8 +50,16 @@ BoundaryResult<State> computeBoundary(auto& model, WorkQueue& queue, const RunSt
         }
         auto next = sample;
         next.time = *day;
-        auto state = std::make_shared<State>(*previous);
-        state->sample = std::make_shared<const decltype(next)>(std::move(next));
+        auto committed = std::make_shared<const decltype(next)>(std::move(next));
+        auto state = [&] {
+            if constexpr (requires { State{*previous, committed}; }) {
+                return std::make_shared<State>(*previous, std::move(committed));
+            } else {
+                auto copy = std::make_shared<State>(*previous);
+                copy->sample = std::move(committed);
+                return copy;
+            }
+        }();
         return verifyPublication<State>(std::move(state), base.runIdentity, sample.matter->fields->revision, *day);
     }
 
