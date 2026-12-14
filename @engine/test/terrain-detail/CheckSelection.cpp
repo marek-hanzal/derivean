@@ -7,7 +7,35 @@
 #include <numbers>
 
 namespace derivean::engine::test::terrainChecks {
+namespace {
+void checkImageCorners() {
+    ControlPoints terrain;
+    addBox(terrain, {-100, -65, -1}, {100, 65, 0});
+    const auto coverage = checked(terrainDetail::buildCoverage(makeSource(terrain, 1)));
+    const auto view = checked(camera::projectFlight({{0, 0, 100}, {1, 0, 0}, {0, 0, 1}, -std::numbers::pi / 2},
+                                                    coverage.source.revision, {17, 13, 1440, 900}));
+    const auto pixels = [&](Vector3Double first, Vector3Double second) {
+        const auto start = camera::clipPosition(view, first);
+        const auto end = camera::clipPosition(view, second);
+        require(start && end && std::abs(start->coordinateX) < 1 && std::abs(start->coordinateY) < 1,
+                "reference edge outside the viewport");
+        return std::hypot((start->coordinateX - end->coordinateX) * view.viewport.widthPixels / 2,
+                          (start->coordinateY - end->coordinateY) * view.viewport.heightPixels / 2);
+    };
+    require(pixels({0, 0, 0}, {0.125, 0, 0}) < 1 && pixels({94, 58, 0}, {94, 58, -0.125}) > 1,
+            "control must straddle one pixel at the same depth");
+    const auto selection = checked(terrainDetail::selectDetail(coverage, view));
+    require(std::ranges::contains(selection.surfaceTiles, voxelGrid::VoxelIndex{736, 448, -32}),
+            "resolvable axial edge at the viewport corner was dropped");
+    require(!std::ranges::contains(selection.surfaceTiles, voxelGrid::VoxelIndex{0, 0, -32}),
+            "subpixel tile at the image centre retained the corner bound");
+    const auto repeated = checked(terrainDetail::selectDetail(coverage, view, selection.nativeRegions));
+    require(selection.surfaceTiles == repeated.surfaceTiles, "stationary selection expanded on the second frame");
+}
+} // namespace
+
 void checkSelection() {
+    checkImageCorners();
     ControlPoints terrain;
     addBox(terrain, {-4, -4, -1}, {4, 4, 0});
     addBox(terrain, {100, 100, 2}, {101, 101, 3});
