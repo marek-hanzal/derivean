@@ -3,6 +3,7 @@
 #include "planet-run/fn/PlanetGraph.hpp"
 #include "planet-run/schema/PlanetDerivation.hpp"
 #include "refinement-execution/fn/RepairRefinement.hpp"
+#include <utility>
 
 namespace derivean::engine::planetRun {
 namespace motion = simulation::motion;
@@ -13,6 +14,8 @@ struct PlanetBindings {
     PlanetDerivation derivation;
     std::weak_ptr<const world::MatterSnapshot> previous;
     std::size_t consecutiveCuts = 0;
+    // Each pending parent trial can have a different S04 failure. Discard it when both children resolve.
+    std::vector<std::pair<simulation::time::ExactSeconds, execution::ExecutionFailure>> materialTrials;
 
     std::expected<void, std::string> applyMotion(const motion::MotionOutput& output, const world::MatterView& base,
                                                  world::MatterView& matter, execution::ExecutionCounts& counts);
@@ -59,6 +62,10 @@ struct PlanetBindings {
     std::expected<motion::MotionCancellation, std::string> read(std::type_identity<motion::MotionCancellation>,
                                                                 const auto&, const execution::Occurrence&) const {
         return motion::MotionCancellation{derivation.cancellation};
+    }
+
+    [[nodiscard]] const execution::ExecutionFailure* unresolvedMaterialTrial() const {
+        return materialTrials.empty() ? nullptr : &materialTrials.back().second;
     }
 
     [[nodiscard]] const world::MaterialFields* motionStart() const {

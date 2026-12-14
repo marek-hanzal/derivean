@@ -9,5 +9,6 @@ struct MotionTrial {
     time::PhysicalInterval physical;
     // A cut carries only the evaluated start of this interval.
     std::shared_ptr<const MotionStepTrial> step;
+    bool materialLimit = false;
 };
 } // namespace derivean::simulation::motion

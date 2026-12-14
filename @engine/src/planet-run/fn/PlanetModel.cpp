@@ -1,4 +1,5 @@
 #include "planet-run/schema/PlanetModel.hpp"
+#include "motion-graph/fn/MotionBoundary.hpp"
 #include "planet-interval/fn/RecordCommittedInterval.hpp"
 #include "planet-motion/fn/AdvanceMotion.hpp"
 #include "planet-run/fn/CheckConfiguration.hpp"
@@ -44,8 +45,10 @@ std::string describeFailure(const execution::ExecutionFailure& failure,
     const auto range = simulation::time::physicalInterval(root, occurrence.interval).value_or(root);
     const auto& nodes = PlanetGraph::plan.nodes;
     const auto name = occurrence.node < nodes.size() ? nodes[occurrence.node].name : "sample";
-    return std::format("{} at {} s, duration {} s, area {}. {}", name, range.beginSeconds.str(),
-                       range.durationSeconds.str(), occurrence.area, failure.reason);
+    const auto offset = range.beginSeconds - root.beginSeconds;
+    return std::format("{} at {} s, duration {} s, area {} (root {} s + {} s). {}", name,
+                       motion::motionDuration(range.beginSeconds), motion::motionDuration(range.durationSeconds),
+                       occurrence.area, root.beginSeconds.str(), offset.str(), failure.reason);
 }
 
 PlanetModel::Result publishMotion(const Snapshot& base, seededPlanet::Store::View sample, PlanetBindings& bindings,
@@ -148,7 +151,11 @@ PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation:
     PlanetQueue workers{queue, cancellation};
     const auto outcome = execution::executeSample(attempt, workers);
     if (!outcome) {
-        return std::unexpected(describeFailure(outcome.error(), prepared.physical));
+        auto reason = describeFailure(outcome.error(), prepared.physical);
+        if (const auto* earlier = attempt.bindings.unresolvedMaterialTrial()) {
+            reason += ". Earlier unresolved S04 trial. " + describeFailure(*earlier, prepared.physical);
+        }
+        return std::unexpected(std::move(reason));
     }
     if (*outcome != execution::ExecutionStatus::committed || !attempt.published || attempt.published != store.read() ||
         !attempt.bindings.stage) {
