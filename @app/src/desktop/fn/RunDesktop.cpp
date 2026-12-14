@@ -107,6 +107,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
                 desktop->handleEvent(event);
                 redraw = true;
             }
+            desktop->pollQuitAfterSave();
             if (!desktop->running()) {
                 break;
             }
@@ -122,11 +123,13 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
                 std::fprintf(stderr, "[desktop] Frame failed: %s\n", SDL_GetError());
                 return 1;
             }
-            redraw = outcome == DesktopFrameResult::Retry;
-            if (redraw && !retryPending) {
+            const bool incomplete = outcome == DesktopFrameResult::Retry;
+            // A retry can submit GPU work while leaving the error unseen in the window.
+            redraw = incomplete || desktop->windowFramePresented(*scene.prepared);
+            if (incomplete && !retryPending) {
                 std::fprintf(stderr, "[desktop] Frame incomplete. Retrying before publishing a capture.\n");
             }
-            retryPending = redraw;
+            retryPending = incomplete;
         }
         if (connection) {
             connection->poll(tools);

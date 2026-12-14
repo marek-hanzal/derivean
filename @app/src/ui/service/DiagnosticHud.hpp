@@ -1,10 +1,10 @@
 #pragma once
 
-#include "planet-storage/schema/Operation.hpp"
 #include "ui/planet/fn/PlanetViewport.hpp"
 #include "ui/service/InterfaceFileBackend.hpp"
 #include "ui/service/InterfaceRenderBackend.hpp"
 #include "ui/service/InterfaceSystemBackend.hpp"
+#include "ui/service/SaveBeforeQuit.hpp"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -42,6 +42,8 @@ class DiagnosticHud final : public Rml::EventListener {
     void updatePlanet(const PlanetFrame& frame);
     [[nodiscard]] bool renderOverlay(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* target);
     void finishFrameSubmission(bool wasSubmitted) noexcept;
+    [[nodiscard]] bool windowFramePresented(const PlanetFrame& frame);
+    void pollQuitAfterSave();
     void handleEvent(const SDL_Event& event);
     void ProcessEvent(Rml::Event& event) override;
 
@@ -82,7 +84,9 @@ class DiagnosticHud final : public Rml::EventListener {
     void showHelp(bool visible);
     void updateLayout();
     void updateFeedback();
+    void requestQuit();
     void requestStorage(engine::planetStorage::OperationKind kind);
+    void showStorageFailure(const engine::planetStorage::Operation& operation, bool previousPlanet);
     void updateStorage(const PlanetFrame& frame, bool runChanged);
     void updateStorageButtons(bool pending);
     void handleKeyboard(const SDL_KeyboardEvent& event);
@@ -101,6 +105,8 @@ class DiagnosticHud final : public Rml::EventListener {
     std::uint64_t displayedRun_ = 0;
     std::optional<std::uint64_t> displayedTarget_;
     std::optional<std::pair<std::uint64_t, engine::planetStorage::OperationPhase>> displayedStorageState_;
+    std::optional<std::uint64_t> saveFailureInNotice_;
+    SaveBeforeQuit saveBeforeQuit_;
     std::string feedback_;
     std::string calculationError_;
 

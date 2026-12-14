@@ -3,6 +3,7 @@
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "ui/Player.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
+#include "ui/service/SaveBeforeQuit.hpp"
 
 namespace derivean::application::test {
 namespace {
@@ -116,5 +117,53 @@ void checkStorageReceipts(const Player& player) {
     replacement.storageOperation = frame.storageOperation;
     present(player, replacement);
     require(!notice.IsVisible(true), "an earlier load receipt stayed visible on a new planet");
+}
+
+void checkQuitAfterSave(const Player& player) {
+    ui::SaveBeforeQuit quit;
+    std::optional<Operation> operation{Operation{1, OperationKind::save, OperationPhase::pending, {}, {}}};
+    require(!ui::allowQuit(quit, operation) && !ui::allowDeferredQuit(quit, operation),
+            "quit ended the session while a save was pending");
+    operation->phase = OperationPhase::succeeded;
+    require(ui::allowDeferredQuit(quit, operation), "a successful write failed to release deferred quit");
+
+    operation->number = 2;
+    operation->phase = OperationPhase::pending;
+    require(!ui::allowQuit(quit, operation), "quit did not defer on a second save");
+    operation->phase = OperationPhase::failed;
+    require(!ui::allowDeferredQuit(quit, operation) && !ui::allowQuit(quit, operation),
+            "a failed write released quit before its error reached the window");
+    quit.presentedFailure = operation->number;
+    require(!ui::allowDeferredQuit(quit, operation) && ui::allowQuit(quit, operation),
+            "a presented failure must require a new quit request");
+    operation->number = 3;
+    require(!ui::allowQuit(quit, operation), "an earlier failure authorized an unseen failure");
+    operation->kind = OperationKind::load;
+    require(ui::allowQuit(quit, operation), "load failure changed normal quit behavior");
+
+    player.update();
+    player.refocus();
+    // The test controller never prepares player storage. F5 thus fails before the worker can write.
+    player.key(SDLK_F5);
+    player.key(SDLK_ESCAPE);
+    require(player.desktop.running(), "Escape closed the window after an immediate F5 refusal");
+    player.press("quit");
+    require(player.desktop.running(), "Quit closed the window after an immediate F5 refusal");
+    SDL_Event event{};
+    event.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
+    player.desktop.handleEvent(event);
+    event.type = SDL_EVENT_QUIT;
+    player.desktop.handleEvent(event);
+    auto& notice = ui::element(player.document, "storageNotice");
+    const auto& frame = player.update();
+    require(player.desktop.running() && notice.IsVisible(true) && notice.IsClassSet("error") &&
+                notice.GetInnerRML().contains("Planet storage is unavailable"),
+            "native close prevented an immediate save refusal from reaching the window");
+    player.key(SDLK_ESCAPE);
+    require(player.desktop.running(), "updating the layout counted as presenting the save refusal");
+    (void)player.desktop.windowFramePresented(frame);
+    require(player.desktop.running(), "presenting the refusal closed the window without a new quit request");
+    player.key(SDLK_ESCAPE);
+    require(!player.desktop.running(), "a deliberate quit failed after presenting the save refusal");
 }
 } // namespace derivean::application::test

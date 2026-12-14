@@ -20,7 +20,7 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
         } else if (setupVisible_ && displayedRun_) {
             showSetup(false);
         } else {
-            running_ = false;
+            requestQuit();
         }
     } else if (key == SDLK_TAB) {
         if (helpVisible_) {
