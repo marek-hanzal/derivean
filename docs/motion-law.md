@@ -188,7 +188,7 @@ For an exact endpoint check place the mirror faces at Z = 1025 m and 1025 + 2⁻
 velocities ±2 m/s in Z and zero test pressure. At `638babdf` one 2⁻¹⁶ s trial gave −98304 N·s on the lower body and total residual −1.33 × 10⁻¹⁰ J.
 The same geometry based at 1 m with 1 kg and 1 J per side failed because the step could not resolve the weak gravitational work.
 
-### Planet measurement at `980a9e2e`
+### First motion and the resolution of short intervals
 
 In a release CPU driver call `initialPlanet::prepare({}, 4)` and `initialEquilibrium::solve({}, 4, 0, 0)`. Use the 200 S01 tetrahedra, 49 nodes,
 zero margin and a fixed partition. Check `recoverMotionMaterial` and `verifyEquilibrium` with relative limit 1/3. Keep the unmixed control unchanged.
@@ -201,42 +201,37 @@ quadrature with four equal weights, permuting the distinct entry in ((5+3√5)/2
 1/20. Solve the 49-node system by elimination with 55-digit decimal arithmetic. The pressure calculation is independent of the face assembly. The second
 solve uses the supplied S05 corner loads. See [the field comparison](motion-gravity.md).
 
-At zero time the maximum discrepancies over all four runs were 2.98 × 10⁻¹⁵ m/s² for the mean pressure acceleration, 2.95 × 10⁻¹⁵ m/s² for the mean gravity
-acceleration and 9.97 × 10⁻¹⁵ m/s² for the combined corner acceleration. For seed 42 and amplitude 0.01 take owner 44 at (1415328.8614, −1105640.7061, 0) m.
-The projected pressure and gravity accelerations in m/s² are (2.45249070, −1.87519095, 0.01740145) and (−2.42813827, 1.84348224, −0.01107052). At rest the
-midpoint equals the start. Multiplication by mass and 10 s predicts an impulse of (9.66871951 × 10²⁰, −1.25894102 × 10²¹, 2.51359098 × 10²⁰) kg·m/s. The
-stored bulk motion agreed within 2.64 × 10⁻¹⁴ relative. Projecting out the radial component at the initial centroid gave a tangential acceleration magnitude
-of 0.0118324 m/s². The tangential vector from the first velocity increment differed by 9.62 × 10⁻¹⁶ m/s².
+At `29f61e19` S07 solves for the three-dimensional starting geometry. Treat each stored binary64 as its exact value for the decimal check.
+With the unmixed control and seed 42 at amplitude 0.01, the maximum errors were 3.14 × 10⁻¹⁵ m/s² for mean pressure acceleration, 1.99 × 10⁻¹⁵ m/s²
+for mean gravitational acceleration and 6.65 × 10⁻¹⁵ m/s² for total corner acceleration. The largest initial accelerations were 3.25 × 10⁻⁶ and
+0.0676642 m/s² respectively. At owner 44, centered at (1454183.878, −1083789.335, 15206.251) m, the seeded pressure and gravity accelerations were
+(2.51531608, −1.81482243, 0.02299757) and (−2.48374270, 1.81686430, −0.03177679) m/s². At rest the midpoint equals the start. Multiplying their sum
+by mass and 10 s predicts an impulse of (1.25356741 × 10²¹, 8.10691185 × 10¹⁹, −3.48563915 × 10²⁰) kg·m/s. The stored bulk velocity gave a relative
+error of 1.28 × 10⁻¹⁴. Removing the radial component at the original centroid gave 0.0223854 m/s² of tangential acceleration against 9.68 × 10⁻⁸ m/s²
+in the control. The seeded tangential vector from the first increment differed from its prediction by 3.63 × 10⁻¹⁶ m/s².
 
-Each of five 10 s calls used one substep without retries. The table gives initial maximum corner acceleration and differences from the control **at the same
-sites** after 50 s. The times cover setup, verification, an extra initial evaluation and the five calls. Measurements use `/usr/bin/time -l` on a shared
-macOS arm64 host.
+The seed 42 trial took one 10 s step. Owner 131 vertex 0 moved 3.38321 m. The energy residual divided by exchange was −3.57 × 10⁻⁸. That step took
+1.06 s wall on a shared macOS arm64 host. Setup, verification, an extra initial evaluation and the step together took 12.09 s wall, 8.12 s user
+and 6914048 peak resident bytes (`/usr/bin/time -l`). From that same moving endpoint, `advanceMotionStage` accepted independent intervals of 1/128,
+1/256, 1/512 and 1/1024 s with maximum displacements of 5.2883, 2.6436, 1.3217 and 0.6608 mm. Peak absolute energy residual over exchange was 2.39 × 10⁻⁶.
 
-| Seed | Amplitude | Peak initial m/s² | Owner 131 vertex 0 difference (m) | Owner 44 velocity difference (m/s) | Wall / user (s) | Resident bytes |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Unmixed | 0 | 0.649197 | 0 | 0 | 19.76 / 6.71 | 5799936 |
-| 42 | 0.005 | 0.658484 | 36.581 | 0.71469 | 15.14 / 6.81 | 5799936 |
-| 42 | 0.01 | 0.667787 | 73.363 | 1.41415 | 24.68 / 6.79 | 5980160 |
-| 43 | 0.01 | 0.649031 | 73.856 | 1.41293 | 12.89 / 6.70 | 5865472 |
+Starting at rest tests a different limit. Position change starts at h² a / 2. For each of the same initial states, form the rounded endpoints for
+1/128 s and halve twice. Recompute the determinants in decimal and sum |Wₚ + p* ΔV| over owners before dividing by Σ|Wₚ|. For seed 42 the fractions
+were 0.000232, 0.001026 and 0.004106. At 1/128 s the maximum displacement was 2.065 μm and 34 volumes exceeded 0.001 locally. The control's predicted
+maximum was just 9.92 × 10⁻¹¹ m. Summing |ΔU − Wₚ| for the stored energies in that control gave 86.5%, 98.7% and 100% of Σ|Wₚ|. Shortening a trial
+can therefore worsen resolution. All six trials were refused on this revision. A rejected trial supplies no physical endpoint.
 
-The control itself moved by up to 799.07 m. The two full-amplitude runs were up to 168.54 m apart at owner 79 vertex 0. For seed 42 the largest motion was
-821.63 m. To check the time partition, restart that run for 10 × 5 s and 20 × 2.5 s. All calls used one substep. The maximum difference between successive
-partitions fell from 1.07435 to 0.26756 m in position, from 0.02256 to 0.00561 m/s in bulk velocity and from 1.273 × 10⁻⁵ to 3.182 × 10⁻⁶ in pressure
-relative to the coarser run. The peak absolute energy residual divided by exchange was below 4.45 × 10⁻⁷, 1.12 × 10⁻⁷ and 2.8 × 10⁻⁸ respectively. This is
-consistent with second-order convergence in time on the same spatial discretization. The control response remains large compared with the seeded
-perturbation. Space convergence is a separate question.
+### Historical measurements before the three-dimensional solve
 
-Two consecutive 100 s requests on seed 42 each took seven substeps, with no retries. The maximum relative time error indicators were 3.86 × 10⁻⁶ and 4.87 ×
-10⁻⁶. A single 100 s attempt from rest exceeded the acoustic limit of 16.3571 s at owner 50 and requested 15.5393 s. A requested 10⁹ s exceeded the direct
-substep budget there. At 10⁻⁸ s, the first trial could not represent the energy transfer. The sum of absolute pressure work errors was 5.48010 × 10⁸ J
-against 5.48010 × 10⁵ J allowed. The zero-duration read kept the original view and a subsequent 10 s call succeeded.
+At `980a9e2e` five successive 10 s calls per run used one substep each. On the same 200-owner partition the control moved by up to 799.07 m. Owner
+131 vertex 0 differed from the control by 36.581 m for seed 42 at amplitude 0.005, 73.363 m at 0.01 and 73.856 m for seed 43 at 0.01. The corresponding
+velocity differences at owner 44 were 0.71469, 1.41415 and 1.41293 m/s. The two full-amplitude runs were up to 168.54 m apart at owner 79 vertex 0.
 
-For seed 42 at amplitude 0.01 the first 10 s initially at rest took 3.63 s wall, and the fifth 4.14 s wall. The unchanged midpoint saved one field
-evaluation at rest. A direct moving step generally evaluates the start, middle and end fields. At a constant 6.79 user seconds per 50 s of evolution, the
-4.568 × 10⁹ year horizon would require about 6.2 × 10⁸ CPU years. This extrapolation includes repeated driver setup. It excludes changing resolution,
-material limits and future changes of regime.
-
-### Historical comparison with the earlier initialization
+For seed 42 at 0.01 restart for 10 × 5 s and 20 × 2.5 s. The maximum difference between successive partitions fell from 1.07435 to 0.26756 m in
+position, from 0.02256 to 0.00561 m/s in bulk velocity and from 1.273 × 10⁻⁵ to 3.182 × 10⁻⁶ in relative pressure. This is consistent with second-order
+convergence in time on that mesh. Two consecutive 100 s requests took seven substeps each. A request for 10⁹ s exceeded the direct substep budget.
+With 6.79 user seconds per 50 s of evolution including setup, a 4.568 × 10⁹ year horizon would require about 6.2 × 10⁸ CPU years. The estimate assumes
+unchanged resolution and cost. It excludes later material limits and changes of regime.
 
 At `588e5bbf`, the earlier control used `hydrostatic::solveRadial` followed by `buildHydrostaticGeometry(layers, 0, 0)` with uniform shell states. The
 independent derivative check gave equal radial pressure loads of 4.28636 × 10²² N on the innermost shell to roundoff, tangential fraction below 9 × 10⁻¹⁵.
