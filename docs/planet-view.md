@@ -168,7 +168,9 @@ bounds XYZ ± half-width, in metres. The center is the original selected
 XYZ, including for a one-sided surface pick or a vacuum point. Results
 follow requested width order. Nonpositive widths, nonfinite widths and
 unrepresentable bounds fail the request. The operation retains no
-neighborhood cache and performs no physical work.
+neighborhood cache and performs no physical work. The frame can reuse
+the two inspector cubes when the retained snapshot, center and widths
+are the same.
 
 [The S09d volume read](spatial-queries.md#point-and-volume) supplies the
 positive intersections in S01 point order and integrates occupied
@@ -210,3 +212,12 @@ conditions and material laws. Compare the seed, actual and initial
 counts, revision and clock along with the physical measurements. The
 [seeded display comparison](seeded-display.md) records the historical
 S08 geometry and its site values.
+
+The [layer control](../@engine/test/planet-view/NeighborhoodChecks.cpp)
+puts the cube center in a gap. A tangent cube measures zero volume.
+The wider cube intersects 0.125 m³ of 4 000 kg/m³ solid and 0.25 m³ of
+8 000 kg/m³ liquid. It yields 2 500 kg, 4 600 K, 23⅓ GPa and 80 mass %
+liquid from the prescribed cell states. The checks repeat the same
+geometry after reversing the point order and after rebuilding the
+index. Reversing the stored inventory requires rebuilding its
+material and gravity bindings.

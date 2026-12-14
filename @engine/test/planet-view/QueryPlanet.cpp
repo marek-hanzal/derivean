@@ -75,12 +75,13 @@ std::string neighborhood(const planetView::NeighborhoodReading& reading) {
     return std::format(
         R"({{"halfWidthMeters":{},"lowerMeters":{},"upperMeters":{},"queryCubicMeters":{},"occupiedCubicMeters":{},)"
         R"("massKilograms":{},"internalEnergyJoules":{},"occupiedMeanDensityKilogramsPerCubicMeter":{},)"
-        R"("massWeightedTemperatureKelvin":{},"volumeWeightedPressurePascals":{},"liquidMassPercent":{},"components":{}}})",
+        R"("massWeightedTemperatureKelvin":{},"volumeWeightedPressurePascals":{},)"
+        R"("liquidMassKilograms":{},"liquidMassPercent":{},"components":{}}})",
         number(reading.halfWidthMeters), coordinates(volume.box.lowerMeters), coordinates(volume.box.upperMeters),
         number(volume.queryCubicMeters), number(volume.occupiedCubicMeters), number(world::totalMassKilograms(volume)),
         number(volume.internalEnergyJoules), number(world::occupiedMeanDensityKilogramsPerCubicMeter(volume)),
         number(reading.massWeightedTemperatureKelvin), number(reading.occupiedVolumeWeightedPressurePascals),
-        number(reading.liquidMassPercent), components(reading));
+        number(reading.liquidMassKilograms), number(reading.liquidMassPercent), components(reading));
 }
 } // namespace
 
