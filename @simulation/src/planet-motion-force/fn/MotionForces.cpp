@@ -65,6 +65,7 @@ std::expected<MotionForces, MotionError> motionForces(const MotionMesh& mesh, co
         }
     }
     result.accelerationMetersPerSecondSquared = std::move(*pressure);
+    result.gravityMetersPerSecondSquared = std::move(*gravitational);
     return result;
 }
 } // namespace derivean::simulation::motion

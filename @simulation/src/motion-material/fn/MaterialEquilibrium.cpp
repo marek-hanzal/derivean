@@ -35,13 +35,24 @@ bool hotBranch(const PressureTrial& trial) {
 std::optional<ThermodynamicState> tryMolten(const Composition& composition, Inventory inventory) {
     double pressure = 80.e9;
     double temperature = 4250.;
+    double previousPressure = pressure;
+    double previousTemperature = temperature;
     bool melting = false;
     for (unsigned iteration = 0; iteration < 12; ++iteration) {
         auto trial =
             melting ? mixedTrial(composition, inventory, pressure) : materialTrial(composition, pressure, temperature);
+        // A Newton proposal can cross the temperature limit at its new pressure.
+        // Backtrack both coordinates towards the last supported state of this solve.
+        if (!trial && !melting && iteration != 0) {
+            pressure = std::midpoint(previousPressure, pressure);
+            temperature = std::midpoint(previousTemperature, temperature);
+            continue;
+        }
         if (!trial) {
             return {};
         }
+        previousPressure = pressure;
+        previousTemperature = temperature;
         if (!melting && !hotBranch(*trial)) {
             melting = true;
             trial = mixedTrial(composition, inventory, pressure);

@@ -9,11 +9,12 @@
 
 namespace derivean::simulation::motion {
 namespace {
-std::expected<world::moving::ContactInstant, MotionError> contactSupport(
-    const world::MatterView& view, const MotionContact& contact, std::span<const world::MaterialVolume> trajectoryEnd) {
+std::expected<std::optional<world::moving::ContactInstant>, MotionError> contactSupport(
+    const world::MatterView& view, const MotionContact& contact, std::span<const world::MaterialVolume> trajectoryEnd,
+    bool sameComponent) {
     const auto& first = view->fields->extents[contact.firstPoint];
     const auto& second = view->fields->extents[contact.secondPoint];
-    if (!trajectoryEnd.empty() && contact.timeFraction > 0) {
+    if (!trajectoryEnd.empty()) {
         world::moving::CornerPaths paths;
         const auto& firstEnd = trajectoryEnd[contact.firstPoint];
         const auto& secondEnd = trajectoryEnd[contact.secondPoint];
@@ -27,13 +28,15 @@ std::expected<world::moving::ContactInstant, MotionError> contactSupport(
             !world::moving::preservesOrientation(second, secondEnd)) {
             return std::unexpected(MotionError{"invalid impact predictor", contact.firstPoint});
         }
-        auto event = world::moving::sweptContact(paths, false);
+        auto event = world::moving::sweptContact(paths, sameComponent);
         if (!event || !*event || (*event)->timeFraction != contact.timeFraction ||
             world::roundExactPosition((*event)->positionMeters) != contact.positionMeters ||
             (*event)->unitNormalFromFirst != contact.unitNormalFromFirst) {
             return std::unexpected(MotionError{"no matching swept impact", contact.firstPoint});
         }
-        return std::move(**event);
+        if ((*event)->sampleFraction > 0) {
+            return std::move(**event);
+        }
     }
     auto reading = world::readMatterContactsWithExactCentroids(view, static_cast<std::uint32_t>(contact.firstPoint),
                                                                volumeBounds(first));
@@ -49,39 +52,36 @@ std::expected<world::moving::ContactInstant, MotionError> contactSupport(
         }
     }
     // A vertex or edge can block penetration, but has no pressure area and never merges mesh nodes.
-    auto feature = world::moving::touchingFeature(first, second);
-    if (!feature) {
-        return std::unexpected(
-            MotionError{"impact requires closed material support with owner " + std::to_string(contact.secondPoint),
-                        contact.firstPoint});
-    }
-    return std::move(*feature);
+    return world::moving::touchingFeature(first, second);
 }
 } // namespace
 
 std::expected<std::vector<ContactConstraint>, MotionError> contactConstraints(
     const world::MatterView& atContact, const MotionContact& contact,
-    std::span<const world::MaterialVolume> trajectoryEnd) {
+    std::span<const world::MaterialVolume> trajectoryEnd, bool sameComponent) {
     if (!atContact || !atContact->fields || contact.firstPoint >= atContact->fields->extents.size() ||
         contact.secondPoint >= atContact->fields->extents.size() || contact.firstPoint == contact.secondPoint ||
         (!trajectoryEnd.empty() && atContact->fields->extents.size() != trajectoryEnd.size())) {
         return std::unexpected(MotionError{"invalid swept impact owners", contact.firstPoint});
     }
-    auto support = contactSupport(atContact, contact, trajectoryEnd);
+    auto support = contactSupport(atContact, contact, trajectoryEnd, sameComponent);
     if (!support) {
         return std::unexpected(support.error());
+    }
+    if (!*support) {
+        return std::vector<ContactConstraint>{};
     }
     const auto& extents = atContact->fields->extents;
     if (trajectoryEnd.empty()) {
         trajectoryEnd = extents;
     }
-    auto& polygon = support->polygonMeters;
+    auto& polygon = (*support)->polygonMeters;
     std::ranges::sort(polygon);
     polygon.erase(std::unique(polygon.begin(), polygon.end()), polygon.end());
-    polygon.insert(polygon.begin(), support->positionMeters);
+    polygon.insert(polygon.begin(), (*support)->positionMeters);
     std::vector<ContactConstraint> result;
     for (const auto& position : polygon) {
-        auto loads = contactLoads(extents, trajectoryEnd, contact, position, *support);
+        auto loads = contactLoads(extents, trajectoryEnd, contact, position, **support);
         if (!loads) {
             return std::unexpected(loads.error());
         }
@@ -93,13 +93,14 @@ std::expected<std::vector<ContactConstraint>, MotionError> contactConstraints(
     return result;
 }
 
-std::expected<bool, MotionError> withinMotionContactResolution(
-    const world::MatterView& start, const MotionContact& contact,
-    std::span<const world::MaterialVolume> trajectoryEnd) try {
+std::expected<bool, MotionError> withinMotionContactResolution(const world::MatterView& start,
+                                                               const MotionContact& contact,
+                                                               std::span<const world::MaterialVolume> trajectoryEnd,
+                                                               bool sameComponent) try {
     if (trajectoryEnd.empty() || !(contact.timeFraction >= 0 && contact.timeFraction <= 1)) {
         return std::unexpected(MotionError{"invalid trajectory for impact resolution", contact.firstPoint});
     }
-    const auto constraints = contactConstraints(start, contact, trajectoryEnd);
+    const auto constraints = contactConstraints(start, contact, trajectoryEnd, sameComponent);
     if (!constraints) {
         return std::unexpected(constraints.error());
     }

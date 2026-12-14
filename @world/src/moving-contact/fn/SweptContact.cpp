@@ -211,6 +211,19 @@ std::expected<std::optional<ContactInstant>, std::string> sweptContact(const Cor
     return locate(endpoint, distances(endpoint), 1, 1);
 }
 
+bool closesImmediately(const MaterialVolume& first, const MaterialVolume& second,
+                       const std::array<Vector3Double, 4>& firstRates,
+                       const std::array<Vector3Double, 4>& secondRates) {
+    // (1-s)x + s v is a positive common scaling of x + t v with t=s/(1-s).
+    // Only the right-hand sign at zero matters. No rounded x + epsilon * v is needed.
+    CornerPaths paths;
+    for (std::size_t corner = 0; corner < 4; ++corner) {
+        paths[corner] = {first.cornersMeters[corner], firstRates[corner]};
+        paths[corner + 4] = {second.cornersMeters[corner], secondRates[corner]};
+    }
+    return !separated(distances(paths), Portion::afterStart, false);
+}
+
 std::optional<ContactInstant> touchingFeature(const MaterialVolume& first, const MaterialVolume& second) {
     CornerPaths paths;
     for (std::size_t corner = 0; corner < 4; ++corner) {
