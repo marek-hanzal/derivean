@@ -1,5 +1,6 @@
 #include "flight-terrain/FlightLimit.hpp"
 #include "camera/fn/FlightMotion.hpp"
+#include "planet-run/schema/Snapshot.hpp"
 #include "planetary-light/fn/Evaluate.hpp"
 #include "sky/constant/ReflectionExposure.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"

@@ -77,6 +77,7 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> pack(const Fligh
             }
         }
         const auto lower = tile->box.lower;
+        const bool shared = engine::terrainDetail::canShareSurfaceSlot(*tile->geometry);
         std::optional<std::uint32_t> common;
         for (const auto& cell : tile->geometry->cells) {
             const VoxelIndex index{lower.coordinateX + cell.offsetX, lower.coordinateY + cell.offsetY,
@@ -91,8 +92,7 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> pack(const Fligh
                 })) {
                 continue;
             }
-            auto slot =
-                cell.volumePointPlusOne == tile->geometry->cells.front().volumePointPlusOne ? common : std::nullopt;
+            auto slot = common;
             if (!slot) {
                 const auto exposures =
                     std::span(tile->geometry->exposures).subspan(cell.firstExposure, cell.exposureCount);
@@ -107,9 +107,7 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> pack(const Fligh
                 if (!slot) {
                     return std::unexpected("Flight page exceeded material atlas capacity");
                 }
-                // Every validated nonempty subspan of a singleton has the same material input.
-                if (tile->geometry->exposures.size() == 1 &&
-                    cell.volumePointPlusOne == tile->geometry->cells.front().volumePointPlusOne) {
+                if (shared) {
                     common = slot;
                 }
             }
@@ -129,6 +127,9 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> pack(const Fligh
         }
     }
     finishAtlas(*output, slots);
+    if (output->materialTexels.size() * sizeof(float) > engine::terrainDetail::surfaceAtlasBytes(textureBound)) {
+        return std::unexpected("A flight atlas exceeded the selected page allocation");
+    }
     return output;
 }
 } // namespace
