@@ -10,6 +10,7 @@
 #include "work-queue/service/WorkQueue.hpp"
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <format>
 #include <optional>
 #include <string>
@@ -27,7 +28,7 @@ void checkAdmissionBudget(const Store::Sample& initial, WorkQueue& queue) {
             "bare publication did not consume the exact work budget");
     const auto reference = baseline.read();
 
-    const auto replay = [&](std::size_t count, bool reverse) {
+    const auto replay = [&](std::size_t count, bool reverse, std::uint64_t requestedWork) {
         const auto proposals = [&](const auto& matter, const auto& context) {
             std::vector<refinement::RefinementCandidate> requests;
             for (std::size_t index = 0; index < count; ++index) {
@@ -43,7 +44,7 @@ void checkAdmissionBudget(const Store::Sample& initial, WorkQueue& queue) {
                       {refinement::ActivitySource::internalEvolution, 1, true, "prescribed optional activity"},
                       {refinement::RefinementAxis::space, std::nullopt},
                       false},
-                     {limits.budget.work + 1, 0},
+                     {requestedWork, 0},
                      {}});
             }
             if (reverse) {
@@ -59,8 +60,8 @@ void checkAdmissionBudget(const Store::Sample& initial, WorkQueue& queue) {
                     attempt.counts.evaluations == publication.counts.evaluations &&
                     attempt.counts.spatialRepairs == 0 && attempt.counts.deferredRefinements == count &&
                     attempt.bindings.deferred.size() == count,
-                std::format("{} unfunded optional requests at work cap {} yielded '{}', used {} work, deferred {}",
-                            count, limits.budget.work, result ? "commit" : result.error().reason,
+                std::format("{} optional requests at {} work each under cap {} yielded '{}', used {} work, deferred {}",
+                            count, requestedWork, limits.budget.work, result ? "commit" : result.error().reason,
                             attempt.counts.refinementWork, attempt.bindings.deferred.size()));
         const auto committed = store.read();
         compareMatterBits(committed->matter, reference->matter);
@@ -82,9 +83,11 @@ void checkAdmissionBudget(const Store::Sample& initial, WorkQueue& queue) {
         }
         return deferred;
     };
-    (void)replay(1, false);
-    const auto forward = replay(9, false);
-    const auto backward = replay(9, true);
+    const auto tooMuchWork = limits.budget.work + 1;
+    (void)replay(1, false, tooMuchWork);
+    (void)replay(1, false, 1);
+    const auto forward = replay(9, false, tooMuchWork);
+    const auto backward = replay(9, true, tooMuchWork);
     require(forward == backward, "optional deferral order changed with request submission order");
 }
 } // namespace derivean::engine::test::spatialAccuracy::adaptive
