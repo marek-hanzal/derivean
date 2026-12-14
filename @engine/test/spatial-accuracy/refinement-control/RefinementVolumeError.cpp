@@ -17,7 +17,7 @@
 #include <cstdint>
 #include <limits>
 
-namespace derivean::engine::test::spatialAccuracy::refinementView {
+namespace derivean::engine::test::spatialAccuracy::refinementControl {
 namespace {
 using world::ExactMaterialFieldNumber;
 
@@ -26,7 +26,7 @@ ExactMaterialFieldNumber square(const ExactMaterialFieldNumber& value) {
 }
 
 double roundedUpperRoot(const ExactMaterialFieldNumber& meanSquaredError) {
-    fixtures::require(meanSquaredError >= 0, "negative squared density error in the display control");
+    fixtures::require(meanSquaredError >= 0, "negative squared density error in the refinement control control");
     double result = std::sqrt(world::roundRationalToBinary64(meanSquaredError));
     while (square(world::rationalCoordinate(result)) < meanSquaredError) {
         result = std::nextafter(result, std::numeric_limits<double>::infinity());
@@ -86,4 +86,4 @@ double referenceVolumeDensityError(const world::MatterView& source, const Profil
     }
     return roundedUpperRoot(error / volume);
 }
-} // namespace derivean::engine::test::spatialAccuracy::refinementView
+} // namespace derivean::engine::test::spatialAccuracy::refinementControl

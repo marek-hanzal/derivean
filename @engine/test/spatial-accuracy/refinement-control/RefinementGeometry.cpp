@@ -15,7 +15,7 @@
 #include <span>
 #include <vector>
 
-namespace derivean::engine::test::spatialAccuracy::refinementView {
+namespace derivean::engine::test::spatialAccuracy::refinementControl {
 namespace {
 bool sameSupport(const world::MaterialVolume& first, const world::MaterialVolume& second) {
     return std::ranges::is_permutation(first.cornersMeters, second.cornersMeters);
@@ -68,23 +68,24 @@ PartitionGeometry checkPartitionGeometry(const world::MatterView& before, const 
                 })) {
                 continue;
             }
-            fixtures::require(!assigned[index], "display descendant has more than one original support");
+            fixtures::require(!assigned[index], "refinement control descendant has more than one original support");
             fixtures::require(std::ranges::none_of(descendants,
                                                    [&](const auto* sibling) {
                                                        return world::interiorsIntersect(extent, *sibling);
                                                    }),
-                              "display descendants overlap inside their original support");
+                              "refinement control descendants overlap inside their original support");
             assigned[index] = true;
             descendants.push_back(&extent);
             totalVolume += world::exactMaterialFieldGeometry(extent).volumeCubicMeters;
         }
 
         fixtures::require(totalVolume == world::exactMaterialFieldGeometry(parent).volumeCubicMeters,
-                          "display descendants do not cover the exact original volume");
+                          "refinement control descendants do not cover the exact original volume");
         const auto location =
             std::format("x=[{}, {}] m", footprint.lowerMeters.coordinateX, footprint.upperMeters.coordinateX);
         if (shouldSplit) {
-            fixtures::require(descendants.size() > 1, "display did not split the requested parent at " + location);
+            fixtures::require(descendants.size() > 1,
+                              "refinement control did not split the requested parent at " + location);
             ++result.splitParents;
             for (const auto* child : descendants) {
                 result.introducedInteriorX |= std::ranges::any_of(child->cornersMeters, [&](const auto& corner) {
@@ -98,15 +99,15 @@ PartitionGeometry checkPartitionGeometry(const world::MatterView& before, const 
             }
         } else {
             fixtures::require(descendants.size() == 1 && sameSupport(parent, *descendants.front()),
-                              "display changed an untouched parent at " + location);
+                              "refinement control changed an untouched parent at " + location);
         }
     }
     fixtures::require(std::ranges::all_of(assigned,
                                           [](bool claimed) {
                                               return claimed;
                                           }),
-                      "display partition has geometry outside its original parents");
+                      "refinement control partition has geometry outside its original parents");
     std::ranges::sort(result.footprints);
     return result;
 }
-} // namespace derivean::engine::test::spatialAccuracy::refinementView
+} // namespace derivean::engine::test::spatialAccuracy::refinementControl

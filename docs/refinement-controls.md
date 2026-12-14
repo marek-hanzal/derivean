@@ -1,30 +1,31 @@
-# Seeing where physics asks for detail
+# Refinement control checks
 
-The standalone [S09e control](https://github.com/marek-hanzal/derivean/issues/505) writes `.out/spatial-accuracy/refinement.html`. Build and run from the checkout root.
+The [S09e controls](https://github.com/marek-hanzal/derivean/issues/505) run in the native spatial accuracy test executable. Build and run from the checkout root.
 
 ```sh
 (cd @app && xmake f -m release -y && xmake build -j 2 derivean-spatial-accuracy-tests)
 .out/engine/derivean-spatial-accuracy-tests
-open .out/spatial-accuracy/refinement.html
 ```
 
-Open the file directly in a browser. All results, scripts and graphics are embedded. The selectors choose a precomputed native trial. The browser only formats numbers and draws traces and schematics. For the code revision of a regenerated artifact, run `git rev-parse HEAD` in the build checkout. The page carries the inventory revisions and the elapsed seconds relative to the start of each fixture.
+The test prints the position, accuracy, work, retained bytes and failure location for the controlled cases.
 
 ## Density and evidence
 
 The cuts run along X from 0 to 1 m at Y = 0.375 m and Z = 0.625 m. Both trials use the original S09d unit cube. The quiet control and every position of the [prescribed S09c–d peak](spatial-accuracy.md#accepted-representation) return 0 kg/m³ for the tracer at X = 0, 0.25, 0.50, 0.75 and 1 m. The native test checks the five actual `readPosition` results exactly. The known trace has affine ramps over a 0.10 m base and a maximum of approximately 2 kg/m³, with the few rounding ulps from the S09d input construction. Quiet carries a certified bound of zero. The observation-only card carries five witnesses and no enclosure for the intervening intervals. It uses the same production activity assessment as the other cards.
 
-Try X = 0.35 and 0.62 m at 0.25 kg/m³. The peak and finer sections follow the witness while all five dots stay fixed. Choose 0.125 kg/m³ to demand a finer readout. At 2.5 kg/m³ the bound permits the coarse approximation even with the peak present. An affirmative quiet decision in the sample-only card, a stationary detail footprint after moving the peak, or an approximation exceeding its stated tolerance would each fail the intended control.
+The checks cover peaks at X = 0.31, 0.35, 0.41, 0.58, 0.62 and 0.68 m. The peak and finer sections follow that position while the five coarse observations stay fixed. Cut tolerances of 0.125, 0.25 and 0.5 kg/m³ require additional detail. A 2.5 kg/m³ tolerance permits the coarse approximation even with the peak present. Observations alone leave every one of these decisions unresolved.
 
 ## Error and cost of the cut
 
 Both readouts use the same original, undivided inventory. They start from the same five coarse observations and have the same maximum absolute error target in kg/m³. Each candidate section performs a certified S09d range query. The four original sections represent the coarse value zero. Finer sections carry the midpoint of the enclosed minimum and maximum. The certified error is the larger distance to either endpoint, rounded outward. The local readout bisects only failing sections. The uniform readout uses the deepest local level across the full metre, with no charge for a resolution search.
 
-The independent error evaluation uses the prescribed S09c linear profile at every section endpoint and every interior reference knot. This exhausts the possible maxima of the absolute error against each constant. The test checks both the bound and the independent error for every preset. The table counts range calls and shows wall time for the readouts, including the failed parent queries needed by the local search. Broad exact clipping can cost more per call than a narrow query, so calls and milliseconds measure different things. These times are single native runs on short fixtures.
+The independent error evaluation uses the prescribed S09c linear profile at every section endpoint and every interior reference knot. This exhausts the possible maxima of the absolute error against each constant. The test checks both the bound and the independent error for every preset. The test counts range calls and reports wall time for the readouts, including the failed parent queries needed by the local search. Broad exact clipping can cost more per call than a narrow query, so calls and milliseconds measure different things. These times are single native runs on short fixtures.
 
 ## The separate 3D control
 
 The affine density is known before any split. For a test calculation that uses one mean tracer density per tetrahedron, measure the volume-weighted root mean square error over the entire test body. The S02 graph requests a split through S03 while the error exceeds the separate 3D target of 0.125 kg/m³. The local request spans 1/64 m on either side of the S09d witness in X and the full Y and Z cross-section. The uniform control requests the entire body from the same starting inventory. Both timed paths evaluate the same error on every attempt and prepare the witness in advance.
+
+The two requests use the same fixed directional metric. The X scale is the distance over which the prescribed ramp changes by the error target, `0.125 kg/m³ / (40 kg/m⁴) = 0.003125 m`. Density is constant along Y and Z, so the scale in each direction is the full body width of 1 m. The subdivision ranks eligible edges by the sum of squared displacements divided by their squared scales. The full-body RMS check still decides when the trial can commit. These scales describe the prescribed tracer profile. The local load control uses the standard isotropic metric.
 
 For a tetrahedron of volume `V` with density deviations `d_i` between its corners and centroid, the integrated squared error is `V Σ d_i² / 20`. The deviations sum to zero. The degree-two simplex integral gives mean squares of the barycentric weights of 1/10 and mean pair products of 1/20. The computation retains exact arithmetic on the stored binary64 values until reporting the upper-rounded root. [Lasserre (2021), theorem 1.1 at degree two, p. 2 of preprint v2 (2020), in credits](credits.md#spatial-accuracy-and-refinement).
 

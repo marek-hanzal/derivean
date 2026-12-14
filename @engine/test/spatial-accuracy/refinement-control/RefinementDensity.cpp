@@ -16,7 +16,7 @@
 #include <optional>
 #include <vector>
 
-namespace derivean::engine::test::spatialAccuracy::refinementView {
+namespace derivean::engine::test::spatialAccuracy::refinementControl {
 namespace {
 constexpr double coordinateY = 0.375;
 constexpr double coordinateZ = 0.625;
@@ -37,15 +37,16 @@ world::MatterView densityFixture(std::optional<double> peakMeters) {
         }
     }
     return fixtures::checked(world::makeMatterView(inputs, fixtures::peakRevision, fixtures::peakLayout(0.25)),
-                             "commit S09e display control");
+                             "commit S09e refinement control control");
 }
 
 double densityReading(const world::MatterView& source, double coordinateMeters) {
     const world::Vector3Double position{coordinateMeters, coordinateY, coordinateZ};
     const world::Vector3Double inward{coordinateMeters == coarseCoordinatesMeters.back() ? -1.0 : 1.0, 0, 0};
-    const auto point = fixtures::checked(world::readPosition(source, position, inward), "S09e display point");
+    const auto point =
+        fixtures::checked(world::readPosition(source, position, inward), "S09e refinement control point");
     fixtures::require(point.fields == source->fields && point.sample.has_value(),
-                      "S09e display point lost its source or material sample");
+                      "S09e refinement control point lost its source or material sample");
     const auto component =
         std::ranges::find(point.sample->components, fixtures::peakComponent, &world::ComponentDensity::component);
     return component == point.sample->components.end() ? 0 : component->kilogramsPerCubicMeter;
@@ -55,13 +56,10 @@ world::SpaceBox densityTrace(double lowerMeters, double upperMeters) {
     return {{lowerMeters, coordinateY, coordinateZ}, {upperMeters, coordinateY, coordinateZ}};
 }
 
-ProfileLinear densityReference(std::optional<double> peakMeters) {
-    if (!peakMeters) {
-        return {{{0, 0}, {0.5, 0}, {1, 0}}};
-    }
-    return {{{*peakMeters - fixtures::peakHalfWidthMeters, 0},
-             {*peakMeters, fixtures::peakHalfWidthMeters * fixtures::peakSlopeKilogramsPerFourthPowerMeter},
-             {*peakMeters + fixtures::peakHalfWidthMeters, 0}}};
+ProfileLinear densityReference(double peakMeters) {
+    return {{{peakMeters - fixtures::peakHalfWidthMeters, 0},
+             {peakMeters, fixtures::peakHalfWidthMeters * fixtures::peakSlopeKilogramsPerFourthPowerMeter},
+             {peakMeters + fixtures::peakHalfWidthMeters, 0}}};
 }
 
 DensityEvidence densityEvidence(const world::MatterView& source, double tolerance, std::optional<double> witnessOnly) {
@@ -76,4 +74,4 @@ DensityEvidence densityEvidence(const world::MatterView& source, double toleranc
     const std::array evidence{bounds};
     return {fixtures::checked(assessActivity(evidence), "assess the S09e density control"), bounds};
 }
-} // namespace derivean::engine::test::spatialAccuracy::refinementView
+} // namespace derivean::engine::test::spatialAccuracy::refinementControl

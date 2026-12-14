@@ -8,7 +8,7 @@
 #include <array>
 #include <optional>
 
-namespace derivean::engine::test::spatialAccuracy::refinementView {
+namespace derivean::engine::test::spatialAccuracy::refinementControl {
 inline constexpr std::array coarseCoordinatesMeters{0.0, 0.25, 0.5, 0.75, 1.0};
 inline constexpr std::array peakPositionsMeters{0.31, 0.35, 0.41, 0.58, 0.62, 0.68};
 inline constexpr std::array densityTolerances{0.125, 0.25, 0.5, 2.5};
@@ -22,7 +22,7 @@ struct DensityEvidence {
 [[nodiscard]] world::MatterView densityFixture(std::optional<double> peakMeters);
 [[nodiscard]] double densityReading(const world::MatterView& source, double coordinateMeters);
 [[nodiscard]] world::SpaceBox densityTrace(double lowerMeters, double upperMeters);
-[[nodiscard]] ProfileLinear densityReference(std::optional<double> peakMeters);
+[[nodiscard]] ProfileLinear densityReference(double peakMeters);
 [[nodiscard]] DensityEvidence densityEvidence(const world::MatterView& source, double tolerance,
                                               std::optional<double> witnessOnly = std::nullopt);
-} // namespace derivean::engine::test::spatialAccuracy::refinementView
+} // namespace derivean::engine::test::spatialAccuracy::refinementControl
