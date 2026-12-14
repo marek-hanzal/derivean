@@ -1,3 +1,4 @@
+#include "hydrostatic-material/fn/Material.hpp"
 #include "isentropic/fn/Isentropic.hpp"
 #include "mixture/Checks.hpp"
 #include "mixture/fn/PressureTrial.hpp"
@@ -28,6 +29,11 @@ void checkExcludedTemperature(int& failures, double pressure, double intersectio
                       ThermodynamicFailure::unsupportedState, "No interpolation through excluded Fe equilibrium");
     mixture::rejected(failures, evaluateAtPressureAndTemperature(pure, laws, pressure, intersectionTemperature),
                       ThermodynamicFailure::unsupportedState, "No Fe state at unresolved three-branch intersection");
+    const auto shell = hydrostatic::evaluateMaterial({pure, 0.5, pressure, 2400, {}, entropy});
+    requireSimulationCondition(failures,
+                               !shell && shell.error().failure == ThermodynamicFailure::unsupportedState &&
+                                   shell.error().components == std::vector<std::uint32_t>{laws[0].component},
+                               "No shell pressure adjustment to bypass an excluded entropy");
     const auto volume = [](const PhaseProperties& phase) {
         return phase.solidVolumeCubicMetersPerKilogram + phase.liquidVolumeCubicMetersPerKilogram;
     };
@@ -104,6 +110,16 @@ void checkHotIsentrope(int& failures, double pressure, double lower, double uppe
         requireSimulationNear(failures, details.c_str(), result->temperatureKelvin, temperature, 1e-9, "K");
         requireSimulationNear(failures, details.c_str(), result->volumeCubicMeters, volume, 1e-16, "m³");
         requireSimulationNear(failures, details.c_str(), result->internalEnergyJoules, energy, 1e-6, "J");
+    }
+    const auto shell = hydrostatic::evaluateMaterial({masses, 0.5, pressure, 2400, {}, entropy});
+    requireSimulationCondition(failures, shell && !shell->pressurePascals && shell->temperatureKelvin,
+                               "Shell uses its requested pressure and resolves its local temperature");
+    if (shell && shell->temperatureKelvin) {
+        requireSimulationNear(failures, details.c_str(), *shell->temperatureKelvin, temperature, 1e-9, "K");
+        requireSimulationNear(failures, details.c_str(), shell->specificVolumeCubicMetersPerKilogram, volume, 1e-16,
+                              "m³/kg");
+        requireSimulationNear(failures, details.c_str(), shell->specificInternalEnergyJoulesPerKilogram, energy, 1e-6,
+                              "J/kg");
     }
     const auto forward = evaluateAtPressureAndTemperature(masses, laws, pressure, temperature);
     if (mixture::accepted(failures, forward, details.c_str())) {
