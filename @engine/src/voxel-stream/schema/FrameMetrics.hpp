@@ -3,7 +3,7 @@
 #include <optional>
 
 namespace derivean::engine::voxelStream {
-struct PublicationMetrics {
+struct FrameMetrics {
     std::size_t readyRegionCount = 0;
     std::size_t reusedRegionCount = 0;
     std::size_t surfaceFaceCount = 0;
