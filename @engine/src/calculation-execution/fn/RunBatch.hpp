@@ -111,6 +111,9 @@ std::expected<ExecutionStatus, ExecutionFailure> run(Attempt& attempt, auto& que
         if (budget == 0) {
             return ExecutionStatus::paused;
         }
+        // Use the first pending occurrence for failures raised by the queue before collection.
+        const auto& first = attempt.work[attempt.next];
+        attempt.current = attempt.groups[first.group].occurrences[first.node];
         if (!attempt.store.isActive(attempt.lease)) {
             return reject(attempt.current, "superseded sample or session");
         }

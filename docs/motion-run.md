@@ -68,9 +68,10 @@ For an interval that needs a cut, the executive estimates admission using
 the [local stable duration](../@simulation/src/planet-motion-stage/fn/StepResolution.cpp)
 and any smaller configured step limit. It reserves one step for each pending
 sibling. If the requested seconds exceed the remaining step count times the
-current limit in seconds, it rejects the request. This is a conservative
-work policy at the present rates. Future rates can change in either direction.
-Both the number of accepted steps and the number of subdivisions are bounded.
+current limit in seconds, it rejects the request. This conservative work
+estimate can refuse an interval which would fit if the stable duration grew
+during expansion or rebound. A shorter local duration can still exhaust
+the budget after admission.
 The [production limit](../@simulation/src/planet-motion/schema/MotionLimits.hpp)
 is 4,096 steps. The law and the graph permit up to 24 retries at an unchanged
 start. No duration is credited for a rejected trial.

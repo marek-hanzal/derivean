@@ -28,9 +28,37 @@ std::expected<void, std::string> PlanetBindings::validateBase(const world::Matte
 std::expected<bool, execution::ExecutionFailure> PlanetBindings::repair(
     const execution::detail::ExecutionGroup<PlanetGraph>& group, const world::MatterView& base,
     world::MatterView& matter, execution::ExecutionCounts& counts) {
+    constexpr auto plan = simulation::graph::detail::findField(PlanetGraph::plan, "selectedRefinements");
+    constexpr auto planner = PlanetGraph::plan.fields[plan].producer;
+    if (history.report.substeps && group.complete[planner] && !group.cut) {
+        const auto& selected = execution::detail::outputAt<plan>(group.results).value;
+        if (selected && !(*selected)->selection.selected.empty()) {
+            return execution::detail::reject(group.occurrences[planner],
+                                             "Cannot assign prior integrated work to newly split owners");
+        }
+    }
+
+    // S09e resolves the plan before settlement. Only a settled inventory can reach the motion node.
+    std::vector<world::MatterPartitionChange> changes;
+    const auto repaired = refinementBinding.repair(group, base, matter, counts, &changes);
+    if (!repaired) {
+        return repaired;
+    }
+    if (*repaired) {
+        materialTrials.clear();
+        stage.reset();
+        consecutiveCuts = 0;
+        if (auto layers = extendPlanetLayers(layerByPoint, changes, matter->fields->extents.size()); !layers) {
+            return execution::detail::reject(group.occurrences[planner], layers.error());
+        }
+        return true;
+    }
+
     constexpr auto decision = simulation::graph::detail::findField(PlanetGraph::plan, "motionDecision");
     constexpr auto motionNode = PlanetGraph::plan.fields[decision].producer;
-    if (group.complete[motionNode] && group.cut) {
+    if (group.cut && group.cut->requester == motionNode && group.complete[motionNode] &&
+        execution::detail::outputAt<decision>(group.results).value.action ==
+            simulation::graph::CalculationAction::split) {
         const auto& occurrence = group.occurrences[motionNode];
         const auto& parameters = *refinementBinding.parameters;
         constexpr auto trial = simulation::graph::detail::findField(PlanetGraph::plan, "motionTrial");
@@ -55,26 +83,8 @@ std::expected<bool, execution::ExecutionFailure> PlanetBindings::repair(
         ++history.report.rejectedSubsteps;
         refinementBinding.parameters =
             std::make_shared<const simulation::refinement::RefinementParameters>(std::move(next));
-        return false;
     }
-
-    std::vector<world::MatterPartitionChange> changes;
-    const auto repaired = refinementBinding.repair(group, base, matter, counts, &changes);
-    if (!repaired || !*repaired) {
-        return repaired;
-    }
-    constexpr auto plan = simulation::graph::detail::findField(PlanetGraph::plan, "selectedRefinements");
-    const auto& occurrence = group.occurrences[PlanetGraph::plan.fields[plan].producer];
-    if (history.report.substeps) {
-        return execution::detail::reject(occurrence, "Cannot assign prior integrated work to newly split owners");
-    }
-    materialTrials.clear();
-    stage.reset();
-    consecutiveCuts = 0;
-    if (auto layers = extendPlanetLayers(layerByPoint, changes, matter->fields->extents.size()); !layers) {
-        return execution::detail::reject(occurrence, layers.error());
-    }
-    return true;
+    return false;
 }
 
 std::expected<void, std::string> PlanetBindings::applyMotion(const motion::MotionOutput& output,
