@@ -6,7 +6,11 @@
 #include "hydrostatic-graph/CheckHydrostaticGraph.hpp"
 #include "initial-planet/CheckInitialPlanet.hpp"
 #include "jolt/service/JoltLibrary.hpp"
+#include "planet-archive/CheckPlanetArchive.hpp"
+#include "planet-file/CheckPlanetFile.hpp"
+#include "planet-restoration/CheckPlanetRestoration.hpp"
 #include "planet-run/CheckPlanetRun.hpp"
+#include "planet-storage/CheckPlanetStorage.hpp"
 #include "seeded-planet/CheckSeededPlanet.hpp"
 #include "thermodynamic-graph/CheckThermodynamicGraph.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
@@ -90,7 +94,12 @@ int main(int argumentCount, char* arguments[]) {
         return 1;
     }
     const bool planet = derivean::engine::test::checkPlanetControls();
+    const bool planetArchive = derivean::engine::test::checkPlanetArchive();
+    const bool planetFile = derivean::engine::test::checkPlanetFile();
+    const bool planetRestoration = derivean::engine::test::checkPlanetRestoration();
+    const bool planetStorage = derivean::engine::test::checkPlanetStorage();
     const bool passed = camera && registration && queue && activation && execution && acceptance && thermodynamics &&
-                        gravity && hydrostatic && planet;
+                        gravity && hydrostatic && planet && planetArchive && planetFile && planetRestoration &&
+                        planetStorage;
     return passed ? 0 : 1;
 }

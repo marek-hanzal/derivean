@@ -1,6 +1,8 @@
 #pragma once
+#include "planet-storage/service/PlanetStorage.hpp"
 #include "planet/fn/PlanetSource.hpp"
 #include "planet/schema/PlanetFrame.hpp"
+#include <string_view>
 
 namespace derivean::application {
 // Window input and local control share the same owner on the desktop thread, even without a graphics device.
@@ -8,6 +10,9 @@ class PlanetControl final {
   public:
     using Result = engine::planetRun::CommandResult;
     using Frame = std::shared_ptr<const PlanetFrame>;
+    using StorageStatus = engine::planetStorage::StorageStatus<engine::planetRun::Snapshot>;
+
+    PlanetControl();
 
     [[nodiscard]] Result start(engine::planetRun::Configuration configuration);
     // Window actions require a visible paused sample. A remote caller supplies its observed boundary.
@@ -24,6 +29,12 @@ class PlanetControl final {
     Result advanceDayTime(std::floating_point auto) = delete;
     Result advanceDayTime(std::floating_point auto, std::uint64_t, std::uint64_t) = delete;
 
+    // The result acknowledges acceptance. Read the operation for the outcome and exact boundary.
+    [[nodiscard]] Result savePlanet(std::optional<std::string_view> slot = std::nullopt);
+    [[nodiscard]] Result loadPlanet(std::optional<std::string_view> slot = std::nullopt);
+    // Publish a completed load between desktop commands and return the active run identity.
+    [[nodiscard]] std::uint64_t pumpStorage();
+    [[nodiscard]] StorageStatus readWithStorage() const;
     [[nodiscard]] engine::planetRun::Status read() const;
     [[nodiscard]] engine::planetView::View view() const;
     [[nodiscard]] Result setView(engine::planetView::View view);
@@ -46,7 +57,12 @@ class PlanetControl final {
 
   private:
     [[nodiscard]] SDL_Rect viewport() const;
+    [[nodiscard]] Result requestStorage(engine::planetStorage::OperationKind kind,
+                                        std::optional<std::string_view> slot);
+    void resetView(std::uint64_t runIdentity);
     engine::planetRun::PlanetRun run_;
+    engine::planetStorage::PlanetStorage storage_;
+    std::uint64_t viewRunIdentity_ = 0;
     engine::planetView::View view_;
     bool inspectorVisible_ = false;
     std::uint32_t widthPixels_ = 1440;

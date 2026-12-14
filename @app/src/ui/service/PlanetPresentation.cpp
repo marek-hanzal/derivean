@@ -106,6 +106,7 @@ void DiagnosticHud::updateLayout() {
     show(document, "guide", helpVisible_);
     show(document, "shade", helpVisible_);
     show(document, "newPlanet", !setupVisible_);
+    show(document, "savePlanet", !setupVisible_ && displayedRun_);
     show(document, "identity", !setupVisible_ && displayedRun_);
     show(document, "stage", !setupVisible_);
     show(document, "waiting", !globeAvailable_);
@@ -169,6 +170,9 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         field(*document_, "depth").SetValue("");
         element(*document_, "details").SetScrollTop(0);
         feedback_.clear();
+        if (interactive_) {
+            openForm(*document_, status.configuration, displayedRun_ != 0);
+        }
         showSetup(false);
     }
     const bool available = status.snapshot != nullptr;
@@ -179,6 +183,7 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         globeAvailable_ = available;
         updateLayout();
     }
+    updateStorage(frame);
     if (!displayedRun_) {
         return;
     }

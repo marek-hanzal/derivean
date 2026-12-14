@@ -28,6 +28,19 @@ def call_bridge(script, messages, *options):
     return [reply["result"] for reply in replies[1:]]
 
 
+def verify_storage_refusals(client, schemas):
+    for tool in ("game_save_planet", "game_load_planet"):
+        schema = schemas[tool]
+        assert "required" not in schema and set(schema["properties"]) == {"slot"}, schema
+        slot_schema = schema["properties"]["slot"]
+        assert (slot_schema["type"], slot_schema["minLength"], slot_schema["maxLength"]) == ("string", 1, 32)
+        for slot in (None, True, 12, "", ".", "..", "../planet", "world/slot", "world\\slot",
+                     "/tmp/world", "C:\\planet", "world\x00slot", "world\n", "Planet", "planéta", "x" * 33):
+            client.call(tool, {"slot": slot}, expect_error=True)
+        client.call(tool, {"path": "world.planet"}, expect_error=True)
+    client.call("game_save_planet", expect_error=True)
+
+
 def verify_discovery(binary):
     invalid = subprocess.run([binary, "--headless"], capture_output=True, timeout=5,
                              env=dict(os.environ, SDL_VIDEO_DRIVER="invalid"))
@@ -57,7 +70,8 @@ def verify_discovery(binary):
         assert reply["structuredContent"] == state(True)
         with connected(endpoint) as client:
             assert client.request("tools/list")["error"]["code"] == -32000
-            discover(client)
+            schemas = discover(client)
+            verify_storage_refusals(client, schemas)
             for name, arguments in (("game_get_state", []), ("game_screenshot", None), ("game_pause", 42)):
                 response = client.request("tools/call", {"name": name, "arguments": arguments})
                 assert response["error"]["code"] == -32602, response
@@ -139,7 +153,9 @@ def verify_start(binary, headless, inspect):
                 message = result["content"][0]["text"]
                 assert result["isError"] and "no planet" in message and "structuredContent" not in result
                 assert "Unknown game tool" in message and "tools/list" in message and "game_start_planet" not in message
-            for name in NATIVE_TOOLS - {"game_get_state", "game_screenshot", "game_start_planet"}:
+            handled_without_run = {"game_get_state", "game_screenshot", "game_start_planet",
+                                   "game_save_planet", "game_load_planet"}
+            for name in NATIVE_TOOLS - handled_without_run:
                 result = client.request("tools/call", {"name": name})["result"]
                 assert result["isError"] and "no planet" in result["content"][0]["text"] and "structuredContent" not in result
             client.call("game_get_state", {"seed": 42}, expect_error=True)

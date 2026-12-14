@@ -27,6 +27,10 @@ class PresentedFrame {
         identity_ = std::move(identity);
     }
 
+    void invalidate() {
+        identity_.reset();
+    }
+
     [[nodiscard]] const std::optional<FrameIdentity>& identity() const {
         return identity_;
     }

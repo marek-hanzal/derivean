@@ -54,6 +54,16 @@ json definitions() {
     add("game_enter_day_time", "Enter Day Time explicitly at the final Deep Time boundary without adding time.");
     add("game_advance_day_time", "In Day Time advance by numerator / denominator seconds from the observed revision.",
         {{"numerator", integer}, {"denominator", integer}, {"runIdentity", integer}, {"revision", integer}});
+    const json slot{{"type", "string"},
+                    {"minLength", 1},
+                    {"maxLength", 32},
+                    {"pattern", "^[a-z0-9_-]+$"},
+                    {"description", "Named slot with lowercase ASCII letters, digits, hyphens or underscores. "
+                                    "Omit for the desktop slot."}};
+    add("game_save_planet", "Save the last committed planet. Poll storage.operationId and phase in game_get_state.",
+        {{"slot", slot}}, true);
+    add("game_load_planet", "Open a saved planet at its paused boundary. Poll storage in game_get_state.",
+        {{"slot", slot}}, true);
     json selection{{"positionMeters", position}, {"screen", screen}};
     add("game_query",
         "Inspect planet XYZ in meters, normalized screen XY from top left, or the current selection. "

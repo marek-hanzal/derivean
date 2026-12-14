@@ -22,10 +22,7 @@ bool matchesScreen(const PlanetFrame* frame, const engine::planetRun::Status& st
 PlanetControl::Result PlanetControl::start(engine::planetRun::Configuration configuration) {
     auto result = run_.start(configuration);
     if (result) {
-        view_ = {};
-        helpVisible_ = false;
-        prepared_.reset();
-        submitted_.reset();
+        resetView(read().runIdentity);
     }
     return result;
 }
@@ -78,6 +75,15 @@ PlanetControl::Result PlanetControl::advanceDayTime(simulation::time::ExactSecon
 
 engine::planetRun::Status PlanetControl::read() const {
     return run_.read();
+}
+
+void PlanetControl::resetView(std::uint64_t runIdentity) {
+    viewRunIdentity_ = runIdentity;
+    view_ = {};
+    helpVisible_ = false;
+    prepared_.reset();
+    submitted_.reset();
+    planetVisible_ = false;
 }
 
 engine::planetView::View PlanetControl::view() const {

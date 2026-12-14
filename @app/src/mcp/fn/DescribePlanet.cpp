@@ -3,12 +3,16 @@
 #include "mcp/constant/PlanetLayers.hpp"
 #include "mcp/fn/DescribeReading.hpp"
 #include "mcp/schema/McpTools.hpp"
+#include "planet-run/fn/DescribeRevision.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include <stdexcept>
 
 namespace derivean::application {
 namespace {
 using engine::planetRun::Phase;
+using engine::planetStorage::Operation;
+using engine::planetStorage::OperationKind;
+using engine::planetStorage::OperationPhase;
 using nlohmann::json;
 
 const char* phaseName(Phase phase) {
@@ -27,6 +31,45 @@ const char* phaseName(Phase phase) {
         return "failed";
     }
     throw std::logic_error("Unknown planet run phase");
+}
+
+json describeBoundary(const engine::planetRun::Revision& boundary) {
+    const auto& time = boundary.time;
+    return {{"runIdentity", std::to_string(boundary.runIdentity)},
+            {"revision", std::to_string(boundary.revision)},
+            {"step", std::to_string(time.step)},
+            {"stepCount", std::to_string(time.stepCount)},
+            {"timeMode", time.mode == simulation::time::TimeMode::DeepTime ? "deepTime" : "dayTime"},
+            {"elapsedSeconds", time.elapsedSeconds.str()},
+            {"ageYears", engine::planetRun::ageYears(time).str()}};
+}
+
+const char* operationPhaseName(OperationPhase phase) {
+    switch (phase) {
+    case OperationPhase::pending:
+        return "pending";
+    case OperationPhase::succeeded:
+        return "succeeded";
+    case OperationPhase::failed:
+        return "failed";
+    }
+    throw std::logic_error("Unknown planet storage phase");
+}
+
+json describeStorage(const Operation& operation) {
+    json data{{"operationId", std::to_string(operation.number)},
+              {"kind", operation.kind == OperationKind::save ? "save" : "load"},
+              {"phase", operationPhaseName(operation.phase)}};
+    if (operation.revision) {
+        data["boundary"] = describeBoundary(*operation.revision);
+    }
+    if (operation.byteCount) {
+        data["byteCount"] = std::to_string(*operation.byteCount);
+    }
+    if (!operation.error.empty()) {
+        data["error"] = operation.error;
+    }
+    return data;
 }
 
 json describeView(const engine::planetView::View& view) {
@@ -83,13 +126,12 @@ nlohmann::json describePlanet(const engine::planetRun::Status& status, const eng
         const auto& sample = *status.snapshot->sample;
         data["worldAvailable"] = true;
         data["initializationVersion"] = status.snapshot->version;
-        data["revision"] = std::to_string(sample.matter->fields->revision);
+        data.update(describeBoundary(engine::planetRun::describeRevision(*status.snapshot)));
         data["pointCount"] = sample.matter->fields->extents.size();
-        data["step"] = std::to_string(sample.time.step);
-        data["timeMode"] = sample.time.mode == simulation::time::TimeMode::DeepTime ? "deepTime" : "dayTime";
-        data["elapsedSeconds"] = sample.time.elapsedSeconds.str();
-        data["ageYears"] = engine::planetRun::ageYears(sample.time).str();
         data["view"] = describeView(view);
+        if (status.origin) {
+            data["origin"] = describeBoundary(*status.origin);
+        }
     }
     return data;
 }
@@ -115,8 +157,11 @@ nlohmann::json describePlanetFrame(const PlanetFrame& frame) {
 }
 
 nlohmann::json describePlanetState(const McpTools& tools) {
-    const auto status = tools.planet.read();
+    const auto [status, operation] = tools.planet.readWithStorage();
     auto data = describePlanet(status, tools.planet.view());
+    if (operation) {
+        data["storage"] = describeStorage(*operation);
+    }
     data["headless"] = tools.headless;
     data["inspectorVisible"] = tools.planet.inspectorVisible();
     if (status.snapshot) {
