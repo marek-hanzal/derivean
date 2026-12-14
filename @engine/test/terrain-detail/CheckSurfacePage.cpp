@@ -41,10 +41,19 @@ void checkSurfacePage() {
             "invalid or absent volume owner aliased a valid point");
     terrainDetail::SurfaceGeometry geometry;
     require(terrainDetail::surfaceTextureBound(geometry) == 0, "empty tile reserved a texture");
-    geometry.cells.resize(2048);
-    geometry.exposures.resize(1);
+    for (unsigned index = 0; index < 2048; ++index) {
+        geometry.cells.push_back({static_cast<std::uint8_t>(index % 32), static_cast<std::uint8_t>((index / 32) % 32),
+                                  static_cast<std::uint8_t>(index / 1024), 1, 0, 1, 1});
+    }
+    geometry.exposures.push_back({0, 1});
+    require(terrainDetail::canShareSurfaceSlot(geometry), "one valid owner needs only one slot");
     const auto single = terrainDetail::surfaceTextureBound(geometry);
-    geometry.exposures.resize(2);
+    geometry.cells.back().volumePointPlusOne = 0;
+    require(terrainDetail::surfaceTextureBound(geometry) > 1, "shared appearance hid a mixed volume sentinel");
+    for (std::size_t index = 0; index < geometry.cells.size(); ++index) {
+        geometry.cells[index].volumePointPlusOne = static_cast<std::uint16_t>(index + 1);
+    }
+    require(!terrainDetail::canShareSurfaceSlot(geometry), "different origins illegally share a slot");
     const auto mixed = terrainDetail::surfaceTextureBound(geometry);
     require(single == 1 && mixed == 2048 && terrainDetail::surfaceFaceStrideBytes(mixed) == 4 &&
                 terrainDetail::surfaceFaceStrideBytes(mixed + single) == 16,
