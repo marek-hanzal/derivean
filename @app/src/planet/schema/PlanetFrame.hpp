@@ -17,5 +17,6 @@ struct PlanetFrame {
     bool inspectorVisible = false;
     std::optional<engine::planetStorage::Operation> storageOperation;
     std::shared_ptr<const LocalTerrainFrame> localTerrain{};
+    std::optional<std::string> neighborhoodError{};
 };
 } // namespace derivean::application

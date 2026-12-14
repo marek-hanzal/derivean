@@ -30,7 +30,7 @@ Ages are in Julian years. Vectors are arrays in planet X, Y, Z order.
 | `game_set_view` | one or more view properties below | Edit the shared player view. |
 | `game_set_local_view` | one local view action below | Enter, leave or edit the native terrain view. |
 | `game_query_local` | optional `screen` or `voxelCoordinates` | Inspect native terrain without editing the view. |
-| `game_query` | `positionMeters: [x,y,z]`, `screen: [x,y]` or neither for the current selection | Read a single committed sample without changing the selection. |
+| `game_query` | `positionMeters: [x,y,z]`, `screen: [x,y]` or neither for the current selection, optional `halfWidthMeters` | Read a point and optionally its surrounding cube from one committed sample. |
 
 Successful commands return a state observation. Poll `game_get_state` until the requested
 boundary is confirmed. Supply the observed `runIdentity` and `revision` on relative advances
@@ -107,6 +107,45 @@ Compare them on the same instance before comparing readings.
   The local probe reports the vector `accelerationMetersPerSecondSquared` and its norm.
   A surface pick includes all ray crossings in distance order with the occupied-side
   point index. A fixed XYZ query uses position ownership, including on rounded boundaries.
+
+## Point and neighborhood readings
+
+Select a point on the globe, cut or local terrain with the inspector open. The
+inspector shows the point and cubes with edges of 200 km and 1,000 km. The projected
+point and both cubes use the frame's retained snapshot. Moving the camera or changing
+the layer keeps the physical data at that fixed site. A restored run starts with a
+fresh view and selection.
+
+Add a finite positive `halfWidthMeters` to `game_query` to read a cube centered on
+`reading.positionMeters`. Use 100000 and 500000 in separate calls to compare with the
+inspector. Queries leave the selection and simulation state alone. The returned
+`neighborhoods` array has one entry for such a request. A rendered frame with
+neighborhood readings puts both entries in `neighborhoods`, smaller first. The same
+`runIdentity` and `revision` apply to the point and every cube in one response. Match
+both values when comparing across responses. A failed neighborhood measurement appears
+as `neighborhoodError` alongside the point on a rendered frame, or as a tool error
+for `game_query`.
+
+A neighborhood entry contains the following measurements in SI.
+
+| Field | Physical support |
+| --- | --- |
+| `halfWidthMeters`, `lowerMeters`, `upperMeters` | Requested half width and represented bounds along the planet axes. |
+| `queryCubicMeters`, `occupiedCubicMeters` | Volume of the cube and its intersections with material volumes. Their ratio gives the occupied share. |
+| `massKilograms`, `internalEnergyJoules` | Integrals of the conserved fields over those intersections. |
+| `occupiedMeanDensityKilogramsPerCubicMeter` | Mass divided by occupied volume. |
+| `massWeightedTemperatureKelvin` | Local equilibrium temperatures weighted by the mass inside the cube. |
+| `volumeWeightedPressurePascals` | Local equilibrium pressures weighted by the occupied volume inside the cube. |
+| `liquidMassKilograms`, `liquidMassPercent` | Integrated liquid mass and its percentage of total mass. |
+| `components` | Intersected mass and mass fraction for each component, with solid and liquid masses when available. |
+| `contributions` | `point` indices in this revision, with `occupiedCubicMeters` and `fractionOfPoint` for each intersected volume. `fractionOfPoint` divides by that point's full geometric volume. |
+
+A cube wholly in vacuum has zero occupied volume, mass and internal energy, empty
+lists and null material density, temperature, pressure and phase values. A point
+in vacuum can have a partly occupied cube. The region phase totals integrate local
+phase masses across interfaces. The point gravity reports the field at the selected
+XYZ, and the gravity layer uses the magnitude of the containing material volume's
+mean acceleration. Neighborhood entries contain material and thermodynamic quantities.
 
 ## View properties
 

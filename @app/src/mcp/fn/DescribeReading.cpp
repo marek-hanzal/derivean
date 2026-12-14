@@ -1,4 +1,5 @@
 #include "mcp/fn/DescribeReading.hpp"
+#include "matter-query/fn/ReadMatter.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
@@ -8,18 +9,23 @@ namespace derivean::application {
 namespace {
 using nlohmann::json;
 
+json describeComponent(world::ComponentMass mass, double totalMassKilograms) {
+    json component{{"component", mass.component},
+                   {"massKilograms", mass.kilograms},
+                   {"massFraction", mass.kilograms / totalMassKilograms}};
+    if (mass.component == simulation::thermodynamics::ironComponent) {
+        component["name"] = "iron";
+    } else if (mass.component == simulation::thermodynamics::forsteriteComponent) {
+        component["name"] = "forsterite";
+    }
+    return component;
+}
+
 json composition(const engine::planetView::Reading& reading) {
     json components = json::array();
     const auto& volume = *reading.material;
     for (const auto& mass : world::pointComponents(*reading.reference.fields, volume.point)) {
-        json component{{"component", mass.component},
-                       {"massKilograms", mass.kilograms},
-                       {"massFraction", mass.kilograms / volume.massKilograms}};
-        if (mass.component == simulation::thermodynamics::ironComponent) {
-            component["name"] = "iron";
-        } else if (mass.component == simulation::thermodynamics::forsteriteComponent) {
-            component["name"] = "forsterite";
-        }
+        auto component = describeComponent(mass, volume.massKilograms);
         if (reading.state) {
             const auto& phases = reading.state->components;
             const auto phase =
@@ -44,6 +50,42 @@ json crossings(const engine::planetView::Reading& reading) {
                           {"entering", hit.entering}});
     }
     return result;
+}
+
+json describeNeighborhood(const engine::planetView::NeighborhoodReading& reading) {
+    const auto& volume = reading.volume;
+    const double mass = world::totalMassKilograms(volume);
+    json components = json::array();
+    for (const auto& amount : volume.components) {
+        auto component = describeComponent(amount, mass);
+        const auto phase =
+            std::ranges::lower_bound(reading.liquidComponents, amount.component, {}, &world::ComponentMass::component);
+        if (phase != reading.liquidComponents.end() && phase->component == amount.component) {
+            component["liquidMassKilograms"] = phase->kilograms;
+            component["solidMassKilograms"] = amount.kilograms - phase->kilograms;
+        }
+        components.push_back(std::move(component));
+    }
+    json contributions = json::array();
+    for (const auto& contribution : volume.contributions) {
+        contributions.push_back({{"point", contribution.point},
+                                 {"occupiedCubicMeters", contribution.occupiedCubicMeters},
+                                 {"fractionOfPoint", contribution.fractionOfPoint}});
+    }
+    return {{"halfWidthMeters", reading.halfWidthMeters},
+            {"lowerMeters", coordinates(volume.box.lowerMeters)},
+            {"upperMeters", coordinates(volume.box.upperMeters)},
+            {"queryCubicMeters", volume.queryCubicMeters},
+            {"occupiedCubicMeters", volume.occupiedCubicMeters},
+            {"massKilograms", mass},
+            {"internalEnergyJoules", volume.internalEnergyJoules},
+            {"occupiedMeanDensityKilogramsPerCubicMeter", world::occupiedMeanDensityKilogramsPerCubicMeter(volume)},
+            {"massWeightedTemperatureKelvin", reading.massWeightedTemperatureKelvin},
+            {"volumeWeightedPressurePascals", reading.occupiedVolumeWeightedPressurePascals},
+            {"liquidMassKilograms", reading.liquidMassKilograms},
+            {"liquidMassPercent", reading.liquidMassPercent},
+            {"components", std::move(components)},
+            {"contributions", std::move(contributions)}};
 }
 } // namespace
 
@@ -82,5 +124,14 @@ nlohmann::json describeReading(const engine::planetView::Reading& reading) {
         data["pressurePascals"] = reading.state ? json(reading.state->pressurePascals) : json(nullptr);
     }
     return data;
+}
+
+void addNeighborhoodReadings(nlohmann::json& reply, const engine::planetView::Reading& reading) {
+    if (!reading.neighborhoods.empty()) {
+        auto& neighborhoods = reply["neighborhoods"] = json::array();
+        for (const auto& neighborhood : reading.neighborhoods) {
+            neighborhoods.push_back(describeNeighborhood(neighborhood));
+        }
+    }
 }
 } // namespace derivean::application
