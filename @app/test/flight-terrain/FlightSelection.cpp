@@ -29,7 +29,7 @@ void checkSelection(const engine::voxelStream::Frame& frame, const FlightView& v
     require(coarse.matter && hasCrossing == !coarse.matter->crossings.empty() && !coarse.selection.contact &&
                 coarse.selection.status == collision::CollisionStatus::unavailable,
             "coarse exterior supplied a native pick");
-    local.terrain = std::make_shared<const streaming::Frame>(frame);
+    local.terrain = std::make_shared<const engine::voxelStream::Frame>(frame);
     auto detailed = std::make_shared<engine::terrainStream::TerrainFrame>(*publication);
     detailed->nativeFrame = local.terrain;
     local.flightSource = std::move(detailed);
