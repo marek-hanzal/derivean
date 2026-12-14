@@ -53,7 +53,20 @@ void nativeSeam(GraphicsDevice& graphics) {
                                             light);
         });
     requireSameImage(nativeOnly, combined);
-    requireSameImage(coarse, combined);
+    // Distinct triangulations interpolate the specular view vector before RGB8 rounding.
+    // Require identical coverage and allow only adjacent quantization bins between the two meshes.
+    int maximumDifference = 0;
+    for (int row = 0; row < coarse->h; ++row) {
+        for (int column = 0; column < coarse->w; ++column) {
+            const auto distant = pixel(coarse, column, row);
+            const auto close = pixel(combined, column, row);
+            require((distant == Color{}) == (close == Color{}), "S01 and native coverage differ on aligned layers");
+            for (std::size_t channel = 0; channel < close.size(); ++channel) {
+                maximumDifference = std::max(maximumDifference, std::abs(distant[channel] - close[channel]));
+            }
+        }
+    }
+    requireNear(maximumDifference, 0, 1, "overhang S01 vs S09b RGB8");
     const int center = drawable.leftPixels + drawable.widthPixels / 2;
     const int middle = drawable.topPixels + drawable.heightPixels / 2;
     const double focal = drawable.heightPixels / (2 * view.tangentHalfVertical);
@@ -78,8 +91,8 @@ void nativeSeam(GraphicsDevice& graphics) {
         return !render::drawFlightTerrain(graphics, commands, target, coarse->w, coarse->h, view, *detailed, light);
     });
     require(pixel(rejected, center, middle + 64) == Color{}, "mixed camera and matter revision reached the target");
-    std::printf(
-        "[flight-terrain] split native and S01 overhang | exact image | 50 seam columns | Jolt and S01 publication\n");
+    std::printf("[flight-terrain] split native and S01 overhang | native exact | S01 RGB8 delta %d | 50 seam columns\n",
+                maximumDifference);
 }
 
 void nearWideInterface(GraphicsDevice& graphics) {

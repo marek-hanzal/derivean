@@ -2,6 +2,7 @@
 #include "planet-run/schema/PlanetModel.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "terrain-detail/fn/SelectDetail.hpp"
+#include "terrain-surface/fn/BuildSurfaceTile.hpp"
 #include "voxel-stream/fn/Source.hpp"
 #include <cmath>
 #include <cstdio>
@@ -77,6 +78,51 @@ void footprint(const Coverage& coverage, const FlightView& view, const Image& im
                 360 * std::atan(view.tangentHalfVertical) / std::numbers::pi, window.widthPixels, window.heightPixels,
                 2 * radius, 2 * radius);
 }
+
+void nearSeededSurface(GraphicsDevice& graphics, const Coverage& coverage, const FlightView& view,
+                       const render::VoxelLighting& lighting, const Image& fallback) {
+    namespace detail = engine::terrainDetail;
+    const auto selection = checked(detail::selectDetail(coverage, view));
+    require(!selection.surfaceTiles.empty() && !selection.surfaceTileBudgetExceeded,
+            "seeded approach requested no native detail");
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
+    std::vector<render::FlightTile> tiles;
+    tiles.reserve(selection.surfaceTiles.size());
+    for (const auto lower : selection.surfaceTiles) {
+        tiles.push_back(
+            std::make_shared<const detail::SurfaceTile>(checked(detail::buildSurfaceTile(coverage, lower))));
+    }
+    const auto built = Clock::now();
+    const auto terrain =
+        checked(render::prepareFlightTerrain(coverage, selection.visibleRegions, nullptr, nullptr, tiles));
+    const auto prepared = Clock::now();
+    double recorded = 0;
+    const auto detailed = renderImage(graphics, view, *terrain, lighting, &recorded);
+    const auto downloaded = Clock::now();
+    const auto transfer = graphics.voxelTerrainResources().flight().transfer();
+    require(transfer.uploadedPages && transfer.uploadedBytes > 0, "missing seeded device detail");
+    double repeated = 0;
+    requireSameImage(detailed, renderImage(graphics, view, *terrain, lighting, &repeated));
+    require(!graphics.voxelTerrainResources().flight().transfer().uploadedBytes,
+            "stationary eye reuploaded seeded pages");
+    std::size_t changed = 0;
+    for (unsigned row = 0; row < view.viewport.heightPixels; ++row) {
+        for (unsigned column = 0; column < view.viewport.widthPixels; ++column) {
+            const auto prior = pixel(fallback, column, row);
+            const auto after = pixel(detailed, column, row);
+            require(prior != Color{} && after != Color{}, "empty seeded terrain during the 8 m approach");
+            changed += prior != after;
+        }
+    }
+    saveImage(detailed, "flight-seed-eight", graphics);
+    std::printf("[flight-terrain] seeded 8 m | %zu tiles %zu pages | build %.3f pack %.3f record %.3f readback total "
+                "%.3f repeat %.3f ms | uploaded %zu B resident %zu B | %zu pixels differ from fallback\n",
+                tiles.size(), transfer.uploadedPages, std::chrono::duration<double, std::milli>(built - start).count(),
+                std::chrono::duration<double, std::milli>(prepared - built).count(), recorded,
+                std::chrono::duration<double, std::milli>(downloaded - prepared).count(), repeated,
+                transfer.uploadedBytes, transfer.residentBytes, changed);
+}
 } // namespace
 
 void checkPlanet(GraphicsDevice& graphics) {
@@ -110,12 +156,15 @@ void checkPlanet(GraphicsDevice& graphics) {
     const auto [level, horizonImage] = draw(8192, 0);
     saveImage(horizonImage, "flight-seed-horizon", graphics);
     outline(coverage, level, horizonImage, true);
-    for (const double altitude : {1024., 128., 16., 1.5, 16., 128., 1024.}) {
+    for (const double altitude : {1024., 128., 16., 8., 1.5, 16., 128., 1024.}) {
         const auto [view, surface] = draw(altitude, down);
         const auto hit = checked(world::readSurfaceRay(coverage.source.matter, view.eyeMeters, view.forward));
         require(!hit.crossings.empty() && hit.crossings.front().point == triangle.point, "lost the seeded S01 patch");
         requireNear(hit.crossings.front().distanceMeters, altitude, std::ldexp(64., -29), "S01 stand-off (m)");
         require(pixel(surface, window.widthPixels / 2, window.heightPixels / 2) != Color{}, "empty descent fallback");
+        if (altitude == 8.) {
+            nearSeededSurface(graphics, coverage, view, illumination, surface);
+        }
     }
     requireSameImage(orbitalImage, draw(16'000'000, down).second);
 }

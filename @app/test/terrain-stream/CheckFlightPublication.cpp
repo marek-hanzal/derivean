@@ -45,7 +45,8 @@ LocalTerrainControl::Frame settle(LocalTerrainControl& terrain, const LocalTerra
                         frame->flightTerrain->native == frame->appearance &&
                         frame->flight->revision == engine::planetRun::describeRevision(*frame->snapshot) &&
                         frame->snapshot == snapshot && frame->flightTerrain->revision == frame->flight->revision &&
-                        frame->flight->eyeMeters == camera.eyeMeters,
+                        frame->flight->eyeMeters == camera.eyeMeters && frame->flight->right == camera.right &&
+                        frame->flight->pitchRadians == camera.pitchRadians,
                     "published flight terrain mixes revisions or camera modes");
             return frame;
         }
@@ -83,8 +84,23 @@ void checkFlightPublication() {
     const auto arrived = settle(terrain, snapshot, camera);
     require(!arrived->terrain && !arrived->appearance && arrived->flightTerrain,
             "new native viewport retained the old region products");
-    camera.eyeMeters = {256, 0, 1024};
+    camera.right = {0, -1, 0};
+    terrain.update(snapshot, viewport, camera);
+    const auto turning = terrain.frame();
+    require(turning && turning->phase == LocalTerrainPhase::stale && turning->flight == arrived->flight &&
+                turning->flightTerrain == arrived->flightTerrain,
+            "a turn displayed a previously culled volume before its appearance was ready");
+    const auto turned = settle(terrain, snapshot, camera);
+    require(!turned->terrain && turned->flightTerrain->regions.size() == 1,
+            "a turn without a native window lost the newly visible remote box");
+    camera.right = {1, 0, 0};
+    camera.eyeMeters = {516, 4, 16};
     camera.pitchRadians = -std::numbers::pi / 2;
+    const auto above = settle(terrain, snapshot, camera);
+    require(!above->flightTerrain->regions.empty() && !above->flightTerrain->pages.empty() && above->flightSurface &&
+                above->flightSurface->faceCount > 0,
+            "eight metres above the committed box neither exterior nor compact faces may disappear");
+    camera.eyeMeters = {256, 0, 1024};
     const auto distant = settle(terrain, snapshot, camera);
     require(!distant->terrain && distant->flightTerrain->regions.size() == 2,
             "distant-only appearance lost exterior coverage");
