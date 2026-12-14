@@ -24,7 +24,7 @@ For the control whose solid is below `z = x`, each voxel cut diagonally by the p
 
 ## CPU measurements
 
-A release xmake test on macOS arm64 (Apple M3 Max) used the same committed matter in five 16³ regions. The following times are medians of 41 paired builds with alternating build order. The baseline eagerly classifies the entire halo at [51426474](https://github.com/marek-hanzal/derivean/commit/51426474fa8e2ce36f0844581334b0041eccd649). Each pair produced identical occupancy, face masks, source volume contributions and exposed areas.
+A release xmake test on macOS arm64 (Apple M3 Max) used the same committed matter in five 16³ regions. The following times are medians of 41 paired builds with alternating build order. The baseline eagerly classifies the entire halo at local integration commit `51426474`. Each pair produced identical occupancy, face masks, source volume contributions and exposed areas.
 
 | Control region | Occupied voxels | Displayed faces | Retained geometry, bytes | Eager halo, ms | Queried as needed, ms |
 | --- | ---: | ---: | ---: | ---: | ---: |
