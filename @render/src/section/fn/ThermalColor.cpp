@@ -9,23 +9,30 @@
 namespace derivean::render {
 std::expected<ThermalProjection, std::string> projectTemperatures(
     const simulation::thermal::ThermodynamicView& readings) {
-    if (!readings || !readings->fields || !readings->states.value ||
-        readings->states.value->size() != readings->fields->extents.size()) {
+    if (!readings || !readings->states.value) {
+        return std::unexpected("thermal projection needs a committed reading");
+    }
+    return projectTemperatures(readings->fields, *readings->states.value);
+}
+
+std::expected<ThermalProjection, std::string> projectTemperatures(
+    const std::shared_ptr<const world::MaterialFields>& fields,
+    std::span<const simulation::thermodynamics::ThermodynamicState> states) {
+    if (!fields || states.size() != fields->extents.size()) {
         return std::unexpected("thermal projection needs one committed result per point");
     }
-    const auto& fields = readings->fields;
     ThermalProjection projection{fields, {}};
     projection.blackbodyRadiances.reserve(fields->extents.size());
-    for (std::uint32_t point = 0; point < fields->extents.size(); ++point) {
-        const auto* state = simulation::thermal::stateAt(readings, fields, point);
-        if (!state || state->purpose != simulation::thermodynamics::EvaluationPurpose::occupiedVolume) {
+    for (std::size_t point = 0; point < states.size(); ++point) {
+        const auto& state = states[point];
+        if (state.purpose != simulation::thermodynamics::EvaluationPurpose::occupiedVolume) {
             return std::unexpected(
                 std::format("revision {} point {} lacks occupied thermodynamics", fields->revision, point));
         }
-        const auto radiance = simulation::material::blackbodyRadiance(state->temperatureKelvin);
+        const auto radiance = simulation::material::blackbodyRadiance(state.temperatureKelvin);
         if (!radiance) {
             return std::unexpected(std::format("revision {} point {} at {} K: {}", fields->revision, point,
-                                               state->temperatureKelvin, radiance.error()));
+                                               state.temperatureKelvin, radiance.error()));
         }
         projection.blackbodyRadiances.push_back(*radiance);
     }
