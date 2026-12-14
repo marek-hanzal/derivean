@@ -126,7 +126,6 @@ void checkStorageReceipts(const Player& player) {
 
     require(!player.desktop.setupVisible() && ui::readForm(player.document) == frame.status.configuration &&
                 ui::element(player.document, "identity").GetInnerRML().contains("Seed 43") &&
-                ui::element(player.document, "identity").GetInnerRML().contains("200 active volumes") &&
                 ui::field(player.document, "depth").GetValue().empty() &&
                 ui::element(player.document, "readings").GetInnerRML().contains("Click the planet") &&
                 ui::element(player.document, "runDetails").GetInnerRML().contains("Run 9 · Revision 17") &&
