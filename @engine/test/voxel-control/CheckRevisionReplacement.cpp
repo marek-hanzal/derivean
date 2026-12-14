@@ -24,6 +24,12 @@ Source source(const world::MatterView& matter, std::uint64_t step) {
 
 void checkSeam(const voxelStream::Frame& frame, bool hasRight) {
     using namespace voxelGrid;
+    require(frame.regions.size() == 2 && frame.metrics.readyRegionCount == 2 && frame.collision,
+            "seam frame was not published with both required regions and collision");
+    for (const auto& entry : frame.regions) {
+        require(entry.status == voxelStream::RegionStatus::ready && entry.product && entry.product->geometry,
+                "the scene advertised a missing seam region as ready");
+    }
     const auto& left = *frame.regions.at(0).product->geometry;
     const auto& right = *frame.regions.at(1).product->geometry;
     require(left.matter == frame.source.matter && right.matter == frame.source.matter,
@@ -75,7 +81,7 @@ void checkRevisionReplacement() {
 
     std::atomic<bool> delayOld = false;
     std::atomic<bool> oldWasCancelled = false;
-    std::promise<void> oldBuilt;
+    std::promise<bool> oldBuilt;
     auto oldBuiltSignal = oldBuilt.get_future();
     std::promise<void> releaseOld;
     auto releaseSignal = releaseOld.get_future();
@@ -84,7 +90,7 @@ void checkRevisionReplacement() {
                                                       std::stop_token stop) {
         auto candidate = voxelGrid::buildGeometry(requested.matter, box);
         if (requested == first && delayOld.exchange(false)) {
-            oldBuilt.set_value();
+            oldBuilt.set_value(candidate.has_value() && *candidate);
             if (releaseSignal.wait_for(10s) != std::future_status::ready) {
                 return decltype(candidate)(std::unexpected("old voxel geometry was not released"));
             }
@@ -105,6 +111,7 @@ void checkRevisionReplacement() {
     accept(stream.request(first, 2, regions));
     require(oldBuiltSignal.wait_for(10s) == std::future_status::ready,
             "the previous revision did not reach its release gate");
+    require(oldBuiltSignal.get(), "the previous revision must finish building valid geometry before replacement");
     accept(stream.request(second, 2, regions));
     const auto waiting = stream.read();
     require(waiting && waiting->source == second && !waiting->collision && waiting->metrics.readyRegionCount == 0,
