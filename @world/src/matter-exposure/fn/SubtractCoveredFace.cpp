@@ -1,5 +1,6 @@
 #include "matter-exposure/fn/SubtractCoveredFace.hpp"
 #include "material-geometry/fn/BoxBounds.hpp"
+#include "material-geometry/fn/RoundRational.hpp"
 #include "material-geometry/fn/ScaledInteger.hpp"
 #include <algorithm>
 
@@ -150,8 +151,8 @@ ExposedMatterSurface subtractCoveredFace(std::uint32_t point, const BoundaryPlan
     auto triangle = projectedTriangle(boundary, region.lowerMeters, heightAxis);
     const auto height = faceHeight(triangle, boundary, region.lowerMeters, heightAxis);
     const auto coordinate = coordinateAxes[heightAxis];
-    const SectionInequality heightMeters{height.offset.convert_to<double>(), height.across.convert_to<double>(),
-                                         height.up.convert_to<double>(), 0};
+    const SectionInequality heightMeters{roundRationalToBinary64(height.offset), roundRationalToBinary64(height.across),
+                                         roundRationalToBinary64(height.up), 0};
     ExposedMatterSurface surface{point,        bounds,
                                  heightAxis,   boundary.inward.*coordinate,
                                  heightMeters, std::hypot(1.0, heightMeters.horizontal, heightMeters.vertical),
@@ -173,7 +174,7 @@ ExposedMatterSurface subtractCoveredFace(std::uint32_t point, const BoundaryPlan
         auto& exposed = surface.polygons.emplace_back();
         exposed.reserve(polygon.size());
         for (const auto& corner : polygon) {
-            exposed.push_back({corner[0].convert_to<double>(), corner[1].convert_to<double>()});
+            exposed.push_back({roundRationalToBinary64(corner[0]), roundRationalToBinary64(corner[1])});
         }
     }
     surface.exact = std::make_shared<ExactExposedMatterSurface>(region.lowerMeters, height, std::move(polygons));
@@ -222,6 +223,6 @@ double preciseExposedArea(const ExposedMatterSurface& surface, SpaceBox box) {
         }
         area += abs(twiceProjectedArea) / 2;
     }
-    return area.convert_to<double>() * surface.areaScale;
+    return roundRationalToBinary64(area) * surface.areaScale;
 }
 } // namespace derivean::world
