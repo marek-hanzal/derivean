@@ -4,10 +4,10 @@ import math
 import time
 
 from boundaries import sample
-from voxel_observation import inspect_local_frame
+from voxel_observation import REGION_VOXELS_PER_EDGE, VOXEL_EDGE_METERS, inspect_local_frame
 
 CENTER = [0.5, 0.5]
-REGION_EDGE_METERS = 2
+REGION_EDGE_METERS = REGION_VOXELS_PER_EDGE * VOXEL_EDGE_METERS
 READY_TIMEOUT_SECONDS = 30
 POLL_SECONDS = 0.02
 

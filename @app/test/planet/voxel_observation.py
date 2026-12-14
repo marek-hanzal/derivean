@@ -6,6 +6,7 @@ from boundaries import sample
 from readings import check_height
 
 VOXEL_EDGE_METERS = 0.125
+REGION_VOXELS_PER_EDGE = 16
 CAMERA_FIELDS = ("focusMeters", "spanMeters", "voxelEdgeMeters", "daylight", "camera")
 REGION_TIMINGS = ("geometryMilliseconds", "collisionMilliseconds", "firstReadyMilliseconds", "completeMilliseconds")
 LIGHT_FIELDS = ("irradianceWattsPerSquareMeter", "halfResponseWattsPerSquareMeterSteradian")
@@ -15,6 +16,10 @@ def canonical_coordinates(coordinates):
     assert len(coordinates) == 3, coordinates
     assert all(isinstance(value, str) and value == str(int(value)) for value in coordinates), coordinates
     return coordinates
+
+
+def region_coordinates(coordinates):
+    return [str(int(value) // REGION_VOXELS_PER_EDGE) for value in coordinates]
 
 
 def check_distance(contact, ray):
@@ -127,6 +132,7 @@ def check_local_query(game, state, observed, day_seconds, require_hit):
         assert probe["collision"]["voxelCoordinates"] == coordinates, probe
         voxel = observed["voxel"]
         assert voxel["status"] == "occupied" and voxel["coordinates"] == coordinates, voxel
+        assert voxel["regionCoordinates"] == region_coordinates(coordinates), voxel
         assert probe["collision"]["face"] in voxel["exposedFaces"], (probe, voxel)
         assert voxel["volumeContributions"] and voxel["exposedContributions"], voxel
         fixed = game.call("game_query_local", voxelCoordinates=coordinates)
@@ -145,6 +151,8 @@ def check_local_query(game, state, observed, day_seconds, require_hit):
         empty_coordinates = [str(math.floor(value / VOXEL_EDGE_METERS)) for value in origin]
         empty = game.call("game_query_local", voxelCoordinates=empty_coordinates)
         assert sample(empty, day_seconds=day_seconds) == sample(state, day_seconds=day_seconds), empty
-        assert empty["voxel"] == {"status": "empty", "coordinates": empty_coordinates}, empty
+        assert empty["voxel"] == {
+            "status": "empty", "coordinates": empty_coordinates, "regionCoordinates": region_coordinates(empty_coordinates)
+        }, empty
         probe["empty"] = empty["voxel"]
     return probe
