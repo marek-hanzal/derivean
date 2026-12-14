@@ -8,12 +8,12 @@
 
 namespace derivean::engine::test::motionReference {
 MotionResult measureInterval(const world::MatterView& initial, double initialPotential, double startSeconds,
-                             double maximumSeconds) {
+                             double durationSeconds, double maximumSeconds) {
     namespace motion = simulation::motion;
     const auto& fields = *initial->fields;
     const auto clock = std::chrono::steady_clock::now();
     const auto process = std::clock();
-    auto result = motion::advanceMotion(initial, fields.revision + 1, intervalSeconds, motion::recoverMotionMaterial,
+    auto result = motion::advanceMotion(initial, fields.revision + 1, durationSeconds, motion::recoverMotionMaterial,
                                         {}, {.maximumSubstepSeconds = maximumSeconds});
     const auto wallSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - clock).count();
     const auto processorSeconds = static_cast<double>(std::clock() - process) / CLOCKS_PER_SEC;
@@ -34,7 +34,7 @@ MotionResult measureInterval(const world::MatterView& initial, double initialPot
                 result->material.size() == fields.extents.size() &&
                 matter->fields->extents.size() == fields.extents.size(),
             "motion lost the material correspondence, a constituent or an endpoint column");
-    compare(report.elapsedSeconds, intervalSeconds, "physical coverage s");
+    compare(report.elapsedSeconds, durationSeconds, "physical coverage s");
     require(report.substeps && report.shortestSubstepSeconds > 0 &&
                 report.shortestSubstepSeconds <= report.longestSubstepSeconds &&
                 report.longestSubstepSeconds <= maximumSeconds,
@@ -44,8 +44,12 @@ MotionResult measureInterval(const world::MatterView& initial, double initialPot
     if (!integral) {
         throw std::runtime_error(integral.error());
     }
-    conservation::check(fields, initialPotential, current, result->mechanics.potentialEnergyJoules, intervalSeconds,
+    conservation::check(fields, initialPotential, current, result->mechanics.potentialEnergyJoules, durationSeconds,
                         &report);
+    const auto peak = std::ranges::max_element(result->material, {},
+                                               &simulation::thermodynamics::ThermodynamicState::pressurePascals);
+    std::println("S04 endpoint seconds={} pressure-Pa={:.13g} T-K={:.11g} max-owner={}", startSeconds + durationSeconds,
+                 peak->pressurePascals, peak->temperatureKelvin, peak - result->material.begin());
     std::println("start-s={} covered-s={} substeps={} rejected={} shortest-s={} longest-s={} wall-s={:.9g} "
                  "cpu-s={:.9g} material-index-B={} kinetic-J={:.12g} energy-error-J={:.12g} exchange-J={:.12g} "
                  "linear-error-kg*m/s={:.12g} angular-error-kg*m^2/s={:.12g} center-error-m={:.12g}",

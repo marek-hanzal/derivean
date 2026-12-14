@@ -8,6 +8,7 @@ using simulation::hydrostatic::RadialSolution;
 using simulation::test::initialReference::Profile;
 
 [[nodiscard]] Profile checkRadialConvergence();
+void describeRadial(const RadialSolution& solution, const Profile& reference);
 [[nodiscard]] Profile equalVolumeProfile(const RadialSolution& solution);
 [[nodiscard]] Vector3Double radialAcceleration(const Profile& profile, Vector3Double position);
 } // namespace derivean::engine::test::motionReference

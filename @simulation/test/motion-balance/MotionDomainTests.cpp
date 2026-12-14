@@ -6,6 +6,7 @@
 #include <array>
 #include <format>
 #include <limits>
+#include <optional>
 
 namespace derivean::simulation::test {
 namespace {
@@ -22,6 +23,61 @@ std::expected<motion::MotionMaterial, motion::MotionError> zeroPressure(const wo
     material.states.resize(fields.extents.size());
     material.soundSpeedMetersPerSecond.resize(fields.extents.size());
     return material;
+}
+
+// Identical diagnostics isolate the decision to retry from the text of the failure.
+template <bool unsupported>
+std::expected<motion::MotionMaterial, motion::MotionError> failTrial(const world::MaterialFields& fields,
+                                                                     std::stop_token cancellation) {
+    if (fields.revision == 475) {
+        return std::unexpected(motion::MotionError{.reason = "trial failed", .point = 0, .materialLimit = unsupported});
+    }
+    return zeroPressure(fields, cancellation);
+}
+
+void checkLastRetry(int& failures, const world::MatterView& translating) {
+    // At 1/4 m/s the midpoint of 1/4 s is displaced by 1/32 m. After 24 halvings
+    // it reaches 2^-29 m exactly. At that trial a terminal error must supersede the earlier S04 limit.
+    const auto provider = [](const world::MaterialFields& fields, std::stop_token cancellation) {
+        if (fields.extents.front().cornersMeters.front().coordinateZ > 0x1p-29) {
+            return failTrial<true>(fields, cancellation);
+        }
+        return failTrial<false>(fields, cancellation);
+    };
+    const auto result = motion::advanceMotion(translating, 475, 0.25, provider);
+    requireSimulationCondition(failures,
+                               !result && result.error().elapsedSeconds == 0x1p-27 && !result.error().materialLimit &&
+                                   !result.error().retrySeconds && result.error().reason == "trial failed",
+                               "report terminal midpoint failure at 2^-27 s after 24 material limits");
+}
+
+void checkTrialFailure(int& failures, const world::MaterialPointInput& owner, double failureSeconds) {
+    const auto start = world::makeMatterView(std::array{owner}, 474, layout);
+    requireSimulationCondition(failures, start.has_value(), "store the trial failure control");
+    if (!start) {
+        return;
+    }
+    if (owner.momentumKilogramMetersPerSecond.coordinateZ != 0) {
+        checkLastRetry(failures, *start);
+    }
+    constexpr double durationSeconds = 0.25;
+    for (bool unsupported : {false, true}) {
+        const auto provider = unsupported ? failTrial<true> : failTrial<false>;
+        const auto result = motion::advanceMotion(*start, 475, durationSeconds, provider, {}, {.maximumSubsteps = 1});
+        const auto retry = unsupported ? std::optional{0.5 * durationSeconds} : std::nullopt;
+        const auto describe = [](std::optional<double> seconds) {
+            return seconds ? std::format("{} s", *seconds) : "no cut";
+        };
+        const auto description =
+            std::format("trial failure at {} s | expected {}, got {}", failureSeconds, describe(retry),
+                        result ? "accepted" : describe(result.error().retrySeconds));
+        requireSimulationCondition(failures,
+                                   !result && result.error().reason == "trial failed" && result.error().point == 0 &&
+                                       result.error().elapsedSeconds == failureSeconds &&
+                                       result.error().retrySeconds == retry &&
+                                       result.error().materialLimit == unsupported,
+                                   description.c_str());
+    }
 }
 
 void checkMotionDomain(int& failures, const world::MatterView& start) {
@@ -106,6 +162,11 @@ void checkSpatialTransfer(int& failures, const world::MatterView& start) {
 int runMotionDomainChecks() {
     int failures = 0;
     world::MaterialPointInput owner{support, {{0, 4}}, 100, {}};
+    // At rest the midpoint reuses the start. Translation first needs the provider after half the drift.
+    checkTrialFailure(failures, owner, 0.25);
+    auto translating = owner;
+    translating.momentumKilogramMetersPerSecond.coordinateZ = 1;
+    checkTrialFailure(failures, translating, 0.125);
     const auto uniform = world::makeMatterView(std::array{owner}, 474, layout);
     requireSimulationCondition(failures, uniform && motion::advanceMotion(*uniform, 475, 0, zeroPressure),
                                "S05 accepts the constant 4 kg/m^3 control at zero duration");

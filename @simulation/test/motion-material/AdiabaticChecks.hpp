@@ -46,6 +46,16 @@ inline double signal(const thermodynamics::ThermodynamicState& first,
                      (second.densityKilogramsPerCubicMeter - first.densityKilogramsPerCubicMeter));
 }
 
+// Displace V at fixed component mass, using dU = -p dV. The centered pressure
+// difference is independent of the production isentropic pressure probes.
+inline double compressionSpeed(std::span<const world::ComponentMass> masses,
+                               std::span<const thermodynamics::ComponentLaw> laws,
+                               const thermodynamics::ThermodynamicState& state, double strain) {
+    const auto compressed = displace(masses, laws, state, -strain).value();
+    const auto expanded = displace(masses, laws, state, strain).value();
+    return signal(compressed, expanded);
+}
+
 inline void checkOneSided(int& failures, std::span<const world::ComponentMass> components,
                           std::span<const thermodynamics::ComponentLaw> laws,
                           const thermodynamics::ThermodynamicState& state, const motion::MotionMaterial& result,

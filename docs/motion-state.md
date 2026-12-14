@@ -83,10 +83,10 @@ retains separate incoming and outgoing slopes at phase boundaries. At the
 [invariant deep intersection](mixture.md#two-solids-and-a-melt), a phase
 redistribution can change volume at fixed p,T and s. A secant using only the
 central state can then underestimate both outgoing speeds. The outer two
-intervals sample the regular responses on either side. At a coverage limit
-stop probing in the unsupported direction. An ambiguous or numerical failure,
-nonpositive stiffness or no supported direction fails recovery. A one-sided
-signal never authorizes a step outside the law.
+intervals sample the regular responses on either side. When a probe lands on
+[that intersection](motion-state-volume.md#acoustic-probes-at-the-intersection),
+resolve each slope on its own branch. Stop at coverage limits. Other ambiguity,
+numerical failure, nonpositive stiffness or no supported direction fails recovery.
 
 The result estimates the local fastest equilibrium response. A finite
 stencil cannot bound all possible later states or resolve arbitrarily narrow

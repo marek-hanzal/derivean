@@ -22,6 +22,7 @@ std::vector<Vector3Double> accelerations(const world::MatterView& initial, const
         // Secondary diagnostic on the same initial ray. Use the fixed initial normal for all times.
         for (std::size_t owner : {82U, 142U}) {
             const auto start = initial->fields->extents[owner].cornersMeters[3];
+            require(computeVectorLength(start) > 0, "fixed ray is at the origin");
             const auto normal = normalizeVector(start);
             const auto direction = [&](Vector3Double value) {
                 return computeDotProduct(value, normal);
@@ -96,6 +97,13 @@ void compareCorners(CornerComparison& comparison, const world::MatterView& initi
     }
     const auto report = [&](std::string_view selection, std::size_t index) {
         const auto start = original.extents[index / 4].cornersMeters[index % 4];
+        if (computeVectorLength(start) == 0) {
+            std::println("paired-corner step={} selected={} owner={} corner={} origin unmixed-m={} mixed-m={} "
+                         "difference-m={:.12g}",
+                         step, selection, index / 4, index % 4, describe(zero[index]), describe(shifts[index]),
+                         change(index));
+            return;
+        }
         const auto normal = normalizeVector(start);
         const auto unmixed = comparison.originalAccelerations.at(index);
         const auto extra = subtractVectors(comparison.mixedAccelerations.at(index), unmixed);
