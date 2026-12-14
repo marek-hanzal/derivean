@@ -25,6 +25,7 @@ int runGravityNearTests();
 int runGravityReferenceTests();
 int runGravitySpheresTests();
 int runGravityTreeTests();
+int runHydrostaticReferenceTests();
 int runInsolationTests();
 int runIntervalTests();
 int runIronTests();
@@ -81,6 +82,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "gravityReference", .integration = runGravityReferenceTests},
     {.name = "gravitySpheres", .integration = runGravitySpheresTests},
     {.name = "gravityTree", .integration = runGravityTreeTests},
+    {.name = "hydrostaticReference", .core = runHydrostaticReferenceTests},
     {.name = "insolation", .core = runInsolationTests},
     {.name = "intervals", .core = runIntervalTests},
     {.name = "iron", .core = runIronTests},
