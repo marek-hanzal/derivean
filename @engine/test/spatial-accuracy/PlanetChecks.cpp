@@ -4,6 +4,7 @@
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
 #include "matter/fn/MaterialFields.hpp"
+#include "planet-run/InterfaceVoxel.hpp"
 #include "planet-run/RunExpectations.hpp"
 #include "planet-run/service/PlanetRun.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
@@ -24,12 +25,12 @@ namespace {
 using planetChecks::checked;
 using world::Vector3Double;
 
-// S08 site A, two offsets along +X and the two ends of the native S09b box crossing the next owner in +X.
+// Fixed S09c probes. A different initial geometry can move the interface away from its historical voxel.
 constexpr Vector3Double site{-2'496'000, 1'872'000, 2'340'000};
 constexpr Vector3Double halfShiftedSite{-2'495'999.9375, 1'872'000, 2'340'000};
 constexpr Vector3Double shiftedSite{-2'495'999.875, 1'872'000, 2'340'000};
-constexpr Vector3Double interfaceLower{-2'269'132.875, 1'872'000, 2'340'000};
-constexpr Vector3Double interfaceUpper{-2'269'132.75, 1'872'000, 2'340'000};
+constexpr Vector3Double historicalLower{-2'269'132.875, 1'872'000, 2'340'000};
+constexpr Vector3Double historicalUpper{-2'269'132.75, 1'872'000, 2'340'000};
 constexpr Vector3Double vacuumSite{7'504'000, 1'872'000, 2'340'000};
 constexpr double nativeEdgeMeters = 0.125;
 
@@ -61,7 +62,8 @@ std::uint32_t printOccupiedPoint(const planetRun::Snapshot& snapshot, Vector3Dou
     const auto components = world::pointComponents(*matter->fields, properties.point);
     const auto iron =
         std::ranges::find(components, simulation::thermodynamics::ironComponent, &world::ComponentMass::component);
-    require(iron != components.end(), "occupied S08 probe lacks its iron component");
+    require(!components.empty(), "occupied S08 probe has no components");
+    const double ironKilograms = iron == components.end() ? 0 : iron->kilograms;
     compare(material.densityKilogramsPerCubicMeter, properties.densityKilogramsPerCubicMeter, "S04 and S01 density");
     compare(material.internalEnergyJoules, matter->fields->internalEnergyJoules.at(properties.point),
             "S04 and S01 energy in J");
@@ -70,7 +72,7 @@ std::uint32_t printOccupiedPoint(const planetRun::Snapshot& snapshot, Vector3Dou
                 "Fe %.17g %% S04 T %.17g K bulk p %.17g Pa S05 g %.17g m/s^2\n",
                 position.coordinateX, position.coordinateY, position.coordinateZ, properties.point,
                 properties.volumeCubicMeters, properties.densityKilogramsPerCubicMeter,
-                100 * iron->kilograms / properties.massKilograms, material.temperatureKelvin, material.pressurePascals,
+                100 * ironKilograms / properties.massKilograms, material.temperatureKelvin, material.pressurePascals,
                 world::computeVectorLength(gravity.accelerationMetersPerSecondSquared));
     return properties.point;
 }
@@ -112,6 +114,9 @@ void checkInterior(const planetRun::Snapshot& snapshot) {
 
 void checkInterface(const planetRun::Snapshot& snapshot) {
     const auto& matter = snapshot.sample->matter;
+    const auto box = planetChecks::interfaceVoxel(snapshot, site);
+    const auto interfaceLower = box.lowerMeters;
+    const Vector3Double interfaceUpper{box.upperMeters.coordinateX, site.coordinateY, site.coordinateZ};
     const auto left = printOccupiedPoint(snapshot, interfaceLower);
     const auto right = printOccupiedPoint(snapshot, interfaceUpper);
     require(left != right, std::format("the two interface probes resolved owner {}", left));
@@ -123,7 +128,6 @@ void checkInterface(const planetRun::Snapshot& snapshot) {
                         left, right));
     const auto index = voxelGrid::voxelIndexAt(interfaceLower);
     require(index.has_value(), "the interface probe has no native voxel address");
-    const auto box = voxelGrid::singleVoxelSpaceBox(*index);
     const auto local = preparePlanetVolume(matter, centeredCube(interfaceLower, 2), "internal interface");
     const auto [firstOwner, secondOwner] = std::minmax(left, right);
     std::printf("S09c planet | internal interface voxel (%lld, %lld, %lld) from owner %u to %u along +X\n",
@@ -169,8 +173,11 @@ planetRun::Status checkBoundary(const planetRun::PlanetRun& run, std::uint64_t s
             .c_str());
     checkInterior(snapshot);
     checkVacuum(sample.matter);
+    std::puts("S09c planet | fixed probes at the historical 81bbe54f interface");
+    printOccupiedPoint(snapshot, historicalLower);
+    printOccupiedPoint(snapshot, historicalUpper);
     if (step == 0) {
-        // Only the S08 geometry puts the measured material interface inside this particular 0.125 m voxel.
+        // The mixed crop uses the thermal owners at formation, before momentum acquires a gradient.
         checkInterface(snapshot);
     }
     require(run.read().snapshot == status.snapshot, "reads replaced the paused planet snapshot");

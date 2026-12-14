@@ -1,8 +1,11 @@
 #include "CheckInitialPlanet.hpp"
+#include "CheckColumn.hpp"
 #include "InspectPoints.hpp"
 #include "calculation-acceptance/Expect.hpp"
+#include "hydrostatic/fn/Radial.hpp"
 #include "initial-planet/ControlInputs.hpp"
 #include "initial-planet/fn/InitializePlanet.hpp"
+#include "planet-run/schema/Configuration.hpp"
 #include <charconv>
 #include <chrono>
 #include <cstdio>
@@ -14,6 +17,7 @@ namespace controls = simulation::test::initialControls;
 using initialPlanet::Initialization;
 using initialPlanet::Store;
 using simulation::initialPlanet::Parameters;
+constexpr auto stepCount = planetRun::Configuration{}.stepCount;
 constexpr double epsilon = std::numeric_limits<double>::epsilon();
 
 template <typename Number> Number readNumber(std::string_view text) {
@@ -49,8 +53,8 @@ Initialization measure(Store& store, WorkQueue& workers, Parameters parameters, 
                 parameters.massKilograms, inventory.front().kilograms, inventory.back().kilograms,
                 parameters.potentialTemperatureKelvin, entropy, shellCount, refinements, forceLimit);
     const auto started = std::chrono::steady_clock::now();
-    auto result =
-        initialPlanet::initializePlanet(store, base, workers, 1, parameters, shellCount, refinements, 0, forceLimit);
+    auto result = initialPlanet::initializePlanet(store, base, workers, stepCount, parameters, shellCount, refinements,
+                                                  0, forceLimit);
     const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - started);
     if (!result) {
         require(store.read() == base, "S07 published a rejected planet");
@@ -62,22 +66,29 @@ Initialization measure(Store& store, WorkQueue& workers, Parameters parameters, 
     const auto& radial = planet.radial;
     const auto& sample = planet.sample;
     const auto& diagnostics = planet.balance.diagnostics;
+    const auto coverage = simulation::hydrostatic::solveRadial(input);
+    if (!coverage) {
+        throw std::runtime_error(coverage.error().reason);
+    }
+    const auto sweeps = coverage->diagnostics.iterations;
     require(result->parameters == parameters && sample && sample == store.read() &&
-                sample->time == simulation::time::deepTimeBoundary(0, 1).value() &&
+                sample->time == simulation::time::deepTimeBoundary(0, stepCount).value() &&
                 sample->matter->fields->revision == (base ? base->matter->fields->revision + 1 : 1) &&
-                planet.counts.acceptedIntervals == 1 && planet.counts.evaluations == radial.diagnostics.iterations &&
+                planet.counts.acceptedIntervals == 1 && planet.counts.evaluations == sweeps &&
+                planet.counts.repetitions + 1 == sweeps && radial.diagnostics.iterations > 0 &&
                 radial.diagnostics.iterations <= input.maximumIterations && radial.shells.size() == shellCount &&
                 diagnostics.maximumRelativeForceResidual <= forceLimit,
             "S07 publication, resolution or convergence mismatch");
     const auto count = sample->matter->fields->extents.size();
     compare(static_cast<double>(count), std::ldexp(20. * (3. * shellCount - 2.), 2 * static_cast<int>(refinements)),
             "S07 point count");
-    std::printf("S07 published | %zu points, %zu sweeps, %.6f s, fields %zu bytes, index %zu bytes, "
-                "radius %.12g m, central pressure %.12g Pa, force residual %.12g, maximum radius error %.12g\n",
-                count, radial.diagnostics.iterations, elapsed.count(),
-                world::materialStorageBytes(*sample->matter->fields), world::indexStorageBytes(*sample->matter),
-                diagnostics.equivalentRadiusMeters, radial.centralPressurePascals,
-                diagnostics.maximumRelativeForceResidual, diagnostics.maximumRelativeRadiusError);
+    std::printf(
+        "S07 published | %zu points, %zu S06 sweeps, %zu S07 iterations, %.6f s, fields %zu bytes, index %zu bytes, "
+        "radius %.12g m, central pressure %.12g Pa, force residual %.12g, maximum radius error %.12g\n",
+        count, sweeps, radial.diagnostics.iterations, elapsed.count(),
+        world::materialStorageBytes(*sample->matter->fields), world::indexStorageBytes(*sample->matter),
+        diagnostics.equivalentRadiusMeters, radial.centralPressurePascals, diagnostics.maximumRelativeForceResidual,
+        diagnostics.maximumRelativeRadiusError);
     const auto& balance = result->balance;
     compare(balance.ironMassKilograms, inventory.front().kilograms, "Fe kg",
             16 * epsilon * inventory.front().kilograms);
@@ -87,6 +98,7 @@ Initialization measure(Store& store, WorkQueue& workers, Parameters parameters, 
             16 * epsilon * parameters.massKilograms);
     const auto [ironKilograms, silicateKilograms] = inspectPoints(*result, entropy);
     checkDefault(ironKilograms, silicateKilograms, "committed points", 16 * epsilon);
+    checkColumn(*result, refinements);
     return std::move(*result);
 }
 

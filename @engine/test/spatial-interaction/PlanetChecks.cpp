@@ -1,10 +1,12 @@
 #include "PlanetChecks.hpp"
+#include "InterfaceArea.hpp"
 #include "matter-contact/fn/ReadMatterContacts.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
 #include "matter-refinement/fn/RefineMatter.hpp"
 #include "matter-section/fn/ReadExactSection.hpp"
 #include "matter-section/fn/ReadSectionTrace.hpp"
 #include "matter-sphere/fn/ReadMatterSphere.hpp"
+#include "planet-run/InterfaceVoxel.hpp"
 #include "planet-run/RunExpectations.hpp"
 #include "planet-run/service/PlanetRun.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
@@ -13,6 +15,7 @@
 #include <chrono>
 #include <cstdio>
 #include <limits>
+#include <numeric>
 #include <ratio>
 #include <set>
 
@@ -23,9 +26,7 @@ using world::MatterView;
 using world::Vector3Double;
 
 constexpr Vector3Double interior{-2'496'000, 1'872'000, 2'340'000};
-constexpr Vector3Double interfaceLower{-2'269'132.875, 1'872'000, 2'340'000};
-constexpr Vector3Double interfaceUpper{-2'269'132.75, 1'872'000, 2'340'000};
-constexpr Vector3Double interfaceCenter{-2'269'132.8125, 1'872'000, 2'340'000};
+constexpr Vector3Double historicalCenter{-2'269'132.8125, 1'872'000, 2'340'000};
 constexpr Vector3Double vacuum{7'504'000, 1'872'000, 2'340'000};
 
 world::SpaceBox centeredCube(Vector3Double center, double halfWidthMeters) {
@@ -129,8 +130,8 @@ std::set<std::uint32_t> checkSphere(const MatterView& view, Vector3Double center
 }
 
 double checkContact(const MatterView& view, std::uint32_t owner, const std::set<std::uint32_t>& spherePoints,
-                    double halfWidthMeters) {
-    const auto box = centeredCube(interfaceCenter, halfWidthMeters);
+                    Vector3Double center, double halfWidthMeters) {
+    const auto box = centeredCube(center, halfWidthMeters);
     const auto reading = checked(world::readMatterContactsWithExactCentroids(view, owner, box));
     require(
         reading.fields == view->fields && reading.point == owner && reading.patches.size() == 1 &&
@@ -169,35 +170,36 @@ std::uint32_t readOwner(const MatterView& view, Vector3Double center) {
                         center.coordinateY, center.coordinateZ));
     return point.material->point;
 }
-} // namespace
 
-bool checkPlanet() try {
-    constexpr planetRun::Configuration configuration{42, 1, 16, 5};
-    planetRun::PlanetRun run;
-    planetChecks::accept(run.start(configuration));
-    const auto status = planetChecks::settled(run, planetRun::Phase::paused, std::chrono::seconds{300});
-    const auto& snapshot = *status.snapshot;
+constexpr planetRun::Configuration configuration{42, 1, 14'415'511'680'000'000, 5};
+
+void checkPublishedSample(const planetRun::Snapshot& snapshot) {
     const auto& sample = *snapshot.sample;
     const auto& view = sample.matter;
     planetChecks::checkTime(sample.time, configuration.targetStep, configuration.stepCount);
-    require(snapshot.initialPointCount == 800 && view->fields->extents.size() == 802 && view->fields->revision == 6,
+    require(snapshot.initialPointCount == 800 && view->fields->extents.size() >= snapshot.initialPointCount &&
+                view->fields->revision == 6 && snapshot.motion && snapshot.motion->substeps > 0,
             "paused seed-42 planet does not match the S09h observation boundary");
-    std::printf("planet | seed 42 initial=%zu active=%zu step 5/16 revision=%llu elapsed=%s s\n",
+    std::printf("planet | seed 42 initial=%zu active=%zu step 5 after five 10 s intervals revision=%llu elapsed=%s s\n",
                 snapshot.initialPointCount, view->fields->extents.size(),
                 static_cast<unsigned long long>(view->fields->revision), sample.time.elapsedSeconds.str().c_str());
     const auto interiorOwner = readOwner(view, interior);
-    const auto lower = readOwner(view, interfaceLower);
-    const auto upper = readOwner(view, interfaceUpper);
-    require(interiorOwner == 403 && lower == 403 && upper == 402,
-            std::format("S09h sites resolved interior {}, lower {}, upper {}, expected 403, 403, 402", interiorOwner,
-                        lower, upper));
+    const auto box = planetChecks::interfaceVoxel(snapshot, interior);
+    const auto lower = readOwner(view, box.lowerMeters);
+    const auto upper = readOwner(view, {box.upperMeters.coordinateX, interior.coordinateY, interior.coordinateZ});
+    const Vector3Double interfaceCenter{std::midpoint(box.lowerMeters.coordinateX, box.upperMeters.coordinateX),
+                                        interior.coordinateY, interior.coordinateZ};
+    require(interiorOwner == lower && lower != upper,
+            std::format("S09h sites resolved interior {}, lower {}, upper {}, expected a first exit along +X",
+                        interiorOwner, lower, upper));
+    checkSphere(view, historicalCenter, 0.0625, {}, "historical 9c5ac263 site");
     require(checkSphere(view, interior, 0.0625, {interiorOwner}, "interior") == std::set{interiorOwner} &&
                 checkSphere(view, vacuum, 0.5, {}, "vacuum").empty(),
             "sphere crosses outside its single-owner or vacuum control");
     checkRebuild(view);
 
-    const auto refinement =
-        checked(world::refineMatter(view, std::array{upper}, {810, 1e-10, interfaceCenter, {1, 1, 1}}));
+    const auto refinement = checked(world::refineMatter(
+        view, std::array{upper}, {view->fields->extents.size() + 3, 1e-10, interfaceCenter, {1, 1, 1}}));
     require(refinement.source == view && refinement.work.childrenValidated == 4,
             "S09h private split must refine four children from the same paused snapshot");
     std::printf("planet private split | children=%zu active=%zu candidate peak=%zu B\n",
@@ -208,14 +210,23 @@ bool checkPlanet() try {
         const auto before = checkSphere(view, interfaceCenter, radiusMeters, {lower, upper}, "interface");
         const auto after = checkSphere(refinement.matter, interfaceCenter, radiusMeters, {lower}, "private refinement");
         require(before == std::set{upper, lower} && after.size() >= 2, "sphere lost an owner of the actual interface");
-        const auto originalArea = checkContact(view, lower, before, radiusMeters);
-        const auto refinedArea = checkContact(refinement.matter, lower, after, radiusMeters);
-        // S09h measured both crops from exact geometry followed by one binary64 area rounding.
-        const auto expectedArea = radiusMeters == 0.0625 ? 0.0137863833297129 : 1.0863595364286796;
+        const auto originalArea = checkContact(view, lower, before, interfaceCenter, radiusMeters);
+        const auto refinedArea = checkContact(refinement.matter, lower, after, interfaceCenter, radiusMeters);
+        // Both methods integrate the exact represented geometry. Only the final square roots can round differently.
+        const auto expectedArea = interfaceArea(view->fields->extents.at(lower), view->fields->extents.at(upper),
+                                                interfaceCenter, radiusMeters);
         compare(originalArea, expectedArea, "S09h contact area (m²)",
                 std::numeric_limits<double>::epsilon() * expectedArea);
         compare(refinedArea, originalArea, "private split contact area (m²)");
     }
+}
+} // namespace
+
+bool checkPlanet() try {
+    planetRun::PlanetRun run;
+    planetChecks::accept(run.start(configuration));
+    const auto status = planetChecks::settled(run, planetRun::Phase::paused, std::chrono::seconds{300});
+    checkPublishedSample(*status.snapshot);
     require(run.read().snapshot == status.snapshot, "inspection or private split changed the paused planet");
     return true;
 } catch (const std::exception& failure) {

@@ -7,7 +7,6 @@
 #include <boost/multiprecision/cpp_int.hpp>
 #include <cstdio>
 #include <limits>
-#include <numeric>
 
 namespace derivean::engine::test {
 namespace {
@@ -42,15 +41,15 @@ void printPoint(const initialPlanet::Initialization& initial, std::size_t point,
     const auto& state = planet.material.at(point);
     const auto& iron = state.components.at(0);
     const auto& silicate = state.components.at(1);
-    std::printf(
-        "S07 point %zu q=%.12g | %.12g Pa, %.12g K, %.12g kg/m^3, %.12g J/kg | "
-        "liquid fraction by mass, volume Fe %.12g %.12g Mg2SiO4 %.12g %.12g\n",
-        point, std::midpoint(shell.innerMassFraction, shell.outerMassFraction), state.pressurePascals,
-        state.temperatureKelvin, state.densityKilogramsPerCubicMeter, state.internalEnergyJoules / massKilograms,
-        iron.liquidMassKilograms / (iron.solidMassKilograms + iron.liquidMassKilograms),
-        iron.liquidVolumeCubicMeters / (iron.solidVolumeCubicMeters + iron.liquidVolumeCubicMeters),
-        silicate.liquidMassKilograms / (silicate.solidMassKilograms + silicate.liquidMassKilograms),
-        silicate.liquidVolumeCubicMeters / (silicate.solidVolumeCubicMeters + silicate.liquidVolumeCubicMeters));
+    std::printf("S07 point %zu shell q=[%.12g, %.12g] | %.12g Pa, %.12g K, %.12g kg/m^3, %.12g J/kg | "
+                "liquid fraction by mass, volume Fe %.12g %.12g Mg2SiO4 %.12g %.12g\n",
+                point, shell.innerMassFraction, shell.outerMassFraction, state.pressurePascals, state.temperatureKelvin,
+                state.densityKilogramsPerCubicMeter, state.internalEnergyJoules / massKilograms,
+                iron.liquidMassKilograms / (iron.solidMassKilograms + iron.liquidMassKilograms),
+                iron.liquidVolumeCubicMeters / (iron.solidVolumeCubicMeters + iron.liquidVolumeCubicMeters),
+                silicate.liquidMassKilograms / (silicate.solidMassKilograms + silicate.liquidMassKilograms),
+                silicate.liquidVolumeCubicMeters /
+                    (silicate.solidVolumeCubicMeters + silicate.liquidVolumeCubicMeters));
 }
 } // namespace
 

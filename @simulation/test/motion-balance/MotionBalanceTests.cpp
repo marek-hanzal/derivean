@@ -7,6 +7,7 @@
 
 namespace derivean::simulation::test {
 int runMotionIntegralChecks();
+int runMotionDomainChecks();
 
 namespace {
 using namespace motionFixtures;
@@ -222,6 +223,7 @@ void checkWork(int& failures) {
 
 int runMotionBalanceTests() {
     int failures = runMotionIntegralChecks();
+    failures += runMotionDomainChecks();
     checkDrift(failures);
     checkCoordinateResolution(failures);
     checkLocalChanges(failures);

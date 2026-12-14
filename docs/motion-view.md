@@ -110,13 +110,15 @@ selection history, even at the same physical time.
    and the next step. A surface displacement requires an independent
    crossing measurement along the same ray on both revisions.
 
-For the longer control, keep N = 1 441 551 168 000 000 (100 s per step).
-On the 200-volume run the integration team observed a pressure above the
-170 GPa applicability limit at about 110.842 s, inside the second interval.
-The UI must report rejection and retain the last committed sample at 100 s.
-A shorter default makes early changes observable. It cannot remove the
-initial force imbalance or extend the pressure range. Compare the same
-resolution and elapsed time before drawing conclusions about step size.
+The [historical 100 s control](motion-state.md) at `588e5bbf` used seed 42,
+200 initial volumes and N = 1 441 551 168 000 000. In a separate direct
+integration a [trial at 110.842439 s](motion-run.md#rejected-material-trials)
+had no joint S04 solution in the supported pressure domain through 170 GPa.
+That time belongs to a trial. It does not measure a pressure or date a
+physical transition. On rejection the UI must retain the last committed
+sample at 100 s. Shorter steps cannot extend the pressure range or remove
+an initial force imbalance. Compare the same initialization, resolution
+and elapsed time when investigating sensitivity to step size.
 
 The [focused engine fixture](../@engine/test/planet-view/MotionReadings.cpp)
 uses prescribed endpoints. Two 10 kg volumes exchange sites while keeping
@@ -131,3 +133,85 @@ thermal inputs. These controls test observation, separate from validating
 the physical law. The [desktop clock check](../@app/test/ui/PlanetSetupTests.cpp)
 uses the isolated final-boundary control to exercise S03 and Day Time
 labels without evolving a geologic history.
+
+
+## Independent spatial controls
+
+The [native-volume checks](../@engine/test/spatial-accuracy/PlanetChecks.cpp)
+keep the same site A, X offsets of 0, 0.0625 and 0.125 m, and vacuum point
+10 000 000 m along +X. The two fixed probes at X = −2269132.875 and
+−2269132.75 m locate the historical interface at `81bbe54f`. They can now
+share one owner. To find the current interface, intersect the positive X
+ray from A with its owner's four planes and select the native voxel at
+the first exit. The two probes on this voxel must actually resolve different
+owners. An absent iron constituent contributes zero to the reported mass
+fraction.
+
+At formation, both sides of the measured interface have spatially uniform
+momentum. Inside one owner the momentum density can later be affine. Its
+integral over a filled cube equals the center value times the cube volume
+by reflection symmetry. In the [gradient control](../@engine/test/spatial-accuracy/LegacyChecks.cpp)
+the Z momentum density at the center is −2 kg/(m² s). A 0.125 m edge gives
+−0.00390625 kg m/s even though the entire tetrahedron has zero momentum.
+A partially occupied or multi-owner affine crop would need separate
+centroids. This control uses the mixed crop only at formation.
+
+At 50 s the [contact control](../@engine/test/spatial-interaction/PlanetChecks.cpp)
+locates the interface again. Its comparison sphere is centered halfway
+between the probes. The historical sphere center from `9c5ac263` is read
+separately. For the two cube sizes, a single planar contact between the
+same two owners must span the crop. Compute its area independently from
+the three shared vertices in the stored inventory. The
+[reference](../@engine/test/spatial-interaction/InterfaceArea.hpp) does
+not call the contact clipper.
+
+For a cube of edge length L centered at c and a face through f, let n
+be the unnormalized cross product of its two edge vectors. Measure the
+coordinates in units of L from the corner minimizing n·x. The cut is
+then the plane Σ wᵢuᵢ = t in a unit cube, with wᵢ = L |nᵢ| and
+t = n·(f − c) + Σ wᵢ/2. Keep the d nonzero weights. Without the upper
+bounds uᵢ ≤ 1 the enclosed fraction for positive t is the simplex
+volume tᵈ/(d! ∏ wᵢ). Each subset S of violated upper bounds translates
+this simplex by Σᵢ∈S wᵢ. Inclusion and exclusion, followed by differentiation
+in physical distance, gives
+
+```
+area = L³ |n| Σₛ (−1)^|S| [t − Σᵢ∈S wᵢ]₊^(d−1) / ((d−1)! ∏ wᵢ).
+```
+
+Only positive arguments contribute. All steps through the squared area
+use exact rational arithmetic on the binary64 inputs. Converting the
+squared area once to binary64 and taking its square root can differ from
+the directly rounded contact area by one adjacent binary64 value. The
+relative allowance is one machine epsilon. The private split of the
+neighbor must preserve the measured area exactly.
+
+## Observations on the S07 initialization at `45c33794`
+
+A focused macOS arm64 CPU check with one simulation worker used seed 42,
+mixing 0.01, 800 starting volumes and five 10 s steps. At A, owner 403
+retained 29.983429409869082 mass % Fe from 0 to 50 s. Its volume changed
+from 1.8489604334997737 × 10¹⁸ to 1.8488944191411517 × 10¹⁸ m³ and its
+temperature from 4077.4467575812105 to 4077.6523956828669 K. The run kept
+800 volumes. The native voxel containing the first +X crossing started
+at X = −2264981.875 m at formation. At 50 s the historical sphere center
+intersected one owner. Centering at X = −2265002.5625 m instead, with
+unchanged Y and Z, resolved owners 403 and 402. Contact areas at cube
+half-widths 0.0625 and 0.5 m were 0.016974850683796294 and
+1.0863904437629628 m², unchanged after the private subdivision. The
+focused run including view, volume and repeated contact checks took
+102.34 s wall time, 53.82 s user CPU and 12 517 376 bytes peak resident
+memory with Clang at `-O1`. These measurements belong to this initialization
+and build. They are separate from physical acceptance criteria.
+
+For the [desktop silhouette check](../@app/test/ui/LocalTerrainDesktopTests.cpp),
+seed 0, mixing 0.01 and 200 volumes at 20 s give a different local outline.
+Use the cut pick at normalized coordinates (0.645, 0.379), return to the
+surface, open the local view and lower the elevation to zero. On the
+2160 × 998 px viewport the CPU collision query found pixel (720, 399)
+covered at its center and clear at its top-left corner. In the historical
+`2c4bae91` initialization the central strip was filled along that heading.
+Turning 30 degrees in azimuth exposed the same kind of subpixel boundary
+at (720, 358). Both checks use a 2 m horizontal span and real 0.125 m
+voxel faces. The desktop test still requires an actual click to hit the
+predicted face and both continuous corner queries to miss.

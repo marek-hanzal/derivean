@@ -21,15 +21,9 @@ supply no material property, including after restoration.
 The [accelerated iteration](../@simulation/src/motion-material/fn/MaterialEquilibrium.cpp)
 solves the same two [mixture balances](mixture.md#recovering-pressure-and-temperature).
 For two positive components first try both molten branches, including the
-silicate melt with residual periclase. At a trial (p,T), form the column
-vectors A and B of changes in (V,U) for pressure +100 kPa and temperature
-+0.01 K respectively. Solve
-
-```text
-A a + B b = (Vtarget − V, Utarget − U)
-pnext = p + a × 100000 Pa
-Tnext = T + b × 0.01 K
-```
+silicate melt with residual periclase. Form vectors A and B of changes in
+(V,U) for pressure +100 kPa and temperature +0.01 K. Solve
+A a + B b = (Vtarget − V, Utarget − U) and add a × 100 kPa and b × 0.01 K.
 
 Start Newton iteration at 80 GPa and 4250 K inside the hot S04 domain,
 independently of the planet. The increments resolve changes above binary64
@@ -111,12 +105,9 @@ sides, then compute the centered √(Δp/Δρ). The linear work approximation
 has the correct tangent to the isentrope. Centering cancels second-order
 terms in the numerator and denominator on a smooth branch. Halve ε from
 2⁻¹⁹ to 2⁻²⁰. For the two pure liquids and twelve 1 kg mixtures the speed
-change was below 0.000013 m/s. For an isentropic bulk modulus Kₛ,
-a volume uncertainty of 32 binary64 epsilons corresponds to 32 εₘ Kₛ
-in pressure, compared with about 2 × 2⁻²⁰ Kₛ across the fine stencil.
-For instance Kₛ ≈ 24 GPa gives 0.00017 Pa per end over roughly 46 kPa.
-The resulting speed uncertainty is of order 4 × 10⁻⁹ relative, below
-0.00005 m/s here. Allow 0.003 m/s for the two resolutions combined,
+change was below 0.000013 m/s. For bulk modulus Kₛ ≈ 24 GPa, 32 binary64
+epsilons of volume correspond to about 0.00017 Pa per end over roughly 46 kPa.
+The resulting speed uncertainty is of order 4 × 10⁻⁹ relative. Allow 0.003 m/s
 including inversion of U and residual curvature. The one-sided production
 estimate differs from the fine control by less than 0.009 m/s. Allow 0.05 m/s
 for the first-order variation over two pressure increments. These numerical
@@ -125,11 +116,28 @@ allowances have no experimental interpretation.
 The historical four-shell case at `c6c27ce5` supplies fixed S04 test inputs.
 Use 29.8%, 30% and 30.2% Fe by mass, a condensed reference at 2400 K
 and pressures of 27.246, 84.013, 125.787 and 148.540 GPa regardless of S07.
-Use the S04 comparison allowances of 0.05 Pa, 10⁻⁶ K and 10⁻¹⁰ kg of liquid
-per kilogram. At 148.540 GPa verify the **exact** returned solidus temperature.
-At 24 GPa the 30/70 mixture gives 5224.04, 5311.57 and 5311.57 m/s at
-0.01 K below, exactly on and 0.01 K above the 3351.73781 K liquidus.
-Independent one-sided 2 kPa probes differ by under 0.003 m/s.
+Check the recovered pressure, temperature and liquid kilograms within the
+[S04 allowances](mixture.md#numerical-scope) of 0.05 Pa, 10⁻⁶ K and 10⁻¹⁰ kg.
+Check component identities, the [S07 entropy budget](../@simulation/src/initial-planet/fn/VerifyEquilibrium.cpp)
+of 10⁻⁹ J/(kg K) and 32 epsilons of density from the volume budget at fixed
+mass. At 148.540 GPa verify the **exact** returned solidus temperature.
+
+The [one-sided control](../@simulation/test/motion-material/AdiabaticChecks.hpp)
+uses [Benjelloun, Table 1 and equations 25–27](credits.md#equilibrium-of-condensed-mixtures).
+Recover from V + ΔV and U − p ΔV with ΔV/V = ±2⁻²⁰ and ±2⁻²¹.
+Compute √(Δp/Δρ) relative to the original state on each side before taking
+the larger speed. At 24 GPa and 0.01 K below, exactly on and 0.01 K above
+the 30/70 liquidus at 3351.73781 K, the fine estimates are 5224.0433,
+5311.5668 and 5311.5693 m/s. At the liquidus compression alone gives
+5224.0417 m/s. At the 170 GPa edge only expansion is admissible and gives
+9548.8357 m/s against 9548.8328 m/s in motion. Halving changed each speed
+by less than 0.00275 m/s and halving again by less than 0.00137 m/s,
+consistent with first-order error. At the smallest fine pressure change
+of 55 kPa, 0.05 Pa pressure uncertainty contributes about 0.0024 m/s.
+Use 0.01 m/s for refinement including rounding and curvature and the same
+0.05 m/s production allowance as above. These checks test the derivative
+of the assumed equilibrium model. They share its constituent laws.
+
 At the historical S08 three-state point 353 (eight shells at `c6c27ce5`),
 100 and 200 kPa probes on each side give 10489.175 m/s on the faster side.
 At the 170 GPa edge the suite perturbs V by ±2⁻³⁵ V and U by ∓p 2⁻³⁵ V.
@@ -177,42 +185,55 @@ high-pressure phase allocations or their relaxation times. In particular
 the [silicate extension](forsterite.md#range-and-purpose) above 136 GPa
 remains model-dependent.
 
-## Historical S07 and S08 planet measurements
+## Reproduction on a moving planet
 
-All results below use the historical `c6c27ce5` scenario of 0.85 × 5.97217 × 10²⁴ kg,
-30% Fe, 70% Mg₂SiO₄ and 2400 K. For a macOS arm64 release build use
-`initialPlanet::prepare({}, 4)`, `solveRadial`, `verifyCoverage` and S06 geometry
-with zero margin. Apply S08 at 3000 km and amplitude 0 for the control or 0.01
-for seeds 42 and 43. Start at revision 1 with fixed mesh connectivity.
-For each element compute 1 − V(170 GPa, s)/V using its own current components
-and recovered entropy. The minimum gives the local isentropic compression
-margin. It cannot predict changes of entropy, geometry or later admissibility.
+### S07 isentropic columns at `980a9e2e`
 
-At `5fd0c994` time 11 successive evaluations in point order, retaining the
-state vector and summing pressures. Medians exclude setup. Compare S04
-`recoverFromVolumeAndEnergy`, then binding and `recoverEquilibrium`, then
-`recoverMotionMaterial` including the signal. At 200 elements the respective
-process peaks across all three inputs were 3.26, 3.15 and 3.15 MB including
-setup. The result holds 80 bytes per equilibrium, two 48-byte phase records
-and 8 bytes per speed, excluding allocator overhead.
+Use a macOS arm64 release build, four shells, zero margin and revision 1.
+After `solveRadial` and `verifyCoverage` use `initialEquilibrium::solve`.
+S06 took 42 passes and S07 took 21 iterations with default inputs. The radius
+was 6307097.577 m. Use actual component masses, V and U throughout. Apply S08
+at 3000 km and amplitude 0 for seed 0 or 0.01 for seeds 42 and 43. Keep mesh
+connectivity fixed. At 200 and 800 points run `verifyEquilibrium` before
+exchange and `evaluateStage` afterwards. Recomputed S10 gravitational force,
+torque and potential energy differences were zero for all three inputs.
 
-| Initial input | Pressure (GPa) | Margin | S04 (ms) | Accelerated (ms) | With signal (ms) |
-| --- | --- | ---: | ---: | ---: | ---: |
-| Control | 27.246–148.540 | 3.694% | 113.01 | 5.24 | 9.84 |
-| Seed 42 | 27.222–148.595 | 3.686% | 112.56 | 5.35 | 10.01 |
-| Seed 43 | 27.217–148.522 | 3.697% | 112.20 | 5.08 | 9.81 |
+At each resolution and seed compare initial motion states to general S04 and
+the full entropy stencil. At 3200 points test only this initial material.
+The largest differences were 0.00756 Pa, 4.25 × 10⁻¹⁰ K and 0.000116 m/s
+(rounded up). For seed 42 the initial acoustic limits at 200, 800 and 3200
+points were 16.3571, 10.8852 and 5.9812 s. The last requires subdivision of
+a 10 s step. Six 10 s calls to `advanceMotionStage` passed on 800 points.
+Peak pressure at 60 s was 151.368 GPa. Elapsed time including the first
+stage and margin checks was 64.48 s with 12.80 MB peak process memory.
 
-At `588e5bbf` call `advanceMotion` for successive 100 s intervals on 200
-elements with default limits. Each first interval took seven substeps without
-rejection. Each second interval failed at the silicate pressure limit. Times
-include retries and vary with concurrent CPU load. S04 counts refer to
-material evaluations. No partial interval is published.
+At 200 points call `advanceMotion` five times for 100 s with default limits,
+carrying the returned matter forward. Each input took 35 substeps without
+rejection. Wall time includes one initial stage check. Memory is process
+peak including preparation. Timings vary with load on the shared machine.
 
-| Input | Peak at 100 s (GPa) | Failure time (s) | Point | S04 failures / calls in second interval | Wall times (s) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Control | 166.989 | 110.971671 | 3 | 116 / 138 | 17.79, 30.13 |
-| Seed 42 | 167.026 | 110.842439 | 3 | 102 / 130 | 6.12, 13.07 |
-| Seed 43 | 167.078 | 110.561764 | 18 | 227 / 274 | 19.48, 48.85 |
+| Seed | Peak at 500 s (GPa) | Wall (s) | S04 (s) | Peak (MB) |
+| --- | ---: | ---: | ---: | ---: |
+| 0 | 155.371 | 51.70 | 4.72 | 5.96 |
+| 42 | 155.450 | 39.10 | 4.06 | 6.08 |
+| 43 | 155.384 | 45.77 | 4.39 | 6.26 |
+
+For seed 43 with amplitude 1, initial pressure peaked at 159.132 GPa.
+The minimum of 1 − V(170 GPa, s)/V over occupied points was 1.458%.
+This margin assumes fixed local entropy. For seed 42 at amplitude 10⁻²⁵
+S08 rejected point 0 before recovery because a transfer of −5.705 × 10⁻⁶ kg
+Fe cannot be represented in 1.190 × 10²¹ kg.
+
+### Historical S07 and S08 measurements
+
+For the historical `c6c27ce5` case (0.85 × 5.97217 × 10²⁴ kg, 30% Fe, 2400 K),
+use the S06 shell geometry directly. At `5fd0c994` the medians of 11 calls
+on 200 elements for seed 42 were 112.56 ms for S04 and 10.01 ms including
+the accelerated solve and sound speed. At `588e5bbf` the second 100 s
+interval failed at the silicate limit at 110.971671 s (control, point 3),
+110.842439 s (seed 42, point 3) and 110.561764 s (seed 43, point 18).
+For the control, halving the time step changed peak pressure by 0.036 GPa
+against a 25.56 GPa spread within the central shell at 100 s.
 
 To isolate the failure, give S04 1.1883210513340912 × 10²¹ kg Fe and
 2.777573089290909 × 10²¹ kg Mg₂SiO₄ with 6.254761551164114 × 10¹⁷ m³ and
@@ -220,30 +241,3 @@ To isolate the failure, give S04 1.1883210513340912 × 10²¹ kg Fe and
 5477.617 K with liquid Fe and silicate liquid mass fraction 0.385189.
 The occupied volume exceeds the input by 17,377,920 m³ against a 4444 m³
 allowance. At 100 Pa below the ceiling the excess rises to 442,844,288 m³.
-The input lies beyond the supported joint solution.
-
-Separate spatial effects using the unmixed central fan at rest. The determinant
-gives V″/V = Σᵢ ∇Nᵢ · aᵢ. At point 3 the pressure and gravity parts were
-−3.322 and −5.090 in 10⁻⁶ s⁻². Over the fan their volume-weighted means
-were +4.064 and −5.097. After 100 s point 3 lost 3.191% of its volume
-while the fan lost 0.488%. Halving the time step (cap 7.6 s, 14 substeps)
-changed the pressure maximum by 0.036 GPa against a 25.56 GPa spread in
-one shell. Angular refinement alone did not remove the initial variation.
-At 20 and 80 faces V″/V ranged over [−8.413, 3.978] and [−8.977, 7.008]
-in 10⁻⁶ s⁻². These diagnostics include the discretized pressure and inertia.
-
-For short intervals at `13b0ad00` use `evaluateStage` and six calls to
-`advanceMotionStage` of 10 s each, carrying the exact end stage forward.
-At 200 elements the control and seeds 42 and 43 passed without subdivision.
-The 60 s peaks were 156.353, 156.393 and 156.357 GPa. With twelve 5 s steps
-they were 156.342, 156.382 and 156.346 GPa. Seed 42 took 4.86 s and 5.32 MB
-for six steps at 200 elements. At 800 elements (one angular refinement),
-seed 42 also passed all six. Its stable step limit decreased from 11.2943 to
-11.1272 s. The peak pressures at 10 through 60 s were 148.834, 149.580,
-150.764, 152.305, 154.098 and 156.029 GPa. At 60 s the temperature range
-was 3126.95–5143.71 K, the signal range 5266.46–11009.81 m/s and the
-compression margin 2.413%. Elapsed time was 33.84 s including intermediate
-margin checks. The 12 material calls took 0.503 s. Peak memory was 11.45 MB.
-With two angular refinements (3200 elements), check only the initial state.
-Its pressure peaked at 148.600 GPa with 3.685% margin. The acoustic term
-alone limited the step to 6.20514 s at point 464.

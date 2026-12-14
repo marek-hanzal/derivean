@@ -1,11 +1,11 @@
 #include "Evolution.hpp"
 #include "SameMaterial.hpp"
 #include "calculation-acceptance/Expect.hpp"
-#include "gravity/fn/Gravity.hpp"
 #include "hydrostatic-graph/HeatGraph.hpp"
 #include "hydrostatic-material/fn/Material.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
+#include "planet-motion/fn/EvaluateMotionGravity.hpp"
 #include <cstdio>
 
 namespace derivean::engine::test::seededReplay {
@@ -120,12 +120,11 @@ void compareThermodynamics(const world::MaterialFields& first, const world::Mate
 
 void compareGravity(const world::MatterView& first, const world::MatterView& second) {
     const auto recover = [](const auto& matter) {
-        auto mechanics =
-            simulation::gravity::assembleGravityField(matter->fields).and_then(simulation::gravity::gravityMechanics);
-        if (!mechanics) {
-            throw std::runtime_error(mechanics.error());
+        auto gravity = simulation::motion::evaluateMotionGravity(matter->fields);
+        if (!gravity) {
+            throw std::runtime_error(gravity.error().reason);
         }
-        return std::move(*mechanics);
+        return std::move(*gravity);
     };
     const auto reference = recover(first);
     const auto replay = recover(second);
@@ -136,9 +135,10 @@ void compareGravity(const world::MatterView& first, const world::MatterView& sec
                left.torqueAboutCentroidNewtonMeters == right.torqueAboutCentroidNewtonMeters &&
                left.selfEnergyJoules == right.selfEnergyJoules;
     };
-    compare(replay.potentialEnergyJoules, reference.potentialEnergyJoules, "S08 replay gravity J");
-    require(reference.field->massesKilograms == replay.field->massesKilograms &&
-                std::ranges::equal(reference.volumes, replay.volumes, sameVolume),
+    compare(replay.mechanics.potentialEnergyJoules, reference.mechanics.potentialEnergyJoules, "S08 replay gravity J");
+    require(reference.mechanics.field->massesKilograms == replay.mechanics.field->massesKilograms &&
+                reference.cornerForcesNewtons == replay.cornerForcesNewtons &&
+                std::ranges::equal(reference.mechanics.volumes, replay.mechanics.volumes, sameVolume),
             "S08 replay changed gravity at fixed geometry and masses");
 }
 } // namespace
