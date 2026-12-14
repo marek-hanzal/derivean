@@ -3,6 +3,7 @@
 #include "matter-field/fn/MaterialField.hpp"
 #include "motion-reference/Compare.hpp"
 #include "motion-reference/ExactMotion.hpp"
+#include "motion-reference/ReferenceGas.hpp"
 #include <algorithm>
 
 namespace derivean::simulation::test::motionReference {

@@ -2,7 +2,8 @@
 #include "hydrostatic-geometry/fn/ShellSurface.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter/fn/MaterialTotals.hpp"
-#include "motion-reference/ExactMotion.hpp"
+#include "motion-reference/ReferenceGas.hpp"
+#include "motion-reference/SphereConditions.hpp"
 #include <stdexcept>
 
 namespace derivean::simulation::test::motionReference {

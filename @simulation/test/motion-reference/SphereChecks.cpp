@@ -123,7 +123,7 @@ void checkEnergies(const SphereReading& reading, const SphereInventory& inventor
 }
 } // namespace
 
-void checkSphere(const SphereTrajectory& trajectory, const SphereInventory& inventory) {
+void checkSphereProfiles(const SphereTrajectory& trajectory, const SphereInventory& inventory) {
     const auto& initial = trajectory.front();
     const double multiplier = inventory.pressureMultiplier;
     checkShells(initial, inventory);
@@ -166,8 +166,10 @@ void checkSphere(const SphereTrajectory& trajectory, const SphereInventory& inve
     compare("mean pressure error", peakPressure, 0, 0.4, "fraction");
     compare("departure from uniform expansion", peakDistortion, 0, 0.04 * initialRadiusMeters, "m");
     compare("transverse speed", peakTransverse, 0, 0.025 * velocityScaleMetersPerSecond, "m/s");
-    if (multiplier != 1) {
-        checkTurn(trajectory, multiplier);
-    }
+}
+
+void checkSphere(const SphereTrajectory& trajectory, const SphereInventory& inventory) {
+    checkSphereProfiles(trajectory, inventory);
+    checkTurn(trajectory, inventory.pressureMultiplier);
 }
 } // namespace derivean::simulation::test::motionReference
