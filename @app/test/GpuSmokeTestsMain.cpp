@@ -17,13 +17,15 @@ int main(int argumentCount, char** argumentValues) {
         }
     }
 
-    if (!SDL_Init(SDL_INIT_VIDEO)) {
+    const bool offscreenOnly = onlySuite && std::strcmp(onlySuite, "voxel-terrain") == 0;
+    if (!SDL_Init(offscreenOnly ? 0 : SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "[test-gpu] SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
 
-    SDL_Window* hiddenWindow = SDL_CreateWindow("DeRivean GPU Test Suite", 640, 360, SDL_WINDOW_HIDDEN);
-    if (hiddenWindow == nullptr) {
+    SDL_Window* hiddenWindow =
+        offscreenOnly ? nullptr : SDL_CreateWindow("DeRivean GPU Test Suite", 640, 360, SDL_WINDOW_HIDDEN);
+    if (!offscreenOnly && hiddenWindow == nullptr) {
         std::fprintf(stderr, "[test-gpu] SDL_CreateWindow failed: %s\n", SDL_GetError());
         SDL_Quit();
         return 1;
@@ -31,7 +33,9 @@ int main(int argumentCount, char** argumentValues) {
 
     render::device::GraphicsDevice graphicsDevice;
     if (!graphicsDevice.initialize(hiddenWindow)) {
-        SDL_DestroyWindow(hiddenWindow);
+        if (hiddenWindow) {
+            SDL_DestroyWindow(hiddenWindow);
+        }
         SDL_Quit();
         return 1;
     }
@@ -40,7 +44,9 @@ int main(int argumentCount, char** argumentValues) {
                             ? application::test::runSelectedGpuContract(onlySuite, {graphicsDevice, hiddenWindow})
                             : application::test::runGpuSmokeBenchmark(graphicsDevice, hiddenWindow);
     graphicsDevice.shutdown();
-    SDL_DestroyWindow(hiddenWindow);
+    if (hiddenWindow) {
+        SDL_DestroyWindow(hiddenWindow);
+    }
     SDL_Quit();
     return passed ? 0 : 1;
 }
