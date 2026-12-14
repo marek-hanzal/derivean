@@ -37,7 +37,7 @@ ProfileRegionReading readLinearRegion(std::span<const ProfileKnot> knots, Profil
         const auto lower = knots[upperIndex - 1];
         const auto upper = knots[upperIndex];
         const auto clipped = overlap(interval, {lower.coordinateMetres, upper.coordinateMetres});
-        if (widthMetres(clipped) <= 0.0) {
+        if (widthMetres(clipped) < 0.0) {
             continue;
         }
         const double lowerDensity = interpolateDensity(lower, upper, clipped.lowerMetres);
@@ -93,7 +93,7 @@ ProfileRegionReading readProfileRegion(const ProfileConstant& profile, ProfileIn
     double lowerMetres = profileDomain.lowerMetres;
     for (const auto& cell : profile) {
         const auto clipped = overlap(interval, {lowerMetres, cell.upperMetres});
-        if (widthMetres(clipped) > 0.0) {
+        if (widthMetres(clipped) >= 0.0) {
             reading.componentMassKilograms +=
                 cell.densityKilogramsPerCubicMetre * widthMetres(clipped) * profileCrossSectionSquareMetres;
             reading.peakDensityKilogramsPerCubicMetre =
@@ -110,7 +110,7 @@ ProfileRegionReading readProfileRegion(const ProfileLinear& profile, ProfileInte
 
 ProfileRegionReading readProfileRegion(const ProfileHybrid& profile, ProfileInterval interval) {
     const auto insideDomain = overlap(interval, profileDomain);
-    if (widthMetres(insideDomain) <= 0.0) {
+    if (widthMetres(insideDomain) < 0.0) {
         return {};
     }
     auto reading = readLinearRegion(profile.localResidual, overlap(insideDomain, profile.refinedCell));

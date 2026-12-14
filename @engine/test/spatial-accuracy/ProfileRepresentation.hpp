@@ -11,7 +11,7 @@ struct ProfileInterval {
     double upperMetres;
 };
 
-// On positive-width queries the peak is the supremum of the represented density over the query.
+// A closed query includes both one-sided densities at a touched boundary. Only positive widths contribute mass.
 struct ProfileRegionReading {
     double componentMassKilograms = 0.0;
     double peakDensityKilogramsPerCubicMetre = 0.0;
@@ -28,18 +28,20 @@ struct ProfileKnot {
 };
 
 using ProfileConstant = std::vector<ProfileConstantCell>;
-using ProfileLinear = std::array<ProfileKnot, 5>;
+// The knots delimit the source support. The density is zero elsewhere in the profile domain.
+using ProfileLinear = std::array<ProfileKnot, 3>;
 
+// Test fixture with a constant background and a nonnegative local residual that vanishes at its edges.
 struct ProfileHybrid {
     ProfileInterval refinedCell;
     double backgroundDensityKilogramsPerCubicMetre;
-    std::array<ProfileKnot, 3> localResidual;
+    ProfileLinear localResidual;
 };
 
 inline constexpr ProfileInterval profileDomain{0.0, 1.0};
 inline constexpr double profileCrossSectionSquareMetres = 1.0;
 
-// Boundaries strictly increase and partition profileDomain. The supplied knots cover the full domain.
+// Boundaries strictly increase and partition profileDomain.
 ProfileConstant buildConstantProfile(std::span<const double> boundariesMetres, const ProfileLinear& prescribed);
 
 double readProfileDensity(const ProfileConstant& profile, double coordinateMetres);
