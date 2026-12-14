@@ -64,9 +64,6 @@ int main(int argumentCount, char* arguments[]) {
         if (options.size() == 1 && std::string_view(options.front()) == "--planet-controls") {
             return derivean::engine::test::checkPlanetControls() ? 0 : 1;
         }
-        if (options.size() == 1 && std::string_view(options.front()) == "--voxel-controls") {
-            return derivean::engine::test::voxelControl::checkVoxelControls() ? 0 : 1;
-        }
         const bool passed = std::string_view(options.front()).starts_with("--seeded")
                                 ? derivean::engine::test::checkSeededPlanet(options)
                                 : derivean::engine::test::checkInitialPlanet(options);

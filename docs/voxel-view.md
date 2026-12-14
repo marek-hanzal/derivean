@@ -33,6 +33,11 @@ published alongside the image geometry. The first face it intersects supplies
 the native voxel identity and contact. A missing snapshot returns unavailable.
 A separate support query determines whether matter can bear load.
 
+In a side view, the near and far planes can leave a visible upper or lower
+edge where exposed voxel faces continue beyond the viewing volume. Those
+edges mark the camera's limits, and a pick can only hit an actual exposed
+voxel face along the finite ray segment, including at either endpoint.
+
 Supply the conservative axis-aligned bounds of the viewing volume to the
 region stream. Native geometry and selection share that volume. Region
 generation must also read the neighboring cells needed to decide whether

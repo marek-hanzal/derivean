@@ -1,5 +1,6 @@
 #include "VisitPlanet.hpp"
 #include "planet-restart/PlanetEvidence.hpp"
+#include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "planet-run/RunExpectations.hpp"
 #include "planet-run/fn/ComputeBoundary.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
@@ -61,6 +62,18 @@ void run(const std::filesystem::path& directory, Configuration configuration, Ro
     advance(status, workers, {}, true);
     visit(directory / "day-visits", status, route, stream);
     observe(directory, "after-day-visits", status, record);
+    if (route == Route::poleFirst) {
+        const auto restored =
+            checked(planetRestoration::decode(checked(planetRestoration::encode(status)), status.runIdentity));
+        require(restored.phase == planetRun::Phase::paused && restored.runIdentity != status.runIdentity &&
+                    restored.snapshot->sample->time == status.snapshot->sample->time &&
+                    restored.snapshot->sample->matter != status.snapshot->sample->matter,
+                "the S09a load must rebuild a fresh paused snapshot at the same clock");
+        observe(directory, "after-day-visits", restored, false);
+        stream.reset();
+        visitPlanet(directory / "day-visits", restored.snapshot, stream, Site::northPole, 4, false);
+        visitPlanet(directory / "day-visits", restored.snapshot, stream, Site::referenceMeridian, 5, false);
+    }
     advance(status, workers, ExactSeconds{1, 128});
     observe(directory, "following-day-interval", status, record);
 }
@@ -81,6 +94,7 @@ void verifyCase(const std::filesystem::path& evidenceRoot, std::uint64_t seed, u
     std::printf("S09b visits | seed %llu | refinement %u | no visits, meridian first and pole first match through Deep "
                 "Time and Day Time\n",
                 static_cast<unsigned long long>(seed), refinement);
+    std::fflush(stdout);
 }
 
 template <class Number> Number parseNumber(std::string_view input) {
