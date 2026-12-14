@@ -170,7 +170,7 @@ void checkIsobars(int& failures, const Path& path) {
     probe(170.e9);
     reject(std::nextafter(170.e9, 171.e9));
 
-    // The Mg2SiO4 solid transition meets its solidus here. A third endpoint would be needed inside the jump.
+    // The Mg2SiO4 solid transition meets its solidus here. Test the finite inventory between its two limits.
     constexpr double intersection = 140179993053.6;
     const auto outer = probe(intersection - 1);
     const auto inner = probe(intersection + 1);
@@ -180,16 +180,22 @@ void checkIsobars(int& failures, const Path& path) {
         std::midpoint(outer.specificInternalEnergyJoulesPerKilogram, inner.specificInternalEnergyJoulesPerKilogram);
     const auto average = thermodynamics::recoverFromVolumeAndEnergy(components, laws, volume, energy);
     const auto label = std::format("Mg2SiO4 intersection at {} Pa, {} m^3, {} J", intersection, volume, energy);
+    requireSimulationCondition(failures, average.has_value(), label.c_str());
+    if (!average) {
+        return;
+    }
+    requireSimulationNear(failures, label.c_str(), average->pressurePascals, intersection, .05, "Pa");
+    requireSimulationCondition(
+        failures, average->volumeCubicMeters == volume && average->internalEnergyJoules == energy, label.c_str());
     if (outer.silicateCoexistence && inner.silicateCoexistence) {
-        requireSimulationCondition(failures,
-                                   !average && outer.specificVolumeCubicMetersPerKilogram >
-                                                   inner.specificVolumeCubicMetersPerKilogram,
-                                   (label + " unresolved jump").c_str());
-    } else {
-        requireSimulationCondition(failures, average.has_value(), (label + " smooth hotter path").c_str());
-        if (average) {
-            requireSimulationNear(failures, label.c_str(), average->pressurePascals, intersection, .05, "Pa");
-        }
+        const double fraction = average->components.back().liquidMassKilograms / isentrope.silicateMassFraction;
+        requireSimulationCondition(
+            failures,
+            outer.specificVolumeCubicMetersPerKilogram > inner.specificVolumeCubicMetersPerKilogram &&
+                outer.silicate.liquidMassFraction < fraction && fraction < inner.silicate.liquidMassFraction,
+            (label + " interior split").c_str());
+        requireSimulationNear(failures, label.c_str(), average->specificEntropyJoulesPerKilogramKelvin,
+                              isentrope.specificEntropyJoulesPerKilogramKelvin, 1.e-9, "J/(kg K)");
     }
 }
 

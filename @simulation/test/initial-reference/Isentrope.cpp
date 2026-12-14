@@ -133,7 +133,8 @@ Point occupiedPoint(Isentrope isentrope, double pressurePascals) {
             }
             return {};
         }
-        if ((first.upper && second.upper) || ((first.upper || second.upper) && !(hot > cold))) {
+        if ((first.upper && second.upper) || ((first.upper || second.upper) && !(hot > cold)) ||
+            ((first.intermediateSolid || second.intermediateSolid) && target > cold && target < hot)) {
             throw std::runtime_error(
                 std::format("Underdetermined phase shares at {} Pa, {} K", pressurePascals, temperature));
         }

@@ -57,11 +57,13 @@ Result<EntropySample> sample(const Composition& composition, double pressurePasc
 Result<void> resolveTransition(const Composition& composition, EntropySample& point, double target) {
     std::vector<std::uint32_t> unresolved;
     bool identicalEntropy = false;
+    bool freeSolid = false;
     for (std::size_t index = 0; index < point.equilibria.size(); ++index) {
         const auto& equilibrium = point.equilibria[index];
         if (!equilibrium.upper) {
             continue;
         }
+        freeSolid |= equilibrium.intermediateSolid.has_value();
         identicalEntropy |= equilibrium.upper->specificEntropyJoulesPerKilogramKelvin ==
                             equilibrium.lower.specificEntropyJoulesPerKilogramKelvin;
         unresolved.push_back(composition.constituents[index].law->component);
@@ -71,7 +73,8 @@ Result<void> resolveTransition(const Composition& composition, EntropySample& po
     }
     const double lower = point.lowerEntropyJoulesPerKilogramKelvin;
     const double upper = point.upperEntropyJoulesPerKilogramKelvin;
-    if (identicalEntropy || upper == lower || (unresolved.size() > 1 && target != lower && target != upper)) {
+    if (identicalEntropy || upper == lower ||
+        ((freeSolid || unresolved.size() > 1) && target != lower && target != upper)) {
         return std::unexpected(ThermodynamicError{ambiguousState,
                                                   std::format("Multiple phase splits at {} K within [{}, {}] J/(kg K)",
                                                               point.temperatureKelvin, lower, upper),

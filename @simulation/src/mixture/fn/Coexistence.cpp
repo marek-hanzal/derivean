@@ -54,7 +54,10 @@ Result<PressureTrial> solveCoexistence(const Composition& composition, Inventory
     const double excess = enthalpyResidual(upper, inventory, pressurePascals);
     std::vector<Transition> transitions;
     for (std::size_t index = 0; index < trial.equilibria.size(); ++index) {
-        const auto& [cold, hot] = trial.equilibria[index];
+        const auto& [cold, hot, intermediateSolid] = trial.equilibria[index];
+        if (intermediateSolid) {
+            return solveSolidusIntersection(composition, inventory, pressurePascals, std::move(trial), upper, index);
+        }
         if (!hot) {
             continue;
         }

@@ -140,6 +140,7 @@ int runMixtureTests() {
     int failures = 0;
     mixture::checkIsobar(failures);
     mixture::checkOccupiedLimits(failures);
+    mixture::checkSolidusIntersection(failures);
     mixture::checkCompressible(failures);
     mixture::checkDiscontinuities(failures);
     mixture::checkRejections(failures);

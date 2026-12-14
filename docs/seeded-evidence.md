@@ -44,11 +44,12 @@ the 64-bit key. Philox4×32-10 permutes the 128-bit counter in ten rounds
 for that key. The one-to-one property applies to entire blocks at fixed key.
 Individual words can repeat.
 
-The [Random123 reference](credits.md#initial-mixing) checks the four output
-words in order for all bits clear, all bits set and a nonuniform counter and key
-from the hexadecimal digits of π. An exact match checks the integer mapping.
-It cannot establish spatial isotropy, repeatability of floating-point sums
-or physical accuracy.
+The [region tests](../@simulation/test/initial-mixing-regions/RegionsTests.cpp)
+check all four output words against [Random123](credits.md#initial-mixing)
+for all bits clear, all bits set and a counter and key from the hexadecimal
+digits of π. The independent calculation below reproduced all three vectors
+exactly. These checks cover integer arithmetic. Spatial isotropy, repeatability
+of floating-point sums and physical accuracy need separate checks.
 
 ## Choosing the perturbation
 
@@ -73,23 +74,27 @@ Hammer, Marlowe and Stroud samples their combined weight within each
 tetrahedron. It can miss narrow regions. The spatial scale of the final
 composition must be measured independently.
 
-At amplitude 0.01 a point can offer at most 1% of its available donor
-component. For S07's 30/70 mixture this bounds the Fe change between
-−0.30 and +0.70 percentage points before rounding. This keeps both components
-present and gives a smaller perturbation than the [one percentage point
-composition control](initial-graph.md#default-graph-and-sensitivity).
-That control changes the whole inventory and recomputes the geometry.
-Its pressure margin cannot certify a local exchange at fixed volume.
+At amplitude 0.01 a point can offer less than 1% of its available donor
+component. Applying the [32/33 bound](seeded-region.md#spatial-and-mass-scales)
+to S07's 30/70 mixture bounds the Fe change between −0.291 and +0.679
+percentage points before rounding. This keeps both components present.
+The [S07 composition control](initial-graph.md#default-graph-and-sensitivity)
+changes the whole inventory and recomputes the geometry. Its pressure
+margin cannot certify a local exchange at fixed volume. The [material
+checks](seeded-region.md#material-checks) test the effect of the depth
+weighting separately and illustrate the limits near a phase boundary.
 
 Keep the seed, grid and L fixed and halve a nonzero amplitude. In exact
 arithmetic every offer halves. The ratio of the two totals stays fixed,
 so each point's Fe change halves and the mass-weighted variance of the Fe
 fraction in an initially homogeneous shell falls by a factor of four.
 Equilibrium pressure, temperature and phase shares can respond nonlinearly.
-Repeat with the original amplitude and a different L. Compare the
-[measured composition differences](seeded-checks.md) at the same locations
-and over separation in metres. Broader support changes overlap and the
-relative amounts available on each side. It need not increase variance.
+Run `.out/engine/derivean-engine-tests --seeded-planet 4 1 2` after
+`mise run test-engine` to compare the [published samples](seeded-checks.md).
+The study also halves and doubles L at the original amplitude. Compare
+the composition differences at the same locations and over separation in
+metres. Broader support changes overlap and the relative amounts available
+on each side. It need not increase variance.
 
 ### Sensitivity to volume averaging
 
@@ -100,19 +105,21 @@ Reconstruct each shell volume as `M Δq / ρ` and use the [80-face partition](hy
 Keep these 800 points, their masses, depth factors and region centers fixed.
 
 1. Split each tetrahedron at the midpoint of its longest edge, keeping
-   the other two vertices. Repeat on each child D times. For ties within
+   the other two vertices. Apply n levels of subdivision. For ties within
    10⁻¹² relative length, take the first edge in vertex index order to
    suppress roundoff differences. Each child inherits the vertex order
    with one endpoint replaced by the midpoint.
-2. Average the regional weight over all `4 × 2ᴰ` equally weighted samples
+2. Average the regional weight over all `4 × 2^n` equally weighted samples
    per original point. Form both lists of offers. Scale the larger total
    down proportionally to match the smaller. Each point offers only one
-   component, so its Fe fraction change xᴰ is the resulting offer divided
+   component, so its Fe fraction change x(n) is the resulting offer divided
    by point mass, negative for Fe donors. This bypasses pair matching.
 3. Use `R(y) = √(Σ mᵢ yᵢ² / Σ mᵢ)` across the original points. All entries
-   below are dimensionless Fe mass fractions. D = 0 uses the original rule.
+   below are dimensionless Fe mass fractions. At n = 0 use the original rule.
+   The global mean is conserved, so R(x(0)) can be compared directly to
+   the square root of the study's whole-planet variance.
 
-| L (km) | R(x⁰) | R(x⁰ − x⁸) | R(x⁶ − x⁸) |
+| L (km) | R(x(0)) | R(x(0) − x(8)) | R(x(6) − x(8)) |
 | ---: | ---: | ---: | ---: |
 | 1500 | 2.440 × 10⁻⁴ | 2.002 × 10⁻⁵ | 2.536 × 10⁻⁷ |
 | 3000 | 2.784 × 10⁻⁴ | 5.127 × 10⁻⁶ | 5.378 × 10⁻⁸ |
@@ -122,8 +129,18 @@ At 3000 km the difference from the refined estimate is 1.84% of the
 composition signal. Halving L raises that ratio to 8.20%. Doubling L
 reduces it to 0.19% but roughly halves the signal. This tradeoff motivates
 the default on this grid. The last column checks the reference resolution.
-It gives no rigorous error bound. This comparison tests spatial sampling
-alone, before rounding, energy transfer or material recovery.
+It gives no rigorous error bound. The [regional quadrature check](seeded-region.md#scale-of-the-resolved-signal)
+measures the preference before depth weighting. Here the comparison includes
+depth weighting and the two supply limits, before rounding, energy transfer
+or material recovery.
+
+For a spatial check against the [section probes](seeded-display.md#geometry-and-point-queries)
+at `ae41e946`, find each probe's tetrahedron by its four barycentric
+coordinates. Use n = 0 and L = 3000 km. The computed Fe change at probe B
+is +5.72038 × 10¹⁸ kg for seed 42 and −7.56894 × 10¹⁷ kg for seed 43.
+Both probes and both seeds reproduce the reported Fe percentages to six
+decimal places. This checks the mapping to occupied matter independently
+of the rendering and of the order in which offers are paired.
 
 ## Why two points can respond differently
 
@@ -135,7 +152,7 @@ endpoint of the construction. They supply no transport law between endpoints.
 Consider two points initially at the same pressure, temperature and phase
 shares in one [S07 shell](hydrostatic-geometry.md). Let A trade δm kg of
 Fe for the same mass of silicate from B. Write u in J/kg and v in m³/kg
-for the source component properties, including both phases. If A kept the
+for the source component properties, including all occupied phases. If A kept the
 old pressure, temperature and phase shares, its new mixture would require
 
 ```text

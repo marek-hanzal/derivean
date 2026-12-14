@@ -87,6 +87,9 @@ std::expected<TemperatureRange, ThermodynamicError> temperatureRange(double pres
         if (temperature < minimumTemperatureKelvin || temperature > limit->maximumKelvin || temperature > *onset) {
             continue;
         }
+        if (temperature == *onset && pressurePascals == solidusIntersectionPascals()) {
+            continue; // One boundary on heating, with both solids and the minimized melt.
+        }
         if (temperature == *onset || (!transitions.empty() && transitions.back() == temperature)) {
             return error(ThermodynamicFailure::unsupportedState, pressurePascals,
                          std::format("three coexisting states at {} K", temperature));
@@ -170,6 +173,11 @@ std::expected<ComponentEquilibrium, ThermodynamicError> evaluate(double pressure
         }
     }
     if (mineralChange) {
+        if (result.upper && pressurePascals == solidusIntersectionPascals()) {
+            result.intermediateSolid =
+                properties(solid(solids, index + 1, temperatureKelvin), pressurePascals, temperatureKelvin, false);
+            return result;
+        }
         if (result.upper || (index + 2 < solids.count && solids.startsKelvin[index + 2] == temperatureKelvin)) {
             return error(ThermodynamicFailure::unsupportedState, pressurePascals,
                          std::format("three coexisting states at {} K", temperatureKelvin));
