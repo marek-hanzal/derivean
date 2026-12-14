@@ -19,16 +19,17 @@ exposed points. The largest estimated area wins. Areas within 32 binary64 epsilo
 the largest, relative to that area, tie by the smaller stable S04 component key. This
 roundoff allowance is below the resolution of the projected area.
 
-For the winning component, choose the exposed point that contributed the largest single
-area. At equal area, prefer lower temperature, then smaller liquid volume fraction, then
-lower point index. The first two comparisons keep distinct optical states ordered if
-otherwise equivalent points are renumbered. Sum patches from one point before weighing
-its components and visit points in index order with compensated sums. The chosen point
-supplies its temperature and the chosen component's liquid fraction
-*Vliquid / (Vsolid + Vliquid)*. Separate temperatures are preserved in the underlying S04
-states. The projection makes no average temperature across physical points. If a hotter
-point has no true exposed contribution, it supplies neither a color nor emission. A thin
-minority layer can disappear in the voxel image while remaining in the S01 query and cut.
+For the winning component, add the areas of patches with identical S04 temperature and
+component liquid volume fraction *Vliquid / (Vsolid + Vliquid)*. Choose the optical state
+with the largest total area using the same roundoff allowance. Ties prefer lower
+temperature, then smaller liquid volume fraction. Report the point that contributes
+the largest share to that state, with ties going to the lower point index. Dividing a
+point into equivalent parts preserves its total weight toward the chosen appearance.
+Sum patches from one point before weighing its components and visit points in index
+order with compensated sums. The projection preserves distinct temperatures and phase
+fractions and makes no average across them. If a hotter point has no true exposed
+contribution, it supplies neither a color nor emission. A thin minority layer can
+disappear in the voxel image while remaining in the S01 query and cut.
 
 The result contains the source point, component key, temperature and liquid volume
 fraction for display diagnostics. The texture has two linear four-channel binary32

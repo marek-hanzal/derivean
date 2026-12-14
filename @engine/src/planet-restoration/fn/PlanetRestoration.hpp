@@ -12,5 +12,6 @@ namespace derivean::engine::planetRestoration {
 
 // Rebuild an unpublished, paused status. Use the next available identity when the first equals the file's origin.
 [[nodiscard]] std::expected<planetRun::Status, std::string> decode(std::span<const std::byte> bytes,
-                                                                   std::uint64_t firstAvailableIdentity);
+                                                                   std::uint64_t firstAvailableIdentity,
+                                                                   std::size_t workerCount = 4);
 } // namespace derivean::engine::planetRestoration
