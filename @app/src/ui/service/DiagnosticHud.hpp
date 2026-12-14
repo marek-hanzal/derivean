@@ -113,6 +113,7 @@ class DiagnosticHud final : public Rml::EventListener {
     std::optional<std::uint64_t> saveFailureInNotice_;
     SaveBeforeQuit saveBeforeQuit_;
     std::string inactiveDepth_;
+    std::optional<std::uint64_t> depthVisit_;
     std::string feedback_;
     std::string calculationError_;
 

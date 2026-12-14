@@ -157,6 +157,11 @@ void DiagnosticHud::activate(const std::string& action) {
         if (action == "toggleMap" || planet_->mapActive()) {
             const auto result = planet_->toggleMap();
             if (result) {
+                // A second key can read the inspector preference before layout sees the new frame.
+                if (inspectorVisible_ != planet_->inspectorVisible()) {
+                    inspectorVisible_ = planet_->inspectorVisible();
+                    updateLayout();
+                }
                 auto& depth = field(*document_, "depth");
                 depth.SetValue(std::exchange(inactiveDepth_, depth.GetValue()));
             }
@@ -174,7 +179,7 @@ void DiagnosticHud::activate(const std::string& action) {
         panning_ = false;
         document_->Focus();
         updateFeedback();
-    } else if (planet_) {
+    } else if (planet_ && !helpVisible_) {
         if (action == "zoomIn" || action == "zoomOut") {
             zoom(action == "zoomIn" ? 1.25 : 0.8);
             return;

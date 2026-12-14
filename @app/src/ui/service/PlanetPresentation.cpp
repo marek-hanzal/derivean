@@ -153,6 +153,13 @@ void DiagnosticHud::showHelp(bool visible) {
     dragOrigin_.reset();
     document_->Focus();
     helpVisible_ = visible;
+    // A guide or inspector change may precede the next map transition or pan in this input batch.
+    if (planet_ && !setupVisible_) {
+        planet_->resizeViewport(widthPixels(), heightPixels(), displayDensityScale(), helpVisible_);
+        if (!visible && planet_->localTerrainActive()) {
+            planet_->pumpLocalTerrain();
+        }
+    }
     updateLayout();
 }
 
@@ -186,8 +193,11 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
     // The form and guide cover the inspector without changing its requested state.
     const bool requested = planet_ ? planet_->inspectorVisible() : frame.inspectorVisible;
     const bool localTerrain = available && frame.localTerrain != nullptr;
-    if (runChanged || (!localTerrain && !frame.mapObserver)) {
+    // A new local XYZ starts a separate map visit even if the run and original section stay the same.
+    if (runChanged || (!localTerrain && !frame.mapObserver) ||
+        (localTerrain && depthVisit_ != frame.localTerrain->selectionIdentity)) {
         inactiveDepth_.clear();
+        depthVisit_ = localTerrain ? std::optional{frame.localTerrain->selectionIdentity} : std::nullopt;
     }
     if (localTerrainVisible_ != localTerrain || runChanged) {
         releasePointer(*context_);

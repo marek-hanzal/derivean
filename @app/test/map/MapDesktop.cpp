@@ -78,16 +78,7 @@ void verifyInterruptedPan(const Player& player) {
 }
 
 void verifyHeldControl(const Player& player, const char* identifier, SDL_Keycode key, bool drawBeforeRelease) {
-    auto& button = ui::element(player.document, identifier);
-    const auto offset = button.GetAbsoluteOffset(Rml::BoxArea::Border);
-    SDL_Event event{};
-    event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
-    event.button.windowID = player.window;
-    event.button.button = SDL_BUTTON_LEFT;
-    event.button.clicks = 1;
-    event.button.down = true;
-    event.button.x = (offset.x + button.GetOffsetWidth() / 2) / player.density;
-    event.button.y = (offset.y + button.GetOffsetHeight() / 2) / player.density;
+    auto event = mapButtonDown(player, identifier);
     player.dispatch(event);
     if (key == SDLK_UNKNOWN) {
         player.planet.toggleMap().value();
