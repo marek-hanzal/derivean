@@ -171,10 +171,9 @@ void verifyCase(const std::filesystem::path& evidenceRoot, Configuration configu
                                                  static_cast<int>(route), threads, failure.what()));
         }
     }
-    std::printf(
-        "S09h voxel visits | seed %llu | refinement %u | mixing %.3g | unvisited and opposite routes match "
-        "before and after refinement, through mid-route Deep Time restore, Day Time entry and Day Time restore\n",
-        static_cast<unsigned long long>(seed), refinement, amplitude);
+    std::printf("S09h voxel visits | seed %llu | refinement %u | mixing %.3g | unvisited and opposite routes match "
+                "at k = 0 and k = 1, through mid-route Deep Time restore, Day Time entry and Day Time restore\n",
+                static_cast<unsigned long long>(seed), refinement, amplitude);
     std::fflush(stdout);
 }
 

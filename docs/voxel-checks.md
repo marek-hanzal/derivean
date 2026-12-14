@@ -54,8 +54,9 @@ its state and check its run, revision, exact clock and view against the query.
   Reenter at the exact original site. Compare readings and voxel identity against
   the first visit and after restoring the archived sample in a new process.
 - Compare a run with no local visits and both visit orders. Save the forward
-  run after the equatorial visit at k = 5, then finish the route. In a fresh
-  process, load that save, visit the pole and return to the equatorial site.
+  run after the equatorial visit at k = 5, then finish the uninterrupted route.
+  On the restarted route, the first pole visit occurs in the fresh process
+  after loading the save. That process then returns to the equatorial site.
   Compare the serialized physical state immediately after reopening, after
   the route, at k = 6, on entering Day Time and after the first 1/128 s interval.
   Compare the local visits at k = 5 and in Day Time. The
@@ -69,12 +70,14 @@ Run the short engine controls with `mise run test-engine`. The independent
 [visit replay](../@app/test/voxel-replay/VoxelVisitTestsMain.cpp) uses one
 Deep Time step. It visits k = 0 in both orders and compares the state with
 the unvisited run before taking the step that can refine the partition.
-It repeats both routes at k = 1 and restores the v2 archive between the pole
-and meridian visits. It compares the
-whole in-memory state, a refined owner outside the streamed site, every
-streamed voxel's occupancy, contributions and texture, and the center ray pick. It
-checks the Day Time entry and the first 1/128 s interval against the
-unvisited run. A separate restore starts in Day Time. The runner also checks a
+It repeats both uninterrupted routes at k = 1. After completing the pole-first
+route, it starts a separate route at the pole with a fresh stream, saves and
+restores the v2 archive, then uses a new stream to visit the meridian and return
+to the pole. It compares the whole in-memory state, a refined owner outside the
+streamed site when present, every streamed voxel's occupancy, contributions
+and texture, and the center ray pick. It checks the Day Time entry and the
+first 1/128 s interval against the unvisited run. A separate restore starts
+in Day Time. The runner also checks a
 split crop against its joined crop at both surface sites and compares geometric
 occupancy and component inventories against an exact S01 volume query. A second
 crop straddles the shared interior face of two actual refined children. Both
