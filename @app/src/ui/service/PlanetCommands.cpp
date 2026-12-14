@@ -150,7 +150,10 @@ void DiagnosticHud::activate(const std::string& action) {
                 label(*document_, "validation", started.error());
             }
         }
-    } else if (action == "localTerrain" && planet_ && !helpVisible_) {
+    } else if (action == "localTerrain") {
+        if (!planet_ || helpVisible_) {
+            return;
+        }
         if (planet_->localTerrainActive()) {
             planet_->leaveLocalTerrain();
             feedback_.clear();
