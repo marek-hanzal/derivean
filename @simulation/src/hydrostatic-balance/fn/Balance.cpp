@@ -127,9 +127,10 @@ std::expected<HydrostaticBalance, BalanceError> assessHydrostaticBalance(
     if (!forces) {
         return std::unexpected(forces.error());
     }
-    auto mechanics = gravityMechanics(*field);
+    auto mechanics = gravityMechanicsWithDiagnostics(*field);
     if (!mechanics) {
-        return std::unexpected(BalanceError{mechanics.error()});
+        const auto& error = mechanics.error();
+        return std::unexpected(BalanceError{error.reason, error.point, {}, error.otherPoint});
     }
     const auto diagnostics = measureForces(*mechanics, *forces, *shells);
     if (!diagnostics) {
