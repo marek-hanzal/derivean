@@ -1,5 +1,5 @@
 #include "RadialCheck.hpp"
-#include "hydrostatic/fn/Radial.hpp"
+#include "initial-equilibrium/fn/Solve.hpp"
 #include "initial-planet/fn/InitialPlanet.hpp"
 
 namespace derivean::engine::test::motionReference {
@@ -65,20 +65,17 @@ Profile checkRadialConvergence() {
     double initialRadiusError{};
     double previousPressureError = previousFieldError;
     for (const auto count : {4U, 8U, 16U, 32U}) {
-        auto prepared = simulation::initialPlanet::prepare(parameters, count);
-        if (!prepared) {
-            throw std::runtime_error(prepared.error().reason);
+        const auto start = simulation::initialEquilibrium::solve(parameters, count, 0, 0);
+        if (!start) {
+            throw std::runtime_error(start.error());
         }
-        const auto solution = simulation::hydrostatic::solveRadial(std::move(*prepared));
-        if (!solution) {
-            throw std::runtime_error(solution.error().reason);
-        }
-        const auto profile = equalVolumeProfile(*solution);
+        const auto& solution = start->radial;
+        const auto profile = equalVolumeProfile(solution);
         const auto site =
             subtractVectors(radialAcceleration(profile, positionMeters), radialAcceleration(reference, positionMeters));
         const double fieldError = maximumDrift(profile, reference);
-        const double radiusError = solution->radiusMeters - reference.back().radiusMeters;
-        const double pressureError = solution->centralPressurePascals - reference.front().pressurePascals;
+        const double radiusError = solution.radiusMeters - reference.back().radiusMeters;
+        const double pressureError = solution.centralPressurePascals - reference.front().pressurePascals;
         std::println("shells={} delta-radius-m={:.12g} delta-central-Pa={:.12g} field-error-max-m/s^2={:.12g} "
                      "site-delta-m/s^2={}",
                      count, radiusError, pressureError, fieldError, coordinates(site));

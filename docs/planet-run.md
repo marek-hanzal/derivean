@@ -18,6 +18,8 @@ Read the resulting status to find out which boundary it has reached.
   The default division of 14,415,511,680,000,000 gives exactly 10 s per
   Deep Time step. A request for five steps asks for five successive commits.
   The division, destination and internal substep count are independent.
+  The [first six samples](motion-run.md#starting-from-the-projected-s07-inventory)
+  include measured timings and motion on both 200 and 800 volumes.
 - Each start gets a new identity within the controller. An empty or initializing
   run has no measurements. Keep the immutable snapshot returned by one `read()`
   for a whole frame or query. Use its sample for revision, step, mode and exact

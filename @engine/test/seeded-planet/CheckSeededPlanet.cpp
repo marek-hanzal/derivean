@@ -1,7 +1,9 @@
 #include "CheckSeededPlanet.hpp"
 #include "Study.hpp"
 #include "calculation-acceptance/CompletionOrder.hpp"
+#include "initial-planet/CheckColumn.hpp"
 #include "initial-planet/fn/InitializePlanet.hpp"
+#include "planet-run/schema/Configuration.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "seeded-gravity/CheckGravitySources.hpp"
 #include "seeded-planet/fn/InitializePlanet.hpp"
@@ -13,6 +15,8 @@
 namespace derivean::engine::test {
 namespace seededStudy {
 namespace {
+constexpr auto stepCount = planetRun::Configuration{}.stepCount;
+
 struct Grid {
     std::size_t shells;
     unsigned refinements;
@@ -54,13 +58,14 @@ initialPlanet::Initialization baseline(Grid grid) {
     initialPlanet::Store store;
     WorkQueue caller;
     const auto start = std::chrono::steady_clock::now();
-    auto result =
-        initialPlanet::initializePlanet(store, {}, caller, 1, {}, grid.shells, grid.refinements, 0, grid.forceLimit());
+    auto result = initialPlanet::initializePlanet(store, {}, caller, stepCount, {}, grid.shells, grid.refinements, 0,
+                                                  grid.forceLimit());
     if (!result) {
         throw std::runtime_error("S07 reference failed: " + result.error().reason);
     }
     const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
     require(result->planet.sample && result->planet.sample == store.read(), "S07 reference was not published");
+    checkColumn(*result, grid.refinements);
     std::printf("S07 reference | %zu points, one worker, %.6f s\n", result->planet.material.size(), elapsed.count());
     return std::move(*result);
 }
@@ -75,7 +80,7 @@ Initialization measure(Grid grid, std::size_t threads, Settings settings,
                                    settings.seed, settings.amplitude, settings.lengthMeters, grid.shells,
                                    grid.refinements, threads, order == CompletionOrder::reverse ? "reverse" : "native");
     const auto start = std::chrono::steady_clock::now();
-    auto result = seededPlanet::initializePlanet(store, {}, batches, 1, {}, grid.shells, grid.refinements, 0,
+    auto result = seededPlanet::initializePlanet(store, {}, batches, stepCount, {}, grid.shells, grid.refinements, 0,
                                                  grid.forceLimit(), settings);
     const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
     if (!result) {
@@ -84,7 +89,7 @@ Initialization measure(Grid grid, std::size_t threads, Settings settings,
     }
     require(result->sample && result->sample == store.read() && result->sample->matter &&
                 result->sample->matter->fields && fields(*result).revision == 1 &&
-                result->sample->time == simulation::time::deepTimeBoundary(0, 1).value(),
+                result->sample->time == simulation::time::deepTimeBoundary(0, stepCount).value(),
             label + " failed to publish exactly one new time-zero revision");
     const auto& recorded = result->settings;
     require(result->parameters == simulation::initialPlanet::Parameters{} && recorded.seed == settings.seed &&
@@ -103,7 +108,36 @@ Initialization measure(Grid grid, std::size_t threads, Settings settings,
     require(batches.materialBatches >= 2 && batches.scheduling.largestBatch == count,
             "S08 did not visit the source and final material with the selected scheduler");
     inspect(*result, original);
+    if (settings.amplitude == 0) {
+        checkRest(*result);
+    }
     return std::move(*result);
+}
+
+void checkForceLimit(Grid grid, const initialPlanet::Initialization& initial) {
+    initialPlanet::Store store(*initial.planet.sample);
+    WorkQueue workers{2};
+    const auto& diagnostics = initial.planet.balance.diagnostics;
+    const auto limit = diagnostics.maximumRelativeForceResidual;
+    const auto replace = [&](double maximum) {
+        return initialPlanet::initializePlanet(store, store.read(), workers, stepCount, initial.parameters, grid.shells,
+                                               grid.refinements, 0, maximum);
+    };
+    const auto accepted = replace(limit);
+    if (!accepted) {
+        throw std::runtime_error("S07 force residual on its limit was rejected | " + accepted.error().reason);
+    }
+    const auto retained = store.read();
+    require(retained == accepted->planet.sample && retained->matter->fields->revision == 2,
+            "S07 replacement did not publish at the force limit");
+    const auto lower = std::nextafter(limit, 0.);
+    const auto rejected = replace(lower);
+    require(!rejected && store.read() == retained &&
+                rejected.error().reason.contains(std::format("relative force residual {} exceeds {} at point {}", limit,
+                                                             lower, diagnostics.worstPoint)),
+            rejected ? "S07 published below the measured force limit" : rejected.error().reason);
+    std::printf("S07 force boundary | accepted %.17g, retained revision 2 at %.17g | %s\n", limit, lower,
+                rejected.error().reason.c_str());
 }
 
 void study(Grid grid, std::size_t threads) {
@@ -150,6 +184,8 @@ void checkSeededControls() {
     checkGravitySources();
     constexpr Grid small{2, 0};
     const auto original = baseline(small);
+    checkForceLimit(small, original);
+    measure(small, 2, {42, 0}, &original);
     const auto mixed = measure(small, 2, {42}, &original);
     checkReintegratedGravity(mixed);
     checkReorderedExchange(original, mixed);

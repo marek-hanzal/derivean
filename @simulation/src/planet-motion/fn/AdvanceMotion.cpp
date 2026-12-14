@@ -1,4 +1,5 @@
 #include "planet-motion/fn/AdvanceMotion.hpp"
+#include "material-geometry/fn/RoundRational.hpp"
 #include "planet-motion-stage/fn/AdvanceMotionStage.hpp"
 #include "planet-motion-stage/fn/EvaluateStage.hpp"
 #include "planet-motion-stage/fn/StepResolution.hpp"
@@ -73,15 +74,18 @@ std::expected<MotionResult, MotionError> advanceMotion(const world::MatterView& 
     const auto initial = stage->gravity.mechanics;
     report.work.resize(start->fields->extents.size());
     std::optional<MotionError> materialLimit;
-    while (report.elapsedSeconds < durationSeconds) {
-        const double remaining = durationSeconds - report.elapsedSeconds;
+    // As in S03, retain exact interval boundaries and round a duration only when passing it to the law.
+    // Rounding a running sum could credit a short impact with a full spacing of the accumulated time.
+    const auto duration = world::rationalCoordinate(durationSeconds);
+    auto uncovered = duration;
+    while (uncovered > 0) {
+        const double remaining = world::roundRationalToBinary64(uncovered);
         auto seconds = chooseDuration(*stage, remaining, limits, report);
         if (!seconds) {
             return std::unexpected(seconds.error());
         }
         for (unsigned attempt = 0;; ++attempt) {
-            const double next = *seconds == remaining ? durationSeconds : report.elapsedSeconds + *seconds;
-            if (!(next > report.elapsedSeconds) || !(*seconds * 0.5 > 0)) {
+            if (!(*seconds * 0.5 > 0 && *seconds <= remaining)) {
                 return std::unexpected(
                     materialLimit.value_or(MotionError{"unrepresentable motion interval", {}, report.elapsedSeconds}));
             }
@@ -91,9 +95,14 @@ std::expected<MotionResult, MotionError> advanceMotion(const world::MatterView& 
             auto trial = advanceMotionStage(*stage, revision, *seconds, material, cancellation, limits);
             if (trial) {
                 includeTrial(report, *trial, *seconds);
-                report.elapsedSeconds = next;
+                if (*seconds == remaining) {
+                    uncovered = 0;
+                } else {
+                    uncovered -= world::rationalCoordinate(*seconds);
+                }
+                report.elapsedSeconds = world::roundRationalToBinary64(duration - uncovered);
                 stage = std::move(trial->end);
-                if (materialLimit && next >= materialLimit->elapsedSeconds) {
+                if (materialLimit && report.elapsedSeconds >= materialLimit->elapsedSeconds) {
                     materialLimit.reset();
                 }
                 break;
