@@ -2,6 +2,7 @@
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "gravity/fn/Gravity.hpp"
 #include "hydrostatic-balance/fn/PressureForces.hpp"
+#include "matter-field/fn/MaterialField.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
@@ -107,6 +108,9 @@ std::expected<HydrostaticBalance, BalanceError> assessHydrostaticBalance(
     if (!fields || layerByPoint.empty() || layerByPoint.size() != fields->extents.size() ||
         recoveredPressurePascals.size() != layerByPoint.size()) {
         return std::unexpected(BalanceError{"missing or inconsistent hydrostatic point columns"});
+    }
+    if (world::hasMaterialFieldGradients(*fields)) {
+        return std::unexpected(BalanceError{"hydrostatic balance requires homogeneous matter at rest"});
     }
     if (!(maximumRelativeForceResidual > 0 && maximumRelativeForceResidual < 1)) {
         return std::unexpected(BalanceError{"relative force tolerance must be between zero and one"});

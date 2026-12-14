@@ -1,5 +1,6 @@
 #include "thermodynamic-graph/fn/PointThermodynamics.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "thermodynamic-graph/fn/UniformThermodynamicInput.hpp"
 #include "thermodynamics/fn/Mixture.hpp"
 #include <format>
 
@@ -110,6 +111,10 @@ std::expected<void, std::string> validateCandidate(const PointLaws& laws,
                                                    std::span<const world::MaterialPointInput> candidate) {
     for (std::size_t point = 0; point < candidate.size(); ++point) {
         const auto& material = candidate[point];
+        if (hasThermodynamicFieldGradients(material.fieldGradients)) {
+            return std::unexpected(
+                std::format("S04 point {} requires uniform component and internal energy densities", point));
+        }
         const auto volume = world::materialVolumeCubicMeters(material.extent);
         auto state = recoverPoint(laws, point, material.components, volume, material.internalEnergyJoules);
         if (!state) {

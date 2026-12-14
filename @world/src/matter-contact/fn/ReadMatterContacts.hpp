@@ -9,6 +9,5 @@
 namespace derivean::world {
 // Closed crop of the known owner's four faces. A flat crop may contain a face of positive area.
 [[nodiscard]] std::expected<MatterContactReading, std::string> readMatterContacts(const MatterView& view,
-                                                                                std::uint32_t point,
-                                                                                SpaceBox region);
+                                                                                  std::uint32_t point, SpaceBox region);
 } // namespace derivean::world

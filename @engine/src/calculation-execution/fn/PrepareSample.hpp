@@ -2,6 +2,7 @@
 #include "calculation-execution/fn/OwnBoundary.hpp"
 #include "calculation-execution/fn/ValidateActivation.hpp"
 #include "calculation-execution/schema/ExecutionAttempt.hpp"
+#include "matter-field/fn/MaterialField.hpp"
 
 namespace derivean::engine::execution::detail {
 template <class Continuation>
@@ -24,6 +25,9 @@ template <typename Attempt> Evaluation prepare(Attempt& attempt, const auto& bas
     }
     if (base && (!base->matter || !base->matter->fields)) {
         return reject(attempt.current, "invalid sample inventory");
+    }
+    if (base && world::hasMaterialFieldGradients(*base->matter->fields)) {
+        return reject(attempt.current, "S03 execution cannot evolve matter with spatial gradients");
     }
     if constexpr (requires { std::as_const(attempt.bindings).validateTime(base->time, attempt.targetTime); }) {
         static_assert(!Attempt::initializing, "initialization has no time transition");

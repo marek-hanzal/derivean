@@ -1,7 +1,9 @@
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter-field/schema/MaterialFieldGradient.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include <algorithm>
 #include <numbers>
 
 namespace derivean::world {
@@ -10,6 +12,10 @@ std::expected<SurfaceReference, std::string> measureSurfaceReference(const Matte
         return std::unexpected("surface reference requires occupied matter");
     }
     const auto& fields = *view->fields;
+    if (std::ranges::contains(fields.fieldGradients, MaterialFieldQuantity::componentMass,
+                              &MaterialFieldGradient::quantity)) {
+        return std::unexpected("surface reference requires uniform mass density within every tetrahedron");
+    }
     CompensatedSum mass, volume, momentX, momentY, momentZ;
     for (std::uint32_t point = 0; point < fields.extents.size(); ++point) {
         const auto properties = pointProperties(fields, point);
