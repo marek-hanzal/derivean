@@ -25,8 +25,9 @@ Sum the exposed areas of optical states with equal values in all eight binary32
 channels. The largest area wins. For the representative reading of each texture,
 prefer lower temperature, then smaller liquid volume fraction. At an identical
 pair, use the point with the largest contribution to that pair, preferring the
-lower point index for this diagnostic. Equal texture areas compare their
-representative readings by temperature and liquid volume fraction as well.
+lower point index for this diagnostic. Apply the same area roundoff allowance
+used for components to the largest texture area. Choose among ties by the
+representative temperature and liquid volume fraction.
 Dividing an exposed point preserves its weight when its parts have the same texture.
 The projection preserves the underlying S04 readings, including temperatures and
 phase fractions that differ below the resolution of the texels. If a hotter point
