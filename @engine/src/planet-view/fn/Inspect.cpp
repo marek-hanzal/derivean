@@ -1,7 +1,9 @@
 #include "gravity/fn/Gravity.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter-field/fn/MaterialField.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
 #include "planet-view/fn/Neighborhoods.hpp"
+#include "planet-view/fn/ObserveMaterial.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "planet-view/fn/PointValues.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
@@ -20,6 +22,11 @@ std::expected<void, std::string> readSite(const Source& source, const Selection&
         const auto hit =
             std::ranges::find(surface->crossings, selection.positionMeters, &world::SurfaceCrossing::positionMeters);
         if (hit != surface->crossings.end()) {
+            auto sample = world::sampleMaterialField(*source.matter->fields, hit->point, hit->positionMeters);
+            if (!sample) {
+                return std::unexpected(sample.error());
+            }
+            result.velocityMetersPerSecond = sample->velocityMetersPerSecond;
             result.material = world::pointProperties(*source.matter->fields, hit->point);
             result.crossings = std::move(surface->crossings);
             result.depthMeters = 0;
@@ -40,6 +47,9 @@ std::expected<void, std::string> readSite(const Source& source, const Selection&
             return std::unexpected(depth.error());
         }
         result.material = point->material;
+        if (point->sample) {
+            result.velocityMetersPerSecond = point->sample->velocityMetersPerSecond;
+        }
         result.depthMeters = *depth;
     }
     return {};
@@ -63,6 +73,15 @@ std::expected<Reading, std::string> inspect(const Source& source, const Selectio
     }
     if (result.material) {
         const auto point = result.material->point;
+        if (source.motion()) {
+            result.acceleration = source.motion()->acceleration[point];
+            result.resultantMetersPerSecondSquared = resultantAcceleration(*result.acceleration);
+            if (!world::finitePosition(result.acceleration->pressureMetersPerSecondSquared) ||
+                !world::finitePosition(result.acceleration->gravityMetersPerSecondSquared) ||
+                !world::finitePosition(*result.resultantMetersPerSecondSquared)) {
+                return std::unexpected("unrepresentable acceleration at selected volume");
+            }
+        }
         result.ironMassPercent = pointValue(source, point, Layer::iron);
         result.meanGravityMetersPerSecondSquared = pointValue(source, point, Layer::gravity);
         if (!source.material.empty()) {
@@ -70,6 +89,8 @@ std::expected<Reading, std::string> inspect(const Source& source, const Selectio
             result.liquidMassPercent = pointValue(source, point, Layer::liquid);
         }
     }
+
+    result.trackedMaterial = observeMaterial(source, selection, result);
 
     // S05 supports a local probe even outside occupied space. Keep the point and volume supports separate.
     auto gravity = simulation::gravity::gravityAt(source.mechanics.field, result.positionMeters);

@@ -18,7 +18,7 @@ FORMAT_VERSION = 2
 FORMAT_VERSION_OFFSET = 8
 GRAPH_VERSION_OFFSET = 20
 PRODUCTION_GRAPH = 0x54454E414C505244
-PRODUCTION_GRAPH_VERSION = 2
+PRODUCTION_GRAPH_VERSION = 3
 CLOCK_OFFSET = ENVELOPE.size + METADATA.size
 EXACT_SECONDS_OFFSET = CLOCK_OFFSET + CLOCK.size
 MATTER_HEADER = struct.Struct("<QIIII")
@@ -58,6 +58,7 @@ def material_tables(archive):
     return {
         "pointOffset": points,
         "componentOffset": components,
+        "gradientOffset": gradients,
         "revision": revision,
         "pointCount": point_count,
         "componentCount": component_count,
@@ -103,7 +104,9 @@ def read_saved(game, path, name, state, timing):
         int(state["timeMode"] == "dayTime"), int(state["step"]), int(state["stepCount"]), int(state["revision"])
     ), (name, state, tables)
     assert tables["pointCount"] == state["pointCount"] and tables["componentCount"] == 2 * state["pointCount"], tables
-    assert tables["gradientCount"] == tables["continuationBytes"] == 0, tables
+    assert tables["continuationBytes"] == 0, tables
+    if step == 0:
+        assert tables["gradientCount"] == 0, tables
     game.record(checkpoint=name, archive=timing, tables=tables, physicalArchiveSha256=hashlib.sha256(physical).hexdigest())
     return physical
 

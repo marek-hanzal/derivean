@@ -4,7 +4,11 @@ import time
 from fractions import Fraction
 
 
-def configuration(seed=42, refinement=1, count=8, target=0, mixing_amplitude=None):
+# The S10 production route covers the first 600 seconds in six complete root intervals.
+SHORT_STEP_COUNT = 1_441_551_168_000_000
+
+
+def configuration(seed=42, refinement=1, count=SHORT_STEP_COUNT, target=0, mixing_amplitude=None):
     request = {"seed": str(seed), "surfaceRefinements": refinement, "stepCount": str(count), "targetStep": str(target)}
     if mixing_amplitude is not None:
         request["mixingAmplitude"] = mixing_amplitude
@@ -35,7 +39,7 @@ def sample(state, *, day_seconds=None):
         assert state[key] == value, (key, state[key], value, state)
     assert state["pointCount"] >= state["initialPointCount"], state
     assert 0 <= state["mixingAmplitude"] <= 1, state
-    if state["mixingAmplitude"] == 0:
+    if step == 0:
         assert state["pointCount"] == state["initialPointCount"], state
     fields = (*expected, "pointCount", "mixingAmplitude", "revision", "runIdentity", "seed", "surfaceRefinements")
     return {key: state[key] for key in fields}
@@ -95,7 +99,7 @@ def begin(game, request):
     return accepted
 
 
-def start(game, seed=42, refinement=1, count=8, target=0, *, mixing_amplitude=None):
+def start(game, seed=42, refinement=1, count=SHORT_STEP_COUNT, target=0, *, mixing_amplitude=None):
     request = configuration(seed, refinement, count, target, mixing_amplitude)
     began = time.monotonic()
     accepted = begin(game, request)

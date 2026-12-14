@@ -1,14 +1,17 @@
 #pragma once
+#include "planet-view/schema/MaterialObservation.hpp"
 #include "planet-view/schema/Ray.hpp"
 #include <optional>
 
 namespace derivean::engine::planetView {
 struct Selection {
     world::Vector3Double positionMeters;
-    // Keep the ray for rechecking which side owns a rounded surface position. Never retain a point index.
+    // Keep the ray for rechecking which side owns a rounded surface position. Always resolve ownership anew.
     std::optional<Ray> surfaceRay{};
     world::Vector3Double centerDirection{0, 0, 1};
     // A cut pick retains its initial XYZ. With a surface ray the anchor is the boundary for absolute depth.
     std::optional<world::Vector3Double> anchorMeters{};
+    // Independent of the fixed-site query. Starting or restoring a run discards this observation.
+    std::optional<MaterialObservation> materialOrigin{};
 };
 } // namespace derivean::engine::planetView
