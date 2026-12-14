@@ -77,8 +77,7 @@ struct InitializationBindings {
         if (!point || *point >= result.layerByPoint.size()) {
             return {};
         }
-        return std::format(" at point {} {}", *point,
-                           binding::shellLocation(result.radial.shells.at(result.layerByPoint[*point])));
+        return " " + binding::shellLocation(result.radial.shells.at(result.layerByPoint[*point]));
     }
 
     std::expected<void, std::string> validateInitialMatter(const world::MatterView& matter) {
@@ -101,14 +100,16 @@ struct InitializationBindings {
             matter->fields, result.layerByPoint, pressuresPascals, maximumRelativeForceResidual);
         if (!balance) {
             const auto& error = balance.error();
-            auto reason = error.reason + locate(error.point);
+            auto reason = error.reason;
             if (error.diagnostics) {
+                // A failed force comparison already identifies the worst point, residual and requested limit.
                 const auto& diagnostics = *error.diagnostics;
-                reason += std::format(" relative force residual {:.17g} (limit {:.17g}), direction {:.17g} rad, "
-                                      "acceleration {:.17g} m/s^2",
-                                      diagnostics.maximumRelativeForceResidual, maximumRelativeForceResidual,
-                                      diagnostics.maximumDirectionErrorRadians,
-                                      diagnostics.maximumResidualMetersPerSecondSquared);
+                reason += locate(error.point);
+                reason += std::format(
+                    ", maximum direction error {:.17g} rad, maximum acceleration residual {:.17g} m/s^2",
+                    diagnostics.maximumDirectionErrorRadians, diagnostics.maximumResidualMetersPerSecondSquared);
+            } else if (error.point) {
+                reason += std::format(" at point {}{}", *error.point, locate(error.point));
             }
             return std::unexpected(std::move(reason));
         }
