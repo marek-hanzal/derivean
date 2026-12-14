@@ -152,21 +152,30 @@ edit the retained globe or cut with `game_set_view`.
 
 `game_get_state.localTerrain` describes the active request. The `phase` is `pending`,
 `ready`, `stale` or `failed`. Poll for `ready`. Compare `requestedRevision` to the
-`runIdentity` and `revision` of the retained sample. A captured or presented frame has
+`runIdentity` and `revision` of the retained sample. `selectionIdentity` identifies the
+local visit. A captured or presented frame has
 its own `localTerrain` and viewport. Match the `frameNumber` when comparing a visible
 frame with a local query. The headless CPU query can run without a submitted image.
 
-- `localTerrain` reports `focusMeters`, `spanMeters`, `voxelEdgeMeters` and `daylight`.
+- `localTerrain` reports `focusMeters`, `spanMeters`, `voxelEdgeMeters` and `daylight`,
+  along with `towardLight`, `irradianceWattsPerSquareMeter` and
+  `halfResponseWattsPerSquareMeterSteradian` from the renderer's settings.
   `camera` describes the orthographic origin, relative center, basis, width, height,
   depth, pixel dimensions and `metersPerPixel` of the available projection.
 - `localTerrain.regions` contains the stream's `selection` identity, `regionCount`,
   `readyRegionCount`, `reusedRegionCount` and `surfaceFaceCount`, with `geometryMilliseconds`,
   `collisionMilliseconds`, `firstReadyMilliseconds` and `completeMilliseconds` where available.
+  `localTerrain.appearanceMilliseconds` measures the worker's appearance preparation.
+  A local screenshot adds `localTerrain.frameMilliseconds`, the CPU wall time from
+  drawing entry through GPU command submission. GPU execution, PNG encoding and IPC
+  are outside this interval.
 - A screen query gives the ray with `originMeters`, `direction` and `maximumDistanceMeters`.
   `selection`, `collision`, `support` and `matter` report `status` independently.
   Statuses include `unavailable`, `miss` and `hit`. A collision or support hit carries
   `voxelCoordinates`, `face`, `positionMeters`, `distanceMeters` and `hasVerifiedSupport`.
   The physical ray hit gives `reading` with the S01 position, material, height and depth.
+  A click stores `localTerrain.selection` and its inspection `localTerrain.reading`
+  for the selected voxel. A click into known empty space clears the selection.
 - A selected or requested voxel has `voxel.status` of `unavailable`, `empty` or `occupied`.
   Occupied voxels have `coordinates`, `exposedFaces`, `volumeContributions` and
   `exposedContributions`. `texture`, when present, gives the one texture `identifier`,
