@@ -5,6 +5,7 @@ from fractions import Fraction
 
 from boundaries import advance, configuration, origin, sample, start, wait_for
 from readings import FIRST
+from restart_archives import REJECTIONS
 from restart_storage import POLL_SECONDS, STORAGE_TOOLS, boundary, load, operation, save
 from restart_views import inspect, location_readings, match
 from session import observe
@@ -126,9 +127,8 @@ def verify_pair(binary, directory, seed, refinement, archives, *, negative_cases
         restored, timings["loadFive"] = load(resumed, slots["five"], five)
         if negative_cases:
             # Missing and malformed archives must leave the usable, previously loaded world intact.
-            fail_load(resumed, slots["missing"], restored)
-            fail_load(resumed, slots["truncated"], restored, "length")
-            fail_load(resumed, slots["damaged"], restored, "checksum")
+            for name, diagnostic in REJECTIONS.items():
+                fail_load(resumed, slots[name], restored, diagnostic)
         state, resumed_checkpoints = main_steps(resumed, restored, 5)
         match("continued after step 5", resumed_checkpoints, checkpoints)
         assert state["origin"] == boundary(five), state
