@@ -7,10 +7,8 @@
 
 namespace derivean::world {
 namespace {
-LocalMatterPlane localPlane(const BoundaryPlane& boundary, Vector3Double opposite, Vector3Double originMeters) {
+LocalMatterPlane localPlane(const BoundaryPlane& boundary, int interiorOrientation, Vector3Double originMeters) {
     const auto& corners = boundary.cornersMeters;
-    const int interiorOrientation =
-        orientationSign({corners[0], corners[1]}, {corners[0], corners[2]}, {corners[0], opposite});
     const auto inequality = preciseCartesianInequality(corners, originMeters, interiorOrientation);
     const Vector3Double inward{inequality.horizontal, inequality.vertical, inequality.changePerMeter};
     std::size_t dominant = 0;
@@ -70,7 +68,11 @@ LocalMatterVolume localMatterVolume(std::uint32_t point, const MaterialVolume& v
     const auto boundaries = volumePlanes(volume);
     std::array<LocalMatterPlane, 4> localPlanes;
     for (std::size_t index = 0; index < boundaries.size(); ++index) {
-        localPlanes[index] = localPlane(boundaries[index], volume.cornersMeters[index], originMeters);
+        const auto& boundary = boundaries[index];
+        const auto& corners = boundary.cornersMeters;
+        const int interiorOrientation = orientationSign({corners[0], corners[1]}, {corners[0], corners[2]},
+                                                        {corners[0], volume.cornersMeters[index]});
+        localPlanes[index] = localPlane(boundary, interiorOrientation, originMeters);
     }
     return {point, bounds, materialVolumeCubicMeters(volume), boundaries, localPlanes};
 }
@@ -96,13 +98,23 @@ double intersectLocalMatter(const LocalMatterVolume& prepared, const MaterialVol
         if (boxCornerSide(plane, boundary, maximum, extremalCorner(plane, planetBox, true)) <= 0) {
             return 0;
         }
-        cuts[count++] = plane;
+        // The clipped polyhedron must have identical inputs in the voxel's owner and in any halo.
+        if (plane.coordinatePlane) {
+            const auto coordinate = coordinateAxes[plane.dominantAxis];
+            auto anchored = plane;
+            anchored.offsetMeters =
+                plane.inward.*coordinate * (planetBox.lowerMeters.*coordinate - boundary.cornersMeters[0].*coordinate);
+            cuts[count++] = anchored;
+        } else {
+            cuts[count++] = localPlane(boundary, plane.interiorOrientation, planetBox.lowerMeters);
+        }
     }
     const double queryCubicMeters = boxVolume(planetBox);
     if (count == 0) {
         return queryCubicMeters;
     }
-    const double intersection = clipConvexVolume(localBox, {cuts.data(), count});
+    const auto canonicalBox = relativeBox(planetBox, planetBox.lowerMeters);
+    const double intersection = clipConvexVolume(canonicalBox, {cuts.data(), count});
     const double limit = std::min(queryCubicMeters, prepared.cubicMeters);
     const double roundoffVolume = limit * (64 * std::numeric_limits<double>::epsilon());
     if (intersection > roundoffVolume && intersection <= limit) {
