@@ -97,7 +97,8 @@ std::expected<void, std::string> prepareNative(FlightTerrain& terrain, const eng
     if (!prepared) {
         return std::unexpected(prepared.error());
     }
-    terrain.native = std::move(*prepared);
+    terrain.native =
+        previous && previous->native && *previous->native == **prepared ? previous->native : std::move(*prepared);
     return {};
 }
 } // namespace
@@ -115,7 +116,10 @@ std::expected<std::shared_ptr<const FlightTerrain>, std::string> prepareFlightTe
     auto terrain = std::make_shared<FlightTerrain>();
     terrain->revision = source.revision;
     std::unordered_map<const Region*, std::shared_ptr<const FlightRegion>> reusable;
-    if (previous && previous->revision.runIdentity == source.revision.runIdentity) {
+    if (previous && previous->revision.runIdentity != source.revision.runIdentity) {
+        previous = nullptr;
+    }
+    if (previous) {
         reusable.reserve(previous->regions.size());
         for (const auto& region : previous->regions) {
             reusable.emplace(region->source.get(), region);

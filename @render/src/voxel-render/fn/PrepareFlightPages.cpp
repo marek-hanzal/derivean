@@ -114,11 +114,14 @@ std::expected<void, std::string> prepareFlightPages(FlightTerrain& terrain,
                 }
             }
         }
+        const FlightPage* retained = nullptr;
         if (previous) {
             const auto prior = std::ranges::lower_bound(previous->pages, origin, {}, &FlightPage::origin);
-            if (prior != previous->pages.end() && prior->origin == origin && prior->tiles == page.tiles &&
-                prior->excluded == page.excluded) {
-                page.appearance = prior->appearance;
+            if (prior != previous->pages.end() && prior->origin == origin) {
+                retained = &*prior;
+                if (prior->tiles == page.tiles && prior->excluded == page.excluded) {
+                    page.appearance = prior->appearance;
+                }
             }
         }
         if (!page.appearance) {
@@ -126,7 +129,9 @@ std::expected<void, std::string> prepareFlightPages(FlightTerrain& terrain,
             if (!result) {
                 return std::unexpected(result.error());
             }
-            page.appearance = std::move(*result);
+            // Rebinding S01 geometry to another revision always re-evaluates S04. Reuse device
+            // storage only if the resulting origin, faces, material addresses and texels agree.
+            page.appearance = retained && *retained->appearance == **result ? retained->appearance : std::move(*result);
         }
         terrain.pages.push_back(std::move(page));
     }
