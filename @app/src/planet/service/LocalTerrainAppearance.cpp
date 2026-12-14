@@ -1,11 +1,24 @@
 #include "planet/service/LocalTerrainControl.hpp"
 
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
+#include "voxel-grid/fn/VoxelGrid.hpp"
 #include "voxel-render/fn/PrepareVoxelTerrain.hpp"
+#include <algorithm>
 #include <chrono>
 
 namespace derivean::application {
 namespace {
+bool containsFace(const engine::voxelStream::Frame& frame, const engine::voxelCollision::CollisionContact& selection) {
+    return std::ranges::any_of(frame.regions, [&](const auto& region) {
+        const auto& geometry = *region.product->geometry;
+        if (!engine::voxelGrid::containsVoxel(geometry.box, selection.voxel)) {
+            return false;
+        }
+        const auto* voxel = engine::voxelGrid::findVoxel(geometry, selection.voxel);
+        return voxel && engine::voxelGrid::hasFace(*voxel, selection.face);
+    });
+}
+
 std::expected<LocalTerrainAppearance, std::string> prepareAppearance(const engine::voxelStream::Frame& frame) {
     using namespace std::chrono;
     engine::threading::applyCurrentThreadQualityOfService(engine::threading::ThreadQualityOfService::EfficiencyCore);
@@ -61,11 +74,15 @@ void LocalTerrainControl::finishAppearance() {
             requestError_ = std::move(prepared.error());
             return;
         }
+        // Resizing the inspector can replace the region window while the picked face stays in it.
+        // Snapshot identity binds the run, revision and the full physical reading at that original hit.
+        if (completeSnapshot_ != requestedSnapshot_ || (selection_ && !containsFace(*source, *selection_))) {
+            clearSelection();
+        }
         complete_ = source;
         completeSnapshot_ = requestedSnapshot_;
         completeRegions_ = requestedRegions_;
         completeAppearance_ = std::move(*prepared);
-        clearSelection();
     } catch (const std::exception& failure) {
         if (source == observed_) {
             requestError_ = failure.what();

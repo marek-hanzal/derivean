@@ -80,6 +80,16 @@ changes from selection. Centroid displacement is the difference of the
 two centroids. It describes the volume as a whole. It does not measure a
 particular corner, the exterior boundary, or the path length.
 
+In the [local view](voxel-view.md), opening the inspector changes the
+viewport and can require a different set of regions. A pending window
+without terrain has no physical reading. Once complete, the
+[replacement](../@app/src/planet/service/LocalTerrainAppearance.cpp)
+keeps the original hit and measurement only if the identical committed
+snapshot still exposes that voxel face in the loaded geometry. A different
+revision or run clears both. The [desktop check](../@app/test/ui/LocalTerrainDesktopTests.cpp)
+opens and closes the inspector at a picked face on seed 0, 200 initial
+volumes, 20 s.
+
 S10 preserves owner order during motion.
 [S09e](../@world/src/refined-inventory/fn/BuildRefinedInventory.cpp) replaces
 only a split parent's slot with its first child and appends the remaining
