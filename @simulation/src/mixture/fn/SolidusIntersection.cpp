@@ -1,5 +1,6 @@
 #include "mixture/fn/PressureTrial.hpp"
 #include <format>
+#include <numeric>
 
 namespace derivean::simulation::thermodynamics::mixture {
 // At fixed enthalpy the three-state triangle cuts down to a line. Its ends are
@@ -20,6 +21,7 @@ Result<PressureTrial> solveSolidusIntersection(const Composition& composition, I
         }) != 1) {
         return failure(unsupportedState, "Simultaneous free split at a solidus intersection");
     }
+    const auto endpoints = equilibrium;
     const auto cold = equilibrium.lower;
     const auto middle = *equilibrium.intermediateSolid;
     const auto hot = *equilibrium.upper;
@@ -31,7 +33,6 @@ Result<PressureTrial> solveSolidusIntersection(const Composition& composition, I
     if (!intermediate) {
         return std::unexpected(intermediate.error());
     }
-    const double coldJoules = trial.balance.internalEnergyJoules;
     const double below = enthalpyResidual(trial.balance, inventory, pressurePascals);
     const double between = enthalpyResidual(*intermediate, inventory, pressurePascals);
     const double above = enthalpyResidual(upper, inventory, pressurePascals);
@@ -48,15 +49,24 @@ Result<PressureTrial> solveSolidusIntersection(const Composition& composition, I
     }
     const double first = directBalance->volumeCubicMeters;
     const double second = solidBalance->volumeCubicMeters;
-    if (first == second && below != 0 && above != 0) {
+    // Rank belongs to the whole specific-volume/energy triangle. The two
+    // extensive volumes in a section can round together near a vertex.
+    const double solidVolumeChange = middle.solidVolumeCubicMetersPerKilogram - cold.solidVolumeCubicMetersPerKilogram;
+    const double meltVolumeChange = hot.solidVolumeCubicMetersPerKilogram + hot.liquidVolumeCubicMetersPerKilogram -
+                                    cold.solidVolumeCubicMetersPerKilogram;
+    const double solidEnergyChange =
+        middle.specificInternalEnergyJoulesPerKilogram - cold.specificInternalEnergyJoulesPerKilogram;
+    const double meltEnergyChange =
+        hot.specificInternalEnergyJoulesPerKilogram - cold.specificInternalEnergyJoulesPerKilogram;
+    if (solidVolumeChange * meltEnergyChange == meltVolumeChange * solidEnergyChange && below != 0 && above != 0) {
         trial.ambiguousComponents.push_back(composition.constituents[componentIndex].law->component);
     }
     // Outside the section keep the physical endpoint and its signed pressure residual.
     const double target = inventory.volumeCubicMeters;
-    auto selected = target <= std::min(first, second) ? (first <= second ? direct : throughSolid)
-                    : target >= std::max(first, second)
-                        ? (first >= second ? direct : throughSolid)
-                        : combineEndpoints(direct, throughSolid, (target - first) / (second - first));
+    const auto selected = target <= std::min(first, second) ? (first <= second ? direct : throughSolid)
+                          : target >= std::max(first, second)
+                              ? (first >= second ? direct : throughSolid)
+                              : combineEndpoints(direct, throughSolid, (target - first) / (second - first));
     const auto balance = at(selected);
     if (!balance) {
         return std::unexpected(balance.error());
@@ -66,31 +76,65 @@ Result<PressureTrial> solveSolidusIntersection(const Composition& composition, I
         return trial;
     }
 
-    // At an edge, rounding in the enthalpy section can put the liquid fraction outside the
-    // strict forward energy interval. Solve that same edge directly in joules if needed.
-    const double share = selected.liquidMassFraction / hot.liquidMassFraction;
-    const auto firstEdge = at(combineEndpoints(cold, hot, share));
-    const auto secondEdge = at(combineEndpoints(middle, hot, share));
-    if (!firstEdge || !secondEdge) {
-        return std::unexpected(!firstEdge ? firstEdge.error() : secondEdge.error());
+    // Energy cannot select a solid when their specific energies coincide.
+    // The Mg2SiO4 melt has higher internal energy than either solid, making
+    // both energy limits monotone in the reported liquid mass.
+    if (solidEnergyChange == 0 || !(meltEnergyChange > std::max(0., solidEnergyChange))) {
+        return trial;
     }
-    const double firstJoules = firstEdge->internalEnergyJoules;
-    const double secondJoules = secondEdge->internalEnergyJoules;
+    const double kilograms = composition.constituents[componentIndex].kilograms;
     const double energy = inventory.internalEnergyJoules;
-    if (energy < std::min(firstJoules, secondJoules) || energy > std::max(firstJoules, secondJoules)) {
-        const bool firstCloser = std::abs(firstJoules - energy) < std::abs(secondJoules - energy);
-        const double start = firstCloser ? coldJoules : intermediate->internalEnergyJoules;
-        const double end = upper.internalEnergyJoules;
-        if (start != end && energy >= std::min(start, end) && energy <= std::max(start, end)) {
-            selected = combineEndpoints(firstCloser ? cold : middle, hot, (energy - start) / (end - start));
-            const auto resolved = at(selected);
-            if (!resolved) {
-                return std::unexpected(resolved.error());
-            }
-            trial.balance = *resolved;
-        }
+    if (energy == upper.internalEnergyJoules) {
+        equilibrium = {hot};
+        trial.balance = upper;
+        return trial;
     }
-    equilibrium.lower = selected;
+
+    // Work in the quotient the caller can actually reconstruct. If a rounded
+    // fraction puts the target just beyond an edge, find the closest fraction
+    // on that edge's admissible side. Never widen the energy interval.
+    double lower = 0.;
+    double higher = hot.liquidMassFraction;
+    double fraction = selected.liquidMassFraction;
+    std::optional<ComponentEquilibrium> feasible;
+    while (true) {
+        const double reported = intersectionLiquidKilograms(kilograms, fraction) / kilograms;
+        equilibrium = atIntersectionFraction(endpoints, reported);
+        const auto firstLimit = sumContributions(composition, trial.equilibria);
+        const auto secondLimit = sumContributions(composition, trial.equilibria, true);
+        if (!firstLimit || !secondLimit) {
+            return std::unexpected(!firstLimit ? firstLimit.error() : secondLimit.error());
+        }
+        const auto [minimum, maximum] =
+            std::minmax(firstLimit->internalEnergyJoules, secondLimit->internalEnergyJoules);
+        if (minimum < maximum && minimum <= energy && energy <= maximum) {
+            feasible = equilibrium;
+            if (fraction == selected.liquidMassFraction) {
+                break;
+            }
+        }
+        if (maximum < energy || (minimum < maximum && minimum <= energy && fraction < selected.liquidMassFraction)) {
+            lower = fraction;
+        } else {
+            higher = fraction;
+        }
+        const double next = std::midpoint(lower, higher);
+        if (next == lower || next == higher) {
+            break;
+        }
+        fraction = next;
+    }
+    if (!feasible) {
+        return failure(numericalFailure, "No representable liquid mass selects the requested energy");
+    }
+    // Use the very same energy split as a repeated forward query. A volume
+    // miss is a pressure residual, never an accepted state.
+    equilibrium = *feasible;
+    const auto constrained = resolveEnergy(composition, trial.equilibria, energy);
+    if (!constrained) {
+        return std::unexpected(constrained.error());
+    }
+    trial.balance = *constrained;
     return trial;
 }
 } // namespace derivean::simulation::thermodynamics::mixture

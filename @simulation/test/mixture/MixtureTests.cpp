@@ -141,6 +141,7 @@ int runMixtureTests() {
     mixture::checkIsobar(failures);
     mixture::checkOccupiedLimits(failures);
     mixture::checkSolidusIntersection(failures);
+    mixture::checkIntersectionReplay(failures);
     mixture::checkCompressible(failures);
     mixture::checkDiscontinuities(failures);
     mixture::checkRejections(failures);

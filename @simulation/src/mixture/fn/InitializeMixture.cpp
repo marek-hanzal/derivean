@@ -8,8 +8,8 @@ namespace mixture {
 namespace {
 using enum ThermodynamicFailure;
 
-Result<void> applyFractions(const Composition& composition, Equilibria& equilibria,
-                            std::span<const LiquidMassFraction> fractions) {
+Result<void> applyFractions(const Composition& composition, Equilibria& equilibria, PhaseConstraints constraints) {
+    const auto fractions = constraints.liquidMassFractions;
     for (auto current = fractions.begin(); current != fractions.end(); ++current) {
         const auto [key, fraction] = *current;
         if (!(fraction >= 0 && fraction <= 1)) {
@@ -41,9 +41,27 @@ Result<void> applyFractions(const Composition& composition, Equilibria& equilibr
         if (upper != lower) {
             const double share = (fraction - lower) / (upper - lower);
             if (equilibrium.intermediateSolid && share < 1) {
+                // Some masses have no binary64 liquid kilograms that divide back to the
+                // exact maximum fraction. Only the unique maximum energy certifies that endpoint.
+                if (constraints.internalEnergyJoules &&
+                    fraction == intersectionLiquidKilograms(found->kilograms, upper) / found->kilograms &&
+                    equilibrium.upper->specificInternalEnergyJoulesPerKilogram >
+                        std::max(equilibrium.lower.specificInternalEnergyJoulesPerKilogram,
+                                 equilibrium.intermediateSolid->specificInternalEnergyJoulesPerKilogram) &&
+                    std::ranges::count_if(equilibria, [](const auto& state) {
+                        return state.upper.has_value();
+                    }) == 1) {
+                    const auto maximum = sumContributions(composition, equilibria, true);
+                    if (!maximum) {
+                        return std::unexpected(maximum.error());
+                    }
+                    if (maximum->internalEnergyJoules == *constraints.internalEnergyJoules) {
+                        selectShare(equilibrium, 1.);
+                        continue;
+                    }
+                }
                 // Both solids leave the same melt share. Energy still has to distinguish them.
-                const auto alternative = combineEndpoints(*equilibrium.intermediateSolid, *equilibrium.upper, share);
-                equilibrium = {combineEndpoints(equilibrium.lower, *equilibrium.upper, share), alternative};
+                equilibrium = atIntersectionFraction(equilibrium, fraction);
             } else {
                 selectShare(equilibrium, share);
             }
@@ -51,6 +69,8 @@ Result<void> applyFractions(const Composition& composition, Equilibria& equilibr
     }
     return {};
 }
+
+} // namespace
 
 Result<Balance> resolveEnergy(const Composition& composition, Equilibria& equilibria,
                               std::optional<double> targetJoules) {
@@ -140,7 +160,6 @@ Result<Balance> resolveEnergy(const Composition& composition, Equilibria& equili
     }
     return minimum;
 }
-} // namespace
 } // namespace mixture
 
 mixture::Result<ThermodynamicState> evaluateAtPressureAndTemperature(std::span<const world::ComponentMass> components,
@@ -171,7 +190,7 @@ mixture::Result<ThermodynamicState> evaluateAtPressureAndTemperature(std::span<c
     if (!equilibria) {
         return std::unexpected(equilibria.error());
     }
-    if (auto applied = mixture::applyFractions(*composition, *equilibria, constraints.liquidMassFractions); !applied) {
+    if (auto applied = mixture::applyFractions(*composition, *equilibria, constraints); !applied) {
         return std::unexpected(applied.error());
     }
     const auto balance = mixture::resolveEnergy(*composition, *equilibria, constraints.internalEnergyJoules);

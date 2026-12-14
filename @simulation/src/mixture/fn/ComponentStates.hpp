@@ -21,5 +21,9 @@ using Equilibria = std::vector<ComponentEquilibrium>;
                                                      const Balance& balance, EvaluationPurpose purpose);
 [[nodiscard]] PhaseProperties combineEndpoints(const PhaseProperties& lower, const PhaseProperties& upper,
                                                double upperShare);
+[[nodiscard]] double intersectionLiquidKilograms(double kilograms, double fraction);
+[[nodiscard]] ComponentEquilibrium atIntersectionFraction(const ComponentEquilibrium& endpoints, double fraction);
+[[nodiscard]] Result<Balance> resolveEnergy(const Composition& composition, Equilibria& equilibria,
+                                            std::optional<double> targetJoules);
 void selectShare(ComponentEquilibrium& equilibrium, double upperShare);
 } // namespace derivean::simulation::thermodynamics::mixture
