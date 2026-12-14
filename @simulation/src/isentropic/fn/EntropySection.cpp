@@ -28,7 +28,15 @@ Result<Balance> selectVolume(const Composition& composition, Equilibria& equilib
     const double first = lower->entropyJoulesPerKelvin / composition.kilograms;
     const double second = intermediate->entropyJoulesPerKelvin / composition.kilograms;
     const double last = upper->entropyJoulesPerKelvin / composition.kilograms;
-    if (!(first < second && second < last && first <= entropy && entropy <= last)) {
+    // At an extreme the entropy alone fixes the vertex. Only accept an
+    // isolated extreme, never pick a phase when two entropies round together.
+    if (entropy == first && first < second && second <= last) {
+        return evaluate(cold);
+    }
+    if (entropy == last && first <= second && second < last) {
+        return evaluate(hot);
+    }
+    if (!(first < second && second < last && first < entropy && entropy < last)) {
         return std::unexpected(ThermodynamicError{ambiguousState, "Unresolved three-phase entropy interval"});
     }
     const auto direct = combineEndpoints(cold, hot, (entropy - first) / (last - first));

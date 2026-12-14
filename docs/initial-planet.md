@@ -38,10 +38,16 @@ including both fractions. Equality compares each value exactly. Keep numerical
 resolution and code revision alongside it for replay. There is no random input.
 
 S07 requires at least two shells to sample a radial temperature profile at
-distinct enclosed masses. Each shell supplies one material sample. The central
-pressure check and the free face add no occupied samples. Angular subdivision
-only distributes the same shell state over more volumes. Reject fewer than two
-shells or a count beyond the [S06](hydrostatic.md) address range as `invalidInput`.
+distinct enclosed masses. The [S06 pressure check](#checking-pressure-coverage-before-publication)
+uses one midpoint per shell. The spherical prescription of the
+[S07 equilibrium](initial-equilibrium.md) assigns one pressure to the
+central tetrahedra and three per angular column in each subsequent shell.
+The 3D solve can move the vertices and changes occupied pressures and
+volumes at fixed component kilograms and specific entropy. The central
+pressure check and free face have no occupied samples. Angular subdivision
+resolves additional directions.
+Reject fewer than two shells or a count beyond the [S06](hydrostatic.md)
+address range as `invalidInput`.
 Pass every accepted count through unchanged. This minimum applies only to the
 year-zero scenario and gives no bound on spatial accuracy.
 
@@ -106,6 +112,10 @@ q = (i/N)³. The first pressure trial at the midpoint in mass is p₀ (1 − q^(
 For N = 4 it ranges from 14.9923980 to 70.7944748 GPa. Use the S06 material
 checks' budget of 128 sweeps and relative tolerance 10⁻¹². The pressure and
 half-shell balance tests and the independent mass checks must all pass.
+The S07 solve uses the same prepared composition, entropy, mass partition,
+pressure trial and radial numerical limits. It iterates over its own column
+means and checks its own spherical virial residual. The S06 diagnostic
+pressures never set a density, volume or energy on the selected 3D grid.
 
 ## Acceptance and lifetime
 
@@ -120,13 +130,18 @@ Reference volume and energy cannot be committed as a shortcut.
 Successful preparation establishes only the inventory and reference. An invalid
 reference, an unsupported interior state or failed hydrostatic checks prevent
 publication. Report the failed trial separately from any converged profile.
-Preserve the component quantities through [3D conversion](hydrostatic-geometry.md)
-and [verification](hydrostatic-graph.md). Record the internal joules of the stored
+Preserve the component quantities through [3D conversion](initial-equilibrium.md)
+and [verification](motion-start.md). Record the internal joules of the stored
 matter and the gravitational energy of its actual 3D geometry separately.
-An initial redistribution must conserve the prescribed inventories and cannot
-supply heat. Radii, pressures, equilibrium phases and gravitational energy can
-respond to the changed geometry. No entropy field, imposed temperature profile or
-second accretion energy accompanies the material into later evolution.
+The radius and both energies follow from this construction at the prescribed
+mass, composition and entropy. There is no physical time interval or external
+work between two different discretizations of these initial data.
+
+[Initial redistribution](seeded-graph.md) keeps each point's mass and geometry,
+both constituent totals and the total internal energy. Pressure, temperature
+and phase amounts respond to the new local mixture. No entropy field, imposed
+temperature profile or second accretion energy accompanies the material into
+later evolution.
 
 ## Coverage of the original Earth-mass input
 
@@ -178,10 +193,18 @@ this composition. A failed run cannot fall back to a coarser successful one.
 ## Checking pressure coverage before publication
 
 [verifyCoverage](../@simulation/src/initial-planet/fn/VerifyCoverage.cpp)
-receives a converged S07 radial solution and the exact parameters used to
-prepare it. Keep the selected N shells and their 3D projection private until
-both the inventory and coverage checks succeed. Only the selected candidate can
-enter the store. A failed check leaves the previous revision intact.
+receives the converged S06 midpoint solution on the selected N shells and the
+exact parameters used to prepare it. Compare like radial discretizations at
+every doubling. This diagnostic precedes construction of the S07 tetrahedra.
+It can veto publication. It cannot certify the column means or supply their
+state. After the S07 solve, `verifyProfileCoverage` separately checks the
+returned reference mass, number of shells, pressure ordering from the
+center through every interface to the vacuum and the actual S04 states
+at the inner faces and half-mass pressures on the prescribed isentrope.
+Each reported half-mass temperature must match the forward calculation.
+Only the [recovery from the final S01 points](motion-start.md) checks the
+actual occupied states after the vertices move. Any failure leaves the
+previous revision intact.
 
 Prepare the same component kilograms, entropy, spacing and solver controls once
 for the diagnostic. Double the shell count and call the existing
@@ -276,10 +299,9 @@ measures vapor loss.
 
 At revision `be625505`, call `prepare({}, 4)`, `solveRadial` and `verifyCoverage`.
 For the comparison, set only `massKilograms = 0.88 * 5.97217e24` and repeat.
-The [selected 3D calculation](initial-graph.md) uses four shells, one surface
-refinement and 800 occupied volumes. The two diagnostic runs each solve only
-the radial problem. Both rows below use 30/70 and 2,400 K. All pressures are
-in GPa. The last column subtracts the last absolute change and the iteration
+The 800-point grid at that revision had four shells and one surface
+refinement. The two diagnostic runs solve only the S06 radial problem.
+Both rows below use 30/70 and 2,400 K. All pressures are in GPa. The last column subtracts the last absolute change and the iteration
 allowance from the distance to the 170 GPa silicate ceiling.
 
 | Mass | Selected p(4) | Check p(8) | Check p(16) | L − p(16) | Conditional margin |
@@ -297,7 +319,11 @@ the material laws at their own local composition, pressure and temperature.
 ### Reproducing the coverage checks
 
 For each case call `prepare`, then `solveRadial` on the selected input. Pass
-only a successful result to `verifyCoverage` with the same parameters.
+only a successful S06 result to `verifyCoverage` with the same parameters.
+The following pressures describe that diagnostic. For S07 also pass the
+prepared input and `Solution.radial` to `verifyProfileCoverage`.
+The [S07 comparison](motion-start.md) distinguishes its pressure readings
+from the actual pressures in the occupied volumes.
 
 - With 1 M⊕, 30/70, 2,500 K and N = 2, S06 gives
   169.909054 GPa at the center. The four-shell diagnostic fails at q = 1/128

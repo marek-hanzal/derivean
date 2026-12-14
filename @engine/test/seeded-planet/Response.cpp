@@ -1,6 +1,7 @@
 #include "Study.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-query/fn/ReadMatter.hpp"
+#include "surface-height/fn/SurfaceHeight.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <array>
 #include <cstdio>
@@ -8,27 +9,35 @@
 
 namespace derivean::engine::test::seededStudy {
 namespace {
-double boundary(const world::MatterView& view, world::Vector3Double direction) {
+double boundary(const world::MatterView& view, world::Vector3Double center, world::Vector3Double direction) {
     double inside = 0;
-    double outside = world::computeVectorLength(view->layout.coverage.upperMeters);
+    const auto& bounds = view->layout.coverage;
+    double outside = computeVectorLength(subtractVectors(bounds.upperMeters, bounds.lowerMeters));
     while (std::nextafter(inside, outside) != outside) {
         const double trial = std::midpoint(inside, outside);
-        const auto candidate = world::readPosition(view, world::scaleVector(direction, trial));
+        const auto candidate = world::readPosition(view, addVectors(center, scaleVector(direction, trial)));
         require(candidate.has_value(), "cannot locate the S01 face");
         (candidate->material ? inside : outside) = trial;
     }
     // Independently intersect the outgoing ray with the four planes of the final occupied element.
-    const auto hit = world::readPosition(view, scaleVector(direction, inside));
+    const auto hit = world::readPosition(view, addVectors(center, scaleVector(direction, inside)));
     require(hit && hit->material && hit->fields == view->fields, "S08 missing final S01 surface element");
     const auto point = hit->material->point;
     double exitRadius = std::numeric_limits<double>::infinity();
     for (const auto& plane : volumePlanes(view->fields->extents.at(point))) {
         const double slope = computeDotProduct(direction, plane.inward);
         if (slope < 0) {
-            exitRadius = std::min(exitRadius, computeDotProduct(plane.cornersMeters.front(), plane.inward) / slope);
+            exitRadius =
+                std::min(exitRadius,
+                         computeDotProduct(subtractVectors(plane.cornersMeters.front(), center), plane.inward) / slope);
         }
     }
     compare(inside, exitRadius, std::format("S08 point {} surface radius m", point), 32 * epsilon * inside);
+    const auto ray = world::readSurfaceRay(view, center, direction);
+    require(ray && ray->fields == view->fields && ray->crossings.size() == 1 && !ray->crossings.front().entering &&
+                ray->crossings.front().point == point,
+            "S08 free surface ray lost its occupied point");
+    compare(ray->crossings.front().distanceMeters, inside, "S08 exit radius m", 8 * epsilon * inside);
     return inside;
 }
 
@@ -89,22 +98,29 @@ void checkResponse(const Initialization& control, const Initialization& regular,
     // Fix the sightline before reading composition and locate each free face on its own ray.
     const auto direction = world::normalizeVector({1, 1. / 3, 1. / 7});
     const auto& view = control.sample->matter;
-    const double nearRadius = boundary(view, direction);
-    const double farRadius = boundary(view, world::scaleVector(direction, -1));
-    compare(farRadius, nearRadius, "antipodal free face m", 8 * epsilon * nearRadius);
+    const auto reference = world::measureSurfaceReference(view);
+    if (!reference) {
+        throw std::runtime_error(reference.error());
+    }
+    const auto center = reference->centerOfMassMeters;
+    const double nearRadius = boundary(view, center, direction);
+    const double farRadius = boundary(view, center, scaleVector(direction, -1));
     // At two shells the outer shell extends inward past half of this radius.
     const std::array planets{&seedZero, &regular, &seedFortyThree};
     for (const double depth : {1., 2 * nearRadius / 3}) {
         std::array<double, 3> front{};
         for (const double side : {1., -1.}) {
             const double radius = side > 0 ? nearRadius : farRadius;
-            const auto position = world::scaleVector(direction, side * (radius - depth));
+            const auto position = addVectors(center, scaleVector(direction, side * (radius - depth)));
+            const auto measured = world::readRadialDepth(view, *reference, position);
+            require(measured && *measured, "S08 missing radial depth at an occupied point");
+            compare(**measured, depth, "S08 probe depth m", 32 * epsilon * radius);
             const auto point = sample(control, position);
             const auto layer = control.layerByPoint.at(point);
             const bool exposed = depth == 1;
             if (exposed) {
                 require(layer + 1 == control.shellCount &&
-                            sample(control, world::scaleVector(direction, side * radius)) == point,
+                            sample(control, addVectors(center, scaleVector(direction, side * radius))) == point,
                         "probe missed the exposed outer tetrahedron");
             } else {
                 require(layer + 1 < control.shellCount, "internal probe missed the buried layer");

@@ -208,6 +208,7 @@ int runMotionMaterialTests() {
     checkPhaseBoundary(failures, laws);
     checkRejections(failures, laws);
     checkIsentropicVolumes(failures);
+    checkIsentropicVertices(failures);
     return failures;
 }
 } // namespace derivean::simulation::test
