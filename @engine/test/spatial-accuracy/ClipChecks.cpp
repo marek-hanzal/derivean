@@ -160,6 +160,11 @@ void checkClosedSupport() {
         }
         compareMoments(touch, {}, std::format("closed control {}", index));
     }
+    constexpr SpaceBox interiorPoint{{0.25, 0.25, 0.25}, {0.25, 0.25, 0.25}};
+    const auto point = read(unitTetrahedron, interiorPoint);
+    require(point.vertices.size() == 1 && point.vertices.front().positionMeters == interiorPoint.lowerMeters,
+            "an interior point box must retain that point once");
+    compareMoments(point, {}, "interior point box");
     SpaceBox nearMiss = boxes[2];
     nearMiss.lowerMeters.coordinateZ = std::nextafter(0.5, 1.0);
     const auto empty = read(unitTetrahedron, nearMiss);
@@ -177,6 +182,31 @@ void checkClosedSupport() {
             "m^4");
     compare(narrow.secondMomentMetersToFifth[0].coordinateX, thickness * thickness * thickness / 3, 0,
             "thin box XX second moment", "m^5");
+}
+
+void checkInvalidInput() {
+    // All four corners lie in z=x+y. The edges are large enough for a
+    // binary64 determinant to encounter overflowing intermediate products.
+    constexpr double edge = 0x1p342;
+    constexpr MaterialVolume coplanar{{Vector3Double{}, {edge, 0, edge}, {0, edge, edge}, {edge, edge, 2 * edge}}};
+    require(!world::intersectVolumeMomentsExact(coplanar, unitBox, {}).has_value(),
+            "a coplanar tetrahedron must be rejected even when determinant products overflow binary64");
+    require(!world::intersectVolumeMomentsExact(MaterialVolume{}, unitBox, {}).has_value(),
+            "four coincident zero corners must be rejected");
+    constexpr SpaceBox inverted{{1, 0, 0}, {0, 1, 1}};
+    require(!world::intersectVolumeMomentsExact(unitTetrahedron, inverted, {}).has_value(),
+            "a box with an inverted axis must be rejected");
+}
+
+void checkUnrepresentableVolume() {
+    // Each axis is finite and nonzero. Their product underflows in binary64.
+    constexpr double width = 0x1p-400;
+    constexpr SpaceBox tiny{{}, {width, width, width}};
+    const auto exact = world::intersectVolumeMomentsExact(unitTetrahedron, tiny, {});
+    require(exact.has_value() && exact->vertices.size() == 8 && exact->moments.volumeCubicMeters > 0,
+            "positive 2^-1200 m^3 support must survive the exact path");
+    require(!world::intersectVolumeMoments(unitTetrahedron, tiny, {}).has_value(),
+            "a positive volume that rounds to zero must be unavailable in the rounded result");
 }
 
 void checkRationalVertices() {
@@ -208,8 +238,10 @@ bool checkSpatialClipping() try {
     checkPartitions();
     checkClosedSupport();
     checkRationalVertices();
-    std::puts(
-        "clipping: analytic moments, 100 slices, planetary frame, closed support and rational vertex bounds passed");
+    checkUnrepresentableVolume();
+    checkInvalidInput();
+    std::puts("clipping: analytic moments, 100 slices, planetary frame, closed support, rational bounds and underflow "
+              "passed");
     return true;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "clipping control: %s\n", error.what());

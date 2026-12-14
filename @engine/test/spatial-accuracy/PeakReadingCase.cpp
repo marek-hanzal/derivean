@@ -16,7 +16,7 @@ world::SpaceBox peakBox(double left, double right, world::Vector3Double translat
 }
 
 world::SpatialLayout peakLayout(double cellWidthMeters, world::Vector3Double translation) {
-    return {world::planetBox({{-1, -1, -1}, {2, 2, 2}}, translation), cellWidthMeters, 4096};
+    return {world::planetBox({{-1, -1, -1}, {2, 2, 2}}, translation), cellWidthMeters, 8192};
 }
 
 std::vector<world::MaterialPointInput> peakInputs(double peakMeters, world::Vector3Double translation) {
