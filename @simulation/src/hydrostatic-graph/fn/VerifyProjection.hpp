@@ -8,12 +8,12 @@
 namespace derivean::simulation::hydrostatic::binding {
 [[nodiscard]] std::string shellLocation(const RadialShell& shell);
 
-// The source state is evaluated with shell kilograms at the local pressure. Its mass share
-// fixes component and phase amounts. Each projection supplies its own rule for the stored joules.
+// Source kilograms are the full shell in S06 and the actual tetrahedron after S07 relaxation.
+// Each projection supplies the corresponding mass share and prescribed stored joules.
 [[nodiscard]] std::string compareRecoveredPoint(const world::MaterialFields& fields,
                                                 const world::PointProperties& properties,
                                                 const thermodynamics::ThermodynamicState& actual,
-                                                const RadialShell& shell,
+                                                std::span<const world::ComponentMass> sourceComponents,
                                                 const thermodynamics::ThermodynamicState& expected, double share,
                                                 double expectedEnergyJoules);
 
