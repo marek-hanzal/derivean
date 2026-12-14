@@ -16,7 +16,7 @@ Use the [S04 component laws](thermodynamics.md), including the compressed
 [iron](iron.md) correction, the [silicate](forsterite.md) phase envelope and
 their occupied-volume checks. Use current extensive inputs
 on every trial. Initial entropy, radial position and the previous result
-supply no material property, including after restoration.
+supply no material property. Only [initialization](motion-state-volume.md) prescribes entropy.
 
 The [accelerated iteration](../@simulation/src/motion-material/fn/MaterialEquilibrium.cpp)
 solves the same two [mixture balances](mixture.md#recovering-pressure-and-temperature).
