@@ -3,6 +3,7 @@
 #include "matter-section/fn/ExactPlaneGeometry.hpp"
 #include "motion-contact/fn/ClosedContacts.hpp"
 #include "motion-contact/fn/ConstrainMotionPredictor.hpp"
+#include "motion-contact/fn/SlidingTurn.hpp"
 #include "planet-motion-force/fn/MotionForces.hpp"
 #include "planet-motion-mesh/fn/ConnectMotion.hpp"
 #include <algorithm>
@@ -51,7 +52,7 @@ std::optional<SlidingSurface> slidingSurface(const MotionStage& start, const Con
             computeDotProduct(resolution, Vector3Double{std::abs(normal.coordinateX), std::abs(normal.coordinateY),
                                                         std::abs(normal.coordinateZ)});
     }
-    bool sliding = false;
+    Vector3Double slip{};
     for (const auto& row : patch.rows) {
         if (std::abs(normalRate(patch.contact, row, mesh.velocities)) > uncertainty) {
             return std::nullopt;
@@ -65,9 +66,16 @@ std::optional<SlidingSurface> slidingSurface(const MotionStage& start, const Con
                 relative = addVectors(relative, scaleVector(subtractVectors(velocity, reference), weight));
             }
         }
-        sliding |= computeVectorLength(projectOntoTangentPlane(relative, surface.normal)) > uncertainty;
+        const auto projected = projectOntoTangentPlane(relative, surface.normal);
+        if (computeVectorLength(projected) > computeVectorLength(slip)) {
+            slip = projected;
+        }
     }
-    return sliding ? std::optional{surface} : std::nullopt;
+    if (computeVectorLength(slip) <= uncertainty) {
+        return std::nullopt;
+    }
+    surface.turn = slidingTurn(start, surface, slip, uncertainty);
+    return surface;
 }
 
 } // namespace
@@ -86,6 +94,10 @@ bool completeSlidingStage(const MotionStage& stage) {
 // Project only the normal drift in the local P1 mass metric.
 void projectDrift(const SlidingSurface& surface, std::span<const double> masses, ContactConstraint& drift) {
     const auto normal = surface.normal;
+    if (surface.turn) {
+        projectTurningDrift(surface, {masses[surface.owners[0]], masses[surface.owners[1]]}, drift, false);
+        return;
+    }
     const auto reference = drift.front().front();
     std::array<double, 2> sums{};
     double numerator = 0, denominator = 0;

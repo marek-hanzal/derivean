@@ -1,6 +1,7 @@
 #include "motion-contact/fn/ProjectSlidingDrift.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "motion-contact/fn/SlidingSurfaces.hpp"
+#include "motion-contact/fn/SlidingTurn.hpp"
 #include <limits>
 
 namespace derivean::simulation::motion {
@@ -38,6 +39,17 @@ double product(const Pair& first, const Pair& second, const Masses& masses) {
 // Admissible variations have zero mean on EACH element and one common normal speed
 // on all six face corners. Each opposite corner then needs minus three times that speed.
 Pair admissible(const SlidingSurface& surface, const Masses& masses, const Pair& mode) {
+    if (surface.turn) {
+        auto direction = mode;
+        for (auto& side : direction) {
+            const auto mean = scaleVector(sum(side), 0.25);
+            for (auto& corner : side) {
+                corner = subtractVectors(corner, mean);
+            }
+        }
+        projectTurningDrift(surface, masses, direction, true);
+        return direction;
+    }
     Pair result;
     double numerator = 0;
     for (std::size_t side = 0; side < 2; ++side) {

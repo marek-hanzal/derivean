@@ -14,7 +14,7 @@ using Rows = std::vector<ContactConstraint>;
 constexpr MotionContact localPair{0, 0, 1, {}, {}};
 
 std::expected<Rows, MotionError> overlap(const SlidingSurface& surface, std::span<const world::MaterialVolume> extents,
-                                         const ContactConstraint& drift, double seconds) {
+                                         const ContactConstraint& drift, double seconds, Vector3Double& actual) {
     std::array pair{extents[surface.owners[0]], extents[surface.owners[1]]};
     for (std::size_t side = 0; side < 2; ++side) {
         for (std::size_t corner = 0; corner < 4; ++corner) {
@@ -27,16 +27,18 @@ std::expected<Rows, MotionError> overlap(const SlidingSurface& surface, std::spa
     }
     const auto support = world::moving::touchingFeature(pair[0], pair[1]);
     Rows result;
-    if (!support || support->unitNormalFromFirst != surface.normal ||
+    if (!support || computeDotProduct(support->unitNormalFromFirst, surface.normal) <= 0 ||
         world::twiceContactAreaVector(support->polygonMeters) == world::ExactPosition{}) {
         return result;
     }
+    actual = support->unitNormalFromFirst;
     for (const auto& site : support->polygonMeters) {
         auto loads = contactLoads(pair, pair, localPair, site, *support);
         if (!loads) {
             return std::unexpected(loads.error());
         }
-        if (!*loads) {
+        if (!*loads || (**loads)[0][surface.oppositeCorners[0]] != Vector3Double{} ||
+            (**loads)[1][surface.oppositeCorners[1]] != Vector3Double{}) {
             return Rows{};
         }
         result.push_back(**loads);
@@ -72,8 +74,10 @@ double storageSpeed(const ContactConstraint& velocities, Vector3Double normal) {
 std::expected<std::optional<Vector3Double>, MotionError> slidingImpulse(
     const SlidingSurface& surface, std::span<const world::MaterialVolume> extents, std::span<const double> masses,
     double durationSeconds, const ContactConstraint& drift, ContactConstraint& velocities) {
-    auto center = overlap(surface, extents, drift, 0.5 * durationSeconds);
-    auto end = overlap(surface, extents, drift, durationSeconds);
+    auto halfway = surface;
+    Vector3Double endNormal;
+    auto center = overlap(surface, extents, drift, 0.5 * durationSeconds, halfway.normal);
+    auto end = overlap(surface, extents, drift, durationSeconds, endNormal);
     if (!center || !end) {
         return std::unexpected(!center ? center.error() : end.error());
     }
@@ -90,9 +94,9 @@ std::expected<std::optional<Vector3Double>, MotionError> slidingImpulse(
     std::vector<double> impulses(center->size());
     Rows responses;
     for (const auto& row : *center) {
-        responses.push_back(response(surface, masses, row));
+        responses.push_back(response(halfway, masses, row));
     }
-    const auto outward = storageSpeed(velocities, surface.normal);
+    const auto outward = storageSpeed(velocities, endNormal);
     for (unsigned iteration = 0; iteration < 128; ++iteration) {
         bool changed = false;
         for (const auto& check : *end) {
@@ -129,7 +133,7 @@ std::expected<std::optional<Vector3Double>, MotionError> slidingImpulse(
             for (auto impulse : impulses) {
                 total += impulse;
             }
-            return scaleVector(surface.normal, total);
+            return scaleVector(halfway.normal, total);
         }
     }
     return std::nullopt;
