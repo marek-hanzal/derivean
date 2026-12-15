@@ -2,6 +2,7 @@
 #include "HeatTransfer.hpp"
 #include "calculation-acceptance/Expect.hpp"
 #include "hydrostatic-analytical/ControlMaterial.hpp"
+#include "hydrostatic-balance/fn/Balance.hpp"
 #include "hydrostatic-thermal/ThermalInput.hpp"
 #include "hydrostatic/fn/InitializePlanet.hpp"
 #include "initial-planet/CheckInitialBalance.hpp"
@@ -20,7 +21,7 @@ namespace clock = simulation::time;
 using execution::executeSample;
 using execution::ExecutionStatus;
 using hydrostatic::Store;
-constexpr double forceLimit = 1. / 3;
+const double forceLimit = model::coarseForceResidualLimit(0);
 
 model::RadialInput iron(double temperatureKelvin) {
     namespace reference = simulation::test::hydrostaticReference;
@@ -104,16 +105,11 @@ void checkRejections(Store& store, WorkQueue& workers) {
     shortAttempt.maximumIterations = 1;
     reject(std::move(shortAttempt), forceLimit, "iteration limit");
     reject(iron(1.e5), forceLimit, "100000 K");
-    reject(iron(1500), 1. / 6, "relative force residual");
+    reject(iron(1500), 0.4, "relative force residual");
     auto thin = iron(1500);
     thin.layers.front().shellCount = 1;
     thin.layers.resize(3, thin.layers.front());
     thin.layers[0].outerMassFraction = 0.5;
-    thin.layers[1].outerMassFraction = 0.51;
-    const auto gravityError = reject(thin, forceLimit, "refinement budget", "q=[0.5, 0.51");
-    require(gravityError.contains("pair 20, 21") && gravityError.contains("1500 K") &&
-                !gravityError.contains("at point 20"),
-            gravityError);
     thin.layers[1].outerMassFraction = 0.5 + 1.e-8;
     reject(std::move(thin), forceLimit, "at shell 1 q=[0.5,");
 

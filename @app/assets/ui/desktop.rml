@@ -64,13 +64,7 @@
                     <button id="iron">Iron</button><button id="temperature">Temperature</button>
                     <button id="pressure">Pressure</button><button id="density">Density</button>
                     <button id="liquid">Liquid</button><button id="gravity">Mean gravity</button>
-                </div>
-                <div class="caption">Acceleration and velocity</div>
-                <div class="line pair">
-                    <button id="pressureAcceleration">Pressure</button><button id="gravityAcceleration">Gravity</button>
-                </div>
-                <div class="line pair">
-                    <button id="resultantAcceleration">Net acceleration</button><button id="speed">Speed</button>
+                    <button id="speed">Speed</button>
                 </div>
             </div>
             <div id="depthControls">
@@ -81,7 +75,7 @@
             <div id="readings"></div>
             <div class="group">
                 <div class="caption">Processes</div>
-                <div class="note">Pressure and self-gravity move the material. No cooling yet.</div>
+                <div class="note">Thermodynamics and self-gravity active. Deep Time v6 foundation.</div>
             </div>
             <div id="runDetails"></div>
         </div>

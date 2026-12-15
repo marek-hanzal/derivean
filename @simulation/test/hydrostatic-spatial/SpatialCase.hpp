@@ -1,9 +1,10 @@
 #pragma once
-#include "gravity-spheres/SphereChecks.hpp"
+#include "gravity/SphereFixture.hpp"
 #include "hydrostatic-analytical/ControlSolution.hpp"
 #include "hydrostatic-geometry/fn/HydrostaticGeometry.hpp"
 #include "hydrostatic-material/fn/Material.hpp"
 #include "hydrostatic-thermal/ThermalInput.hpp"
+#include "matter-query/fn/ReadMatter.hpp"
 
 namespace derivean::simulation::test::hydrostaticSpatial {
 using gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared;

@@ -1,7 +1,7 @@
 #pragma once
 #include "calculation-graph/fn/CompileGraph.hpp"
 #include "gravity-graph/fn/GravityGraph.hpp"
-#include "gravity-spheres/GravitySpheres.hpp"
+#include "gravity/SphereFixture.hpp"
 #include "interval/fn/Intervals.hpp"
 #include "sample-time/schema/SampleTime.hpp"
 #include <limits>

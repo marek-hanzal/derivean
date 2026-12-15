@@ -1,5 +1,6 @@
 #include "initial-equilibrium/fn/Project.hpp"
 #include "hydrostatic-geometry/constant/LayerVolumeTolerance.hpp"
+#include "hydrostatic-geometry/fn/BoundingLayout.hpp"
 #include "hydrostatic-geometry/fn/HydrostaticGeometry.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter/fn/MaterialTotals.hpp"
@@ -16,18 +17,20 @@ std::expected<void, std::string> distribute(Solution& result, std::span<const Co
     auto& geometry = result.geometry;
     const auto faces = geometry.points.size() / (3 * columns.size() - 2);
     result.pressurePascalsByPoint.reserve(geometry.points.size());
+    result.occupied.reserve(columns.size());
     std::size_t point = 0;
     for (std::size_t layer = 0; layer < columns.size(); ++layer) {
         const auto& column = columns[layer];
         const auto& shell = result.radial.shells[layer];
         const double prescribedKilograms = world::componentMassKilograms(shell.components);
         std::vector<world::CompensatedSum> componentSums(shell.components.size());
-        world::CompensatedSum energy, magnitude;
+        world::CompensatedSum occupiedVolume, energy, magnitude;
         for (std::size_t face = 0; face < faces; ++face) {
             for (std::size_t part = layer == 0 ? 2 : 0; part < 3; ++part, ++point) {
                 auto& input = geometry.points[point];
-                const double kilograms =
-                    materialVolumeCubicMeters(input.extent) * column.densityKilogramsPerCubicMeter[part];
+                const double volume = materialVolumeCubicMeters(input.extent);
+                accumulate(occupiedVolume, volume);
+                const double kilograms = volume * column.densityKilogramsPerCubicMeter[part];
                 const double fraction = kilograms / prescribedKilograms;
                 for (std::size_t index = 0; index < shell.components.size(); ++index) {
                     auto& component = input.components[index];
@@ -60,6 +63,7 @@ std::expected<void, std::string> distribute(Solution& result, std::span<const Co
             return std::unexpected(std::format("Initial shell {} received {} J, expected {} J", layer, combined(energy),
                                                shell.internalEnergyJoules));
         }
+        result.occupied.push_back({combined(occupiedVolume), combined(energy)});
     }
     return {};
 }
@@ -76,6 +80,16 @@ std::expected<Solution, std::string> project(hydrostatic::RadialSolution radial,
     if (!geometry) {
         return std::unexpected(std::move(geometry.error().reason));
     }
+    std::vector<world::MaterialVolume> volumes;
+    volumes.reserve(geometry->points.size());
+    for (const auto& point : geometry->points) {
+        volumes.push_back(point.extent);
+    }
+    auto layout = hydrostatic::boundingSpatialLayout(volumes, emptyMarginMeters);
+    if (!layout) {
+        return std::unexpected(std::move(layout.error()));
+    }
+    geometry->layout = *layout;
     Solution result{std::move(radial), std::move(*geometry), {}, {}};
     if (auto distributed = distribute(result, columns); !distributed) {
         return std::unexpected(std::move(distributed.error()));

@@ -81,7 +81,9 @@ void replacePaused(Store& store, WorkQueue& queue, const GravityFrame& original)
 // Numerical range only. The initial system fits, then its mutual binding exceeds the remaining
 // range even at the largest possible separation. See docs/gravity-graph.md for the bounds.
 void checkEnergyOverflow(const clock::SampleTime& time, WorkQueue& queue) {
-    constexpr double lengthMeters = 2.29e62;
+    // Equivalent-sphere self energy of a right tetrahedron (V = L^3/6) is -0.6 * (8*pi)^(1/3) ~ -1.7575 Gm^2/L.
+    // Pick L so two separated spheres (~3.558 Gm^2/L) fit in binary64 while moving closer (~3.915 Gm^2/L) overflows.
+    constexpr double lengthMeters = 2.22e62;
     constexpr double baseMeters = 16 * lengthMeters;
     constexpr double limitMeters = 20 * lengthMeters;
     constexpr world::SpatialLayout layout{
@@ -105,7 +107,7 @@ void checkEnergyOverflow(const clock::SampleTime& time, WorkQueue& queue) {
         simulation::gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared * massKilograms /
         lengthMeters * massKilograms;
     const double limit = std::numeric_limits<double>::max() / energyScaleJoules;
-    require(2 * 1.57 + 1.0 / 20 < limit && limit < 2 * 1.53 + 1 / std::sqrt(18.0),
+    require(3.56 < limit && limit < 3.91,
             std::format("Energy range for {} kg and {} m must straddle the binary64 limit of {} Gm²/L", massKilograms,
                         lengthMeters, limit));
     for (auto& corner : points.back().extent.cornersMeters) {

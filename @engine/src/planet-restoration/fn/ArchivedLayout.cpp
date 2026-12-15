@@ -1,9 +1,8 @@
 #include "planet-restoration/fn/ArchivedLayout.hpp"
+#include "hydrostatic-geometry/fn/BoundingLayout.hpp"
 #include "hydrostatic-geometry/fn/ShellSurface.hpp"
-#include "planet-motion/fn/MotionLayout.hpp"
 #include "planet-restoration/fn/PartitionedSupports.hpp"
 #include "planet-run/constant/InitialPointCount.hpp"
-#include "planet-run/fn/PlanetDerivation.hpp"
 #include <algorithm>
 #include <array>
 #include <format>
@@ -77,14 +76,14 @@ std::expected<world::SpatialLayout, std::string> archivedLayout(const world::Mat
             return std::unexpected(std::format("Invalid S09 layer {} reference at point {}", layers[owner], owner));
         }
     }
-    const auto maximumPoints = planetRun::planetRefinementLimits(initialPointCount).matter.maximumResultPoints;
+    const auto maximumPoints = initialPointCount <= planetRun::initialPointCounts.back() ? 4 * initialPointCount : 0;
     if (fields.extents.size() < initialPointCount || fields.extents.size() > maximumPoints ||
         (fields.revision == 1 && fields.extents.size() != initialPointCount)) {
         return std::unexpected(std::format("Planet has {} actual tetrahedra for {} initial supports",
                                            fields.extents.size(), initialPointCount));
     }
     // S06 emits one central tetrahedron and three per outer shell for each face. S09e retains
-    // the first child at the original index. These labels survive motion even across radial bands.
+    // the first child at the original index.
     const std::size_t faceCount = initialPointCount / supportsPerFace;
     for (std::size_t owner = 0; owner < initialPointCount; ++owner) {
         const auto expected = (owner / faceCount + 2) / 3;
@@ -100,9 +99,9 @@ std::expected<world::SpatialLayout, std::string> archivedLayout(const world::Mat
     } else if (auto valid = checkPartition(fields, layers, initialPointCount); !valid) {
         return std::unexpected(std::move(valid.error()));
     }
-    auto layout = simulation::motion::motionLayout(fields.extents);
+    auto layout = simulation::hydrostatic::boundingSpatialLayout(fields.extents);
     if (!layout) {
-        return std::unexpected(std::move(layout.error().reason));
+        return std::unexpected(std::move(layout.error()));
     }
     return *layout;
 }

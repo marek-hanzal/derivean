@@ -13,8 +13,9 @@ namespace {
 void checkFirstFlightFromMap(PlanetControl& planet) {
     using engine::test::require;
     planet.leaveLocalTerrain();
-    // The +X face of the 200-volume control is broad and tilted relative to radial up.
-    planet.setView({.longitudeRadians = 0}).value();
+    // A slightly offset +X face of the 200-volume control is broad and tilted relative to radial up
+    // while clearing the y = 0 icosahedral edge.
+    planet.setView({.longitudeRadians = 0.01}).value();
     flightMap::submit(planet);
     planet.pick(0.5, 0.5).value();
     planet.enterLocalTerrain().value();

@@ -13,8 +13,6 @@ namespace derivean::engine::planetView {
 Source::Source(const planetRun::Snapshot& snapshot)
     : Source(snapshot.sample ? snapshot.sample->matter : nullptr, snapshot.material, snapshot.mechanics,
              snapshot.reference) {
-    unboundMotion = snapshot.motion && !snapshot.hasBoundMotion();
-    report = unboundMotion ? nullptr : snapshot.motion.get();
     identity = snapshot.runIdentity;
 }
 
@@ -40,12 +38,6 @@ std::expected<void, std::string> validateSource(const Source& source) {
     if (source.hasUnboundMaterial() || (!source.material.empty() && source.material.size() != count)) {
         return std::unexpected("missing or unrelated thermodynamic measurements");
     }
-    if (source.hasUnboundMotion()) {
-        return std::unexpected("planet motion does not belong to this committed sample");
-    }
-    if (source.motion() && source.motion()->acceleration.size() != count) {
-        return std::unexpected("planet motion needs one acceleration per committed volume");
-    }
     return {};
 }
 
@@ -62,9 +54,6 @@ Scale scaleFor(Layer layer) {
     case Layer::liquid:
         return {layer, 0, 100, "%"};
     case Layer::gravity:
-    case Layer::pressureAcceleration:
-    case Layer::gravityAcceleration:
-    case Layer::resultantAcceleration:
         return {layer, 0, 10, "m/s²"};
     case Layer::speed:
         return {layer, 0, 1000, "m/s"};
@@ -100,18 +89,6 @@ double pointValue(const Source& source, std::size_t point, Layer layer) {
         const auto velocity =
             world::pointProperties(*source.matter->fields, static_cast<std::uint32_t>(point)).velocityMetersPerSecond;
         return std::hypot(velocity.coordinateX, velocity.coordinateY, velocity.coordinateZ);
-    }
-    case Layer::pressureAcceleration:
-    case Layer::gravityAcceleration:
-    case Layer::resultantAcceleration: {
-        if (!source.motion()) {
-            throw std::invalid_argument("no endpoint acceleration for this section");
-        }
-        const auto& acceleration = source.motion()->acceleration.at(point);
-        const auto vector = layer == Layer::pressureAcceleration  ? acceleration.pressureMetersPerSecondSquared
-                            : layer == Layer::gravityAcceleration ? acceleration.gravityMetersPerSecondSquared
-                                                                  : resultantAcceleration(acceleration);
-        return std::hypot(vector.coordinateX, vector.coordinateY, vector.coordinateZ);
     }
     }
     throw std::invalid_argument("unknown planet layer");

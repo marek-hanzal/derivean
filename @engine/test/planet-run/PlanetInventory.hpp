@@ -8,7 +8,6 @@ void compareInventory(const planetRun::Snapshot& snapshot, const planetRun::Snap
                       std::uint64_t revision);
 void checkInitialMaterial(const world::MaterialFields& fields, const planetRun::MaterialColumn::States& initial,
                           const planetRun::MaterialColumn::States& instant);
-void checkMotionDiagnostics(const planetRun::Snapshot& source);
 void checkForeignColumns(const planetRun::Snapshot& snapshot, const planetRun::Snapshot& foreign,
                          const planetRun::Snapshot& successor);
 void printInventory(const planetRun::Snapshot& snapshot, planetRun::Configuration configuration);

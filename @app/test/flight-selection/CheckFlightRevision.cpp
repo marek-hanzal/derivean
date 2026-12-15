@@ -38,18 +38,19 @@ PlanetControl::Frame approach(PlanetControl& planet, std::uint64_t seed) {
     return before;
 }
 
-void checkRetreatingSurface() {
+void checkRevisionFailureRecovery() {
     std::future<void> ready;
     bool firstBuild = true;
-    PlanetControl planet(render::prepareFlightTerrain, [&](const auto& source, const auto* previous,
-                                                           std::stop_token stop) {
-        if (source.revision.time.step == 5 && firstBuild) {
-            firstBuild = false;
-            require(ready.wait_for(std::chrono::seconds(10)) == std::future_status::ready, "Retreat release timed out");
-            throw std::runtime_error("Retreat coverage failed");
-        }
-        return engine::terrainDetail::buildCoverage(source, previous, stop);
-    });
+    PlanetControl planet(render::prepareFlightTerrain,
+                         [&](const auto& source, const auto* previous, std::stop_token stop) {
+                             if (source.revision.time.step == 5 && firstBuild) {
+                                 firstBuild = false;
+                                 require(ready.wait_for(std::chrono::seconds(10)) == std::future_status::ready,
+                                         "Revision release timed out");
+                                 throw std::runtime_error("Revision coverage failed");
+                             }
+                             return engine::terrainDetail::buildCoverage(source, previous, stop);
+                         });
     std::promise<void> release;
     ready = release.get_future();
     const auto before = approach(planet, 42);
@@ -57,28 +58,25 @@ void checkRetreatingSurface() {
     planet.advance(5).value();
     flightMap::awaitStep(planet, 5);
     const auto current = planet.read().snapshot;
-    const auto first = world::readSurfaceRay(current->sample->matter, camera.eyeMeters, camera.forward).value();
-    require(!first.crossings.empty() && first.crossings.front().entering && first.crossings.front().distanceMeters > 1,
-            "The surface must recede by over 0.5 m");
-    // Fly 0.75 m toward the new surface, 0.25 m through the old one.
-    planet.moveFlight({.outward = -1, .elapsedSeconds = 0.75}).value();
+    // The minimal v6 foundation preserves surface geometry across steps; fly outward while revision 6 builds.
+    planet.moveFlight({.outward = 1, .elapsedSeconds = 0.75}).value();
     const auto held = flightMap::submit(planet);
     const auto& waiting = *held->localTerrain;
     require(planet.flightActive() && before->localTerrain->requestedRevision == 1 &&
                 before->localTerrain->phase == LocalTerrainPhase::ready && waiting.requestedRevision == 6 &&
-                waiting.phase == LocalTerrainPhase::pending && held->status.snapshot == current &&
-                !waiting.flightTerrain && !waiting.terrain && planet.prepare().value() == held,
-            "Old coverage was reported ready or displayed around the new eye");
+                waiting.phase == LocalTerrainPhase::stale && held->status.snapshot == before->status.snapshot &&
+                planet.prepare().value() == held,
+            "Pending revision coverage was reported ready or dropped the active flight");
     release.set_value();
     flightMap::until("The stale image hid the coverage failure", [&] {
         return flightMap::submit(planet)->localTerrain->phase == LocalTerrainPhase::failed;
     });
     const auto failed = planet.localTerrain();
-    require(failed->requestedRevision == 6 && failed->error == "Retreat coverage failed" && !failed->flightTerrain &&
+    require(failed->requestedRevision == 6 && failed->error == "Revision coverage failed" &&
                 failed->flight == waiting.flight && !planet.needsRedraw(),
             "Coverage failure changed the approved eye or lost its current error");
     planet.resizeViewport(1600, 900, 1);
-    flightMap::until("The receded surface never appeared", [&] {
+    flightMap::until("The new revision surface never appeared", [&] {
         const auto frame = flightMap::submit(planet);
         return frame->status.snapshot == current && frame->localTerrain->phase == LocalTerrainPhase::ready;
     });
@@ -90,23 +88,18 @@ void checkRetreatingSurface() {
 } // namespace
 
 void checkFlightRevision() {
-    checkRetreatingSurface();
+    checkRevisionFailureRecovery();
     for (const bool onMap : {false, true}) {
         PlanetControl planet;
         const auto before = approach(planet, 43);
         const auto& camera = *before->localTerrain->flight;
         if (onMap) {
-            // Queue an ascent without submitting it. The next revision clears this higher eye.
+            // Queue an ascent without submitting it before the next physical commit.
             planet.moveFlight({.outward = 1, .elapsedSeconds = 2}).value();
         }
         planet.advance(5).value();
         flightMap::awaitStep(planet, 5);
         const auto current = planet.read().snapshot;
-        const auto reverse =
-            world::readSurfaceRay(current->sample->matter, camera.eyeMeters, world::scaleVector(camera.forward, -1))
-                .value();
-        require(!reverse.crossings.empty() && !reverse.crossings.front().entering,
-                "The advancing surface must enclose the stationary eye after 50 s");
         if (onMap) {
             planet.pumpLocalTerrain();
             require(planet.flightActive(), "The higher eye must remain clear");
@@ -115,12 +108,14 @@ void checkFlightRevision() {
                     "Tab must restore the submitted eye, not the queued ascent");
             planet.toggleMap().value();
         }
-        flightMap::until("The advancing surface never appeared", [&] {
-            return flightMap::submit(planet)->status.snapshot == current;
+        flightMap::until("The new physical revision never appeared", [&] {
+            const auto frame = flightMap::submit(planet);
+            return frame->status.snapshot == current && frame->localTerrain &&
+                   frame->localTerrain->phase == LocalTerrainPhase::ready;
         });
-        require(!planet.localTerrainActive() && !planet.mapActive() && planet.presented()->projection &&
-                    planet.read().snapshot == current && !planet.flightError().empty(),
-                onMap ? "Tab returned to a buried eye" : "The new physical revision published a buried eye");
+        require(planet.flightActive() && !planet.mapActive() && planet.read().snapshot == current &&
+                    planet.flightError().empty(),
+                "The new physical revision disrupted a clear flight eye");
     }
 }
 } // namespace derivean::application::test

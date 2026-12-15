@@ -1,5 +1,3 @@
-#include "CheckPlanetDerivation.hpp"
-#include "CheckPlanetRefinement.hpp"
 #include "CheckPlanetRun.hpp"
 #include "CheckStepInputs.hpp"
 #include "PlanetInventory.hpp"
@@ -43,8 +41,8 @@ PlanetHistory runRoute(Configuration configuration, std::initializer_list<std::u
         const auto& snapshot = *history.at(index);
         require(snapshot.runIdentity == initial.runIdentity, "worker switched planets during a jump");
         checkTime(snapshot.sample->time, index, configuration.stepCount);
-        require(snapshot.sample->matter->fields->revision == index + 1 && snapshot.motion &&
-                    (index == 0 ? !snapshot.lastInterval : snapshot.lastInterval && snapshot.motion->substeps),
+        require(snapshot.sample->matter->fields->revision == index + 1 &&
+                    (index == 0 ? !snapshot.lastInterval : snapshot.lastInterval.has_value()),
                 "history lost a committed interval or revision");
         if (!reference.empty()) {
             compareInventory(snapshot, *reference.at(index), configuration.surfaceRefinements, index + 1);
@@ -98,11 +96,10 @@ void checkDaySecond(const PlanetHistory& history) {
         const auto& receipt = current.snapshot->lastInterval;
         require(receipt && receipt->before.time == previous->sample->time &&
                     receipt->after.time == current.snapshot->sample->time &&
-                    receipt->after.revision == count + tick + 1 && current.snapshot->motion &&
-                    current.snapshot->motion->elapsedSeconds == 1. / 128,
+                    receipt->after.revision == count + tick + 1,
                 std::format("Day Time lost interval {} of 128", tick));
     }
-    std::puts("S10 | seed 42, 200 initial owners, 128 moving Day Time intervals of 1/128 s PASS");
+    std::puts("v6 | seed 42, 200 initial owners, 128 Day Time intervals of 1/128 s PASS");
 }
 
 void compareYearZero(const PlanetHistory& history, Configuration configuration) {
@@ -119,7 +116,6 @@ bool checkPlanetHistory() try {
     constexpr Configuration direct{.targetStep = 5};
     const auto reference = runRoute(direct, {});
     compareYearZero(reference, direct);
-    checkPlanetRefinement(*reference.front(), *reference.at(1));
     const auto prepared = simulation::time::prepareDeepTimeSample(reference.front()->sample->time).value();
     WorkQueue oneWorker{1};
     const auto replay = checked(PlanetModel::advance(*reference.front(), prepared, oneWorker));
@@ -145,7 +141,6 @@ bool checkPlanetHistory() try {
     compareYearZero(unmixed, quiet);
     runRoute({.seed = 43, .stepCount = quiet.stepCount, .mixingAmplitude = 0}, {5}, unmixed);
     const auto coarse = runRoute({.surfaceRefinements = 0, .targetStep = 2}, {1, 2});
-    checkPlanetDerivation(*coarse.front());
     checkDaySecond(coarse);
     const auto otherCoarse = runRoute({.seed = 43, .surfaceRefinements = 0, .targetStep = 5}, {});
     for (unsigned step : {2, 5}) {

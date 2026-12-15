@@ -16,7 +16,7 @@ using engine::test::terrainChecks::checked;
 
 void checkRidgeReturn(const engine::planetRun::Snapshot& snapshot, const engine::camera::FlightView& player,
                       const engine::camera::FlightView& targeted, world::Vector3Double normal) {
-    // Parallel map rays on the same +X face, 3.08 km and 33.19 km from the nearest edge.
+    // Parallel map rays on the same +X/+Y face, ~2.8 km and ~47 km from the y = 0 ridge.
     const auto arrive = [&](const engine::camera::FlightView& view, double lateralMeters) {
         const engine::voxelView::Ray ray{{7'000'000, lateralMeters, 0}, {}, {-1, 0, 0}, 2'000'000};
         const auto target =
@@ -26,10 +26,10 @@ void checkRidgeReturn(const engine::planetRun::Snapshot& snapshot, const engine:
                 "map arrival aim [unit chord]", 2e-15);
         return arrival;
     };
-    require(!arrive(targeted, 0).horizon, "Targeted flight acquired a player horizon");
-    const auto edge = arrive(player, -28'000);
+    require(!arrive(targeted, 50'000).horizon, "Targeted flight acquired a player horizon");
+    const auto edge = arrive(player, 3'000);
     require(!edge.horizon, "The ridge must use radial up");
-    const auto returned = arrive(edge, 0);
+    const auto returned = arrive(edge, 50'000);
     require(returned.horizon && returned.horizon->normal == normal, "Ridge visit permanently lost the player horizon");
     auto flight = engine::camera::flightState(returned);
     for (unsigned step = 0; step < 8; ++step) {
@@ -45,8 +45,9 @@ void checkFlightAim() {
     PlanetControl planet;
     planet.start({42, 0, 16, 0}).value();
     flightMap::awaitStep(planet, 0);
-    // The +X sight in the 200-volume control intersects a broad plane tilted about 22 degrees.
-    planet.setView({.longitudeRadians = 0}).value();
+    // A slightly offset +X sight in the 200-volume control intersects a broad plane tilted about 20 degrees
+    // while clearing the y = 0 icosahedral edge.
+    planet.setView({.longitudeRadians = 0.01}).value();
     flightMap::submit(planet);
     planet.pick(0.5, 0.5).value();
     const auto selected = planet.view().selection.value().positionMeters;

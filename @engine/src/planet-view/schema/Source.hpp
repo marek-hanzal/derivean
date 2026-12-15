@@ -1,6 +1,5 @@
 #pragma once
 #include "gravity/schema/GravityMechanics.hpp"
-#include "planet-motion/schema/MotionReport.hpp"
 #include "planet-run/service/MaterialColumn.hpp"
 #include "spatial-index/fn/SpatialIndex.hpp"
 #include "surface-height/schema/SurfaceReference.hpp"
@@ -26,14 +25,6 @@ struct Source {
 
     explicit Source(const planetRun::Snapshot& snapshot);
     Source(const planetRun::Snapshot&&) = delete;
-
-    [[nodiscard]] const simulation::motion::MotionReport* motion() const {
-        return report;
-    }
-
-    [[nodiscard]] bool hasUnboundMotion() const {
-        return unboundMotion;
-    }
 
     [[nodiscard]] std::optional<std::uint64_t> runIdentity() const {
         return identity;
@@ -68,8 +59,6 @@ struct Source {
 
   private:
     bool unboundMaterial;
-    bool unboundMotion = false;
-    const simulation::motion::MotionReport* report = nullptr;
     std::optional<std::uint64_t> identity{};
 };
 } // namespace derivean::engine::planetView

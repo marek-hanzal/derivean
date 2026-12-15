@@ -1,102 +1,81 @@
 #pragma once
-#include "motion-graph/fn/AdmitMotionCut.hpp"
+#include "calculation-execution/schema/Activation.hpp"
+#include "calculation-execution/schema/ExecutionCounts.hpp"
+#include "calculation-execution/schema/ExecutionFailure.hpp"
+#include "calculation-execution/schema/ExecutionGroup.hpp"
+#include "calculation-execution/schema/SpatialFieldProjectionFor.hpp"
+#include "calculation-execution/schema/WorkingState.hpp"
 #include "planet-run/fn/PlanetGraph.hpp"
-#include "planet-run/schema/PlanetDerivation.hpp"
-#include "refinement-execution/fn/RepairRefinement.hpp"
-#include <utility>
+#include "sample-time/schema/PhysicalInterval.hpp"
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <limits>
+#include <memory>
+#include <stop_token>
+#include <string>
+#include <type_traits>
+#include <vector>
 
 namespace derivean::engine::planetRun {
-namespace motion = simulation::motion;
-
 struct PlanetBindings {
-  private:
-    refinement::RefinementBindings refinementBinding;
-    PlanetDerivation derivation;
-    std::weak_ptr<const world::MatterSnapshot> previous;
-    motion::MotionCuts<execution::ExecutionFailure> cuts;
-
-    std::expected<void, std::string> applyMotion(const motion::MotionOutput& output, const world::MatterView& base,
-                                                 world::MatterView& matter, execution::ExecutionCounts& counts);
-
-  public:
     using SpatialFieldProjection = execution::SpatialFieldProjectionFor<PlanetGraph, PlanetBindings>;
 
-    std::vector<std::size_t> layerByPoint;
-    motion::MotionHistory history;
-    std::shared_ptr<const motion::MotionStage> stage;
-    std::optional<double> remapAllowanceJoules;
+    std::stop_token cancellation{};
+    std::shared_ptr<const std::vector<simulation::thermodynamics::ThermodynamicState>> material{};
+    std::shared_ptr<const simulation::gravity::GravityMechanics> mechanics{};
 
-    PlanetBindings(std::shared_ptr<const simulation::refinement::RefinementParameters> parameters,
-                   refinement::RefinementLimits limits, PlanetDerivation inputs)
-        : refinementBinding{std::move(parameters), limits}, derivation{std::move(inputs)} {
-        if (derivation.layerByPoint) {
-            layerByPoint = *derivation.layerByPoint;
+    template <class Continuation>
+    std::expected<CommittedFields, std::string> read(std::type_identity<CommittedFields>,
+                                                     const execution::WorkingState<Continuation>& state,
+                                                     const execution::Occurrence&) const {
+        if (!state.matter || !state.matter->fields) {
+            return std::unexpected("Planet step requires committed material fields");
         }
+        return CommittedFields{state.matter->fields};
     }
 
-    template <class Input, class Continuation>
-    auto read(std::type_identity<Input> input, const execution::WorkingState<Continuation>& state,
-              const execution::Occurrence& occurrence) const
-        -> decltype(refinementBinding.read(input, state, occurrence)) {
-        return refinementBinding.read(input, state, occurrence);
+    template <class Continuation>
+    std::expected<StepCancellation, std::string> read(std::type_identity<StepCancellation>,
+                                                      const execution::WorkingState<Continuation>&,
+                                                      const execution::Occurrence&) const {
+        return StepCancellation{cancellation};
     }
 
-    std::expected<motion::MotionAccuracyLimits, std::string> read(std::type_identity<motion::MotionAccuracyLimits>,
-                                                                  const auto&, const execution::Occurrence&) const {
-        if (!motion::remainingMotionSteps(history, derivation.motionLimits,
-                                          refinementBinding.parameters->pendingIntervals)) {
-            return std::unexpected("No motion substeps left for this interval");
-        }
-        return motion::MotionAccuracyLimits{derivation.motionLimits};
-    }
-
-    std::expected<motion::MotionStart, std::string> read(std::type_identity<motion::MotionStart>, const auto&,
-                                                         const execution::Occurrence&) const {
-        return motion::MotionStart{stage};
-    }
-
-    std::expected<motion::MotionCancellation, std::string> read(std::type_identity<motion::MotionCancellation>,
-                                                                const auto&, const execution::Occurrence&) const {
-        return motion::MotionCancellation{derivation.cancellation};
-    }
-
-    [[nodiscard]] const execution::ExecutionFailure* unresolvedMaterialTrial() const {
-        return cuts.unresolved.empty() ? nullptr : &cuts.unresolved.back().second;
-    }
-
-    [[nodiscard]] const world::MaterialFields* motionStart() const {
-        const auto& field = derivation.mechanics.field;
-        return field ? field->fields.get() : nullptr;
-    }
+    std::expected<void, std::string> validateFrame(const simulation::time::PhysicalInterval& interval,
+                                                   const std::vector<execution::Activation>& roots) const;
 
     std::expected<void, std::string> validateBase(const world::MatterView& base) const;
 
-    std::expected<void, std::string> validateFrame(const simulation::time::PhysicalInterval& interval,
-                                                   const std::vector<execution::Activation>& roots) const {
-        return refinementBinding.validateFrame(interval, roots);
+    std::expected<bool, execution::ExecutionFailure> repair(const execution::detail::ExecutionGroup<PlanetGraph>&,
+                                                            const world::MatterView&, world::MatterView&,
+                                                            execution::ExecutionCounts&) {
+        return false;
     }
 
-    std::expected<void, std::string> validate(const auto& before, const auto& after) const {
-        if (!stage || previous.lock() != before.matter || stage->matter != after.matter) {
-            return std::unexpected("Motion projection did not bind both interval endpoints");
+    void setPendingIntervals(std::size_t) {
+    }
+
+    [[nodiscard]] std::uint64_t evaluationsRemaining(const execution::ExecutionCounts& counts) const {
+        constexpr std::uint64_t evaluationLimit = 64;
+        return counts.evaluations < evaluationLimit ? evaluationLimit - counts.evaluations : 0;
+    }
+
+    template <class Continuation>
+    std::expected<void, std::string> validate(const execution::WorkingState<Continuation>& before,
+                                              const execution::WorkingState<Continuation>& after) const {
+        if (!before.matter || !after.matter || !after.matter->fields) {
+            return std::unexpected("Planet step lost its material inventory");
         }
-        return refinementBinding.validate(before, after);
-    }
-
-    std::expected<bool, execution::ExecutionFailure> repair(const execution::detail::ExecutionGroup<PlanetGraph>& group,
-                                                            const world::MatterView& base, world::MatterView& matter,
-                                                            execution::ExecutionCounts& counts);
-
-    [[nodiscard]] bool replacesPendingCut(const execution::detail::Subdivision& cut) const {
-        return motion::replacesMotionCut(cuts, cut.position.interval);
-    }
-
-    void setPendingIntervals(std::size_t pendingIntervals) {
-        refinementBinding.setPendingIntervals(pendingIntervals);
-    }
-
-    std::uint64_t evaluationsRemaining(const execution::ExecutionCounts& counts) const {
-        return refinementBinding.evaluationsRemaining(counts);
+        if (!material || !mechanics || !mechanics->field) {
+            return std::unexpected("Planet step did not populate thermodynamic and gravitational state");
+        }
+        const auto pointCount = after.matter->fields->extents.size();
+        if (material->size() != pointCount || mechanics->volumes.size() != pointCount ||
+            mechanics->field->fields != after.matter->fields) {
+            return std::unexpected("Planet step columns do not match the candidate material fields");
+        }
+        return {};
     }
 
     std::expected<world::MatterView, std::string> preparePublication(const world::MatterView& base,
@@ -104,14 +83,20 @@ struct PlanetBindings {
                                                                      execution::ExecutionCounts& counts) const;
 
     template <class Output, class Continuation>
-    std::expected<void, std::string> apply(const Output& output, const world::MatterView& base,
-                                           execution::WorkingState<Continuation>& state,
-                                           execution::ExecutionCounts& counts) {
-        if constexpr (std::same_as<Output, motion::MotionOutput>) {
-            return applyMotion(output, base, state.matter, counts);
-        } else {
-            return refinementBinding.apply(output, base, state, counts);
+    std::expected<void, std::string> apply(const Output& output, const world::MatterView&,
+                                           execution::WorkingState<Continuation>&, execution::ExecutionCounts&) {
+        if constexpr (std::same_as<Output, RecoveredMaterial>) {
+            if (!output.value) {
+                return std::unexpected("Missing recovered thermodynamic states");
+            }
+            material = output.value;
+        } else if constexpr (std::same_as<Output, ComputedGravityMechanics>) {
+            if (!output.value) {
+                return std::unexpected("Missing gravitational mechanics");
+            }
+            mechanics = output.value;
         }
+        return {};
     }
 };
 } // namespace derivean::engine::planetRun

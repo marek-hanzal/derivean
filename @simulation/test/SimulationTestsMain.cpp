@@ -22,11 +22,6 @@ int runForsteriteTests();
 int runGeographicCoordinatesTests();
 int runGraphRejectionTests();
 int runGravityFieldTests();
-int runGravityInteractionTests();
-int runGravityKernelTests();
-int runGravityNearTests();
-int runGravityReferenceTests();
-int runGravitySpheresTests();
 int runGravityTreeTests();
 int runHydrostaticAnalyticalTests();
 int runHydrostaticMaterialTests();
@@ -65,9 +60,6 @@ int runMixingExchangeIntegrationTests();
 int runMixingMaterialTests();
 int runMixingRegionsTests();
 int runMixtureTests();
-int runMotionBalanceTests();
-int runMotionGravityTests();
-int runMotionMaterialTests();
 int runPhysicalTransferTests();
 int runPlanetChronologyTests();
 int runSampleTimeTests();
@@ -102,12 +94,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "geographicCoordinates", .core = runGeographicCoordinatesTests},
     {.name = "graphRejection", .core = runGraphRejectionTests},
     {.name = "gravityField", .core = runGravityFieldTests},
-    {.name = "gravityInteraction", .core = runGravityInteractionTests},
-    {.name = "gravityKernel", .core = runGravityKernelTests},
-    {.name = "gravityNear", .integration = runGravityNearTests},
-    {.name = "gravityReference", .integration = runGravityReferenceTests},
-    {.name = "gravitySpheres", .integration = runGravitySpheresTests},
-    {.name = "gravityTree", .integration = runGravityTreeTests},
+    {.name = "gravityTree", .core = runGravityTreeTests},
     {.name = "hydrostaticAnalytical", .core = runHydrostaticAnalyticalTests},
     {.name = "hydrostaticMaterial", .core = runHydrostaticMaterialTests},
     {.name = "hydrostaticReference", .core = runHydrostaticReferenceTests},
@@ -143,9 +130,6 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "mixingMaterial", .integration = runMixingMaterialTests},
     {.name = "mixingRegions", .core = runMixingRegionsTests},
     {.name = "mixture", .core = runMixtureTests},
-    {.name = "motionBalance", .core = runMotionBalanceTests},
-    {.name = "motionGravity", .core = runMotionGravityTests},
-    {.name = "motionMaterial", .core = runMotionMaterialTests},
     {.name = "physicalTransfer", .core = runPhysicalTransferTests},
     {.name = "planetChronology", .core = runPlanetChronologyTests},
     {.name = "sampleTime", .core = runSampleTimeTests},

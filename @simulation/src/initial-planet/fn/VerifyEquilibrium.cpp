@@ -1,20 +1,17 @@
 #include "initial-planet/fn/VerifyEquilibrium.hpp"
+#include "gravity/fn/Gravity.hpp"
 #include "hydrostatic-balance/fn/Balance.hpp"
 #include "hydrostatic-balance/fn/PressureForces.hpp"
 #include "hydrostatic-geometry/constant/LayerVolumeTolerance.hpp"
 #include "hydrostatic-graph/fn/VerifyProjection.hpp"
-#include "initial-planet/fn/VerifyCorners.hpp"
+#include "initial-planet/fn/ShellPressureForces.hpp"
 #include "isentropic/fn/EntropySection.hpp"
 #include "isentropic/fn/Isentropic.hpp"
 #include "matter-field/fn/MaterialField.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "mixture/fn/PressureTrial.hpp"
-#include "planet-motion-force/fn/MotionForces.hpp"
-#include "planet-motion-mesh/fn/ConnectMotion.hpp"
-#include "planet-motion/fn/EvaluateMotionGravity.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
-#include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -48,12 +45,12 @@ std::string checkComposition(const world::MaterialFields& fields, const world::P
 std::expected<void, std::string> verifyProjection(const world::MaterialFields& fields,
                                                   const hydrostatic::RadialInput& input,
                                                   const initialEquilibrium::Solution& equilibrium,
-                                                  const motion::MotionMaterial& material) {
+                                                  std::span<const thermodynamics::ThermodynamicState> materialStates) {
     const auto& shells = equilibrium.radial.shells;
     const auto& layers = equilibrium.geometry.layerByPoint;
     const auto count = fields.extents.size();
     if (count == 0 || count != layers.size() || count != equilibrium.pressurePascalsByPoint.size() ||
-        count != material.states.size() || count != equilibrium.geometry.points.size() ||
+        count != materialStates.size() || count != equilibrium.geometry.points.size() ||
         shells.size() != equilibrium.occupied.size() || input.layers.size() != 1 ||
         input.layers.front().shellCount != shells.size() ||
         !input.layers.front().specificEntropyJoulesPerKilogramKelvin || world::hasMaterialFieldGradients(fields)) {
@@ -72,7 +69,7 @@ std::expected<void, std::string> verifyProjection(const world::MaterialFields& f
                 return std::unexpected(std::format("S07 shell {} point {}. {}", index, point, reason));
             };
             const auto properties = world::pointProperties(fields, static_cast<std::uint32_t>(point));
-            const auto& state = material.states[point];
+            const auto& state = materialStates[point];
             if (const auto error = checkComposition(fields, properties, state, layer); !error.empty()) {
                 return reject(error);
             }
@@ -140,63 +137,42 @@ std::string locate(const auto& failure) {
 
 std::expected<hydrostatic::HydrostaticBalance, std::string> verifyEquilibrium(
     const std::shared_ptr<const world::MaterialFields>& fields, const hydrostatic::RadialInput& input,
-    const initialEquilibrium::Solution& equilibrium, const motion::MotionMaterial& material,
-    double maximumRelativeForceResidual, std::stop_token cancellation, const motion::GravityBatch& runBatch) {
+    const initialEquilibrium::Solution& equilibrium, std::span<const thermodynamics::ThermodynamicState> materialStates,
+    double maximumRelativeForceResidual, std::stop_token cancellation) {
     if (!fields || !(maximumRelativeForceResidual > 0 && maximumRelativeForceResidual < 1)) {
         return std::unexpected("S07 requires material and a relative force tolerance between zero and one");
     }
-    if (auto match = verifyProjection(*fields, input, equilibrium, material); !match) {
+    if (auto match = verifyProjection(*fields, input, equilibrium, materialStates); !match) {
         return std::unexpected(std::move(match.error()));
     }
-    const auto mesh = motion::connectMotion(*fields);
-    if (!mesh) {
-        return std::unexpected(locate(mesh.error()));
+    const auto field = gravity::assembleGravityField(fields);
+    if (!field) {
+        return std::unexpected("S07 " + field.error());
     }
-    auto gravity = motion::evaluateMotionGravity(fields, cancellation, runBatch);
-    if (!gravity) {
-        return std::unexpected(locate(gravity.error()));
-    }
-    auto& mechanics = gravity->mechanics;
-    if (!mechanics.field || mechanics.field->fields != fields || mechanics.volumes.size() != fields->extents.size() ||
-        mechanics.field->massesKilograms.size() != fields->extents.size() ||
-        gravity->cornerForcesNewtons.size() != fields->extents.size()) {
-        return std::unexpected("S07 gravity does not belong to the initial fields");
-    }
-    const auto shells = hydrostatic::balance::measureShells(*mechanics.field, equilibrium.geometry.layerByPoint);
+    const auto shells = hydrostatic::balance::measureShells(**field, equilibrium.geometry.layerByPoint);
     if (!shells) {
         return std::unexpected(locate(shells.error()));
     }
-    const auto forces = motion::motionForces(*mesh, material, *gravity);
-    if (!forces) {
-        return std::unexpected(locate(forces.error()));
+    auto pressureForcesNewtons = shellPressureForces(*fields, *shells, materialStates);
+    if (!pressureForcesNewtons) {
+        return std::unexpected(std::move(pressureForcesNewtons.error()));
     }
-    // Dobrev et al. (2012), equations 3.6–3.9 (docs/credits.md). Compare both terms after the same
-    // mass solve. The unprojected gravitational integral stays with S05 for energy and field queries.
-    std::vector<world::Vector3Double> pressureNewtons, gravityNewtons;
-    const auto& masses = mechanics.field->massesKilograms;
-    if (forces->averages.size() != masses.size() ||
-        forces->accelerationMetersPerSecondSquared.size() != masses.size()) {
-        return std::unexpected("Incomplete S07 motion acceleration columns");
+    auto mechanics = gravity::gravityMechanicsWithDiagnostics(*field, cancellation);
+    if (!mechanics) {
+        return std::unexpected(locate(mechanics.error()));
     }
-    pressureNewtons.reserve(masses.size());
-    gravityNewtons.reserve(masses.size());
-    for (std::size_t point = 0; point < masses.size(); ++point) {
-        const auto& acceleration = forces->averages[point];
-        pressureNewtons.push_back(scaleVector(acceleration.pressureMetersPerSecondSquared, masses[point]));
-        gravityNewtons.push_back(scaleVector(acceleration.gravityMetersPerSecondSquared, masses[point]));
+    std::vector<world::Vector3Double> gravityForcesNewtons;
+    gravityForcesNewtons.reserve(mechanics->volumes.size());
+    for (const auto& volume : mechanics->volumes) {
+        gravityForcesNewtons.push_back(volume.forceNewtons);
     }
-    const auto diagnostics = hydrostatic::balance::measureForces(mechanics.field, gravityNewtons, pressureNewtons,
+    const auto diagnostics = hydrostatic::balance::measureForces(*field, gravityForcesNewtons, *pressureForcesNewtons,
                                                                  *shells, maximumRelativeForceResidual);
     if (!diagnostics) {
         const auto& failure = diagnostics.error();
         return std::unexpected(failure.diagnostics ? "S07 " + failure.reason : locate(failure));
     }
-    auto corners = verifyCorners(forces->accelerationMetersPerSecondSquared, forces->gravityMetersPerSecondSquared,
-                                 *shells, maximumRelativeForceResidual);
-    if (!corners) {
-        return std::unexpected(std::move(corners.error()));
-    }
-    return hydrostatic::HydrostaticBalance{std::move(mechanics), std::move(pressureNewtons), std::move(gravityNewtons),
-                                           *diagnostics, *corners};
+    return hydrostatic::HydrostaticBalance{std::move(*mechanics), std::move(*pressureForcesNewtons),
+                                           std::move(gravityForcesNewtons), *diagnostics};
 }
 } // namespace derivean::simulation::initialPlanet

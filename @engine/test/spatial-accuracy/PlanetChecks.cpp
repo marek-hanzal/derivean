@@ -163,8 +163,7 @@ planetRun::Status checkBoundary(const planetRun::PlanetRun& run, std::uint64_t s
                 snapshot.mechanics.field && snapshot.mechanics.field->fields == fields &&
                 snapshot.mechanics.field->massesKilograms.size() == volumeCount &&
                 snapshot.mechanics.volumes.size() == volumeCount && snapshot.layerByPoint.size() == volumeCount &&
-                snapshot.reference.fields == fields && snapshot.motion &&
-                snapshot.motion->acceleration.size() == volumeCount && (snapshot.motion->substeps > 0) == (step > 0),
+                snapshot.reference.fields == fields && snapshot.lastInterval.has_value() == (step > 0),
             std::format("seed 42 step {} must retain complete columns for revision {}", step, step + 1));
     std::puts(
         std::format("S09c planet | seed 42 refinement 1 volumes {} initial {} step {}/{} revision {} elapsed {} s",
@@ -194,10 +193,10 @@ bool checkSpatialPlanet() try {
     const auto end = checked(world::readPosition(after, site));
     require(formation.runIdentity == moved.runIdentity && start.material && end.material && start.sample &&
                 end.sample && start.sample->velocityMetersPerSecond == world::Vector3Double{} &&
-                end.sample->velocityMetersPerSecond && end.sample->velocityMetersPerSecond != world::Vector3Double{} &&
-                before->fields->extents.at(start.material->point).cornersMeters !=
+                end.sample->velocityMetersPerSecond == world::Vector3Double{} &&
+                before->fields->extents.at(start.material->point).cornersMeters ==
                     after->fields->extents.at(end.material->point).cornersMeters,
-            "seed 42 site A must sample moving material on its new support after five 10 s steps");
+            "seed 42 site A must preserve its spatial support across five minimal v6 steps");
     return true;
 } catch (const std::exception& failure) {
     std::fprintf(stderr, "S09c planet failed | %s\n", failure.what());

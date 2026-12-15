@@ -4,7 +4,7 @@
 #include "matter-field/fn/MaterialField.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
-#include "motion-balance/fn/IntegrateMotion.hpp"
+#include "planet-diagnostics/fn/ReadResolvedMotion.hpp"
 #include "thermodynamic-graph/fn/UniformThermodynamicInput.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include <array>
@@ -118,8 +118,8 @@ std::expected<void, std::string> checkProductionMatter(const world::MaterialFiel
     }
     // Finite S01 coefficients alone do not ensure representable kinetic energy or angular momentum.
     if (fields.revision != 1) {
-        if (auto integral = simulation::motion::integrateMotion(fields); !integral) {
-            return std::unexpected("Invalid motion integral. " + integral.error());
+        if (auto integral = planetDiagnostics::detail::readResolvedMotion(fields); !integral) {
+            return std::unexpected(std::format("Invalid motion integral. {}", integral.error()));
         }
     }
     return {};

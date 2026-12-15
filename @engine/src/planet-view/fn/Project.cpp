@@ -66,9 +66,6 @@ std::expected<Projection, std::string> project(const Source& source, const View&
     }
     Projection result{source.matter->fields, *camera, {}, scaleFor(view.layer), {}, {}};
     if (view.section) {
-        if (requiresAcceleration(view.layer) && !source.motion()) {
-            return std::unexpected("no endpoint acceleration for this section");
-        }
         auto section = world::readSection(source.matter, sectionPlane(*camera));
         if (!section) {
             return std::unexpected(section.error());

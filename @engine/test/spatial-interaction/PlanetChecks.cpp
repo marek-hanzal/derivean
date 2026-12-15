@@ -178,7 +178,7 @@ void checkPublishedSample(const planetRun::Snapshot& snapshot) {
     const auto& view = sample.matter;
     planetChecks::checkTime(sample.time, configuration.targetStep, configuration.stepCount);
     require(snapshot.initialPointCount == 800 && view->fields->extents.size() >= snapshot.initialPointCount &&
-                view->fields->revision == 6 && snapshot.motion && snapshot.motion->substeps > 0,
+                view->fields->revision == 6 && snapshot.lastInterval.has_value(),
             "paused seed-42 planet does not match the S09h observation boundary");
     std::printf("planet | seed 42 initial=%zu active=%zu step 5 after five 10 s intervals revision=%llu elapsed=%s s\n",
                 snapshot.initialPointCount, view->fields->extents.size(),

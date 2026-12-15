@@ -85,10 +85,9 @@ engine::planetView::View checkDisplayedPick(PlanetControl& planet) {
     view.layer = engine::planetView::Layer::speed;
     planet.setView(view).value();
     const auto filled = checked(planet.prepare());
-    require(filled->selection->material.has_value(), "seed 42 surface did not fill the half-voxel gap at 10 s");
-    require(!filled->view.selection->materialOrigin && !filled->selection->trackedMaterial && !planet.publish(empty) &&
-                planet.presented() == displayed,
-            "a layer change started tracking a new occupant or published an obsolete frame");
+    require(!filled->selection->material && !filled->view.selection->materialOrigin &&
+                !filled->selection->trackedMaterial && !planet.publish(empty) && planet.presented() == displayed,
+            "a layer change started tracking a vacuum gap or published an obsolete frame");
 
     // The prepared image already shows revision 2. A click must use the still displayed revision 1.
     const auto surface = checked(engine::planetView::pick(source, displayed->view, displayed->aspectRatio, 0.4, 0.2));
@@ -98,7 +97,7 @@ engine::planetView::View checkDisplayedPick(PlanetControl& planet) {
     editPlanetView(planet, {{"screen", {0.4, 0.2}}}, before).value();
     const auto staged = checked(planet.prepare());
     require(staged->status.snapshot == after && staged->selection &&
-                staged->selection->positionMeters == surface.positionMeters && !staged->selection->material &&
+                staged->selection->positionMeters == surface.positionMeters && staged->selection->material &&
                 staged->selection->trackedMaterial && staged->selection->trackedMaterial->point == 163 &&
                 staged->selection->trackedMaterial->revision == 2 && staged->view.selection->materialOrigin &&
                 staged->view.selection->materialOrigin->revision == 1,
@@ -115,17 +114,17 @@ engine::planetView::View checkDisplayedPick(PlanetControl& planet) {
     const auto& origin = result->view.selection->materialOrigin;
     const auto& current = result->selection->trackedMaterial;
     require(result->status.snapshot == after && result->selection->positionMeters == surface.positionMeters &&
-                !result->selection->material && !result->selection->velocityMetersPerSecond && origin &&
-                origin->revision == 1 && origin->point == 163 && current && current->revision == 2 &&
+                result->selection->material && result->selection->velocityMetersPerSecond == world::Vector3Double{} &&
+                origin && origin->revision == 1 && origin->point == 163 && current && current->revision == 2 &&
                 current->point == origin->point && current->components == origin->components &&
                 origin->centroidMeters == world::volumeCentroid(before->sample->matter->fields->extents.at(163)) &&
                 current->centroidMeters == world::volumeCentroid(after->sample->matter->fields->extents.at(163)) &&
                 origin->temperatureKelvin == before->material.at(163).temperatureKelvin &&
                 current->temperatureKelvin == after->material.at(163).temperatureKelvin &&
-                origin->centroidMeters != current->centroidMeters &&
-                origin->temperatureKelvin != current->temperatureKelvin && !planet.publish(filled) &&
+                origin->centroidMeters == current->centroidMeters &&
+                origin->temperatureKelvin == current->temperatureKelvin && !planet.publish(filled) &&
                 planet.presented() == displayed,
-            "the fixed site must be empty at 10 s while the displayed owner remains identifiable");
+            "the displayed owner must remain tracked across the minimal v6 step without publishing stale frames");
     return empty->view;
 }
 
@@ -143,15 +142,14 @@ void checkRestoredBoundary(PlanetControl& planet, const engine::planetView::View
             "a previous run's material bookmark crossed the restore boundary");
 }
 
-void failDayInterval(PlanetControl& planet) {
+void checkDayBoundaryGuards(PlanetControl& planet) {
     const auto start = planet.read();
     const auto revision = start.snapshot->sample->matter->fields->revision;
-    planet.advanceDayTime(ExactSeconds{100000}, start.runIdentity, revision).value();
-    const auto failed = settled(planet, Phase::failed, 30s);
-    require(failed.snapshot == start.snapshot && !planet.advanceDayTime(ExactSeconds{1}) &&
+    require(!planet.advanceDayTime(ExactSeconds{0}) &&
                 !planet.advanceDayTime(ExactSeconds{1}, start.runIdentity + 1, revision) &&
-                !planet.advanceDayTime(ExactSeconds{1}, start.runIdentity, revision - 1),
-            "failed interval changed the sample or admitted an unseen failure or unrelated boundary");
+                !planet.advanceDayTime(ExactSeconds{1}, start.runIdentity, revision - 1) &&
+                planet.read().snapshot == start.snapshot,
+            "invalid Day Time request changed the sample or admitted an unrelated boundary");
 }
 } // namespace
 
@@ -223,15 +221,15 @@ void verifyPlanetBoundaries(const Player& player) {
                 std::format("expected Day Time +{} s at the final Deep Time age", duration.str()));
     };
     checkClock(0);
-    failDayInterval(planet);
+    checkDayBoundaryGuards(planet);
     player.update();
     player.press("oneSecond");
     checkClock(1);
     player.press("oneSecond", 2);
     checkClock(1);
-    failDayInterval(planet);
-    const auto failed = planet.read();
-    planet.advanceDayTime(ExactSeconds{1, 3}, failed.runIdentity, failed.snapshot->sample->matter->fields->revision)
+    checkDayBoundaryGuards(planet);
+    const auto current = planet.read();
+    planet.advanceDayTime(ExactSeconds{1, 3}, current.runIdentity, current.snapshot->sample->matter->fields->revision)
         .value();
     checkClock(ExactSeconds{4, 3});
 }

@@ -27,17 +27,8 @@ void compareReading(const Reading& reading, const Reading& expected) {
                 reading.gravity.potentialJoulesPerKilogram == expected.gravity.potentialJoulesPerKilogram &&
                 reading.meanGravityMetersPerSecondSquared == expected.meanGravityMetersPerSecondSquared,
             "inspector changed the S05 probe or volume mean");
-    require(reading.velocityMetersPerSecond == expected.velocityMetersPerSecond &&
-                reading.resultantMetersPerSecondSquared == expected.resultantMetersPerSecondSquared &&
-                reading.acceleration.has_value() == expected.acceleration.has_value(),
-            "motion read changed the site velocity, net acceleration or availability");
-    if (expected.acceleration) {
-        require(reading.acceleration->pressureMetersPerSecondSquared ==
-                        expected.acceleration->pressureMetersPerSecondSquared &&
-                    reading.acceleration->gravityMetersPerSecondSquared ==
-                        expected.acceleration->gravityMetersPerSecondSquared,
-                "pressure or gravity vector differs from the selected S10 volume");
-    }
+    require(reading.velocityMetersPerSecond == expected.velocityMetersPerSecond,
+            "motion read changed the site velocity");
     if (!expected.material) {
         require(!reading.material && !reading.state && !reading.ironMassPercent && !reading.liquidMassPercent,
                 "vacuum has a material reading");
@@ -73,14 +64,6 @@ double expectedValue(const Source& source, std::uint32_t point, Layer layer) {
         return liquidPercent(source.material[point], material.massKilograms);
     case Layer::gravity:
         return world::computeVectorLength(source.mechanics.volumes.at(point).meanAccelerationMetersPerSecondSquared);
-    case Layer::pressureAcceleration:
-        return world::computeVectorLength(source.motion()->acceleration.at(point).pressureMetersPerSecondSquared);
-    case Layer::gravityAcceleration:
-        return world::computeVectorLength(source.motion()->acceleration.at(point).gravityMetersPerSecondSquared);
-    case Layer::resultantAcceleration: {
-        const auto& [pressure, gravity] = source.motion()->acceleration.at(point);
-        return world::computeVectorLength(world::addVectors(pressure, gravity));
-    }
     case Layer::speed:
         return world::computeVectorLength(material.velocityMetersPerSecond);
     }
@@ -145,10 +128,8 @@ void checkSection(const planetRun::Snapshot& snapshot, View view) {
     const auto reading = checked(inspect(source, selection));
     compareReading(reading, directReading(snapshot, selection));
     checkTracking(snapshot, selection, reading);
-    require(source.motion(), "committed planet lacks endpoint accelerations");
-    for (Layer layer :
-         {Layer::iron, Layer::temperature, Layer::pressure, Layer::density, Layer::liquid, Layer::gravity,
-          Layer::pressureAcceleration, Layer::gravityAcceleration, Layer::resultantAcceleration, Layer::speed}) {
+    for (Layer layer : {Layer::iron, Layer::temperature, Layer::pressure, Layer::density, Layer::liquid, Layer::gravity,
+                        Layer::speed}) {
         view.layer = layer;
         const auto cut = checked(project(source, view, aspectRatio));
         require(cut.fields == source.matter->fields && cut.section && cut.section->fields == cut.fields &&
@@ -163,7 +144,7 @@ void checkSection(const planetRun::Snapshot& snapshot, View view) {
         for (std::uint32_t point = 0; point < source.material.size(); ++point) {
             const auto expected = expectedValue(source, point, layer);
             // Allow rounding of the independent norm's products, additions and square root versus hypot.
-            const bool rounded = layer == Layer::iron || layer == Layer::liquid || layer >= Layer::pressureAcceleration;
+            const bool rounded = layer == Layer::iron || layer == Layer::liquid || layer == Layer::speed;
             const auto tolerance = rounded ? 4 * epsilon * expected : 0.;
             compare(cut.valuesByPoint[point], expected, std::format("section point {} {}", point, cut.scale.unit),
                     tolerance);

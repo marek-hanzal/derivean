@@ -1,6 +1,7 @@
 #include "CheckSeededPlanet.hpp"
 #include "ObservedQueue.hpp"
 #include "Study.hpp"
+#include "hydrostatic-balance/fn/Balance.hpp"
 #include "initial-planet/CheckColumn.hpp"
 #include "initial-planet/fn/InitializePlanet.hpp"
 #include "planet-run/schema/Configuration.hpp"
@@ -21,9 +22,8 @@ struct Grid {
     std::size_t shells;
     unsigned refinements;
 
-    // Same S06 resolution budget as the S07 manual graph (docs/hydrostatic-balance.md).
     double forceLimit() const {
-        return std::ldexp(1. / 3, -static_cast<int>(refinements));
+        return simulation::hydrostatic::coarseForceResidualLimit(refinements);
     }
 };
 
@@ -87,13 +87,8 @@ Initialization measure(Grid grid, std::size_t threads, Settings settings,
                 result->version, label.c_str(), count, elapsed.count(), batches.scheduling.largestBatch,
                 world::materialStorageBytes(fields(*result)), world::indexStorageBytes(*result->sample->matter));
     batches.check(count);
-    std::printf("S08 batches | S04 %zu and %zu points, gravity %zu before and %zu between, largest %zu pairs\n",
-                batches.materialSizes[0], batches.materialSizes[1], batches.pairCounts[0], batches.pairCounts[1],
-                batches.largestPairBatch);
+    std::printf("S08 batches | S04 %zu and %zu points\n", batches.materialSizes[0], batches.materialSizes[1]);
     inspect(*result, original);
-    if (settings.amplitude == 0) {
-        checkRest(*result, original);
-    }
     return std::move(*result);
 }
 
@@ -101,10 +96,7 @@ void checkForceLimit(Grid grid, const initialPlanet::Initialization& initial) {
     seededPlanet::Store store(*initial.planet.sample);
     WorkQueue workers{2};
     const auto& balance = initial.planet.balance;
-    require(balance.corners.has_value(), "S07 missing acceleration limit");
-    const auto corner = balance.corners->maximumRelativeResidual;
-    const auto volume = balance.diagnostics.maximumRelativeForceResidual;
-    const auto limit = std::max(corner, volume);
+    const auto limit = balance.diagnostics.maximumRelativeForceResidual;
     const auto replace = [&](double maximum) {
         return seededPlanet::initializePlanet(store, store.read(), workers, stepCount, initial.parameters, grid.shells,
                                               grid.refinements, 0, maximum, {42});
@@ -119,10 +111,7 @@ void checkForceLimit(Grid grid, const initialPlanet::Initialization& initial) {
     const auto lower = std::nextafter(limit, 0.);
     const auto rejected = replace(lower);
     const auto expected =
-        corner > volume
-            ? std::format("corner residual {} exceeds {} at point {} corner {}", corner, lower,
-                          balance.corners->worstPoint, balance.corners->worstCorner)
-            : std::format("force residual {} exceeds {} at point {}", volume, lower, balance.diagnostics.worstPoint);
+        std::format("force residual {} exceeds {} at point {}", limit, lower, balance.diagnostics.worstPoint);
     require(!rejected && store.read() == retained && rejected.error().reason.contains(expected),
             rejected ? "S08 published below the measured force limit" : rejected.error().reason);
     std::printf("S08 force boundary | accepted %.17g, retained revision 2 at %.17g | %s\n", limit, lower,

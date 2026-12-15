@@ -46,13 +46,13 @@ void observePlanet(FieldEvidence& evidence, const planetRun::Snapshot& snapshot)
     const auto& [centerOfMass, radius, surfaceSource] = snapshot.reference;
     require(snapshot.material.belongsTo(matter->fields) && gravityField && surfaceSource == matter->fields,
             "restored S04, S05 or surface sources do not own this S01 revision");
-    const auto& [gravitySource, masses] = *gravityField;
+    const auto& [gravitySource, masses, centroids, equivalentRadii, accelerationTree] = *gravityField;
+    (void)accelerationTree;
     const auto count = matter->fields->extents.size();
     require(gravitySource == matter->fields && snapshot.material.size() == count &&
-                snapshot.layerByPoint.size() == count && gravityByPoint.size() == count && masses.size() == count,
+                snapshot.layerByPoint.size() == count && gravityByPoint.size() == count && masses.size() == count &&
+                centroids.size() == count && equivalentRadii.size() == count,
             "incomplete, unrelated or misaligned physical columns");
-    require(snapshot.hasBoundMotion() && snapshot.motion->acceleration.size() == count,
-            "missing instantaneous accelerations for the confirmed inventory");
     evidence.field("initialPointCount", "regions", snapshot.initialPointCount);
     evidence.field("initializationVersion", "version", snapshot.version);
     evidence.vector("surface.centerOfMass", "m", centerOfMass);
@@ -62,9 +62,6 @@ void observePlanet(FieldEvidence& evidence, const planetRun::Snapshot& snapshot)
         evidence.region = region;
         evidence.field("material.layer", "index", snapshot.layerByPoint[region]);
         observeMaterial(evidence, snapshot.material.at(region));
-        const auto& [pressure, gravity] = snapshot.motion->acceleration[region];
-        evidence.vector("motion.pressureAcceleration", "m/s^2", pressure);
-        evidence.vector("motion.gravityAcceleration", "m/s^2", gravity);
         const auto& [centroid, acceleration, force, torque, selfEnergy] = gravityByPoint[region];
         evidence.field("gravity.sourceMass", "kg", masses[region]);
         evidence.vector("gravity.centroid", "m", centroid);
@@ -112,12 +109,8 @@ void observePlanetSites(FieldEvidence& evidence, const planetRun::Snapshot& snap
         require(reading.material && reading.state && reading.depthMeters &&
                     reading.neighborhoods.size() == halfWidthsMeters.size(),
                 "planet replay lost an occupied point or one of its two neighborhoods");
-        require(reading.velocityMetersPerSecond && reading.acceleration && reading.resultantMetersPerSecondSquared,
-                "planet replay lost its motion reading");
+        require(reading.velocityMetersPerSecond.has_value(), "planet replay lost its velocity reading");
         evidence.vector("site.velocity", "m/s", *reading.velocityMetersPerSecond);
-        evidence.vector("site.pressureAcceleration", "m/s^2", reading.acceleration->pressureMetersPerSecondSquared);
-        evidence.vector("site.gravityAcceleration", "m/s^2", reading.acceleration->gravityMetersPerSecondSquared);
-        evidence.vector("site.resultant", "m/s^2", *reading.resultantMetersPerSecondSquared);
         evidence.vector("site.position", "m", reading.positionMeters);
         evidence.field("site.owner", "index", reading.material->point);
         evidence.field("site.layer", "index", snapshot.layerByPoint.at(reading.material->point));

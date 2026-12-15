@@ -4,6 +4,7 @@
 #include "Layout.hpp"
 #include "Panel.hpp"
 #include "calculation-acceptance/Expect.hpp"
+#include "hydrostatic-balance/fn/Balance.hpp"
 #include "hydrostatic-thermal/ThermalInput.hpp"
 #include "hydrostatic/fn/InitializePlanet.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
@@ -22,7 +23,7 @@ using simulation::test::hydrostaticReference::Profile;
 namespace {
 engine::hydrostatic::Initialization initializeIron(Profile profile, unsigned refinements) {
     constexpr auto iron = simulation::thermodynamics::ironComponent;
-    const double limit = refinements == 1 ? 1.0 / 6 : 1.0 / 12;
+    const double limit = simulation::hydrostatic::coarseForceResidualLimit(refinements);
     auto input = simulation::test::hydrostaticReference::thermalInput(profile, 4);
     const double temperatureKelvin = input.layers.front().temperatureKelvin;
     engine::WorkQueue queue{1};

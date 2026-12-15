@@ -96,7 +96,7 @@ bool checkPlanetRestoration() try {
         rejects(wrongRevision, "Matter revision precedes"),
         rejects(wrongDayTime, "Matter revision and S03 elapsed time disagree"),
         rejects(exhaustedIdentity, "Planet run identity exhausted", exhaustedIdentity.metadata.originRunIdentity),
-        rejects(archive, "Restored motion point 0. Material"),
+        rejects(archive, "Restored material point 0."),
     };
     const bool accepted = std::ranges::all_of(rejected, std::identity{});
     if (accepted) {

@@ -1,14 +1,24 @@
+#include "gravity/constant/BarnesHutParameters.hpp"
+#include "gravity/fn/BarnesHutTree.hpp"
 #include "gravity/fn/Gravity.hpp"
+#include "gravity/fn/SphereKernel.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-field/fn/UniformComponentDensities.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 
 namespace derivean::simulation::gravity {
 namespace {
+struct SourceProperties {
+    double massKilograms;
+    world::Vector3Double centroidMeters;
+    double equivalentRadiusMeters;
+};
+
 // Validate ranges before asking S01 for spans. Spatial overlap remains the responsibility of makeMatterView.
 bool validColumns(const world::MaterialFields& fields) {
     const auto count = fields.extents.size();
@@ -18,25 +28,32 @@ bool validColumns(const world::MaterialFields& fields) {
            fields.momentumKilogramMetersPerSecond.size() == count;
 }
 
-std::expected<double, std::string> sourceMassKilograms(const world::MaterialFields& fields, std::size_t point) {
+std::expected<SourceProperties, std::string> measureSource(const world::MaterialFields& fields, std::size_t point) {
     const auto mixture = world::pointComponents(fields, point);
     for (std::size_t index = 0; index < mixture.size(); ++index) {
         const auto component = mixture[index];
-        if (!std::isfinite(component.kilograms) || component.kilograms < 0 ||
+        if (!std::isfinite(component.kilograms) || component.kilograms < 0.0 ||
             (index > 0 && component.component <= mixture[index - 1].component)) {
             return std::unexpected("invalid mass or component order");
         }
     }
-    const auto mass = world::componentMassKilograms(mixture);
-    if (!std::isfinite(mass) || mass <= 0) {
+    const double massKilograms = world::componentMassKilograms(mixture);
+    if (!std::isfinite(massKilograms) || !(massKilograms > 0.0)) {
         return std::unexpected("expected positive finite mass in kilograms");
     }
     const auto& extent = fields.extents[point];
-    const auto volume = world::materialVolumeCubicMeters(extent);
-    if (!std::isfinite(volume) || volume <= 0 || !std::isfinite(mass / volume) || mass / volume <= 0) {
+    const double volumeCubicMeters = world::materialVolumeCubicMeters(extent);
+    if (!std::isfinite(volumeCubicMeters) || !(volumeCubicMeters > 0.0) ||
+        !std::isfinite(massKilograms / volumeCubicMeters) || !(massKilograms / volumeCubicMeters > 0.0)) {
         return std::unexpected("invalid source volume or density");
     }
-    return mass;
+    const world::Vector3Double centroidMeters = world::volumeCentroid(extent);
+    const double equivalentRadiusMeters = equivalentSphereRadiusMeters(volumeCubicMeters);
+    if (!world::finitePosition(centroidMeters) || !std::isfinite(equivalentRadiusMeters) ||
+        !(equivalentRadiusMeters > 0.0)) {
+        return std::unexpected("invalid source centroid or equivalent sphere radius");
+    }
+    return SourceProperties{massKilograms, centroidMeters, equivalentRadiusMeters};
 }
 } // namespace
 
@@ -50,16 +67,36 @@ std::expected<GravityView, std::string> assembleGravityField(std::shared_ptr<con
     if (!validColumns(*fields)) {
         return std::unexpected("inconsistent material columns for gravity");
     }
+
+    const std::size_t count = fields->extents.size();
     std::vector<double> massesKilograms;
-    massesKilograms.reserve(fields->extents.size());
-    for (std::size_t point = 0; point < fields->extents.size(); ++point) {
-        const auto mass = sourceMassKilograms(*fields, point);
-        if (!mass) {
-            return std::unexpected("gravity source " + std::to_string(point) + ": " + mass.error());
+    std::vector<world::Vector3Double> centroidsMeters;
+    std::vector<double> equivalentRadiiMeters;
+    massesKilograms.reserve(count);
+    centroidsMeters.reserve(count);
+    equivalentRadiiMeters.reserve(count);
+
+    for (std::size_t point = 0; point < count; ++point) {
+        const auto source = measureSource(*fields, point);
+        if (!source) {
+            return std::unexpected("gravity source " + std::to_string(point) + ": " + source.error());
         }
-        massesKilograms.push_back(*mass);
+        massesKilograms.push_back(source->massKilograms);
+        centroidsMeters.push_back(source->centroidMeters);
+        equivalentRadiiMeters.push_back(source->equivalentRadiusMeters);
     }
-    return GravityView{new GravityField(std::move(fields), std::move(massesKilograms))};
+
+    BarnesHutTree accelerationTree;
+    if (count > directSummationVolumeLimit) {
+        auto built = buildBarnesHutTree(centroidsMeters, massesKilograms, equivalentRadiiMeters);
+        if (!built) {
+            return std::unexpected("gravity tree: " + built.error());
+        }
+        accelerationTree = std::move(*built);
+    }
+
+    return GravityView{new GravityField(std::move(fields), std::move(massesKilograms), std::move(centroidsMeters),
+                                        std::move(equivalentRadiiMeters), std::move(accelerationTree))};
 } catch (const std::bad_alloc&) {
     return std::unexpected("gravity field allocation failed");
 } catch (const std::length_error&) {

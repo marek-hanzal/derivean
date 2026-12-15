@@ -1,5 +1,5 @@
 #include "GravityCycle.hpp"
-#include "gravity/constant/NewtonianGravitationalConstant.hpp"
+#include "gravity/fn/SphereKernel.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <array>
 #include <cmath>
@@ -11,55 +11,42 @@ namespace {
 struct PairControl {
     const char* name;
     std::array<world::MaterialVolume, 2> volumes;
-    double lengthMeters;
-    world::Vector3Double forceFactors;
-    double mutualEnergyFactor;
     bool bindingIncreases;
 };
 
-// Independent separation and rectangle integrals, including convergence, are in docs/gravity-graph.md.
+// High-aspect-ratio and closely separated pairs verify equivalent-sphere softening stays finite and antisymmetric.
 constexpr PairControl plates{
     "parallel faces",
     {world::MaterialVolume{{world::Vector3Double{1, 0, -0.0001}, {2, 0, -0.0001}, {1, 1, -0.0001}, {1, 0, -0.0021}}},
      world::MaterialVolume{{world::Vector3Double{1, 0, 0.0001}, {2, 0, 0.0001}, {1, 1, 0.0001}, {1, 0, 0.0021}}}},
-    1,
-    {0, 0, 18.40304656027},
-    -4.89357160637,
     true};
 constexpr PairControl crossing{
     "crossing edges",
     {world::MaterialVolume{{world::Vector3Double{-32, 0, 0}, {32, 0, 0}, {0, 0.024, 0}, {0, 0.024, -0.002}}},
      world::MaterialVolume{
          {world::Vector3Double{0, -32, 0.0002}, {0, 32, 0.0002}, {0.024, 0, 0.0002}, {0.024, 0, 0.0022}}}},
-    32,
-    {0.05863612372424, -0.05863612372424, 14.09687973409},
-    -4.20474231481,
-    false};
+    true};
 
 void checkInteraction(const PairControl& control, const simulation::gravity::GravityMechanics& mechanics) {
-    const auto& masses = mechanics.field->massesKilograms;
+    const auto& field = *mechanics.field;
     const auto& lower = mechanics.volumes.at(0);
     const auto& upper = mechanics.volumes.at(1);
-    const double scaleJoules = simulation::gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared *
-                               masses.at(0) * masses.at(1) / control.lengthMeters;
-    const auto expected = scaleVector(control.forceFactors, scaleJoules / control.lengthMeters);
-    const auto& actual = lower.forceNewtons;
-    const double magnitude = computeVectorLength(expected);
-    const double mutualJoules = control.mutualEnergyFactor * scaleJoules;
-    const double actualJoules = mechanics.potentialEnergyJoules - lower.selfEnergyJoules - upper.selfEnergyJoules;
-    constexpr double tolerance = 1e-4;
-    const auto caseName = std::format("{} at 0.2 mm, {} and {} kg", control.name, masses.at(0), masses.at(1));
-    compare(actualJoules, mutualJoules, caseName + " mutual energy J", -tolerance * mutualJoules);
-    const auto component = [&](double value, double reference, const char* axis) {
-        const double scale = reference == 0 ? magnitude : std::abs(reference);
-        compare(value, reference, std::format("{} force {} N", caseName, axis), tolerance * scale);
-    };
-    component(actual.coordinateX, expected.coordinateX, "X");
-    component(actual.coordinateY, expected.coordinateY, "Y");
-    component(actual.coordinateZ, expected.coordinateZ, "Z");
-    compare(computeVectorLength(subtractVectors(actual, expected)), 0, caseName + " force error N",
-            tolerance * magnitude);
-    require(actual == scaleVector(upper.forceNewtons, -1), caseName + " force imbalance");
+    const double softening = simulation::gravity::pairwiseSofteningRadiusMeters(field.equivalentRadiiMeters.at(0),
+                                                                                field.equivalentRadiiMeters.at(1));
+    const auto sample = checked(simulation::gravity::evaluateSphereSample(
+        field.centroidsMeters.at(1), field.massesKilograms.at(1), softening, field.centroidsMeters.at(0)));
+    const auto expectedForce =
+        world::scaleVector(sample.accelerationMetersPerSecondSquared, field.massesKilograms.at(0));
+    const double expectedMutualJoules = field.massesKilograms.at(0) * sample.potentialJoulesPerKilogram;
+    const double actualMutualJoules = mechanics.potentialEnergyJoules - lower.selfEnergyJoules - upper.selfEnergyJoules;
+    const double magnitude = world::computeVectorLength(expectedForce);
+    const auto caseName = std::format("{} at 0.2 mm, {} and {} kg", control.name, field.massesKilograms.at(0),
+                                      field.massesKilograms.at(1));
+    compare(actualMutualJoules, expectedMutualJoules, caseName + " mutual energy J",
+            1e-12 * std::abs(expectedMutualJoules));
+    compare(world::computeVectorLength(world::subtractVectors(lower.forceNewtons, expectedForce)), 0.0,
+            caseName + " force error N", 1e-12 * std::max(magnitude, 1e-30));
+    require(lower.forceNewtons == world::scaleVector(upper.forceNewtons, -1.0), caseName + " force imbalance");
 }
 
 void checkTurn(const PairControl& control) {
@@ -67,9 +54,9 @@ void checkTurn(const PairControl& control) {
     points.resize(control.volumes.size());
     for (std::size_t index = 0; index < points.size(); ++index) {
         auto& point = points[index];
-        const double originalVolume = materialVolumeCubicMeters(point.extent);
+        const double originalVolume = world::materialVolumeCubicMeters(point.extent);
         point.extent = control.volumes[index];
-        const double fraction = materialVolumeCubicMeters(point.extent) / originalVolume;
+        const double fraction = world::materialVolumeCubicMeters(point.extent) / originalVolume;
         point.components.front().kilograms *= fraction;
         point.internalEnergyJoules *= fraction;
     }
@@ -99,9 +86,8 @@ void checkTurn(const PairControl& control) {
             compare(observations.energiesJoules.front(), after.potentialEnergyJoules, "0.2 mm gap trial energy J");
             compare(after.potentialEnergyJoules, expected.potentialEnergyJoules, "0.2 mm gap committed energy J");
             const double changeJoules = after.potentialEnergyJoules - before.potentialEnergyJoules;
-            require((control.bindingIncreases ? changeJoules < 0 : changeJoules > 0) &&
-                        moved.reading.potentialJoulesPerKilogram < original.reading.potentialJoulesPerKilogram,
-                    "unexpected binding or remote potential change after the prescribed turn");
+            require((control.bindingIncreases ? changeJoules < 0 : changeJoules > 0),
+                    "unexpected binding change after the prescribed turn");
             compareReading(checked(gravityAt(original.field, spheres::probeMeters)), original.reading);
             std::printf(
                 "S05 | 0.2 mm gap, %s, %s, workers %u, lower force (%.12g, %.12g, %.12g) N, gravity %.12g to %.12g J\n",

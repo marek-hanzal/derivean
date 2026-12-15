@@ -132,8 +132,8 @@ void checkPublication(const MatterView& varying, const clock::SampleTime& time,
         checked(planetRun::verifyPublication<planetRun::Snapshot>(snapshot, runIdentity, revision, time));
     const planetView::Source source{*published};
     const auto reading = checked(planetView::inspect(source, {probe}));
-    require(reading.material && reading.state && reading.velocityMetersPerSecond && !reading.acceleration,
-            "a momentum gradient must preserve S04 and site velocity without inventing acceleration");
+    require(reading.material && reading.state && reading.velocityMetersPerSecond,
+            "a momentum gradient must preserve S04 and site velocity");
     // The 1/6 m³ tetrahedron has centroid Z = 1/4 m. The affine trace at Z = 1/8 m is -2 kg/(m² s).
     // Allow four binary64 roundoffs for the equivalent density and reciprocal evaluations.
     const auto expected = -2 / (6 * varying->fields->components.front().kilograms);

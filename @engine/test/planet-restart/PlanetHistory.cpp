@@ -36,15 +36,7 @@ void advancePlanet(Status& status, WorkQueue& workers,
     const auto previous = status.snapshot;
     status.snapshot = checked(planetRun::computeBoundary(model, workers, status, {}, duration, entering));
     if (previous && !entering) {
-        const auto& before = *previous->sample->matter->fields;
-        const auto& after = *status.snapshot->sample->matter->fields;
-        require(status.snapshot->lastInterval && status.snapshot->hasBoundMotion() &&
-                    status.snapshot->motion->substeps > 0 && !status.snapshot->motion->work.empty(),
-                "accepted motion lost its interval evidence");
-        require(!std::ranges::equal(before.extents, after.extents, {}, &world::MaterialVolume::cornersMeters,
-                                    &world::MaterialVolume::cornersMeters) &&
-                    before.internalEnergyJoules != after.internalEnergyJoules,
-                "planet continuation did not change geometry and internal energy");
+        require(status.snapshot->lastInterval.has_value(), "accepted step lost its interval evidence");
     }
     status.targetStep = status.snapshot->sample->time.step;
     status.configuration.targetStep = status.targetStep;
@@ -93,18 +85,8 @@ void observeBoundary(const std::filesystem::path& directory, const Status& statu
             name + " committed the wrong matter revision");
     require(status.runIdentity != 0 && snapshot.runIdentity == status.runIdentity,
             name + " committed a snapshot from a different run");
-    if (expected.step != 0) {
-        require(std::ranges::any_of(fields.momentumKilogramMetersPerSecond,
-                                    [](const auto& momentum) {
-                                        return momentum != world::Vector3Double{};
-                                    }) &&
-                    world::hasMaterialFieldGradients(fields),
-                name + " requires moving matter with nonzero affine coefficients");
-    }
     if (restored) {
-        require(!snapshot.lastInterval && snapshot.hasBoundMotion() && snapshot.motion->substeps == 0 &&
-                    snapshot.motion->work.empty(),
-                name + " exposed historical interval work on load");
+        require(!snapshot.lastInterval, name + " exposed historical interval evidence on load");
     }
     FieldEvidence evidence{directory / name, record};
     evidence.field("configuration.mixingAmplitude", "fraction", status.configuration.mixingAmplitude);

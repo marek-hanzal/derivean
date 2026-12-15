@@ -7,7 +7,6 @@
 #include "hydrostatic-graph/CheckHydrostaticGraph.hpp"
 #include "initial-planet/CheckInitialPlanet.hpp"
 #include "jolt/service/JoltLibrary.hpp"
-#include "motion-accuracy/CheckMotionAccuracy.hpp"
 #include "planet-archive/CheckPlanetArchive.hpp"
 #include "planet-diagnostics/CheckEndpointBalance.hpp"
 #include "planet-file/CheckPlanetFile.hpp"
@@ -113,7 +112,6 @@ int main(int argumentCount, char* arguments[]) {
         std::fprintf(stderr, "S08 controls failed | %s\n", failure.what());
         return 1;
     }
-    const bool motionAccuracy = derivean::engine::test::checkMotionAccuracy();
     const bool planet = derivean::engine::test::checkPlanetControls();
     const bool planetEndpointBalance = derivean::engine::test::checkPlanetEndpointBalance();
     const bool planetArchive = derivean::engine::test::checkPlanetArchive();
@@ -122,7 +120,7 @@ int main(int argumentCount, char* arguments[]) {
     const bool planetStorage = derivean::engine::test::checkPlanetStorage();
     const bool voxelControls = derivean::engine::test::voxelControl::checkVoxelControls();
     const bool passed = camera && registration && queue && activation && execution && acceptance && thermodynamics &&
-                        gravity && hydrostatic && motionAccuracy && planet && planetEndpointBalance && planetArchive &&
-                        planetFile && planetRestoration && planetStorage && voxelControls && terrain;
+                        gravity && hydrostatic && planet && planetEndpointBalance && planetArchive && planetFile &&
+                        planetRestoration && planetStorage && voxelControls && terrain;
     return passed ? 0 : 1;
 }
