@@ -255,8 +255,9 @@ Use `--fullscreen` for the same route at full drawable size, `--inspector`
 to compare a second pick on the narrower stage with S01, and `--daylight`
 for a final look along the tangent under the current stellar light.
 
-The control process takes the same physical steps without visiting the
-planet. Compare the archived physical bytes at step 5 of 16 and again at
-step 6 after a flight. The test also reloads the step 5 archive, climbs
-and returns to the initial view. A separate long run with zero mixing
-amplitude allows movement and turns while the worker is still running.
+The flight and control runs use seed 42, refinement 1 and 10 s physical
+steps. Only the flight run visits the surface. Compare the archived
+physical bytes after the visit at 50 s (step 5) and again after both runs
+advance to 60 s (step 6). Reload the 50 s archive, climb 8 m and return
+to the original position and heading. A separate run with zero mixing
+amplitude checks movement and turns while the worker is running.

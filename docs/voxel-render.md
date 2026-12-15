@@ -85,18 +85,25 @@ executable.
 ## Perspective flight
 
 [FlightPass](../@render/src/voxel-render/fn/FlightPass.cpp) uses the submitted
-flight camera and its drawable rectangle. The native-only entry point also
-works without distant data. Perspective rays use the camera's right, up and
-forward vectors. At positive forward distance `d`, the clip divisor is `d`.
+flight camera and its drawable rectangle. While [terrain loads](voxel-stream.md#perspective-flight),
+the live camera can move beyond the prepared geometry. Draw the available
+terrain from one committed snapshot. Before the first product arrives,
+the desktop can present the HUD without a terrain pick.
+
+The native-only entry point also works without distant data. Perspective
+rays use the camera's right, up and forward vectors. At positive forward
+distance `d`, the clip divisor is `d`.
 The vertical scale is the reciprocal of the half-angle tangent. Multiply by
 the viewport height divided by its width for the horizontal scale. The
 rectangle's top left is applied by the viewport and scissor, once.
 
 For near and far distances `n` and `f`, the only affine clip numerator
 that maps the near plane to 1 and the far plane to 0 is
-`n(f − d)/(f − n)`. All three passes clear D32 to zero and keep greater or
-equal depth. This uses the distribution of floating-point depth described
-by Nathan Reed in [Visualizing Depth Precision](https://developer.nvidia.com/blog/visualizing-depth-precision/).
+`n(f − d)/(f − n)`. Clear reversed D32 to zero. Exterior triangles and
+standalone voxels use `GREATER_OR_EQUAL`. [Native walls in the composite
+pass](../@render/src/voxel-render/fn/VoxelPipeline.cpp) use `GREATER` so
+a tie preserves the previous crossing. This uses the floating-point depth
+distribution described by Nathan Reed in [Visualizing Depth Precision](https://developer.nvidia.com/blog/visualizing-depth-precision/).
 For an interior normal binary32 depth, a relative storage error of at most
 2⁻²⁴ translates to approximately `d × (1 − d/f) × 2⁻²⁴` metres to first
 order. At 8192 m this contribution is below 0.49 mm. Vertex arithmetic,
@@ -107,9 +114,9 @@ actual surface point. Both flight passes use the S09b radiance response.
 For the [stellar background](planetary-light.md), use the displayed
 sample even when the requested revision is newer. The disc projection
 takes ray slopes from the same flight basis and vertical tangent. Its
-horizontal tangent is the vertical tangent times the drawable aspect
+horizontal tangent is the vertical tangent times the viewport aspect
 ratio. Draw the disc first, preserving its color in the terrain pass.
-The full exterior supplies the horizon even when collision data is absent.
+The prepared exterior can supply the horizon without collision data.
 A local receiver's occlusion flag applies only to its native group. It has
 no spatial support on another page or on a distant triangle. Those retain
 the incident flux before local occlusion. Their response accounts for
@@ -184,7 +191,7 @@ The resident payload limit is 256 MiB and the exterior has at most 16384
 region buffers. The native payload and all three optional attachments
 count against this limit. D32 orders the second physical crossing and
 the native walls. RGBA8 stores the winning wall color and R32_FLOAT
-holds the signed source index of the first physical crossing.
+holds the signed pair of source ordinals at the first physical crossing.
 The three attachments together consume 12 bytes per drawable pixel
 (15,552,000 bytes at 1440 × 900, 89,911,296 bytes at 3456 × 2168).
 Release all three when no native faces remain.
@@ -241,17 +248,22 @@ through `0x47ffffff`. Zero remains reserved for uncovered pixels.
 include R32_FLOAT under both COLOR_TARGET and SAMPLER. Point sampling
 preserves the bits. The [GPU transport check](../@app/test/flight-terrain/FlightDepth.cpp)
 reads back the cleared value and both signs of all pairs of endpoints
-0 and 16383. Entry is positive and exit negative. The sign follows the dot product between the
-outward normal and the vector from eye to fragment, independent of the
-backend's screen winding. Rasterize the same two-sided triangles again.
+0 and 16383. Entry is positive and exit negative. The sign follows the
+dot product between the outward normal and the vector from eye to
+fragment, independent of the backend's screen winding.
+
+The [second pass](../@render/src/voxel-render/fn/DrawFlightTerrain.cpp)
+rasterizes the same two-sided exterior triangles again.
 [FlightBoundary](../@render/shader/voxel-render/FlightBoundary.frag.slang)
 keeps the depth of the nearest opposite crossing. This can be the exit
 of a thin sheet or an entry into another volume when the eye starts inside
 matter. A repeated fragment of the first triangle still has the same
 orientation, even if its interpolated depth rounds differently.
 
+In that same pass, [recordFlightVoxels](../@render/src/voxel-render/fn/DrawVoxelTerrain.cpp)
+draws the native window and each display page once.
 [CompositeFlightVoxel](../@render/shader/voxel-render/CompositeFlightVoxel.frag.slang)
-rasterizes each native wall once in this same pass. With reversed D32,
+tests each wall against the first interface. With reversed D32,
 strict `GREATER` keeps a tie with the second physical crossing on the
 exterior. Among native fragments at identical D32 the first drawn wins,
 including at a grazing raster edge. With no S01 crossing, the nearest
@@ -387,22 +399,23 @@ disabled isolates coverage and emission from this directional response.
 
 The [coverage planner](../@render/src/flight-coverage/fn/PlanFlightCoverage.hpp)
 selects at most one rectangle per 16 × 16 drawable cell. Every
-overlapping exterior buffer must fit the replay budget. The GPU already
-has the native wall depth and color, so the planner need not scan faces.
-The footprint of the last submitted image can
-request a fresh evaluation when matter moves. Preparing a target that is
-never submitted, even at a different resolution, leaves that footprint
-unchanged. A submitted map discards a pending flight proposal while retaining
+overlapping exterior buffer must fit the replay budget. The planner
+examines exterior triangles. After the native draw, the coverage pass
+reads the wall depth and color without drawing the walls again.
+The footprint of the last submitted image can request a fresh evaluation
+when matter moves. Preparing a target without submitting it leaves the
+footprint unchanged, even if the target has a different resolution.
+A submitted map discards a pending flight proposal while retaining
 the last flight footprint. Only matching projection and run identity with
 nondecreasing revision can reuse that spatial support. Only view and tile
 metadata survive. No previous color, depth or matter
 participates in that evaluation. Areas without a complete plan keep
 the current full-resolution draw.
 
-Before drawing the exterior, copy the existing sky pixels under these
-rectangles. Replay every overlapping buffer in the original order with
-the same depth coefficients, geometry, illumination and camera. Only
-the horizontal and vertical clip coordinates are remapped to the crop.
+Before drawing the exterior, [copy the current sky](../@render/src/voxel-render/fn/FlightCoverageAtlas.cpp)
+under the selected rectangles. Replay overlapping exterior buffers in
+the original order with the same depth coefficients, geometry, illumination
+and camera. Only horizontal and vertical clip coordinates change for the crop.
 Each drawable pixel receives four regularly spaced samples per axis at
 offsets 1/8, 3/8, 5/8 and 7/8. Reversed D32 orders all samples, including
 occluding matter. Store linear display light and signed coverage in RGBA16F.
@@ -455,18 +468,22 @@ target and reads the RGB24 result after submission.
   one, two and four pixels per 0.125 m edge on approach and return. Test
   partial and total exclusion by the collision window. A separate thermal
   change keeps the same camera and exposed cells.
-* At seed 42, refinement 1, step 5 of 16, enter at the equator and
-  longitude zero with daylight disabled. Sample every 40th pixel starting
-  at (20, 20) in the 2880 × 1448 flight viewport. Compare the selected
-  Jolt contact with the recovered D32 distance at entry, after 0.125 s
-  forward, looking level and looking down. Check a displaced step with
-  two contributors against the unobscured S01 color.
+* At seed 42 and refinement 1, pause at 50 s after five 10 s steps.
+  Enter at the equator and longitude zero with daylight disabled. Sample
+  every 40th pixel starting at (20, 20) in the 2880 × 1448 flight viewport
+  at entry, after 0.125 s of forward motion, looking level and looking
+  down. For each raw Jolt hit, selection must agree with the presence of
+  native D32 depth. Selected distances must agree within 0.0001 m.
+  On the same snapshot, visit a junction where neither of two voxel
+  contributors owns the first S01 crossing. At (1580, 860) the downward
+  view must reject the native pick and preserve the exact S01 color.
 * In [FlightPageVisibility](../@app/test/flight-terrain/FlightPageVisibility.cpp)
   compare a page in front of a Jolt contact with the same view without that
-  page. Check a silhouette and a sloped face with an S01 hit. Both page
-  formats must produce identical images and identical D32 samples. Compare
-  depths with standalone native windows at each wall. For an oblique ray,
-  place the D32 hit on the exact voxel plane along its normal and reproject.
+  page. The centre ray misses S01 at the silhouette and hits it in the
+  oblique view. Both page formats must give identical images and the same
+  D32 depth at the sampled pixel. Compare depths with standalone native
+  windows at each wall. For an oblique ray, place the D32 hit on the exact
+  voxel plane along its normal and reproject.
   Require the shift to be below 1/256 pixel. This supplements exact depth
   equality with one raster subpixel at eight fractional bits as the test
   tolerance, without assuming that every backend uses the same fixed point.
@@ -476,45 +493,48 @@ target and reads the RGB24 result after submission.
   RGB recovery. Check admission at 6144 × 3840 and 7680 × 4320 without
   allocating the rejected attachments. Upload the selected buffers and
   compare their windowed draw with the full exterior. In a separate
-  desktop check reject a repeated region
-  and require the prior capture, frame number and selection to survive.
+  desktop check, submit the first flight view while the terrain worker
+  is blocked. A pick at the centre must be unavailable. After recovery,
+  reject a repeated region and retain the prior capture, frame number
+  and published planet frame.
 * The moving controls provide successive committed inputs outside the game.
   Replay all 33 samples at the original resolution before drawing the
   reference at twice the viewport dimensions with the same physical
   geometry. This keeps reference resizes out of the measured sequence.
   Replay the returned geometry with the same preceding displacement, and
   separately restore a stationary view. Each matching footprint requires
-  exact RGB equality. Between different histories a departed crop can
-  replace one center sample with a 4 × 4 mean. For each changed channel the
+  exact RGB equality. When the preceding footprints differ, a refined
+  crop can replace a centre sample with a 4 × 4 mean. The
   [return check](../@app/test/flight-terrain/FlightCoverageHistory.cpp)
-  requires full area coverage and independently evaluates the incident
-  light and emission at the center and each of the 16 S01 intersections.
-  In the fixture's linear [0.5, 1] range, adjacent binary16 values differ
-  by 2⁻¹¹. Directed rounding can shift the mean by at most that amount.
-  Encode both ends of this interval before applying the RGB8 quantizer.
-  At (217, 167), for example, the center maps to 229.51684 and the area
-  reference maps to 229.51353. A Metal mean of 0.78720093 maps to
-  229.47276, on the other side of the nearest-code boundary. A separate analytic edge projection checks the front
-  location, direction and displacement per committed sample. Readback time
-  includes target allocation, submission, synchronization and download.
-  CPU recording time is the interval spent inside the production draw.
-  Neither number measures isolated GPU execution or swapchain presentation.
-  The 64-body transfer control starts with an empty terrain cache on an
+  requires each changed pixel to lie inside a refined rectangle in a cell
+  with a departed footprint. All 16 samples must be covered. One S01 ray through
+  the pixel centre must first hit the front plane at Y = 8192 m within
+  10⁻⁸ m. The centre sample and the mean can straddle a quantization
+  boundary, so each RGB8 channel may differ by at most one code.
+  An analytic projection checks the front location, direction and
+  displacement per committed sample. The motion test reports the longest
+  time from the committed input through coverage construction, packing,
+  drawing and image readback.
+* The 64-body transfer control starts with an empty terrain cache on an
   initialized device. It separates a repeat, movement of one body and
-  movement of all bodies.
+  movement of all bodies. CPU recording time covers the production draw
+  call. Draw and readback time also includes target allocation, submission,
+  synchronization and download. Neither timing isolates GPU execution or
+  measures swapchain presentation.
 
-An explicit `--only flight-terrain-profile` runs the asynchronous terrain
-stream and production passes on the same planet (seed 42, refinement 1,
-step 0 of 8). Start at the first exterior triangle's centroid, 1.5 m along
+An explicit `--only flight-terrain-profile` first checks the effect of
+one visible tile on an inclined plane at 145 m. The flight route uses the
+asynchronous terrain stream and production passes at seed 42, refinement 1,
+step 0 of 8. Start at the first exterior triangle's centroid, 1.5 m along
 its outward normal, looking level. Travel along its first edge by offsets
 0, 0.125, 4, 8, 4 and 0 m, repeating the path once. Look straight down
 from 448 m with the projected focal length at 1×, 2× and 1×, then rise to
 16,000 km. Repeat with a fresh stream at 3456 × 2168 after 1440 × 900.
-The target includes a 17-column and 9-row guard beyond the viewport.
+Both viewports start at (0, 0) and fill their render targets.
 Each new publication is packed and submitted when observed. First and
 settled times include the readback and worker wait. Packing and recording
 are cumulative across observed publications for that pose. The paused
-repeat must match every channel with zero upload. Report the resident
-terrain payload, the charge including deferred releases and the number
-of retirement waits separately. Device and process memory require
-independent measurements.
+repeat must match every channel without uploads or retirement waits.
+Report the resident payload, the charge including deferred releases and
+the number of retirement waits separately. Device and process memory
+require independent measurements.
