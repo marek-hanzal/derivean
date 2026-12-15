@@ -46,7 +46,7 @@ Response run(const Prediction& prediction, double seconds) {
     const auto coarse = measureInterval(initial, prediction.potentialJoules, 0, seconds, seconds);
     const auto fine =
         measureInterval(initial, prediction.potentialJoules, 0, seconds, 0.55 * coarse.report.shortestSubstepSeconds);
-    compareSubsteps(initial, coarse, fine);
+    compareSubsteps(initial, prediction.potentialJoules, coarse, fine);
     const bool single = coarse.report.substeps == 1;
     require(single || (seconds > intervalSeconds && prediction.mixingAmplitude > 0),
             "rest control and 1 s predictions require a single kick");
@@ -83,7 +83,7 @@ Response run(const Prediction& prediction, double seconds) {
             measureInterval(coarse.matter, coarse.mechanics.potentialEnergyJoules, seconds, seconds, seconds);
         const auto smaller = measureInterval(coarse.matter, coarse.mechanics.potentialEnergyJoules, seconds, seconds,
                                              0.55 * moving.report.shortestSubstepSeconds);
-        compareSubsteps(coarse.matter, moving, smaller);
+        compareSubsteps(coarse.matter, coarse.mechanics.potentialEnergyJoules, moving, smaller);
         measureGravityCost(prediction, coarse, moving);
         reportVector("continued-velocity-m/s", velocity(moving, point));
     }
