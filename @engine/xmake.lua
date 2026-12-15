@@ -180,6 +180,7 @@ for _, name in ipairs({"planet-diagnostics", "motion-replay"}) do
             remove_files("test/planet-diagnostics-replay/PlanetDiagnosticsReplayMain.cpp")
             add_files("test/motion-replay/MotionReplayMain.cpp", "test/motion-replay/DayTime.cpp",
                 "test/motion-replay/Rollback.cpp", "test/motion-replay/PressureLimit.cpp",
+                "test/motion-replay/Scheduling.cpp",
                 "test/planet-run/CheckPlanetDerivation.cpp",
                 "test/planet-run/CheckPlanetRefinement.cpp")
         end
