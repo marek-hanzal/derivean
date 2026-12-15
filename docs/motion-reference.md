@@ -1,16 +1,13 @@
 # The first motion of a hot planet
 
-From the repository root, build the two separate CPU studies in release mode. Run one resolution per process to measure its peak resident bytes on macOS.
-The equilibrated short study covers 200 and 800 volumes on macOS arm64. The 3,200-volume case and Windows x64 are unmeasured here.
+Run the two release studies separately to measure peak resident bytes. The two-site study covers 200 and 800 volumes on macOS arm64. Windows x64 remains unmeasured.
 
 ```sh
 xmake f -P @app -m release -y
 xmake build -P @app -j2 derivean-motion-reference-tests
 xmake build -P @app -j2 derivean-planet-reference-tests
-for count in 200 800
-do
-    /usr/bin/time -l .out/engine/derivean-motion-reference-tests "$count"
-done
+/usr/bin/time -l .out/engine/derivean-motion-reference-tests 200
+/usr/bin/time -l .out/engine/derivean-motion-reference-tests 800
 /usr/bin/time -l .out/engine/derivean-planet-reference-tests 200 10
 .out/engine/derivean-planet-reference-tests 200 100 pair
 ```
@@ -30,20 +27,12 @@ and redistributes internal energy together. These controls cannot isolate a comp
 Use the [Euler momentum equation](credits.md#isolated-gravitational-field) and the [kinematic mass matrix](credits.md#planetary-motion) of Dobrev, Kolev and Rieben, equations 3.6–3.10
 and 3.14–3.17. On this connected initial mesh, linear shape functions Nᵢ share a vertex value. Integrating Nᵢ Nⱼ over a uniform tetrahedron T gives local mass entries mₜ (1 + δᵢⱼ) / 20.
 The integral of Nᵢ alone gives mₜ / 4. For target B solve M ψ = b by dense elimination with bᵢ = mᵦ / 4 at its four corners and zero elsewhere. Symmetry gives bᵀ M⁻¹ f = ψᵀ f.
-[Observation.cpp](../@engine/test/motion-reference/Observation.cpp) constructs its own vertices and matrix. It checks the residual against 10⁻¹² of the largest right-hand side and
-integration of a constant field within 10⁻¹⁰. These allow for binary64 roundoff in up to 169 elimination rows followed by sums over the volume rules. This probe assumes joined,
-conforming, linear elements at rest. It makes no claim about separate touching bodies.
+[Observation.cpp](../@engine/test/motion-reference/Observation.cpp) assembles the connected mesh at rest and checks residuals within 10⁻¹² of the largest right-hand side.
+The 10⁻¹⁰ tolerance on a constant field also accounts for quadrature sums after up to 169 elimination rows.
 
-The initial derivative of B's momentum in newtons is
-
-```text
-P = Σ_T p_T ∮_∂T ψ n dA
-F = P + Σ_T ∫_T ρ_T ψ g dV
-```
-
-The positive pressure sign follows by integrating −∇p against ψ by parts with zero exterior pressure, then integrating the elementwise constant pₜ against ∇ψ. The face mean is the
-average of three ψ values. The test also prints the direct integral of ρ **g** over B. The moving coordinate basis redistributes the loads across connected elements. A raw gravitational
-integral or an interface impulse alone cannot predict B's acceleration.
+The pressure load is P = Σₜ pₜ ∮∂T ψ **n** dA. The initial momentum derivative in N is F = P + Σₜ ∫ₜ ρₜ ψ **g** dV.
+Integrate −∇p against ψ by parts at zero exterior pressure, then elementwise pₜ against ∇ψ. The face mean averages three ψ values.
+The test also prints ∫ᵦ ρ **g** dV. The shared coordinates redistribute the loads, so this integral alone cannot predict B's acceleration.
 
 [DensitySurface.cpp](../@engine/test/motion-reference/DensitySurface.cpp) pairs triangles by their exact Cartesian vertices and checks opposite sides. For each oriented face, Δρ is the
 density inside minus the adjacent density or zero exterior. Integrate ∇ᵧ(1/|**y**−**x**|) over the sources to obtain **g** = −G Σ Δρ **n** ∫ dA/|**y**−**x**|. The sign follows from the
@@ -51,13 +40,7 @@ attractive volume integral, including when the probe is inside a source. See [Pe
 
 For each edge use unit tangent **t**, offset **q** from probe to edge, h = |**n**·**q**|, w = **n**·(**q**×**t**), s = **q**·**t**, d = √(h²+w²) and R = √(s²+d²). Fan the oriented
 triangle from the projected probe. Integrating the signed area factor w u over 0 ≤ u ≤ 1 with kernel 1/√(h²+u²(w²+s²)) leaves w/(R+h). Substitute s = d sinh v and integrate. Subtract
-the endpoint values of
-
-```text
-w asinh(s/d) − 2h atan((w/(d+h)) s/(R+d))
-```
-
-in edge order and sum. Skip zero-width fans. No production S05 field evaluation enters this prediction.
+the endpoint values of w asinh(s/d) − 2h atan((w/(d+h)) s/(R+d)) in edge order and sum. Skip zero-width fans. No production S05 evaluation enters this field.
 
 [VolumeRule.hpp](../@engine/test/motion-reference/VolumeRule.hpp) uses [Gauss–Legendre nodes and weights](credits.md#gravity-across-a-prescribed-displacement) from
 [Boost.Math](credits.md#spherical-gravity-controls) on three unit intervals. With f = (1−a)(1−b), barycentric coordinates are (a, (1−a)b, fc, f(1−c)), normalized Jacobian 6(1−a)f.
@@ -83,16 +66,12 @@ gravitational potential changes in time. No equilibrium load is subtracted durin
 - Changing the shell radii to those enclosing the actual layer volumes isolates radial expansion or contraction.
 - Spherical shells to the actual facets at uniform layer density measures angular shape.
 - Uniform layers to each tetrahedron's own density measures redistribution.
-- Projected fine spherical gravity plus the actual projected pressure measures
-  the remaining pressure and representation discrepancy. Together these
-  five contributions give the unmixed initial acceleration.
-- Each mixed prediction minus zero isolates the S08 pressure change on that
-  mesh. The fields and mass matrix are identical within each pair.
+- Fine spherical gravity plus actual pressure, both projected, measures the remaining discrepancy. These five contributions sum to the unmixed acceleration.
+- Each mixed prediction minus zero isolates the S08 pressure change on that mesh. The fields and mass matrix are identical within each pair.
 
 For a separate inventory diagnostic, difference cumulative mass and internal energy over each fine spherical annulus, divide by its volume and linearly interpolate pressure in radius.
 Outside the reference body all three contributions vanish. [Integrate](../@engine/test/motion-reference/Distribution.cpp) over each actual tetrahedron using orders 7 and 15 and report
-the last difference. Replacing pressure by that volume mean in the diagnostic holds mass and geometry fixed. It supplies neither an admissible replacement state nor an independent
-experiment on hot Fe and Mg₂SiO₄.
+the last difference. Substituting mean pressure holds mass and geometry fixed. This diagnostic cannot replace S04 or validate the hot mixture.
 
 At (−959,691, −366,569, 0) m, the follow-up probe for the old central compression, V″/V = div **a** at rest by the determinant derivative. Use ∂Nᵢ/∂xⱼ in place of 1/4 in three
 observation solves and sum the diagonal. Compare orders 3 and 5 and the observed single kick within 10⁻⁸ s⁻², equivalent to 5 × 10⁻⁹ of initial volume over 1 s at leading order.
@@ -118,8 +97,20 @@ tangential signals and both centroid separations must exceed these sums. Require
 
 [Compare](../@engine/test/motion-reference/CompareSubsteps.cpp) maximum velocity, corner and pressure differences relative to maximum speed, displacement and **pressure change**
 from the recovered start on the finer path. Add 10⁻¹⁰ m/s, 10⁻⁸ m and [twice 0.05 Pa](mixture.md#numerical-scope). Use 0.001 at 1 s and a separate 1% target on the 10 s root.
-If the 10 s pressure comparison misses this target, report it and require the difference below the measured change. Refine once more and require both the original 1% accuracy
-and at least a twofold contraction of the pressure difference, allowing the same 0.1 Pa. Production [balance and step limits](motion-balance.md) apply on every path.
+A missed target fails the coarse result. At 10 s diagnose a further refinement independently. Require a positive change, the same 1% accuracy and a twofold contraction within 0.1 Pa.
+
+### Estimating the pressure increment before acceptance
+
+For the [S10 step](motion-law.md#one-private-substep), the endpoint position is x + hv + h²aₘ/2. With two half steps it is x + hv + h²(3aₗ + aᵣ)/8.
+Here aₘ, aₗ, aᵣ use predictors x + hv/2, x + hv/4 and x + 3hv/4 + h²aₗ/4, respectively. Linearize acceleration with respect to displacement, including isentropic pressure.
+Replace aₗ by aₘ only in the last predictor's h² term, changing the endpoint by O(h⁵) for smooth linear response. Then aₗ ≈ (a₀ + aₘ)/2 and aᵣ ≈ (aₘ + a₁)/2.
+This gives δx ≈ h²(3a₀ − 4aₘ + a₁)/16 in m. At rest aₘ = a₀. Uniform translation and spatially constant accelerations cancel from the divergence.
+At fixed mass δρ = −ρ div δx. [Benjelloun, Table 1](credits.md#equilibrium-of-condensed-mixtures) gives c² = (∂p/∂ρ)ₛ. [PressureChange.cpp](../@simulation/src/planet-motion-stage/fn/PressureChange.cpp)
+estimates |δp| by ρ c² |div δx| in Pa, using initial tetrahedral gradients. Within each connected body retry if its maximum exceeds 10 ε max|p₁−p₀| + 0.1 Pa.
+With ε = 0.001 this allocates one fewer significant digit to the increment than to work. Skip bodies with changed face neighbours or unilateral acceleration reactions at any stage.
+Keep [pressure work and reversal](motion-work.md) checks everywhere. Nonlinear geometry, thermal work, phase changes and changing force directions can limit this estimate.
+[PressureResolution.cpp](../@engine/test/motion-reference/PressureResolution.cpp) tests a unit edge responding as x″ = −16x, with bulk modulus 6 MPa. At 0.01 m from rest
+over 0.0998 s the split difference is 47.617 Pa. The coarse threshold is 47.908 Pa and the finer one 47.432 Pa. Only the independent rerun checks the requested finer scale.
 
 [Check](../@engine/test/motion-reference/FirstStep.cpp) the numerical limit for the unmixed 200-volume case. For a single kick from rest the gravitational work W scales as t². Scale the
 accepted 10 s work and sum of absolute contributions to the shorter trial. The two stored planetary binding energies have spacing h = 3.60288 × 10¹⁶ J, so the smallest possible residual
@@ -141,7 +132,6 @@ position covariance is Σ **d**ᵢ **d**ᵢᵀ / 20 by [Powell and Abel, equatio
 Add Σ|**q**ᵢ|²/(40m) to bulk kinetic energy and Σ **d**ᵢ × **q**ᵢ / 20 to the moment of bulk momentum. This independent quadratic integral uses no production kinetic reduction.
 
 Accumulate ΔU from the individual energy changes and compare |ΔU + ΔK + ΔΩ| with 0.001 times max(Σ|ΔUᵢ|, |ΔK|, |ΔΩ|). Sum these budgets over the full history.
-A separate diagnostic prints the change after rounding planet totals.
 
 Use the S09 10⁻¹⁰ relative conservation budget on a characteristic gravitational impulse |Ω₀| t/R and its moment |Ω₀| t. The inverse-distance potential gives |Ω₀| as the magnitude of
 the gravitational virial. R is the largest corner radius at either endpoint. Limit the center error after subtracting the opening momentum transport to 128 binary64 epsilons times R for
@@ -160,16 +150,13 @@ available table range. It gives no validation of high-pressure phase choices.
 
 At the point, the norms of the nominal radial, occupied-volume, facet and density terms were 0.098256, 0.002696, 0.145627 and 0.121094 m/s². Through the momentum observation they were
 0.119500, 0.003119, 0.061503 and 0.093825 m/s². The pressure plus continuous spherical gravity term had magnitude 0.102796 m/s². Their vector sum in the unmixed case is below the
-independent gravity quadrature change of 2.024 × 10⁻⁵ m/s². At 10 s the measured unmixed speed was 7.667 × 10⁻⁷ m/s and centroid shift 3.833 µm. The conditional prediction agreed within
-1.89 × 10⁻¹² m/s.
+gravity quadrature change of 2.024 × 10⁻⁵ m/s². At 10 s the unmixed speed was 7.667 × 10⁻⁷ m/s, shift 3.833 µm and conditional error ≤1.89 × 10⁻¹² m/s.
 
 At the central probe, owner 3 recovered 150.292408 GPa and contained 2.69832 × 10²⁸ J. Integration of the finer sphere over the same corners gave 152.779307 GPa and 2.75411 × 10²⁸ J.
-The predicted V″/V of −1.14 × 10⁻¹¹ s⁻² was smaller than the quadrature change of 2.77 × 10⁻¹⁰ s⁻². With common layer averages on both cuts the two values were −8.707 and +5.794 × 10⁻⁶
-s⁻². Diagonals still matter when substituting layer averages.
+V″/V was −1.14 × 10⁻¹¹ s⁻² against 2.77 × 10⁻¹⁰ s⁻² of quadrature change. Common layer averages on the two cuts gave −8.707 and +5.794 × 10⁻⁶ s⁻².
 
 Seed 42 at 0.01 gave an independent force prediction of (2.70414, 2.70744, 15.39255) × 10¹⁹ N. After 1 s the observed radial, east and north velocities were (+0.00248342, −0.00106942,
-+0.00357053) m/s. The prediction missed by 7.637 × 10⁻⁶ m/s, with tangential angle 0.0002454 rad. Each entry below gives the signal followed by the unseeded drift and individual error
-contributions combined.
++0.00357053) m/s. The error was 7.637 × 10⁻⁶ m/s, tangent angle 0.0002454 rad. Entries give the signal followed by the combined control drift and errors.
 
 | Interval | Contrast | Tangential speed (m/s) | Centroid displacement (m) |
 | ---: | --- | ---: | ---: |
@@ -185,9 +172,10 @@ spending at most 3.48% of any energy budget. On a shared macOS arm64 host the st
 and 1.053 CPU seconds for the first and second seed-42 seconds at full amplitude, compared with 0.781 and 1.092 for complete steps and 1.521 and 1.883 for their refined counterparts.
 See [the production graph](planet-reference.md#equilibrated-200-volume-planet) for the corresponding 50 and 600 s diagnostics.
 
-On `8dbff962` the opposite site at depth 2,079,872.572 m was in owner 112. Its 43−42 tangential accelerations were 0.005860 and 0.002931 m/s² at 0.01 and 0.005,
+With production `8dbff962` and tests `1d1a12d3`, opposite owner 112 at depth 2,079,872.572 m had 43−42 tangential accelerations 0.005860 and 0.002931 m/s² at 0.01 and 0.005,
 against 0.00005624 and 0.00005604 m/s² of error and drift. Unmixed pressure changed by up to 133.988 Pa over 10 s, with a 0.470 Pa refinement difference.
-Seed 42 at 0.01 gave 26,450 and 1.347 Pa at 1 s. The two-site study took 75.32 s elapsed and 11,075,584 resident bytes.
+Seed 42 at 0.01 gave 26,450 and 1.347 Pa at 1 s. The two-site study took 75.32 s elapsed, 83.75 s user CPU and 11,075,584 resident bytes.
+With `f19b686b` plus 36 pressure cases in `efafa836` the five starts passed in 63.61 s elapsed, 79.08 s user CPU and 10,928,128 resident bytes.
 
 ## Equilibrated 800-volume result
 
@@ -213,9 +201,25 @@ The 43−42 tangential speeds predicted at 10 s were 0.294878 and 0.147467 m/s a
 The single-site process took 631.61 s elapsed, 730.88 s user CPU and 34,062,336 resident bytes. For seed 42 the first and second seconds took 4.050 and 6.043 CPU seconds,
 with separate S05 measurements of 3.993 and 5.830 CPU seconds for the same inputs. The fields and index used 304,304 bytes.
 
-On `8dbff962` the opposite owner 451 at 2,352,708.992 m depth had 43−42 tangential accelerations of 0.016347 and 0.008181 m/s² against 0.00002168 and 0.00002127 m/s².
+With production `8dbff962` and tests `1d1a12d3`, opposite owner 451 at depth 2,352,708.992 m gave 43−42 tangential accelerations 0.016347 and 0.008181 m/s² against 0.00002168 and 0.00002127 m/s².
 Unmixed pressure differences reached 2.441 Pa against 275.787 Pa of change. Seed 43 at 0.005 **missed the 1% pressure target** at 10 s. The 10 versus 5 + 5 s discrepancy was
-64,483 Pa over 5,877,545 Pa (1.097%). The 5 versus 2.5 s comparison at the same endpoint gave 15,653 Pa over 5,861,892 Pa (0.267%). Only the finer pair met this target.
+64,483 Pa over 5,877,545 Pa (1.097%) at owner 212. The 5 versus 2.5 s comparison at the same endpoint gave 15,653 Pa over 5,861,892 Pa (0.267%). The two-site run with this
+extra refinement (`c32bd313`) took 550.59 s elapsed, 701.47 s user CPU and 32,129,024 resident bytes. Only the finer pair qualified. Test `f3f180de` rejects the coarse result.
+Owner 299 permitted 10.8838 s and the largest [local indicator](motion-work.md) was 0.00019083 at 224, below 0.001. At 212 the pressure quadrature indicator was 0.00002136
+relative to 139.061 GPa. The linearized estimate above yielded 64,504 Pa at 212. At rest without mixing it gave 0.471 Pa on 200 and 2.441 Pa on 800 volumes.
+
+With `8191242e` all five starts passed in 540.08 s elapsed, 692.15 s user CPU and 29,474,816 resident bytes. At 10 s the half-strength 43−42 tangential signal of
+0.147467 m/s exceeded 0.000696 m/s of drift plus errors. On both `8191242e` and `f19b686b`, seed 43 at 0.005 rejected the 10 s trial and took two 5 s steps.
+Their pressure discrepancy against four 2.5 s steps was 15,652.82 Pa over 5,861,891.97 Pa (0.267%). The single-case repeat on `f19b686b` with one worker
+took 81.24 s elapsed, 80.66 s user CPU and 20,824,064 resident bytes including initialization.
+
+## Two 3,200-volume starts
+
+At `f19b686b` follow [S07 continuation](initial-equilibrium.md) from the unmixed `a507b894` four-shell solve. Recompute projection, require all 3,200 masses bitwise equal,
+restore corners and internal energy, recover isentropes and verify S07. Apply seed 42 and run 10 s with one worker. At 0.01, three steps with one retry moved corner 3 of
+owner 706 by 4.440527 m. S04 spanned 13.259–162.181 GPa. Independent energy residual was −6.99 × 10¹⁷ J against 8.26 × 10²² J, with unchanged component masses.
+Including restoration, this took 124.42 s elapsed, 122.75 s user CPU and 34,160,640 resident bytes. At zero mixing the first 5 s trial failed pressure work at owner 715.
+The stored ΔV was −64.702 m³ at a resolution of 104.190 m³. Repeating with `594bea0f` step resolution gave the same failure. No two-site or refinement claim follows for this grid.
 
 ## Earlier initial inventories
 
@@ -234,15 +238,13 @@ The pressure part of V″/V changed from −3.322 to +5.260 × 10⁻⁶ s⁻² w
 to +6.117 × 10⁻⁶ s⁻². The gravity term changed by only −0.0124 × 10⁻⁶ s⁻². At 800 the same point was in owner 15 with −1.898 × 10⁻⁶ s⁻² while owner 30 reached −8.977 × 10⁻⁶ s⁻². Mixing
 seed 42 changed owner 3 at 200 to −8.423 × 10⁻⁶ s⁻². The fastest corners were on the surface at 15.99 and 15.16 m/s after 1 s.
 
-The early seed-42 probe at `588e5bbf` reached the 170 GPa S04 limit at 110.842439 s. It used different subdivisions. To distinguish an earlier out-of-domain trial from the final S03
-rejection, run the pre-correction graph at `33d8f6b0` with `200 100 zero` and `200 100 42` separately. The last column starts from the same accepted 100 s sample and calls the motion
-solver directly, without S03 adaptation.
+An early seed-42 run at `588e5bbf` with different subdivision reached the 170 GPa S04 limit at 110.842439 s. At `33d8f6b0` run `200 100 zero` and `200 100 42` separately.
+The final column calls the motion solver directly from the accepted 100 s sample without S03 adaptation.
 
 | Mixing | Owner 3 V/V₀ at 100 s | Pressure GPa | S03 exhausted subdivision at s | Direct S04 failure at s |
 |---|---|---|---|---|
 | Zero | 0.96804843 | 167.012 | 110.870999 | 110.869092 |
 | Seed 42 | 0.96803848 | 167.049 | 110.742551 | 110.740646 |
 
-In each case S03 retained the failed S04 trial at owner 3. It ultimately exhausted subdivision in the pressure work check with a step of order 10⁻¹⁶ s. Only 100 s were published. The
-direct step reported no material solution up to 170 GPa. Shorter roots allow earlier observation but cannot restore the missing pressure support. Rejection times identify numerical
-trials and cannot date an exact continuum crossing.
+S03 retained the failed S04 trial at owner 3 and exhausted subdivision in pressure work near a step of 10⁻¹⁶ s. Only 100 s were published. The direct step found no material solution
+up to 170 GPa. Shorter roots cannot restore pressure support. Rejection times identify numerical trials and cannot date an exact continuum crossing.
