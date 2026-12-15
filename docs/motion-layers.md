@@ -91,6 +91,12 @@ For edges of length L = 1 m the free pressure acceleration along Z has two entri
 
 At `3b637b4d` the corner initially at (0, 1, 0) m moved vertically at a mean 0.333333333408 m/s in the first gas trial. Its stored final speed along Z was 1.00000000002 m/s. The three S04 mean speeds were 0.354872, 0.339892 and 0.335067 m/s. At `acfbf862` on macOS arm64 all six mean speeds at this corner were 1 m/s to twelve significant digits. Both bodies passed the balance checks at each duration.
 
+### Common velocity during spin and tilt
+
+Run the 1 kg, 1 J unit gas pair for one step h = 2⁻²¹ s with initial velocities (U ± 2 − y, x − z, y) in SI units. Use U = 0 and then 100 m/s from identical initial positions. This adds a common translation to the [rotation field](credits.md#geometry-and-numerical-methods) without changing any relative velocity or external force. At all eight corners the added velocity (100, 0, 0) m/s must appear in both the displacement divided by h and the final velocity. Check both balances independently. Use 512 ε times 1 m for the position difference, or 2.3842 × 10⁻⁷ m/s when divided by h. Use 512 ε times 128 m/s for the reconstructed velocity difference, the next power of two above the largest corner speed.
+
+At `38f5ea2f` on macOS arm64 both steps passed the balances and final velocities agreed after removing the common velocity to within 4.45 × 10⁻¹⁶ m/s. The mean Y velocities from stored positions changed by +9.53674 × 10⁻⁵ m/s at the six face corners and −2.86102 × 10⁻⁴ m/s at the two apices. Opposite contributions cancel in each owner's mean. At `e06a2ef8` both transverse components matched exactly. After subtracting the common velocity, the largest mean velocity difference was 1.43 × 10⁻¹⁴ m/s in X, rounded up. All final velocity differences were zero.
+
 ### Opening and maintained contact on one step
 
 [SlidingChords](../@simulation/test/motion-reference-layers/SlidingChords.cpp) uses the 1 kg, 1 J gas pair with gravity. In each opening test take one step of h = 2⁻¹² s and add 8 z m/s to the lower body's vertical velocity with coordinates in metres. Before applying the velocities, place the upper apex at (a, a, 1) m and translate the whole upper tetrahedron as follows.

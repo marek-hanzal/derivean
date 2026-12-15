@@ -111,6 +111,36 @@ void checkRelease(bool spin) {
     checkOpening(volumes, step.matter->fields->extents, name);
 }
 
+void checkMovingSpin() {
+    constexpr double seconds = 0x1p-21;
+    constexpr Pair volumes{world::MaterialVolume{{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, -1}}}},
+                           world::MaterialVolume{{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}}};
+    const auto run = [&](double speed) {
+        return gasChord(volumes, seconds, std::format("spin and tilt at {} m/s", speed),
+                        [speed](Vector3Double position, double direction) {
+                            return Vector3Double{speed + 2 * direction - position.coordinateY,
+                                                 position.coordinateX - position.coordinateZ, position.coordinateY};
+                        })
+            .matter;
+    };
+    constexpr Vector3Double translation{100, 0, 0};
+    const auto reference = run(0);
+    const auto moving = run(translation.coordinateX);
+    const auto referenceRates = checked(motion::motionVelocities(*reference->fields), "reference spin velocities");
+    const auto movingRates = checked(motion::motionVelocities(*moving->fields), "translated spin velocities");
+    for (std::size_t owner : {0, 1}) {
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            const auto displacement = world::subtractVectors(moving->fields->extents[owner].cornersMeters[corner],
+                                                             reference->fields->extents[owner].cornersMeters[corner]);
+            const auto name = std::format("spin and tilt at 100 m/s over 2^-21 s, owner {} corner {}", owner, corner);
+            compare(world::scaleVector(displacement, 1 / seconds), translation, rounding / seconds,
+                    name + " mean velocity change (m/s)");
+            compare(world::subtractVectors(movingRates.at(owner)[corner], referenceRates.at(owner)[corner]),
+                    translation, rounding * 128, name + " final velocity change (m/s)");
+        }
+    }
+}
+
 void checkSlantedSlip() {
     constexpr Pair volumes{world::MaterialVolume{{{{10, 10, 0}, {12, 11, 0}, {10, 11, 0}, {10, 10, -1}}}},
                            world::MaterialVolume{{{{10, 10, 0}, {12, 11, 0}, {10, 11, 0}, {10, 10, 1}}}}};
@@ -129,5 +159,6 @@ void checkSlidingChords() {
     checkRelease(true);
     checkRelease(false);
     checkSlantedSlip();
+    checkMovingSpin();
 }
 } // namespace derivean::simulation::test::motionReference::layers
