@@ -19,14 +19,9 @@ struct TerrainStream::State {
         world::Vector3Double displacementMeters;
     };
 
-    struct Active {
-        camera::FlightView view;
-        std::stop_source cancellation;
-    };
-
     explicit State(CoverageBuilder build);
     ~State();
-    void discardExcept(const camera::FlightView* retained);
+    void clear();
     void work(std::stop_token shutdown);
     void prepare(Request request, const std::shared_ptr<const TerrainFrame>& previous, std::stop_token stop);
     void refine(const terrainDetail::Coverage& coverage, SurfaceSet surface, std::span<const MissingTile> missing,
@@ -38,7 +33,7 @@ struct TerrainStream::State {
     std::condition_variable_any changed;
     std::optional<Request> latest;
     bool queued = false;
-    std::optional<Active> active;
+    std::optional<std::stop_source> active;
     std::shared_ptr<const TerrainFrame> frame;
     std::string error;
     std::jthread worker;

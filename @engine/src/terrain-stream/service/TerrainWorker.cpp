@@ -28,7 +28,7 @@ void TerrainStream::State::work(std::stop_token shutdown) {
         queued = false;
         auto requested = *latest;
         auto previous = frame;
-        const auto stop = active.emplace(Active{requested.view, {}}).cancellation.get_token();
+        const auto stop = active.emplace().get_token();
         lock.unlock();
         std::string failure;
         try {
@@ -71,7 +71,6 @@ void TerrainStream::State::prepare(Request request, const std::shared_ptr<const 
         // so continuous commits cannot starve the admitted exterior.
         if (latest && latest->snapshot == request.snapshot) {
             request = *latest;
-            active->view = request.view;
             queued = false;
         }
     }
