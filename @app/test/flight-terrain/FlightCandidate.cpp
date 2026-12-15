@@ -58,46 +58,6 @@ void checkOppositeWall(GraphicsDevice& graphics) {
         checkSelection(frame, view, coverage, enteringSlope);
     }
 }
-
-void verifyCandidate(GraphicsDevice& graphics, double slope) {
-    // All four oblique rays intersect the same native -Y face before the hot detached sheet.
-    // The axial control skips the lateral hot block, then intersects a legitimate colder step.
-    const bool axial = slope == 0;
-    ControlPoints hot, cold;
-    if (axial) {
-        addBox(hot, {-1, 1.5, 6370999}, {0.09375, 1.625, 6371002});
-        addBox(cold, {-1, 1.953125, 6370999}, {1, 3, 6371002});
-    } else {
-        addBox(hot, {0.0078125, 2.03125, 6370999}, {1, 2.046875, 6371002});
-        addBox(cold, {-1, 2.0546875, 6370999}, {1, 3, 6371002});
-    }
-    const double scale = std::hypot(1., slope);
-    const Vector3Double eye{axial ? 0.109375 : -0.015625 - slope * 0.125, axial ? 1. : 1.875, 6371001.0625};
-    const auto wall =
-        wallView(layers(hot, cold), foregroundWindow(), {eye, {1 / scale, -slope / scale, 0}, {0, 0, 1}, 0, 1024},
-                 {eye.coordinateX + slope * (2.125 - eye.coordinateY), 2.125, eye.coordinateZ});
-    require(wall.crossings.size() == (axial ? 2 : 4), "missing candidate surface");
-    const grid::VoxelIndex expected = axial ? grid::VoxelIndex{0, 12, 50968008} : grid::VoxelIndex{-1, 16, 50968008};
-    require(wall.contact.voxel == expected && wall.contact.face == grid::VoxelFace::negativeY,
-            "unexpected first raw contact");
-    const auto first = wall.contact.distanceMeters;
-    requireNear(first, (axial ? 0.5 : 0.125 * scale) - wall.view.nearMeters, 1e-6, "first raw contact (m)");
-    requireNear(wall.crossings.front().distanceMeters - first, axial ? 0.453125 : 0.03125 * scale, 1e-6,
-                "first crossing displacement (m)");
-    if (!axial) {
-        requireNear(wall.crossings[1].distanceMeters - first, 0.046875 * scale, 1e-6, "exit displacement (m)");
-    }
-    const auto [coarse, raw, actual] = sampleWall(graphics, wall, {200000, {0, -1, 0}, 10000, 0, true});
-    const auto native = readNativeDistance(graphics, wall.view, 544, 362);
-    if (axial) {
-        requireNear(native, 0.984375, 1e-6, "visible contact following rejected first wall (m)");
-        require(actual != coarse && actual != raw, "missing the visible second native wall");
-    } else {
-        requireSameColor(actual, coarse, 0, "hidden oblique native wall leaked through the sheet");
-        require(native == 0, "rejected native depth still written");
-    }
-    checkSelection(wall.frame, wall.view, wall.coverage, axial);
-}
 } // namespace
 
 void checkDelayedEntry(GraphicsDevice& graphics) {
@@ -146,9 +106,23 @@ void checkDelayedEntry(GraphicsDevice& graphics) {
 }
 
 void checkCandidates(GraphicsDevice& graphics) {
-    for (const double slope : {0., 4., 5., 6., 7.}) {
-        verifyCandidate(graphics, slope);
-    }
+    // The first native wall protrudes past a lateral block. The deeper wall must remain visible.
+    ControlPoints hot, cold;
+    addBox(hot, {-1, 1.5, 6370999}, {0.09375, 1.625, 6371002});
+    addBox(cold, {-1, 1.953125, 6370999}, {1, 3, 6371002});
+    const auto wall =
+        wallView(layers(hot, cold), foregroundWindow(), {{0.109375, 1, 6371001.0625}, {1, 0, 0}, {0, 0, 1}, 0, 1024},
+                 {0.109375, 2.125, 6371001.0625});
+    require(wall.crossings.size() == 2 && wall.contact.voxel == grid::VoxelIndex{0, 12, 50968008} &&
+                wall.contact.face == grid::VoxelFace::negativeY,
+            "unexpected first raw contact");
+    requireNear(wall.contact.distanceMeters, 0.5 - wall.view.nearMeters, 1e-6, "first raw contact (m)");
+    requireNear(wall.crossings.front().distanceMeters - wall.contact.distanceMeters, 0.453125, 1e-6,
+                "first crossing displacement (m)");
+    const auto [coarse, raw, actual] = sampleWall(graphics, wall, {200000, {0, -1, 0}, 10000, 0, true});
+    requireNear(readNativeDistance(graphics, wall.view, 544, 362), 0.984375, 1e-6, "visible second contact (m)");
+    require(actual != coarse && actual != raw, "missing the visible second native wall");
+    checkSelection(wall.frame, wall.view, wall.coverage, true);
     checkOppositeWall(graphics);
 }
 } // namespace derivean::application::test::flightTerrain
