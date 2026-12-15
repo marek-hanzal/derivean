@@ -481,7 +481,9 @@ The [socket check](../@app/test/mcp/verify_surface_flight.py) uses seed 42,
 200 initial volumes and step zero. It climbs 8,388,608 m, captures the
 downward view, queues a turn skyward without submitting it, then requests
 the displayed target. It compares the S01 crossing, Jolt contact and eye
-and continues flight on the same paused boundary.
+and climbs another 0.25 m. A second jump from 1.75 m off the surface
+returns to the same eye. A submitted sky view must reject the next request.
+The test holds the same paused boundary throughout.
 
 ### Reading local terrain
 
