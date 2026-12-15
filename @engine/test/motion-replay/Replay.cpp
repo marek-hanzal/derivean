@@ -96,17 +96,47 @@ void checkInterval(const Snapshot& before, const Snapshot& after, const world::M
             label + "the moving replay failed to exercise both momentum and geometry");
 }
 
-void compareBoundary(const Snapshot& expected, const Snapshot& actual, std::string_view label) {
+void compareBoundary(const Snapshot& expected, const Snapshot& actual, std::string_view label, BoundaryScope scope) {
+    if (scope != BoundaryScope::fieldsOnly) {
+        const bool required = scope == BoundaryScope::interval;
+        require(expected.lastInterval.has_value() == required && actual.lastInterval.has_value() == required,
+                std::format("{} | interval presence must be {} on both boundaries", label, required));
+        if (!required) {
+            checkInstant(expected);
+            checkInstant(actual);
+        }
+    }
     std::stringstream storage{std::ios::in | std::ios::out | std::ios::binary};
     const auto visit = [&](const Snapshot& snapshot, bool record) {
         planetRestart::FieldEvidence evidence{storage, std::string(label), record};
         planetRestart::observePlanet(evidence, snapshot);
-        if (expected.lastInterval && actual.lastInterval) {
+        if (scope == BoundaryScope::interval) {
             observeReport(evidence, *snapshot.motion);
         }
         evidence.finish();
     };
     visit(expected, true);
     visit(actual, false);
+}
+
+void checkReceiptComparison(const Snapshot& initial) {
+    auto extra = initial;
+    extra.lastInterval.emplace();
+    const auto reject = [](const Snapshot& expected, const Snapshot& actual, BoundaryScope scope) {
+        try {
+            compareBoundary(expected, actual, "mismatched receipt", scope);
+        } catch (const std::runtime_error& failure) {
+            require(std::string_view(failure.what()).contains("interval presence"), failure.what());
+            return;
+        }
+        throw std::runtime_error("accepted incompatible interval receipts");
+    };
+    compareBoundary(initial, initial, "matching initial snapshots", BoundaryScope::instant);
+    for (const auto scope : {BoundaryScope::instant, BoundaryScope::interval}) {
+        reject(initial, extra, scope);
+        reject(extra, initial, scope);
+    }
+    reject(initial, initial, BoundaryScope::interval);
+    reject(extra, extra, BoundaryScope::instant);
 }
 } // namespace derivean::engine::test::motionReplay

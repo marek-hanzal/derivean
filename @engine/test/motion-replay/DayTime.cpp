@@ -23,8 +23,7 @@ Status loadMovingControl(planetRun::PlanetRun& run, const Status& fourth, const 
             require(status.phase == Phase::paused && status.snapshot &&
                         status.origin == planetRun::describeRevision(*control.snapshot),
                     "the moving boundary was not installed at its original time");
-            checkInstant(*status.snapshot);
-            compareBoundary(*control.snapshot, *status.snapshot, "last Deep Time start");
+            compareBoundary(*control.snapshot, *status.snapshot, "last Deep Time start", BoundaryScope::instant);
             return status;
         }
         require(operation->phase == planetStorage::OperationPhase::pending, operation->error);
@@ -34,8 +33,9 @@ Status loadMovingControl(planetRun::PlanetRun& run, const Status& fourth, const 
 }
 
 void compareShifted(const Snapshot& expected, const Snapshot& actual, std::uint64_t revision) {
+    require(expected.lastInterval && actual.lastInterval, "clock shift lost an interval receipt");
     const auto shifted = planetRestart::copyBoundary(expected, actual.sample->time, revision);
-    compareBoundary(*shifted, actual, "same duration at a different clock origin");
+    compareBoundary(*shifted, actual, "same duration at a different clock origin", BoundaryScope::fieldsOnly);
     std::stringstream storage{std::ios::in | std::ios::out | std::ios::binary};
     const auto compareWork = [&](const Snapshot& snapshot, bool record) {
         planetRestart::FieldEvidence evidence{storage, "same duration work", record};
@@ -59,7 +59,6 @@ void checkDayTime(const Route& route, const std::filesystem::path& path) {
     reject(run.advance(1), "advance beyond the last Deep Time boundary");
     accept(run.enterDayTime());
     const auto entered = settled(run);
-    checkInstant(*entered.snapshot);
     checkTime(entered.snapshot->sample->time, count, count, TimeMode::DayTime);
     require(entered.snapshot->sample->matter == final.snapshot->sample->matter &&
                 entered.snapshot->sample->continuation == final.snapshot->sample->continuation &&
@@ -67,7 +66,7 @@ void checkDayTime(const Route& route, const std::filesystem::path& path) {
                 entered.targetStep == count,
             "Day Time entry replaced the moving planet or carried excess steps");
     compareBoundary(*planetRestart::copyBoundary(*final.snapshot, entered.snapshot->sample->time, count + 1),
-                    *entered.snapshot, "entry without a physical interval");
+                    *entered.snapshot, "entry without a physical interval", BoundaryScope::instant);
     reject(run.enterDayTime(), "duplicate Day Time entry");
     reject(run.advanceDayTime(0), "zero duration");
     reject(run.advanceDayTime(-1), "negative duration");

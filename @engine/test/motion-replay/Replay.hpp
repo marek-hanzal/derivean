@@ -22,9 +22,12 @@ void checkReportedBalance(const Snapshot& before, const Snapshot& after, world::
                           const std::string& label);
 void checkInstant(const Snapshot& snapshot);
 void checkInterval(const Snapshot& before, const Snapshot& after, const world::MaterialFields* motionStart = nullptr);
-void compareBoundary(const Snapshot& expected, const Snapshot& actual, std::string_view label);
+enum class BoundaryScope { instant, interval, fieldsOnly };
+void compareBoundary(const Snapshot& expected, const Snapshot& actual, std::string_view label,
+                     BoundaryScope scope = BoundaryScope::interval);
 void checkDayTime(const Route& route, const std::filesystem::path& path);
 void checkDayContinuation(const Status& firstDay, const Snapshot& secondDay);
+void checkReceiptComparison(const Snapshot& initial);
 void checkPressureLimit();
 std::string interceptPressureCut(const Snapshot& source, std::uint64_t cutLimit, bool advanced);
 void checkRollback(const Snapshot& fifth, const Snapshot& sixth);

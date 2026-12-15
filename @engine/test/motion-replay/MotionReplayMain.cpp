@@ -1,5 +1,6 @@
 #include "Replay.hpp"
 #include "planet-diagnostics-replay/CheckDiagnosticInventory.hpp"
+#include "planet-diagnostics-replay/CheckMotionInventory.hpp"
 #include "planet-diagnostics/fn/ReadPlanetMotion.hpp"
 #include "planet-restart/RestartFiles.hpp"
 #include "planet-restoration/fn/PlanetRestoration.hpp"
@@ -194,7 +195,8 @@ void checkLongIntervals() {
         if (step > 0) {
             checkInterval(*jumped.at(step - 1), *jumped.at(step));
         }
-        compareBoundary(*singles.at(step), *jumped.at(step), std::format("100 s root, step {}", step));
+        compareBoundary(*singles.at(step), *jumped.at(step), std::format("100 s root, step {}", step),
+                        step ? BoundaryScope::interval : BoundaryScope::instant);
     }
     std::puts("S10 | seed 42, 200 initial owners, +5 and continued +1 vs single 100 s commands to 600 s PASS");
 }
@@ -233,6 +235,7 @@ int main(int count, char** arguments) try {
         resume(arguments[2]);
     } else if (action == "limit") {
         checkPressureLimit();
+        derivean::engine::test::planetDiagnosticsReplay::checkCenterReference();
     } else if (action == "long") {
         checkLongIntervals();
     } else {
