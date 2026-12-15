@@ -137,6 +137,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         synchronizeRun(scene.planet.pumpStorage());
         if (window) {
             redraw = desktop->advanceFlight(SDL_GetTicksNS()) || redraw;
+            redraw = desktop->expireFlightFeedback() || redraw;
         }
         scene.planet.pumpLocalTerrain();
         invalidateLocalPresentation();
