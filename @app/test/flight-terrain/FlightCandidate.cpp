@@ -68,6 +68,7 @@ void verifyCandidate(GraphicsDevice& graphics, double slope) {
         requireSameColor(actual, coarse, 0, "hidden oblique native wall leaked through the sheet");
         require(native == 0, "rejected native depth still written");
     }
+    checkSelection(frame, view, coverage, axial);
 }
 } // namespace
 
