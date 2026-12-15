@@ -174,7 +174,7 @@ void DiagnosticHud::showHelp(bool visible) {
 void DiagnosticHud::updateFeedback() {
     std::string message = feedback_;
     if (planet_ && !planet_->flightError().empty()) {
-        message = planet_->flightError();
+        message += (message.empty() ? "" : "  ·  ") + planet_->flightError();
     }
     if (planet_ && message.empty() && planet_->surfaceFlight()) {
         const auto& flight = *planet_->surfaceFlight();
