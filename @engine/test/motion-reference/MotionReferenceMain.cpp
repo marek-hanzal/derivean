@@ -1,5 +1,6 @@
 #include "Evolution.hpp"
 #include "Predict.hpp"
+#include "PressureResolution.hpp"
 #include <chrono>
 #include <cstdio>
 #include <string_view>
@@ -7,6 +8,7 @@
 namespace derivean::engine::test::motionReference {
 void run(std::string_view selected) {
     require(selected == "all" || selected == "200" || selected == "800", "choose 200 or 800 or all");
+    checkPressureResolution();
     WorkQueue workers{2};
     const auto reference = checkRadialConvergence();
     for (const auto refinement : {0U, 1U}) {

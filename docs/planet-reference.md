@@ -135,7 +135,7 @@ The 42−zero field, ray and kinetic differences were 0.00329504 m/s², 790.675 
 0.895495 m and 3.247 × 10²¹ J. The maximum independent energy discrepancy was 1.681 × 10²⁰ J. The process took 423.63 s elapsed, 361.17 s user CPU
 and 11,812,864 resident bytes. The coarser original histories did not exhaust S03 subdivisions or reach the S04 domain limit.
 
-On `8dbff962` the 10 s mass-weighted RMS differences from zero at full and half amplitude were 0.083875 and 0.041912 m/s for seed 42, and 0.132899 and 0.066385 m/s for seed 43.
+With production `8dbff962` and tests `1d1a12d3` the 10 s mass-weighted RMS differences from zero at full and half amplitude were 0.083875 and 0.041912 m/s for seed 42, and 0.132899 and 0.066385 m/s for seed 43.
 The respective full–half cosines were 0.999963 and 0.999985 and both sums of prediction errors were below 1.17 × 10⁻¹⁴ m/s.
 The stricter 50 and 600 s checks took 196.54 and 335.33 s elapsed with 203.51 and 346.13 s user CPU, respectively. All reported ray displacements matched `bc537d63`.
 
