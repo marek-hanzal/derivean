@@ -1,0 +1,11 @@
+#pragma once
+#include "motion-contact/schema/ContactPatch.hpp"
+#include "motion-contact/schema/SlidingSurface.hpp"
+
+namespace derivean::simulation::motion {
+[[nodiscard]] std::optional<OpeningFace> openingFace(const ContactPatch& patch, const SlidingSurface& surface,
+                                                     std::span<const CornerVectors> velocities, double uncertainty);
+[[nodiscard]] bool continueOpeningEdge(const ContactPatch& patch, SlidingSurface& surface,
+                                       std::span<const world::MaterialVolume> extents,
+                                       std::span<const CornerVectors> velocities);
+} // namespace derivean::simulation::motion

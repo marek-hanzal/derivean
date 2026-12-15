@@ -3,6 +3,7 @@
 #include "matter-section/fn/ExactPlaneGeometry.hpp"
 #include "motion-contact/fn/ClosedContacts.hpp"
 #include "motion-contact/fn/ConstrainMotionPredictor.hpp"
+#include "motion-contact/fn/OpeningFace.hpp"
 #include "motion-contact/fn/SlidingTurn.hpp"
 #include "planet-motion-force/fn/MotionForces.hpp"
 #include "planet-motion-mesh/fn/ConnectMotion.hpp"
@@ -15,13 +16,13 @@ using world::Vector3Double;
 
 std::optional<SlidingSurface> slidingSurface(const MotionStage& start, const ContactPatch& patch,
                                              std::span<const std::size_t> incidence) {
-    if (patch.rows.size() < 4) {
+    if (patch.rows.size() < 3) {
         return std::nullopt;
     }
     const auto& mesh = start.mesh;
     const auto& extents = start.matter->fields->extents;
     SlidingSurface surface{{patch.contact.firstPoint, patch.contact.secondPoint}, {}, {}};
-    double uncertainty = 0;
+    std::array<Vector3Double, 2> resolution{};
     for (std::size_t side = 0; side < 2; ++side) {
         const auto owner = surface.owners[side];
         if (incidence[owner] != 1 || std::ranges::any_of(mesh.neighbors[owner], [](auto other) {
@@ -36,7 +37,7 @@ std::optional<SlidingSurface> slidingSurface(const MotionStage& start, const Con
         }
         const auto index = static_cast<std::size_t>(opposite - loads.begin());
         surface.oppositeCorners[side] = index;
-        if (side == 0) {
+        if (side == 0 && patch.rows.size() > 3) {
             const auto corner = [&](std::size_t offset) {
                 return world::exactPlanePosition(extents[owner].cornersMeters[(index + offset) % 4]);
             };
@@ -46,15 +47,29 @@ std::optional<SlidingSurface> slidingSurface(const MotionStage& start, const Con
             surface.normal = scaleVector(world::unitFaceNormal(area),
                                          -world::faceDotProduct(area, world::faceDifference(corner(0), origin)).sign());
         }
-        const auto resolution = velocityResolution(extents[owner], mesh.velocities[owner]);
+        resolution[side] = velocityResolution(extents[owner], mesh.velocities[owner]);
+    }
+    const auto segment = patch.rows.size() == 3;
+    if (segment && !continueOpeningEdge(patch, surface, extents, mesh.velocities)) {
+        return std::nullopt;
+    }
+    double uncertainty = 0;
+    for (const auto& bound : resolution) {
         const auto normal = surface.normal;
         uncertainty +=
-            computeDotProduct(resolution, Vector3Double{std::abs(normal.coordinateX), std::abs(normal.coordinateY),
-                                                        std::abs(normal.coordinateZ)});
+            computeDotProduct(bound, Vector3Double{std::abs(normal.coordinateX), std::abs(normal.coordinateY),
+                                                   std::abs(normal.coordinateZ)});
     }
     Vector3Double slip{};
+    if (segment) {
+        if (std::abs(surface.opening->normalSpeedMetersPerSecond) <= uncertainty) {
+            return std::nullopt;
+        }
+    } else {
+        surface.opening = openingFace(patch, surface, mesh.velocities, uncertainty);
+    }
     for (const auto& row : patch.rows) {
-        if (std::abs(normalRate(patch.contact, row, mesh.velocities)) > uncertainty) {
+        if ((segment || !surface.opening) && std::abs(normalRate(patch.contact, row, mesh.velocities)) > uncertainty) {
             return std::nullopt;
         }
         const auto reference = mesh.velocities[surface.owners.front()].front();
@@ -74,7 +89,9 @@ std::optional<SlidingSurface> slidingSurface(const MotionStage& start, const Con
     if (computeVectorLength(slip) <= uncertainty) {
         return std::nullopt;
     }
-    surface.turn = slidingTurn(start, surface, slip, uncertainty);
+    if (!surface.opening) {
+        surface.turn = slidingTurn(start, surface, slip, uncertainty);
+    }
     return surface;
 }
 
@@ -98,13 +115,19 @@ void projectDrift(const SlidingSurface& surface, std::span<const double> masses,
         projectTurningDrift(surface, {masses[surface.owners[0]], masses[surface.owners[1]]}, drift, false);
         return;
     }
+    const auto offset = [&](std::size_t side, std::size_t corner) {
+        return surface.opening && surface.opening->side == side && surface.opening->corner == corner
+                   ? surface.opening->normalSpeedMetersPerSecond
+                   : 0.;
+    };
     const auto reference = drift.front().front();
     std::array<double, 2> sums{};
     double numerator = 0, denominator = 0;
     for (std::size_t side = 0; side < 2; ++side) {
         for (std::size_t corner = 0; corner < 4; ++corner) {
             if (corner != surface.oppositeCorners[side]) {
-                sums[side] += computeDotProduct(normal, subtractVectors(drift[side][corner], reference));
+                sums[side] +=
+                    computeDotProduct(normal, subtractVectors(drift[side][corner], reference)) - offset(side, corner);
             }
         }
         const double mass = masses[surface.owners[side]];
@@ -118,8 +141,9 @@ void projectDrift(const SlidingSurface& surface, std::span<const double> masses,
             if (corner == surface.oppositeCorners[side]) {
                 current = addVectors(current, scaleVector(normal, (sums[side] - 3 * speed) / 2));
             } else {
-                current = addVectors(projectOntoTangentPlane(current, normal),
-                                     scaleVector(normal, speed + computeDotProduct(reference, normal)));
+                current = addVectors(
+                    projectOntoTangentPlane(current, normal),
+                    scaleVector(normal, speed + computeDotProduct(reference, normal) + offset(side, corner)));
             }
         }
     }
@@ -162,6 +186,9 @@ std::expected<std::vector<SlidingSurface>, MotionError> slidingSurfaces(const Mo
             unconstrained = std::move(*forces);
         }
         if (std::ranges::any_of(patch.rows, [&](const auto& row) {
+                if (surface->opening && row[surface->opening->side][surface->opening->corner] != Vector3Double{}) {
+                    return false;
+                }
                 return normalRate(patch.contact, row, unconstrained->accelerationMetersPerSecondSquared) < 0;
             })) {
             surfaces.push_back(*surface);

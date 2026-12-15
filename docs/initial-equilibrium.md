@@ -81,8 +81,7 @@ The angular average preserves cumulative mass at each depth. S05 uses the actual
    density times actual volume, shell component fractions, and its own specific energy. It checks each
    shell's component kilograms and joules against the integrated totals with the
    [S06 tolerance](hydrostatic-geometry.md#inventory-and-numerical-limits) 2⁻⁴⁰. Scale the signed energy
-   check by the sum of absolute contributions. [Recover S04 and verify the projection](../@simulation/src/initial-planet/fn/VerifyEquilibrium.cpp)
-   after the 3D solve, before publication.
+   check by the sum of absolute contributions.
 
 A smooth isentrope of fixed composition has h + Φ = constant by dh = dp/ρ and hydrostatic balance
 ([Grosheintz-Laval and Käppeli, equation 1.10](credits.md#motion-controls)). A discontinuous projection can violate
@@ -141,10 +140,11 @@ unstable. A small global virial alone can hide large accelerations in opposite d
    iteration tolerance τ = 10⁻¹². For a smooth mode with squared frequency GM/R³, the work scale
    associated with a fractional force error η is proportional to η² GM²/R. This gives a numerical
    target of η = 10⁻⁶. Softer modes require a separate displacement check. This criterion supplies
-   no bound on future motion. Reject after 128 updates. Before publication compare each component
+   no bound on future motion. Reject after 128 updates. After convergence compare each component
    mass at each point exactly to the prescribed value and check totals per occupied shell. Rebuild
    the layout from the actual corners and apply the requested empty margin. Report the spherical
    reference and its own iteration count separately from occupied totals and relaxation iterations.
+   Before publication, recover S04 and [verify the equilibrated state](../@simulation/src/initial-planet/fn/VerifyEquilibrium.cpp).
 
 The iteration limits, line search and matrix shift give no guarantee of convergence or uniqueness.
 A failed S01 index or force evaluation aborts without publication. Index errors include allocation
