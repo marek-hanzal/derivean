@@ -9,10 +9,19 @@ namespace {
 using world::Vector3Double;
 }
 
-std::optional<SlidingTurn> slidingTurn(const MotionStage& stage, const SlidingSurface& surface, Vector3Double slip,
-                                       double uncertainty) {
-    if (auto common = ruledContact(stage, surface, slip, uncertainty)) {
-        return common;
+bool setSlidingTurn(const MotionStage& stage, SlidingSurface& surface, Vector3Double slip, double uncertainty,
+                    double durationSeconds) {
+    // Limit a continuation to rate differences the current acceleration can
+    // produce over this chord. This is not a gap or penetration tolerance.
+    double variation = 0;
+    for (auto owner : surface.owners) {
+        for (auto acceleration : stage.forces.accelerationMetersPerSecondSquared[owner]) {
+            variation = std::max(variation, durationSeconds * computeVectorLength(acceleration));
+        }
+    }
+    if (auto common = ruledContact(stage, surface, slip, uncertainty, variation)) {
+        surface.turn = *common;
+        return true;
     }
     const auto normal = surface.normal;
     const auto axis = normalizeVector(projectOntoTangentPlane(slip, normal));
@@ -22,15 +31,11 @@ std::optional<SlidingTurn> slidingTurn(const MotionStage& stage, const SlidingSu
     const auto origin = extents[surface.owners.front()].cornersMeters.front();
     double lower = std::numeric_limits<double>::infinity(), upper = -lower;
     Vector3Double first{}, last{};
-    double tangentResolution = 0;
+    double minimumRate = lower, maximumRate = upper;
     for (std::size_t side = 0; side < 2; ++side) {
         const auto owner = surface.owners[side];
         const auto& velocities = stage.mesh.velocities[owner];
         const auto& volume = extents[owner];
-        const auto bound = velocityResolution(volume, velocities);
-        tangentResolution +=
-            computeDotProduct(bound, Vector3Double{std::abs(transverse.coordinateX), std::abs(transverse.coordinateY),
-                                                   std::abs(transverse.coordinateZ)});
         for (std::size_t corner = 0; corner < 4; ++corner) {
             if (corner == surface.oppositeCorners[side]) {
                 continue;
@@ -38,6 +43,9 @@ std::optional<SlidingTurn> slidingTurn(const MotionStage& stage, const SlidingSu
             const auto coordinate =
                 computeDotProduct(subtractVectors(volume.cornersMeters[corner], origin), transverse);
             turn.transverseFractions[side][corner] = coordinate;
+            const auto speed = computeDotProduct(normal, velocities[corner]);
+            minimumRate = std::min(minimumRate, speed);
+            maximumRate = std::max(maximumRate, speed);
             if (coordinate < lower) {
                 lower = coordinate;
                 first = velocities[corner];
@@ -51,10 +59,10 @@ std::optional<SlidingTurn> slidingTurn(const MotionStage& stage, const SlidingSu
     const auto difference = subtractVectors(last, first);
     turn.normalSpeedDifference = computeDotProduct(difference, normal);
     if (!(upper > lower) || std::abs(turn.normalSpeedDifference) <= uncertainty) {
-        return std::nullopt;
+        return maximumRate - minimumRate <= uncertainty + variation;
     }
-    // In a section perpendicular to slip the six corners must move on one line.
-    // Test the actual velocities before imposing this kinematic condition on the drift.
+    // A common spin in the plane does not alter the normal derivative.
+    // Incompatible normal traces require the general unilateral solve.
     for (std::size_t side = 0; side < 2; ++side) {
         for (std::size_t corner = 0; corner < 4; ++corner) {
             if (corner == surface.oppositeCorners[side]) {
@@ -64,13 +72,13 @@ std::optional<SlidingTurn> slidingTurn(const MotionStage& stage, const SlidingSu
             coordinate = (coordinate - lower) / (upper - lower);
             const auto relative = subtractVectors(stage.mesh.velocities[surface.owners[side]][corner], first);
             const auto error = subtractVectors(relative, scaleVector(difference, coordinate));
-            if (std::abs(computeDotProduct(error, normal)) > uncertainty ||
-                std::abs(computeDotProduct(error, transverse)) > tangentResolution) {
-                return std::nullopt;
+            if (std::abs(computeDotProduct(error, normal)) > uncertainty) {
+                return maximumRate - minimumRate <= uncertainty + variation;
             }
         }
     }
-    return turn;
+    surface.turn = turn;
+    return true;
 }
 
 void projectTurningDrift(const SlidingSurface& surface, const std::array<double, 2>& masses, ContactConstraint& drift,
@@ -103,7 +111,7 @@ void projectTurningDrift(const SlidingSurface& surface, const std::array<double,
     }
     const auto gradient = (stretch - mixed * translation / constant) / (square - mixed * mixed / constant);
     const auto intercept = (translation - gradient * mixed) / constant;
-    const auto normalSpeed = variation ? 0. : normal / (3 * (masses[0] + masses[1]));
+    const auto normalSpeed = normal / (3 * (masses[0] + masses[1]));
     for (std::size_t side = 0; side < 2; ++side) {
         auto& opposite = drift[side][surface.oppositeCorners[side]];
         for (std::size_t corner = 0; corner < 4; ++corner) {
@@ -112,9 +120,15 @@ void projectTurningDrift(const SlidingSurface& surface, const std::array<double,
             }
             auto& rate = drift[side][corner];
             const auto coordinate = turn.transverseFractions[side][corner];
+            const auto across = intercept + coordinate * gradient;
+            const auto vertical = normalSpeed + coordinate * slope;
+            if (across == computeDotProduct(rate, turn.transverse) &&
+                vertical == computeDotProduct(rate, surface.normal)) {
+                continue;
+            }
             const auto longitudinal = scaleVector(turn.axis, computeDotProduct(rate, turn.axis));
-            const auto lateral = scaleVector(turn.transverse, intercept + coordinate * gradient);
-            const auto elevation = scaleVector(surface.normal, normalSpeed + coordinate * slope);
+            const auto lateral = scaleVector(turn.transverse, across);
+            const auto elevation = scaleVector(surface.normal, vertical);
             const auto next = addVectors(longitudinal, addVectors(lateral, elevation));
             opposite = addVectors(opposite, subtractVectors(rate, next));
             rate = next;

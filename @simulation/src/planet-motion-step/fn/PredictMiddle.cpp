@@ -46,7 +46,7 @@ std::expected<std::vector<world::MaterialVolume>, MotionError> predictorVolumes(
                                                                                 std::stop_token cancellation) {
     // Constrain the predictor geometry only. Momentum and work use the initial material velocities.
     auto rates = start.mesh.velocities;
-    if (auto reaction = constrainMotionPredictor(start, rates, cancellation); !reaction) {
+    if (auto reaction = constrainMotionPredictor(start, rates, cancellation, halfDurationSeconds); !reaction) {
         return std::unexpected(std::move(reaction.error()));
     }
     return displaceMatter(start, rates, halfDurationSeconds);

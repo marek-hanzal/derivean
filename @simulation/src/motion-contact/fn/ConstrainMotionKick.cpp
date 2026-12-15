@@ -1,6 +1,7 @@
 #include "motion-contact/fn/ConstrainMotionKick.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "motion-contact/fn/ProjectSlidingDrift.hpp"
+#include "motion-contact/fn/RepresentSection.hpp"
 #include "motion-contact/fn/SlidingImpulse.hpp"
 #include "motion-contact/fn/SlidingSurfaces.hpp"
 #include "planet-motion-force/fn/MotionForces.hpp"
@@ -36,7 +37,7 @@ std::expected<void, MotionError> constrainMotionKick(const MotionStage& start, c
     }
     const auto& masses = start.gravity.mechanics.field->massesKilograms;
 
-    auto surfaces = slidingSurfaces(start, cancellation);
+    auto surfaces = slidingSurfaces(start, cancellation, durationSeconds);
     if (!surfaces) {
         return std::unexpected(surfaces.error());
     }
@@ -70,6 +71,11 @@ std::expected<void, MotionError> constrainMotionKick(const MotionStage& start, c
             }
         }
         projectDrift(surface, masses, drift);
+        const auto& extents = start.matter->fields->extents;
+        const bool coupled = representSection(surface, extents, durationSeconds, drift);
+        auto predicted = initialRates;
+        projectDrift(surface, masses, predicted);
+        representSection(surface, extents, durationSeconds * 0.5, predicted);
         const auto freeVelocities = velocities;
         for (unsigned iteration = 0;; ++iteration) {
             if (cancellation.stop_requested()) {
@@ -84,11 +90,15 @@ std::expected<void, MotionError> constrainMotionKick(const MotionStage& start, c
             if (!*impulse) {
                 break;
             }
-            const auto projected = projectSlidingDrift(surface, masses, initialRates, freeVelocities, velocities);
+            auto projected = projectSlidingDrift(surface, masses, initialRates, freeVelocities, velocities, predicted);
             if (!projected || iteration == 16) {
                 return std::unexpected(MotionError{.reason = "sliding motion projection did not converge",
                                                    .point = surface.owners.front(),
                                                    .shorterStepMayHelp = true});
+            }
+            if (coupled) {
+                representSection(surface, extents, durationSeconds, *projected);
+                preserveSectionWork(surface, extents, durationSeconds, initialRates, velocities, *projected);
             }
             if (!converged(drift, *projected)) {
                 drift = *projected;
