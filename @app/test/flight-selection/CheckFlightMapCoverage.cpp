@@ -1,5 +1,7 @@
 #include "CheckFlightMapReturn.hpp"
 #include "FlightMapControls.hpp"
+#include "FlightSelectionControls.hpp"
+#include "camera/fn/FlightProjection.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
 
@@ -86,9 +88,83 @@ void checkCoverage(bool alreadyPrepared) {
         return frame->status.snapshot == destination && frame->localTerrain->phase == LocalTerrainPhase::ready;
     });
 }
+
+LocalTerrainControl::Snapshot flightSnapshot(std::uint64_t revision) {
+    engine::test::terrainChecks::ControlPoints points;
+    engine::test::terrainChecks::addBox(points, {-1, 1, 6370999}, {1, 2, 6371002});
+    engine::test::terrainChecks::addBox(points, {-1, 512, 6370999}, {1, 514, 6371002});
+    return snapshotFor(std::move(points), revision);
+}
+
+void checkWorkerReturn(bool abandonActive) {
+    using engine::test::require;
+    constexpr SDL_Rect viewport{0, 0, 1088, 724};
+    const auto first = flightSnapshot(1);
+    const auto intermediate = flightSnapshot(2);
+    const auto latest = flightSnapshot(3);
+    flightMap::Gate active, pending;
+    LocalTerrainControl terrain(render::prepareFlightTerrain,
+                                [&](const auto& source, const auto* previous, std::stop_token stop) {
+                                    if (source.revision.revision == 2) {
+                                        active.hold(stop);
+                                    } else if (source.revision.revision == 3) {
+                                        pending.hold(stop);
+                                    }
+                                    return engine::terrainDetail::buildCoverage(source, previous, stop);
+                                });
+    const flightMap::ReleaseOnExit guard{active, pending};
+    terrain.enter({{0, 1, 6371001}, {0, 0, 1}, {}}, viewport, true).value();
+    const engine::camera::FlightState original{{0, 0, 6371001}, {1, 0, 0}, {0, 0, 1}, 0, 1024};
+    auto abandoned = original;
+    abandoned.eyeMeters.coordinateZ += 64;
+    auto destination = original;
+    destination.eyeMeters.coordinateZ += 32;
+    const auto initial = submit(terrain, first, viewport, original);
+    terrain.pick(initial, engine::camera::cameraRay(*initial->flight, 0.5, 0.5).value()).value();
+    const auto selected = submit(terrain, first, viewport, original);
+    require(selected->selection && selected->reading, "missing submitted marker before holding the worker");
+    flightMap::until("the coverage worker did not accept the second revision", [&] {
+        terrain.update(intermediate, viewport, abandonActive ? abandoned : original);
+        return active.started();
+    });
+
+    // The queued request and the running one can disagree in either direction at Tab.
+    terrain.update(latest, viewport, abandonActive ? original : abandoned);
+    terrain.restoreFlight(selected).value();
+    terrain.update(latest, viewport, original);
+    terrain.update(latest, viewport, destination);
+    active.release();
+    flightMap::until("coverage did not settle on the restored pose before preparing the final revision", [&] {
+        terrain.update(latest, viewport, destination);
+        const auto frame = terrain.frame();
+        require(frame && frame->flight && frame->error.empty(), "missing restored flight while the worker was held");
+        require(frame->flight->eyeMeters == original.eyeMeters,
+                std::format("abandoned worker displayed eye Z = {} m, expected {} m",
+                            frame->flight->eyeMeters.coordinateZ, original.eyeMeters.coordinateZ));
+        if (abandonActive) {
+            require(frame->snapshot == first && frame->terrain == selected->terrain && frame->selection &&
+                        frame->selection->voxel == selected->selection->voxel,
+                    "abandoned worker displaced the native marker");
+            return pending.started() && active.cancelled();
+        }
+        require(!active.cancelled(), "the queued move cancelled a valid active job at the submitted camera");
+        return pending.started() && frame->snapshot == intermediate;
+    });
+    pending.release();
+    flightMap::until("the restored flight did not reach the final requested motion", [&] {
+        terrain.update(latest, viewport, destination);
+        const auto frame = terrain.frame();
+        require(frame->error.empty() && frame->flight->eyeMeters != abandoned.eyeMeters,
+                "abandoned camera escaped late");
+        return frame->phase == LocalTerrainPhase::ready && frame->snapshot == latest &&
+               frame->flight->eyeMeters == destination.eyeMeters;
+    });
+}
 } // namespace
 
 void checkFlightMapCoverage() {
+    checkWorkerReturn(false);
+    checkWorkerReturn(true);
     checkCoverage(true);
     checkCoverage(false);
 }
