@@ -98,7 +98,11 @@ bool representSection(const SlidingSurface& surface, std::span<const world::Mate
     world::Vector3Double spacing{}, lower{}, upper{};
     std::array<std::array<double, 4>, 2> independentSpacing{};
     bool coupled = false;
+    int majorExponent = 0;
+    const auto majorSignificand = std::frexp(std::abs(axis.*major), &majorExponent);
     for (auto member : world::coordinateAxes) {
+        int exponent = 0;
+        const bool nested = std::frexp(std::abs(axis.*member), &exponent) == majorSignificand;
         if (member != major && axis.*member != 0) {
             coupled = true;
         }
@@ -114,6 +118,16 @@ bool representSection(const SlidingSurface& surface, std::span<const world::Mate
                 if (axis.*member != 0) {
                     auto& local = independentSpacing[side][corner];
                     local = std::max(local, step);
+                    // A power-of-two direction gives nested displacement grids. Keep the change
+                    // at half time within one coordinate spacing, even for nearly axial slip.
+                    if (nested && exponent < majorExponent) {
+                        const double along = std::ldexp(step, majorExponent - exponent);
+                        const double displacement = (rate.*major) * seconds;
+                        if (std::isfinite(along) && std::isfinite(displacement) &&
+                            std::abs(std::remainder(displacement, along)) <= step) {
+                            local = std::max(local, along);
+                        }
+                    }
                 }
                 const auto transverse = rate.*member - direction(member) * (rate.*major);
                 if (fractions[side][corner] == 0) {
