@@ -20,7 +20,8 @@ SDL_GPUGraphicsPipeline* createOpaquePipeline(const device::GraphicsDevice& grap
         return nullptr;
     }
     SDL_GPUColorTargetDescription color[2]{};
-    color[0].format = graphics.swapchainFormat();
+    color[0].format =
+        output == OpaqueOutput::linearCoverage ? SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT : graphics.swapchainFormat();
     color[1].format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
     SDL_GPUGraphicsPipelineCreateInfo description{};
     description.vertex_shader = vertex.get();
@@ -30,16 +31,18 @@ SDL_GPUGraphicsPipeline* createOpaquePipeline(const device::GraphicsDevice& grap
     description.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
     description.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
     description.rasterizer_state.enable_depth_clip = true;
-    description.depth_stencil_state.enable_depth_test = true;
-    description.depth_stencil_state.enable_depth_write = true;
+    description.depth_stencil_state.enable_depth_test = output != OpaqueOutput::colorOnly;
+    description.depth_stencil_state.enable_depth_write = output != OpaqueOutput::colorOnly;
     description.depth_stencil_state.compare_op =
         depthOrder == DepthOrder::nearAtOne ? SDL_GPU_COMPAREOP_GREATER_OR_EQUAL : SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
     if (output != OpaqueOutput::depthOnly) {
         description.target_info.color_target_descriptions = color;
         description.target_info.num_color_targets = output == OpaqueOutput::colorWithOwner ? 2 : 1;
     }
-    description.target_info.has_depth_stencil_target = true;
-    description.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    if (output != OpaqueOutput::colorOnly) {
+        description.target_info.has_depth_stencil_target = true;
+        description.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    }
     return SDL_CreateGPUGraphicsPipeline(handle, &description);
 }
 

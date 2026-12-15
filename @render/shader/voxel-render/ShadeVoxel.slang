@@ -1,3 +1,5 @@
+#include "voxel-render/VoxelDisplay.slang"
+
 struct VoxelPassLighting {
     float4 directionAndIrradiance;
     float4 exposureAndTextureSize;
@@ -33,11 +35,6 @@ float3 linearVoxelDisplay(float3 emitted, float3 reflected) {
     const float halfResponse = voxelLighting.exposureAndTextureSize.x;
     const float scale = max(peak, halfResponse);
     return (positiveRadiance / scale) / (halfResponse / scale + peak / scale);
-}
-
-float4 encodeVoxelDisplay(float3 linear) {
-    // IEC 61966-2-1. The target is plain UNORM.
-    return float4(select(linear <= 0.0031308, 12.92 * linear, 1.055 * pow(linear, 1.0 / 2.4) - 0.055), 1);
 }
 
 float3 linearVoxelColor(float4 diffuseAndRoughness, float4 emissionAndGloss, float3 normal, float3 towardEye) {
