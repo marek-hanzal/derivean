@@ -51,14 +51,17 @@ std::pair<double, double> reversalError(const MotionStage& start, const MotionSt
     }
     const auto& nearest = std::abs(initial) < std::abs(final) ? start : end;
     const double smaller = std::min(std::abs(initial), std::abs(final));
-    const double excursion = 0.5 * seconds * smaller * (smaller / std::abs(final - initial));
+    const auto stroke = [=](double rate) {
+        return 0.5 * seconds * rate * (rate / std::abs(final - initial));
+    };
     const double volume = materialVolumeCubicMeters(nearest.matter->fields->extents[point]);
     const double speed = nearest.material.soundSpeedMetersPerSecond[point];
     const double density = nearest.gravity.mechanics.field->massesKilograms[point] / volume;
     const double pressure = nearest.material.states[point].pressurePascals;
     // At fixed entropy the fractional volume excursion changes pressure by about rho c² |dV|/V.
     const double sensitivity = pressure > 0 ? std::max(1.0, density * speed * speed / pressure) : 1;
-    return {sensitivity * (excursion / volume), excursion};
+    // Only the first stroke is reachable from the starting geometry by shortening the trial.
+    return {sensitivity * (stroke(smaller) / volume), stroke(initial)};
 }
 
 double tripleProduct(world::Vector3Double first, world::Vector3Double second, world::Vector3Double third) {
@@ -88,6 +91,9 @@ std::expected<double, MotionError> pressureError(const MotionStage& start, const
     const auto& nextVolume = end.matter->fields->extents[point];
     using world::Vector3Double;
     const auto planes = volumePlanes(middle.matter->fields->extents[point]);
+    // The projected spacing for a rigid translation also depends on the rounded endpoint faces.
+    const auto firstPlanes = work == 0 ? volumePlanes(volume) : planes;
+    const auto lastPlanes = work == 0 ? volumePlanes(nextVolume) : planes;
     CornerVectors increments{};
     double resolution = 0;
     double turnResolution = std::numeric_limits<double>::infinity();
@@ -100,7 +106,9 @@ std::expected<double, MotionError> pressureError(const MotionStage& start, const
             const double endpoint = nextVolume.cornersMeters[corner].*axis;
             const auto [shift, residual] = world::exactSum(endpoint, -(volume.cornersMeters[corner].*axis));
             increments[corner].*axis = (shift - base) + (residual - remainder);
-            const double normal = std::abs(planes[corner].inward.*axis);
+            const double normal =
+                std::max({std::abs(planes[corner].inward.*axis), std::abs(firstPlanes[corner].inward.*axis),
+                          std::abs(lastPlanes[corner].inward.*axis)});
             if (normal == 0 || (shift == 0 && start.mesh.velocities[point][corner].*axis == 0 &&
                                 end.mesh.velocities[point][corner].*axis == 0)) {
                 continue;
@@ -124,7 +132,7 @@ std::expected<double, MotionError> pressureError(const MotionStage& start, const
         return std::numeric_limits<double>::infinity();
     }
     const double error = std::abs(change - swept);
-    const auto [reversal, excursion] = reversalError(start, end, point, seconds);
+    const auto [reversal, firstStroke] = reversalError(start, end, point, seconds);
     const double initialPressure = start.material.states[point].pressurePascals;
     const double finalPressure = end.material.states[point].pressurePascals;
     if (pressure == 0) {
@@ -133,8 +141,7 @@ std::expected<double, MotionError> pressureError(const MotionStage& start, const
         }
         return std::max(reversal, error / materialVolumeCubicMeters(volume));
     }
-    // A common translation can round differently at each corner. Accept zero work
-    // only when neither geometric estimate resolves a volume change.
+    // Accept zero work only if neither estimate resolves a volume change.
     if (work == 0) {
         const bool unresolved = std::abs(change) <= resolution && std::abs(swept) <= resolution;
         return unresolved ? reversal : std::numeric_limits<double>::infinity();
@@ -143,9 +150,8 @@ std::expected<double, MotionError> pressureError(const MotionStage& start, const
     const bool unresolved = std::abs(change) <= resolution || std::abs(work) <= pressure * resolution;
     const bool inaccurate = unresolved && discrepancy > maximumRelativeError * std::abs(geometricWork);
     if (change == 0 || (change < 0) != (work > 0) || inaccurate) {
-        // A resolved turn can hide large compression and expansion in one trial. Retry it.
-        // One active coordinate can resolve a stroke even below the total rounding interval.
-        if (excursion <= turnResolution && std::abs(change) <= resolution && std::abs(work) <= pressure * resolution) {
+        if (firstStroke <= turnResolution && std::abs(change) <= resolution &&
+            std::abs(work) <= pressure * resolution) {
             return std::unexpected(MotionError{
                 .reason =
                     std::format("Pressure work {} J conflicts with volume change {} m^3 at {} Pa below coordinate "
@@ -157,8 +163,6 @@ std::expected<double, MotionError> pressureError(const MotionStage& start, const
         }
         return std::numeric_limits<double>::infinity();
     }
-    // Only the projection of the coordinate spacing can excuse a difference between the
-    // compatible work (kinetic identity) and the work of the actually stored displacements.
     if (geometricWork == 0) {
         return std::numeric_limits<double>::infinity();
     }
