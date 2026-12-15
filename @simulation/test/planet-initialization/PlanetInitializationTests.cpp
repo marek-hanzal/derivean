@@ -71,10 +71,31 @@ int runPlanetInitializationTests() {
         return maximumSurfaceTemperature - minimumSurfaceTemperature;
     };
     if (recovered) {
-        const double recoveredSpan = measureSurfaceTemperatureSpan(*recovered, planet->matter->grid->totalCellCount,
-                                                                   configuration.radialLayerCount);
+        const std::uint32_t columns = planet->matter->grid->totalCellCount;
+        const double recoveredSpan = measureSurfaceTemperatureSpan(*recovered, columns, configuration.radialLayerCount);
         requireSimulationCondition(failures, recoveredSpan > 500.0,
                                    "seeded mixing produces genuine hot-vs-cooler surface thermal contrast");
+
+        double solidAngleSum = 0.0;
+        double weightedSurfaceTemperature = 0.0;
+        double surfaceLiquidMass = 0.0;
+        double surfaceTotalMass = 0.0;
+        for (std::uint32_t column = 0U; column < columns; ++column) {
+            const double solidAngle = planet->matter->grid->cellSolidAnglesSteradians[column];
+            const std::uint32_t topCell = world::surfaceCellIndex(column, configuration.radialLayerCount);
+            solidAngleSum += solidAngle;
+            weightedSurfaceTemperature += solidAngle * (*recovered)[topCell].temperatureKelvin;
+            for (const auto& phase : (*recovered)[topCell].components) {
+                surfaceLiquidMass += phase.liquidMassKilograms;
+                surfaceTotalMass += phase.solidMassKilograms + phase.liquidMassKilograms;
+            }
+        }
+        const double meanSurfaceTemperature = solidAngleSum > 0.0 ? (weightedSurfaceTemperature / solidAngleSum) : 0.0;
+        const double surfaceMeltFraction = surfaceTotalMass > 0.0 ? (surfaceLiquidMass / surfaceTotalMass) : 0.0;
+        requireSimulationCondition(failures, meanSurfaceTemperature > 1850.0 && meanSurfaceTemperature < 2250.0,
+                                   "Year-0 Hadean planet starts at globally molten magma-ocean temperature (> 1850 K)");
+        requireSimulationCondition(failures, surfaceMeltFraction > 0.75,
+                                   "Year-0 Hadean surface starts globally molten (> 75% melt fraction)");
     }
 
     // Verify strictly linear mixingAmplitude scaling (zero nonlinear ridge or sqrt thermal boost).

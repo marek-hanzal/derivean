@@ -1,5 +1,7 @@
 #include "planet-run/PlanetEngineTests.hpp"
 
+#include "chronology/constant/JulianTime.hpp"
+#include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "planet-archive/fn/PlanetArchive.hpp"
 #include "planet-diagnostics/fn/ReadPlanetInventory.hpp"
@@ -8,6 +10,7 @@
 #include "planet-storage/service/PlanetStorage.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "planetary-light/fn/Evaluate.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -124,6 +127,165 @@ namespace {
     ok &= checkFailure(stepTwo.phase == planetRun::Phase::paused && stepTwo.snapshot &&
                            stepTwo.snapshot->sample->time == simulation::time::deepTimeBoundary(2U, 4U).value(),
                        "Original PlanetRun lands cleanly on exact step 2 boundary");
+    return ok;
+}
+
+[[nodiscard]] double computeMeanSurfaceTemperature(const planetRun::Snapshot& snapshot) {
+    const auto& fields = *snapshot.sample->matter->fields;
+    const auto& grid = *fields.grid;
+    double weightedSum = 0.0;
+    double totalSolidAngle = 0.0;
+    for (std::uint32_t column = 0U; column < grid.totalCellCount; ++column) {
+        const std::uint32_t surfaceCell = world::surfaceCellIndex(column, fields.radialLayerCount);
+        const double solidAngle = grid.cellSolidAnglesSteradians[column];
+        weightedSum += solidAngle * snapshot.material[surfaceCell].temperatureKelvin;
+        totalSolidAngle += solidAngle;
+    }
+    return totalSolidAngle > 0.0 ? (weightedSum / totalSolidAngle) : 0.0;
+}
+
+[[nodiscard]] double computeSurfaceMeltFraction(const planetRun::Snapshot& snapshot) {
+    const auto& fields = *snapshot.sample->matter->fields;
+    const auto& grid = *fields.grid;
+    double totalMass = 0.0;
+    double liquidMass = 0.0;
+    for (std::uint32_t column = 0U; column < grid.totalCellCount; ++column) {
+        const std::uint32_t surfaceCell = world::surfaceCellIndex(column, fields.radialLayerCount);
+        for (const auto& component : snapshot.material[surfaceCell].components) {
+            totalMass += component.solidMassKilograms + component.liquidMassKilograms;
+            liquidMass += component.liquidMassKilograms;
+        }
+    }
+    return totalMass > 0.0 ? (liquidMass / totalMass) : 0.0;
+}
+
+[[nodiscard]] double computeZoneIronFraction(const world::MaterialFields& fields, std::uint32_t firstLayer,
+                                             std::uint32_t lastLayerInclusive, bool includeCentralCore) {
+    double ironSum = 0.0;
+    double totalSum = 0.0;
+    if (includeCentralCore) {
+        for (const auto& entry : world::componentsAt(fields, 0U)) {
+            totalSum += entry.kilograms;
+            if (entry.component == simulation::thermodynamics::ironComponent) {
+                ironSum += entry.kilograms;
+            }
+        }
+    }
+    for (std::uint32_t layer = firstLayer; layer <= lastLayerInclusive && layer < fields.radialLayerCount; ++layer) {
+        for (std::uint32_t column = 0U; column < fields.grid->totalCellCount; ++column) {
+            const std::size_t cell = world::columnCellIndex(column, layer, fields.radialLayerCount);
+            for (const auto& entry : world::componentsAt(fields, cell)) {
+                totalSum += entry.kilograms;
+                if (entry.component == simulation::thermodynamics::ironComponent) {
+                    ironSum += entry.kilograms;
+                }
+            }
+        }
+    }
+    return totalSum > 0.0 ? (ironSum / totalSum) : 0.0;
+}
+
+[[nodiscard]] bool checkStrangSplittingAndMagmaEvolution() {
+    bool ok = true;
+    core::WorkQueue workQueue{4U};
+    planetRun::Configuration configuration{};
+    configuration.seed = 42U;
+    configuration.surfaceRefinements = 3U; // 642 columns
+    configuration.stepCount = 4568U;
+    configuration.mixingAmplitude = 0.05;
+
+    auto initialized = planetRun::PlanetModel::initialize(configuration, 100U, {}, workQueue);
+    ok &= checkFailure(initialized.has_value(), "Strang convergence planet initializes");
+    if (!initialized) {
+        return false;
+    }
+
+    const double yearZeroSurfaceTemperature = computeMeanSurfaceTemperature(**initialized);
+    const double yearZeroMeltFraction = computeSurfaceMeltFraction(**initialized);
+    std::printf("  [Phase 4.1] 0 yr: T_surf=%.2f K melt=%.4f\n", yearZeroSurfaceTemperature, yearZeroMeltFraction);
+    ok &= checkFailure(yearZeroSurfaceTemperature > 1850.0 && yearZeroMeltFraction > 0.75,
+                       "Year-0 starts as globally molten magma ocean (T_surf > 1850 K, melt > 0.75)");
+
+    // Check short timescales: 100 yr, 1 kyr, 10 kyr via Day Time intervals.
+    const auto dayClock = simulation::time::enterDayTime((*initialized)->sample->time).value();
+    planetRun::Snapshot dayBaseSnapshot = **initialized;
+    dayBaseSnapshot.sample = std::make_shared<const planetRun::PlanetSampleStore::Sample>(
+        planetRun::PlanetSampleStore::Sample{(*initialized)->sample->matter, dayClock, {}});
+    for (const double years : {100.0, 1000.0, 10000.0}) {
+        const simulation::time::ExactSeconds duration{
+            static_cast<std::int64_t>(std::llround(years * simulation::chronology::secondsPerJulianYear))};
+        const auto prepared = simulation::time::prepareDayTimeSample(dayClock, duration).value();
+        auto evolved = planetRun::PlanetModel::advance(dayBaseSnapshot, prepared, workQueue);
+        if (!evolved) {
+            std::fprintf(stderr, "  short-timescale %.0f yr error: %s\n", years, evolved.error().c_str());
+        }
+        ok &= checkFailure(evolved.has_value(), "Short-timescale magma step succeeds");
+        if (evolved) {
+            const double surfaceTemperature = computeMeanSurfaceTemperature(**evolved);
+            const double meltFraction = computeSurfaceMeltFraction(**evolved);
+            std::printf("  [Phase 4.1] %6.0f yr: T_surf=%.2f K melt=%.4f\n", years, surfaceTemperature, meltFraction);
+            if (years == 100.0) {
+                ok &= checkFailure(meltFraction > 0.40, "100 yr step preserves active molten magma (melt > 0.40)");
+            }
+        }
+    }
+
+    // Compare 1 x 1 Myr vs 10 x 100 kyr via full coupled PlanetModel::advance (Strang splitting proof).
+    const auto oneMegayearPrepared = simulation::time::prepareDeepTimeSample((*initialized)->sample->time).value();
+    auto singleStep = planetRun::PlanetModel::advance(**initialized, oneMegayearPrepared, workQueue);
+    ok &= checkFailure(singleStep.has_value(), "1 x 1 Myr Strang step succeeds");
+
+    auto fineSnapshot = *initialized;
+    planetRun::Configuration fineConfiguration = configuration;
+    fineConfiguration.stepCount = configuration.stepCount * 10U; // 45,680 steps -> exact 100 kyr per step
+    auto fineInitialized = planetRun::PlanetModel::initialize(fineConfiguration, 101U, {}, workQueue);
+    ok &= checkFailure(fineInitialized.has_value(), "10 x 100 kyr planet initializes");
+    if (fineInitialized) {
+        fineSnapshot = *fineInitialized;
+        for (int substepIndex = 0; substepIndex < 10; ++substepIndex) {
+            const auto finePrepared = simulation::time::prepareDeepTimeSample(fineSnapshot->sample->time).value();
+            auto nextSnapshot = planetRun::PlanetModel::advance(*fineSnapshot, finePrepared, workQueue);
+            ok &= checkFailure(nextSnapshot.has_value(), "100 kyr substep succeeds");
+            if (!nextSnapshot) {
+                break;
+            }
+            fineSnapshot = *nextSnapshot;
+        }
+    }
+
+    if (singleStep && fineSnapshot) {
+        const double singleTemperature = computeMeanSurfaceTemperature(**singleStep);
+        const double fineTemperature = computeMeanSurfaceTemperature(*fineSnapshot);
+        const double differenceKelvin = std::abs(singleTemperature - fineTemperature);
+        std::printf("  [Strang splitting] 1x1Myr T_surf=%.3f K | 10x100kyr T_surf=%.3f K | |delta|=%.3f K\n",
+                    singleTemperature, fineTemperature, differenceKelvin);
+        ok &= checkFailure(differenceKelvin < 1.0, "Strang splitting matches 1x1Myr vs 10x100kyr within < 1.0 K");
+
+        // Trace multi-Myr core differentiation across steps 0, 1, 2, 5, 10, 20 Myr.
+        auto evolved = *initialized;
+        for (int stepIndex = 0; stepIndex <= 20; ++stepIndex) {
+            if (stepIndex == 0 || stepIndex == 1 || stepIndex == 2 || stepIndex == 5 || stepIndex == 10 ||
+                stepIndex == 20) {
+                const auto& fields = *evolved->sample->matter->fields;
+                const auto& reference = evolved->sample->matter->reference;
+                const double coreZoneIron = computeZoneIronFraction(fields, 0U, 1U, true);
+                const double layerTwoIron = computeZoneIronFraction(fields, 2U, 2U, false);
+                const double layerThreeIron = computeZoneIronFraction(fields, 3U, 3U, false);
+                const double layerFourIron = computeZoneIronFraction(fields, 4U, 4U, false);
+                const double surfaceIron = computeZoneIronFraction(fields, 7U, 7U, false);
+                std::printf("  [Diff %2d Myr] T_surf=%6.2f K | core(0-1)=%5.2f%% L2=%5.2f%% L3=%5.2f%% L4=%5.2f%% "
+                            "L7=%5.2f%% | relief=%5.2f km | P_c=%.1f GPa\n",
+                            stepIndex, computeMeanSurfaceTemperature(*evolved), coreZoneIron * 100.0,
+                            layerTwoIron * 100.0, layerThreeIron * 100.0, layerFourIron * 100.0, surfaceIron * 100.0,
+                            (reference.maximumSurfaceRadiusMeters - reference.minimumSurfaceRadiusMeters) * 1.0e-3,
+                            evolved->material[0].pressurePascals * 1.0e-9);
+            }
+            if (stepIndex < 20) {
+                const auto prepared = simulation::time::prepareDeepTimeSample(evolved->sample->time).value();
+                evolved = planetRun::PlanetModel::advance(*evolved, prepared, workQueue).value();
+            }
+        }
+    }
     return ok;
 }
 
@@ -366,6 +528,9 @@ bool checkPlanetEngine() {
                         world::cellCount(*(*init)->sample->matter->fields), initMs, stepMs, stepTwoMs);
         }
     }
+
+    // 6. Verify Year-0 molten start, short-timescale magma retention, Strang splitting convergence & differentiation.
+    ok &= checkStrangSplittingAndMagmaEvolution();
 
     return ok;
 }

@@ -13,6 +13,7 @@
 #include "thermal-evolution/fn/ComputeCellThermalProperties.hpp"
 #include "thermal-evolution/fn/ComputeRadiogenicHeating.hpp"
 #include "thermal-evolution/fn/ComputeSurfaceInsolation.hpp"
+#include "thermal-evolution/fn/EvaluateSurfaceLidBalance.hpp"
 #include "thermal-evolution/fn/EvolveThermalState.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
@@ -509,6 +510,72 @@ void checkDataDrivenCustomMaterialAndRejections(int& failures) {
                                "Reject negative space temperature");
 }
 
+void checkSurfaceConductiveLidBalance(int& failures) {
+    constexpr double surfaceArea = 1.0e12;
+    constexpr double radiationCoefficient = forsteriteEquationOfState.surfaceThermalEmissivity *
+                                            material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
+                                            surfaceArea;
+    constexpr double solidConductance =
+        (surfaceArea * forsteriteEquationOfState.thermalConductivityWattsPerMeterKelvin) /
+        defaultMaximumSolidConductiveSkinMeters;
+    constexpr double moltenConductance =
+        (surfaceArea * forsteriteEquationOfState.thermalConductivityWattsPerMeterKelvin) /
+        defaultMoltenConvectiveSkinMeters;
+    constexpr double spaceFourth = fourthPower(cosmicMicrowaveBackgroundTemperatureKelvin);
+    constexpr double solarPowerWatts = 240.0 * surfaceArea;
+
+    SurfaceLidModel model{};
+    model.radiationCoefficientsWattsPerKelvinFourth = {radiationCoefficient};
+    model.solidLidConductancesWattsPerKelvin = {solidConductance};
+    model.moltenLidConductancesWattsPerKelvin = {moltenConductance};
+    model.meltPercolationThresholds = {forsteriteEquationOfState.meltPercolationThreshold};
+
+    const auto evaluateAtTemperature = [&](double temperatureKelvin) {
+        const double liquidFraction = thermodynamics::liquidMassFraction(
+            temperatureKelvin, forsteriteEquationOfState.solidus.referenceTemperatureKelvin,
+            forsteriteEquationOfState.liquidus->referenceTemperatureKelvin);
+        const double liquidSlope = (temperatureKelvin > forsteriteEquationOfState.solidus.referenceTemperatureKelvin &&
+                                    temperatureKelvin < forsteriteEquationOfState.liquidus->referenceTemperatureKelvin)
+                                       ? (1.0 / (forsteriteEquationOfState.liquidus->referenceTemperatureKelvin -
+                                                 forsteriteEquationOfState.solidus.referenceTemperatureKelvin))
+                                       : 0.0;
+        return evaluateSurfaceLidBalance(model, 0U, temperatureKelvin, liquidFraction, liquidSlope, solarPowerWatts,
+                                         spaceFourth);
+    };
+
+    for (const double probeTemperature : {260.0, 900.0, 1640.0, 2040.0}) {
+        const auto balance = evaluateAtTemperature(probeTemperature);
+        const double conductiveHeatPower =
+            balance.effectiveLidConductanceWattsPerKelvin * (probeTemperature - balance.skinTemperatureKelvin);
+        const double balanceResidual = (conductiveHeatPower + solarPowerWatts) - balance.emittedPowerWatts;
+        const double powerScale = std::max({std::abs(balance.emittedPowerWatts), std::abs(solarPowerWatts), 1.0});
+        requireSimulationCondition(failures, std::abs(balanceResidual) <= 1.0e-13 * powerScale,
+                                   "Surface lid skin balance satisfies exact conductive-radiative energy identity");
+
+        const double deltaKelvin = 1.0e-4;
+        const double finiteDifferenceSlope = (evaluateAtTemperature(probeTemperature + deltaKelvin).emittedPowerWatts -
+                                              evaluateAtTemperature(probeTemperature - deltaKelvin).emittedPowerWatts) /
+                                             (2.0 * deltaKelvin);
+        const double derivativeError = std::abs(balance.emittedPowerDerivativeWattsPerKelvin - finiteDifferenceSlope);
+        requireSimulationCondition(failures, derivativeError <= 1.0e-6 * std::max(std::abs(finiteDifferenceSlope), 1.0),
+                                   "Surface lid analytic derivative matches centered finite difference");
+    }
+
+    const auto solidState = evaluateAtTemperature(260.0);
+    const auto moltenState = evaluateAtTemperature(2040.0);
+    requireSimulationCondition(failures,
+                               moltenState.effectiveLidConductanceWattsPerKelvin >
+                                   100.0 * solidState.effectiveLidConductanceWattsPerKelvin,
+                               "Molten convective lid conductance greatly exceeds solid conductive crust conductance");
+
+    const double equilibriumTemperature = std::pow(solarPowerWatts / radiationCoefficient + spaceFourth, 0.25);
+    const auto equilibriumBalance = evaluateAtTemperature(equilibriumTemperature);
+    requireSimulationNear(failures, "Conductive lid exact radiative equilibrium skin temperature",
+                          equilibriumBalance.skinTemperatureKelvin, equilibriumTemperature, 1.0e-9, "K");
+    requireSimulationNear(failures, "Conductive lid exact radiative equilibrium emitted power",
+                          equilibriumBalance.emittedPowerWatts, solarPowerWatts, 1.0e-9 * solarPowerWatts, "W");
+}
+
 } // namespace
 
 int runThermalEvolutionCoreTests() {
@@ -518,6 +585,7 @@ int runThermalEvolutionCoreTests() {
     checkOneCellRadiativeCoolingAndEquilibrium(failures);
     checkOrbitalAndDaytimeInsolation(failures);
     checkDataDrivenCustomMaterialAndRejections(failures);
+    checkSurfaceConductiveLidBalance(failures);
     return failures;
 }
 

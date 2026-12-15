@@ -146,7 +146,7 @@ void checkVolcanicMeltAscentAndZeroMeltControl(int& failures) {
     planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
     initializationConfiguration.seed = 19U;
     initializationConfiguration.subdivisionLevel = 2U;
-    initializationConfiguration.radialLayerCount = 4U;
+    initializationConfiguration.radialLayerCount = 8U;
     initializationConfiguration.mixingAmplitude = 0.0;
     auto initialized = planetInitialization::initializePlanet(initializationConfiguration);
     requireSimulationCondition(failures, initialized.has_value(), "Volcanic ascent fixture initializes");
@@ -209,6 +209,9 @@ void checkVolcanicMeltAscentAndZeroMeltControl(int& failures) {
     }
 
     const double totalMassBefore = world::componentMassKilograms(fields.components);
+    const std::uint32_t riftSurfaceCell = world::surfaceCellIndex(0U, layerCount);
+    const double coldSurfaceEnergy = fields.internalEnergyJoules[riftSurfaceCell];
+    world::MaterialFields subdividedFields = fields;
     auto hotEruption = crustalTectonics::applyVolcanicAscent(fields, *hotStates, laws, zeroRadial, riftStress,
                                                              oneMillionYears, configuration);
     requireSimulationCondition(failures,
@@ -220,6 +223,26 @@ void checkVolcanicMeltAscentAndZeroMeltControl(int& failures) {
     requireSimulationCondition(failures, std::abs(totalMassAfter - totalMassBefore) / totalMassBefore < 1.0e-14,
                                "Volcanic ascent conserves total planet mass to < 1e-14");
 
+    // Verify per-column substepping makes cumulative erupted volcanic mass converge across 1 x 1 Myr vs 10 x 100 kyr
+    // at fixed hydrostatic overburden pressure when radiative cooling maintains cold basal crust between steps.
+    double subdividedEruptedMass = 0.0;
+    for (int sub = 0; sub < 10; ++sub) {
+        auto subEruption = crustalTectonics::applyVolcanicAscent(subdividedFields, *hotStates, laws, zeroRadial,
+                                                                 riftStress, 0.1 * oneMillionYears, configuration);
+        requireSimulationCondition(failures, subEruption.has_value(), "Subdivided 100 kyr volcanic step succeeds");
+        if (!subEruption) {
+            break;
+        }
+        subdividedEruptedMass += subEruption->eruptedVolcanicMassKilograms;
+        subdividedFields.internalEnergyJoules[riftSurfaceCell] = coldSurfaceEnergy;
+    }
+    if (hotEruption && subdividedEruptedMass > 0.0) {
+        const double relativeDifference =
+            std::abs(hotEruption->eruptedVolcanicMassKilograms - subdividedEruptedMass) / subdividedEruptedMass;
+        requireSimulationCondition(failures, relativeDifference < 0.03,
+                                   "1 x 1 Myr vs 10 x 100 kyr volcanic eruption mass agrees within 3%");
+    }
+
     auto postEruptionStates = thermodynamics::recoverMaterialStates(fields, laws);
     requireSimulationCondition(failures, postEruptionStates.has_value(), "Post-eruption state recovers EOS");
     if (postEruptionStates) {
@@ -228,8 +251,8 @@ void checkVolcanicMeltAscentAndZeroMeltControl(int& failures) {
         requireSimulationCondition(failures, eruptedSurfaceTemperature > 1400.0,
                                    "Volcanic eruption heats rift surface cell above solidus (> 1400 K)");
         if (currentTest.verbose) {
-            std::printf("[crustalTectonics] rift volcano T_surf=%.1f K | eruptedMass=%.3e kg\n",
-                        eruptedSurfaceTemperature, hotEruption->eruptedVolcanicMassKilograms);
+            std::printf("[crustalTectonics] rift volcano T_surf=%.1f K | 1x1Myr=%.3e kg | 10x100kyr=%.3e kg\n",
+                        eruptedSurfaceTemperature, hotEruption->eruptedVolcanicMassKilograms, subdividedEruptedMass);
         }
     }
 }

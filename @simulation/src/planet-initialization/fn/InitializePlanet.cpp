@@ -103,8 +103,12 @@ struct RadialZoneProfile {
             (zones[zone].ironMassKilograms + zones[zone].silicateMassKilograms) / approximateVolume;
     }
 
+    // Post-giant-impact adiabatic magma ocean with a shallow outer-shell radiative boundary drop
+    // (Elkins-Tanton 2008; Zahnle et al. 2007; Tonks & Melosh 1993): at default potentialTemperatureKelvin = 2400 K,
+    // Year-0 surface mean temperature is 2,040 K (~85-92% molten) while scaling linearly with potentialTemperature.
+    constexpr double surfaceAdiabaticBoundaryFactor = 0.85;
     const double surfaceMeanTemperatureKelvin =
-        std::clamp(configuration.potentialTemperatureKelvin * 0.56, 300.0, 1800.0);
+        std::clamp(configuration.potentialTemperatureKelvin * surfaceAdiabaticBoundaryFactor, 300.0, 15000.0);
     constexpr double adiabaticPressureSlopePerPascal = 6.2e-12;
     constexpr int maximumHydrostaticIterations = 18;
 

@@ -30,6 +30,8 @@ struct PlanetBindings {
     std::shared_ptr<const std::vector<simulation::thermodynamics::ThermodynamicState>> initialMaterial{};
     core::WorkQueue* workQueue = nullptr;
     std::shared_ptr<const std::vector<simulation::thermodynamics::ThermodynamicState>> material{};
+    std::shared_ptr<const simulation::thermalEvolution::ThermalEnergyLedger> firstHalfThermalLedger{};
+    std::shared_ptr<const simulation::thermalEvolution::ThermalEnergyLedger> secondHalfThermalLedger{};
     std::shared_ptr<const simulation::thermalEvolution::ThermalEnergyLedger> thermalLedger{};
     std::shared_ptr<const simulation::radialMechanics::RadialMechanicsLedger> radialLedger{};
     std::shared_ptr<const simulation::crustalTectonics::TectonicsLedger> tectonicsLedger{};
@@ -100,6 +102,8 @@ struct PlanetBindings {
         return validatePlanetStep(before.matter, after.matter);
     }
 
+    void refreshCombinedThermalLedger();
+
     std::expected<world::MatterView, std::string> preparePublication(const world::MatterView& base,
                                                                      const world::MatterView& candidate,
                                                                      execution::ExecutionCounts& counts) const;
@@ -120,11 +124,18 @@ struct PlanetBindings {
                 return std::unexpected("Missing recovered thermodynamic states");
             }
             material = output.value;
-        } else if constexpr (std::same_as<Output, ComputedThermalLedger>) {
+        } else if constexpr (std::same_as<Output, FirstHalfThermalLedger>) {
             if (!output.value) {
-                return std::unexpected("Missing thermal evolution energy ledger");
+                return std::unexpected("Missing first-half thermal evolution energy ledger");
             }
-            thermalLedger = output.value;
+            firstHalfThermalLedger = output.value;
+            refreshCombinedThermalLedger();
+        } else if constexpr (std::same_as<Output, SecondHalfThermalLedger>) {
+            if (!output.value) {
+                return std::unexpected("Missing second-half thermal evolution energy ledger");
+            }
+            secondHalfThermalLedger = output.value;
+            refreshCombinedThermalLedger();
         } else if constexpr (std::same_as<Output, ComputedRadialLedger>) {
             if (!output.value) {
                 return std::unexpected("Missing radial mechanics ledger");

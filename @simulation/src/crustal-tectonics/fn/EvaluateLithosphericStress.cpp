@@ -173,12 +173,15 @@ std::expected<LithosphericStressField, std::string> evaluateLithosphericStress(
             return std::unexpected(std::move(brittleResult.error()));
         }
 
-        // Viscous lithospheric stress driven by basal convective strain rate, capped by depth-averaged Byerlee yield.
+        // Viscous lithospheric stress driven by basal convective strain rate, capped by depth-averaged effective
+        // Byerlee brittle yield across the seismogenic layer [0, z_brittle]
+        // (Byerlee 1978; Brace & Kohlstedt 1980; Tackley 2000; Turcotte & Schubert 2014 Ch. 8).
         const double lithosphereViscosity = cellCreepingViscositiesPascalSeconds[surfaceCell];
         const double unconstrainedStress = 2.0 * lithosphereViscosity * secondStrainRateInvariant;
         const double surfaceRadius = std::max(fields.surfaceRadiusMeters[columnIndex], 1.0);
         const double surfaceGravity = gravitationalConstant * totalPlanetMass / (surfaceRadius * surfaceRadius);
-        const double seismogenicOverburden = states[surfaceCell].densityKilogramsPerCubicMeter * surfaceGravity *
+        const double seismogenicOverburden = 0.5 * defaultEffectiveOverburdenStressFactor *
+                                             states[surfaceCell].densityKilogramsPerCubicMeter * surfaceGravity *
                                              defaultBrittleCrustReferenceDepthMeters;
         const double confiningPressure =
             std::min(std::max(0.0, states[surfaceCell].pressurePascals), seismogenicOverburden);

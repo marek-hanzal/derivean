@@ -100,7 +100,9 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
             passed &= (centerLuminance > 25.0) && (centerLuminance > spaceLuminance * 2.0);
         }
 
-        // 2. 2:1 cover flat map: zero black borders at viewport corners AND real solar dayside-vs-nightside lighting.
+        // 2. Advance 1 Myr to cooled solid rock so solar matte reflectance (dayside vs nightside) is tested
+        // without Year-0 2,040 K magma-ocean incandescence swamping reflected sunlight.
+        passed &= scene.planet.advance(1U).has_value() && waitPlanetReady(scene.planet);
         auto view = scene.planet.view();
         const auto preparedBeforeFlat = scene.planet.prepare();
         double subsolarLongitudeRadians = 0.0;

@@ -3,51 +3,19 @@
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "thermal-evolution/fn/EvaluateThermalResidual.hpp"
-#include "thermodynamics/fn/Mixture.hpp"
+#include "thermal-evolution/fn/RelaxStalledThermalCells.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <format>
 
 namespace derivean::simulation::thermalEvolution {
-namespace {
-
-bool refreshMeltingBandPressures(const world::MaterialFields& fields,
-                                 std::span<const thermodynamics::ComponentLaw> laws,
-                                 std::span<const double> previousTemperaturesKelvin,
-                                 std::span<const double> solvedTemperaturesKelvin, CellCaloricTable& caloricTable,
-                                 std::vector<double>& pressuresPascals) {
-    bool updatedAnyPressure = false;
-    const std::size_t totalCells = world::cellCount(fields);
-    for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
-        const double solvedTemperature = solvedTemperaturesKelvin[cellIndex];
-        if (std::abs(solvedTemperature - previousTemperaturesKelvin[cellIndex]) <= 1.0 ||
-            !isCellNearMeltingBand(caloricTable, cellIndex, solvedTemperature)) {
-            continue;
-        }
-        const auto [trialEnergy, unusedCapacity] =
-            evaluateCellEnergyAndHeatCapacity(caloricTable, cellIndex, solvedTemperature);
-        const auto recovered = thermodynamics::recoverFromVolumeAndEnergy(
-            world::componentsAt(fields, cellIndex), laws, fields.volumeCubicMeters[cellIndex], trialEnergy);
-        if (!recovered) {
-            continue;
-        }
-        if (std::abs(recovered->pressurePascals - pressuresPascals[cellIndex]) > 1.0e6) {
-            pressuresPascals[cellIndex] = recovered->pressurePascals;
-            updateCellCaloricBandsForPressure(caloricTable, cellIndex, fields, recovered->pressurePascals, laws);
-            updatedAnyPressure = true;
-        }
-    }
-    return updatedAnyPressure;
-}
-
-} // namespace
 
 std::expected<ThermalSubstepLedger, std::string> solveThermalSubstep(
     const world::MaterialFields& fields, std::span<const thermodynamics::ComponentLaw> laws,
-    const ConductanceNetwork& network, std::span<const double> surfaceRadiationCoefficientsWattsPerKelvinFourth,
-    std::span<const double> radiogenicEnergiesJoules, std::span<const double> solarEnergiesJoules,
-    double substepSeconds, const ThermalStepConfiguration& configuration, CellCaloricTable& caloricTable,
+    const ConductanceNetwork& network, const SurfaceLidModel& surfaceLidModel,
+    std::span<const double> radiogenicEnergiesJoules, std::span<const double> solarPowersWatts, double substepSeconds,
+    const ThermalStepConfiguration& configuration, CellCaloricTable& caloricTable,
     std::vector<double>& pressuresPascals, std::vector<double>& temperaturesKelvin, std::vector<double>& energiesJoules,
     ThermalSubstepWorkspace& workspace) {
     const std::size_t totalCells = network.cellCount;
@@ -68,7 +36,7 @@ std::expected<ThermalSubstepLedger, std::string> solveThermalSubstep(
         const double heatScale =
             caloricTable.baseHeatCapacityJoulesPerKelvin[cellIndex] * std::max(temperaturesKelvin[cellIndex], 1.0);
         const double sourceScale =
-            std::abs(radiogenicEnergiesJoules[cellIndex]) + std::abs(solarEnergiesJoules[cellIndex]);
+            std::abs(radiogenicEnergiesJoules[cellIndex]) + std::abs(substepSeconds * solarPowersWatts[cellIndex]);
         workspace.cellEnergyScalesJoules[cellIndex] =
             std::max({std::abs(energiesJoules[cellIndex]), heatScale, sourceScale, 1.0});
     }
@@ -79,10 +47,9 @@ std::expected<ThermalSubstepLedger, std::string> solveThermalSubstep(
     for (int pressureConsistencyPass = 0; pressureConsistencyPass < 2; ++pressureConsistencyPass) {
         bool converged = false;
         ResidualEvaluation currentEvaluation = evaluateBackwardEulerResidual(
-            network, caloricTable, energiesJoules, surfaceRadiationCoefficientsWattsPerKelvinFourth,
-            radiogenicEnergiesJoules, solarEnergiesJoules, workspace.cellEnergyScalesJoules,
-            workspace.trialTemperaturesKelvin, substepSeconds, spaceTemperatureFourth, workspace.residualJoules,
-            &workspace.diagonalBaseJoulesPerKelvin);
+            network, caloricTable, surfaceLidModel, energiesJoules, radiogenicEnergiesJoules, solarPowersWatts,
+            workspace.cellEnergyScalesJoules, workspace.trialTemperaturesKelvin, substepSeconds, spaceTemperatureFourth,
+            workspace.residualJoules, &workspace.diagonalBaseJoulesPerKelvin);
         double lastMaximumScaledResidual = currentEvaluation.maximumScaledResidual;
 
         for (std::uint32_t newtonIteration = 0U; newtonIteration < configuration.maximumNewtonIterations;
@@ -131,10 +98,10 @@ std::expected<ThermalSubstepLedger, std::string> solveThermalSubstep(
                 }
 
                 acceptedEvaluation = evaluateBackwardEulerResidual(
-                    network, caloricTable, energiesJoules, surfaceRadiationCoefficientsWattsPerKelvinFourth,
-                    radiogenicEnergiesJoules, solarEnergiesJoules, workspace.cellEnergyScalesJoules,
-                    workspace.candidateTemperaturesKelvin, substepSeconds, spaceTemperatureFourth,
-                    workspace.candidateResidualJoules, &workspace.candidateDiagonalBaseJoulesPerKelvin);
+                    network, caloricTable, surfaceLidModel, energiesJoules, radiogenicEnergiesJoules, solarPowersWatts,
+                    workspace.cellEnergyScalesJoules, workspace.candidateTemperaturesKelvin, substepSeconds,
+                    spaceTemperatureFourth, workspace.candidateResidualJoules,
+                    &workspace.candidateDiagonalBaseJoulesPerKelvin);
                 if (std::isfinite(acceptedEvaluation.scaledMeritNormSquared) &&
                     (acceptedEvaluation.scaledMeritNormSquared <=
                          (1.0 - 1.0e-4 * dampingFactor) * currentEvaluation.scaledMeritNormSquared ||
@@ -146,17 +113,36 @@ std::expected<ThermalSubstepLedger, std::string> solveThermalSubstep(
                 dampingFactor *= 0.5;
             }
 
+            const bool shouldPolish = !stepAccepted ||
+                                      (dampingFactor < 0.25 && acceptedEvaluation.maximumScaledResidual >
+                                                                   configuration.newtonRelativeTolerance) ||
+                                      (newtonIteration >= 10U && acceptedEvaluation.maximumScaledResidual >
+                                                                     configuration.newtonRelativeTolerance);
+            if (stepAccepted) {
+                workspace.trialTemperaturesKelvin.swap(workspace.candidateTemperaturesKelvin);
+                workspace.residualJoules.swap(workspace.candidateResidualJoules);
+                workspace.diagonalBaseJoulesPerKelvin.swap(workspace.candidateDiagonalBaseJoulesPerKelvin);
+                currentEvaluation = acceptedEvaluation;
+                lastMaximumScaledResidual = acceptedEvaluation.maximumScaledResidual;
+            }
+            if (shouldPolish && relaxStalledThermalCells(
+                                    network, caloricTable, surfaceLidModel, energiesJoules, radiogenicEnergiesJoules,
+                                    solarPowersWatts, workspace.cellEnergyScalesJoules, workspace.residualJoules,
+                                    substepSeconds, spaceTemperatureFourth, minimumTemperatureFloor,
+                                    0.5 * configuration.newtonRelativeTolerance, workspace.trialTemperaturesKelvin)) {
+                currentEvaluation = evaluateBackwardEulerResidual(
+                    network, caloricTable, surfaceLidModel, energiesJoules, radiogenicEnergiesJoules, solarPowersWatts,
+                    workspace.cellEnergyScalesJoules, workspace.trialTemperaturesKelvin, substepSeconds,
+                    spaceTemperatureFourth, workspace.residualJoules, &workspace.diagonalBaseJoulesPerKelvin);
+                lastMaximumScaledResidual = currentEvaluation.maximumScaledResidual;
+                stepAccepted = true;
+            }
             if (!stepAccepted) {
                 return std::unexpected(std::format(
                     "Thermal Newton line search stalled (maximum scaled residual {:.3e})", lastMaximumScaledResidual));
             }
-            workspace.trialTemperaturesKelvin.swap(workspace.candidateTemperaturesKelvin);
-            workspace.residualJoules.swap(workspace.candidateResidualJoules);
-            workspace.diagonalBaseJoulesPerKelvin.swap(workspace.candidateDiagonalBaseJoulesPerKelvin);
-            currentEvaluation = acceptedEvaluation;
-            lastMaximumScaledResidual = acceptedEvaluation.maximumScaledResidual;
             if (lastMaximumScaledResidual <= configuration.newtonRelativeTolerance ||
-                (dampingFactor == 1.0 &&
+                (dampingFactor == 1.0 && !shouldPolish &&
                  maximumRelativeTemperatureStep <= 10.0 * configuration.newtonRelativeTolerance &&
                  lastMaximumScaledResidual <= 10.0 * configuration.newtonRelativeTolerance)) {
                 converged = true;
@@ -195,14 +181,19 @@ std::expected<ThermalSubstepLedger, std::string> solveThermalSubstep(
 
     for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
         const double temperature = workspace.trialTemperaturesKelvin[cellIndex];
-        const double radiationCoefficient = surfaceRadiationCoefficientsWattsPerKelvinFourth[cellIndex];
-        const double emittedJoules =
-            radiationCoefficient > 0.0
-                ? (substepSeconds * radiationCoefficient * (fourthPower(temperature) - spaceTemperatureFourth))
-                : 0.0;
+        const double solarPowerWatts = solarPowersWatts[cellIndex];
+        const double solarEnergyJoules = substepSeconds * solarPowerWatts;
+        double emittedJoules = 0.0;
+        if (surfaceLidModel.radiationCoefficientsWattsPerKelvinFourth[cellIndex] > 0.0) {
+            const auto [liquidFraction, liquidDerivative] =
+                evaluateCellLiquidFractionAndDerivative(caloricTable, cellIndex, temperature);
+            const auto balance = evaluateSurfaceLidBalance(surfaceLidModel, cellIndex, temperature, liquidFraction,
+                                                           liquidDerivative, solarPowerWatts, spaceTemperatureFourth);
+            emittedJoules = substepSeconds * balance.emittedPowerWatts;
+        }
         const double conductiveChangeJoules = world::combined(workspace.cellConductionChanges[cellIndex]);
-        const double deltaEnergyJoules = radiogenicEnergiesJoules[cellIndex] + solarEnergiesJoules[cellIndex] -
-                                         emittedJoules + conductiveChangeJoules;
+        const double deltaEnergyJoules =
+            radiogenicEnergiesJoules[cellIndex] + solarEnergyJoules - emittedJoules + conductiveChangeJoules;
         const double updatedEnergyJoules = energiesJoules[cellIndex] + deltaEnergyJoules;
         if (!std::isfinite(updatedEnergyJoules) || !(updatedEnergyJoules > 0.0)) {
             return std::unexpected(
@@ -212,7 +203,7 @@ std::expected<ThermalSubstepLedger, std::string> solveThermalSubstep(
 
         energiesJoules[cellIndex] = updatedEnergyJoules;
         temperaturesKelvin[cellIndex] = temperature;
-        world::accumulate(solarTotal, solarEnergiesJoules[cellIndex]);
+        world::accumulate(solarTotal, solarEnergyJoules);
         world::accumulate(radiogenicTotal, radiogenicEnergiesJoules[cellIndex]);
         world::accumulate(radiatedTotal, emittedJoules);
         world::accumulate(conductionResidualTotal, conductiveChangeJoules);

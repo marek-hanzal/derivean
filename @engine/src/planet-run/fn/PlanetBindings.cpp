@@ -38,13 +38,37 @@ std::expected<void, std::string> PlanetBindings::validateBase(const world::Matte
     return {};
 }
 
+void PlanetBindings::refreshCombinedThermalLedger() {
+    if (!firstHalfThermalLedger || !secondHalfThermalLedger) {
+        return;
+    }
+    const auto& first = *firstHalfThermalLedger;
+    const auto& second = *secondHalfThermalLedger;
+    thermalLedger = std::make_shared<const simulation::thermalEvolution::ThermalEnergyLedger>(
+        simulation::thermalEvolution::ThermalEnergyLedger{
+            .initialTotalInternalEnergyJoules = first.initialTotalInternalEnergyJoules,
+            .finalTotalInternalEnergyJoules = second.finalTotalInternalEnergyJoules,
+            .solarEnergyInputJoules = first.solarEnergyInputJoules + second.solarEnergyInputJoules,
+            .radiogenicEnergyInputJoules = first.radiogenicEnergyInputJoules + second.radiogenicEnergyInputJoules,
+            .radiatedEnergyOutputJoules = first.radiatedEnergyOutputJoules + second.radiatedEnergyOutputJoules,
+            .internalConductionResidualJoules =
+                first.internalConductionResidualJoules + second.internalConductionResidualJoules,
+            .netInternalEnergyChangeJoules = first.netInternalEnergyChangeJoules + second.netInternalEnergyChangeJoules,
+            .algebraicFluxResidualJoules = first.algebraicFluxResidualJoules + second.algebraicFluxResidualJoules,
+            .balanceResidualJoules = first.balanceResidualJoules + second.balanceResidualJoules,
+            .substepCount = first.substepCount + second.substepCount,
+            .totalNewtonIterations = first.totalNewtonIterations + second.totalNewtonIterations,
+            .totalLinearIterations = first.totalLinearIterations + second.totalLinearIterations,
+        });
+}
+
 std::expected<void, std::string> PlanetBindings::validatePlanetStep(const world::MatterView& beforeMatter,
                                                                     const world::MatterView& afterMatter) const {
     if (!beforeMatter || !beforeMatter->fields || !afterMatter || !afterMatter->fields) {
         return std::unexpected("Planet step lost its material inventory");
     }
-    if (!material || !mechanics || !mechanics->field || !thermalLedger || !radialLedger || !tectonicsLedger ||
-        !tectonicSurface || !surfaceFlowLedger) {
+    if (!material || !mechanics || !mechanics->field || !firstHalfThermalLedger || !secondHalfThermalLedger ||
+        !thermalLedger || !radialLedger || !tectonicsLedger || !tectonicSurface || !surfaceFlowLedger) {
         return std::unexpected(
             "Planet step did not populate thermal, radial, tectonics, surface-flow, thermodynamic, and gravity state");
     }
@@ -115,19 +139,27 @@ std::expected<void, std::string> PlanetBindings::validatePlanetStep(const world:
         tectonicsLedger->viscousDissipationEnergyJoules + tectonicsLedger->pressureVolumeWorkJoules;
     const double surfaceFlowExpected = surfaceFlowLedger->viscousDissipationEnergyJoules;
     const double expectedNetChange = thermalExpected + radialExpected + tectonicsExpected + surfaceFlowExpected;
-    const double fluxMagnitude =
-        std::abs(thermalLedger->solarEnergyInputJoules) + std::abs(thermalLedger->radiogenicEnergyInputJoules) +
-        std::abs(thermalLedger->radiatedEnergyOutputJoules) +
-        std::abs(radialLedger->gravitationalSettlingHeatingJoules) + std::abs(radialLedger->pressureVolumeWorkJoules) +
-        std::abs(tectonicsLedger->viscousDissipationEnergyJoules) +
-        std::abs(tectonicsLedger->pressureVolumeWorkJoules) + std::abs(surfaceFlowExpected);
+    const double fluxMagnitude = std::abs(firstHalfThermalLedger->solarEnergyInputJoules) +
+                                 std::abs(secondHalfThermalLedger->solarEnergyInputJoules) +
+                                 std::abs(firstHalfThermalLedger->radiogenicEnergyInputJoules) +
+                                 std::abs(secondHalfThermalLedger->radiogenicEnergyInputJoules) +
+                                 std::abs(firstHalfThermalLedger->radiatedEnergyOutputJoules) +
+                                 std::abs(secondHalfThermalLedger->radiatedEnergyOutputJoules) +
+                                 std::abs(radialLedger->gravitationalSettlingHeatingJoules) +
+                                 std::abs(radialLedger->pressureVolumeWorkJoules) +
+                                 std::abs(tectonicsLedger->viscousDissipationEnergyJoules) +
+                                 std::abs(tectonicsLedger->pressureVolumeWorkJoules) + std::abs(surfaceFlowExpected);
     const double energyScale = std::max({std::abs(actualNetChange), std::abs(expectedNetChange), fluxMagnitude, 1.0});
     const double storageRoundingBound =
         64.0 * std::numeric_limits<double>::epsilon() * world::combined(energyMagnitudeSum);
     const double tolerance =
         simulation::thermalEvolution::defaultEnergyBalanceRelativeTolerance * energyScale + storageRoundingBound;
     const double discrepancy = std::abs(actualNetChange - expectedNetChange);
+    // Verify each Strang half-step thermal balance separately before combined full-interval check
+    // so opposite-sign subinterval residuals can never cancel.
     if (!std::isfinite(discrepancy) || discrepancy > tolerance ||
+        std::abs(firstHalfThermalLedger->balanceResidualJoules) > tolerance ||
+        std::abs(secondHalfThermalLedger->balanceResidualJoules) > tolerance ||
         std::abs(thermalLedger->balanceResidualJoules) > tolerance ||
         std::abs(radialLedger->balanceResidualJoules) > tolerance ||
         std::abs(tectonicsLedger->balanceResidualJoules) > tolerance) {

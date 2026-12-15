@@ -5,6 +5,7 @@
 #include "thermal-evolution/fn/EvaluateCellEnergyModel.hpp"
 #include "thermal-evolution/fn/SolveLinearThermalSystem.hpp"
 #include "thermal-evolution/schema/ConductanceNetwork.hpp"
+#include "thermal-evolution/schema/SurfaceLidModel.hpp"
 #include "thermal-evolution/schema/ThermalStepConfiguration.hpp"
 #include "thermodynamics/schema/ComponentLaw.hpp"
 
@@ -45,9 +46,9 @@ struct ThermalSubstepLedger {
 // iteration with deterministic Jacobi-PCG and commits exact antisymmetric paired conductive fluxes.
 [[nodiscard]] std::expected<ThermalSubstepLedger, std::string> solveThermalSubstep(
     const world::MaterialFields& fields, std::span<const thermodynamics::ComponentLaw> laws,
-    const ConductanceNetwork& network, std::span<const double> surfaceRadiationCoefficientsWattsPerKelvinFourth,
-    std::span<const double> radiogenicEnergiesJoules, std::span<const double> solarEnergiesJoules,
-    double substepSeconds, const ThermalStepConfiguration& configuration, CellCaloricTable& caloricTable,
+    const ConductanceNetwork& network, const SurfaceLidModel& surfaceLidModel,
+    std::span<const double> radiogenicEnergiesJoules, std::span<const double> solarPowersWatts, double substepSeconds,
+    const ThermalStepConfiguration& configuration, CellCaloricTable& caloricTable,
     std::vector<double>& pressuresPascals, std::vector<double>& temperaturesKelvin, std::vector<double>& energiesJoules,
     ThermalSubstepWorkspace& workspace);
 

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace derivean::simulation::rheology {
 
@@ -26,6 +27,22 @@ double computeSmoothFluidMobilityFactor(double liquidFraction, double percolatio
     }
     const double evaluated = std::erf((clampedFraction - clampedThreshold) * inverseWidth);
     return std::clamp((evaluated - lowerBound) / span, 0.0, 1.0);
+}
+
+double computeSmoothFluidMobilityDerivative(double liquidFraction, double percolationThreshold) noexcept {
+    if (!(liquidFraction > 0.0) || !(liquidFraction < 1.0)) {
+        return 0.0;
+    }
+    const double clampedThreshold = std::clamp(percolationThreshold, 0.0, 1.0);
+    const double inverseWidth = 1.0 / defaultRheologicalTransitionWidth;
+    const double lowerBound = std::erf(-clampedThreshold * inverseWidth);
+    const double upperBound = std::erf((1.0 - clampedThreshold) * inverseWidth);
+    const double span = upperBound - lowerBound;
+    if (!(span > 0.0)) {
+        return 1.0;
+    }
+    const double scaledOffset = (liquidFraction - clampedThreshold) * inverseWidth;
+    return (2.0 * std::numbers::inv_sqrtpi * inverseWidth * std::exp(-(scaledOffset * scaledOffset))) / span;
 }
 
 double computeArrheniusScaledViscosityPascalSeconds(double referenceViscosityPascalSeconds, double temperatureKelvin,

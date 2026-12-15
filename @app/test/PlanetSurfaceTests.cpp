@@ -101,7 +101,9 @@ bool verifyPlanetSurface(render::device::GraphicsDevice&) {
         configuration.seed = 42U;
         configuration.surfaceRefinements = 2U;
         configuration.stepCount = 4568U;
-        configuration.targetStep = 0U;
+        // Evaluate matte sunlit vs dark-side vs flashlight illumination on cooled solid crust (1 Myr);
+        // Year-0 starts as a globally molten 2,040 K magma ocean whose blackbody incandescence dominates daylight.
+        configuration.targetStep = 1U;
         configuration.mixingAmplitude = 0.05;
         if (!scene.planet.start(configuration) || !waitPlanetReady(scene.planet)) {
             scene.releaseRenderResources();

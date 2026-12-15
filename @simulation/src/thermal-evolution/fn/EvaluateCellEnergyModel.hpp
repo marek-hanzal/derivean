@@ -18,6 +18,8 @@ struct ComponentCaloricBand {
     double liquidusKelvin = 0.0;
     double latentHeatJoules = 0.0;
     double latentSlopeJoulesPerKelvin = 0.0;
+    double massFraction = 0.0;
+    double liquidFractionSlopePerKelvin = 0.0;
 };
 
 // Fast precomputed caloric representation U_i(P_i, T_i) and dU_i/dT_i for every cell.
@@ -42,6 +44,11 @@ void updateCellCaloricBandsForPressure(CellCaloricTable& table, std::size_t cell
 [[nodiscard]] std::pair<double, double> evaluateCellEnergyAndHeatCapacity(const CellCaloricTable& table,
                                                                           std::size_t cellIndex,
                                                                           double temperatureKelvin) noexcept;
+
+// Returns {liquidMassFraction, d(liquidMassFraction)/d(temperatureKelvin)} at temperatureKelvin.
+[[nodiscard]] std::pair<double, double> evaluateCellLiquidFractionAndDerivative(const CellCaloricTable& table,
+                                                                                std::size_t cellIndex,
+                                                                                double temperatureKelvin) noexcept;
 
 // Returns true if temperatureKelvin lies inside or close to any component melting band of cellIndex.
 [[nodiscard]] bool isCellNearMeltingBand(const CellCaloricTable& table, std::size_t cellIndex,

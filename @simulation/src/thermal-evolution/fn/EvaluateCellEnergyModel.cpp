@@ -14,18 +14,22 @@ namespace derivean::simulation::thermalEvolution {
 namespace {
 
 ComponentCaloricBand makeBand(const thermodynamics::MaterialEquationOfState& equation, double massKilograms,
-                              double pressurePascals) noexcept {
+                              double totalCellMassKilograms, double pressurePascals) noexcept {
     const double solidusKelvin = thermodynamics::solidusTemperatureKelvin(equation, pressurePascals);
     const double liquidusKelvin = thermodynamics::liquidusTemperatureKelvin(equation, pressurePascals);
     const double latentHeatJoules = massKilograms * equation.latentHeatOfFusionJoulesPerKilogram;
     const double bandWidthKelvin = liquidusKelvin - solidusKelvin;
     const double latentSlope =
         (bandWidthKelvin > 0.0 && latentHeatJoules > 0.0) ? (latentHeatJoules / bandWidthKelvin) : 0.0;
+    const double massFraction = totalCellMassKilograms > 0.0 ? (massKilograms / totalCellMassKilograms) : 0.0;
+    const double liquidFractionSlope = bandWidthKelvin > 0.0 ? (massFraction / bandWidthKelvin) : 0.0;
     return ComponentCaloricBand{
         .solidusKelvin = solidusKelvin,
         .liquidusKelvin = liquidusKelvin,
         .latentHeatJoules = latentHeatJoules,
         .latentSlopeJoulesPerKelvin = latentSlope,
+        .massFraction = massFraction,
+        .liquidFractionSlopePerKelvin = liquidFractionSlope,
     };
 }
 
@@ -52,7 +56,9 @@ std::expected<CellCaloricTable, std::string> buildCellCaloricTable(const world::
         world::CompensatedSum baseHeatCapacity{};
         double cellMaximumTemperature = std::numeric_limits<double>::infinity();
 
-        for (const auto& entry : world::componentsAt(fields, cellIndex)) {
+        const auto components = world::componentsAt(fields, cellIndex);
+        const double totalCellMass = world::componentMassKilograms(components);
+        for (const auto& entry : components) {
             if (entry.kilograms == 0.0) {
                 continue;
             }
@@ -64,9 +70,7 @@ std::expected<CellCaloricTable, std::string> buildCellCaloricTable(const world::
             world::accumulate(baseHeatCapacity,
                               entry.kilograms * equation->specificHeatCapacityJoulesPerKilogramKelvin);
             cellMaximumTemperature = std::min(cellMaximumTemperature, equation->maximumTemperatureKelvin);
-            if (equation->latentHeatOfFusionJoulesPerKilogram > 0.0) {
-                table.bands.push_back(makeBand(*equation, entry.kilograms, pressurePascals));
-            }
+            table.bands.push_back(makeBand(*equation, entry.kilograms, totalCellMass, pressurePascals));
         }
 
         const double capacity = world::combined(baseHeatCapacity);
@@ -86,16 +90,18 @@ void updateCellCaloricBandsForPressure(CellCaloricTable& table, std::size_t cell
     const double clampedPressure = std::max(0.0, pressurePascals);
     std::size_t bandCursor = table.bandOffsets[cellIndex];
     const std::size_t bandEnd = table.bandOffsets[cellIndex + 1U];
-    for (const auto& entry : world::componentsAt(fields, cellIndex)) {
+    const auto components = world::componentsAt(fields, cellIndex);
+    const double totalCellMass = world::componentMassKilograms(components);
+    for (const auto& entry : components) {
         if (entry.kilograms == 0.0) {
             continue;
         }
         const auto* equation = thermodynamics::findMaterialEquationOfState(laws, entry.component);
-        if (!equation || !(equation->latentHeatOfFusionJoulesPerKilogram > 0.0)) {
+        if (!equation) {
             continue;
         }
         if (bandCursor < bandEnd) {
-            table.bands[bandCursor++] = makeBand(*equation, entry.kilograms, clampedPressure);
+            table.bands[bandCursor++] = makeBand(*equation, entry.kilograms, totalCellMass, clampedPressure);
         }
     }
 }
@@ -123,6 +129,29 @@ std::pair<double, double> evaluateCellEnergyAndHeatCapacity(const CellCaloricTab
         }
     }
     return {internalEnergyJoules, heatCapacityJoulesPerKelvin};
+}
+
+std::pair<double, double> evaluateCellLiquidFractionAndDerivative(const CellCaloricTable& table, std::size_t cellIndex,
+                                                                  double temperatureKelvin) noexcept {
+    double liquidFraction = 0.0;
+    double liquidFractionDerivative = 0.0;
+    const std::size_t begin = table.bandOffsets[cellIndex];
+    const std::size_t end = table.bandOffsets[cellIndex + 1U];
+    for (std::size_t bandIndex = begin; bandIndex < end; ++bandIndex) {
+        const auto& band = table.bands[bandIndex];
+        if (temperatureKelvin <= band.solidusKelvin) {
+            continue;
+        }
+        if (temperatureKelvin >= band.liquidusKelvin) {
+            liquidFraction += band.massFraction;
+        } else {
+            const double bandLiquid =
+                thermodynamics::liquidMassFraction(temperatureKelvin, band.solidusKelvin, band.liquidusKelvin);
+            liquidFraction += band.massFraction * bandLiquid;
+            liquidFractionDerivative += band.liquidFractionSlopePerKelvin;
+        }
+    }
+    return {std::clamp(liquidFraction, 0.0, 1.0), liquidFractionDerivative};
 }
 
 bool isCellNearMeltingBand(const CellCaloricTable& table, std::size_t cellIndex, double temperatureKelvin) noexcept {

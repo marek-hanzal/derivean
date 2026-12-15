@@ -219,9 +219,6 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
         const auto sunVector = (*preparedOrbital)->spaceSky.sunDirectionAndIrradianceScale;
         const glm::dvec3 sunDirectionUnit = glm::normalize(glm::dvec3{sunVector.x, sunVector.y, sunVector.z});
         const core::Vector3Double moltenSite = findSunlitSiteByTemperature(*snapshot, sunDirectionUnit, true);
-        const core::Vector3Double coldContinentSite = findSunlitSiteByTemperature(*snapshot, sunDirectionUnit, false);
-        const core::Vector3Double realShorelineSite =
-            findRealPlanetaryShorelineSite(*snapshot, sunDirectionUnit, 1445.0);
 
         const auto checkStep = [&](bool condition, const char* label) {
             if (!condition) {
@@ -419,52 +416,73 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
         checkStep(aerialSurface != nullptr, "render 02_aerial_alt250m_seamless");
         saveProofSurface(aerialSurface, "02_aerial_alt250m_seamless.png");
 
-        // 6. Proof 3: Real planetary cooling shoreline (Seed 42 natural ~1445 K transition) at t = +65 s.
-        checkStep(scene.planet.enterLocalSurface(realShorelineSite, false, 12.0, 0.55, -0.34).has_value(),
-                  "enter real planetary shoreline site");
-        checkStep(scene.planet.setSurfaceFlying(true).has_value(), "hover above real shoreline");
-        checkStep(scene.planet.surfaceState().hasActiveSurfaceFlow, "hasActiveSurfaceFlow on real planetary shoreline");
-        while (scene.planet.surfaceState().localElapsedSeconds < 65.0) {
-            const auto stepped = scene.planet.stepSurfaceLiveTime(0.05);
-            if (!stepped) {
-                std::fprintf(stderr, "[surface-flow-stress] shoreline step error at t=%.2f s: %s\n",
-                             scene.planet.surfaceState().localElapsedSeconds, stepped.error().c_str());
-                passed = false;
-                break;
-            }
-        }
-        const auto shorelineSurface = renderAndDownload("03_real_shoreline_frozen_dunes");
-        checkStep(shorelineSurface != nullptr, "render 03_real_shoreline_frozen_dunes");
-        if (shorelineSurface && scene.planet.surfaceState().relief && scene.planet.surfaceState().relief->localFlow) {
-            const auto& flow = *scene.planet.surfaceState().relief->localFlow;
-            float minimumTemperatureKelvin = 1.0e9f;
-            float maximumTemperatureKelvin = 0.0f;
-            for (const float temperature : flow.temperatureKelvin) {
-                minimumTemperatureKelvin = std::min(minimumTemperatureKelvin, temperature);
-                maximumTemperatureKelvin = std::max(maximumTemperatureKelvin, temperature);
-            }
-            std::printf("[surface-flow-stress] t=+65s realShoreline peakSolidified=%.3f m totalSolidifiedVol=%.1f m^3 "
-                        "tempRange=[%.1f, %.1f] K\n",
-                        flow.peakSolidifiedThicknessMeters, flow.totalSolidifiedVolumeCubicMeters,
-                        minimumTemperatureKelvin, maximumTemperatureKelvin);
-            checkStep(maximumTemperatureKelvin < 2100.0f,
-                      "physical temperature bound (< 2100 K, zero thin-film blowup)");
-            checkStep(flow.peakSolidifiedThicknessMeters > 0.15, "peak solidified dune thickness > 0.15 m");
-            checkStep(flow.totalSolidifiedVolumeCubicMeters > 5.0, "total solidified dune volume > 5 m^3");
-            saveProofSurface(shorelineSurface, "03_real_shoreline_frozen_dunes.png");
-        }
-
-        // 7. Teleport to cold solid crust on Step 0 AND Step 1 (1 Myr) — confirm strictly ZERO fake waves!
-        checkStep(scene.planet.enterLocalSurface(coldContinentSite, false, 10.0, 0.4, -0.24).has_value(),
-                  "enter cold solid continent on Step 0");
-        checkStep(!scene.planet.surfaceState().hasActiveSurfaceFlow, "zero active flow on Step 0 cold solid crust");
-        checkStep(scene.planet.leaveLocalSurface().has_value(), "leaveLocalSurface");
+        // 6. Advance default Seed 42 magma ocean to Step 1 (1 Myr) — confirm strictly ZERO fake waves on frozen rock!
+        checkStep(scene.planet.leaveLocalSurface().has_value(), "leaveLocalSurface before 1 Myr step");
         checkStep(scene.planet.advance(1U).has_value() && waitPlanetReady(scene.planet), "advance 1 Myr to cold rock");
         checkStep(scene.planet.enterLocalSurface(moltenSite, false, 0.0, 0.4, -0.24).has_value(),
                   "enterLocalSurface on frozen rock");
         checkStep(!scene.planet.surfaceState().hasActiveSurfaceFlow, "zero active flow on 1 Myr frozen rock");
         checkStep(scene.planet.surfaceState().relief && !scene.planet.surfaceState().relief->localFlow,
                   "null localFlow snapshot on 1 Myr frozen rock");
+
+        // 7. Proof 3: Partially solidified cooling-crust planet (T_p = 1650 K -> surface spans ~1150..1650 K)
+        // verifying real ~1445 K cooling shoreline basalt dunes AND zero active flow on cold solid continent!
+        checkStep(scene.planet.leaveLocalSurface().has_value(), "leaveLocalSurface before cooling shoreline check");
+        engine::planetRun::Configuration coolingConfiguration = configuration;
+        coolingConfiguration.potentialTemperatureKelvin = 1650.0;
+        coolingConfiguration.targetStep = 0U;
+        checkStep(scene.planet.start(coolingConfiguration) && waitPlanetReady(scene.planet),
+                  "start partially solidified cooling-shoreline planet");
+        const auto coolingSnapshot = scene.planet.read().snapshot;
+        checkStep(coolingSnapshot != nullptr, "read cooling-shoreline snapshot");
+        if (coolingSnapshot) {
+            const core::Vector3Double realShorelineSite =
+                findRealPlanetaryShorelineSite(*coolingSnapshot, sunDirectionUnit, 1445.0);
+            const core::Vector3Double coldContinentSite =
+                findSunlitSiteByTemperature(*coolingSnapshot, sunDirectionUnit, false);
+
+            checkStep(scene.planet.enterLocalSurface(realShorelineSite, false, 12.0, 0.55, -0.34).has_value(),
+                      "enter real planetary shoreline site");
+            checkStep(scene.planet.setSurfaceFlying(true).has_value(), "hover above real shoreline");
+            checkStep(scene.planet.surfaceState().hasActiveSurfaceFlow,
+                      "hasActiveSurfaceFlow on real planetary shoreline");
+            while (scene.planet.surfaceState().localElapsedSeconds < 65.0) {
+                const auto stepped = scene.planet.stepSurfaceLiveTime(0.05);
+                if (!stepped) {
+                    std::fprintf(stderr, "[surface-flow-stress] shoreline step error at t=%.2f s: %s\n",
+                                 scene.planet.surfaceState().localElapsedSeconds, stepped.error().c_str());
+                    passed = false;
+                    break;
+                }
+            }
+            const auto shorelineSurface = renderAndDownload("03_real_shoreline_frozen_dunes");
+            checkStep(shorelineSurface != nullptr, "render 03_real_shoreline_frozen_dunes");
+            if (shorelineSurface && scene.planet.surfaceState().relief &&
+                scene.planet.surfaceState().relief->localFlow) {
+                const auto& flow = *scene.planet.surfaceState().relief->localFlow;
+                float minimumTemperatureKelvin = 1.0e9f;
+                float maximumTemperatureKelvin = 0.0f;
+                for (const float temperature : flow.temperatureKelvin) {
+                    minimumTemperatureKelvin = std::min(minimumTemperatureKelvin, temperature);
+                    maximumTemperatureKelvin = std::max(maximumTemperatureKelvin, temperature);
+                }
+                std::printf(
+                    "[surface-flow-stress] t=+65s realShoreline peakSolidified=%.3f m totalSolidifiedVol=%.1f m^3 "
+                    "tempRange=[%.1f, %.1f] K\n",
+                    flow.peakSolidifiedThicknessMeters, flow.totalSolidifiedVolumeCubicMeters, minimumTemperatureKelvin,
+                    maximumTemperatureKelvin);
+                checkStep(maximumTemperatureKelvin < 2100.0f,
+                          "physical temperature bound (< 2100 K, zero thin-film blowup)");
+                checkStep(flow.peakSolidifiedThicknessMeters > 0.15, "peak solidified dune thickness > 0.15 m");
+                checkStep(flow.totalSolidifiedVolumeCubicMeters > 5.0, "total solidified dune volume > 5 m^3");
+                saveProofSurface(shorelineSurface, "03_real_shoreline_frozen_dunes.png");
+            }
+
+            checkStep(scene.planet.enterLocalSurface(coldContinentSite, false, 10.0, 0.4, -0.24).has_value(),
+                      "enter cold solid continent on cooling planet");
+            checkStep(!scene.planet.surfaceState().hasActiveSurfaceFlow,
+                      "zero active flow on cooling-planet cold solid crust");
+        }
 
         scene.releaseRenderResources();
     }

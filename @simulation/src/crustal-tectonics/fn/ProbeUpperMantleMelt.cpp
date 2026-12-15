@@ -41,13 +41,11 @@ UpperMantleMeltProbe probeUpperMantlePartialMelt(const world::MaterialFields& fi
         masses, equations, clampedPressure, fields.internalEnergyJoules[cellIndex]);
 
     double totalVolume = 0.0;
-    double solidMass = 0.0;
-    double solidVolume = 0.0;
     double weightedPercolation = 0.0;
     double weightedLogLiquidViscosity = 0.0;
     double liquidViscosityVolume = 0.0;
     double weightedDroplet = 0.0;
-    double weightedMeltExpansion = 0.0;
+    double weightedMeltBuoyancyContrast = 0.0;
 
     probe.componentKeys.reserve(entries.size());
     probe.speciesLiquidMassesKilograms.reserve(entries.size());
@@ -62,19 +60,25 @@ UpperMantleMeltProbe probeUpperMantlePartialMelt(const world::MaterialFields& fi
             thermodynamics::evaluateMaterialProperties(*equation, clampedPressure, probe.sourceTemperatureKelvin);
         const double speciesMass = masses[index];
         const double speciesLiquidMass = speciesMass * phase.liquidMassFraction;
-        const double speciesSolidMass = speciesMass - speciesLiquidMass;
         const double speciesSolidVolume = speciesMass * phase.solidVolumeCubicMetersPerKilogram;
         const double speciesLiquidVolume = speciesMass * phase.liquidVolumeCubicMetersPerKilogram;
         const double speciesVolume = speciesSolidVolume + speciesLiquidVolume;
 
         totalVolume += speciesVolume;
-        solidMass += speciesSolidMass;
-        solidVolume += speciesSolidVolume;
         probe.liquidMassKilograms += speciesLiquidMass;
         probe.liquidVolumeCubicMeters += speciesLiquidVolume;
         weightedPercolation += speciesVolume * equation->meltPercolationThreshold;
         weightedDroplet += speciesVolume * equation->characteristicDropletDiameterMeters;
-        weightedMeltExpansion += speciesVolume * equation->meltingExpansionFraction;
+        if (speciesLiquidVolume > 0.0) {
+            // Compute each species' own continuous solid-to-liquid melting density contrast from its EOS
+            // so heavy immiscible liquid phases never cancel lighter melt buoyancy at partial crystallization.
+            const double speciesSolidDensity = thermodynamics::densityKilogramsPerCubicMeter(
+                *equation, clampedPressure, probe.sourceTemperatureKelvin, 0.0);
+            const double speciesLiquidDensity = thermodynamics::densityKilogramsPerCubicMeter(
+                *equation, clampedPressure, probe.sourceTemperatureKelvin, 1.0);
+            weightedMeltBuoyancyContrast +=
+                speciesLiquidVolume * std::max(0.0, speciesSolidDensity - speciesLiquidDensity);
+        }
         if (equation->liquidViscosityPascalSeconds > 0.0 && speciesVolume > 0.0) {
             liquidViscosityVolume += speciesVolume;
             weightedLogLiquidViscosity += speciesVolume * std::log(equation->liquidViscosityPascalSeconds);
@@ -91,14 +95,9 @@ UpperMantleMeltProbe probeUpperMantlePartialMelt(const world::MaterialFields& fi
     if (totalVolume > 0.0) {
         probe.percolationThreshold = std::clamp(weightedPercolation / totalVolume, 0.0, 1.0);
         probe.meanDropletDiameterMeters = std::max(weightedDroplet / totalVolume, 1.0e-4);
-        const double liquidDensity =
-            probe.liquidVolumeCubicMeters > 0.0 ? (probe.liquidMassKilograms / probe.liquidVolumeCubicMeters) : 0.0;
-        if (solidVolume > 0.0 && probe.liquidVolumeCubicMeters > 0.0) {
-            const double solidDensity = solidMass / solidVolume;
-            probe.meltDensityContrastKilogramsPerCubicMeter = std::max(0.0, solidDensity - liquidDensity);
-        } else if (liquidDensity > 0.0) {
+        if (probe.liquidVolumeCubicMeters > 0.0) {
             probe.meltDensityContrastKilogramsPerCubicMeter =
-                liquidDensity * std::max(weightedMeltExpansion / totalVolume, 0.0);
+                weightedMeltBuoyancyContrast / probe.liquidVolumeCubicMeters;
         }
     }
     if (liquidViscosityVolume > 0.0) {

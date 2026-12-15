@@ -10,6 +10,7 @@
 #include "thermal-evolution/fn/ComputeRadiogenicHeating.hpp"
 #include "thermal-evolution/fn/ComputeSurfaceInsolation.hpp"
 #include "thermal-evolution/fn/EvaluateCellEnergyModel.hpp"
+#include "thermal-evolution/fn/EvaluateSurfaceLidBalance.hpp"
 #include "thermal-evolution/fn/EvaluateThermalResidual.hpp"
 #include "thermal-evolution/fn/SolveThermalSubstep.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
@@ -70,20 +71,8 @@ std::expected<ThermalStepResult, std::string> evolveThermalState(
         network.diagonalConductanceSumsWattsPerKelvin.assign(totalCells, 0.0);
     }
 
-    // On the smooth convex Phase-1 sphere, planet-to-planet self-view factor is identically 0;
-    // every surface cell radiates freely to space at spaceTemperatureKelvin.
-    std::vector<double> surfaceRadiationCoefficients(totalCells, 0.0);
-    if (configuration.enableSurfaceRadiation) {
-        const auto& grid = *fields.grid;
-        for (std::uint32_t columnIndex = 0U; columnIndex < grid.totalCellCount; ++columnIndex) {
-            const std::uint32_t surfaceCell = world::surfaceCellIndex(columnIndex, fields.radialLayerCount);
-            const double surfaceArea = world::radialFaceAreaSquareMeters(grid.cellSolidAnglesSteradians[columnIndex],
-                                                                         fields.outerRadiusMeters[surfaceCell]);
-            surfaceRadiationCoefficients[surfaceCell] =
-                (*cellProperties)[surfaceCell].surfaceThermalEmissivity *
-                material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth * surfaceArea;
-        }
-    }
+    // Build radiative-conductive surface boundary-layer conductance parameters for every surface cell.
+    const SurfaceLidModel surfaceLidModel = buildSurfaceLidModel(fields, *cellProperties, configuration);
 
     std::vector<double> solarPowersWatts(totalCells, 0.0);
     if (configuration.enableSolarInsolation) {
@@ -116,7 +105,6 @@ std::expected<ThermalStepResult, std::string> evolveThermalState(
     }
 
     ThermalSubstepWorkspace workspace{};
-    std::vector<double> substepSolarEnergies(totalCells, 0.0);
     std::vector<double> zeroCellVector(totalCells, 0.0);
     const double spaceTemperatureFourth = fourthPower(configuration.spaceTemperatureKelvin);
 
@@ -149,8 +137,8 @@ std::expected<ThermalStepResult, std::string> evolveThermalState(
             instantaneousRadiogenicPowers.empty() ? std::span<const double>{zeroCellVector}
                                                   : std::span<const double>{instantaneousRadiogenicPowers};
         const double substepSeconds = computeAdaptiveSubstepSeconds(
-            network, *caloricTable, surfaceRadiationCoefficients, radiogenicPowersView, solarPowersWatts,
-            temperaturesKelvin, spaceTemperatureFourth, remainingSeconds, substepsRemaining,
+            network, *caloricTable, surfaceLidModel, radiogenicPowersView, solarPowersWatts, temperaturesKelvin,
+            spaceTemperatureFourth, remainingSeconds, substepsRemaining,
             configuration.maximumRelativeTemperatureChangePerSubstep);
         const bool isFinalSubstep = substepSeconds >= remainingSeconds;
 
@@ -166,14 +154,10 @@ std::expected<ThermalStepResult, std::string> evolveThermalState(
         const std::span<const double> radiogenicEnergiesView = substepRadiogenicEnergies.empty()
                                                                    ? std::span<const double>{zeroCellVector}
                                                                    : std::span<const double>{substepRadiogenicEnergies};
-        for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
-            substepSolarEnergies[cellIndex] = substepSeconds * solarPowersWatts[cellIndex];
-        }
 
-        auto substepLedger =
-            solveThermalSubstep(fields, laws, network, surfaceRadiationCoefficients, radiogenicEnergiesView,
-                                substepSolarEnergies, substepSeconds, configuration, *caloricTable, pressuresPascals,
-                                temperaturesKelvin, workingEnergiesJoules, workspace);
+        auto substepLedger = solveThermalSubstep(
+            fields, laws, network, surfaceLidModel, radiogenicEnergiesView, solarPowersWatts, substepSeconds,
+            configuration, *caloricTable, pressuresPascals, temperaturesKelvin, workingEnergiesJoules, workspace);
         if (!substepLedger) {
             return std::unexpected(std::move(substepLedger.error()));
         }

@@ -20,6 +20,7 @@ struct MobilityAccumulator {
     double weightedLogLiquid = 0.0;
     double weightedLogSolid = 0.0;
     double weightedPercolationThreshold = 0.0;
+    double weightedSolidHomologousPressure = 0.0;
 };
 
 void accumulateSpeciesMobility(MobilityAccumulator& accumulator,
@@ -36,8 +37,11 @@ void accumulateSpeciesMobility(MobilityAccumulator& accumulator,
     }
 
     const double clampedPressure = std::max(0.0, pressurePascals);
+    const double referenceSolidus = std::max(equation.solidus.referenceTemperatureKelvin, 1.0);
     const double solidusKelvin = thermodynamics::solidusTemperatureKelvin(equation, clampedPressure);
     const double liquidusKelvin = thermodynamics::liquidusTemperatureKelvin(equation, clampedPressure);
+    const double homologousPressureRatio = std::max(0.0, (solidusKelvin / referenceSolidus) - 1.0);
+
     const double liquidViscosity = rheology::computeArrheniusScaledViscosityPascalSeconds(
         equation.liquidViscosityPascalSeconds, temperatureKelvin, liquidusKelvin,
         rheology::defaultLiquidArrheniusActivationRatio, rheology::minimumLiquidArrheniusExponent,
@@ -52,6 +56,7 @@ void accumulateSpeciesMobility(MobilityAccumulator& accumulator,
     accumulator.weightedLogLiquid += speciesVolume * std::log(liquidViscosity);
     accumulator.weightedLogSolid += speciesVolume * std::log(solidViscosity);
     accumulator.weightedPercolationThreshold += speciesVolume * equation.meltPercolationThreshold;
+    accumulator.weightedSolidHomologousPressure += solidVolumeCubicMeters * homologousPressureRatio;
 }
 
 [[nodiscard]] CellMechanicalMobility finalizeMobility(const MobilityAccumulator& accumulator) noexcept {
@@ -70,7 +75,18 @@ void accumulateSpeciesMobility(MobilityAccumulator& accumulator,
     if (accumulator.viscosityVolumeCubicMeters > 0.0) {
         const double meanLogLiquid = accumulator.weightedLogLiquid / accumulator.viscosityVolumeCubicMeters;
         const double meanLogSolid = accumulator.weightedLogSolid / accumulator.viscosityVolumeCubicMeters;
-        const double logViscosity = (1.0 - fluidMobility) * meanLogSolid + fluidMobility * meanLogLiquid;
+        const double meanSolidHomologousPressure =
+            accumulator.weightedSolidHomologousPressure / accumulator.viscosityVolumeCubicMeters;
+        // Smooth C^infinity lower-mantle crystal-mush pressure drag (Karato & Wu 1993; Liebske et al. 2005;
+        // Rubie et al. 2007; Kleine et al. 2002): strictly 0 at P = 0 and in pure crystal-free liquid
+        // (solidVolume == 0), smoothly saturating to diapir/percolation drag (~1e7 Pa*s) in the partially
+        // crystalline deep lower mantle so core formation progresses over ~5-15 Myr without lateral cliffs.
+        constexpr double maximumLowerMantleMushLogDrag = 15.8;
+        constexpr double lowerMantleMushPressureScale = 0.30;
+        const double logMushPressureDrag =
+            maximumLowerMantleMushLogDrag * std::tanh(meanSolidHomologousPressure / lowerMantleMushPressureScale);
+        const double effectiveLogLiquid = std::min(meanLogLiquid + logMushPressureDrag, meanLogSolid);
+        const double logViscosity = (1.0 - fluidMobility) * meanLogSolid + fluidMobility * effectiveLogLiquid;
         effectiveViscosity = std::min(std::exp(logViscosity), rheology::maximumShearViscosityPascalSeconds);
     }
 

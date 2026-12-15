@@ -1,6 +1,8 @@
 #include "SimulationTestSupport.hpp"
 
+#include "chronology/constant/JulianTime.hpp"
 #include "crustal-tectonics/fn/EvolveConvectionAndTectonics.hpp"
+#include "matter/fn/ColumnGeometry.hpp"
 #include "planet-initialization/fn/InitializePlanet.hpp"
 #include "radial-mechanics/fn/EvolveRadialMechanics.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
@@ -8,10 +10,105 @@
 #include "thermal-evolution/fn/EvolveThermalState.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <vector>
 
 namespace derivean::simulation::test {
+namespace {
+
+struct StepSizeConvergenceOutcome {
+    double meanSurfaceTemperatureKelvin = 0.0;
+    double maximumSurfaceTemperatureKelvin = 0.0;
+    double cumulativeVolcanicMassKilograms = 0.0;
+    std::uint32_t finalFaultCount = 0U;
+    std::uint32_t finalVolcanicCount = 0U;
+    double peakReliefMeters = 0.0;
+};
+
+[[nodiscard]] StepSizeConvergenceOutcome runStrangToTwoMegayears(
+    const planetInitialization::InitializedPlanet& initialPlanet, std::uint32_t stepCountForTwoMegayears,
+    core::WorkQueue& workQueue, int& failures) {
+    world::MaterialFields fields = *initialPlanet.matter->fields;
+    std::vector<thermodynamics::ThermodynamicState> states = initialPlanet.material;
+    const double stepYears = 2'000'000.0 / static_cast<double>(stepCountForTwoMegayears);
+    const time::ExactSeconds stepDuration{
+        static_cast<std::int64_t>(std::llround(stepYears * chronology::secondsPerJulianYear))};
+    const time::ExactSeconds firstHalfDuration = stepDuration / 2U;
+    const time::ExactSeconds secondHalfDuration = stepDuration - firstHalfDuration;
+
+    double cumulativeVolcanicMass = 0.0;
+    std::uint32_t finalFaults = 0U;
+    std::uint32_t finalVolcanoes = 0U;
+    time::ExactSeconds elapsed{0};
+
+    for (std::uint32_t step = 0U; step < stepCountForTwoMegayears; ++step) {
+        const time::PhysicalInterval firstHalf{elapsed, firstHalfDuration};
+        const time::PhysicalInterval fullStep{elapsed, stepDuration};
+        const time::PhysicalInterval secondHalf{elapsed + firstHalfDuration, secondHalfDuration};
+
+        auto thermalFirst = thermalEvolution::evolveThermalState(fields, states, firstHalf, {}, &workQueue);
+        requireSimulationCondition(failures, thermalFirst.has_value(), "Strang dt-convergence thermal first half");
+        if (!thermalFirst) {
+            return {};
+        }
+        auto radial = radialMechanics::evolveRadialMechanics(thermalFirst->fields, thermalFirst->states, fullStep, {},
+                                                             &workQueue);
+        requireSimulationCondition(failures, radial.has_value(), "Strang dt-convergence radial step");
+        if (!radial) {
+            return {};
+        }
+        auto tectonics =
+            crustalTectonics::evolveConvectionAndTectonics(radial->fields, radial->states, fullStep, {}, &workQueue);
+        requireSimulationCondition(failures, tectonics.has_value(), "Strang dt-convergence tectonics step");
+        if (!tectonics) {
+            return {};
+        }
+        auto surface =
+            surfaceFlow::evolvePlanetSurfaceFlow(tectonics->fields, tectonics->states, fullStep, {}, &workQueue);
+        requireSimulationCondition(failures, surface.has_value(), "Strang dt-convergence surface flow step");
+        if (!surface) {
+            return {};
+        }
+        auto thermalSecond =
+            thermalEvolution::evolveThermalState(surface->fields, surface->states, secondHalf, {}, &workQueue);
+        requireSimulationCondition(failures, thermalSecond.has_value(), "Strang dt-convergence thermal second half");
+        if (!thermalSecond) {
+            return {};
+        }
+
+        cumulativeVolcanicMass += tectonics->ledger.eruptedVolcanicMassKilograms;
+        finalFaults = tectonics->ledger.activeFaultColumnCount;
+        finalVolcanoes = tectonics->ledger.activeVolcanicColumnCount;
+        fields = std::move(thermalSecond->fields);
+        states = std::move(thermalSecond->states);
+        elapsed = elapsed + stepDuration;
+    }
+
+    const auto& grid = *fields.grid;
+    double weightedTemperature = 0.0;
+    double totalSolidAngle = 0.0;
+    double maximumTemperature = 0.0;
+    const auto [minimumRadiusIterator, maximumRadiusIterator] = std::ranges::minmax_element(fields.surfaceRadiusMeters);
+    for (std::uint32_t column = 0U; column < grid.totalCellCount; ++column) {
+        const double solidAngle = grid.cellSolidAnglesSteradians[column];
+        const double temperature = states[world::surfaceCellIndex(column, fields.radialLayerCount)].temperatureKelvin;
+        weightedTemperature += solidAngle * temperature;
+        totalSolidAngle += solidAngle;
+        maximumTemperature = std::max(maximumTemperature, temperature);
+    }
+    return StepSizeConvergenceOutcome{
+        .meanSurfaceTemperatureKelvin = totalSolidAngle > 0.0 ? (weightedTemperature / totalSolidAngle) : 0.0,
+        .maximumSurfaceTemperatureKelvin = maximumTemperature,
+        .cumulativeVolcanicMassKilograms = cumulativeVolcanicMass,
+        .finalFaultCount = finalFaults,
+        .finalVolcanicCount = finalVolcanoes,
+        .peakReliefMeters = *maximumRadiusIterator - *minimumRadiusIterator,
+    };
+}
+
+} // namespace
 
 int runCrustalTectonicsIntegrationTests() {
     int failures = 0;
@@ -220,6 +317,59 @@ int runCrustalTectonicsIntegrationTests() {
         coarseFields = std::move(surfaceStep->fields);
         coarseStates = std::move(surfaceStep->states);
         deepClock = nextPrepared.after;
+    }
+
+    // Verify 2 Myr Strang-split dt-convergence across dt = 1 Myr (2 steps), 500 kyr (4 steps), and 100 kyr (20 steps)
+    // on both 642-col and 2,562-col Seed 42 meshes.
+    const auto verifyTwoMegayearConvergence = [&](const planetInitialization::InitializedPlanet& planet,
+                                                  const char* label) {
+        const auto coarse = runStrangToTwoMegayears(planet, 2U, fourQueue, failures);
+        const auto medium = runStrangToTwoMegayears(planet, 4U, fourQueue, failures);
+        const auto fine = runStrangToTwoMegayears(planet, 20U, fourQueue, failures);
+        if (currentTest.verbose) {
+            std::printf("[dt-convergence 2 Myr %s]\n"
+                        "  dt=1 Myr   (2 steps):  T_mean=%6.2f K  T_max=%6.2f K  faults=%3u  volc=%2u  "
+                        "cumVolc=%.3e kg  relief=%.2f km\n"
+                        "  dt=500 kyr (4 steps):  T_mean=%6.2f K  T_max=%6.2f K  faults=%3u  volc=%2u  "
+                        "cumVolc=%.3e kg  relief=%.2f km\n"
+                        "  dt=100 kyr (20 steps): T_mean=%6.2f K  T_max=%6.2f K  faults=%3u  volc=%2u  "
+                        "cumVolc=%.3e kg  relief=%.2f km\n",
+                        label, coarse.meanSurfaceTemperatureKelvin, coarse.maximumSurfaceTemperatureKelvin,
+                        coarse.finalFaultCount, coarse.finalVolcanicCount, coarse.cumulativeVolcanicMassKilograms,
+                        coarse.peakReliefMeters * 1.0e-3, medium.meanSurfaceTemperatureKelvin,
+                        medium.maximumSurfaceTemperatureKelvin, medium.finalFaultCount, medium.finalVolcanicCount,
+                        medium.cumulativeVolcanicMassKilograms, medium.peakReliefMeters * 1.0e-3,
+                        fine.meanSurfaceTemperatureKelvin, fine.maximumSurfaceTemperatureKelvin, fine.finalFaultCount,
+                        fine.finalVolcanicCount, fine.cumulativeVolcanicMassKilograms, fine.peakReliefMeters * 1.0e-3);
+        }
+        requireSimulationCondition(
+            failures,
+            std::abs(coarse.meanSurfaceTemperatureKelvin - fine.meanSurfaceTemperatureKelvin) < 2.0 &&
+                std::abs(medium.meanSurfaceTemperatureKelvin - fine.meanSurfaceTemperatureKelvin) < 1.0,
+            "2 Myr mean surface temperature converges smoothly across dt = 1 Myr, 500 kyr, and 100 kyr");
+        requireSimulationCondition(
+            failures, std::abs(coarse.maximumSurfaceTemperatureKelvin - fine.maximumSurfaceTemperatureKelvin) < 30.0,
+            "2 Myr peak volcanic surface temperature converges without un-radiated impulse cliff");
+        requireSimulationCondition(
+            failures,
+            coarse.cumulativeVolcanicMassKilograms > 0.0 && fine.cumulativeVolcanicMassKilograms > 0.0 &&
+                coarse.cumulativeVolcanicMassKilograms < 1.8 * fine.cumulativeVolcanicMassKilograms &&
+                medium.cumulativeVolcanicMassKilograms < 1.4 * fine.cumulativeVolcanicMassKilograms,
+            "2 Myr cumulative erupted volcanic mass converges consistently across dt = 1 Myr, 500 kyr, and 100 kyr");
+        requireSimulationCondition(
+            failures, coarse.finalFaultCount > 0U && medium.finalFaultCount > 0U && fine.finalFaultCount > 0U,
+            "2 Myr active tectonic faulting persists across dt = 1 Myr, 500 kyr, and 100 kyr without collapsing");
+    };
+
+    verifyTwoMegayearConvergence(*initialized, "642-col");
+    planetInitialization::PlanetInitializationConfiguration highResolutionConfiguration = initializationConfiguration;
+    highResolutionConfiguration.subdivisionLevel = 4U; // 2,562 columns x 8 layers
+    auto initializedHighResolution =
+        planetInitialization::initializePlanet(highResolutionConfiguration, {}, &fourQueue);
+    requireSimulationCondition(failures, initializedHighResolution.has_value(),
+                               "Seed 42 (2,562 cols) initializes for dt-convergence");
+    if (initializedHighResolution) {
+        verifyTwoMegayearConvergence(*initializedHighResolution, "2562-col");
     }
     return failures;
 }

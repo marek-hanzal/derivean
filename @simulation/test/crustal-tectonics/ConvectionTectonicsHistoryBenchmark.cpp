@@ -1,5 +1,6 @@
 #include "SimulationTestSupport.hpp"
 
+#include "chronology/constant/JulianTime.hpp"
 #include "crustal-tectonics/fn/EvolveConvectionAndTectonics.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
@@ -8,6 +9,7 @@
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "surface-flow/fn/EvolvePlanetSurfaceFlow.hpp"
 #include "thermal-evolution/fn/EvolveThermalState.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -26,6 +28,8 @@ struct TectonicHistoryCheckpoint {
     double reliefMeters = 0.0;
     double meanSurfaceTemperatureKelvin = 0.0;
     double peakSurfaceTemperatureKelvin = 0.0;
+    double surfaceMeltFraction = 0.0;
+    double coreZoneIronFraction = 0.0;
     double coreTemperatureKelvin = 0.0;
     double mantleMeanTemperatureKelvin = 0.0;
     std::uint32_t thrustFaultCount = 0U;
@@ -49,6 +53,8 @@ struct TectonicHistoryCheckpoint {
     double minimumRadius = std::numeric_limits<double>::max();
     double maximumRadius = 0.0;
     double peakSurfaceTemperature = 0.0;
+    double surfaceMassSum = 0.0;
+    double surfaceLiquidMassSum = 0.0;
 
     for (std::uint32_t column = 0U; column < columnCount; ++column) {
         const double solidAngle = grid.cellSolidAnglesSteradians[column];
@@ -61,6 +67,31 @@ struct TectonicHistoryCheckpoint {
         minimumRadius = std::min(minimumRadius, radius);
         maximumRadius = std::max(maximumRadius, radius);
         peakSurfaceTemperature = std::max(peakSurfaceTemperature, surfaceTemperature);
+        for (const auto& component : states[surfaceCell].components) {
+            surfaceMassSum += component.solidMassKilograms + component.liquidMassKilograms;
+            surfaceLiquidMassSum += component.liquidMassKilograms;
+        }
+    }
+
+    double coreZoneIronMass = 0.0;
+    double coreZoneTotalMass = 0.0;
+    for (const auto& entry : world::componentsAt(fields, 0U)) {
+        coreZoneTotalMass += entry.kilograms;
+        if (entry.component == thermodynamics::ironComponent) {
+            coreZoneIronMass += entry.kilograms;
+        }
+    }
+    const std::uint32_t coreOuterLayers = std::min(layerCount, 2U);
+    for (std::uint32_t layer = 0U; layer < coreOuterLayers; ++layer) {
+        for (std::uint32_t column = 0U; column < columnCount; ++column) {
+            const std::uint32_t cell = world::columnCellIndex(column, layer, layerCount);
+            for (const auto& entry : world::componentsAt(fields, cell)) {
+                coreZoneTotalMass += entry.kilograms;
+                if (entry.component == thermodynamics::ironComponent) {
+                    coreZoneIronMass += entry.kilograms;
+                }
+            }
+        }
     }
 
     double mantleVolumeSum = 0.0;
@@ -79,6 +110,8 @@ struct TectonicHistoryCheckpoint {
         .reliefMeters = maximumRadius - minimumRadius,
         .meanSurfaceTemperatureKelvin = solidAngleSum > 0.0 ? (weightedSurfaceTemperature / solidAngleSum) : 0.0,
         .peakSurfaceTemperatureKelvin = peakSurfaceTemperature,
+        .surfaceMeltFraction = surfaceMassSum > 0.0 ? (surfaceLiquidMassSum / surfaceMassSum) : 0.0,
+        .coreZoneIronFraction = coreZoneTotalMass > 0.0 ? (coreZoneIronMass / coreZoneTotalMass) : 0.0,
         .coreTemperatureKelvin = states[0].temperatureKelvin,
         .mantleMeanTemperatureKelvin = mantleVolumeSum > 0.0 ? (mantleWeightedTemperature / mantleVolumeSum) : 0.0,
         .thrustFaultCount = ledger.activeThrustFaultColumnCount,
@@ -91,13 +124,14 @@ struct TectonicHistoryCheckpoint {
 }
 
 void printTectonicCheckpoint(const char* label, const TectonicHistoryCheckpoint& state, double stepMilliseconds) {
-    std::printf("  %-10s | R=%6.4f Mm | relief=%5.2f km | T_s=%5.1f/%6.1f K | T_m=%6.1f K | T_c=%6.1f K | "
-                "faults(T/N/S)=%3u/%3u/%2u | volc=%3u (%8.2e kg) | Q_c=%6.1f TW | %5.2f ms\n",
+    std::printf("  %-10s | R=%6.4f Mm | relief=%5.2f km | T_s=%6.1f/%6.1f K | melt=%5.1f%% | coreFe=%5.1f%% | "
+                "T_m=%6.1f K | T_c=%6.1f K | faults=%3u/%3u/%2u | volc=%3u | Q_c=%5.1f TW | %5.2f ms\n",
                 label, state.meanSurfaceRadiusMeters * 1.0e-6, state.reliefMeters * 1.0e-3,
                 state.meanSurfaceTemperatureKelvin, state.peakSurfaceTemperatureKelvin,
+                state.surfaceMeltFraction * 100.0, state.coreZoneIronFraction * 100.0,
                 state.mantleMeanTemperatureKelvin, state.coreTemperatureKelvin, state.thrustFaultCount,
                 state.normalFaultCount, state.strikeSlipFaultCount, state.activeVolcanicCount,
-                state.cumulativeVolcanicMassKilograms, state.convectiveHeatTransportTerawatts, stepMilliseconds);
+                state.convectiveHeatTransportTerawatts, stepMilliseconds);
 }
 
 int runSeedHistoryForSubdivision(std::uint32_t subdivisionLevel, core::WorkQueue& workQueue, std::size_t threadCount) {
@@ -124,7 +158,45 @@ int runSeedHistoryForSubdivision(std::uint32_t subdivisionLevel, core::WorkQueue
         currentFields.grid->totalCellCount, world::cellCount(currentFields), threadCount);
     printTectonicCheckpoint("0 yr", summarizeTectonicHistoryState(currentFields, currentStates, {}, 0.0), 0.0);
 
+    // Measure short-timescale magma-ocean checkpoints (100 yr and 10 kyr) from Year-0 state via Strang splitting.
+    for (const auto& [shortLabel, years] :
+         std::array<std::pair<const char*, double>, 2>{std::pair{"100 yr", 100.0}, std::pair{"10 kyr", 10000.0}}) {
+        const time::ExactSeconds duration{
+            static_cast<std::int64_t>(std::llround(years * chronology::secondsPerJulianYear))};
+        const time::ExactSeconds firstHalfDuration = duration / 2U;
+        const time::ExactSeconds secondHalfDuration = duration - firstHalfDuration;
+        const time::PhysicalInterval fullInterval{time::ExactSeconds{0}, duration};
+        const time::PhysicalInterval firstHalf{time::ExactSeconds{0}, firstHalfDuration};
+        const time::PhysicalInterval secondHalf{firstHalfDuration, secondHalfDuration};
+        const auto started = std::chrono::steady_clock::now();
+        auto firstThermal =
+            thermalEvolution::evolveThermalState(currentFields, currentStates, firstHalf, {}, &workQueue);
+        auto shortRadial = firstThermal ? radialMechanics::evolveRadialMechanics(
+                                              firstThermal->fields, firstThermal->states, fullInterval, {}, &workQueue)
+                                        : std::unexpected(firstThermal.error());
+        auto shortTectonics = shortRadial ? crustalTectonics::evolveConvectionAndTectonics(
+                                                shortRadial->fields, shortRadial->states, fullInterval, {}, &workQueue)
+                                          : std::unexpected(shortRadial.error());
+        auto shortSurface = shortTectonics
+                                ? surfaceFlow::evolvePlanetSurfaceFlow(shortTectonics->fields, shortTectonics->states,
+                                                                       fullInterval, {}, &workQueue)
+                                : std::unexpected(shortTectonics.error());
+        auto secondThermal = shortSurface ? thermalEvolution::evolveThermalState(
+                                                shortSurface->fields, shortSurface->states, secondHalf, {}, &workQueue)
+                                          : std::unexpected(shortSurface.error());
+        const double elapsedMilliseconds =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        requireSimulationCondition(failures, secondThermal.has_value(), "Short-timescale checkpoint succeeds");
+        if (secondThermal) {
+            printTectonicCheckpoint(shortLabel,
+                                    summarizeTectonicHistoryState(secondThermal->fields, secondThermal->states,
+                                                                  shortTectonics->ledger, 0.0),
+                                    elapsedMilliseconds);
+        }
+    }
+
     double maximumSpeciesError = 0.0;
+    double maximumEnergyRelativeError = 0.0;
     double cumulativeVolcanicMass = 0.0;
     double totalThermalMilliseconds = 0.0;
     double totalRadialMilliseconds = 0.0;
@@ -134,18 +206,24 @@ int runSeedHistoryForSubdivision(std::uint32_t subdivisionLevel, core::WorkQueue
 
     for (std::uint64_t step = 1U; step <= totalSteps; ++step) {
         const auto prepared = time::prepareDeepTimeSample(currentTime).value();
+        const time::ExactSeconds firstHalfDuration = prepared.physical.durationSeconds / 2U;
+        const time::ExactSeconds secondHalfDuration = prepared.physical.durationSeconds - firstHalfDuration;
+        const time::PhysicalInterval firstHalfInterval{prepared.physical.beginSeconds, firstHalfDuration};
+        const time::PhysicalInterval secondHalfInterval{prepared.physical.beginSeconds + firstHalfDuration,
+                                                        secondHalfDuration};
+
         const auto stepStarted = std::chrono::steady_clock::now();
-        auto thermal =
-            thermalEvolution::evolveThermalState(currentFields, currentStates, prepared.physical, {}, &workQueue);
-        const auto afterThermal = std::chrono::steady_clock::now();
-        if (!thermal) {
-            std::fprintf(stderr, "  step %llu thermal error: %s\n", static_cast<unsigned long long>(step),
-                         thermal.error().c_str());
-            requireSimulationCondition(failures, false, "History thermal step succeeds");
+        auto thermalFirst =
+            thermalEvolution::evolveThermalState(currentFields, currentStates, firstHalfInterval, {}, &workQueue);
+        const auto afterThermalFirst = std::chrono::steady_clock::now();
+        if (!thermalFirst) {
+            std::fprintf(stderr, "  step %llu thermalFirst error: %s\n", static_cast<unsigned long long>(step),
+                         thermalFirst.error().c_str());
+            requireSimulationCondition(failures, false, "History thermal first half succeeds");
             return failures;
         }
-        auto radial =
-            radialMechanics::evolveRadialMechanics(thermal->fields, thermal->states, prepared.physical, {}, &workQueue);
+        auto radial = radialMechanics::evolveRadialMechanics(thermalFirst->fields, thermalFirst->states,
+                                                             prepared.physical, {}, &workQueue);
         const auto afterRadial = std::chrono::steady_clock::now();
         if (!radial) {
             std::fprintf(stderr, "  step %llu radial error: %s\n", static_cast<unsigned long long>(step),
@@ -171,10 +249,21 @@ int runSeedHistoryForSubdivision(std::uint32_t subdivisionLevel, core::WorkQueue
             requireSimulationCondition(failures, false, "History surface-flow step succeeds");
             return failures;
         }
+        auto thermalSecond =
+            thermalEvolution::evolveThermalState(surface->fields, surface->states, secondHalfInterval, {}, &workQueue);
+        const auto afterThermalSecond = std::chrono::steady_clock::now();
+        if (!thermalSecond) {
+            std::fprintf(stderr, "  step %llu thermalSecond error: %s\n", static_cast<unsigned long long>(step),
+                         thermalSecond.error().c_str());
+            requireSimulationCondition(failures, false, "History thermal second half succeeds");
+            return failures;
+        }
 
         const double thermalMilliseconds =
-            std::chrono::duration<double, std::milli>(afterThermal - stepStarted).count();
-        const double radialMilliseconds = std::chrono::duration<double, std::milli>(afterRadial - afterThermal).count();
+            std::chrono::duration<double, std::milli>(afterThermalFirst - stepStarted).count() +
+            std::chrono::duration<double, std::milli>(afterThermalSecond - afterSurfaceFlow).count();
+        const double radialMilliseconds =
+            std::chrono::duration<double, std::milli>(afterRadial - afterThermalFirst).count();
         const double tectonicsMilliseconds =
             std::chrono::duration<double, std::milli>(afterTectonics - afterRadial).count();
         const double surfaceMilliseconds =
@@ -188,13 +277,25 @@ int runSeedHistoryForSubdivision(std::uint32_t subdivisionLevel, core::WorkQueue
 
         maximumSpeciesError = std::max({maximumSpeciesError, radial->ledger.maximumSpeciesMassRelativeError,
                                         tectonics->ledger.totalSpeciesMassRelativeError});
+        const double thermalEnergyScale = std::max({std::abs(thermalFirst->ledger.radiatedEnergyOutputJoules) +
+                                                        std::abs(thermalSecond->ledger.radiatedEnergyOutputJoules),
+                                                    std::abs(thermalFirst->ledger.solarEnergyInputJoules) +
+                                                        std::abs(thermalSecond->ledger.solarEnergyInputJoules),
+                                                    1.0});
+        const double stepThermalRelativeError = (std::abs(thermalFirst->ledger.balanceResidualJoules) +
+                                                 std::abs(thermalSecond->ledger.balanceResidualJoules)) /
+                                                thermalEnergyScale;
+        maximumEnergyRelativeError = std::max(maximumEnergyRelativeError, stepThermalRelativeError);
         cumulativeVolcanicMass += tectonics->ledger.eruptedVolcanicMassKilograms;
-        currentFields = std::move(surface->fields);
-        currentStates = std::move(surface->states);
+        currentFields = std::move(thermalSecond->fields);
+        currentStates = std::move(thermalSecond->states);
         currentTime = prepared.after;
 
-        if (step == 1U || step == 10U || step == 100U || step == 1000U || step == totalSteps) {
+        if (step == 1U || step == 2U || step == 5U || step == 10U || step == 100U || step == 1000U ||
+            step == totalSteps) {
             const char* label = step == 1U      ? "1 Myr"
+                                : step == 2U    ? "2 Myr"
+                                : step == 5U    ? "5 Myr"
                                 : step == 10U   ? "10 Myr"
                                 : step == 100U  ? "100 Myr"
                                 : step == 1000U ? "1 Gyr"
@@ -206,16 +307,45 @@ int runSeedHistoryForSubdivision(std::uint32_t subdivisionLevel, core::WorkQueue
         }
     }
 
+    double equatorialTemperatureSum = 0.0;
+    double equatorialSolidAngleSum = 0.0;
+    double polarTemperatureSum = 0.0;
+    double polarSolidAngleSum = 0.0;
+    const auto& finalGrid = *currentFields.grid;
+    for (std::uint32_t column = 0U; column < finalGrid.totalCellCount; ++column) {
+        const double absoluteLatitudeSine = std::abs(finalGrid.cellDirections[column].coordinateY);
+        const double solidAngle = finalGrid.cellSolidAnglesSteradians[column];
+        const double temperature =
+            currentStates[world::surfaceCellIndex(column, currentFields.radialLayerCount)].temperatureKelvin;
+        if (absoluteLatitudeSine < 0.25) {
+            equatorialTemperatureSum += solidAngle * temperature;
+            equatorialSolidAngleSum += solidAngle;
+        } else if (absoluteLatitudeSine > 0.85) {
+            polarTemperatureSum += solidAngle * temperature;
+            polarSolidAngleSum += solidAngle;
+        }
+    }
+    const double equatorialMeanTemperature =
+        equatorialSolidAngleSum > 0.0 ? (equatorialTemperatureSum / equatorialSolidAngleSum) : 0.0;
+    const double polarMeanTemperature = polarSolidAngleSum > 0.0 ? (polarTemperatureSum / polarSolidAngleSum) : 0.0;
+    requireSimulationCondition(failures, equatorialMeanTemperature > polarMeanTemperature + 20.0,
+                               "4.568 Gyr solid rocky planet maintains warmer equator than poles");
+
     requireSimulationCondition(failures, maximumSpeciesError < 1.0e-13,
                                "Full 4.568 Gyr history conserves all species masses to < 1e-13");
+    requireSimulationCondition(failures, maximumEnergyRelativeError < 1.0e-12,
+                               "Full 4.568 Gyr history conserves thermal energy to < 1e-12");
 
     const double totalSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - startedAll).count();
     const double stepsDouble = static_cast<double>(totalSteps);
+    std::printf("  4.568 Gyr climate: equator=%.2f K | poles=%.2f K | cumVolc=%.3e kg\n", equatorialMeanTemperature,
+                polarMeanTemperature, cumulativeVolcanicMass);
     std::printf("  Timing (mean ms/step): total=%.2f | thermal=%.2f | radial=%.2f | convection+tectonics=%.2f | "
-                "surfaceFlow=%.2f | wall=%.2f s | maxMassErr=%.3e\n",
+                "surfaceFlow=%.2f | wall=%.2f s | maxMassErr=%.3e | maxEnergyErr=%.3e\n",
                 (totalSeconds * 1000.0) / stepsDouble, totalThermalMilliseconds / stepsDouble,
                 totalRadialMilliseconds / stepsDouble, totalTectonicsMilliseconds / stepsDouble,
-                totalSurfaceFlowMilliseconds / stepsDouble, totalSeconds, maximumSpeciesError);
+                totalSurfaceFlowMilliseconds / stepsDouble, totalSeconds, maximumSpeciesError,
+                maximumEnergyRelativeError);
     return failures;
 }
 

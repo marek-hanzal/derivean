@@ -4,10 +4,13 @@
 
 namespace derivean::simulation::crustalTectonics {
 
-// Brittle-ductile transition reference depth [m] bounding Byerlee confining stress
-// sigma_n = min(P_cell, rho * g * z_brittle) independently of radial mesh layer thickness
-// (Byerlee 1978; Turcotte & Schubert 2014 Ch. 8).
+// Brittle-ductile transition reference depth [m] and effective pore/magmatic pressure reduction factor (1 - lambda_p)
+// for depth-averaged Byerlee brittle yield across the seismogenic layer [0, z_brittle]:
+//   sigma_n_eff = (1 - lambda_p) * 0.5 * rho * g * z_brittle
+// (Byerlee 1978; Brace & Kohlstedt 1980; Moresi & Solomatov 1998; Tackley 2000 ~40-60 MPa mobile-lid yield stress;
+// Turcotte & Schubert 2014 Ch. 8).
 inline constexpr double defaultBrittleCrustReferenceDepthMeters = 15.0e3;
+inline constexpr double defaultEffectiveOverburdenStressFactor = 0.25;
 
 // Reference deformable crustal thickness [m] (~50 km continental/orogenic crust; Turcotte & Schubert 2014 Ch. 3)
 // so lateral tectonic shortening and Poiseuille flexural spreading balance at realistic Earth-scale mountain belts.

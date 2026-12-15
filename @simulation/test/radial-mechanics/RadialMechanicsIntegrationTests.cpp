@@ -49,6 +49,31 @@ double computeCentralIronMassFraction(const world::MaterialFields& fields) {
     return totalSum > 0.0 ? (ironSum / totalSum) : 0.0;
 }
 
+double computeCoreZoneIronMassFraction(const world::MaterialFields& fields) {
+    double ironSum = 0.0;
+    double totalSum = 0.0;
+    for (const auto& entry : world::componentsAt(fields, 0U)) {
+        totalSum += entry.kilograms;
+        if (entry.component == thermodynamics::ironComponent) {
+            ironSum += entry.kilograms;
+        }
+    }
+    const std::uint32_t columnCount = fields.grid->totalCellCount;
+    const std::uint32_t coreLayers = std::min(fields.radialLayerCount, 2U);
+    for (std::uint32_t layer = 0U; layer < coreLayers; ++layer) {
+        for (std::uint32_t column = 0U; column < columnCount; ++column) {
+            const std::size_t cellIndex = world::columnCellIndex(column, layer, fields.radialLayerCount);
+            for (const auto& entry : world::componentsAt(fields, cellIndex)) {
+                totalSum += entry.kilograms;
+                if (entry.component == thermodynamics::ironComponent) {
+                    ironSum += entry.kilograms;
+                }
+            }
+        }
+    }
+    return totalSum > 0.0 ? (ironSum / totalSum) : 0.0;
+}
+
 void checkSeed42CoupledEvolution(int& failures, std::uint32_t subdivisionLevel, const char* label) {
     core::WorkQueue workQueue{4U};
     planetInitialization::PlanetInitializationConfiguration initConfig{};
@@ -183,10 +208,17 @@ void checkSeed42CoupledEvolution(int& failures, std::uint32_t subdivisionLevel, 
             const double radialOneMilliseconds = elapsedMilliseconds(t1, t2);
             const double thermalTwoMilliseconds = elapsedMilliseconds(stepTwoStart, stepTwoThermalEnd);
             const double radialTwoMilliseconds = elapsedMilliseconds(stepTwoThermalEnd, stepTwoRadialEnd);
+            const double coreZoneZero = computeCoreZoneIronMassFraction(initialFields) * 100.0;
+            const double coreZoneOne = computeCoreZoneIronMassFraction(radial->fields) * 100.0;
+            const double coreZoneTwo = computeCoreZoneIronMassFraction(radialStepTwo->fields) * 100.0;
+            const double lowerMantleOne = computeLayerIronMassFraction(radial->fields, 2U) * 100.0;
+            const double lowerMantleTwo = computeLayerIronMassFraction(radialStepTwo->fields, 2U) * 100.0;
             std::printf("[%s] R_mean: %.4f -> %.4f Mm | relief: %.2f km | coreFe: %.2f%% -> %.2f%% | "
+                        "coreZoneFe: %.2f%% -> %.2f%% -> %.2f%% | L2Fe: %.2f%% -> %.2f%% | "
                         "midFe: %.2f%% -> %.2f%% | surfFe: %.2f%% -> %.2f%% | T_core: %.1f K | P_core: %.1f GPa\n",
                         label, initialMeanRadius * 1.0e-6, reference.meanSurfaceRadiusMeters * 1.0e-6,
                         topographicReliefMeters * 1.0e-3, initialCentralIron * 100.0, finalCentralIron * 100.0,
+                        coreZoneZero, coreZoneOne, coreZoneTwo, lowerMantleOne, lowerMantleTwo,
                         initialMidMantleIron * 100.0, finalMidMantleIron * 100.0, initialSurfaceLidIron * 100.0,
                         finalSurfaceLidIron * 100.0, radial->states[0].temperatureKelvin,
                         radial->states[0].pressurePascals * 1.0e-9);
@@ -199,12 +231,74 @@ void checkSeed42CoupledEvolution(int& failures, std::uint32_t subdivisionLevel, 
     }
 }
 
+void checkMultiMegayearProgressiveCoreFormation(int& failures) {
+    core::WorkQueue workQueue{4U};
+    planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
+    initializationConfiguration.seed = 42U;
+    initializationConfiguration.subdivisionLevel = 2U; // 162 columns x 8 layers
+    initializationConfiguration.radialLayerCount = 8U;
+    initializationConfiguration.potentialTemperatureKelvin = 2400.0;
+    initializationConfiguration.mixingAmplitude = 0.05;
+
+    const auto initialized = planetInitialization::initializePlanet(initializationConfiguration, {}, &workQueue);
+    requireSimulationCondition(failures, initialized.has_value(),
+                               "Seed 42 initializes for progressive magma-ocean core-formation timescale check");
+    if (!initialized) {
+        return;
+    }
+
+    // Verify lower-mantle pressure-mush drag spreads core differentiation progressively across 10 kyr -> 100 kyr ->
+    // 1 Myr instead of draining instantaneously in < 100 yr, while the frozen surface lid traps iron untouched (#480).
+    const time::ExactSeconds stepSeconds{static_cast<std::int64_t>(50'000.0 * chronology::secondsPerJulianYear)};
+    world::MaterialFields currentFields = *initialized->matter->fields;
+    std::vector<thermodynamics::ThermodynamicState> currentStates = initialized->material;
+    const double initialCoreZoneIron = computeCoreZoneIronMassFraction(currentFields);
+    const double initialSurfaceIron = computeLayerIronMassFraction(currentFields, 7U);
+    std::array<double, 5> coreZoneProgress{initialCoreZoneIron, 0.0, 0.0, 0.0, 0.0};
+
+    for (std::size_t step = 1U; step <= 4U; ++step) {
+        const time::PhysicalInterval interval{
+            time::ExactSeconds{static_cast<std::int64_t>(step - 1U) * stepSeconds.wholeSeconds}, stepSeconds};
+        const auto thermal =
+            thermalEvolution::evolveThermalState(currentFields, currentStates, interval, {}, &workQueue);
+        requireSimulationCondition(failures, thermal.has_value(), "Progressive core formation thermal step succeeds");
+        if (!thermal) {
+            return;
+        }
+        const auto radial =
+            radialMechanics::evolveRadialMechanics(thermal->fields, thermal->states, interval, {}, &workQueue);
+        requireSimulationCondition(failures, radial.has_value(), "Progressive core formation radial step succeeds");
+        if (!radial) {
+            return;
+        }
+        coreZoneProgress[step] = computeCoreZoneIronMassFraction(radial->fields);
+        currentFields = radial->fields;
+        currentStates = radial->states;
+    }
+
+    const double finalSurfaceIron = computeLayerIronMassFraction(currentFields, 7U);
+    if (currentTest.verbose) {
+        std::printf("[progressive core 50 kyr steps] coreZoneFe: %.2f%% -> %.2f%% -> %.2f%% -> %.2f%% -> %.2f%% | "
+                    "surfFe: %.2f%% -> %.2f%%\n",
+                    coreZoneProgress[0] * 100.0, coreZoneProgress[1] * 100.0, coreZoneProgress[2] * 100.0,
+                    coreZoneProgress[3] * 100.0, coreZoneProgress[4] * 100.0, initialSurfaceIron * 100.0,
+                    finalSurfaceIron * 100.0);
+    }
+    requireSimulationCondition(failures,
+                               coreZoneProgress[1] > coreZoneProgress[0] && coreZoneProgress[1] < 0.99 &&
+                                   coreZoneProgress[4] > coreZoneProgress[1] + 0.01,
+                               "Core differentiation progresses smoothly across steps without instant step-1 collapse");
+    requireSimulationCondition(failures, std::abs(finalSurfaceIron - initialSurfaceIron) < 1.0e-6,
+                               "Frozen surface lid retains trapped iron across progressive core formation (#480)");
+}
+
 } // namespace
 
 int runRadialMechanicsIntegrationTests() {
     int failures = 0;
     checkSeed42CoupledEvolution(failures, 3U, "Seed 42 642-col");
     checkSeed42CoupledEvolution(failures, 4U, "Seed 42 2562-col");
+    checkMultiMegayearProgressiveCoreFormation(failures);
     return failures;
 }
 

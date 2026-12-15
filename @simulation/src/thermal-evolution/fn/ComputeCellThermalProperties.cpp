@@ -31,6 +31,7 @@ std::expected<std::vector<CellThermalProperties>, std::string> computeCellTherma
         world::CompensatedSum weightedConductivity{};
         world::CompensatedSum weightedEmissivity{};
         world::CompensatedSum weightedBondAlbedo{};
+        world::CompensatedSum weightedPercolationThreshold{};
 
         for (const auto& entry : components) {
             if (!std::isfinite(entry.kilograms) || entry.kilograms < 0.0) {
@@ -51,6 +52,8 @@ std::expected<std::vector<CellThermalProperties>, std::string> computeCellTherma
                               componentReferenceVolume * equation->thermalConductivityWattsPerMeterKelvin);
             world::accumulate(weightedEmissivity, componentReferenceVolume * equation->surfaceThermalEmissivity);
             world::accumulate(weightedBondAlbedo, componentReferenceVolume * equation->surfaceBondAlbedo);
+            world::accumulate(weightedPercolationThreshold,
+                              componentReferenceVolume * equation->meltPercolationThreshold);
         }
 
         const double referenceVolume = world::combined(totalReferenceVolume);
@@ -61,6 +64,7 @@ std::expected<std::vector<CellThermalProperties>, std::string> computeCellTherma
             .thermalConductivityWattsPerMeterKelvin = world::combined(weightedConductivity) / referenceVolume,
             .surfaceThermalEmissivity = world::combined(weightedEmissivity) / referenceVolume,
             .surfaceBondAlbedo = world::combined(weightedBondAlbedo) / referenceVolume,
+            .meltPercolationThreshold = world::combined(weightedPercolationThreshold) / referenceVolume,
         });
     }
     return properties;

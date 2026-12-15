@@ -9,6 +9,9 @@ namespace derivean::simulation::rheology {
 // mapping liquid fraction across the crystal-suspension percolation threshold.
 [[nodiscard]] double computeSmoothFluidMobilityFactor(double liquidFraction, double percolationThreshold) noexcept;
 
+// Exact analytic derivative d(fluidMobility)/d(liquidFraction) >= 0 of computeSmoothFluidMobilityFactor.
+[[nodiscard]] double computeSmoothFluidMobilityDerivative(double liquidFraction, double percolationThreshold) noexcept;
+
 // Smooth bounded Arrhenius temperature scaling eta(T) = eta_ref * exp(clamp(B * (T_ref / T - 1), minExp, maxExp)).
 [[nodiscard]] double computeArrheniusScaledViscosityPascalSeconds(double referenceViscosityPascalSeconds,
                                                                   double temperatureKelvin,

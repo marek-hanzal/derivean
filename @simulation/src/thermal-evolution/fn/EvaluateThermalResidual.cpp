@@ -27,15 +27,20 @@ std::expected<void, std::string> validateThermalStepConfiguration(const ThermalS
         !(configuration.energyBalanceRelativeTolerance > 0.0)) {
         return std::unexpected("Thermal evolution requires positive finite solver and balance tolerances");
     }
+    if (!std::isfinite(configuration.moltenConvectiveSkinMeters) || !(configuration.moltenConvectiveSkinMeters > 0.0) ||
+        !std::isfinite(configuration.maximumSolidConductiveSkinMeters) ||
+        !(configuration.maximumSolidConductiveSkinMeters > 0.0)) {
+        return std::unexpected("Thermal evolution requires positive finite surface boundary-layer skin scales");
+    }
     return {};
 }
 
 ResidualEvaluation evaluateBackwardEulerResidual(
-    const ConductanceNetwork& network, const CellCaloricTable& caloricTable,
-    std::span<const double> initialEnergiesJoules, std::span<const double> radiationCoefficients,
-    std::span<const double> radiogenicEnergiesJoules, std::span<const double> solarEnergiesJoules,
-    std::span<const double> cellEnergyScalesJoules, std::span<const double> temperaturesKelvin, double substepSeconds,
-    double spaceTemperatureFourth, std::vector<double>& residualOut, std::vector<double>* diagonalBaseOut) noexcept {
+    const ConductanceNetwork& network, const CellCaloricTable& caloricTable, const SurfaceLidModel& surfaceLidModel,
+    std::span<const double> initialEnergiesJoules, std::span<const double> radiogenicEnergiesJoules,
+    std::span<const double> solarPowersWatts, std::span<const double> cellEnergyScalesJoules,
+    std::span<const double> temperaturesKelvin, double substepSeconds, double spaceTemperatureFourth,
+    std::vector<double>& residualOut, std::vector<double>* diagonalBaseOut) noexcept {
     const std::size_t totalCells = network.cellCount;
     double maximumScaledResidual = 0.0;
     world::CompensatedSum meritNormSquared{};
@@ -44,11 +49,16 @@ ResidualEvaluation evaluateBackwardEulerResidual(
         const double temperature = temperaturesKelvin[cellIndex];
         const auto [equationOfStateEnergyJoules, heatCapacity] =
             evaluateCellEnergyAndHeatCapacity(caloricTable, cellIndex, temperature);
-        const double radiationCoefficient = radiationCoefficients[cellIndex];
-        const double emissionJoules =
-            radiationCoefficient > 0.0
-                ? (substepSeconds * radiationCoefficient * (fourthPower(temperature) - spaceTemperatureFourth))
-                : 0.0;
+        const double solarPowerWatts = solarPowersWatts[cellIndex];
+        const double solarEnergyJoules = substepSeconds * solarPowerWatts;
+        SurfaceLidBalance surfaceBalance{};
+        if (surfaceLidModel.radiationCoefficientsWattsPerKelvinFourth[cellIndex] > 0.0) {
+            const auto [liquidFraction, liquidDerivative] =
+                evaluateCellLiquidFractionAndDerivative(caloricTable, cellIndex, temperature);
+            surfaceBalance = evaluateSurfaceLidBalance(surfaceLidModel, cellIndex, temperature, liquidFraction,
+                                                       liquidDerivative, solarPowerWatts, spaceTemperatureFourth);
+        }
+        const double emissionJoules = substepSeconds * surfaceBalance.emittedPowerWatts;
 
         double conductionPowerWatts = 0.0;
         const std::size_t begin = network.rowOffsets[cellIndex];
@@ -59,16 +69,13 @@ ResidualEvaluation evaluateBackwardEulerResidual(
         }
 
         const double residual = equationOfStateEnergyJoules - initialEnergiesJoules[cellIndex] -
-                                radiogenicEnergiesJoules[cellIndex] - solarEnergiesJoules[cellIndex] + emissionJoules +
+                                radiogenicEnergiesJoules[cellIndex] - solarEnergyJoules + emissionJoules +
                                 substepSeconds * conductionPowerWatts;
         residualOut[cellIndex] = residual;
 
         if (diagonalBaseOut != nullptr) {
-            const double radiationDerivative =
-                radiationCoefficient > 0.0
-                    ? (4.0 * substepSeconds * radiationCoefficient * temperature * temperature * temperature)
-                    : 0.0;
-            (*diagonalBaseOut)[cellIndex] = heatCapacity + radiationDerivative;
+            (*diagonalBaseOut)[cellIndex] =
+                heatCapacity + substepSeconds * surfaceBalance.emittedPowerDerivativeWattsPerKelvin;
         }
 
         const double scaled = residual / cellEnergyScalesJoules[cellIndex];
@@ -80,7 +87,7 @@ ResidualEvaluation evaluateBackwardEulerResidual(
 }
 
 double computeAdaptiveSubstepSeconds(const ConductanceNetwork& network, const CellCaloricTable& caloricTable,
-                                     std::span<const double> radiationCoefficients,
+                                     const SurfaceLidModel& surfaceLidModel,
                                      std::span<const double> radiogenicPowersWatts,
                                      std::span<const double> solarPowersWatts,
                                      std::span<const double> temperaturesKelvin, double spaceTemperatureFourth,
@@ -95,10 +102,15 @@ double computeAdaptiveSubstepSeconds(const ConductanceNetwork& network, const Ce
         const double temperature = temperaturesKelvin[cellIndex];
         const auto [unusedEnergy, heatCapacity] =
             evaluateCellEnergyAndHeatCapacity(caloricTable, cellIndex, temperature);
-        const double radiationCoefficient = radiationCoefficients[cellIndex];
-        const double emittedWatts = radiationCoefficient > 0.0
-                                        ? (radiationCoefficient * (fourthPower(temperature) - spaceTemperatureFourth))
-                                        : 0.0;
+        const double solarPowerWatts = solarPowersWatts[cellIndex];
+        double emittedWatts = 0.0;
+        if (surfaceLidModel.radiationCoefficientsWattsPerKelvinFourth[cellIndex] > 0.0) {
+            const auto [liquidFraction, liquidDerivative] =
+                evaluateCellLiquidFractionAndDerivative(caloricTable, cellIndex, temperature);
+            emittedWatts = evaluateSurfaceLidBalance(surfaceLidModel, cellIndex, temperature, liquidFraction,
+                                                     liquidDerivative, solarPowerWatts, spaceTemperatureFourth)
+                               .emittedPowerWatts;
+        }
         double conductionWatts = 0.0;
         const std::size_t begin = network.rowOffsets[cellIndex];
         const std::size_t end = network.rowOffsets[cellIndex + 1U];
@@ -107,7 +119,7 @@ double computeAdaptiveSubstepSeconds(const ConductanceNetwork& network, const Ce
                                (temperature - temperaturesKelvin[network.neighborCells[entry]]);
         }
         const double netPowerWatts =
-            radiogenicPowersWatts[cellIndex] + solarPowersWatts[cellIndex] - emittedWatts - conductionWatts;
+            radiogenicPowersWatts[cellIndex] + solarPowerWatts - emittedWatts - conductionWatts;
         const double temperatureRateKelvinPerSecond = std::abs(netPowerWatts) / heatCapacity;
         if (temperatureRateKelvinPerSecond > 1.0e-30) {
             const double allowedDeltaKelvin = maximumRelativeTemperatureChange * std::max(temperature, 100.0);
