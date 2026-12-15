@@ -92,9 +92,15 @@ The available inventory groups use the following scopes.
 | `material` | S01 committed material owners across the planet. Component masses and the total are in kilograms, internal energy in joules and linear momentum in kg·m/s. `componentMasses` is ordered by the same component keys as `game_query` (2 iron, 3 forsterite). |
 | `resolvedMotion` | Whole-planet `kineticEnergyJoules` and `angularMomentumKilogramMetersSquaredPerSecond` about `angularMomentumOriginMeters: [0,0,0]`, including motion within volumes. |
 | `homogeneousMotion` | Same integrals for a sample without spatial gradients. Unavailable when gradients are present. |
-| `motion` | Independent maxima of speed and acceleration magnitude. Each reports its `point`, `centroidMeters`, `vector` and `magnitude`. The peak corner speed also identifies `corner` and `cornerMeters`. |
+| `motion` | Independent maxima across material owners. `meanVelocityMetersPerSecond` and `cornerVelocityMetersPerSecond` use m/s. `pressureAccelerationMetersPerSecondSquared`, `gravityAccelerationMetersPerSecondSquared` and `resultantAccelerationMetersPerSecondSquared` use m/s². |
 | `thermodynamics` | Range of the S04 estimates in committed occupied volumes, in kelvin and pascals. The extremes span the covered owners. The mean weights each owner by its S01 mass. `liquidMassFraction` divides the summed estimated liquid mass by `coveredMassKilograms`, the total S01 mass. The available group covers the complete material inventory. `measurementOrExtrapolation` is unavailable because the committed column lacks source-range classification for the estimates. |
 | `gravitationalPotentialEnergy` | Signed S05 numerical estimate in joules, including self energy and each unordered source pair once. The committed summary carries no global error estimate. |
+
+Each maximum in `instant.inventory.motion` identifies the `point` with the largest
+scalar `magnitude` and reports its `centroidMeters` and the corresponding `vector`
+as XYZ arrays. The corner velocity maximum also gives the `corner` index and
+`cornerMeters` position. Positions are in metres. The vector and its magnitude
+share the units listed above.
 
 An available `lastInterval` carries complete `start` and `end` boundaries
 using the same exact time strings as `game_get_state`. It can cover the latest
@@ -124,8 +130,8 @@ seconds) and `substeps` with `execution.acceptedIntervals`. It also reports
 
 | Field | Physical support |
 | --- | --- |
-| `centerOfMassDisplacementMeters` | Change in the planet's center of mass from one published boundary to the next, or `null` if unavailable. |
-| `maximumCornerDisplacement` | Largest straight-line distance between matched material corners over the root. Reports the final `point`, `corner`, `startMeters`, `endMeters` and `distanceMeters`. Unavailable with `noMatchedCorners` if correspondence is lost. |
+| `centerOfMassDisplacementMeters` | XYZ vector in metres, final center of mass minus initial center of mass over the published interval, or `null` if unavailable. |
+| `maximumCornerDisplacement` | Largest straight-line distance between matched material corners over the root. Reports the final `point` and `corner`, XYZ positions `startMeters` and `endMeters`, and scalar `distanceMeters` in metres. Unavailable with `noMatchedCorners` if correspondence is lost. |
 | `work` | Signed `pressureWorkJoules` and `gravityWorkJoules`, vector `pressureImpulseKilogramMetersPerSecond` and `gravityImpulseKilogramMetersPerSecond`. The sums `absolutePressureWorkJoules` and `absoluteGravityWorkJoules` take the magnitude of each owner's integrated work before summing. |
 | `balance` | Changes in internal, kinetic and potential energy, total energy residual, exchange scale and allowance, linear and angular momentum residuals and center-of-mass residual from the accepted motion calculation. |
 
@@ -260,8 +266,10 @@ layer changes preserve this origin. A pick in vacuum has no material owner to tr
 With a retained globe or cut selection, call `game_query` without coordinates.
 When a material origin is recorded, `trackedMaterial` follows that volume from
 selection to the current revision, even if the site is now empty. It reports
-`components`, the `start` and `end` centroid, volume and temperature, plus
-`displacementMeters`, `volumeChangeCubicMeters` and `temperatureChangeKelvin`.
+`components` and the centroid, volume and temperature at `start` and `end`.
+`trackedMaterial.displacementMeters` is the XYZ vector in metres from the
+starting centroid to the ending centroid. `volumeChangeCubicMeters` and
+`temperatureChangeKelvin` are scalar differences, end minus start.
 A lost correspondence reports `materialOwnerChanged`. Presented frames with
 that retained selection also carry the comparison. The site in `reading` stays
 fixed. Check its `point` before associating its work with the tracked volume.
