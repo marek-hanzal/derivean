@@ -4,6 +4,7 @@
 #include "voxel-render/schema/FlightTransfer.hpp"
 #include <SDL3/SDL_gpu.h>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -34,8 +35,8 @@ class FlightResources final {
                               device::GraphicsDevice* graphics = nullptr);
     void clear() noexcept;
 
-    [[nodiscard]] const FlightCoverageAtlas& coverage() const noexcept {
-        return atlas;
+    [[nodiscard]] const FlightCoverageAtlas& coverage() const {
+        return atlas.value();
     }
 
     [[nodiscard]] const FlightTransfer& transfer() const noexcept {
@@ -95,6 +96,7 @@ class FlightResources final {
     unsigned depthWidth = 0;
     unsigned depthHeight = 0;
     FlightTransfer lastTransfer;
-    FlightCoverageAtlas atlas;
+    // A plan contains an exact simulation time. Destroy it on clear without constructing a new rational.
+    std::optional<FlightCoverageAtlas> atlas;
 };
 } // namespace derivean::render

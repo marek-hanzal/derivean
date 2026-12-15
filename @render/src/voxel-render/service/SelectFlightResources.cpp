@@ -111,7 +111,7 @@ bool FlightResources::select(const FlightResources& previous, const FlightTerrai
     if (!sameView) {
         previousView = std::make_shared<const engine::camera::FlightView>(view);
     }
-    return selectFlightCoverageAtlas(atlas, previous.atlas, format, view, terrain, transfer,
-                                     flightBudgetBytes - transfer.residentBytes);
+    return selectFlightCoverageAtlas(atlas.emplace(), previous.atlas ? &*previous.atlas : nullptr, format, view,
+                                     terrain, transfer, flightBudgetBytes - transfer.residentBytes);
 }
 } // namespace derivean::render

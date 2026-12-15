@@ -5,7 +5,7 @@ namespace derivean::render {
 struct FlightTerrain;
 struct FlightTransfer;
 
-[[nodiscard]] bool selectFlightCoverageAtlas(FlightCoverageAtlas& atlas, const FlightCoverageAtlas& previous,
+[[nodiscard]] bool selectFlightCoverageAtlas(FlightCoverageAtlas& atlas, const FlightCoverageAtlas* previous,
                                              SDL_GPUTextureFormat format, const engine::camera::FlightView& view,
                                              const FlightTerrain& terrain, FlightTransfer& transfer,
                                              std::size_t remainingBytes);

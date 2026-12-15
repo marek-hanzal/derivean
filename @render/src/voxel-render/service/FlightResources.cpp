@@ -56,7 +56,7 @@ void FlightResources::clear() noexcept {
     strictComparison.reset();
     depthWidth = depthHeight = 0;
     lastTransfer = {};
-    atlas = {};
+    atlas.reset();
 }
 
 bool FlightResources::allocate(SDL_GPUDevice* device, const ClippedRegions& clipped, SDL_GPUTextureFormat format,
@@ -84,7 +84,7 @@ bool FlightResources::allocate(SDL_GPUDevice* device, const ClippedRegions& clip
             return false;
         }
     }
-    if (!allocateFlightCoverageAtlas(atlas, device, format)) {
+    if (!allocateFlightCoverageAtlas(*atlas, device, format)) {
         return false;
     }
     for (auto& [appearance, buffer] : nativeBuffers) {

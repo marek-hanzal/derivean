@@ -29,7 +29,7 @@ std::shared_ptr<SDL_GPUTexture> attachment(SDL_GPUDevice* device, SDL_GPUTexture
 }
 } // namespace
 
-bool selectFlightCoverageAtlas(FlightCoverageAtlas& atlas, const FlightCoverageAtlas& previous,
+bool selectFlightCoverageAtlas(FlightCoverageAtlas& atlas, const FlightCoverageAtlas* previous,
                                SDL_GPUTextureFormat format, const engine::camera::FlightView& view,
                                const FlightTerrain& terrain, FlightTransfer& transfer, std::size_t remainingBytes) {
     if (format == SDL_GPU_TEXTUREFORMAT_INVALID) {
@@ -40,18 +40,18 @@ bool selectFlightCoverageAtlas(FlightCoverageAtlas& atlas, const FlightCoverageA
         atlas.plan.budgetExceeded = true;
         return true;
     }
-    auto plan = planFlightCoverage(view, terrain, budget, &previous.plan);
+    auto plan = planFlightCoverage(view, terrain, budget, previous ? &previous->plan : nullptr);
     if (!plan) {
         return SDL_SetError("%s", plan.error().c_str());
     }
     if (!plan->rectangles.empty()) {
         transfer.residentBytes += bytes;
-        if (previous.format == format) {
-            atlas.samples = previous.samples;
-            atlas.depth = previous.depth;
-            atlas.background = previous.background;
-            atlas.sampler = previous.sampler;
-            atlas.format = previous.format;
+        if (previous && previous->format == format) {
+            atlas.samples = previous->samples;
+            atlas.depth = previous->depth;
+            atlas.background = previous->background;
+            atlas.sampler = previous->sampler;
+            atlas.format = previous->format;
             transfer.retainedBytes += bytes;
         }
     }
