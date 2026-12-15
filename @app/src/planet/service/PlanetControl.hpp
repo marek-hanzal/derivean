@@ -18,7 +18,8 @@ class PlanetControl final {
     using StorageStatus = engine::planetStorage::StorageStatus<engine::planetRun::Snapshot>;
 
     PlanetControl();
-    explicit PlanetControl(LocalTerrainControl::FlightBuilder build);
+    explicit PlanetControl(LocalTerrainControl::FlightBuilder build,
+                           LocalTerrainControl::CoverageBuilder coverage = {});
     void prepareStorage();
 
     [[nodiscard]] Result start(engine::planetRun::Configuration configuration);

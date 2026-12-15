@@ -156,6 +156,7 @@ int main() {
         derivean::application::test::checkFlightPages();
         derivean::application::test::checkFlightGrazing();
         derivean::application::test::checkFlightSource();
+        derivean::application::test::checkFlightMapCoverage();
         derivean::application::test::checkFlightMapReturn();
         derivean::application::test::checkDistantSelection();
         derivean::application::test::clearHiddenSelection();

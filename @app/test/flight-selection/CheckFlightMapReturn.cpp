@@ -1,5 +1,5 @@
 #include "CheckFlightMapReturn.hpp"
-#include "calculation-acceptance/Expect.hpp"
+#include "FlightMapControls.hpp"
 #include "camera/fn/FlightMotion.hpp"
 #include "camera/fn/FlightProjection.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
@@ -9,29 +9,14 @@
 #include <chrono>
 #include <format>
 #include <future>
-#include <thread>
 
 namespace derivean::application::test {
 namespace {
 using namespace std::chrono_literals;
 using engine::test::require;
 
-void until(const char* stage, auto action) {
-    const auto deadline = std::chrono::steady_clock::now() + 30s;
-    while (!action()) {
-        require(std::chrono::steady_clock::now() < deadline, stage);
-        std::this_thread::sleep_for(1ms);
-    }
-}
-
-void awaitStep(const PlanetControl& planet, std::uint64_t step) {
-    until("missing physical commit while changing view", [&] {
-        const auto status = planet.read();
-        require(status.phase != engine::planetRun::Phase::failed, status.error);
-        return status.phase == engine::planetRun::Phase::paused && status.snapshot &&
-               status.snapshot->sample->time.step == step;
-    });
-}
+using flightMap::awaitStep;
+using flightMap::until;
 
 enum class Departure { prepared, delayed, afterReturn, speedChange, speedAndWheel };
 
@@ -40,47 +25,26 @@ void checkReturn(Departure departure) {
     const bool alreadyPrepared = departure == Departure::prepared;
     const bool wheel = departure == Departure::speedAndWheel;
     const bool speedChange = departure == Departure::speedChange || wheel;
-    std::promise<void> blocked, release, completed, firstSubmitted;
-    auto started = blocked.get_future();
-    auto released = release.get_future();
+    flightMap::Gate held, next;
+    std::promise<void> completed;
     auto finished = completed.get_future();
-    auto firstReturn = firstSubmitted.get_future();
     std::atomic<bool> hold = false;
     std::atomic<bool> returningFromMap = false;
     bool exterior = false;
     PlanetControl planet([&](const auto&... arguments) {
         if (returningFromMap.exchange(false)) {
-            firstReturn.wait_for(10s);
+            next.hold();
         }
         auto prepared = render::prepareFlightTerrain(arguments...);
         if (hold.exchange(false)) {
             exterior = prepared && !(*prepared)->native && !(*prepared)->regions.empty();
-            blocked.set_value();
-            released.wait_for(10s);
-            completed.set_value_at_thread_exit();
+            held.hold();
+            completed.set_value();
         }
         return prepared;
     });
-    const auto submit = [&] {
-        const auto frame = planet.prepare().value();
-        require(planet.publish(frame).has_value() && planet.presented() == frame.get(), "frame was not submitted");
-        return frame;
-    };
-    planet.start({42, 0, 16, 0}).value();
-    awaitStep(planet, 0);
-    planet.resizeViewport(1088, 900, 1);
-    submit();
-    planet.pick(0.5, 0.5).value();
-    planet.enterFlight().value();
-    planet.moveFlight({.speedDoublings = 10}).value();
-    until("initial flight did not settle", [&] {
-        planet.pumpLocalTerrain();
-        return planet.localTerrain()->phase == LocalTerrainPhase::ready;
-    });
-    submit();
-    planet.pickLocalTerrain(0.5, 0.5).value();
-    const auto initial = submit()->localTerrain;
-    require(initial->selection && initial->reading, "missing submitted marker");
+    const flightMap::ReleaseOnExit guard{held, next};
+    const auto initial = flightMap::departure(planet);
     auto camera = engine::camera::flightState(*initial->flight);
     require(camera.speedMetersPerSecond == 1024 && initial->appearance, "expected a native departure at 1024 m/s");
     if (speedChange) {
@@ -95,19 +59,20 @@ void checkReturn(Departure departure) {
     }
     until("expected the unsubmitted flight build", [&] {
         planet.pumpLocalTerrain();
-        return started.wait_for(0s) == std::future_status::ready;
+        return held.started();
     });
 
     const auto finish = [&] {
-        release.set_value();
+        held.release();
         require(finished.wait_for(10s) == std::future_status::ready, "held exterior did not finish");
         planet.pumpLocalTerrain();
     };
     if (alreadyPrepared) {
         finish();
-        const auto pending = planet.prepare().value();
-        require(pending->localTerrain->flight->eyeMeters != camera.eyeMeters &&
-                    planet.presented()->localTerrain == initial,
+        until("held flight did not finish its internal preparation", [&] {
+            return planet.prepare().value()->localTerrain->flight->eyeMeters != camera.eyeMeters;
+        });
+        require(planet.presented()->localTerrain == initial,
                 "expected a prepared flight which never reached the screen");
     }
     if (speedChange) {
@@ -116,7 +81,7 @@ void checkReturn(Departure departure) {
         awaitStep(planet, 2);
     }
     planet.toggleMap().value();
-    const auto map = submit();
+    const auto map = flightMap::submit(planet);
     if (!alreadyPrepared && !afterReturn) {
         finish();
     }
@@ -156,7 +121,15 @@ void checkReturn(Departure departure) {
         planet.toggleMap().value();
         verify(planet.localTerrain());
     }
-    const auto first = submit();
+    if (speedChange) {
+        // A pool thread can outlive its work. Wait for the accepted result, never for thread exit.
+        until("the intermediate revision did not reach the application", [&] {
+            const auto local = planet.prepare().value()->localTerrain;
+            verify(local);
+            return local->snapshot == intermediate;
+        });
+    }
+    const auto first = flightMap::submit(planet);
     verify(first->localTerrain);
     require(first->localTerrain->phase == LocalTerrainPhase::stale && first->status.snapshot == intermediate,
             "first return must use the last complete physical revision");
@@ -166,7 +139,7 @@ void checkReturn(Departure departure) {
             camera.speedMetersPerSecond = 512;
         }
         planet.moveFlight({.outward = 1, .elapsedSeconds = 0.0625}).value();
-        const auto second = submit();
+        const auto second = flightMap::submit(planet);
         require(second->localTerrain->phase == LocalTerrainPhase::stale &&
                     second->localTerrain->flightTerrain == first->localTerrain->flightTerrain,
                 "the retained eye should still use the same physical image during movement");
@@ -188,16 +161,20 @@ void checkReturn(Departure departure) {
         constexpr engine::camera::FlightMotion motion{.outward = 1, .elapsedSeconds = 0.03125};
         planet.moveFlight(motion).value();
         finish();
-        const auto retained = submit();
+        until("the next request did not follow the abandoned appearance", [&] {
+            verify(planet.prepare().value()->localTerrain);
+            return next.started();
+        });
+        const auto retained = flightMap::submit(planet);
         verify(retained->localTerrain);
         require(retained->localTerrain->flightSource == initial->flightSource &&
                     retained->localTerrain->flightTerrain == initial->flightTerrain,
                 "The old request replaced the submitted surface after a new move");
         camera = engine::camera::moveFlight(camera, destination->reference.centerOfMassMeters, motion).value();
     }
-    firstSubmitted.set_value();
+    next.release();
     until("returned flight did not settle on the new revision", [&] {
-        const auto submitted = submit();
+        const auto submitted = flightMap::submit(planet);
         const auto& local = submitted->localTerrain;
         if (afterReturn && local->flight && local->flight->eyeMeters == initial->flight->eyeMeters) {
             return false;

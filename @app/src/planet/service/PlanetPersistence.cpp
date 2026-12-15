@@ -8,8 +8,8 @@ using engine::planetStorage::OperationKind;
 PlanetControl::PlanetControl() : PlanetControl(render::prepareFlightTerrain) {
 }
 
-PlanetControl::PlanetControl(LocalTerrainControl::FlightBuilder build)
-    : storage_(run_, engine::planetStorage::planetCodec()), localTerrain_(std::move(build)) {
+PlanetControl::PlanetControl(LocalTerrainControl::FlightBuilder build, LocalTerrainControl::CoverageBuilder coverage)
+    : storage_(run_, engine::planetStorage::planetCodec()), localTerrain_(std::move(build), std::move(coverage)) {
 }
 
 void PlanetControl::prepareStorage() {
