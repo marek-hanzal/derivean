@@ -55,6 +55,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
     std::optional<render::device::GraphicsDevice> graphics;
     std::optional<ui::DiagnosticHud> desktop;
     PresentedFrame frame;
+
     const auto initializeGraphics = [&] {
         if (!graphics.emplace().initialize(window) ||
             !desktop.emplace().initialize(*graphics, viewport->pixelWidth, viewport->pixelHeight,
@@ -71,40 +72,24 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         std::fprintf(stderr, "[desktop] Interface initialization failed: %s\n", SDL_GetError());
         return 1;
     }
+
     bool redraw = window != nullptr;
     bool retryPending = false;
-    bool raiseSaveErrorWindow = false;
-    std::uint64_t sceneRunIdentity = 0;
+    std::uint64_t sceneRunIdentity = 0U;
+
     const auto synchronizeRun = [&](std::uint64_t runIdentity) {
         if (sceneRunIdentity != runIdentity) {
             sceneRunIdentity = runIdentity;
-            if (desktop) {
-                desktop->resetFlightInput();
-            }
             scene.prepared.reset();
-            scene.surface.reset();
-            scene.cache = {};
             frame.invalidate();
-            if (graphics) {
-                graphics->voxelTerrainResources().clear();
-            }
             redraw = window != nullptr;
         }
     };
-    const auto invalidateLocalPresentation = [&] {
-        const auto local = scene.planet.localTerrain();
-        if (scene.prepared && scene.prepared->localTerrain &&
-            (!local || scene.prepared->localTerrain->selectionIdentity != local->selectionIdentity)) {
-            scene.prepared.reset();
-            frame.invalidate();
-            if (graphics) {
-                graphics->voxelTerrainResources().clear();
-            }
-            redraw = window != nullptr;
-        }
-    };
+
     const McpTools tools{
-        .planet = scene.planet, .headless = !window, .screenshot = [&]() -> nlohmann::json {
+        .planet = scene.planet,
+        .headless = !window,
+        .screenshot = [&]() -> nlohmann::json {
             if (redraw || !connection) {
                 return nullptr;
             }
@@ -122,52 +107,40 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
                 }
             }
             return connection->capture(frame);
-        }};
+        },
+    };
 
-    // A worker can publish while the window has no input. Headless rendering stays on demand.
-    while (!stopRequested.load(std::memory_order_relaxed)) {
+    while (!stopRequested.load(std::memory_order_relaxed) && (!desktop || desktop->running())) {
         if (window) {
-            redraw = handleDesktopEvents(events, *desktop) || redraw;
+            if (handleDesktopEvents(events, *desktop)) {
+                redraw = true;
+            }
             desktop->pollQuitAfterSave();
-            if (!desktop->running()) {
-                break;
-            }
-        }
-        // Consume queued input against the current display before installing a completed load.
-        synchronizeRun(scene.planet.pumpStorage());
-        if (window) {
-            redraw = desktop->advanceFlight(SDL_GetTicksNS()) || redraw;
-            redraw = desktop->expireFlightFeedback() || redraw;
-        }
-        scene.planet.pumpLocalTerrain();
-        invalidateLocalPresentation();
-        if (window) {
-            redraw = redraw || scene.planet.needsRedraw();
-            const auto flags = SDL_GetWindowFlags(window);
-            if (!raiseSaveErrorWindow && (flags & concealedWindow) && desktop->quitFailureNeedsPresentation()) {
-                // SDL's restore request can complete in a later event cycle (docs/credits.md).
-                raiseSaveErrorWindow = true;
-                if (((flags & SDL_WINDOW_HIDDEN) && !SDL_ShowWindow(window)) ||
-                    ((SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) && !SDL_RestoreWindow(window))) {
-                    std::fprintf(stderr, "[desktop] Could not restore the save error window: %s\n", SDL_GetError());
-                }
-            }
-            if (raiseSaveErrorWindow && !(SDL_GetWindowFlags(window) & concealedWindow)) {
-                raiseSaveErrorWindow = false;
-                if (!SDL_RaiseWindow(window)) {
-                    std::fprintf(stderr, "[desktop] Could not raise the save error window: %s\n", SDL_GetError());
-                }
+            if (desktop->quitFailureNeedsPresentation()) {
                 redraw = true;
             }
         }
+
+        synchronizeRun(scene.planet.pumpStorage());
+        const auto current = scene.planet.readWithStorage();
+        if (window &&
+            (!scene.prepared || scene.prepared->status.snapshot != current.run.snapshot ||
+             scene.prepared->status.phase != current.run.phase ||
+             scene.prepared->status.targetStep != current.run.targetStep ||
+             scene.prepared->status.error != current.run.error ||
+             scene.prepared->storageOperation != current.operation || scene.prepared->view != scene.planet.view() ||
+             scene.prepared->inspectorVisible != scene.planet.inspectorVisible())) {
+            redraw = true;
+        }
+
         if (window && redraw && !(SDL_GetWindowFlags(window) & concealedWindow)) {
             const auto outcome = drawDesktop(*graphics, *desktop, &frame, &scene);
             if (outcome == DesktopFrameResult::Failed) {
                 std::fprintf(stderr, "[desktop] Frame failed: %s\n", SDL_GetError());
+                scene.releaseRenderResources();
                 return 1;
             }
             const bool incomplete = outcome == DesktopFrameResult::Retry;
-            // A retry or a window concealed during drawing can leave the error unseen.
             redraw = incomplete || (SDL_GetWindowFlags(window) & concealedWindow) ||
                      desktop->windowFramePresented(*scene.prepared);
             if (incomplete && !retryPending) {
@@ -175,20 +148,21 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
             }
             retryPending = incomplete;
         }
+
         if (connection) {
             connection->poll(tools);
             synchronizeRun(scene.planet.read().runIdentity);
-            invalidateLocalPresentation();
         }
+
         if (window) {
-            // Play and map arrivals can enter flight during publication, after this iteration's input.
-            desktop->synchronizeFlightInput();
-            // A null event leaves the first input in the queue for DesktopEventQueue.
             SDL_WaitEventTimeout(nullptr, connection || redraw ? 5 : 16);
         } else {
             SDL_Delay(5);
         }
     }
+
+    // Release scene GPU buffers before graphics device shuts down.
+    scene.releaseRenderResources();
     return 0;
 }
 

@@ -103,7 +103,7 @@ target("derivean")
     add_rules("embed-application-resources")
     add_files("src/**.cpp")
     add_includedirs("src")
-    add_deps("derivean-engine", "derivean-simulation", "derivean-world", "derivean-render", "derivean-section")
+    add_deps("derivean-engine", "derivean-simulation", "derivean-world", "derivean-render")
     add_packages("libsdl3", "rmlui", "nlohmann_json")
     if is_plat("windows") then
         add_syslinks("ws2_32", "advapi32")
@@ -124,10 +124,9 @@ target("derivean-gpu-tests")
     add_rules("embed-application-resources")
     add_files("test/**.cpp", "src/ui/**.cpp", "src/input/**.cpp", "src/planet/**.cpp",
         "src/frame-capture/service/PresentedFrame.cpp", "src/desktop/fn/DrawDesktop.cpp",
-        "src/mcp/fn/EditPlanetView.cpp", "src/mcp/fn/EditLocalTerrain.cpp")
-    remove_files("test/matter/**.cpp", "test/voxel-replay/**.cpp", "test/flight-selection/**.cpp")
+        "src/mcp/fn/EditPlanetView.cpp")
     add_includedirs("src", "test", "../@simulation/test", "../@engine/test")
-    add_deps("derivean-engine", "derivean-simulation", "derivean-world", "derivean-render", "derivean-section")
+    add_deps("derivean-engine", "derivean-simulation", "derivean-world", "derivean-render")
     add_packages("libsdl3", "rmlui", "nlohmann_json")
     set_targetdir("../.out/app")
 
@@ -136,42 +135,4 @@ target("derivean-gpu-tests")
         if is_mode("release") then
             add_ldflags("-Wl,-dead_strip", {force = true})
         end
-    end
-
-target("derivean-flight-selection-tests")
-    set_kind("binary")
-    set_default(false)
-    set_warnings("all", "extra")
-    add_files("test/flight-selection/**.cpp", "src/planet/fn/LocalTerrain*.cpp", "src/planet/service/**.cpp",
-        "src/planet/fn/PlanetSlot.cpp", "src/planet/map/fn/MapSurfaceTarget.cpp", "src/ui/service/PlanetViewport.cpp",
-        "src/mcp/fn/DescribeLocalTerrain*.cpp", "src/mcp/fn/DescribeReading.cpp", "src/mcp/fn/DescribeVoxel.cpp",
-        "src/mcp/fn/DescribePlanetDiagnostics.cpp", "src/mcp/fn/DescribePlanetBoundary.cpp")
-    add_includedirs("src", "../@simulation/test", "../@engine/test")
-    add_deps("derivean-engine", "derivean-simulation", "derivean-world", "derivean-render")
-    add_packages("libsdl3", "rmlui", "nlohmann_json")
-    set_targetdir("../.out/app")
-
-target("derivean-voxel-visit-tests")
-    set_kind("binary")
-    set_default(false)
-    set_warnings("all", "extra")
-    set_languages("cxx23")
-    add_files("test/voxel-replay/**.cpp", "../@engine/test/planet-restart/FieldEvidence.cpp", "../@engine/test/planet-restart/PlanetEvidence.cpp")
-    add_includedirs("../@engine/test")
-    add_deps("derivean-engine", "derivean-simulation", "derivean-world", "derivean-render")
-    set_targetdir("../.out/app")
-
-target("derivean-section-tests")
-    set_kind("binary")
-    set_default(false)
-    set_warnings("all", "extra")
-    add_rules("embed-application-resources")
-    add_files("test/matter/**.cpp", "src/ui/**.cpp", "src/input/**.cpp", "src/planet/**.cpp",
-        "src/frame-capture/service/PresentedFrame.cpp")
-    add_includedirs("src", "../@simulation/test", "../@engine/test")
-    add_deps("derivean-engine", "derivean-simulation", "derivean-world", "derivean-render", "derivean-section")
-    add_packages("libsdl3", "rmlui")
-    set_targetdir("../.out/app")
-    if is_plat("macosx") then
-        add_frameworks("Cocoa", "Metal", "QuartzCore", "IOKit", "CoreVideo")
     end

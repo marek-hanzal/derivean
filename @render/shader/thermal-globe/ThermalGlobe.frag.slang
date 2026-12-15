@@ -1,0 +1,194 @@
+#include "globe-axis/GlobeAxis.slang"
+#include "space-sky/EvaluateSpaceSky.slang"
+#include "thermal-globe/SampleThermalGlobeRegions.slang"
+#include "thermal-globe/SurfaceLocationArrow.slang"
+#include "thermal-globe/ThermalGlobeBuffers.slang"
+#include "thermal-globe/ThermalGlobeExposure.slang"
+#include "thermal-globe/ThermalGlobeGrid.slang"
+#include "thermal-globe/ThermalGlobeVectorOverlay.slang"
+#include "world/CameraDisplayTransform.slang"
+#include "world/PhysicalBlackbodyCommon.slang"
+#include "world/SkyAtmosphericShell.slang"
+
+// Evaluates smooth barycentric matte albedo and Planck blackbody emission across the Voronoi dual triangle.
+// Strictly diffuse Lambertian reflectance (zero plastic specular highlights) + 16-bin Planck blackbody glow.
+float3 evaluateNaturalSurfaceRadiance(ThermalGlobeRegionSample regionSample, float reflectedIrradiance) {
+    const float4 visual0 = loadGlobeCellVisual(regionSample.triangleVertices.x).colorAndScalar;
+    const float4 visual1 = loadGlobeCellVisual(regionSample.triangleVertices.y).colorAndScalar;
+    const float4 visual2 = loadGlobeCellVisual(regionSample.triangleVertices.z).colorAndScalar;
+    const float3 weights = regionSample.barycentricWeights;
+    const float3 matteAlbedo = max(visual0.xyz * weights.x + visual1.xyz * weights.y + visual2.xyz * weights.z, float3(0.0));
+    const float temperatureKelvin = visual0.w * weights.x + visual1.w * weights.y + visual2.w * weights.z;
+    const float3 blackbodyEmission = compressThermalGlobeHighlights(
+        computePhysicalBlackbodyLinearColor(temperatureKelvin) * uniforms.temperatureEmissivityAndMapCenter.y);
+    return matteAlbedo * reflectedIrradiance + blackbodyEmission;
+}
+
+[shader("fragment")]
+float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
+    const float exposure = 0.94;
+    const float2 pixelSize = max(fwidth(input.clipCoordinates), float2(0.00001));
+    const bool regionalMap = uniforms.regionalMapOptionsAndMetersPerOrbitalUnit.x > 0.5;
+    const bool diagnosticMap = uniforms.regionalMapOptionsAndMetersPerOrbitalUnit.y > 0.5;
+    const bool showGrid = regionalMap && uniforms.regionalMapOptionsAndMetersPerOrbitalUnit.z > 0.5;
+    const bool showVectorOverlay = regionalMap && uniforms.regionalGridCountsAndFlags.z != 0u;
+    const bool showEdgeOverlay = regionalMap && uniforms.regionalGridCountsAndFlags.w != 0u;
+    const bool sampleRegionalDerivatives = showGrid || showVectorOverlay || showEdgeOverlay;
+
+    // 2:1 Equirectangular Flat Map Mode (Tab).
+    if (uniforms.mapScaleAndVisibility.z > 0.5) {
+        const float2 normalizedCoordinates = input.clipCoordinates / uniforms.mapScaleAndVisibility.xy;
+        const float2 degreesAtPixel =
+            normalizedCoordinates * float2(180.0, 90.0) + degrees(uniforms.temperatureEmissivityAndMapCenter.zw);
+        const float3 direction = regionalMap ? directionFromThermalMapCoordinates(degreesAtPixel) : float3(0.0);
+        const float3 rightDirectionStep = sampleRegionalDerivatives ? ddx(direction) : float3(0.0);
+        const float3 downDirectionStep = sampleRegionalDerivatives ? ddy(direction) : float3(0.0);
+        const float2 graticuleDistance = abs(frac(degreesAtPixel / 30.0 + 0.5) - 0.5) * 30.0;
+        const float2 graticuleWidth = fwidth(degreesAtPixel);
+        const bool insideMap = abs(normalizedCoordinates.x) <= 1.0 && abs(degreesAtPixel.y) <= 90.0;
+        const float2 lineWeight = 1.0 - smoothstep(float2(0.0), graticuleWidth, graticuleDistance);
+        float3 displayColor = float3(0.015, 0.014, 0.022);
+        if (insideMap) {
+            const ThermalGlobeRegionSample sample = regionalMap ? sampleThermalGlobeRegion(direction) : (ThermalGlobeRegionSample)0;
+            const uint region = sample.nearestCell;
+            if (diagnosticMap) {
+                displayColor = regionalMap ? loadGlobeCellVisual(region).colorAndScalar.xyz : float3(0.0);
+            } else {
+                const float3 radiance = regionalMap
+                    ? evaluateNaturalSurfaceRadiance(sample, 0.42)
+                    : (input.previewEmissionRadiance + float3(0.09, 0.10, 0.12));
+                const float3 linearColor = applyAgxToneMapping(radiance, exposure);
+                const float graticule = max(lineWeight.x, lineWeight.y) * 0.12;
+                displayColor = encodeLinearToSrgb(lerp(linearColor, float3(0.42, 0.54, 0.68), graticule));
+            }
+            if (showGrid || showEdgeOverlay) {
+                const ThermalGlobeEdgeSample edgeSample = evaluateThermalGlobeEdges(
+                    region, direction, rightDirectionStep, downDirectionStep, showGrid, showEdgeOverlay);
+                if (showGrid) {
+                    displayColor = drawThermalGlobeGrid(displayColor, edgeSample.gridDistancePixels, 1.0);
+                }
+                if (showEdgeOverlay) {
+                    displayColor = drawThermalGlobeEdgeOverlay(displayColor, edgeSample, 1.0);
+                }
+            }
+            if (showVectorOverlay) {
+                displayColor = drawThermalGlobeVectorOverlay(
+                    displayColor, region, direction, rightDirectionStep, downDirectionStep, 1.0);
+            }
+        }
+        return float4(drawFlatSurfaceLocationArrow(displayColor, input.clipCoordinates, pixelSize, uniforms.flatMarkerLocationAndHeading), 1.0);
+    }
+
+    const float3 rightRayStep = ddx(input.worldRay);
+    const float3 downRayStep = ddy(input.worldRay);
+    const float3 cameraPosition = uniforms.cameraPositionAndRadius.xyz;
+    const float radius = uniforms.cameraPositionAndRadius.w;
+    const float3 ray = normalize(input.worldRay);
+    const float pixelAngle = max(length(rightRayStep), length(downRayStep)) / length(input.worldRay);
+    const MoonDiscSample moon = evaluateMoonDisc(ray, pixelAngle, uniforms.spaceSky);
+
+    // Pure Space Sky background when no planet is active (welcome/setup screen).
+    if (radius <= 0.0) {
+        const float3 skyRadiance = compositeSpaceSky(input.worldRay, rightRayStep, downRayStep, pixelAngle, moon, uniforms.spaceSky);
+        return float4(encodeLinearToSrgb(applyAgxToneMapping(skyRadiance, exposure)), 1.0);
+    }
+
+    const float projectedDistance = dot(-cameraPosition, ray);
+    const float distanceSquared = dot(cameraPosition, cameraPosition) - projectedDistance * projectedDistance;
+    const float signedDistanceSquared = radius * radius - distanceSquared;
+    const float halfPixelDistanceSquared = max(0.5 * fwidth(signedDistanceSquared), 1.0e-6);
+    const float planetCoverage = projectedDistance > 0.0 ?
+        smoothstep(-halfPixelDistanceSquared, halfPixelDistanceSquared, signedDistanceSquared) : 0.0;
+
+    const float distanceToSurface = projectedDistance - sqrt(max(signedDistanceSquared, 0.0));
+    const float3 normal = normalize(cameraPosition + ray * distanceToSurface);
+    const float metersPerUnit = uniforms.regionalMapOptionsAndMetersPerOrbitalUnit.w;
+    const bool foregroundMoon = planetCoverage > 0.0 && moon.nearDistanceMeters > 0.0 &&
+        moon.nearDistanceMeters < distanceToSurface * metersPerUnit;
+    const bool sampleSurfaceDirections = sampleRegionalDerivatives || uniforms.globeMarkerNormalAndDepth.w > 0.0;
+    const float3 rightDirectionStep = sampleSurfaceDirections ? ddx(normal) : float3(0.0);
+    const float3 downDirectionStep = sampleSurfaceDirections ? ddy(normal) : float3(0.0);
+
+    // Physical atmospheric shell (Bruneton & Neyret 2008) — strictly 0.0 when surfacePressureScale == 0.0.
+    const float atmospherePressureScale = uniforms.atmosphericShellParameters.x;
+    float3 atmosphereTransmittance = float3(1.0, 1.0, 1.0);
+    float3 atmosphereInscatter = float3(0.0, 0.0, 0.0);
+    if (atmospherePressureScale > 0.0 && !diagnosticMap) {
+        const float3 sunDirection = uniforms.spaceSky.sunDirectionAndIrradianceScale.xyz;
+        const float solarLuminosity = uniforms.spaceSky.sunDirectionAndIrradianceScale.w;
+        const float visibleSurfaceMeters = planetCoverage > 0.5 ? (distanceToSurface * metersPerUnit) : -1.0;
+        atmosphereInscatter = evaluateAtmosphericShellRadiance(
+            ray, sunDirection, solarLuminosity, cameraPosition * metersPerUnit,
+            uniforms.atmosphericShellParameters.z, uniforms.atmosphericShellParameters.y,
+            atmospherePressureScale, asin(clamp(uniforms.spaceSky.solarDiscAndEclipseModes.x, 0.0, 1.0)),
+            atmosphereTransmittance, visibleSurfaceMeters);
+    }
+
+    float3 globeColor = float3(0.0);
+    uint locatedRegion = 0u;
+    ThermalGlobeEdgeSample edgeSample;
+    edgeSample.gridDistancePixels = 1.0e6;
+    edgeSample.overlayColor = float3(0.0);
+    edgeSample.overlayCoverage = 0.0;
+    if (planetCoverage > 0.0) {
+        const ThermalGlobeRegionSample sample = regionalMap ? sampleThermalGlobeRegion(normal) : (ThermalGlobeRegionSample)0;
+        locatedRegion = sample.nearestCell;
+        if (showGrid || showEdgeOverlay) {
+            edgeSample = evaluateThermalGlobeEdges(
+                locatedRegion, normal, rightDirectionStep, downDirectionStep, showGrid, showEdgeOverlay);
+        }
+        if (diagnosticMap) {
+            globeColor = regionalMap ? loadGlobeCellVisual(locatedRegion).colorAndScalar.xyz : float3(0.0);
+        } else {
+            const float3 sunDirection = uniforms.spaceSky.eclipseGeometry.sunCenterAndRadius.w > 0.0 ?
+                normalize(uniforms.spaceSky.eclipseGeometry.sunCenterAndRadius.xyz - normal) :
+                uniforms.spaceSky.sunDirectionAndIrradianceScale.xyz;
+            // Strictly matte Lambertian diffuse solar illumination + analytic eclipse shadow (zero Phong specular!).
+            float sunlight = saturate(dot(normal, sunDirection)) * uniforms.spaceSky.sunDirectionAndIrradianceScale.w;
+            if (sunlight > 0.0 && uniforms.spaceSky.solarDiscAndEclipseModes.w > 0.5) {
+                sunlight *= evaluatePlanetSolarVisibility(normal, normal, uniforms.spaceSky.eclipseGeometry);
+            }
+            const float nightAmbient = 0.018;
+            const float reflectedIrradiance = uniforms.mapScaleAndVisibility.w > 0.5 ? 0.52 : (nightAmbient + 1.15 * sunlight);
+            const float3 surfaceRadiance = regionalMap
+                ? evaluateNaturalSurfaceRadiance(sample, reflectedIrradiance)
+                : (input.previewEmissionRadiance + float3(0.32, 0.34, 0.38) * reflectedIrradiance);
+            const float3 planetRadiance = surfaceRadiance * atmosphereTransmittance + atmosphereInscatter;
+            globeColor = applyAgxToneMapping(planetRadiance, exposure);
+        }
+    }
+
+    const float3 foregroundMoonColor = foregroundMoon ? applyAgxToneMapping(moon.radiance, exposure) : float3(0.0);
+    float3 shadedColor;
+    if (planetCoverage >= 1.0) {
+        shadedColor = foregroundMoon ?
+            encodeLinearToSrgb(lerp(diagnosticMap ? decodeSrgbToLinear(globeColor) : globeColor, foregroundMoonColor, moon.coverage)) :
+            (diagnosticMap ? globeColor : encodeLinearToSrgb(globeColor));
+    } else {
+        const float3 skyRadiance = compositeSpaceSky(input.worldRay, rightRayStep, downRayStep, pixelAngle, moon, uniforms.spaceSky);
+        const float3 limbRadiance = skyRadiance * atmosphereTransmittance + atmosphereInscatter;
+        const float3 skyColor = applyAgxToneMapping(limbRadiance, exposure);
+        if (foregroundMoon) {
+            const float3 globeLinear = diagnosticMap ? decodeSrgbToLinear(globeColor) : globeColor;
+            const float3 planetAndMoon = lerp(globeLinear, foregroundMoonColor, moon.coverage);
+            shadedColor = encodeLinearToSrgb(lerp(skyColor, planetAndMoon, planetCoverage));
+        } else {
+            const float3 globeLinear = diagnosticMap ? decodeSrgbToLinear(globeColor) : globeColor;
+            shadedColor = encodeLinearToSrgb(lerp(skyColor, globeLinear, planetCoverage));
+        }
+    }
+
+    const float surfaceOverlayCoverage = foregroundMoon ? planetCoverage * (1.0 - moon.coverage) : planetCoverage;
+    float3 overlaidColor = showGrid ? drawThermalGlobeGrid(shadedColor, edgeSample.gridDistancePixels, surfaceOverlayCoverage) : shadedColor;
+    if (showEdgeOverlay && surfaceOverlayCoverage > 0.0) {
+        overlaidColor = drawThermalGlobeEdgeOverlay(overlaidColor, edgeSample, surfaceOverlayCoverage);
+    }
+    if (showVectorOverlay && surfaceOverlayCoverage > 0.0) {
+        overlaidColor = drawThermalGlobeVectorOverlay(
+            overlaidColor, locatedRegion, normal, rightDirectionStep, downDirectionStep, surfaceOverlayCoverage);
+    }
+    const float3 displayColor = regionalMap ? drawGlobeAxis(overlaidColor, input.clipCoordinates, pixelSize,
+        uniforms.projectedGlobeAxis, planetCoverage, cameraPosition.y, radius) : overlaidColor;
+    return float4(drawGlobeSurfaceLocationArrow(displayColor, normal, rightDirectionStep, downDirectionStep,
+        pixelSize.y, planetCoverage, uniforms.globeMarkerNormalAndDepth, uniforms.globeMarkerHeadingAndProjectionScale), 1.0);
+}

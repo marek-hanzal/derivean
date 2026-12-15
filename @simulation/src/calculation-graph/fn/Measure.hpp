@@ -20,10 +20,6 @@ struct GravityField;
 struct GravityMechanics;
 } // namespace derivean::simulation::gravity
 
-namespace derivean::simulation::hydrostatic {
-struct RadialIteration;
-} // namespace derivean::simulation::hydrostatic
-
 namespace derivean::simulation::thermodynamics {
 struct ComponentLaw;
 struct ThermodynamicState;
@@ -73,9 +69,6 @@ template <Quantity quantity> consteval auto measure() {
     } else if constexpr (quantity == Quantity::gravityMechanics) {
         return Measurement<std::shared_ptr<const gravity::GravityMechanics>>{"m, m/s^2, N, N m, J",
                                                                              Shape::gravityMechanics};
-    } else if constexpr (quantity == Quantity::radialIteration) {
-        return Measurement<std::shared_ptr<const hydrostatic::RadialIteration>>{"kg, m, m^3, Pa, K, J",
-                                                                                Shape::radialIteration};
     } else if constexpr (quantity == Quantity::cancellation) {
         return Measurement<std::stop_token>{"1", Shape::cancellation};
     } else if constexpr (quantity == Quantity::settlement) {

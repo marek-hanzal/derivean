@@ -1,13 +1,14 @@
 #pragma once
-#include "matter/schema/MaterialPointInput.hpp"
-#include "spatial-index/fn/SpatialIndex.hpp"
-#include <vector>
+
+#include "matter/schema/MaterialFields.hpp"
+#include "matter/schema/MatterSnapshot.hpp"
 
 namespace derivean::engine::execution {
+
 template <typename Continuation> struct WorkingState {
-    std::vector<world::MaterialPointInput> points;
-    Continuation continuation;
-    // A spatial projection retains the full immutable view; the point projection uses points.
+    world::MaterialFields fields{};
+    Continuation continuation{};
     world::MatterView matter{};
 };
+
 } // namespace derivean::engine::execution

@@ -1,0 +1,120 @@
+#include "voronoi-sphere/construction/fn/RelaxVoronoiCellDirections.hpp"
+
+#include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
+#include "world-vector/fn/SphericalGeometry.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+namespace derivean::world::voronoiSphere {
+
+namespace {
+
+void buildOrderedCellIncidentTriangles(std::uint32_t totalCellCount, const std::vector<Vector3Double>& cellDirections,
+                                       const std::vector<DelaunayTriangle>& triangles,
+                                       std::vector<std::array<std::uint32_t, 6>>& orderedIncidentTrianglesOut,
+                                       std::vector<std::uint8_t>& incidentTriangleCountsOut) {
+    orderedIncidentTrianglesOut.assign(totalCellCount, std::array<std::uint32_t, 6>{0U, 0U, 0U, 0U, 0U, 0U});
+    incidentTriangleCountsOut.assign(totalCellCount, 0U);
+
+    for (std::uint32_t triangleIndex = 0; triangleIndex < static_cast<std::uint32_t>(triangles.size());
+         ++triangleIndex) {
+        for (const std::uint32_t cellIndex : triangles[triangleIndex].vertexIndices) {
+            const std::uint8_t slot = incidentTriangleCountsOut[cellIndex];
+            if (slot < 6U) {
+                orderedIncidentTrianglesOut[cellIndex][slot] = triangleIndex;
+                incidentTriangleCountsOut[cellIndex] = static_cast<std::uint8_t>(slot + 1U);
+            }
+        }
+    }
+
+    for (std::uint32_t cellIndex = 0; cellIndex < totalCellCount; ++cellIndex) {
+        const std::uint8_t count = incidentTriangleCountsOut[cellIndex];
+        const Vector3Double& cellDirection = cellDirections[cellIndex];
+        Vector3Double eastTangent;
+        Vector3Double northTangent;
+        computeLocalEastNorthTangents(cellDirection, eastTangent, northTangent);
+
+        std::array<std::pair<double, std::uint32_t>, 6> anglePairs{};
+        for (std::uint8_t slot = 0; slot < count; ++slot) {
+            const std::uint32_t triangleIndex = orderedIncidentTrianglesOut[cellIndex][slot];
+            const Vector3Double offset = subtractVectors(triangles[triangleIndex].circumcenterDirection, cellDirection);
+            const double coordinateEast = computeDotProduct(offset, eastTangent);
+            const double coordinateNorth = computeDotProduct(offset, northTangent);
+            anglePairs[slot] = {std::atan2(coordinateNorth, coordinateEast), triangleIndex};
+        }
+        std::sort(anglePairs.begin(), anglePairs.begin() + count, [](const auto& firstPair, const auto& secondPair) {
+            return firstPair.first < secondPair.first;
+        });
+        for (std::uint8_t slot = 0; slot < count; ++slot) {
+            orderedIncidentTrianglesOut[cellIndex][slot] = anglePairs[slot].second;
+        }
+    }
+}
+
+void refreshHierarchyCentroidsBottomUp(VoronoiSphereGrid& grid, std::uint32_t nodeIndex) noexcept {
+    TriangleHierarchyNode& node = grid.hierarchyNodes[nodeIndex];
+    if (node.isLeafNode) {
+        node.centroidDirection = grid.triangles[node.leafTriangleIndex].centroidDirection;
+        return;
+    }
+    Vector3Double accumulatedCentroid{0.0, 0.0, 0.0};
+    for (std::uint32_t childSlot = 0; childSlot < 4U; ++childSlot) {
+        const std::uint32_t childIndex = node.childNodeIndices[childSlot];
+        refreshHierarchyCentroidsBottomUp(grid, childIndex);
+        accumulatedCentroid = addVectors(accumulatedCentroid, grid.hierarchyNodes[childIndex].centroidDirection);
+    }
+    node.centroidDirection = normalizeVector(accumulatedCentroid);
+}
+
+} // namespace
+
+std::vector<std::array<std::uint32_t, 6>> relaxVoronoiCellDirections(VoronoiSphereGrid& grid,
+                                                                     std::uint32_t lloydRelaxationIterations) {
+    std::vector<std::array<std::uint32_t, 6>> orderedIncidentTriangles;
+    buildOrderedCellIncidentTriangles(grid.totalCellCount, grid.cellDirections, grid.triangles,
+                                      orderedIncidentTriangles, grid.cellPolygonVertexCounts);
+
+    // Lloyd centroidal relaxation on S^2 (Du, Gunzburger & Ju 2003).
+    std::vector<Vector3Double> updatedCellDirections(grid.totalCellCount);
+    for (std::uint32_t iterationIndex = 0; iterationIndex < lloydRelaxationIterations; ++iterationIndex) {
+        for (std::uint32_t cellIndex = 0; cellIndex < grid.totalCellCount; ++cellIndex) {
+            const std::uint8_t vertexCount = grid.cellPolygonVertexCounts[cellIndex];
+            const Vector3Double& centerDirection = grid.cellDirections[cellIndex];
+            Vector3Double weightedCentroidSum{0.0, 0.0, 0.0};
+
+            for (std::uint8_t cornerIndex = 0; cornerIndex < vertexCount; ++cornerIndex) {
+                const std::uint8_t nextCornerIndex = static_cast<std::uint8_t>((cornerIndex + 1U) % vertexCount);
+                const Vector3Double& cornerA =
+                    grid.triangles[orderedIncidentTriangles[cellIndex][cornerIndex]].circumcenterDirection;
+                const Vector3Double& cornerB =
+                    grid.triangles[orderedIncidentTriangles[cellIndex][nextCornerIndex]].circumcenterDirection;
+
+                const double subTriangleSolidAngle =
+                    computeSphericalTriangleSolidAngle(centerDirection, cornerA, cornerB);
+                const Vector3Double subTriangleCentroid =
+                    normalizeVector(addVectors(addVectors(centerDirection, cornerA), cornerB));
+                weightedCentroidSum =
+                    addVectors(weightedCentroidSum, scaleVector(subTriangleCentroid, subTriangleSolidAngle));
+            }
+            updatedCellDirections[cellIndex] = normalizeVector(weightedCentroidSum);
+        }
+        grid.cellDirections.swap(updatedCellDirections);
+
+        for (DelaunayTriangle& triangle : grid.triangles) {
+            const Vector3Double& vertex0 = grid.cellDirections[triangle.vertexIndices[0]];
+            const Vector3Double& vertex1 = grid.cellDirections[triangle.vertexIndices[1]];
+            const Vector3Double& vertex2 = grid.cellDirections[triangle.vertexIndices[2]];
+            triangle.circumcenterDirection = computeSphericalCircumcenter(vertex0, vertex1, vertex2);
+            triangle.centroidDirection = normalizeVector(addVectors(addVectors(vertex0, vertex1), vertex2));
+        }
+    }
+
+    for (const std::uint32_t rootNodeIndex : grid.rootHierarchyNodeIndices) {
+        refreshHierarchyCentroidsBottomUp(grid, rootNodeIndex);
+    }
+    return orderedIncidentTriangles;
+}
+
+} // namespace derivean::world::voronoiSphere

@@ -15,9 +15,16 @@ namespace {
 constexpr int earliestMillennium = -40'000;
 constexpr int latestMillennium = 20'000;
 constexpr int guardRows = 4;
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wc23-extensions"
+#endif
 constexpr unsigned char samples[] = {
 #embed "../../../assets/EarthOrbitLa2004.bin"
 };
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
 using Sample = std::array<double, 3>;
 static_assert(std::endian::native == std::endian::little && sizeof(Sample) == 24);
 static_assert(sizeof(samples) == (latestMillennium - earliestMillennium + 1 + 2 * guardRows) * sizeof(Sample));

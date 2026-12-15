@@ -87,6 +87,14 @@ bool normalize(const json& property, json& value) {
     if (type == "string" && !property.contains("enum")) {
         return value.is_string();
     }
+    if (type == "integer" && !property.contains("enum")) {
+        if (!value.is_number_integer() && !value.is_number_unsigned()) {
+            return false;
+        }
+        const auto numeric = value.get<std::int64_t>();
+        return (!property.contains("minimum") || numeric >= property.at("minimum").get<std::int64_t>()) &&
+               (!property.contains("maximum") || numeric <= property.at("maximum").get<std::int64_t>());
+    }
     if ((type == "integer" && value.is_number_unsigned()) || (type == "string" && value.is_string())) {
         const auto& allowed = property.at("enum");
         return std::ranges::find(allowed, value) != allowed.end();

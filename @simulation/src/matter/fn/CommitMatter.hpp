@@ -1,9 +1,14 @@
 #pragma once
-#include "spatial-index/fn/SpatialIndex.hpp"
+
+#include "matter/fn/MaterialFields.hpp"
+
+#include <expected>
+#include <string>
 
 namespace derivean::simulation {
-// Called by the simulation owner. Readers keep the immutable view they acquired at the last handoff.
+
+// Commits a validated Voronoi-column material inventory with a monotonically increasing revision.
 [[nodiscard]] std::expected<void, std::string> commitMatter(world::MatterView& current,
-                                                            std::span<const world::MaterialPointInput> input,
-                                                            world::SpatialLayout layout);
+                                                            world::MaterialFields candidate);
+
 } // namespace derivean::simulation

@@ -1,185 +1,231 @@
 #include "ui/planet/fn/Inspector.hpp"
-#include "matter-query/fn/ReadMatter.hpp"
+
 #include "matter/fn/MaterialFields.hpp"
+#include "planet-run/fn/AgeYears.hpp"
+#include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/planet/fn/InspectionRows.hpp"
-#include "ui/planet/fn/LocalTerrainPresentation.hpp"
-#include "ui/planet/fn/MotionReadings.hpp"
-#include "voxel-grid/constant/VoxelScale.hpp"
+#include "ui/planet/fn/PlanetForm.hpp"
+
+#include <array>
+#include <cmath>
 #include <format>
-#include <numbers>
+#include <string>
 
 namespace derivean::application::ui {
 namespace {
-std::string massShare(double part, double total) {
-    if (total <= 0) {
-        return "Unavailable";
-    }
-    const double percent = 100 * part / total;
-    return percent != 0 && percent < 0.0001 ? std::format("{:.4g} %", percent) : std::format("{:.5f} %", percent);
+
+using engine::planetRun::Phase;
+using engine::planetView::Layer;
+
+constexpr std::array<Layer, 7> orderedLayers{{
+    Layer::natural,
+    Layer::temperature,
+    Layer::iron,
+    Layer::pressure,
+    Layer::density,
+    Layer::liquid,
+    Layer::gravity,
+}};
+
+constexpr std::array<const char*, 7> layerButtonIds{{
+    "natural",
+    "temperature",
+    "iron",
+    "pressure",
+    "density",
+    "liquid",
+    "gravity",
+}};
+
+std::string formatPercent(double fraction) {
+    return std::format("{:.2f}%", std::clamp(fraction, 0.0, 1.0) * 100.0);
 }
 
-std::string materialReport(const engine::planetView::Reading& reading) {
-    if (!reading.material) {
-        return group("Vacuum", "<div class='note'>No matter here. Depth and material properties do not apply.</div>");
-    }
-    if (!reading.state) {
-        return group("Matter", "<div class='note'>Material state unavailable.</div>");
-    }
-    const auto& state = *reading.state;
-    const auto& material = *reading.material;
-    auto values = row("Sample volume", std::format("{:.6g} m³", material.volumeCubicMeters));
-    values += row("Temperature", std::format("{:.8g} K", state.temperatureKelvin));
-    values += row("Pressure", std::format("{:.8g} Pa", state.pressurePascals));
-    values += row("Density", std::format("{:.8g} kg/m³", state.densityKilogramsPerCubicMeter));
-    values += row("Magnitude of volume mean gravity",
-                  reading.meanGravityMetersPerSecondSquared
-                      ? std::format("{:.7g} m/s²", *reading.meanGravityMetersPerSecondSquared)
-                      : "Unavailable");
-    std::string composition;
-    std::string phases;
-    for (const auto& component : world::pointComponents(*reading.reference.fields, material.point)) {
-        composition += row(componentName(component.component), massShare(component.kilograms, material.massKilograms));
-    }
-    for (const auto& component : state.components) {
-        const auto name = componentName(component.component);
-        phases += row(name + " solid", massShare(component.solidMassKilograms, material.massKilograms));
-        phases += row(name + " liquid", massShare(component.liquidMassKilograms, material.massKilograms));
-    }
-    if (reading.liquidMassPercent) {
-        phases += row("Total liquid", massShare(*reading.liquidMassPercent, 100));
-    }
-    return group(std::format("Material volume {}", material.point), values) +
-           group("Composition · % of volume mass", composition.empty() ? "Unavailable" : composition) +
-           group("Phases · % of volume mass", phases.empty() ? "Unavailable" : phases);
-}
-
-std::string positionRows(world::Vector3Double position) {
-    auto values = row("X", std::format("{:.10g} m", position.coordinateX));
-    values += row("Y", std::format("{:.10g} m", position.coordinateY));
-    values += row("Z", std::format("{:.10g} m", position.coordinateZ));
-    return values;
-}
-
-std::string positionReport(const engine::planetView::Reading& reading,
-                           std::string_view heading = "Fixed position · planet axes") {
-    auto values = positionRows(reading.positionMeters);
-    values += row("Signed height", std::format("{:+.8g} m", reading.signedHeightMeters));
-    values += row("Depth below surface", reading.depthMeters ? std::format("{:.8g} m", *reading.depthMeters) : "—");
-    values += row("Gravity at point", std::format("{:.7g} m/s²", reading.gravityMetersPerSecondSquared));
-    values += row("Reference radius", std::format("{:.10g} m", reading.reference.radiusMeters));
-    values += "<div class='note'>Height is zero on the equal-volume sphere around the center of mass. Depth starts at "
-              "exposed matter.</div>";
-    return group(heading, values);
-}
-
-std::string localTerrainReport(const LocalTerrainFrame& terrain) {
-    auto values = row("Voxel edge", std::format("{:g} m", engine::voxelGrid::VoxelEdgeMeters));
-    if (terrain.phase != LocalTerrainPhase::ready) {
-        values += "<div class='note'>" + localTerrainStatus(terrain) + "</div>";
-        if (!terrain.error.empty()) {
-            values += "<div class='note'>" + Rml::StringUtilities::EncodeRml(terrain.error) + "</div>";
-        }
-    }
-    if (!terrain.selection) {
-        if (terrain.phase == LocalTerrainPhase::ready) {
-            values += "<div class='note'>Click a voxel face to inspect it.</div>";
-        }
-        return group("Local terrain", values);
-    }
-
-    const auto& selection = *terrain.selection;
-    const auto& voxel = selection.voxel;
-    values += row("Selected voxel", std::format("{}, {}, {}", voxel.coordinateX, voxel.coordinateY, voxel.coordinateZ));
-    values += row("Support", selection.hasVerifiedSupport ? "Verified" : "Unverified");
-    auto report = group("Local terrain", values);
-    if (terrain.reading) {
-        report += positionReport(*terrain.reading, "Physical reading at selected face");
-        report += materialReport(*terrain.reading);
-    } else {
-        report += group("Position at selected face", positionRows(selection.positionMeters) +
-                                                         "<div class='note'>Physical reading unavailable.</div>");
-    }
-    return report;
-}
-
-std::string neighborhoodReport(const engine::planetView::NeighborhoodReading& reading) {
-    const auto& volume = reading.volume;
-    const auto heading = std::format("{:g} km cube around point", 2 * reading.halfWidthMeters / 1000);
-    if (volume.contributions.empty()) {
-        return group(heading, "<div class='note'>Vacuum throughout the cube.</div>");
-    }
-    const auto quantity = [](std::optional<double> value, std::string_view unit) {
-        return value ? std::format("{:.7g} {}", *value, unit) : "Unavailable";
-    };
-    const double mass = world::totalMassKilograms(volume);
-    auto values = row("Occupied share", massShare(volume.occupiedCubicMeters, volume.queryCubicMeters));
-    values += row("Volumes intersected", std::to_string(volume.contributions.size()));
-    values += row("Mass", std::format("{:.7g} kg", mass));
-    values += row("Internal energy", std::format("{:.7g} J", volume.internalEnergyJoules));
-    values += row("Density of matter", quantity(world::occupiedMeanDensityKilogramsPerCubicMeter(volume), "kg/m³"));
-    values += row("Temperature · by mass", quantity(reading.massWeightedTemperatureKelvin, "K"));
-    values += row("Pressure · by occupied volume", quantity(reading.occupiedVolumeWeightedPressurePascals, "Pa"));
-    for (const auto& component : volume.components) {
-        values += row(componentName(component.component) + " · by mass", massShare(component.kilograms, mass));
-    }
-    values +=
-        row("Liquid · by mass", reading.liquidMassPercent ? massShare(*reading.liquidMassPercent, 100) : "Unavailable");
-    return group(heading, values);
-}
 } // namespace
+
+const char* phaseLabel(const engine::planetRun::Status& status) noexcept {
+    switch (status.phase) {
+    case Phase::empty:
+        return "No planet";
+    case Phase::initializing:
+        return "Initializing";
+    case Phase::running:
+        return "Running";
+    case Phase::pauseRequested:
+        return "Pausing";
+    case Phase::paused:
+        return status.snapshot && status.snapshot->sample->time.mode == simulation::time::TimeMode::DayTime ? "Day Time"
+                                                                                                            : "Paused";
+    case Phase::failed:
+        return "Stopped";
+    }
+    return "Paused";
+}
+
+void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame) {
+    const auto& status = frame.status;
+    const bool available = status.snapshot != nullptr;
+    const bool running = status.phase == Phase::running || status.phase == Phase::initializing;
+    const bool paused = status.phase == Phase::paused || status.phase == Phase::failed;
+    const bool dayTime = available && status.snapshot->sample->time.mode == simulation::time::TimeMode::DayTime;
+    const bool atDeepEnd =
+        available && !dayTime && status.snapshot->sample->time.step == status.configuration.stepCount;
+
+    label(document, "phase", phaseLabel(status));
+    if (available) {
+        const auto& time = status.snapshot->sample->time;
+        label(document, "step", std::format("Step {} / {}", time.step, time.stepCount));
+        label(document, "age", ageLabel(engine::planetRun::ageYears(time)));
+        label(document, "goal", dayTime ? "Day Time" : std::format("Target {}", status.targetStep));
+        element(document, "elapsed").SetProperty("width", percentage(time.step, time.stepCount));
+    } else {
+        label(document, "step", "");
+        label(document, "age", "");
+        label(document, "goal", "");
+        element(document, "elapsed").SetProperty("width", "0%");
+    }
+
+    const bool deepAdvanceReady = available && paused && !dayTime && !atDeepEnd;
+    show(document, "one", !dayTime);
+    show(document, "two", !dayTime);
+    show(document, "five", !dayTime);
+    element(document, "one").SetClass("inactive", !deepAdvanceReady);
+    element(document, "two").SetClass("inactive", !deepAdvanceReady);
+    element(document, "five").SetClass("inactive", !deepAdvanceReady);
+
+    const bool canResume = available && paused && !dayTime && status.snapshot->sample->time.step < status.targetStep;
+    show(document, "playback", running || canResume);
+    label(document, "playback", running ? "Pause" : "Resume");
+
+    show(document, "enterDayTime", atDeepEnd && paused);
+    show(document, "oneSecond", dayTime && paused);
+    show(document, "targetControls", available && !dayTime);
+    label(document, "hint", dayTime ? "Day Time active." : "");
+}
+
+void displayScale(Rml::ElementDocument& document, const PlanetFrame& frame) {
+    const auto* layer = frame.surfaceMap ? render::world::selectPlanetSurfaceMapLayer(
+                                               *frame.surfaceMap, engine::planetView::toOverlayMode(frame.view.layer))
+                                         : nullptr;
+    show(document, "legend", layer != nullptr);
+    if (!layer) {
+        return;
+    }
+    const std::string title = layer->unit.empty() ? layer->label : std::format("{} ({})", layer->label, layer->unit);
+    label(document, "legendTitle", title);
+    label(document, "low", std::format("{:.4g}", layer->minimumValue));
+    label(document, "middle", std::format("{:.4g}", 0.5 * (layer->minimumValue + layer->maximumValue)));
+    label(document, "high", std::format("{:.4g}", layer->maximumValue));
+
+    std::string selectedValue;
+    if (frame.selection && frame.selection->occupied) {
+        const auto& reading = *frame.selection;
+        switch (frame.view.layer) {
+        case Layer::temperature:
+            selectedValue = std::format("Selected: {:.1f} K", reading.temperatureKelvin);
+            break;
+        case Layer::iron:
+            selectedValue = std::format("Selected: {}", formatPercent(reading.ironMassFraction));
+            break;
+        case Layer::pressure:
+            selectedValue = std::format("Selected: {:.3g} GPa", reading.pressurePascals * 1.0e-9);
+            break;
+        case Layer::density:
+            selectedValue = std::format("Selected: {:.1f} kg/m³", reading.densityKilogramsPerCubicMeter);
+            break;
+        case Layer::liquid:
+            selectedValue = std::format("Selected: {}", formatPercent(reading.liquidMassFraction));
+            break;
+        case Layer::gravity:
+            selectedValue = std::format("Selected: {:.3f} m/s²", reading.gravityMetersPerSecondSquared);
+            break;
+        case Layer::natural:
+            break;
+        }
+    }
+    label(document, "layerValue", selectedValue);
+
+    std::string swatches;
+    constexpr int swatchCount = 16;
+    const auto& colors = layer->colorsAndScalars;
+    for (int index = 0; index < swatchCount && !colors.empty(); ++index) {
+        const float fraction = static_cast<float>(index) / static_cast<float>(swatchCount - 1);
+        const auto sampleColor = [&](double f) {
+            const double clamped = std::clamp(f, 0.0, 1.0);
+            const auto r = static_cast<int>(std::lround(std::clamp(clamped * 240.0 + 15.0, 0.0, 255.0)));
+            const auto g = static_cast<int>(
+                std::lround(std::clamp((1.0 - std::abs(clamped - 0.5) * 1.8) * 180.0 + 30.0, 0.0, 255.0)));
+            const auto b = static_cast<int>(std::lround(std::clamp((1.0 - clamped) * 190.0 + 40.0, 0.0, 255.0)));
+            return std::format("<div style='background-color: rgb({},{},{});'></div>", r, g, b);
+        };
+        swatches += sampleColor(fraction);
+    }
+    markup(document, "colors", swatches);
+}
 
 void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, bool interactive) {
     const auto& snapshot = *frame.status.snapshot;
     const auto& fields = *snapshot.sample->matter->fields;
-    const bool localTerrain = frame.localTerrain != nullptr;
-    const bool section = !localTerrain && frame.view.section.has_value();
-    show(document, "surfaceControls", interactive && !localTerrain);
-    show(document, "sectionControls", interactive && section);
-    show(document, "depthControls", interactive && section && frame.selection.has_value());
-    element(document, "surface").SetClass("chosen", !section);
-    element(document, "section").SetClass("chosen", section);
-    if (section) {
-        label(document, "angle", std::format("{:.1f}°", frame.view.section->angleRadians * 180 / std::numbers::pi));
-        for (std::size_t index = 0; index < layers.size(); ++index) {
-            element(document, layerControls[index]).SetClass("chosen", frame.view.layer == layers[index]);
-        }
+
+    show(document, "surfaceControls", interactive);
+    show(document, "layerControls", interactive);
+    show(document, "depthControls", interactive && frame.selection.has_value());
+    element(document, "globeMode").SetClass("chosen", !frame.view.flatMap);
+    element(document, "mapMode").SetClass("chosen", frame.view.flatMap);
+    for (std::size_t index = 0U; index < orderedLayers.size(); ++index) {
+        element(document, layerButtonIds[index]).SetClass("chosen", frame.view.layer == orderedLayers[index]);
     }
+
     std::string report;
-    if (localTerrain) {
-        report = localTerrainReport(*frame.localTerrain);
-    } else if (frame.selection) {
-        report = motionReport(*frame.selection);
-        if (frame.view.selection) {
-            report += materialTravel(*frame.view.selection, *frame.selection);
-        }
-        report += positionReport(*frame.selection) + materialReport(*frame.selection);
-    } else {
-        report = interactive
-                     ? "<div class='note'>Click the planet to inspect a fixed position. Drag to see the far side.</div>"
-                     : "<div class='note'>No position selected.</div>";
-    }
     if (frame.selection) {
-        for (const auto& neighborhood : frame.selection->neighborhoods) {
-            report += neighborhoodReport(neighborhood);
+        const auto& reading = *frame.selection;
+        std::string locationRows;
+        locationRows += row("Latitude / Longitude",
+                            std::format("{:.2f}° / {:.2f}°", reading.latitudeDegrees, reading.longitudeDegrees));
+        locationRows += row("Region", reading.isCentralCore ? "Central inner core"
+                                                            : std::format("Column {} · Layer {}", reading.columnIndex,
+                                                                          reading.layerIndex));
+        locationRows += row("Radius", std::format("{:.3f} km", reading.radiusMeters * 1.0e-3));
+        locationRows += row("Depth", std::format("{:.3f} km", reading.depthBelowSurfaceMeters * 1.0e-3));
+        locationRows += row("Gravity", std::format("{:.3f} m/s²", reading.gravityMetersPerSecondSquared));
+        report += group("Location", locationRows);
+
+        if (reading.occupied) {
+            std::string materialRows;
+            materialRows += row("Temperature", std::format("{:.1f} K", reading.temperatureKelvin));
+            materialRows += row("Pressure", std::format("{:.3f} GPa", reading.pressurePascals * 1.0e-9));
+            materialRows += row("Density", std::format("{:.1f} kg/m³", reading.densityKilogramsPerCubicMeter));
+            materialRows += row("Liquid melt", formatPercent(reading.liquidMassFraction));
+            for (const auto& component : reading.components) {
+                const double mass = component.solidMassKilograms + component.liquidMassKilograms;
+                materialRows += row(componentName(component.component),
+                                    reading.massKilograms > 0.0 ? formatPercent(mass / reading.massKilograms) : "0%");
+            }
+            report += group("Material", materialRows);
+        } else {
+            report += group("Material", "<div class='note'>Vacuum outside the planetary surface.</div>");
         }
-        if (frame.neighborhoodError) {
-            report +=
-                group("Neighborhoods unavailable",
-                      "<div class='note'>" + Rml::StringUtilities::EncodeRml(*frame.neighborhoodError) + "</div>");
-        }
+    } else {
+        report = interactive ? "<div class='note'>Click the planet to inspect any Voronoi column. Drag to orbit.</div>"
+                             : "<div class='note'>No column selected.</div>";
     }
     markup(document, "readings", report);
-    auto planetDetails = row("Seed", std::to_string(frame.status.configuration.seed)) +
-                         row("Mixing amplitude", std::format("{}", frame.status.configuration.mixingAmplitude)) +
-                         row("Initial volumes", std::to_string(snapshot.initialPointCount)) +
-                         row("Active volumes", std::to_string(fields.extents.size())) +
-                         row("Run", std::to_string(frame.status.runIdentity)) +
-                         row("Revision", std::to_string(fields.revision));
+
+    const std::uint32_t columnCount = fields.grid ? fields.grid->totalCellCount : 0U;
+    std::string planetDetails =
+        row("Seed", std::to_string(frame.status.configuration.seed)) +
+        row("Voronoi columns", std::to_string(columnCount)) +
+        row("Radial shells", std::format("{} + core ({} cells)", fields.radialLayerCount, world::cellCount(fields))) +
+        row("Mean radius", std::format("{:.2f} km", snapshot.reference.meanSurfaceRadiusMeters * 1.0e-3)) +
+        row("Mixing amplitude", std::format("{:g}", frame.status.configuration.mixingAmplitude)) +
+        row("Run / Revision", std::format("{} · {}", frame.status.runIdentity, fields.revision));
     if (frame.status.origin) {
-        const auto& origin = *frame.status.origin;
-        planetDetails += row("Loaded from", std::format("Run {} · Revision {}", origin.runIdentity, origin.revision));
+        planetDetails += row("Loaded from", std::format("Run {} · Rev {}", frame.status.origin->runIdentity,
+                                                        frame.status.origin->revision));
     }
     markup(document, "runDetails", group("Planet", planetDetails));
 }
+
 } // namespace derivean::application::ui

@@ -1,22 +1,20 @@
 #pragma once
-#include "planet-archive/schema/Archive.hpp"
-#include "planet-archive/schema/MaterialCounts.hpp"
+
+#include "matter/schema/MaterialFields.hpp"
+
+#include <cstddef>
 #include <expected>
+#include <memory>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace derivean::engine::planetArchive {
 
-constexpr std::size_t pointRecordBytes = 140;
-constexpr std::size_t componentRecordBytes = 12;
+[[nodiscard]] std::expected<void, std::string> appendArchiveMatter(std::vector<std::byte>& bytes,
+                                                                   const world::MaterialFields& fields);
 
-[[nodiscard]] std::expected<MaterialCounts, std::string> validateArchiveMatter(const Archive& archive);
-// The caller has validated the material columns and table sizes with validateArchiveMatter.
-void appendArchiveMatter(std::vector<std::byte>& bytes, const world::MaterialFields& matter,
-                         std::span<const std::size_t> layerByPoint);
-// The caller has verified the full length of all tables against the declared counts.
-[[nodiscard]] std::expected<void, std::string> takeArchiveMatter(std::span<const std::byte>& bytes,
-                                                                 std::uint64_t revision, MaterialCounts counts,
-                                                                 Archive& archive);
+[[nodiscard]] std::expected<std::shared_ptr<const world::MaterialFields>, std::string> takeArchiveMatter(
+    std::span<const std::byte>& bytes);
 
 } // namespace derivean::engine::planetArchive

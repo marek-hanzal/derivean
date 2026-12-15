@@ -23,30 +23,20 @@
             <div id="status">No planet available</div>
             <div id="reason" class="note"></div>
         </div>
-        <div id="crosshair">
-            <div id="sightLeft"></div><div id="sightRight"></div>
-            <div id="sightTop"></div><div id="sightBottom"></div>
-        </div>
-        <div id="mapOverlay">
-            <div id="observer"><div id="observerRing"></div><div id="heading"></div></div>
-            <div id="mapStatus" class="caption"></div>
-        </div>
         <div id="navigation" class="line">
-            <button id="enterFlight" class="single primary">Fly [F]</button>
             <button id="zoomOut">−</button><button id="zoomIn">+</button>
             <button id="resetView" class="quiet">Reset</button>
             <button id="daylight" class="quiet">Daylight</button>
-            <button id="localTerrain" class="quiet">Local terrain [V]</button>
-            <button id="flyHere" class="primary">Fly here</button>
+            <button id="flatMap" class="quiet">Flat map [Tab]</button>
+            <button id="grid" class="quiet">Grid [G]</button>
+            <button id="localTerrain" class="quiet">Surface [V]</button>
         </div>
         <div id="legend">
             <div id="legendTitle" class="caption"></div>
             <div id="layerValue" class="number"></div>
-            <div id="layerVector" class="number"></div>
             <div id="colors" class="line"></div>
             <div class="split number"><div id="low"></div><div id="middle"></div><div id="high"></div></div>
         </div>
-        <div id="localTerrainStatus" class="caption"></div>
         <div id="feedback"></div>
     </div>
 
@@ -54,28 +44,25 @@
         <div id="inspection">
             <div class="eyebrow">INSPECTOR</div>
             <div id="surfaceControls" class="line pair">
-                <button id="surface">Surface</button><button id="section">Section</button>
+                <button id="globeMode">Globe</button><button id="mapMode">Flat map</button>
             </div>
-            <div id="sectionControls">
-                <div class="split">
-                    <button id="turnLeft">−15°</button><div id="angle" class="number"></div><button id="turnRight">+15°</button>
-                </div>
+            <div id="layerControls">
                 <div class="line layers">
-                    <button id="iron">Iron</button><button id="temperature">Temperature</button>
-                    <button id="pressure">Pressure</button><button id="density">Density</button>
-                    <button id="liquid">Liquid</button><button id="gravity">Mean gravity</button>
-                    <button id="speed">Speed</button>
+                    <button id="natural">Natural</button><button id="temperature">Temperature</button>
+                    <button id="iron">Iron</button><button id="pressure">Pressure</button>
+                    <button id="density">Density</button><button id="liquid">Liquid</button>
+                    <button id="gravity">Gravity</button>
                 </div>
             </div>
             <div id="depthControls">
                 <div class="caption">Depth below the surface (m)</div>
                 <div class="line"><input id="depth" type="text"/><button id="applyDepth">Set</button></div>
-                <div class="line pair"><button id="top">Top</button><button id="center">Center</button></div>
+                <div class="line pair"><button id="top">Surface</button><button id="center">Core</button></div>
             </div>
             <div id="readings"></div>
             <div class="group">
                 <div class="caption">Processes</div>
-                <div class="note">Thermodynamics and self-gravity active. Deep Time v6 foundation.</div>
+                <div class="note">Universal EOS, self-gravity and SCVT Voronoi radial columns active.</div>
             </div>
             <div id="runDetails"></div>
         </div>
@@ -142,11 +129,11 @@
                     <div class="note">Repeat a seed to revisit its starting conditions.</div>
                 </div>
                 <div class="field">
-                    <div>Initial volumes</div>
+                    <div>Voronoi columns</div>
                     <div id="resolution" class="line">
-                        <button id="coarse">200</button><button id="standard">800</button><button id="fine">3 200</button>
+                        <button id="coarse">642</button><button id="standard">2 562</button><button id="fine">10 242</button>
                     </div>
-                    <div class="note">Material resolution across four shells.</div>
+                    <div class="note">Spherical Voronoi columns × 8 radial shells + inner core.</div>
                 </div>
             </div>
             <div class="formRow split">
@@ -165,7 +152,7 @@
                 <div class="field">
                     <label for="mixingAmplitude">Mixing amplitude</label>
                     <input id="mixingAmplitude" type="text"/>
-                    <div class="note">Choose 0 for an unmixed planet. Range 0 to 1.</div>
+                    <div class="note">Choose 0 for a spherically symmetric planet. Range 0 to 1.</div>
                 </div>
             </div>
             <div id="confirmation" class="split">
@@ -177,60 +164,33 @@
             </div>
         </div>
     </div>
-    <div id="launch">
-        <div class="eyebrow">DeRivean</div>
-        <div id="launchStatus">Building planet…</div>
-        <div id="launchTip" class="note">Mouse to look · WASD to fly · Space / Ctrl to rise and descend</div>
-    </div>
+
     <div id="shade"></div>
     <div id="guide" class="panel">
-        <div class="split"><div class="eyebrow">CONTROLS</div><button id="closeHelp">Close</button></div>
-        <div class="group">
-            <div class="eyebrow">FLIGHT</div>
-            <div class="split"><div>Fly from globe</div><span>F</span></div>
-            <div class="split"><div>Look around</div><span>Mouse</span></div>
-            <div class="split"><div>Move</div><span>W A S D</span></div>
-            <div class="split"><div>Rise / descend</div><span>Space / Ctrl</span></div>
-            <div class="split"><div>Change speed</div><span>Wheel</span></div>
-            <div class="split"><div>Fly faster</div><span>Hold Shift</span></div>
-            <div class="split"><div>Fly to crosshair</div><span>Shift + Left click</span></div>
-            <div class="split"><div>Open map / return</div><span>Tab</span></div>
-            <div class="split"><div>Inspector</div><span>I</span></div>
-            <div class="split"><div>Close panel / leave flight</div><span>Esc</span></div>
+        <div class="split">
+            <div class="eyebrow">CONTROLS</div>
+            <button id="closeHelp" class="quiet">Close</button>
         </div>
         <div class="group">
-            <div class="eyebrow">PLANET</div>
+            <div class="eyebrow">ORBITAL VIEW</div>
+            <div class="split"><div>Select a Voronoi column</div><span>Click</span></div>
+            <div class="split"><div>Rotate globe / pan map</div><span>Drag / Arrows</span></div>
+            <div class="split"><div>Zoom</div><span>Wheel / + −</span></div>
+            <div class="split"><div>Toggle 2:1 flat map</div><span>Tab</span></div>
+            <div class="split"><div>Toggle Voronoi grid</div><span>G</span></div>
+            <div class="split"><div>Next diagnostic layer</div><span>L</span></div>
+            <div class="split"><div>Toggle daylight</div><span>D</span></div>
+            <div class="split"><div>Reset camera</div><span>R</span></div>
+            <div class="split"><div>Inspector</div><span>I</span></div>
+        </div>
+        <div class="group">
+            <div class="eyebrow">PLANET &amp; TIME</div>
             <div class="split"><div>New planet</div><span>N</span></div>
             <div class="split"><div>Save planet</div><span>F5</span></div>
             <div class="split"><div>Load planet</div><span>F9</span></div>
-            <div class="note">Saving replaces the previous save. Loading opens it paused from the main screen or during play.</div>
-            <div class="split"><div>Select a place</div><span>Click</span></div>
-            <div class="split"><div>Rotate</div><span>Drag / Arrows</span></div>
-            <div class="split"><div>Zoom</div><span>Wheel / + −</span></div>
-            <div class="split"><div>Daylight</div><span>D</span></div>
-            <div class="split"><div>Reset camera</div><span>R</span></div>
-        </div>
-        <div class="group">
-            <div class="split"><div>Local terrain</div><span>V</span></div>
-            <div class="note">The turquoise ring shows your location. Its arrow shows your heading. The white ring marks the inspected site. Selecting a site leaves your camera in place.</div>
-            <div class="split"><div>Pan local terrain</div><span>Shift + Drag / Arrows</span></div>
-            <div class="split"><div>Return to globe or section</div><span>Esc / V</span></div>
-            <div class="note">Select a place, then press V. Drag to orbit and view the terrain from the side. Zoom in to see individual 0.125 m voxels. Click a face to select it.</div>
-        </div>
-        <div class="group">
-            <div class="split"><div>Surface / section</div><span>S</span></div>
-            <div class="split"><div>Turn section</div><span>Left / Right</span></div>
-            <div class="split"><div>Next layer</div><span>L</span></div>
-            <div class="note">Click a place, then press S to cut through it. Set the depth in meters or jump to the center.</div>
-        </div>
-        <div class="group">
             <div class="split"><div>Advance steps</div><span>1 / 2 / 5</span></div>
-            <div class="split"><div>Pause / resume on globe</div><span>Space</span></div>
-            <div class="split"><div>Enter a target</div><span>G</span></div>
-            <div class="split"><div>Apply</div><span>Enter</span></div>
-            <div class="split"><div>Next control while editing</div><span>Tab</span></div>
+            <div class="split"><div>Pause / resume</div><span>Space</span></div>
             <div class="split"><div>Help</div><span>F1</span></div>
-            <div class="split"><div>Scroll panel</div><span>PgUp / PgDn</span></div>
             <div class="split"><div>Back / Quit</div><span>Esc</span></div>
         </div>
     </div>

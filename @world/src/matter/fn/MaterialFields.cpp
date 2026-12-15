@@ -1,148 +1,267 @@
+// Cohesive Voronoi radial-column MaterialFields geometry, snapshot builder, and O(log N) point/ray queries (267 lines).
 #include "matter/fn/MaterialFields.hpp"
-#include "material-geometry/fn/VolumeGeometry.hpp"
-#include "material-geometry/schema/MaterialVolume.hpp"
-#include "matter-field/fn/MaterialFieldAssembly.hpp"
-#include "matter-field/schema/MaterialFieldGradient.hpp"
-#include "matter-field/schema/MaterialFieldGradientRange.hpp"
-#include "matter/fn/MaterialTotals.hpp"
-#include "matter/schema/ComponentMass.hpp"
-#include "matter/schema/MaterialFields.hpp"
-#include "matter/schema/MaterialPointInput.hpp"
-#include "matter/schema/PointProperties.hpp"
-#include "world-vector/fn/Vector3DoubleOperations.hpp"
-#include "world-vector/schema/Vector3Double.hpp"
+
+#include "matter/fn/ColumnGeometry.hpp"
+#include "sphere-bvh/fn/BuildSphereBvh.hpp"
+#include "sphere-bvh/fn/QuerySphereBvh.hpp"
+#include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
+#include "world-vector/fn/SphericalGeometry.hpp"
+
 #include <algorithm>
-#include <array>
 #include <cmath>
-#include <cstddef>
-#include <cstdint>
-#include <expected>
 #include <limits>
-#include <memory>
-#include <span>
-#include <string>
+#include <numbers>
+#include <utility>
 
 namespace derivean::world {
 
-std::span<const ComponentMass> pointComponents(const MaterialFields& fields, std::size_t point) {
-    const auto offset = fields.componentOffsets.at(point);
-    return std::span(fields.components).subspan(offset, fields.componentOffsets.at(point + 1) - offset);
-}
-
-PointProperties pointProperties(const MaterialFields& fields, std::uint32_t point) {
-    const double mass = componentMassKilograms(pointComponents(fields, point));
-    const double volume = materialVolumeCubicMeters(fields.extents.at(point));
-    const auto momentum = fields.momentumKilogramMetersPerSecond.at(point);
-    return {point,
-            volume,
-            mass,
-            mass / volume,
-            {momentum.coordinateX / mass, momentum.coordinateY / mass, momentum.coordinateZ / mass}};
-}
-
-std::size_t materialStorageBytes(const MaterialFields& fields) {
-    return sizeof(fields) + fields.extents.capacity() * sizeof(MaterialVolume) +
-           fields.componentOffsets.capacity() * sizeof(std::size_t) +
-           fields.components.capacity() * sizeof(ComponentMass) +
-           fields.internalEnergyJoules.capacity() * sizeof(double) +
-           fields.momentumKilogramMetersPerSecond.capacity() * sizeof(Vector3Double) +
-           fields.fieldGradientRanges.capacity() * sizeof(MaterialFieldGradientRange) +
-           fields.fieldGradients.capacity() * sizeof(MaterialFieldGradient);
-}
-
-std::size_t fieldPayloadBytes(const MaterialFields& fields) {
-    return fields.extents.size() * sizeof(MaterialVolume) + fields.componentOffsets.size() * sizeof(std::size_t) +
-           fields.components.size() * sizeof(ComponentMass) + fields.internalEnergyJoules.size() * sizeof(double) +
-           fields.momentumKilogramMetersPerSecond.size() * sizeof(Vector3Double) +
-           fields.fieldGradientRanges.size() * sizeof(MaterialFieldGradientRange) +
-           fields.fieldGradients.size() * sizeof(MaterialFieldGradient);
-}
-
 namespace {
-std::string validateMaterialPoint(const MaterialFields& fields, std::uint32_t point) {
-    const auto& extent = fields.extents[point];
-    const auto momentum = fields.momentumKilogramMetersPerSecond[point];
-    for (const auto& corner : extent.cornersMeters) {
-        if (!finitePosition(corner)) {
-            return "non-finite corner in meters";
+
+[[nodiscard]] SurfaceReference computeSurfaceReference(const MaterialFields& fields) noexcept {
+    SurfaceReference reference{};
+    const auto& grid = *fields.grid;
+    const std::size_t columnCount = fields.surfaceRadiusMeters.size();
+    if (columnCount == 0U) {
+        return reference;
+    }
+
+    double minimumRadius = std::numeric_limits<double>::max();
+    double maximumRadius = 0.0;
+    CompensatedSum solidAngleWeightedRadiusSum{};
+    CompensatedSum solidAngleSum{};
+    CompensatedSum totalVolumeSum{};
+
+    accumulate(totalVolumeSum, fields.volumeCubicMeters[0]);
+    for (std::size_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
+        const double radius = fields.surfaceRadiusMeters[columnIndex];
+        const double solidAngle = grid.cellSolidAnglesSteradians[columnIndex];
+        minimumRadius = std::min(minimumRadius, radius);
+        maximumRadius = std::max(maximumRadius, radius);
+        accumulate(solidAngleWeightedRadiusSum, radius * solidAngle);
+        accumulate(solidAngleSum, solidAngle);
+        for (std::uint32_t layerIndex = 0U; layerIndex < fields.radialLayerCount; ++layerIndex) {
+            const std::uint32_t index =
+                columnCellIndex(static_cast<std::uint32_t>(columnIndex), layerIndex, fields.radialLayerCount);
+            accumulate(totalVolumeSum, fields.volumeCubicMeters[index]);
         }
     }
-    const auto bounds = volumeBounds(extent);
-    const double volume = materialVolumeCubicMeters(extent);
-    const double length = computeVectorLength(subtractVectors(bounds.upperMeters, bounds.lowerMeters));
-    if (!validBox(bounds) || !std::isfinite(volume) ||
-        volume <= 32 * std::numeric_limits<double>::epsilon() * length * length * length) {
-        return "zero, unresolvable or non-finite material volume";
+
+    const double totalVolume = combined(totalVolumeSum);
+    const double totalSolidAngle = combined(solidAngleSum);
+    reference.minimumSurfaceRadiusMeters = minimumRadius;
+    reference.maximumSurfaceRadiusMeters = maximumRadius;
+    reference.meanSurfaceRadiusMeters =
+        totalSolidAngle > 0.0 ? combined(solidAngleWeightedRadiusSum) / totalSolidAngle : 0.0;
+    reference.totalVolumeCubicMeters = totalVolume;
+    reference.equalVolumeRadiusMeters =
+        totalVolume > 0.0 ? std::cbrt((3.0 * totalVolume) / (4.0 * std::numbers::pi)) : 0.0;
+    return reference;
+}
+
+} // namespace
+
+double cellMassKilograms(const MaterialFields& fields, std::size_t cellIndex) noexcept {
+    CompensatedSum total{};
+    for (const auto& entry : componentsAt(fields, cellIndex)) {
+        accumulate(total, entry.kilograms);
     }
-    if (!std::isfinite(fields.internalEnergyJoules[point]) || !finitePosition(momentum)) {
-        return "non-finite energy or momentum";
+    return combined(total);
+}
+
+PointProperties pointProperties(const MaterialFields& fields, std::size_t cellIndex) noexcept {
+    const double volume = fields.volumeCubicMeters[cellIndex];
+    const double mass = cellMassKilograms(fields, cellIndex);
+    const double inverseMass = mass > 0.0 ? (1.0 / mass) : 0.0;
+    return PointProperties{
+        .point = static_cast<std::uint32_t>(cellIndex),
+        .volumeCubicMeters = volume,
+        .massKilograms = mass,
+        .densityKilogramsPerCubicMeter = volume > 0.0 ? (mass / volume) : 0.0,
+        .velocityMetersPerSecond = scaleVector(fields.momentumKilogramMetersPerSecond[cellIndex], inverseMass),
+    };
+}
+
+std::expected<void, std::string> validateMaterialFields(const MaterialFields& fields) {
+    if (!fields.grid || fields.grid->totalCellCount == 0U) {
+        return std::unexpected("Material fields require a non-empty Voronoi sphere grid");
     }
-    const auto components = pointComponents(fields, point);
-    for (const auto& component : components) {
-        if (!std::isfinite(component.kilograms) || component.kilograms < 0) {
-            return "negative or non-finite component mass";
+    if (fields.radialLayerCount == 0U) {
+        return std::unexpected("Material fields require at least one radial column layer");
+    }
+    if (!std::isfinite(fields.coreInnerRadiusMeters) || !(fields.coreInnerRadiusMeters > 0.0)) {
+        return std::unexpected("Central inner core radius must be finite and positive");
+    }
+    const std::uint32_t columnCount = fields.grid->totalCellCount;
+    if (fields.surfaceRadiusMeters.size() != columnCount) {
+        return std::unexpected("Surface radius count must match Voronoi column count");
+    }
+    const std::size_t expectedCellCount = totalColumnCellCount(columnCount, fields.radialLayerCount);
+    if (fields.columnIndexByCell.size() != expectedCellCount || fields.layerIndexByCell.size() != expectedCellCount ||
+        fields.innerRadiusMeters.size() != expectedCellCount || fields.outerRadiusMeters.size() != expectedCellCount ||
+        fields.volumeCubicMeters.size() != expectedCellCount || fields.centroidMeters.size() != expectedCellCount ||
+        fields.internalEnergyJoules.size() != expectedCellCount ||
+        fields.momentumKilogramMetersPerSecond.size() != expectedCellCount ||
+        fields.componentOffsets.size() != expectedCellCount + 1U) {
+        return std::unexpected("Material field array sizes do not match central core plus Voronoi columns");
+    }
+    if (fields.componentOffsets.front() != 0U || fields.componentOffsets.back() != fields.components.size()) {
+        return std::unexpected("Material component offsets are inconsistent");
+    }
+    if (fields.columnIndexByCell[0] != centralCoreColumnSentinel || fields.innerRadiusMeters[0] != 0.0 ||
+        fields.outerRadiusMeters[0] != fields.coreInnerRadiusMeters) {
+        return std::unexpected("Cell 0 must describe the central inner-core sphere");
+    }
+
+    for (std::size_t cellIndex = 0U; cellIndex < expectedCellCount; ++cellIndex) {
+        const double innerRadius = fields.innerRadiusMeters[cellIndex];
+        const double outerRadius = fields.outerRadiusMeters[cellIndex];
+        const double volume = fields.volumeCubicMeters[cellIndex];
+        const double energy = fields.internalEnergyJoules[cellIndex];
+        if (!std::isfinite(innerRadius) || !std::isfinite(outerRadius) || !(outerRadius > innerRadius) ||
+            innerRadius < 0.0 || !std::isfinite(volume) || !(volume > 0.0) || !std::isfinite(energy) ||
+            !finitePosition(fields.centroidMeters[cellIndex]) ||
+            !finitePosition(fields.momentumKilogramMetersPerSecond[cellIndex])) {
+            return std::unexpected("Non-finite or invalid geometry or energy in material cell " +
+                                   std::to_string(cellIndex));
+        }
+        const std::size_t beginOffset = fields.componentOffsets[cellIndex];
+        const std::size_t endOffset = fields.componentOffsets[cellIndex + 1U];
+        if (endOffset < beginOffset || endOffset > fields.components.size()) {
+            return std::unexpected("Invalid component offset range for cell " + std::to_string(cellIndex));
+        }
+        double totalMass = 0.0;
+        for (std::size_t entryIndex = beginOffset; entryIndex < endOffset; ++entryIndex) {
+            const auto& entry = fields.components[entryIndex];
+            if (!std::isfinite(entry.kilograms) || !(entry.kilograms > 0.0)) {
+                return std::unexpected("Component mass must be finite and positive");
+            }
+            if (entryIndex > beginOffset && entry.component <= fields.components[entryIndex - 1U].component) {
+                return std::unexpected("Component identifiers must be strictly ascending within each cell");
+            }
+            totalMass += entry.kilograms;
+        }
+        if (!(totalMass > 0.0) || !std::isfinite(totalMass)) {
+            return std::unexpected("Each material cell must contain positive finite mass");
         }
     }
-    const double mass = componentMassKilograms(components);
-    if (!(mass > 0) || !std::isfinite(mass) || !std::isfinite(mass / volume) || !(mass / volume > 0)) {
-        return "material points require positive finite mass and density";
-    }
-    const std::array coordinates{momentum.coordinateX, momentum.coordinateY, momentum.coordinateZ};
-    for (const double coordinate : coordinates) {
-        const double velocity = coordinate / mass;
-        if (!std::isfinite(velocity) || (velocity == 0 && coordinate != 0)) {
-            return "unrepresentable point velocity";
+
+    for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
+        const double surfaceRadius = fields.surfaceRadiusMeters[columnIndex];
+        if (!std::isfinite(surfaceRadius) || !(surfaceRadius > fields.coreInnerRadiusMeters)) {
+            return std::unexpected("Column surface radius must exceed central core radius");
+        }
+        const std::uint32_t bottomCell = columnCellIndex(columnIndex, 0U, fields.radialLayerCount);
+        const std::uint32_t topCell = surfaceCellIndex(columnIndex, fields.radialLayerCount);
+        if (fields.innerRadiusMeters[bottomCell] != fields.coreInnerRadiusMeters ||
+            fields.outerRadiusMeters[topCell] != surfaceRadius) {
+            return std::unexpected("Column radial boundaries must connect core to surface contiguously");
+        }
+        for (std::uint32_t layerIndex = 1U; layerIndex < fields.radialLayerCount; ++layerIndex) {
+            const std::uint32_t lowerCell = columnCellIndex(columnIndex, layerIndex - 1U, fields.radialLayerCount);
+            const std::uint32_t upperCell = columnCellIndex(columnIndex, layerIndex, fields.radialLayerCount);
+            if (fields.outerRadiusMeters[lowerCell] != fields.innerRadiusMeters[upperCell]) {
+                return std::unexpected("Radial shells within a column must be contiguous");
+            }
         }
     }
     return {};
 }
-} // namespace
 
-std::expected<std::shared_ptr<const MaterialFields>, std::string> assembleMaterialFields(
-    std::span<const MaterialPointInput> input, std::uint64_t revision) {
-    if (input.size() > std::numeric_limits<std::uint32_t>::max()) {
-        return std::unexpected("too many material points");
+std::expected<MatterView, std::string> makeMatterView(MaterialFields fields) {
+    if (auto valid = validateMaterialFields(fields); !valid) {
+        return std::unexpected(std::move(valid.error()));
     }
-    auto fields = std::make_shared<MaterialFields>();
-    fields->revision = revision;
-    fields->extents.reserve(input.size());
-    fields->momentumKilogramMetersPerSecond.reserve(input.size());
-    fields->internalEnergyJoules.reserve(input.size());
-    fields->componentOffsets.reserve(input.size() + 1);
-    fields->componentOffsets.push_back(0);
-    std::size_t componentCount = 0;
-    for (const auto& source : input) {
-        if (source.components.size() > fields->components.max_size() - componentCount) {
-            return std::unexpected("component storage exhausted");
-        }
-        componentCount += source.components.size();
-    }
-    fields->components.reserve(componentCount);
-    for (const auto& source : input) {
-        const auto point = static_cast<std::uint32_t>(fields->extents.size());
-        const auto start = fields->components.size();
-        fields->components.insert(fields->components.end(), source.components.begin(), source.components.end());
-        auto mixture = std::span(fields->components).subspan(start);
-        std::ranges::sort(mixture, {}, &ComponentMass::component);
-        if (std::ranges::adjacent_find(mixture, {}, &ComponentMass::component) != mixture.end()) {
-            return std::unexpected("duplicate component in point " + std::to_string(point));
-        }
-        fields->componentOffsets.push_back(fields->components.size());
-        fields->extents.push_back(source.extent);
-        fields->internalEnergyJoules.push_back(source.internalEnergyJoules);
-        fields->momentumKilogramMetersPerSecond.push_back(source.momentumKilogramMetersPerSecond);
-        // Validate the same component order that a committed point query will sum.
-        const auto reason = validateMaterialPoint(*fields, point);
-        if (!reason.empty()) {
-            return std::unexpected("point " + std::to_string(point) + ": " + reason);
-        }
-        if (!source.fieldGradients.empty()) {
-            const auto gradients = appendMaterialFieldGradients(*fields, point, source.fieldGradients);
-            if (!gradients) {
-                return std::unexpected("point " + std::to_string(point) + ": " + gradients.error());
-            }
-        }
-    }
-    return fields;
+    auto grid = fields.grid;
+    auto surfaceBvh = sphereBvh::buildSphereBvh(*grid, fields.surfaceRadiusMeters);
+    const SurfaceReference reference = computeSurfaceReference(fields);
+    auto sharedFields = std::make_shared<const MaterialFields>(std::move(fields));
+    return std::make_shared<const MatterSnapshot>(
+        MatterSnapshot{std::move(sharedFields), std::move(grid), std::move(surfaceBvh), reference});
 }
+
+PointQueryResult queryPoint(const MatterSnapshot& snapshot, const Vector3Double& positionMeters) noexcept {
+    const auto& fields = *snapshot.fields;
+    const auto& grid = *snapshot.grid;
+    const double radiusMeters = computeVectorLength(positionMeters);
+    const Vector3Double unitDirection =
+        radiusMeters > 0.0 ? scaleVector(positionMeters, 1.0 / radiusMeters) : Vector3Double{1.0, 0.0, 0.0};
+    const std::uint32_t columnIndex = voronoiSphere::locateVoronoiCell(grid, unitDirection);
+    const double surfaceRadius = fields.surfaceRadiusMeters[columnIndex];
+    const double signedHeight = radiusMeters - snapshot.reference.equalVolumeRadiusMeters;
+
+    if (radiusMeters <= fields.coreInnerRadiusMeters) {
+        return PointQueryResult{
+            .occupied = true,
+            .cellIndex = 0U,
+            .columnIndex = centralCoreColumnSentinel,
+            .layerIndex = 0U,
+            .radiusMeters = radiusMeters,
+            .surfaceRadiusMeters = surfaceRadius,
+            .depthBelowSurfaceMeters = std::max(0.0, surfaceRadius - radiusMeters),
+            .signedHeightMeters = signedHeight,
+            .unitDirection = unitDirection,
+        };
+    }
+
+    if (radiusMeters > surfaceRadius) {
+        return PointQueryResult{
+            .occupied = false,
+            .cellIndex = 0U,
+            .columnIndex = columnIndex,
+            .layerIndex = 0U,
+            .radiusMeters = radiusMeters,
+            .surfaceRadiusMeters = surfaceRadius,
+            .depthBelowSurfaceMeters = 0.0,
+            .signedHeightMeters = signedHeight,
+            .unitDirection = unitDirection,
+        };
+    }
+
+    const std::uint32_t firstLayerCell = columnCellIndex(columnIndex, 0U, fields.radialLayerCount);
+    const auto outerBegin = fields.outerRadiusMeters.begin() + static_cast<std::ptrdiff_t>(firstLayerCell);
+    const auto outerEnd = outerBegin + static_cast<std::ptrdiff_t>(fields.radialLayerCount);
+    const auto iterator = std::lower_bound(outerBegin, outerEnd, radiusMeters);
+    const std::uint32_t layerIndex = static_cast<std::uint32_t>(
+        std::min<std::ptrdiff_t>(iterator - outerBegin, static_cast<std::ptrdiff_t>(fields.radialLayerCount - 1U)));
+
+    return PointQueryResult{
+        .occupied = true,
+        .cellIndex = firstLayerCell + layerIndex,
+        .columnIndex = columnIndex,
+        .layerIndex = layerIndex,
+        .radiusMeters = radiusMeters,
+        .surfaceRadiusMeters = surfaceRadius,
+        .depthBelowSurfaceMeters = std::max(0.0, surfaceRadius - radiusMeters),
+        .signedHeightMeters = signedHeight,
+        .unitDirection = unitDirection,
+    };
+}
+
+PointQueryResult querySurfaceAtDirection(const MatterSnapshot& snapshot, const Vector3Double& unitDirection) noexcept {
+    const auto& fields = *snapshot.fields;
+    const auto& grid = *snapshot.grid;
+    const Vector3Double normalized = normalizeVector(unitDirection);
+    const std::uint32_t columnIndex = voronoiSphere::locateVoronoiCell(grid, normalized);
+    const double surfaceRadius = fields.surfaceRadiusMeters[columnIndex];
+    const std::uint32_t topLayerIndex = fields.radialLayerCount - 1U;
+    return PointQueryResult{
+        .occupied = true,
+        .cellIndex = surfaceCellIndex(columnIndex, fields.radialLayerCount),
+        .columnIndex = columnIndex,
+        .layerIndex = topLayerIndex,
+        .radiusMeters = surfaceRadius,
+        .surfaceRadiusMeters = surfaceRadius,
+        .depthBelowSurfaceMeters = 0.0,
+        .signedHeightMeters = surfaceRadius - snapshot.reference.equalVolumeRadiusMeters,
+        .unitDirection = normalized,
+    };
+}
+
+std::optional<sphereBvh::ColumnRayHit> traceSurfaceRay(const MatterSnapshot& snapshot,
+                                                       const Vector3Double& originMeters,
+                                                       const Vector3Double& unitDirection) noexcept {
+    return sphereBvh::traceSurfaceRay(snapshot.surfaceBvh, *snapshot.grid, snapshot.fields->surfaceRadiusMeters,
+                                      snapshot.fields->radialLayerCount, originMeters, unitDirection);
+}
+
 } // namespace derivean::world

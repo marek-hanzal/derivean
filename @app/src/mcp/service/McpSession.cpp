@@ -20,9 +20,6 @@ nlohmann::json McpSession::capture(const PresentedFrame& frame) {
         const auto& identity = *frame.identity();
         if (identity.planet && identity.planet->status.phase != engine::planetRun::Phase::empty) {
             metadata.update(describePlanetFrame(*identity.planet, identity.frameNumber));
-            if (identity.planet->localTerrain && identity.frameMilliseconds) {
-                metadata["localTerrain"]["frameMilliseconds"] = *identity.frameMilliseconds;
-            }
         }
     }
     return metadata;

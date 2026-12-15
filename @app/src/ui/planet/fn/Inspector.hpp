@@ -1,16 +1,14 @@
 #pragma once
+
 #include "planet/schema/PlanetFrame.hpp"
+
 #include <RmlUi/Core/ElementDocument.h>
-#include <array>
 
 namespace derivean::application::ui {
-using engine::planetView::Layer;
-inline constexpr std::array layers{Layer::iron,   Layer::temperature, Layer::pressure, Layer::density,
-                                   Layer::liquid, Layer::gravity,     Layer::speed};
-inline constexpr std::array layerControls{"iron", "temperature", "pressure", "density", "liquid", "gravity", "speed"};
-static_assert(layers.size() == layerControls.size());
 
+void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame);
+void displayScale(Rml::ElementDocument& document, const PlanetFrame& frame);
 void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, bool interactive);
-void displayScale(Rml::ElementDocument& document, const engine::planetView::Projection& projection,
-                  const std::optional<engine::planetView::Reading>& reading);
+[[nodiscard]] const char* phaseLabel(const engine::planetRun::Status& status) noexcept;
+
 } // namespace derivean::application::ui

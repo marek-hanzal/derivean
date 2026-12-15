@@ -1,4 +1,4 @@
-"""Shared committed boundaries and worker transitions for the planet socket checks."""
+"""Shared committed boundaries and worker transitions for the Voronoi planet socket checks."""
 
 from fractions import Fraction
 import time
@@ -6,6 +6,10 @@ import time
 
 IDENTITY = ("runIdentity", "revision", "step", "stepCount", "timeMode", "elapsedSeconds", "ageYears")
 MAXIMUM = str(2**64 - 1)
+
+
+def expected_column_count(level):
+    return 10 * (4 ** level) + 2
 
 
 def deep_time(step, count):
@@ -16,18 +20,20 @@ def deep_time(step, count):
 def verify_deep_time(state):
     assert isinstance(state["worldAvailable"], bool), state
     if not state["worldAvailable"]:
-        unavailable = {"step", "revision", "timeMode", "ageYears", "elapsedSeconds", "initializationVersion",
-                       "initialPointCount", "pointCount", "reading", "presented", "massKilograms",
-                       "internalEnergyJoules", "view"}
+        unavailable = {
+            "step", "revision", "timeMode", "ageYears", "elapsedSeconds", "initializationVersion",
+            "voronoiColumnCount", "radialLayerCount", "cellCount", "reading", "presented",
+            "massKilograms", "internalEnergyJoules", "view",
+        }
         assert unavailable.isdisjoint(state) and state["phase"] in ("initializing", "pauseRequested"), state
         return
     step, count = int(state["step"]), int(state["stepCount"])
     assert 0 <= step <= int(state["targetStep"]) <= count, state
     assert state["step"] == str(step) and state["revision"] == str(step + 1), state
-    assert state["initialPointCount"] == 200 * 4 ** state["surfaceRefinements"], state
-    assert state["pointCount"] >= state["initialPointCount"], state
-    if step == 0:
-        assert state["pointCount"] == state["initialPointCount"], state
+    columns = expected_column_count(state["surfaceRefinements"])
+    assert state["voronoiColumnCount"] == columns, state
+    assert state["radialLayerCount"] == 8, state
+    assert state["cellCount"] == columns * state["radialLayerCount"] + 1, state
     assert type(state["initializationVersion"]) is int and state["initializationVersion"] > 0, state
     age, seconds = deep_time(step, count)
     assert state["timeMode"] == "deepTime" and state["ageYears"] == str(age), state
@@ -38,7 +44,7 @@ def start_planet(client, request):
     accepted = client.call("game_start_planet", request)
     assert accepted["surfaceRefinements"] == request["surfaceRefinements"], accepted
     assert all(accepted[key] == str(request[key]) for key in ("seed", "stepCount", "targetStep")), accepted
-    assert accepted["mixingAmplitude"] == request.get("mixingAmplitude", 0.01), accepted
+    assert accepted["mixingAmplitude"] == request.get("mixingAmplitude", 0.05), accepted
     assert "presented" not in accepted, accepted
     verify_deep_time(accepted)
     if accepted["worldAvailable"]:
@@ -57,7 +63,6 @@ def settled(client, run):
         state = client.call("game_get_state")
         assert state["runIdentity"] == run, state
         assert not published or state["worldAvailable"], state
-        # A nonzero target can queue motion behind initialization. Bound each wait separately.
         if published is False and state["worldAvailable"]:
             deadline = time.monotonic() + stage_timeout
         published = state["worldAvailable"]
@@ -92,10 +97,13 @@ def pipeline(client, name, arguments):
 def verify_day_time_refusals(client, state):
     client.call("game_enter_day_time", expect_error=True)
     interval = {**boundary(state), "numerator": "1", "denominator": 128}
-    # All requests fail in Deep Time. Ensure invalid inputs and stale boundaries fail at their own guards.
-    for change, reason in (({"numerator": 0}, "must be positive"), ({"denominator": 0}, "must be positive"),
-                           ({"runIdentity": MAXIMUM}, "planet boundary"), ({"revision": MAXIMUM}, "planet boundary"),
-                           ({}, "Day Time sample")):
+    for change, reason in (
+        ({"numerator": 0}, "must be positive"),
+        ({"denominator": 0}, "must be positive"),
+        ({"runIdentity": MAXIMUM}, "planet boundary"),
+        ({"revision": MAXIMUM}, "planet boundary"),
+        ({}, "Day Time"),
+    ):
         request = {"name": "game_advance_day_time", "arguments": {**interval, **change}}
         result = client.request("tools/call", request)["result"]
         assert result["isError"] and "structuredContent" not in result, result

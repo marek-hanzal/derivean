@@ -1,37 +1,41 @@
 #include "mcp/fn/InvokeMcpTool.hpp"
+
 #include "mcp/fn/DescribePlanet.hpp"
 #include "mcp/fn/DescribePlanetDiagnostics.hpp"
 #include "mcp/fn/ListMcpTools.hpp"
-#include "mcp/fn/LocalTerrainTools.hpp"
 #include "mcp/fn/ParseMcpArguments.hpp"
 #include "mcp/fn/PlanetViewTools.hpp"
+#include "mcp/schema/McpTools.hpp"
+#include "planet/service/PlanetControl.hpp"
+
 #include <algorithm>
-#include <optional>
-#include <string_view>
 
 namespace derivean::application {
 namespace {
+
 using engine::planetRun::Phase;
 using nlohmann::json;
 
-json error(const std::string& message) {
+json success(json structured) {
+    return {{"content", json::array({{{"type", "text"}, {"text", structured.dump()}}})},
+            {"structuredContent", std::move(structured)}};
+}
+
+json error(std::string_view message) {
     return {{"content", json::array({{{"type", "text"}, {"text", message}}})}, {"isError", true}};
 }
 
-json success(json data) {
-    return {{"content", json::array({{{"type", "text"}, {"text", data.dump()}}})},
-            {"structuredContent", std::move(data)}};
-}
-
 std::optional<PlanetDiagnosticsCursor> previousDiagnosticsCursor(const json& arguments) {
-    const auto previous = arguments.find("previous");
-    if (previous == arguments.end()) {
+    if (!arguments.contains("previous")) {
         return std::nullopt;
     }
-    return PlanetDiagnosticsCursor{previous->at("runIdentity").get<std::uint64_t>(),
-                                   previous->at("revision").get<std::uint64_t>(),
-                                   previous->at("timeMode") == "deepTime" ? simulation::time::TimeMode::DeepTime
-                                                                          : simulation::time::TimeMode::DayTime};
+    const auto& previous = arguments.at("previous");
+    return PlanetDiagnosticsCursor{
+        previous.at("runIdentity").get<std::uint64_t>(),
+        previous.at("revision").get<std::uint64_t>(),
+        previous.at("timeMode").get_ref<const std::string&>() == "deepTime" ? simulation::time::TimeMode::DeepTime
+                                                                            : simulation::time::TimeMode::DayTime,
+    };
 }
 
 PlanetControl::Result advance(PlanetControl& planet, const json& arguments) {
@@ -50,10 +54,15 @@ PlanetControl::Result advance(PlanetControl& planet, const json& arguments) {
 
 PlanetControl::Result command(PlanetControl& planet, const std::string& name, const json& arguments) {
     if (name == "game_start_planet") {
-        engine::planetRun::Configuration configuration{
-            arguments.at("seed").get<std::uint64_t>(), arguments.at("surfaceRefinements").get<unsigned>(),
-            arguments.at("stepCount").get<std::uint64_t>(), arguments.at("targetStep").get<std::uint64_t>()};
+        engine::planetRun::Configuration configuration{};
+        configuration.seed = arguments.at("seed").get<std::uint64_t>();
+        configuration.surfaceRefinements = arguments.at("surfaceRefinements").get<unsigned>();
+        configuration.stepCount = arguments.at("stepCount").get<std::uint64_t>();
+        configuration.targetStep = arguments.at("targetStep").get<std::uint64_t>();
         configuration.mixingAmplitude = arguments.value("mixingAmplitude", configuration.mixingAmplitude);
+        if (configuration.mixingAmplitude == 0.0) {
+            configuration.mixingAmplitude = 0.0;
+        }
         return planet.start(configuration);
     }
     if (name == "game_save_planet" || name == "game_load_planet") {
@@ -83,6 +92,7 @@ PlanetControl::Result command(PlanetControl& planet, const std::string& name, co
     }
     return std::unexpected("Operation unavailable.");
 }
+
 } // namespace
 
 nlohmann::json invokeMcpTool(const nlohmann::json& parameters, const McpTools& tools) {
@@ -122,20 +132,17 @@ nlohmann::json invokeMcpTool(const nlohmann::json& parameters, const McpTools& t
         }
         return success(std::move(data));
     }
-    if (name == "game_query_local") {
-        return success(queryLocalTerrain(tools.planet, tools.headless, *arguments));
-    }
     if (name == "game_query") {
         auto data = queryPlanet(tools.planet, *arguments);
         return data ? success(std::move(*data)) : error(data.error());
     }
     if (name != "game_get_state") {
-        auto result = name == "game_set_local_view" ? editLocalTerrain(tools.planet, tools.headless, *arguments)
-                                                    : command(tools.planet, name, *arguments);
+        auto result = command(tools.planet, name, *arguments);
         if (!result) {
             return error(result.error());
         }
     }
     return success(describePlanetState(tools));
 }
+
 } // namespace derivean::application

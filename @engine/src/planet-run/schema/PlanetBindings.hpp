@@ -70,7 +70,7 @@ struct PlanetBindings {
         if (!material || !mechanics || !mechanics->field) {
             return std::unexpected("Planet step did not populate thermodynamic and gravitational state");
         }
-        const auto pointCount = after.matter->fields->extents.size();
+        const auto pointCount = after.matter->fields->volumeCubicMeters.size();
         if (material->size() != pointCount || mechanics->volumes.size() != pointCount ||
             mechanics->field->fields != after.matter->fields) {
             return std::unexpected("Planet step columns do not match the candidate material fields");

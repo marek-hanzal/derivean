@@ -1,15 +1,15 @@
-#include "planet/fn/PlanetSlot.hpp"
 #include "planet/service/PlanetControl.hpp"
+
 #include <utility>
 
 namespace derivean::application {
+namespace {
+
 using engine::planetStorage::OperationKind;
 
-PlanetControl::PlanetControl() : PlanetControl(render::prepareFlightTerrain) {
-}
+} // namespace
 
-PlanetControl::PlanetControl(LocalTerrainControl::FlightBuilder build, LocalTerrainControl::CoverageBuilder coverage)
-    : storage_(run_, engine::planetStorage::planetCodec()), localTerrain_(std::move(build), std::move(coverage)) {
+PlanetControl::PlanetControl() : storage_(run_, engine::planetStorage::planetCodec()) {
 }
 
 void PlanetControl::prepareStorage(std::expected<PlanetSlotDirectories, std::string> directories) {
@@ -49,7 +49,7 @@ PlanetControl::Result PlanetControl::requestStorage(OperationKind kind, std::opt
 
 std::uint64_t PlanetControl::pumpStorage() {
     storage_.pump();
-    const auto runIdentity = read().runIdentity;
+    const std::uint64_t runIdentity = read().runIdentity;
     if (runIdentity != viewRunIdentity_) {
         resetView(runIdentity);
     }
@@ -59,4 +59,5 @@ std::uint64_t PlanetControl::pumpStorage() {
 PlanetControl::StorageStatus PlanetControl::readWithStorage() const {
     return storage_.read();
 }
+
 } // namespace derivean::application

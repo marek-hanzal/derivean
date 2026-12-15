@@ -1,5 +1,6 @@
 #pragma once
 
+#include "device/schema/ComputePipelineSpecification.hpp"
 #include "device/schema/ShaderLoadSpecification.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -14,5 +15,8 @@ inline constexpr SDL_GPUShaderFormat embeddedGpuShaderFormat = SDL_GPU_SHADERFOR
 
 [[nodiscard]] SDL_GPUShader* createEmbeddedGraphicsShader(SDL_GPUDevice* gpuDevice,
                                                           const ShaderLoadSpecification& specification) noexcept;
+
+[[nodiscard]] SDL_GPUComputePipeline* createEmbeddedGpuComputePipeline(
+    SDL_GPUDevice* gpuDevice, const ComputePipelineSpecification& specification) noexcept;
 
 } // namespace derivean::render::device

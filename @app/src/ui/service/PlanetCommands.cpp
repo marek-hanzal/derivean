@@ -1,213 +1,218 @@
+#include "matter/fn/MaterialFields.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "ui/planet/fn/Elements.hpp"
-#include "ui/planet/fn/Inspector.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
 #include "ui/service/DiagnosticHud.hpp"
-#include "world-vector/fn/Vector3DoubleOperations.hpp"
+
+#include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/Event.h>
-#include <algorithm>
-#include <numbers>
+#include <array>
+#include <string_view>
 
 namespace derivean::application::ui {
 namespace {
+
 using engine::planetRun::Phase;
-using engine::planetView::View;
+using engine::planetView::Layer;
 
-PlanetControl::Result selectCenter(PlanetControl& planet, View view) {
-    const auto* displayed = planet.presented();
-    if (!displayed || !displayed->status.snapshot || !view.selection) {
-        return std::unexpected("Select a position first.");
-    }
-    const auto center = displayed->status.snapshot->reference.centerOfMassMeters;
-    auto& selection = *view.selection;
-    if (selection.positionMeters != center) {
-        selection.centerDirection = world::normalizeVector(world::subtractVectors(selection.positionMeters, center));
-        selection.positionMeters = center;
-    }
-    return planet.setView(std::move(view), displayed->status.snapshot);
-}
+constexpr std::array<std::pair<std::string_view, Layer>, 7> layerActions{{
+    {"natural", Layer::natural},
+    {"temperature", Layer::temperature},
+    {"iron", Layer::iron},
+    {"pressure", Layer::pressure},
+    {"density", Layer::density},
+    {"liquid", Layer::liquid},
+    {"gravity", Layer::gravity},
+}};
 
-PlanetControl::Result viewAction(PlanetControl& planet, Rml::ElementDocument& document, const std::string& action) {
-    if (planet.localTerrainActive()) {
-        if (action == "daylight") {
-            if (const auto terrain = planet.localTerrain()) {
-                return planet.setLocalTerrainDaylight(!terrain->daylight);
-            }
-            return std::unexpected("Wait for the local view.");
-        }
-        return std::unexpected("Return to the globe or section to use that control.");
-    }
-    auto view = planet.view();
-    if (action == "surface") {
-        view.section.reset();
-    } else if (action == "section") {
-        return planet.setSection(view.section ? view.section->angleRadians : 0);
-    } else if (action == "turnLeft" || action == "turnRight") {
-        if (view.section) {
-            const double turn = (action == "turnLeft" ? -1 : 1) * std::numbers::pi / 12;
-            return planet.setSection(std::remainder(view.section->angleRadians + turn, 2 * std::numbers::pi));
-        }
-    } else if (action == "applyDepth") {
-        const auto depth = readDepth(field(document, "depth").GetValue());
-        return depth ? planet.setDepth(*depth) : std::unexpected(depth.error());
-    } else if (action == "top") {
-        return planet.setDepth(0);
-    } else if (action == "center") {
-        return selectCenter(planet, view);
-    } else if (action == "resetView") {
-        if (view.section) {
-            view.section->zoom = 1;
-        } else {
-            view.longitudeRadians = View{}.longitudeRadians;
-            view.latitudeRadians = View{}.latitudeRadians;
-            view.zoom = 1;
-        }
-    } else if (action == "daylight") {
-        view.daylight = !view.daylight;
-    } else if (action == "nextLayer") {
-        if (!view.section) {
-            return std::unexpected("Open a section with S to view a physical layer.");
-        }
-        const auto current = std::ranges::find(layers, view.layer);
-        view.layer = layers[(std::distance(layers.begin(), current) + 1) % layers.size()];
-    } else {
-        const auto control = std::ranges::find(layerControls, action);
-        if (control == layerControls.end()) {
-            return std::unexpected("Unknown planet control.");
-        }
-        view.layer = layers[std::distance(layerControls.begin(), control)];
-    }
-    return planet.setView(view);
-}
-
-PlanetControl::Result planetAction(PlanetControl& planet, Rml::ElementDocument& document, const std::string& action) {
-    if (action == "one" || action == "two" || action == "five") {
-        return planet.advance(action == "one" ? 1 : action == "two" ? 2 : 5);
-    }
-    if (action == "runTo") {
-        const auto target = readWholeNumber(field(document, "destination").GetValue(), "Target step");
-        return target ? planet.runTo(*target) : std::unexpected(target.error());
-    }
-    if (action == "playback") {
-        const auto phase = planet.read().phase;
-        if (phase == Phase::pauseRequested || phase == Phase::empty) {
-            return std::unexpected("Wait for a complete state.");
-        }
-        return phase == Phase::paused || phase == Phase::failed ? planet.resume() : planet.pause();
-    }
-    if (action == "enterDayTime") {
-        return planet.enterDayTime();
-    }
-    if (action == "oneSecond") {
-        return planet.advanceDayTime(simulation::time::ExactSeconds{1});
-    }
-    return viewAction(planet, document, action);
-}
 } // namespace
-
-void DiagnosticHud::ProcessEvent(Rml::Event& event) {
-    auto* target = event.GetTargetElement();
-    if (event.GetId() == Rml::EventId::Change) {
-        if (customSetup_) {
-            refreshForm(*document_, displayedRun_ != 0);
-        }
-        return;
-    }
-    while (target && target->GetTagName() != "button") {
-        target = target->GetParentNode();
-    }
-    if (target && !target->IsClassSet("inactive") && target->IsVisible(true)) {
-        activate(target->GetId());
-    }
-}
 
 void DiagnosticHud::activate(const std::string& action) {
     if (action == "quit") {
         requestQuit();
-    } else if (action == "help" || action == "closeHelp") {
+        return;
+    }
+    if (action == "help") {
         showHelp(!helpVisible_);
-    } else if (action == "inspect") {
+        return;
+    }
+    if (action == "closeHelp") {
+        showHelp(false);
+        return;
+    }
+    if (action == "inspect") {
         showInspector(!inspectorVisible());
-    } else if (action == "newPlanet" || action == "customPlanet" || action == "cancel") {
-        if (action == "cancel" && !displayedRun_) {
-            customSetup_ = false;
-            showHelp(false);
-        } else {
-            showSetup(action != "cancel");
+        return;
+    }
+    if (action == "newPlanet") {
+        showSetup(true);
+        return;
+    }
+    if (action == "customPlanet") {
+        customSetup_ = true;
+        if (planet_) {
+            openForm(*document_, planet_->read().configuration, displayedRun_ != 0U);
         }
-    } else if (action == "savePlanet" || action == "loadPlanet") {
-        using engine::planetStorage::OperationKind;
-        requestStorage(action == "savePlanet" ? OperationKind::save : OperationKind::load);
-    } else if (setupVisible_) {
-        if (!customSetup_) {
-            if (planet_ && !helpVisible_ && !displayedRun_ && (action == "play" || action == "start")) {
-                if (auto started = planet_->play()) {
-                    showSetup(false);
-                } else {
-                    label(*document_, "playError", started.error());
-                }
+        updateLayout();
+        return;
+    }
+    if (action == "cancel") {
+        if (displayedRun_ != 0U) {
+            showSetup(false);
+        } else {
+            customSetup_ = false;
+            updateLayout();
+        }
+        return;
+    }
+    if (action == "coarse") {
+        chooseResolution(*document_, 3U);
+        refreshForm(*document_, displayedRun_ != 0U);
+        return;
+    }
+    if (action == "standard") {
+        chooseResolution(*document_, 4U);
+        refreshForm(*document_, displayedRun_ != 0U);
+        return;
+    }
+    if (action == "fine") {
+        chooseResolution(*document_, 5U);
+        refreshForm(*document_, displayedRun_ != 0U);
+        return;
+    }
+    if (!planet_) {
+        return;
+    }
+    if (action == "savePlanet") {
+        requestStorage(engine::planetStorage::OperationKind::save);
+        return;
+    }
+    if (action == "loadPlanet") {
+        requestStorage(engine::planetStorage::OperationKind::load);
+        return;
+    }
+    if (action == "play") {
+        if (auto started = planet_->play(); !started) {
+            label(*document_, "playError", started.error());
+        } else {
+            showSetup(false);
+        }
+        return;
+    }
+    if (action == "start") {
+        auto config = readForm(*document_);
+        if (!config) {
+            feedback_ = config.error();
+            updateFeedback();
+            return;
+        }
+        if (auto started = planet_->start(*config); !started) {
+            feedback_ = started.error();
+            updateFeedback();
+        } else {
+            feedback_.clear();
+            showSetup(false);
+        }
+        return;
+    }
+
+    PlanetControl::Result outcome{};
+    if (action == "one") {
+        outcome = planet_->advance(1U);
+    } else if (action == "two") {
+        outcome = planet_->advance(2U);
+    } else if (action == "five") {
+        outcome = planet_->advance(5U);
+    } else if (action == "playback") {
+        const auto phase = planet_->read().phase;
+        outcome = (phase == Phase::running || phase == Phase::initializing) ? planet_->pause() : planet_->resume();
+    } else if (action == "enterDayTime") {
+        outcome = planet_->enterDayTime();
+    } else if (action == "oneSecond") {
+        outcome = planet_->advanceDayTime(simulation::time::ExactSeconds{1});
+    } else if (action == "runTo") {
+        auto target = readWholeNumber(field(*document_, "destination").GetValue(), "Target step");
+        outcome = target ? planet_->runTo(*target) : std::unexpected(target.error());
+    } else if (action == "zoomIn") {
+        outcome = planet_->zoom(1.3);
+    } else if (action == "zoomOut") {
+        outcome = planet_->zoom(1.0 / 1.3);
+    } else if (action == "resetView") {
+        outcome = planet_->resetCamera();
+    } else if (action == "daylight") {
+        outcome = planet_->setDaylight(!planet_->view().daylight);
+    } else if (action == "flatMap") {
+        outcome = planet_->toggleFlatMap();
+    } else if (action == "globeMode") {
+        outcome = planet_->setFlatMap(false);
+    } else if (action == "mapMode") {
+        outcome = planet_->setFlatMap(true);
+    } else if (action == "grid") {
+        outcome = planet_->toggleShowGrid();
+    } else if (action == "nextLayer") {
+        outcome = planet_->cycleLayer();
+    } else if (action == "localTerrain") {
+        outcome = planet_->enterLocalSurface();
+    } else if (action == "top") {
+        outcome = planet_->setDepth(0.0);
+        if (outcome) {
+            field(*document_, "depth").SetValue("0");
+        }
+    } else if (action == "center") {
+        const auto status = planet_->read();
+        const auto selection = planet_->view().selection;
+        if (status.snapshot && selection) {
+            const auto surface =
+                world::querySurfaceAtDirection(*status.snapshot->sample->matter, selection->surfaceDirectionUnit);
+            outcome = planet_->setDepth(surface.surfaceRadiusMeters);
+        } else {
+            outcome = std::unexpected("Select a site on the planet first.");
+        }
+        if (outcome && planet_->view().selection) {
+            field(*document_, "depth")
+                .SetValue(std::to_string(static_cast<std::uint64_t>(planet_->view().selection->depthMeters)));
+        }
+    } else if (action == "applyDepth") {
+        auto depth = readDepth(field(*document_, "depth").GetValue());
+        outcome = depth ? planet_->setDepth(*depth) : std::unexpected(depth.error());
+    } else {
+        for (const auto& [name, layer] : layerActions) {
+            if (action == name) {
+                outcome = planet_->setLayer(layer);
+                break;
             }
-        } else if (action == "coarse" || action == "standard" || action == "fine") {
-            chooseResolution(*document_, action == "coarse" ? 0 : action == "standard" ? 1 : 2);
-            refreshForm(*document_, displayedRun_ != 0);
-        } else if (action == "start" && planet_) {
-            const auto configuration = readForm(*document_);
-            if (!configuration) {
-                refreshForm(*document_, displayedRun_ != 0);
+        }
+    }
+
+    if (!outcome) {
+        feedback_ = outcome.error();
+    } else {
+        feedback_.clear();
+    }
+    updateFeedback();
+}
+
+void DiagnosticHud::ProcessEvent(Rml::Event& event) {
+    auto* target = event.GetTargetElement();
+    if (!target) {
+        return;
+    }
+    if (event.GetId() == Rml::EventId::Change) {
+        if (setupVisible_ && customSetup_) {
+            refreshForm(*document_, displayedRun_ != 0U);
+        }
+        return;
+    }
+    if (event.GetId() == Rml::EventId::Click) {
+        for (auto* current = target; current != nullptr; current = current->GetParentNode()) {
+            const auto& identifier = current->GetId();
+            if (!identifier.empty() && current->GetTagName() == "button") {
+                if (!current->IsClassSet("inactive")) {
+                    activate(identifier);
+                }
                 return;
             }
-            if (const auto started = planet_->start(*configuration)) {
-                showSetup(false);
-            } else {
-                element(*document_, "validation").SetClass("error", true);
-                label(*document_, "validation", started.error());
-            }
         }
-    } else if (action == "flyHere" || action == "flyToCrosshair") {
-        if (planet_ && !helpVisible_ && planet_->mapActive() == (action == "flyHere")) {
-            lastFlightFeedback_.clear();
-            const auto result = planet_->requestSurfaceFlight();
-            feedback_ = result ? "" : result.error();
-            updateFeedback();
-        }
-    } else if (action == "localTerrain" || action == "toggleMap" || action == "enterFlight") {
-        if (!planet_ || helpVisible_) {
-            return;
-        }
-        if (action == "enterFlight" || action == "toggleMap" || planet_->mapActive()) {
-            const auto result = action == "enterFlight" ? planet_->enterPlayerFlight() : planet_->toggleMap();
-            feedback_ = result ? "" : result.error();
-        } else if (planet_->localTerrainActive()) {
-            planet_->leaveLocalTerrain();
-            inactiveDepth_.clear();
-            feedback_.clear();
-        } else {
-            const auto result = planet_->enterLocalTerrain();
-            feedback_ = result ? "" : result.error();
-        }
-        // A second key can read the inspector preference before layout sees the new frame.
-        inspectorVisible_ = planet_->inspectorVisible();
-        flightVisible_ = planet_->flightActive();
-        updateLayout();
-        dragOrigin_.reset();
-        dragging_ = false;
-        panning_ = false;
-        document_->Focus();
-        updateFeedback();
-    } else if (planet_ && !helpVisible_) {
-        if (action == "zoomIn" || action == "zoomOut") {
-            zoom(action == "zoomIn" ? 1.25 : 0.8);
-            return;
-        }
-        const auto result = planetAction(*planet_, *document_, action);
-        feedback_ = result ? "" : result.error();
-        if (result && (action == "runTo" || action == "applyDepth")) {
-            document_->Focus();
-        }
-        if (result && (action == "center" || action == "top")) {
-            field(*document_, "depth").SetValue(action == "top" ? "0" : "");
-        }
-        updateFeedback();
     }
 }
 

@@ -61,7 +61,7 @@ template <class Model> class RunController final {
     }
 
     [[nodiscard]] CommandResult advance(const StepInput& steps) {
-        if (steps.value <= 0) {
+        if (steps.negative || steps.value == 0U) {
             return std::unexpected("Jump requires a positive step count");
         }
         const std::lock_guard lock(mutex);
@@ -76,6 +76,9 @@ template <class Model> class RunController final {
     }
 
     [[nodiscard]] CommandResult runTo(const StepInput& targetStep) {
+        if (targetStep.negative) {
+            return std::unexpected("Target must be ahead of the committed step and within the step count");
+        }
         const std::lock_guard lock(mutex);
         return setTarget(targetStep.value);
     }
@@ -153,7 +156,7 @@ template <class Model> class RunController final {
         dayDuration.reset();
     }
 
-    CommandResult setTarget(const boost::multiprecision::cpp_int& targetStep) {
+    CommandResult setTarget(std::uint64_t targetStep) {
         if (status.phase != Phase::paused && status.phase != Phase::failed) {
             return std::unexpected("Wait for a paused planet before changing the target");
         }
@@ -163,7 +166,7 @@ template <class Model> class RunController final {
         if (targetStep <= status.snapshot->sample->time.step || targetStep > status.configuration.stepCount) {
             return std::unexpected("Target must be ahead of the committed step and within the step count");
         }
-        status.targetStep = static_cast<std::uint64_t>(targetStep);
+        status.targetStep = targetStep;
         schedule();
         return {};
     }

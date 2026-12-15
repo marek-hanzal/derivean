@@ -1,0 +1,58 @@
+#pragma once
+
+#include "space-sky/SpaceSkyLayout.slang"
+
+// Matches GlobeVoronoiCellRecord.hpp, GlobeDelaunayTriangleRecord.hpp, GlobeHierarchyNodeRecord.hpp,
+// GlobeCellVisualRecord.hpp, GlobeEdgeOverlayRecord.hpp, and ThermalGlobeUniforms.hpp.
+struct GlobeVoronoiCellRecord {
+    float4 directionAndAngularRadius;
+    uint4 neighborCellsLow;
+    uint4 neighborCellsHighAndCount;
+    uint4 incidentEdgesLow;
+    uint4 incidentEdgesHigh;
+};
+
+struct GlobeDelaunayTriangleRecord {
+    uint4 vertexIndicesAndPadding;
+    uint4 neighborTriangleIndicesAndPadding;
+};
+
+struct GlobeHierarchyNodeRecord {
+    float4 centroidAndLeafFlag;
+    uint4 childOrLeafIndices;
+};
+
+struct GlobeCellVisualRecord {
+    // Natural mode: xyz = matte surface linear albedoRGB, w = surface temperatureKelvin.
+    // Diagnostic mode: xyz = sRGB palette color, w = normalized scalar.
+    float4 colorAndScalar;
+    float4 tangentVectorAndStrength;
+};
+
+struct GlobeEdgeOverlayRecord {
+    float4 colorAndWeight;
+};
+
+struct ThermalGlobeUniforms {
+    float4x4 inverseViewProjection;
+    float4 cameraPositionAndRadius;
+    float4 temperatureEmissivityAndMapCenter;
+    float4 mapScaleAndVisibility;
+    SpaceSkyLayout spaceSky;
+    float4 flatMarkerLocationAndHeading;
+    float4 globeMarkerNormalAndDepth;
+    float4 globeMarkerHeadingAndProjectionScale;
+    float4 projectedGlobeAxis;
+    float4 regionalMapOptionsAndMetersPerOrbitalUnit;
+    // x = surfacePressureScale (0.0 for airless planets), y = densityScaleHeightMeters, z = planetRadiusMeters, w = reserved.
+    float4 atmosphericShellParameters;
+    uint4 regionalGridCountsAndFlags;
+    uint4 rootHierarchyNodeIndices[5];
+};
+
+struct ThermalGlobeVertexOutput {
+    float4 clipPosition : SV_Position;
+    float3 worldRay : TEXCOORD0;
+    float2 clipCoordinates : TEXCOORD1;
+    nointerpolation float3 previewEmissionRadiance : TEXCOORD2;
+};

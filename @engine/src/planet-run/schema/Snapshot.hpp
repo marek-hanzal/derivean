@@ -1,38 +1,51 @@
 #pragma once
+
+#include "calculation-execution/service/SampleStore.hpp"
+#include "gravity/schema/GravityMechanics.hpp"
+#include "matter/schema/SurfaceReference.hpp"
+#include "planet-initialization/schema/PlanetInitializationConfiguration.hpp"
 #include "planet-interval/schema/CommittedInterval.hpp"
 #include "planet-run/service/MaterialColumn.hpp"
-#include "seeded-planet/schema/Initialization.hpp"
-#include "surface-height/schema/SurfaceReference.hpp"
+#include "sample-time/schema/SampleTime.hpp"
+
+#include <cstddef>
+#include <cstdint>
 #include <optional>
 
 namespace derivean::engine::planetRun {
-// Every column follows the S01 point order of this exact sample.
+
+struct ProductionContinuation {
+    bool operator==(const ProductionContinuation&) const noexcept = default;
+};
+
+using PlanetSampleStore = execution::SampleStore<simulation::time::SampleTime, ProductionContinuation>;
+
+// Every column follows the Voronoi cell order (cell 0 = central core, cells 1..N = column layers).
 struct Snapshot {
-    std::uint64_t runIdentity;
-    seededPlanet::Store::View sample;
+    std::uint64_t runIdentity = 0U;
+    PlanetSampleStore::View sample;
     MaterialColumn material;
     simulation::gravity::GravityMechanics mechanics;
-    std::vector<std::size_t> layerByPoint;
     world::SurfaceReference reference;
-    std::uint32_t version;
-    std::size_t initialPointCount;
+    std::uint32_t version = simulation::planetInitialization::initializationAlgorithmVersion;
+    std::size_t initialPointCount = 0U;
     std::optional<planetInterval::CommittedInterval> lastInterval;
 
-    // A new physical or clock-only boundary starts without a receipt from the preceding publication.
-    Snapshot(const Snapshot& previous, seededPlanet::Store::View committed)
+    Snapshot(const Snapshot& previous, PlanetSampleStore::View committed)
         : runIdentity(previous.runIdentity), sample(std::move(committed)), material(previous.material),
-          mechanics(previous.mechanics), layerByPoint(previous.layerByPoint), reference(previous.reference),
-          version(previous.version), initialPointCount(previous.initialPointCount) {
+          mechanics(previous.mechanics), reference(previous.reference), version(previous.version),
+          initialPointCount(previous.initialPointCount) {
     }
 
-    Snapshot(std::uint64_t identity, seededPlanet::Store::View committed, MaterialColumn::States states,
-             simulation::gravity::GravityMechanics gravity, std::vector<std::size_t> layers,
-             world::SurfaceReference surface, std::uint32_t mixingVersion = simulation::initialMixing::algorithmVersion,
+    Snapshot(std::uint64_t identity, PlanetSampleStore::View committed, MaterialColumn::States states,
+             simulation::gravity::GravityMechanics gravity, world::SurfaceReference surface,
+             std::uint32_t initializationVersion = simulation::planetInitialization::initializationAlgorithmVersion,
              std::optional<std::size_t> startingPoints = std::nullopt)
         : runIdentity(identity), sample(std::move(committed)),
           material(sample && sample->matter ? sample->matter->fields : nullptr, std::move(states)),
-          mechanics(std::move(gravity)), layerByPoint(std::move(layers)), reference(std::move(surface)),
-          version(mixingVersion), initialPointCount(startingPoints.value_or(material.size())) {
+          mechanics(std::move(gravity)), reference(std::move(surface)), version(initializationVersion),
+          initialPointCount(startingPoints.value_or(material.size())) {
     }
 };
+
 } // namespace derivean::engine::planetRun

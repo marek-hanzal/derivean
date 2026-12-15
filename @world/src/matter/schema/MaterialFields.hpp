@@ -1,22 +1,40 @@
 #pragma once
-#include "material-geometry/schema/MaterialVolume.hpp"
-#include "matter-field/schema/MaterialFieldGradient.hpp"
-#include "matter-field/schema/MaterialFieldGradientRange.hpp"
+
 #include "matter/schema/ComponentMass.hpp"
+#include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 #include "world-vector/schema/Vector3Double.hpp"
+
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <memory>
 #include <vector>
 
 namespace derivean::world {
+
+inline constexpr std::uint32_t centralCoreColumnSentinel = std::numeric_limits<std::uint32_t>::max();
+
+// Authoritative planetary matter state organized as one central inner-core sphere (cell index 0)
+// surrounded by N_col Voronoi columns, each containing K contiguous ALE radial layers
+// (cell index = 1 + columnIndex * radialLayerCount + layerIndex, layer 0 innermost, K-1 surface).
 struct MaterialFields {
-    std::uint64_t revision;
-    std::vector<MaterialVolume> extents;
+    std::uint64_t revision = 0U;
+    std::shared_ptr<const voronoiSphere::VoronoiSphereGrid> grid;
+    std::uint32_t radialLayerCount = 0U;
+    double coreInnerRadiusMeters = 0.0;
+    std::vector<double> surfaceRadiusMeters;
+
+    std::vector<std::uint32_t> columnIndexByCell;
+    std::vector<std::uint32_t> layerIndexByCell;
+    std::vector<double> innerRadiusMeters;
+    std::vector<double> outerRadiusMeters;
+    std::vector<double> volumeCubicMeters;
+    std::vector<Vector3Double> centroidMeters;
+
     std::vector<std::size_t> componentOffsets;
     std::vector<ComponentMass> components;
     std::vector<double> internalEnergyJoules;
     std::vector<Vector3Double> momentumKilogramMetersPerSecond;
-    std::vector<MaterialFieldGradientRange> fieldGradientRanges{};
-    std::vector<MaterialFieldGradient> fieldGradients{};
 };
+
 } // namespace derivean::world

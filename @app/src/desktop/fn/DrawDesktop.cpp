@@ -2,83 +2,49 @@
 
 #include "desktop/schema/DesktopScene.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
-#include "planet-run/fn/DescribeRevision.hpp"
-#include "planet/fn/PreparePlanetSurface.hpp"
-#include "voxel-render/fn/DrawFlightTerrain.hpp"
-#include "voxel-render/fn/DrawVoxelTerrain.hpp"
-#include "voxel-render/schema/FlightTerrain.hpp"
-#include "voxel-stream/schema/Frame.hpp"
+#include "planet-view/fn/PlanetView.hpp"
+#include "thermal-globe/fn/DrawThermalGlobe.hpp"
+
 #include <chrono>
 #include <utility>
 
 namespace derivean::application {
 namespace {
 
+bool ensureSceneRenderResources(render::device::GraphicsDevice& graphicsDevice, DesktopScene& scene) {
+    if (scene.renderResourcesInitialized) {
+        return true;
+    }
+    if (!scene.skyTextures.initialize(graphicsDevice) || !scene.globeBuffers.initialize(graphicsDevice)) {
+        return false;
+    }
+    scene.renderResourcesInitialized = true;
+    return true;
+}
+
 bool prepareScene(DesktopScene& scene, ui::DiagnosticHud& desktop) {
-    const auto density = desktop.displayDensityScale();
-    // Changing views can discard the prepared scene without replacing the run displayed by the HUD.
+    const float density = desktop.displayDensityScale();
     const bool guide = desktop.helpVisible() && desktop.helpVisible(scene.planet.read().runIdentity);
     scene.planet.resizeViewport(desktop.widthPixels(), desktop.heightPixels(), density, guide);
     auto candidate = scene.planet.prepare();
     if (!candidate) {
-        return SDL_SetError("Could not project planet: %s", candidate.error().c_str());
+        return SDL_SetError("Could not prepare planet frame: %s", candidate.error().c_str());
     }
     if (*candidate == scene.prepared) {
         return true;
     }
-    const auto& frame = **candidate;
-    auto surface = preparePlanetSurface(frame, density, scene.cache);
-    if (!surface) {
-        return SDL_SetError("Could not prepare planet: %s", surface.error().c_str());
-    }
-    scene.surface = std::move(*surface);
     scene.prepared = std::move(*candidate);
-    desktop.updatePlanet(frame);
+    desktop.updatePlanet(*scene.prepared);
     return true;
-}
-
-bool drawPlanet(render::device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* commands, SDL_GPUTexture* screen,
-                std::uint32_t width, std::uint32_t height, const DesktopScene& scene) {
-    if (scene.surface && !render::drawGlobe(graphics, commands, screen, width, height, *scene.surface)) {
-        return false;
-    }
-    const auto& frame = *scene.prepared;
-    const auto& local = frame.localTerrain;
-    if (!local || (!local->flight && !local->appearance)) {
-        return true;
-    }
-    if (local->flight) {
-        const auto& view = *local->flight;
-        const auto& viewport = view.viewport;
-        const auto& terrain = local->flightTerrain;
-        // A flight can start before its first terrain product. Publish the current HUD without a pick target.
-        if (!terrain && (local->phase == LocalTerrainPhase::pending || local->phase == LocalTerrainPhase::failed)) {
-            return true;
-        }
-        if (!terrain || !local->snapshot || local->snapshot != frame.status.snapshot || local->projection ||
-            view.revision != engine::planetRun::describeRevision(*local->snapshot) ||
-            view.revision != terrain->revision || terrain->native != local->appearance ||
-            static_cast<bool>(local->terrain) != static_cast<bool>(terrain->native) ||
-            (local->terrain && view.revision != local->terrain->source.revision) ||
-            !std::cmp_equal(viewport.leftPixels, frame.viewport.x) ||
-            !std::cmp_equal(viewport.topPixels, frame.viewport.y) ||
-            !std::cmp_equal(viewport.widthPixels, frame.viewport.w) ||
-            !std::cmp_equal(viewport.heightPixels, frame.viewport.h)) {
-            return SDL_SetError("Flight geometry, sample and viewport must belong to one image.");
-        }
-        return render::recordFlightDraw(graphics, commands, screen, width, height, view, *terrain, local->lighting);
-    }
-    return local->projection && render::drawVoxelTerrain(graphics, commands, screen, width, height, frame.viewport,
-                                                         local->appearance, *local->projection, local->lighting);
 }
 
 bool clearTarget(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* screen) {
     SDL_GPUColorTargetInfo target{};
     target.texture = screen;
-    target.clear_color = {0.047f, 0.063f, 0.082f, 1.0f};
+    target.clear_color = {0.025f, 0.032f, 0.044f, 1.0f};
     target.load_op = SDL_GPU_LOADOP_CLEAR;
     target.store_op = SDL_GPU_STOREOP_STORE;
-    auto* pass = SDL_BeginGPURenderPass(commands, &target, 1, nullptr);
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(commands, &target, 1U, nullptr);
     if (!pass) {
         return false;
     }
@@ -86,12 +52,49 @@ bool clearTarget(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* screen) {
     return true;
 }
 
+bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCommandBuffer* commands,
+                      SDL_GPUTexture* screen, std::uint32_t width, std::uint32_t height, DesktopScene& scene,
+                      bool planetVisible) {
+    if (!ensureSceneRenderResources(graphicsDevice, scene)) {
+        return false;
+    }
+    SDL_GPUGraphicsPipeline* pipeline =
+        render::world::acquireThermalGlobePipeline(graphicsDevice, graphicsDevice.swapchainFormat());
+    if (pipeline == nullptr) {
+        return false;
+    }
+
+    const auto& frame = *scene.prepared;
+    const bool drawPlanetGlobe = planetVisible && frame.surfaceMap != nullptr;
+    const auto cameraState = engine::planetView::toCameraState(frame.view);
+    const auto overlayMode = engine::planetView::toOverlayMode(frame.view.layer);
+    const float meanTemperature =
+        drawPlanetGlobe ? static_cast<float>(frame.surfaceMap->meanSurfaceTemperatureKelvin) : 0.0f;
+
+    if (drawPlanetGlobe) {
+        return render::world::drawThermalGlobe(commands, screen, pipeline, scene.skyTextures, scene.globeBuffers,
+                                               cameraState, static_cast<float>(frame.aspectRatio), meanTemperature,
+                                               1.0f, frame.spaceSky, std::nullopt, frame.surfaceMap.get(), overlayMode,
+                                               frame.view.showGrid, false, false, frame.viewport);
+    }
+
+    // Welcome/setup screen: render full Space Sky (stars, Milky Way, Sun, PSI corona, Moon) behind HUD.
+    const float fullAspect = height > 0U ? (static_cast<float>(width) / static_cast<float>(height)) : 1.6f;
+    return render::world::drawThermalGlobe(commands, screen, pipeline, scene.skyTextures, scene.globeBuffers,
+                                           cameraState, fullAspect, 0.0f, 1.0f, frame.spaceSky, std::nullopt, nullptr,
+                                           engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface, false);
+}
+
 } // namespace
 
 DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, ui::DiagnosticHud& desktop,
                                PresentedFrame* capture, DesktopScene* scene) {
     const auto frameStarted = std::chrono::steady_clock::now();
-    auto* window = graphicsDevice.windowHandle();
+    SDL_GPUDevice* device = graphicsDevice.deviceHandle();
+    SDL_Window* window = graphicsDevice.windowHandle();
+    if (!device) {
+        return DesktopFrameResult::Failed;
+    }
     if (window) {
         const auto viewport = input::readDesktopViewport(window);
         if (!viewport) {
@@ -103,43 +106,28 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
     if (scene && !prepareScene(*scene, desktop)) {
         return DesktopFrameResult::Failed;
     }
-    if (scene) {
-        const auto& local = scene->prepared->localTerrain;
-        if (!local || (!local->appearance && !local->flightTerrain)) {
-            graphicsDevice.voxelTerrainResources().clear();
-        }
-    }
 
-    // Only attach the swapchain after both the planet and the interface have recorded successfully.
     PresentedFrame temporary;
     auto& frame = capture ? *capture : temporary;
-    const auto width = desktop.widthPixels();
-    const auto height = desktop.heightPixels();
-    auto* device = graphicsDevice.deviceHandle();
-    // A resize can retire the entire prior depth set. Do this before recording commands
-    // and before invalidating the last submitted capture and its corresponding pick.
-    const bool visible = !desktop.setupVisible();
-    if (visible && scene) {
-        const auto& local = scene->prepared->localTerrain;
-        if (local && local->flight && local->flightTerrain &&
-            !render::prepareFlightDraw(graphicsDevice, width, height, *local->flight, *local->flightTerrain)) {
-            return DesktopFrameResult::Retry;
-        }
-    }
-    auto* screen = frame.prepare(device, graphicsDevice.swapchainFormat(), width, height);
+    const std::uint32_t width = desktop.widthPixels();
+    const std::uint32_t height = desktop.heightPixels();
+    const bool visible = scene && !desktop.setupVisible();
+
+    SDL_GPUTexture* screen = frame.prepare(device, graphicsDevice.swapchainFormat(), width, height);
     if (!screen) {
         return DesktopFrameResult::Retry;
     }
-    auto* commands = SDL_AcquireGPUCommandBuffer(device);
+
+    SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(device);
     if (!commands) {
         return DesktopFrameResult::Failed;
     }
-    if (!clearTarget(commands, screen)) {
-        SDL_CancelGPUCommandBuffer(commands);
-        return DesktopFrameResult::Failed;
-    }
-    const bool planetDrawn = !visible || !scene || drawPlanet(graphicsDevice, commands, screen, width, height, *scene);
-    const bool drawn = planetDrawn && desktop.renderOverlay(commands, screen);
+
+    const bool backgroundDrawn =
+        scene ? drawOrbitalScene(graphicsDevice, commands, screen, width, height, *scene, visible)
+              : clearTarget(commands, screen);
+    const bool drawn = backgroundDrawn && desktop.renderOverlay(commands, screen);
+
     using Presentation = PresentedFrame::Presentation;
     FrameIdentity identity{desktop.inspectorVisible()};
     auto presentation = Presentation::unavailable;
@@ -148,48 +136,34 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
         if (accepted && drawn) {
             presentation = frame.present(commands, window);
         }
-        // A command buffer with a swapchain attachment must be submitted even on a resize race.
         submitted = SDL_SubmitGPUCommandBuffer(commands);
         return submitted && presentation == Presentation::complete;
     };
+
     if (scene) {
-        const auto& request = scene->planet.surfaceFlight();
-        const bool arriving = request && request->arrival;
         identity.frameNumber = scene->planet.publish(scene->prepared, visible, submit);
-        if (arriving && identity.frameNumber) {
-            desktop.resumeFlight(SDL_GetTicksNS());
-        }
+        scene->globeBuffers.finishSubmission(submitted);
     } else {
         submit(true);
     }
     const auto frameSubmitted = std::chrono::steady_clock::now();
     desktop.finishFrameSubmission(submitted);
+
     if (!submitted || presentation == Presentation::failed) {
         return DesktopFrameResult::Failed;
     }
     if (presentation != Presentation::complete) {
-        // Only a submitted blit can replace the last usable image with a different pixel mapping.
         if (scene && presentation == Presentation::stretched) {
             scene->planet.invalidatePresentation();
         }
         return DesktopFrameResult::Retry;
     }
-    if (scene) {
-        if (visible) {
-            identity.planet = scene->prepared;
-            if (scene->prepared->localTerrain) {
-                identity.viewport = scene->prepared->viewport;
-                identity.frameMilliseconds =
-                    std::chrono::duration<double, std::milli>(frameSubmitted - frameStarted).count();
-            } else if (scene->surface) {
-                identity.viewport = scene->surface->viewport;
-            }
-        }
+    if (scene && visible && scene->prepared && scene->prepared->surfaceMap != nullptr) {
+        identity.planet = scene->prepared;
+        identity.viewport = scene->prepared->viewport;
+        identity.frameMilliseconds = std::chrono::duration<double, std::milli>(frameSubmitted - frameStarted).count();
     }
-    const bool flightVisible = identity.planet && identity.planet->localTerrain &&
-                               identity.planet->localTerrain->flight && identity.planet->localTerrain->flightTerrain;
     frame.publish(std::move(identity));
-    graphicsDevice.voxelTerrainResources().flight().publishCoverage(flightVisible);
     return DesktopFrameResult::Complete;
 }
 

@@ -1,9 +1,10 @@
 #include "planet-interval/fn/CompareMaterialEndpoints.hpp"
-#include "matter-field/fn/MaterialField.hpp"
 #include "planet-diagnostics/fn/ReadPlanetMaterialChange.hpp"
+
 #include <utility>
 
 namespace derivean::engine::planetInterval {
+
 std::optional<EndpointBalance> compareMaterialEndpoints(const world::MaterialFields& before,
                                                         const world::MaterialFields& after) noexcept {
     auto change = planetDiagnostics::readPlanetMaterialChange(before, after);
@@ -16,7 +17,8 @@ std::optional<EndpointBalance> compareMaterialEndpoints(const world::MaterialFie
         change->resolvedMotion.kineticEnergyJoules,
         change->momentumKilogramMetersPerSecond,
         change->resolvedMotion.angularMomentumKilogramMetersSquaredPerSecond,
-        world::hasMaterialFieldGradients(before) || world::hasMaterialFieldGradients(after),
+        false,
     };
 }
+
 } // namespace derivean::engine::planetInterval

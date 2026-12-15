@@ -26,15 +26,20 @@ if __name__ == "__main__":
                                              "ui/desktop.rml", "ui/desktop.rcss")})
     extension = "metallib" if sys.platform == "darwin" else "dxil"
     shaders = root / ".out" / "shaders" / ("metal" if sys.platform == "darwin" else "dxil")
-    verify(executable, "RenderResources.cpp",
-           {"shader/" + name: shaders / f"{name}.{extension}"
-            for name in ("ui/InterfaceOverlay.vert", "ui/InterfaceOverlay.frag",
-                         "matter/OpaqueSurface.vert", "matter/OpaqueSurface.frag",
-                         "voxel-render/FlightPage.vert", "voxel-render/FlightVoxel.vert", "voxel-render/FlightVoxel.frag",
-                         "voxel-render/FlightSurface.vert", "voxel-render/FlightSurface.frag",
-                         "voxel-render/FlightCoverage.frag", "voxel-render/FlightNativeCoverage.frag",
-                         "voxel-render/ResolveFlightCoverage.vert",
-                         "voxel-render/ResolveFlightCoverage.frag",
-                         "voxel-render/FlightInterface.frag", "voxel-render/FlightBoundary.frag",
-                         "voxel-render/FlightResolve.frag", "voxel-render/CompositeFlightVoxel.frag",
-                         "voxel-render/VoxelTerrain.vert", "voxel-render/VoxelTerrain.frag")})
+    render_assets = root / "@render" / "assets"
+    render_resources = {
+        "shader/" + name: shaders / f"{name}.{extension}"
+        for name in (
+            "ui/InterfaceOverlay.vert",
+            "ui/InterfaceOverlay.frag",
+            "thermal-globe/ThermalGlobe.vert",
+            "thermal-globe/ThermalGlobe.frag",
+            "world/OrbitalGlobeDepthSample.comp",
+        )
+    }
+    render_resources["image/space/milkyway.webp"] = render_assets / "space" / "milkyway.webp"
+    render_resources["image/space/moon.webp"] = render_assets / "space" / "moon.webp"
+    render_resources["volume/corona/psi-2020-electron-density.r16f"] = (
+        render_assets / "corona" / "psi-2020-electron-density.r16f"
+    )
+    verify(executable, "RenderResources.cpp", render_resources)

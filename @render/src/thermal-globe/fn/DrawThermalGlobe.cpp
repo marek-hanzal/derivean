@@ -1,0 +1,194 @@
+#include "thermal-globe/fn/DrawThermalGlobe.hpp"
+
+#include "camera/fn/CameraOperations.hpp"
+#include "camera/fn/OrbitalGlobeConstants.hpp"
+#include "globe-axis/fn/ProjectGlobeAxis.hpp"
+#include "surface-location-marker/fn/ProjectFlatSurfaceMarker.hpp"
+#include "thermal-globe/schema/ThermalGlobeUniforms.hpp"
+
+#include <cmath>
+#include <glm/gtc/matrix_inverse.hpp>
+#include <glm/vec3.hpp>
+
+namespace derivean::render::world {
+
+SDL_GPUGraphicsPipeline* acquireThermalGlobePipeline(const device::GraphicsDevice& graphicsDevice,
+                                                     SDL_GPUTextureFormat targetFormat) {
+    return graphicsDevice.acquireCachedGraphicsPipeline(
+        "ThermalGlobePipeline", targetFormat, [&](SDL_GPUDevice* gpuDevice) -> SDL_GPUGraphicsPipeline* {
+            SDL_GPUShader* vertexShader = graphicsDevice.createEmbeddedShader({
+                .resourcePath = "shader/thermal-globe/ThermalGlobe.vert",
+                .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
+                .uniformBufferCount = 1U,
+            });
+            if (vertexShader == nullptr) {
+                return nullptr;
+            }
+            SDL_GPUShader* fragmentShader = graphicsDevice.createEmbeddedShader({
+                .resourcePath = "shader/thermal-globe/ThermalGlobe.frag",
+                .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
+                .samplerCount = 3U,
+                .storageBufferCount = 5U,
+                .uniformBufferCount = 1U,
+            });
+            if (fragmentShader == nullptr) {
+                SDL_ReleaseGPUShader(gpuDevice, vertexShader);
+                return nullptr;
+            }
+
+            SDL_GPUColorTargetDescription colorTargetDescription{};
+            colorTargetDescription.format = targetFormat;
+            colorTargetDescription.blend_state.enable_blend = false;
+
+            SDL_GPUGraphicsPipelineCreateInfo pipelineInfo{};
+            pipelineInfo.vertex_shader = vertexShader;
+            pipelineInfo.fragment_shader = fragmentShader;
+            pipelineInfo.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+            pipelineInfo.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+            pipelineInfo.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+            pipelineInfo.target_info.num_color_targets = 1U;
+            pipelineInfo.target_info.color_target_descriptions = &colorTargetDescription;
+            pipelineInfo.target_info.has_depth_stencil_target = false;
+
+            SDL_GPUGraphicsPipeline* pipeline = SDL_CreateGPUGraphicsPipeline(gpuDevice, &pipelineInfo);
+            SDL_ReleaseGPUShader(gpuDevice, fragmentShader);
+            SDL_ReleaseGPUShader(gpuDevice, vertexShader);
+            return pipeline;
+        });
+}
+
+bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTarget,
+                      SDL_GPUGraphicsPipeline* pipeline, const SpaceSkyTextures& skyTextures,
+                      ThermalGlobeStorageBuffers& storageBuffers, const engine::camera::CameraState& camera,
+                      float viewportAspectRatio, float temperatureKelvin, float emissivity,
+                      const SpaceSkyLayout& spaceSky, const std::optional<SurfaceLocationMarker>& marker,
+                      const PlanetSurfaceMap* regionalMap, engine::camera::OrbitalDiagnosticOverlayMode mapMode,
+                      bool showRegionGrid, bool showVectorOverlay, bool showEdgeOverlay,
+                      std::optional<SDL_Rect> viewport) {
+    if (pipeline == nullptr || colorTarget == nullptr) {
+        return false;
+    }
+    if (!storageBuffers.prepareForMap(commandBuffer, regionalMap, mapMode, showVectorOverlay, showEdgeOverlay)) {
+        return false;
+    }
+
+    const auto projection = engine::camera::computeReversedZProjectionMatrix(
+        camera.verticalFieldOfViewRadians, viewportAspectRatio, engine::camera::orbitalGlobeNearPlaneDistanceUnits,
+        engine::camera::orbitalGlobeFarPlaneDistanceUnits);
+    const auto mapScale = engine::camera::computeOrbitalFlatMapScale(viewportAspectRatio, camera.orbitalFlatZoom);
+    const auto viewProjection = projection * engine::camera::computeCameraViewMatrix(camera);
+    const auto observer = engine::camera::computeActiveCameraPosition(camera);
+
+    const bool hasPlanet =
+        regionalMap != nullptr && regionalMap->grid != nullptr && regionalMap->grid->totalCellCount > 0U;
+    const float globeRadius = hasPlanet ? engine::camera::orbitalGlobeRenderRadius : 0.0f;
+    const double planetRadiusMeters = hasPlanet ? regionalMap->meanSurfaceRadiusMeters : 6.371e6;
+    const float metersPerOrbitalUnit =
+        static_cast<float>(planetRadiusMeters / static_cast<double>(engine::camera::orbitalGlobeRenderRadius));
+
+    ThermalGlobeUniforms uniforms{
+        .inverseViewProjection = glm::inverse(viewProjection),
+        .cameraPositionAndRadius = {observer, globeRadius},
+        .temperatureEmissivityAndMapCenter =
+            {
+                temperatureKelvin,
+                emissivity,
+                camera.orbitalFlatCenterLongitudeRadians,
+                camera.orbitalFlatCenterLatitudeRadians,
+            },
+        .mapScaleAndVisibility =
+            {
+                mapScale.x,
+                mapScale.y,
+                (hasPlanet && camera.orbitalFlatMapEnabled) ? 1.0f : 0.0f,
+                camera.orbitalUnlitEnabled ? 1.0f : 0.0f,
+            },
+        .spaceSky = spaceSky,
+        .flatMarkerLocationAndHeading = {},
+        .globeMarkerNormalAndDepth = {},
+        .globeMarkerHeadingAndProjectionScale = {},
+        .projectedGlobeAxis = {},
+        .regionalMapOptionsAndMetersPerOrbitalUnit = {0.0f, 0.0f, 0.0f, metersPerOrbitalUnit},
+        .atmosphericShellParameters =
+            {
+                hasPlanet ? static_cast<float>(regionalMap->surfaceAtmosphericPressureScale) : 0.0f,
+                hasPlanet ? static_cast<float>(regionalMap->atmosphericScaleHeightMeters) : 8400.0f,
+                static_cast<float>(planetRadiusMeters),
+                0.0f,
+            },
+        .regionalGridCountsAndFlags = {0U, 0U, 0U, 0U},
+        .rootHierarchyNodeIndices = {},
+    };
+
+    if (hasPlanet && marker) {
+        if (camera.orbitalFlatMapEnabled) {
+            uniforms.flatMarkerLocationAndHeading = projectFlatSurfaceMarker(camera, mapScale, *marker);
+        } else {
+            const auto normal = glm::vec3(marker->surfaceDirection);
+            const auto clip = viewProjection * glm::vec4{normal * globeRadius, 1.0f};
+            uniforms.globeMarkerNormalAndDepth = {normal, clip.w / globeRadius};
+            uniforms.globeMarkerHeadingAndProjectionScale = {
+                glm::vec3(marker->tangentHeading),
+                std::tan(0.5f * camera.verticalFieldOfViewRadians),
+            };
+        }
+    }
+
+    if (hasPlanet) {
+        const auto& grid = *regionalMap->grid;
+        if (!camera.orbitalFlatMapEnabled) {
+            uniforms.projectedGlobeAxis = projectGlobeAxis(viewProjection, globeRadius);
+        }
+        const auto* layer = selectPlanetSurfaceMapLayer(*regionalMap, mapMode);
+        const bool vectorsAvailable =
+            showVectorOverlay && regionalMap->tangentVectorsAndStrengths.size() == grid.totalCellCount;
+        const bool edgeOverlaysAvailable = showEdgeOverlay && !grid.edges.empty() &&
+                                           regionalMap->edgeOverlayColorsAndWeights.size() == grid.edges.size();
+        uniforms.regionalMapOptionsAndMetersPerOrbitalUnit = {
+            1.0f,
+            layer != nullptr ? 1.0f : 0.0f,
+            showRegionGrid ? 1.0f : 0.0f,
+            metersPerOrbitalUnit,
+        };
+        uniforms.regionalGridCountsAndFlags = {
+            grid.totalCellCount,
+            static_cast<std::uint32_t>(grid.edges.size()),
+            vectorsAvailable ? 1U : 0U,
+            edgeOverlaysAvailable ? 1U : 0U,
+        };
+        uniforms.rootHierarchyNodeIndices = storageBuffers.rootHierarchyNodeIndices();
+    }
+
+    SDL_GPUColorTargetInfo target{};
+    target.texture = colorTarget;
+    target.clear_color = {0.010f, 0.012f, 0.018f, 1.0f};
+    target.load_op = SDL_GPU_LOADOP_CLEAR;
+    target.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(commandBuffer, &target, 1U, nullptr);
+    if (pass == nullptr) {
+        storageBuffers.finishSubmission(false);
+        return false;
+    }
+    if (viewport && viewport->w > 0 && viewport->h > 0) {
+        const SDL_GPUViewport gpuViewport{
+            .x = static_cast<float>(viewport->x),
+            .y = static_cast<float>(viewport->y),
+            .w = static_cast<float>(viewport->w),
+            .h = static_cast<float>(viewport->h),
+            .min_depth = 0.0f,
+            .max_depth = 1.0f,
+        };
+        SDL_SetGPUViewport(pass, &gpuViewport);
+        SDL_SetGPUScissor(pass, &*viewport);
+    }
+    SDL_BindGPUGraphicsPipeline(pass, pipeline);
+    skyTextures.bind(pass);
+    storageBuffers.bind(pass);
+    SDL_PushGPUVertexUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
+    SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
+    SDL_DrawGPUPrimitives(pass, 3U, 1U, 0U, 0U);
+    SDL_EndGPURenderPass(pass);
+    return true;
+}
+
+} // namespace derivean::render::world

@@ -82,7 +82,6 @@ void GraphicsDevice::shutdown() noexcept {
         return;
     }
     SDL_WaitForGPUIdle(gpuDevice_);
-    voxelTerrainResources_.clear();
     {
         std::scoped_lock lock(pipelineCacheMutex_);
         for (const auto& [cacheKey, graphicsPipeline] : graphicsPipelineCache_) {
@@ -91,6 +90,12 @@ void GraphicsDevice::shutdown() noexcept {
             }
         }
         graphicsPipelineCache_.clear();
+        for (const auto& [cacheKey, computePipeline] : computePipelineCache_) {
+            if (computePipeline != nullptr) {
+                SDL_ReleaseGPUComputePipeline(gpuDevice_, computePipeline);
+            }
+        }
+        computePipelineCache_.clear();
     }
     if (depthTexture_ != nullptr) {
         SDL_ReleaseGPUTexture(gpuDevice_, depthTexture_);
@@ -148,6 +153,23 @@ SDL_GPUTexture* GraphicsDevice::prepareDepthTarget(std::uint32_t widthPixels, st
 
 SDL_GPUShader* GraphicsDevice::createEmbeddedShader(const ShaderLoadSpecification& specification) const {
     return createEmbeddedGraphicsShader(gpuDevice_, specification);
+}
+
+SDL_GPUComputePipeline* GraphicsDevice::createEmbeddedComputePipeline(
+    const ComputePipelineSpecification& specification) const {
+    return createEmbeddedGpuComputePipeline(gpuDevice_, specification);
+}
+
+SDL_GPUComputePipeline* GraphicsDevice::acquireCachedComputePipeline(
+    const ComputePipelineSpecification& specification) const {
+    return acquireCachedDevicePipeline<SDL_GPUComputePipeline>(
+        pipelineCacheMutex_, computePipelineCache_, std::string(specification.resourcePath),
+        [&] {
+            return createEmbeddedGpuComputePipeline(gpuDevice_, specification);
+        },
+        [&](SDL_GPUComputePipeline* pipeline) {
+            SDL_ReleaseGPUComputePipeline(gpuDevice_, pipeline);
+        });
 }
 
 SDL_GPUGraphicsPipeline* GraphicsDevice::acquireCachedGraphicsPipeline(

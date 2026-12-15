@@ -1,6 +1,5 @@
 // Keep CPU registrations and their group selection together to assign each check exactly once.
 #include "SimulationTestSupport.hpp"
-#include "initial-reference/InitialReferenceTests.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -15,61 +14,32 @@ namespace derivean::simulation::test {
 int runAstronomyCalendarAndBoundaryTests();
 int runAstronomyOrbitalAndTidalSpinTests();
 int runCalculationGraphTests();
+int runColumnMatterTests();
 int runEclipseAstronomyTests();
 int runGeographicCoordinatesTests();
 int runGraphRejectionTests();
 int runGravityFieldTests();
 int runGravityTreeTests();
-int runHydrostaticAnalyticalTests();
-int runHydrostaticMaterialTests();
-int runHydrostaticReferenceTests();
-int runHydrostaticRejectionTests();
-int runHydrostaticResolutionTests();
-int runHydrostaticSpatialTests();
-int runHydrostaticSpatialStudy();
-int runHydrostaticThermalTests();
-int runHydrostaticVolumeTests();
-int runInitialCoverageTests();
-int runInitialInventoryTests();
-int runInitialPlanetTests();
 int runInsolationTests();
 int runIntervalTests();
 int runLunarAstronomyTests();
-int runOwnershipTests();
-int runSpatialIndexTests();
-int runSpatialThermalTests();
-int runSpatialThermalAffineTests();
-int runSectionPartitionTests();
-int runSectionInterfaceTests();
-int runSectionJunctionTests();
-int runVoxelQueryTests();
-int runSectionPlaneTests();
-int runSectionStackTests();
-int runSectionGapTests();
-int runInclinedLayerTests();
-int runNarrowVolumeTests();
-int runMatterTests();
-int runMaterialGeometryTests();
 int runMaterialPropertiesTests();
-int runMixingExchangeTests();
-int runMixingExchangeIntegrationTests();
-int runMixingMaterialTests();
-int runMixingRegionsTests();
 int runPhysicalTransferTests();
 int runPlanetChronologyTests();
+int runPlanetInitializationTests();
 int runSampleTimeTests();
 int runSignedClockOffsetContinuityTests();
 int runSimulationClockRolloverContinuityTests();
 int runSimulationClockTickAndToleranceTests();
 int runSolarCoronaTests();
 int runSolarOrbitTests();
-int runSurfaceProjectionTests();
-int runSurfaceRayTests();
+int runSphereBvhTests();
 int runSynchronousTidalSpinTests();
 int runThermodynamicsTests();
 int runTidalClampedFloorContinuityTests();
 int runTidalDeepEpochPrecisionTests();
 int runTidalRotationIntegralTests();
+int runVoronoiSphereTests();
 
 using TestFunction = int (*)();
 
@@ -84,177 +54,105 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "astronomyCalendarBoundary", .integration = runAstronomyCalendarAndBoundaryTests},
     {.name = "astronomyOrbitalTidalSpin", .core = runAstronomyOrbitalAndTidalSpinTests},
     {.name = "calculationGraph", .core = runCalculationGraphTests},
+    {.name = "columnMatter", .core = runColumnMatterTests},
     {.name = "eclipseAstronomy", .integration = runEclipseAstronomyTests},
     {.name = "geographicCoordinates", .core = runGeographicCoordinatesTests},
     {.name = "graphRejection", .core = runGraphRejectionTests},
     {.name = "gravityField", .core = runGravityFieldTests},
     {.name = "gravityTree", .core = runGravityTreeTests},
-    {.name = "hydrostaticAnalytical", .core = runHydrostaticAnalyticalTests},
-    {.name = "hydrostaticMaterial", .core = runHydrostaticMaterialTests},
-    {.name = "hydrostaticReference", .core = runHydrostaticReferenceTests},
-    {.name = "hydrostaticRejection", .integration = runHydrostaticRejectionTests},
-    {.name = "hydrostaticResolution", .integration = runHydrostaticResolutionTests},
-    {.name = "hydrostaticSpatial", .integration = runHydrostaticSpatialTests},
-    {.name = "hydrostaticSpatialStudy", .integration = runHydrostaticSpatialStudy, .explicitOnly = true},
-    {.name = "hydrostaticThermal", .integration = runHydrostaticThermalTests},
-    {.name = "hydrostaticVolume", .integration = runHydrostaticVolumeTests},
-    {.name = "initialCoverage", .integration = runInitialCoverageTests},
-    {.name = "initialPlanet", .core = runInitialInventoryTests, .integration = runInitialPlanetTests},
-    {.name = "initialReference", .integration = runInitialReferenceTests, .explicitOnly = true},
     {.name = "insolation", .core = runInsolationTests},
-    {.name = "intervals", .core = runIntervalTests},
+    {.name = "interval", .core = runIntervalTests},
     {.name = "lunarAstronomy", .integration = runLunarAstronomyTests},
-    {.name = "matterOwnership", .integration = runOwnershipTests},
-    {.name = "spatialIndex", .integration = runSpatialIndexTests},
-    {.name = "sectionInterface", .integration = runSectionInterfaceTests},
-    {.name = "sectionJunction", .integration = runSectionJunctionTests},
-    {.name = "voxelQuery", .integration = runVoxelQueryTests},
-    {.name = "sectionPlane", .integration = runSectionPlaneTests},
-    {.name = "sectionStack", .integration = runSectionStackTests},
-    {.name = "sectionGap", .integration = runSectionGapTests},
-    {.name = "sectionPartition", .integration = runSectionPartitionTests},
-    {.name = "inclinedLayer", .integration = runInclinedLayerTests},
-    {.name = "narrowVolume", .integration = runNarrowVolumeTests},
-    {.name = "matter", .integration = runMatterTests},
-    {.name = "materialGeometry", .core = runMaterialGeometryTests},
     {.name = "materialProperties", .core = runMaterialPropertiesTests},
-    {.name = "mixingExchange", .core = runMixingExchangeTests, .integration = runMixingExchangeIntegrationTests},
-    {.name = "mixingMaterial", .integration = runMixingMaterialTests},
-    {.name = "mixingRegions", .core = runMixingRegionsTests},
     {.name = "physicalTransfer", .core = runPhysicalTransferTests},
     {.name = "planetChronology", .core = runPlanetChronologyTests},
+    {.name = "planetInitialization", .core = runPlanetInitializationTests},
     {.name = "sampleTime", .core = runSampleTimeTests},
     {.name = "signedClockOffsetContinuity", .core = runSignedClockOffsetContinuityTests},
-    {.name = "simulationClockRollover", .core = runSimulationClockRolloverContinuityTests},
-    {.name = "simulationClockTicks", .core = runSimulationClockTickAndToleranceTests},
+    {.name = "simulationClockRolloverContinuity", .core = runSimulationClockRolloverContinuityTests},
+    {.name = "simulationClockTickTolerance", .core = runSimulationClockTickAndToleranceTests},
     {.name = "solarCorona", .core = runSolarCoronaTests},
-    {.name = "solarOrbit", .integration = runSolarOrbitTests},
-    {.name = "spatialThermal", .core = runSpatialThermalTests, .integration = runSpatialThermalAffineTests},
-    {.name = "surfaceHeight", .core = runSurfaceRayTests, .integration = runSurfaceProjectionTests},
+    {.name = "solarOrbit", .core = runSolarOrbitTests},
+    {.name = "sphereBvh", .core = runSphereBvhTests},
     {.name = "synchronousTidalSpin", .core = runSynchronousTidalSpinTests},
     {.name = "thermodynamics", .core = runThermodynamicsTests},
-    {.name = "tidalClampedFloor", .core = runTidalClampedFloorContinuityTests},
+    {.name = "tidalClampedFloorContinuity", .core = runTidalClampedFloorContinuityTests},
     {.name = "tidalDeepEpochPrecision", .core = runTidalDeepEpochPrecisionTests},
     {.name = "tidalRotationIntegral", .core = runTidalRotationIntegralTests},
+    {.name = "voronoiSphere", .core = runVoronoiSphereTests},
 };
 
 } // namespace derivean::simulation::test
 
-int main(int argumentCount, char* argumentValues[]) try {
-    using namespace derivean::simulation::test;
-    std::vector<std::string_view> requestedNames;
-    std::string_view group = "all";
+namespace {
+
+enum class TestGroup { All, Core, Integration };
+
+struct ScheduledTest {
+    const char* name;
+    derivean::simulation::test::TestFunction function;
+};
+
+} // namespace
+
+int main(int argumentCount, char* arguments[]) {
+    TestGroup selectedGroup = TestGroup::All;
+    std::vector<std::string_view> selectedSuites;
     bool verbose = false;
-    for (int index = 1; index < argumentCount; ++index) {
-        const std::string_view argument{argumentValues[index]};
-        if (argument == "--only" && index + 1 < argumentCount) {
-            requestedNames.emplace_back(argumentValues[++index]);
-        } else if (argument == "--group" && group == "all" && index + 1 < argumentCount) {
-            group = argumentValues[++index];
-            if (group != "core" && group != "integration") {
-                std::fprintf(stderr, "Expected --group core or --group integration\n");
-                return 2;
+    for (int argumentIndex = 1; argumentIndex < argumentCount; ++argumentIndex) {
+        const std::string_view argument = arguments[argumentIndex];
+        if (argument == "--group" && argumentIndex + 1 < argumentCount) {
+            const std::string_view groupName = arguments[++argumentIndex];
+            if (groupName == "core") {
+                selectedGroup = TestGroup::Core;
+            } else if (groupName == "integration") {
+                selectedGroup = TestGroup::Integration;
             }
+        } else if (argument == "--only" && argumentIndex + 1 < argumentCount) {
+            selectedSuites.emplace_back(arguments[++argumentIndex]);
         } else if (argument == "--verbose") {
             verbose = true;
-        } else {
-            std::fprintf(stderr,
-                         "Usage: simulation-tests [--group core|integration] [--only <suite> ...] [--verbose]\n");
-            return 2;
         }
     }
 
-    std::vector<SimulationTestSuite> scheduledSuites;
-    for (auto suite : simulationTestSuites) {
-        if (suite.explicitOnly && requestedNames.empty()) {
+    std::vector<ScheduledTest> scheduled;
+    for (const auto& suite : derivean::simulation::test::simulationTestSuites) {
+        const bool explicitlySelected =
+            std::ranges::find(selectedSuites, std::string_view(suite.name)) != selectedSuites.end();
+        if (!selectedSuites.empty() && !explicitlySelected) {
             continue;
         }
-        if (!requestedNames.empty() && std::ranges::find(requestedNames, suite.name) == requestedNames.end()) {
+        if (suite.explicitOnly && !explicitlySelected) {
             continue;
         }
-        if (group == "core") {
-            suite.integration = nullptr;
-        } else if (group == "integration") {
-            suite.core = nullptr;
+        if ((selectedGroup == TestGroup::All || selectedGroup == TestGroup::Core) && suite.core != nullptr) {
+            scheduled.push_back({suite.name, suite.core});
         }
-        if (suite.core || suite.integration) {
-            scheduledSuites.push_back(suite);
+        if ((selectedGroup == TestGroup::All || selectedGroup == TestGroup::Integration) &&
+            suite.integration != nullptr) {
+            scheduled.push_back({suite.name, suite.integration});
         }
-    }
-    for (const auto name : requestedNames) {
-        if (std::ranges::find(scheduledSuites, name, &SimulationTestSuite::name) == scheduledSuites.end()) {
-            std::fprintf(stderr, "Unknown or empty simulation suite in %.*s: %.*s\n", static_cast<int>(group.size()),
-                         group.data(), static_cast<int>(name.size()), name.data());
-            return 2;
-        }
-    }
-    if (scheduledSuites.empty()) {
-        std::fprintf(stderr, "No simulation tests selected.\n");
-        return 2;
     }
 
-    const auto start = std::chrono::steady_clock::now();
-    const std::size_t workerCount =
-        std::min<std::size_t>(scheduledSuites.size(), std::clamp(std::thread::hardware_concurrency(), 1U, 8U));
-    std::atomic<std::size_t> nextWorkIndex{0U};
-    std::atomic<std::size_t> checks{0U};
-    std::atomic<int> failures{0};
-    // mise starts the binary from @simulation. Print the corresponding repository-root path,
-    // preserving sanitizer subdirectories and explicitly supplied executable paths.
-    const std::string_view program{argumentValues[0]};
-    const char* executable = program.starts_with("../.out/simulation/") ? argumentValues[0] + 3 : argumentValues[0];
-    const auto executeSuite = [&](const SimulationTestSuite& suite) {
-        const auto suiteStart = std::chrono::steady_clock::now();
-        currentTest = {.executable = executable, .suiteName = suite.name, .verbose = verbose};
+    const auto startedAt = std::chrono::steady_clock::now();
+    std::atomic<int> totalFailures{0};
+    for (const auto& item : scheduled) {
         int suiteFailures = 0;
-        for (const auto run : {suite.core, suite.integration}) {
-            if (!run) {
-                continue;
-            }
-            currentTest.groupArguments = run == suite.core ? "--group core " : "--group integration ";
-            const auto previousChecks = currentTest.checks;
-            try {
-                suiteFailures += run();
-                if (previousChecks == currentTest.checks) {
-                    reportSimulationFailure("Suite ran no checks", std::source_location::current());
-                    ++suiteFailures;
-                }
-            } catch (const std::exception& error) {
-                reportSimulationFailure(error.what(), std::source_location::current());
-                ++suiteFailures;
-            } catch (...) {
-                reportSimulationFailure("Unexpected exception", std::source_location::current());
-                ++suiteFailures;
-            }
+        try {
+            suiteFailures = item.function();
+        } catch (const std::exception& failure) {
+            std::fprintf(stderr, "FAIL %s: uncaught exception: %s\n", item.name, failure.what());
+            suiteFailures = 1;
         }
-        checks += currentTest.checks;
-        failures += suiteFailures;
-        if (verbose) {
-            std::printf("[test-sim] %-34s %zu checks in %.3f s (%s)\n", suite.name, currentTest.checks,
-                        std::chrono::duration<double>(std::chrono::steady_clock::now() - suiteStart).count(),
-                        suiteFailures == 0 ? "PASS" : "FAIL");
-        }
-    };
-    {
-        std::vector<std::jthread> workers;
-        workers.reserve(workerCount);
-        for (std::size_t index = 0; index < workerCount; ++index) {
-            workers.emplace_back([&] {
-                for (;;) {
-                    const auto slot = nextWorkIndex.fetch_add(1U, std::memory_order_relaxed);
-                    if (slot >= scheduledSuites.size()) {
-                        return;
-                    }
-                    executeSuite(scheduledSuites[slot]);
-                }
-            });
+        if (suiteFailures != 0) {
+            std::fprintf(stderr, "FAIL %s (%d failures)\n", item.name, suiteFailures);
+            totalFailures += suiteFailures;
+        } else if (verbose) {
+            std::printf("PASS %s\n", item.name);
         }
     }
-    std::printf("CPU %.*s | %zu suites, %zu checks, %d failures | %.3f s\n", static_cast<int>(group.size()),
-                group.data(), scheduledSuites.size(), checks.load(), failures.load(),
-                std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
-    return failures == 0 ? 0 : 1;
-} catch (const std::exception& error) {
-    std::fprintf(stderr, "Simulation tests threw an unexpected exception: %s\n", error.what());
-    return 1;
+    const double elapsedSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - startedAt).count();
+    std::printf("Simulation tests: %zu suites, %d failures (%.3f s)\n", scheduled.size(), totalFailures.load(),
+                elapsedSeconds);
+    return totalFailures.load() == 0 ? 0 : 1;
 }

@@ -15,5 +15,7 @@ struct Operation {
     std::optional<planetRun::Revision> revision;
     std::string error;
     std::optional<std::size_t> byteCount = {};
+
+    bool operator==(const Operation&) const = default;
 };
 } // namespace derivean::engine::planetStorage

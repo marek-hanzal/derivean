@@ -8,15 +8,12 @@
 namespace derivean::application::ui {
 
 SDL_Rect planetViewport(std::uint32_t widthPixels, std::uint32_t heightPixels, float density, bool panelVisible,
-                        bool flight) noexcept {
+                        bool) noexcept {
     const auto pixels = [density](int points) {
         return static_cast<int>(std::lround(points * density));
     };
     const int width = static_cast<int>(widthPixels);
     const int height = static_cast<int>(heightPixels);
-    if (flight && !panelVisible) {
-        return {0, 0, width, height};
-    }
     const bool narrow = width < pixels(768);
     const int top = std::min(pixels(narrow ? 56 : 64), std::max(height - 1, 0));
     const int bottom = pixels(narrow ? 128 : 112);
@@ -26,8 +23,7 @@ SDL_Rect planetViewport(std::uint32_t widthPixels, std::uint32_t heightPixels, f
 
 SDL_Rect DiagnosticHud::planetViewport() const noexcept {
     return ui::planetViewport(viewportWidthPixels_, viewportHeightPixels_, displayDensityScale_,
-                              helpVisible_ || (planet_ ? planet_->inspectorVisible() : inspectorVisible_),
-                              planet_ && planet_->flightActive());
+                              helpVisible_ || (planet_ ? planet_->inspectorVisible() : inspectorVisible_), false);
 }
 
 } // namespace derivean::application::ui

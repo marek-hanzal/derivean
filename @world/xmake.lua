@@ -1,5 +1,3 @@
-add_requires("boost 1.92.0", {configs = {header_only = true, filesystem = false}})
-
 target("derivean-world")
     set_kind("static")
     set_default(false)
@@ -7,4 +5,3 @@ target("derivean-world")
     set_warnings("all", "extra")
     add_files("src/**.cpp")
     add_includedirs("src", {public = true})
-    add_packages("boost")

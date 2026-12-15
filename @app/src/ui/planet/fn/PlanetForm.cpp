@@ -1,6 +1,9 @@
 #include "ui/planet/fn/PlanetForm.hpp"
+
 #include "chronology/constant/JulianTime.hpp"
+#include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "ui/planet/fn/Elements.hpp"
+
 #include <array>
 #include <charconv>
 #include <cmath>
@@ -8,30 +11,40 @@
 
 namespace derivean::application::ui {
 namespace {
-constexpr std::array resolutions{"coarse", "standard", "fine"};
+
+constexpr std::array<const char*, 3> resolutionIds{"coarse", "standard", "fine"};
+constexpr std::array<unsigned, 3> resolutionLevels{3U, 4U, 5U};
+
+unsigned selectedResolutionLevel(Rml::ElementDocument& document) {
+    for (std::size_t index = 0U; index < resolutionIds.size(); ++index) {
+        if (element(document, resolutionIds[index]).IsClassSet("chosen")) {
+            return resolutionLevels[index];
+        }
+    }
+    return 4U;
 }
 
+} // namespace
+
 std::string ageLabel(const engine::planetRun::ExactYears& years) {
-    if (denominator(years) != 1) {
-        const simulation::time::ExactSeconds seconds =
-            years * static_cast<std::uint64_t>(simulation::chronology::secondsPerJulianYear);
-        if (seconds < static_cast<std::uint64_t>(simulation::chronology::secondsPerJulianDay) &&
-            denominator(seconds) == 1) {
-            return numerator(seconds).str() + " s";
+    if (years.fractionalNumerator != 0U) {
+        const double totalSeconds =
+            years.toDouble() * static_cast<double>(simulation::chronology::secondsPerJulianYear);
+        if (totalSeconds < static_cast<double>(simulation::chronology::secondsPerJulianDay)) {
+            return std::format("{:.3g} s", totalSeconds);
         }
-        // Preview only. The exact Deep Time ratio has a 64-bit step count as its largest denominator.
-        const double rounded = numerator(years).convert_to<double>() / denominator(years).convert_to<double>();
+        const double rounded = years.toDouble();
         return rounded < 0.001 ? std::format("≈ {:.3g} yr", rounded) : std::format("≈ {:.3f} yr", rounded);
     }
-    auto digits = numerator(years).str();
-    for (auto position = digits.size(); position > 3; position -= 3) {
-        digits.insert(position - 3, 1, ' ');
+    std::string digits = std::to_string(years.wholeSeconds);
+    for (auto position = digits.size(); position > 3U; position -= 3U) {
+        digits.insert(position - 3U, 1U, ' ');
     }
     return digits + " yr";
 }
 
 std::expected<std::uint64_t, std::string> readWholeNumber(std::string_view text, std::string_view name) {
-    std::uint64_t value = 0;
+    std::uint64_t value = 0U;
     const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
     if (parsed.ec == std::errc::result_out_of_range) {
         return std::unexpected(std::format("{} cannot exceed 18446744073709551615.", name));
@@ -43,16 +56,18 @@ std::expected<std::uint64_t, std::string> readWholeNumber(std::string_view text,
 }
 
 std::expected<double, std::string> readDepth(std::string_view text) {
-    double depth = 0;
+    double depth = 0.0;
     const auto parsed = std::from_chars(text.data(), text.data() + text.size(), depth);
-    if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || !std::isfinite(depth) || depth < 0) {
+    if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || !std::isfinite(depth) || depth < 0.0) {
         return std::unexpected("Enter a non-negative depth in meters.");
     }
     return depth;
 }
 
 std::string percentage(std::uint64_t step, std::uint64_t count) {
-    // Only the width of the bar is approximate. No displayed age or fraction goes back into the clock.
+    if (count == 0U) {
+        return "0%";
+    }
     return std::format("{:.5f}%", 100.0 * static_cast<double>(step) / static_cast<double>(count));
 }
 
@@ -70,68 +85,59 @@ std::expected<engine::planetRun::Configuration, std::string> readForm(Rml::Eleme
         return std::unexpected(target ? std::format("Choose a target between 0 and {}.", *steps) : target.error());
     }
     const auto amplitudeText = field(document, "mixingAmplitude").GetValue();
-    const auto* amplitudeEnd = amplitudeText.data() + amplitudeText.size();
-    double amplitude = 0;
-    const auto parsed = std::from_chars(amplitudeText.data(), amplitudeEnd, amplitude);
-    if (parsed.ec != std::errc{} || parsed.ptr != amplitudeEnd || !(amplitude >= 0 && amplitude <= 1)) {
-        return std::unexpected("Enter a mixing amplitude from 0 to 1.");
+    double amplitude = 0.0;
+    const auto parsed = std::from_chars(amplitudeText.data(), amplitudeText.data() + amplitudeText.size(), amplitude);
+    if (parsed.ec != std::errc{} || parsed.ptr != amplitudeText.data() + amplitudeText.size() ||
+        !(amplitude >= 0.0 && amplitude <= 1.0)) {
+        return std::unexpected("Enter a mixing amplitude between 0 and 1.");
     }
-    for (unsigned index = 0; index < resolutions.size(); ++index) {
-        if (element(document, resolutions[index]).IsClassSet("chosen")) {
-            return engine::planetRun::Configuration{*seed, index, *steps, *target, amplitude};
-        }
-    }
-    return std::unexpected("Choose a supported resolution.");
+    engine::planetRun::Configuration configuration{};
+    configuration.seed = *seed;
+    configuration.surfaceRefinements = selectedResolutionLevel(document);
+    configuration.stepCount = *steps;
+    configuration.targetStep = *target;
+    configuration.mixingAmplitude = amplitude;
+    return configuration;
 }
 
-void chooseResolution(Rml::ElementDocument& document, unsigned refinement) {
-    for (unsigned index = 0; index < resolutions.size(); ++index) {
-        element(document, resolutions[index]).SetClass("chosen", index == refinement);
+void chooseResolution(Rml::ElementDocument& document, unsigned level) {
+    for (std::size_t index = 0U; index < resolutionIds.size(); ++index) {
+        element(document, resolutionIds[index]).SetClass("chosen", resolutionLevels[index] == level);
     }
 }
 
 void refreshForm(Rml::ElementDocument& document, bool replacing) {
     const auto configuration = readForm(document);
-    const auto age = configuration.and_then([](const engine::planetRun::Configuration& input) {
-        return engine::planetRun::ageYears(input.targetStep, input.stepCount);
-    });
-    const auto duration = configuration.and_then([](const engine::planetRun::Configuration& input) {
-        return engine::planetRun::ageYears(1, input.stepCount);
-    });
-    label(document, "stepDuration", duration ? ageLabel(*duration) + " per step" : "—");
-    label(document, "preview", age ? ageLabel(*age) : "—");
-    element(document, "validation").SetClass("error", !age);
-    label(document, "validation",
-          !age                        ? age.error()
-          : replacing                 ? "Creating a planet replaces the current run."
-          : configuration->targetStep ? "The simulation will stop at the target step."
-                                      : "The planet will open at step 0.");
-    const auto completed = configuration ? percentage(configuration->targetStep, configuration->stepCount) : "0%";
-    element(document, "distance").SetProperty("width", completed);
-    element(document, "tick").SetProperty("left", completed);
-    show(document, "tick", age.has_value());
-    std::string marks;
-    // At higher counts the ticks would overlap on the smallest desktop.
-    if (configuration && configuration->stepCount <= 48) {
-        for (std::uint64_t step = 1; step < configuration->stepCount; ++step) {
-            if (step != configuration->targetStep) {
-                marks += std::format("<div style='left: {}'></div>", percentage(step, configuration->stepCount));
-            }
-        }
+    label(document, "headline", replacing ? "Start a new planet" : "New planet");
+    label(document, "horizon",
+          ageLabel(
+              engine::planetRun::ExactYears{static_cast<std::int64_t>(simulation::chronology::planetGenerationYears)}));
+    if (!configuration) {
+        label(document, "preview", "—");
+        label(document, "stepDuration", "");
+        label(document, "validation", configuration.error());
+        element(document, "start").SetClass("inactive", true);
+        return;
     }
-    markup(document, "boundaries", marks);
-    element(document, "start").SetClass("inactive", !age);
+    const auto targetAge = engine::planetRun::ageYears(configuration->targetStep, configuration->stepCount);
+    const auto stepAge = engine::planetRun::ageYears(1U, configuration->stepCount);
+    label(document, "preview", targetAge ? ageLabel(*targetAge) : "—");
+    label(document, "stepDuration", stepAge ? std::format("{} / step", ageLabel(*stepAge)) : "");
+    label(document, "validation", "");
+    element(document, "start").SetClass("inactive", false);
+    const std::string fill = percentage(configuration->targetStep, configuration->stepCount);
+    element(document, "distance").SetProperty("width", fill);
+    element(document, "tick").SetProperty("left", fill);
 }
 
 void openForm(Rml::ElementDocument& document, const engine::planetRun::Configuration& configuration, bool replacing) {
     field(document, "seed").SetValue(std::to_string(configuration.seed));
     field(document, "stepCount").SetValue(std::to_string(configuration.stepCount));
     field(document, "targetStep").SetValue(std::to_string(configuration.targetStep));
-    field(document, "mixingAmplitude").SetValue(std::format("{}", configuration.mixingAmplitude));
+    field(document, "mixingAmplitude").SetValue(std::format("{:g}", configuration.mixingAmplitude));
     chooseResolution(document, configuration.surfaceRefinements);
-    label(document, "horizon", ageLabel(engine::planetRun::ageYears(1, 1).value()));
-    label(document, "cancel", replacing ? "Cancel" : "Back");
-    element(document, "setup").SetScrollTop(0);
+    show(document, "cancel", replacing);
     refreshForm(document, replacing);
 }
+
 } // namespace derivean::application::ui

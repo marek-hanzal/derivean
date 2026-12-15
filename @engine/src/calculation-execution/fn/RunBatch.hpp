@@ -96,7 +96,7 @@ std::expected<ExecutionStatus, ExecutionFailure> run(Attempt& attempt, auto& que
             attempt.working.emplace(typename decltype(attempt.working)::value_type{{}, base.continuation, base.matter});
         } else {
             const auto& base = **attempt.lease;
-            attempt.working.emplace(workingCopy(*base.matter->fields, base.continuation));
+            attempt.working.emplace(workingCopy(*base.matter->fields, base.continuation, base.matter));
         }
     }
     while (!attempt.groups.empty()) {

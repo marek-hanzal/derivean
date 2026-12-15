@@ -7,13 +7,11 @@
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/ScrollTypes.h>
-#include <cmath>
 #include <cstdio>
 #include <format>
 #include <string>
 
 namespace derivean::application::ui {
-
 namespace {
 
 bool isInterfaceLibraryActive = false;
@@ -43,13 +41,6 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
     }
 
     interactive_ = graphicsDevice.windowHandle() != nullptr;
-    if (auto* window = graphicsDevice.windowHandle()) {
-        flightWindow_ = SDL_GetWindowID(window);
-        if (!flightWindow_) {
-            return false;
-        }
-        flightFocused_ = (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
-    }
     systemBackend_.setWindow(graphicsDevice.windowHandle());
     Rml::SetSystemInterface(&systemBackend_);
     Rml::SetFileInterface(&fileBackend_);
@@ -76,9 +67,8 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
         return false;
     }
     context_->SetDensityIndependentPixelRatio(displayDensityScale_);
-
-    // A paused planet redraws on input only, so a wheel tick must finish scrolling in one update.
     context_->SetDefaultScrollBehavior(Rml::ScrollBehavior::Instant, 1);
+
     document_ = context_->LoadDocument(documentPath);
     if (document_ == nullptr) {
         std::fprintf(stderr, "[interface] Failed to load embedded %s.\n", documentPath);
@@ -135,16 +125,19 @@ void DiagnosticHud::resizeViewport(std::uint32_t viewportWidthPixels, std::uint3
     }
     viewportWidthPixels_ = viewportWidthPixels;
     viewportHeightPixels_ = viewportHeightPixels;
-    displayDensityScale_ = displayDensityScale;
+    displayDensityScale_ = (displayDensityScale > 0.0f) ? displayDensityScale : 1.0f;
     if (context_ != nullptr) {
+        context_->SetDensityIndependentPixelRatio(displayDensityScale_);
         context_->SetDimensions(
             Rml::Vector2i(static_cast<int>(viewportWidthPixels_), static_cast<int>(viewportHeightPixels_)));
-        context_->SetDensityIndependentPixelRatio(displayDensityScale_);
-        updateLayout();
     }
+    updateLayout();
 }
 
 bool DiagnosticHud::renderOverlay(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* target) {
+    if (context_ == nullptr || document_ == nullptr) {
+        return true;
+    }
     if (!context_->Update()) {
         return false;
     }

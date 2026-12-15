@@ -10,15 +10,14 @@
 
 namespace derivean::simulation::astronomy {
 
-SolarCoronaState evaluateSolarCorona(const time::SimulationClock& confirmedClock,
-                                     double wrappedEarthSpinPhaseRadians) noexcept {
+SolarCoronaState evaluateSolarCorona(const time::SimulationClock& confirmedClock, double wrappedEarthSpinPhaseRadians,
+                                     SolarCoronaDensityModel densityModel) noexcept {
     using namespace math;
     constexpr double radiansPerDegree = std::numbers::pi / 180.0;
     // IAU Sun north pole and rigid Carrington rotation (Archinal et al. 2018).
     constexpr double solarPoleRightAscensionRadians = 286.13 * radiansPerDegree;
     constexpr double solarPoleDeclinationRadians = 63.87 * radiansPerDegree;
     constexpr double referencePrimeMeridianDegrees = 84.176;
-    // Write the IAU decimal rate as a rational before multiplying deep time.
     static const auto revolutionsPerSecond = divideDoubleDouble(
         makeDoubleDouble(141'844.0), makeDoubleDouble(10'000.0 * 360.0 * chronology::secondsPerJulianDay));
     const auto offsetSeconds =
@@ -53,6 +52,7 @@ SolarCoronaState evaluateSolarCorona(const time::SimulationClock& confirmedClock
         .positiveLongitudeDirectionUnit = toPlanetFixed(computeCrossProduct(celestialNorth, primeMeridian)),
         .northDirectionUnit = toPlanetFixed(celestialNorth),
         .wrappedPrimeMeridianAngleRadians = primeMeridianAngle,
+        .densityModel = densityModel,
     };
 }
 

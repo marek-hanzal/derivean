@@ -74,20 +74,19 @@ SDL_GPUTexture* uploadSampledTexture(SDL_GPUDevice* gpuDevice, const void* pixel
     }
 
     const std::uint32_t byteCount = widthPixels * heightPixels * bytesPerPixel;
-    const bool uploaded = stageUpload(
-        gpuDevice, pixelData, byteCount, copies,
-        [&](SDL_GPUCopyPass* copyPass, SDL_GPUTransferBuffer* stagingBuffer) noexcept {
-            SDL_GPUTextureTransferInfo transferSource{};
-            transferSource.transfer_buffer = stagingBuffer;
-            transferSource.pixels_per_row = widthPixels;
-            transferSource.rows_per_layer = heightPixels;
-            SDL_GPUTextureRegion textureRegion{};
-            textureRegion.texture = textureHandle;
-            textureRegion.w = widthPixels;
-            textureRegion.h = heightPixels;
-            textureRegion.d = 1U;
-            SDL_UploadToGPUTexture(copyPass, &transferSource, &textureRegion, false);
-        });
+    const bool uploaded = stageUpload(gpuDevice, pixelData, byteCount, copies,
+                                      [&](SDL_GPUCopyPass* copyPass, SDL_GPUTransferBuffer* stagingBuffer) noexcept {
+                                          SDL_GPUTextureTransferInfo transferSource{};
+                                          transferSource.transfer_buffer = stagingBuffer;
+                                          transferSource.pixels_per_row = widthPixels;
+                                          transferSource.rows_per_layer = heightPixels;
+                                          SDL_GPUTextureRegion textureRegion{};
+                                          textureRegion.texture = textureHandle;
+                                          textureRegion.w = widthPixels;
+                                          textureRegion.h = heightPixels;
+                                          textureRegion.d = 1U;
+                                          SDL_UploadToGPUTexture(copyPass, &transferSource, &textureRegion, false);
+                                      });
     if (!uploaded) {
         SDL_ReleaseGPUTexture(gpuDevice, textureHandle);
         return nullptr;
@@ -116,7 +115,7 @@ SDL_GPUTexture* uploadFourChannelFloatTexture(SDL_GPUDevice* gpuDevice, std::spa
 }
 
 SDL_GPUBuffer* uploadVertexBuffer(SDL_GPUDevice* gpuDevice, std::span<const std::byte> bytes,
-                                 SDL_GPUCopyPass* copies) noexcept {
+                                  SDL_GPUCopyPass* copies) noexcept {
     if (gpuDevice == nullptr || bytes.empty() || bytes.size() > std::numeric_limits<std::uint32_t>::max()) {
         SDL_SetError("Invalid vertex buffer upload");
         return nullptr;

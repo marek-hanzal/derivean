@@ -13,8 +13,7 @@ namespace derivean::render::device {
 
 // With a borrowed copy pass the caller submits all uploads before publishing the new resources.
 [[nodiscard]] SDL_GPUTexture* uploadFourChannelFloatTexture(SDL_GPUDevice* gpuDevice, std::span<const float> channels,
-                                                            std::uint32_t widthPixels,
-                                                            std::uint32_t heightPixels,
+                                                            std::uint32_t widthPixels, std::uint32_t heightPixels,
                                                             SDL_GPUCopyPass* copies = nullptr) noexcept;
 [[nodiscard]] SDL_GPUBuffer* uploadVertexBuffer(SDL_GPUDevice* gpuDevice, std::span<const std::byte> bytes,
                                                 SDL_GPUCopyPass* copies = nullptr) noexcept;

@@ -1,15 +1,26 @@
 #pragma once
-#include <boost/multiprecision/cpp_int.hpp>
+
 #include <concepts>
+#include <cstdint>
+#include <limits>
+#include <optional>
 
 namespace derivean::engine::planetRun {
-// Preserve the caller's sign and full magnitude through the application and S03 range checks.
+
+// Preserves the caller's sign cleanly without multiprecision integers.
 struct StepInput {
-    template <std::integral Integer>
-        requires(!std::same_as<Integer, bool>)
-    StepInput(Integer input) : value(input) {
+    template <std::signed_integral Integer>
+    constexpr StepInput(Integer input) noexcept
+        : negative(input < 0), value(input < 0 ? 0U : static_cast<std::uint64_t>(input)) {
     }
 
-    boost::multiprecision::cpp_int value;
+    template <std::unsigned_integral Integer>
+        requires(!std::same_as<Integer, bool>)
+    constexpr StepInput(Integer input) noexcept : negative(false), value(static_cast<std::uint64_t>(input)) {
+    }
+
+    bool negative = false;
+    std::uint64_t value = 0U;
 };
+
 } // namespace derivean::engine::planetRun

@@ -1,13 +1,15 @@
 #pragma once
+
 #include "calculation-execution/fn/RefineInterval.hpp"
 #include "calculation-execution/fn/RejectValidation.hpp"
 #include "matter/fn/CommitMatter.hpp"
+
 #include <algorithm>
-#include <format>
 #include <type_traits>
+#include <utility>
 
 namespace derivean::engine::execution::detail {
-// Activation survives the accepted boundary. Trial wakes never touch a later interval.
+
 template <class Graph> void continueActive(const ExecutionGroup<Graph>& group, std::vector<Activation>& next) {
     for (std::size_t node = 0; node < group.size; ++node) {
         if (!group.active[node]) {
@@ -74,16 +76,6 @@ template <typename Attempt> Evaluation acceptIntervals(Attempt& attempt) {
             return applied;
         }
     }
-    if constexpr (!Attempt::preservesSpatialFields) {
-        const auto varying = std::ranges::find_if(candidate.points, [](const auto& point) {
-            return !point.fieldGradients.empty();
-        });
-        if (varying != candidate.points.end()) {
-            return rejectValidation(attempt.groups,
-                                    std::format("S03 projection contains unsupported spatial gradients at point {}",
-                                                varying - candidate.points.begin()));
-        }
-    }
     if (auto valid =
             std::as_const(attempt.bindings).validate(std::as_const(*attempt.working), std::as_const(candidate));
         !valid) {
@@ -109,9 +101,8 @@ template <typename Attempt> Evaluation acceptIntervals(Attempt& attempt) {
     return {};
 }
 
-template <class Attempt> Evaluation publish(Attempt& attempt) {
-    const auto& base = *attempt.lease;
-    auto matter = base ? base->matter : world::MatterView{};
+template <typename Attempt> Evaluation publish(Attempt& attempt) {
+    world::MatterView matter = *attempt.lease ? (**attempt.lease).matter : world::MatterView{};
     if constexpr (Attempt::preservesSpatialFields) {
         auto candidate =
             std::as_const(attempt.bindings)
@@ -121,17 +112,10 @@ template <class Attempt> Evaluation publish(Attempt& attempt) {
         }
         matter = std::move(*candidate);
     } else {
-        world::SpatialLayout layout;
-        if constexpr (Attempt::initializing) {
-            layout = attempt.bindings.initialLayout();
-        } else {
-            layout = matter->layout;
-        }
-        if (auto result = simulation::commitMatter(matter, attempt.working->points, layout); !result) {
+        if (auto result = simulation::commitMatter(matter, std::move(attempt.working->fields)); !result) {
             return reject(attempt.current, result.error());
         }
         if constexpr (Attempt::initializing) {
-            // Check the exact S01 object the reader will acquire, including its index and component ordering.
             if (auto valid = attempt.bindings.validateInitialMatter(std::as_const(matter)); !valid) {
                 return reject(attempt.current, valid.error());
             }
@@ -144,4 +128,5 @@ template <class Attempt> Evaluation publish(Attempt& attempt) {
     }
     return {};
 }
+
 } // namespace derivean::engine::execution::detail

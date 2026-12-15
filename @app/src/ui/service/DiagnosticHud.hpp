@@ -1,9 +1,8 @@
 #pragma once
 
-#include "input/flight/schema/FlightInput.hpp"
-#include "input/flight/service/FlightMouse.hpp"
 #include "planet-storage/schema/Operation.hpp"
 #include "ui/planet/fn/PlanetViewport.hpp"
+#include "ui/schema/InterfaceResourceFunctions.hpp"
 #include "ui/schema/SaveBeforeQuit.hpp"
 #include "ui/service/InterfaceFileBackend.hpp"
 #include "ui/service/InterfaceRenderBackend.hpp"
@@ -14,11 +13,8 @@
 #include <RmlUi/Core/EventListener.h>
 #include <SDL3/SDL.h>
 #include <optional>
+#include <string>
 #include <utility>
-
-namespace derivean::engine::camera {
-struct FlightMotion;
-}
 
 namespace derivean::application {
 class PlanetControl;
@@ -44,20 +40,14 @@ class DiagnosticHud final : public Rml::EventListener {
         planet_ = &planet;
     }
 
-    // Drawable pixels from the top left. Use this same rectangle for projection, rendering and picking.
     [[nodiscard]] SDL_Rect planetViewport() const noexcept;
     void updatePlanet(const PlanetFrame& frame);
     [[nodiscard]] bool renderOverlay(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* target);
     void finishFrameSubmission(bool wasSubmitted) noexcept;
     [[nodiscard]] bool windowFramePresented(const PlanetFrame& frame);
     void pollQuitAfterSave();
-    [[nodiscard]] bool expireFlightFeedback(std::uint64_t nowMilliseconds = SDL_GetTicks());
     [[nodiscard]] bool quitFailureNeedsPresentation() const;
     void handleEvent(const SDL_Event& event);
-    void resetFlightInput() noexcept;
-    void synchronizeFlightInput();
-    void resumeFlight(std::uint64_t submittedNanoseconds) noexcept;
-    [[nodiscard]] bool advanceFlight(std::uint64_t nowNanoseconds);
     void ProcessEvent(Rml::Event& event) override;
 
     [[nodiscard]] bool running() const noexcept {
@@ -103,44 +93,25 @@ class DiagnosticHud final : public Rml::EventListener {
     void updateStorage(const PlanetFrame& frame, bool runChanged);
     void updateStorageButtons(bool pending);
     void handleKeyboard(const SDL_KeyboardEvent& event);
-    [[nodiscard]] bool acceptsFlightInput() const;
-    [[nodiscard]] bool handleFlightEvent(const SDL_Event& event);
-    void applyFlightMotion(engine::camera::FlightMotion motion);
     void handlePointer(const SDL_Event& event);
     void rotate(double horizontalRadians, double verticalRadians);
-    void panLocalTerrain(double horizontalPixels, double verticalPixels);
     void zoom(double factor);
     void selectPlace(float horizontal, float vertical);
 
-    input::FlightInput flightInput_;
-    input::FlightMouse flightMouse_;
-    SDL_WindowID flightWindow_ = 0;
-    std::uint64_t captureNanoseconds_ = 0;
-    bool flightFocused_ = false;
-    bool captureFailed_ = false;
-    bool shiftHeld_ = false;
     bool interactive_ = false;
     bool setupVisible_ = false;
     bool customSetup_ = false;
-    bool flightVisible_ = false;
     bool helpVisible_ = false;
     bool globeAvailable_ = false;
-    bool localTerrainVisible_ = false;
     bool dragging_ = false;
-    bool panning_ = false;
     std::optional<SDL_FPoint> dragOrigin_;
     SDL_FPoint lastPosition_{};
-    std::uint64_t displayedRun_ = 0;
+    std::uint64_t displayedRun_ = 0U;
     std::optional<std::uint64_t> displayedTarget_;
     std::optional<std::pair<std::uint64_t, engine::planetStorage::OperationPhase>> displayedStorageState_;
     std::optional<std::uint64_t> saveFailureInNotice_;
     SaveBeforeQuit saveBeforeQuit_;
-    std::string inactiveDepth_;
-    bool mapDepthActive_ = false;
-    std::optional<std::uint64_t> depthVisit_;
     std::string feedback_;
-    std::string lastFlightFeedback_;
-    std::uint64_t flightFeedbackDeadline_ = 0;
     std::string calculationError_;
 
     PlanetControl* planet_ = nullptr;
@@ -152,8 +123,8 @@ class DiagnosticHud final : public Rml::EventListener {
     bool interfaceLibraryInitialized_ = false;
     bool inspectorVisible_ = false;
     bool running_ = true;
-    std::uint32_t viewportWidthPixels_ = 0;
-    std::uint32_t viewportHeightPixels_ = 0;
+    std::uint32_t viewportWidthPixels_ = 0U;
+    std::uint32_t viewportHeightPixels_ = 0U;
     float displayDensityScale_ = 1.0f;
 };
 

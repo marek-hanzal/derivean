@@ -1,7 +1,6 @@
 #include "gravity/constant/BarnesHutParameters.hpp"
 #include "gravity/fn/BarnesHutTree.hpp"
 #include "gravity/fn/SphereKernel.hpp"
-#include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include <algorithm>
 #include <array>

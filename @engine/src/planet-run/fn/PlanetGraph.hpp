@@ -1,16 +1,19 @@
 #pragma once
+
 #include "calculation-graph/fn/CompileGraph.hpp"
 #include "calculation-graph/schema/CalculationDecision.hpp"
 #include "calculation-graph/schema/Field.hpp"
 #include "calculation-graph/schema/Node.hpp"
 #include "calculation-graph/schema/Source.hpp"
 #include "gravity/fn/Gravity.hpp"
-#include "hydrostatic-material/fn/Material.hpp"
+#include "thermodynamics/fn/RecoverMaterialStates.hpp"
+
 #include <memory>
 #include <tuple>
 #include <vector>
 
 namespace derivean::engine::planetRun {
+
 using CommittedFields =
     simulation::graph::Field<"committedFields", simulation::graph::Quantity::materialFields,
                              simulation::graph::Scope::region, simulation::graph::Origin::committed>;
@@ -46,7 +49,7 @@ using GravityMechanicsDecision =
     if (!fields.value) {
         return {{}, {rejectPlanetStep("Missing committed material fields")}};
     }
-    auto recovered = simulation::hydrostatic::recoverMaterialStates(*fields.value);
+    auto recovered = simulation::thermodynamics::recoverMaterialStates(*fields.value);
     if (!recovered) {
         return {{}, {rejectPlanetStep(recovered.error().materialError.reason)}};
     }
@@ -88,4 +91,5 @@ using PlanetGraph =
                              simulation::graph::Node<"recoverPlanetMaterial", "planet", recoverPlanetMaterial>,
                              simulation::graph::Node<"assemblePlanetGravity", "planet", assemblePlanetGravity>,
                              simulation::graph::Node<"integratePlanetGravity", "planet", integratePlanetGravity>>;
+
 } // namespace derivean::engine::planetRun

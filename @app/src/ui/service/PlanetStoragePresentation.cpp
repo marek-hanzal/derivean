@@ -2,10 +2,12 @@
 #include "ui/fn/SaveBeforeQuit.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/service/DiagnosticHud.hpp"
+
 #include <format>
 
 namespace derivean::application::ui {
 namespace {
+
 using engine::planetStorage::Operation;
 using engine::planetStorage::OperationKind;
 using engine::planetStorage::OperationPhase;
@@ -25,6 +27,7 @@ std::string failureMessage(OperationKind kind, std::string_view error, bool prev
     return std::format("Could not {} {}. {}", kind == OperationKind::save ? "save" : "load",
                        previousPlanet ? "previous planet" : "planet", error);
 }
+
 } // namespace
 
 void DiagnosticHud::requestQuit() {
@@ -81,8 +84,7 @@ void DiagnosticHud::updateStorageButtons(bool pending) {
 void DiagnosticHud::requestStorage(OperationKind kind) {
     const bool saving = kind == OperationKind::save;
     auto& button = element(*document_, saving ? "savePlanet" : "loadPlanet");
-    if (!planet_ || (!button.IsVisible(true) && !(flightVisible_ && !setupVisible_)) || button.IsClassSet("inactive") ||
-        holdsStorageForQuit(saveBeforeQuit_)) {
+    if (!planet_ || !button.IsVisible(true) || button.IsClassSet("inactive") || holdsStorageForQuit(saveBeforeQuit_)) {
         return;
     }
     const auto request = saving ? planet_->savePlanet() : planet_->loadPlanet();
@@ -118,46 +120,25 @@ void DiagnosticHud::updateStorage(const PlanetFrame& frame, bool runChanged) {
         return;
     }
     if (!operation) {
-        if (displayedStorageState_) {
-            displayedStorageState_.reset();
-            saveFailureInNotice_.reset();
+        if (runChanged) {
             showStorageNotice(*document_, "");
         }
         return;
     }
-    const auto state = std::pair{operation->number, operation->phase};
-    if (!runChanged && displayedStorageState_ == state) {
+    const std::pair currentState{operation->number, operation->phase};
+    if (displayedStorageState_ == currentState && !runChanged) {
         return;
     }
-    displayedStorageState_ = state;
-    saveFailureInNotice_.reset();
-    const bool saving = operation->kind == OperationKind::save;
-    const bool previousPlanet =
-        saving && operation->revision && operation->revision->runIdentity != frame.status.runIdentity;
-    switch (operation->phase) {
-    case OperationPhase::pending:
+    displayedStorageState_ = currentState;
+    const bool previousPlanet = operation->revision && operation->revision->runIdentity != frame.status.runIdentity;
+    if (operation->phase == OperationPhase::pending) {
         showStorageNotice(*document_, pendingMessage(operation->kind, previousPlanet));
-        break;
-    case OperationPhase::failed:
+    } else if (operation->phase == OperationPhase::succeeded) {
+        const std::string done = operation->kind == OperationKind::save ? "Planet saved." : "Planet loaded.";
+        showStorageNotice(*document_, done);
+    } else {
         showStorageFailure(*operation, previousPlanet);
-        break;
-    case OperationPhase::succeeded: {
-        if (!saving && frame.status.origin != operation->revision) {
-            showStorageNotice(*document_, "");
-            break;
-        }
-        const auto action = saving ? "Saved" : "Loaded";
-        if (!operation->revision) {
-            showStorageNotice(*document_, std::format("{} planet", action));
-            break;
-        }
-        const auto& boundary = *operation->revision;
-        const auto mode = boundary.time.mode == simulation::time::TimeMode::DeepTime ? "Deep Time" : "Day Time";
-        const auto summary = previousPlanet ? "Saved previous planet · Step" : saving ? "Saved step" : "Loaded step";
-        showStorageNotice(*document_, std::format("{} {} / {} · {} · Revision {}", summary, boundary.time.step,
-                                                  boundary.time.stepCount, mode, boundary.revision));
-        break;
-    }
     }
 }
+
 } // namespace derivean::application::ui

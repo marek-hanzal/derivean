@@ -1,250 +1,113 @@
-#include "planet-view/fn/Neighborhoods.hpp"
 #include "planet/service/PlanetControl.hpp"
+
+#include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
+#include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "astronomy/schema/PlanetSkyAstronomyState.hpp"
+#include "camera/fn/CameraOperations.hpp"
+#include "camera/fn/OrbitalGlobeConstants.hpp"
+#include "lunar-eclipse/fn/EvaluateLunarEclipse.hpp"
+#include "lunar-observation/fn/ObserveMoon.hpp"
+#include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
+#include "solar-eclipse/fn/ObserveSolarEclipse.hpp"
+#include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
 #include "ui/planet/fn/PlanetViewport.hpp"
-#include "voxel-render/fn/FitFlightTerrain.hpp"
-#include <array>
-#include <utility>
+
+#include <algorithm>
+#include <glm/vec3.hpp>
 
 namespace derivean::application {
 namespace {
 
-bool sameStatus(const engine::planetRun::Status& previous, const engine::planetRun::Status& current) {
-    return previous.runIdentity == current.runIdentity && previous.snapshot == current.snapshot &&
-           previous.phase == current.phase && previous.targetStep == current.targetStep &&
-           previous.error == current.error;
+render::world::SpaceSkyLayout evaluateSpaceSky(const simulation::time::SampleTime& sampleTime,
+                                               const engine::planetView::View& view, double planetRadiusMeters) {
+    static const auto orbitConfiguration = simulation::astronomy::makeInitialOrbitConfiguration();
+    const auto clock = sampleTime.elapsedSeconds.toSimulationClock();
+    const auto sky = simulation::astronomy::evaluatePlanetSkyAstronomy(orbitConfiguration, clock);
+    const auto cameraState = engine::planetView::toCameraState(view);
+    const glm::dvec3 cameraRenderPosition = glm::dvec3(engine::camera::computeActiveCameraPosition(cameraState));
+    const double metersPerRenderUnit =
+        planetRadiusMeters / static_cast<double>(engine::camera::orbitalGlobeRenderRadius);
+    const simulation::math::Vector3Double observerPositionMeters{
+        cameraRenderPosition.x * metersPerRenderUnit,
+        cameraRenderPosition.y * metersPerRenderUnit,
+        cameraRenderPosition.z * metersPerRenderUnit,
+    };
+    const auto moonObservation = simulation::astronomy::observeMoon(sky, observerPositionMeters);
+    const auto solarEclipse =
+        simulation::astronomy::observeSolarEclipse(sky, observerPositionMeters, planetRadiusMeters);
+    const auto lunarEclipse = simulation::astronomy::evaluateLunarEclipse(sky, planetRadiusMeters);
+    return render::world::buildPlanetSpaceSkyLayout(sky, moonObservation, solarEclipse, lunarEclipse,
+                                                    planetRadiusMeters);
 }
 
-bool sameOperation(const std::optional<engine::planetStorage::Operation>& previous,
-                   const std::optional<engine::planetStorage::Operation>& current) {
-    return previous && current ? previous->number == current->number && previous->phase == current->phase
-                               : !previous && !current;
-}
-
-bool hasOrigin(const engine::planetView::Selection& selection) {
-    return (selection.materialOrigin && selection.materialOrigin->siteMeters == selection.positionMeters) ||
-           (selection.vacantOrigin && selection.vacantOrigin->siteMeters == selection.positionMeters);
-}
-
-void rememberSelection(engine::planetView::Selection& selection, const engine::planetView::Reading& reading,
-                       std::uint64_t runIdentity) {
-    selection.materialOrigin = reading.trackedMaterial;
-    selection.vacantOrigin = reading.material
-                                 ? std::nullopt
-                                 : std::optional{engine::planetView::VacantOrigin{runIdentity, reading.positionMeters}};
-}
-
-void readInspectorNeighborhoods(PlanetFrame& frame, const PlanetFrame* previous) {
-    if (!frame.inspectorVisible || !frame.status.snapshot || !frame.selection) {
-        return;
-    }
-    auto& selection = *frame.selection;
-    // Rotating the view or changing its layer preserves the sampled cube around a fixed position.
-    if (previous && previous->status.snapshot == frame.status.snapshot && previous->selection &&
-        previous->selection->positionMeters == selection.positionMeters &&
-        (!previous->selection->neighborhoods.empty() || previous->neighborhoodError)) {
-        selection.neighborhoods = previous->selection->neighborhoods;
-        frame.neighborhoodError = previous->neighborhoodError;
-        return;
-    }
-    constexpr std::array halfWidthsMeters{100'000.0, 500'000.0};
-    const auto source = planetSource(*frame.status.snapshot);
-    auto neighborhoods = engine::planetView::readNeighborhoods(source, selection.positionMeters, halfWidthsMeters);
-    if (neighborhoods) {
-        selection.neighborhoods = std::move(*neighborhoods);
-    } else {
-        frame.neighborhoodError = std::move(neighborhoods.error());
-    }
-}
-
-LocalTerrainControl::Frame fitDrawable(const LocalTerrainControl::Frame& local, unsigned width, unsigned height) {
-    if (!local || !local->flight || !local->flightTerrain || local->fullFlight) {
-        return local;
-    }
-    const auto fitted = render::fitFlightTerrain(local->flightTerrain, *local->flight, width, height);
-    if (fitted == local->flightTerrain) {
-        return local;
-    }
-    // Preserve the complete streaming product, but publish only what the renderer can actually draw.
-    auto exterior = std::make_shared<LocalTerrainFrame>(*local);
-    exterior->fullFlight = local;
-    exterior->flightTerrain = fitted;
-    exterior->appearance.reset();
-    exterior->terrain.reset();
-    exterior->selection.reset();
-    exterior->reading.reset();
-    return exterior;
-}
-
-std::expected<std::shared_ptr<PlanetFrame>, std::string> buildFrame(
-    PlanetControl::StorageStatus status, const engine::planetView::View& view, SDL_Rect viewport, float pixelDensity,
-    bool inspectorVisible, const PlanetFrame* previous, const std::optional<engine::planetView::Ray>& observer,
-    const LocalTerrainControl::Frame& localTerrain = {}, const std::optional<engine::voxelView::View>& camera = {}) {
-    if (viewport.w <= 0 || viewport.h <= 0) {
-        return std::unexpected("The planet viewport must have a positive finite aspect ratio.");
-    }
-    auto frame = std::make_shared<PlanetFrame>();
-    frame->status = std::move(status.run);
-    frame->storageOperation = std::move(status.operation);
-    frame->view = view;
-    frame->mapObserver = observer;
-    frame->viewport = viewport;
-    frame->pixelDensity = pixelDensity;
-    frame->aspectRatio = static_cast<double>(viewport.w) / viewport.h;
-    frame->inspectorVisible = inspectorVisible;
-    if (localTerrain) {
-        frame->localTerrain = localTerrain;
-        frame->localCamera = camera;
-        frame->selection = frame->localTerrain->reading;
-    } else if (frame->status.snapshot) {
-        const auto source = planetSource(*frame->status.snapshot);
-        auto projection = engine::planetView::project(source, view, frame->aspectRatio);
-        if (!projection) {
-            return std::unexpected(projection.error());
-        }
-        frame->projection = std::move(*projection);
-        if (view.selection) {
-            auto reading = engine::planetView::inspect(source, *view.selection);
-            if (!reading) {
-                return std::unexpected(reading.error());
-            }
-            frame->selection = std::move(*reading);
-        }
-    }
-    readInspectorNeighborhoods(*frame, previous);
-    return frame;
-}
 } // namespace
 
 void PlanetControl::resizeViewport(std::uint32_t widthPixels, std::uint32_t heightPixels, float pixelDensity,
-                                   bool helpVisible) {
-    if (widthPixels_ != widthPixels || heightPixels_ != heightPixels || pixelDensity_ != pixelDensity ||
-        helpVisible_ != helpVisible) {
-        rejectSurfaceFlight("The flight viewport changed.");
-        widthPixels_ = widthPixels;
-        heightPixels_ = heightPixels;
-        pixelDensity_ = pixelDensity;
-        helpVisible_ = helpVisible;
+                                   bool guideVisible) {
+    const float safeDensity = pixelDensity > 0.0f ? pixelDensity : 1.0f;
+    if (widthPixels_ != widthPixels || heightPixels_ != heightPixels || pixelDensity_ != safeDensity ||
+        guideVisible_ != guideVisible) {
+        widthPixels_ = std::max(widthPixels, 1U);
+        heightPixels_ = std::max(heightPixels, 1U);
+        pixelDensity_ = safeDensity;
+        guideVisible_ = guideVisible;
         prepared_.reset();
     }
 }
 
-SDL_Rect PlanetControl::viewport() const {
-    return ui::planetViewport(widthPixels_, heightPixels_, pixelDensity_, inspectorVisible() || helpVisible_,
-                              flightActive());
-}
-
-bool PlanetControl::matchesLayout(const PlanetFrame& frame) const {
-    const auto area = viewport();
-    return SDL_RectsEqual(&area, &frame.viewport) && frame.pixelDensity == pixelDensity_;
-}
-
-double PlanetControl::aspectRatio() const {
-    const auto area = viewport();
-    return static_cast<double>(area.w) / area.h;
-}
-
-PlanetControl::Result PlanetControl::setView(engine::planetView::View view,
-                                             const std::shared_ptr<const engine::planetRun::Snapshot>& selectedFrom) {
-    if (localTerrainActive()) {
-        return std::unexpected("Return to the globe or cut to edit that view.");
-    }
-    auto status = readWithStorage();
-    if (!status.run.snapshot) {
-        return std::unexpected("No planet available.");
-    }
-    const auto runIdentity = status.run.snapshot->runIdentity;
-    const auto& site = view.selection;
-    if ((selectedFrom && selectedFrom->runIdentity != runIdentity) ||
-        (site && site->materialOrigin && site->materialOrigin->runIdentity != runIdentity) ||
-        (site && site->vacantOrigin && site->vacantOrigin->runIdentity != runIdentity)) {
-        return std::unexpected("The selected planet run has changed.");
-    }
-    // A worker can commit between a pick and its application. Camera edits keep the original observation.
-    if (selectedFrom && selectedFrom != status.run.snapshot && site && !hasOrigin(*site)) {
-        auto displayed = engine::planetView::inspect(planetSource(*selectedFrom), *view.selection);
-        if (!displayed) {
-            return std::unexpected(displayed.error());
-        }
-        rememberSelection(*view.selection, *displayed, runIdentity);
-    }
-    const auto source = planetSource(*status.run.snapshot);
-    // A queued cut or turn may already differ from the image used for a click.
-    if (view.section && view.selection &&
-        (!view_.selection || view.selection->positionMeters != view_.selection->positionMeters)) {
-        auto section = engine::planetView::makeSection(source, view, view.section->angleRadians);
-        if (!section) {
-            return std::unexpected(section.error());
-        }
-        view.section = *section;
-    }
-    engine::planetView::adjustSectionZoom(source, view_, view);
-    const auto* previous = prepared_ ? prepared_.get() : submitted_.get();
-    auto frame = buildFrame(std::move(status), view, viewport(), pixelDensity_, inspectorVisible_ && !helpVisible_,
-                            previous, map_.observer);
-    if (!frame) {
-        return std::unexpected(frame.error());
-    }
-    // Only an accepted edit can start following a volume. Passive frames retain the original bookmark.
-    auto& selection = (*frame)->view.selection;
-    if (selection && (*frame)->selection && !hasOrigin(*selection)) {
-        rememberSelection(*selection, *(*frame)->selection, runIdentity);
-    }
-    flightError_.clear();
-    rejectSurfaceFlight("The map selection changed.");
-    view_ = (*frame)->view;
-    prepared_ = std::move(*frame);
-    return {};
-}
-
-bool PlanetControl::needsRedraw() const {
-    if (!submitted_ || prepared_ != submitted_) {
-        return true;
-    }
-    auto status = readWithStorage();
-    const auto local = localTerrain();
-    if (local) {
-        status.run.snapshot = local->snapshot;
-    }
-    // The setup form hides the planet but reports storage progress and errors.
-    return !sameOperation(submitted_->storageOperation, status.operation) ||
-           (planetVisible_ && (submitted_->localTerrain != local || !sameStatus(submitted_->status, status.run)));
-}
-
 std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare() {
-    auto status = readWithStorage();
-    if (status.run.phase == engine::planetRun::Phase::failed) {
-        playPending_ = false;
-    }
-    if (playPending_ && status.run.snapshot) {
-        const auto entered = enterPlayerFlight();
-        playPending_ = false;
-        if (!entered) {
-            flightError_ = entered.error();
+    static_cast<void>(pumpStorage());
+    const auto combined = readWithStorage();
+    const auto& status = combined.run;
+    const SDL_Rect viewport =
+        ui::planetViewport(widthPixels_, heightPixels_, pixelDensity_, inspectorVisible_ || guideVisible_, false);
+    const double aspect = viewport.h > 0 ? static_cast<double>(viewport.w) / static_cast<double>(viewport.h) : 1.6;
+
+    const auto samePrepared = [&] {
+        if (!prepared_) {
+            return false;
         }
-    }
-    updateLocalTerrain(status.run.snapshot);
-    // A pick may report the preceding submitted image to its caller. The next draw always
-    // uses the current camera and the latest complete geometry.
-    localTerrain_.discardFlightPick();
-    const auto arrival = surfaceFlight_ ? surfaceFlight_->arrival : nullptr;
-    const auto local = arrival ? arrival : localTerrain();
-    if (local) {
-        status.run.snapshot = local->snapshot;
-    }
-    if (prepared_ && prepared_->localTerrain == local && sameStatus(prepared_->status, status.run) &&
-        sameOperation(prepared_->storageOperation, status.operation)) {
+        return prepared_->status.runIdentity == status.runIdentity && prepared_->status.phase == status.phase &&
+               prepared_->status.targetStep == status.targetStep && prepared_->status.error == status.error &&
+               prepared_->status.snapshot == status.snapshot && prepared_->view == view_ &&
+               prepared_->viewport.x == viewport.x && prepared_->viewport.y == viewport.y &&
+               prepared_->viewport.w == viewport.w && prepared_->viewport.h == viewport.h &&
+               prepared_->pixelDensity == pixelDensity_ && prepared_->inspectorVisible == inspectorVisible_ &&
+               prepared_->storageOperation == combined.operation;
+    };
+    if (samePrepared()) {
         return prepared_;
     }
-    const auto* previous = prepared_ ? prepared_.get() : submitted_.get();
-    const bool leavingMap = arrival && mapActive();
-    auto frame =
-        buildFrame(std::move(status), leavingMap ? *map_.inactiveView : view_, arrival ? arrivalViewport() : viewport(),
-                   pixelDensity_, !leavingMap && inspectorVisible() && !helpVisible_, previous,
-                   leavingMap ? std::nullopt : map_.observer, fitDrawable(local, widthPixels_, heightPixels_),
-                   localTerrain_.camera());
-    if (frame) {
-        prepared_ = *frame;
+
+    auto frame = std::make_shared<PlanetFrame>();
+    frame->status = status;
+    frame->view = view_;
+    frame->viewport = viewport;
+    frame->pixelDensity = pixelDensity_;
+    frame->aspectRatio = aspect;
+    frame->inspectorVisible = inspectorVisible_;
+    frame->storageOperation = combined.operation;
+
+    if (status.snapshot && status.snapshot->sample && status.snapshot->sample->matter &&
+        status.snapshot->sample->matter->fields) {
+        const std::uint64_t revision = status.snapshot->sample->matter->fields->revision;
+        if (cachedMapRunIdentity_ != status.runIdentity || cachedMapRevision_ != revision || !cachedSurfaceMap_) {
+            cachedSurfaceMap_ = render::world::buildPlanetSurfaceMap(*status.snapshot);
+            cachedMapRunIdentity_ = status.runIdentity;
+            cachedMapRevision_ = revision;
+        }
+        frame->surfaceMap = cachedSurfaceMap_;
+        frame->spaceSky =
+            evaluateSpaceSky(status.snapshot->sample->time, view_, status.snapshot->reference.meanSurfaceRadiusMeters);
+        if (view_.selection) {
+            frame->selection = engine::planetView::inspectPosition(*status.snapshot, view_.selection->positionMeters);
+        }
+    } else {
+        frame->spaceSky = evaluateSpaceSky({}, view_, 6.371e6);
     }
+
+    prepared_ = frame;
     return frame;
 }
+
 } // namespace derivean::application

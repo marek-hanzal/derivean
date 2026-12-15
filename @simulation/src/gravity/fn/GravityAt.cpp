@@ -2,7 +2,6 @@
 #include "gravity/fn/BarnesHutTree.hpp"
 #include "gravity/fn/Gravity.hpp"
 #include "gravity/fn/SphereKernel.hpp"
-#include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include <cmath>
 #include <stdexcept>

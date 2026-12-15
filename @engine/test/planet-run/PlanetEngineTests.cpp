@@ -1,0 +1,176 @@
+#include "planet-run/PlanetEngineTests.hpp"
+
+#include "matter/fn/MaterialFields.hpp"
+#include "planet-archive/fn/PlanetArchive.hpp"
+#include "planet-diagnostics/fn/ReadPlanetInventory.hpp"
+#include "planet-restoration/fn/PlanetRestoration.hpp"
+#include "planet-run/service/PlanetRun.hpp"
+#include "planet-storage/service/PlanetStorage.hpp"
+#include "planet-view/fn/PlanetView.hpp"
+#include "planetary-light/fn/Evaluate.hpp"
+
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <thread>
+
+namespace derivean::engine::test {
+namespace {
+
+[[nodiscard]] planetRun::Status waitUntilPausedOrFailed(const planetRun::PlanetRun& run) {
+    for (int attempt = 0; attempt < 1000; ++attempt) {
+        const auto status = run.read();
+        if (status.phase == planetRun::Phase::paused || status.phase == planetRun::Phase::failed) {
+            return status;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return run.read();
+}
+
+[[nodiscard]] bool checkFailure(bool condition, const char* message) {
+    if (!condition) {
+        std::fprintf(stderr, "FAIL engine: %s\n", message);
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+bool checkPlanetEngine() {
+    bool ok = true;
+
+    // 1. Test PlanetRun initialization, Deep Time advance, Day Time transition, picking & diagnostics.
+    planetRun::PlanetRun run;
+    planetRun::Configuration config{};
+    config.seed = 42U;
+    config.surfaceRefinements = 3U; // 642 columns
+    config.stepCount = 4U;
+    config.targetStep = 0U;
+    config.mixingAmplitude = 0.05;
+
+    ok &= checkFailure(run.start(config).has_value(), "PlanetRun::start succeeds");
+    const auto initialStatus = waitUntilPausedOrFailed(run);
+    ok &= checkFailure(initialStatus.phase == planetRun::Phase::paused && initialStatus.snapshot != nullptr,
+                       "PlanetRun reaches paused step 0");
+    if (!initialStatus.snapshot) {
+        return false;
+    }
+
+    // Advance 1 Deep Time step through 3-node PlanetGraph DAG.
+    ok &= checkFailure(run.advance(1U).has_value(), "PlanetRun::advance(1) succeeds");
+    const auto stepOne = waitUntilPausedOrFailed(run);
+    ok &= checkFailure(stepOne.phase == planetRun::Phase::paused && stepOne.snapshot &&
+                           stepOne.snapshot->sample->time.step == 1U &&
+                           stepOne.snapshot->sample->matter->fields->revision == 2U,
+                       "PlanetRun advances to step 1 revision 2");
+
+    // Verify diagnostics and endpoint balance on committed interval.
+    const auto inventory = planetDiagnostics::readPlanetInventory(*stepOne.snapshot);
+    ok &= checkFailure(inventory.material.has_value() && inventory.thermodynamics.has_value() &&
+                           inventory.gravitationalPotentialEnergyJoules.has_value(),
+                       "PlanetDiagnostics succeeds on Voronoi snapshot");
+    ok &= checkFailure(stepOne.snapshot->lastInterval.has_value() &&
+                           stepOne.snapshot->lastInterval->endpointBalance.has_value(),
+                       "Committed interval records endpoint balance");
+
+    // Verify Voronoi orbital + flat-map picking and depth inspection.
+    planetView::View view{};
+    const auto orbitalPick = planetView::pickScreen(*stepOne.snapshot, view, 16.0 / 9.0, 0.5, 0.5);
+    ok &= checkFailure(orbitalPick.has_value(), "orbital center pick hits Voronoi planet surface");
+    if (orbitalPick) {
+        const auto surfaceReading = planetView::inspectPosition(*stepOne.snapshot, orbitalPick->positionMeters);
+        ok &= checkFailure(surfaceReading.occupied && !surfaceReading.isCentralCore &&
+                               surfaceReading.temperatureKelvin > 300.0 &&
+                               surfaceReading.gravityMetersPerSecondSquared > 5.0,
+                           "surface inspection returns valid physical readings");
+        const auto excessDepth = planetView::selectAtDepth(*stepOne.snapshot, *orbitalPick, 1.0e8);
+        ok &= checkFailure(!excessDepth.has_value(), "excess depth beyond planet center is rejected");
+        const auto coreSelection =
+            planetView::selectAtDepth(*stepOne.snapshot, *orbitalPick, surfaceReading.surfaceRadiusMeters);
+        ok &= checkFailure(coreSelection.has_value(), "exact center depth selection succeeds");
+        if (coreSelection) {
+            const auto coreReading = planetView::inspectPosition(*stepOne.snapshot, coreSelection->positionMeters);
+            ok &=
+                checkFailure(coreReading.occupied && coreReading.isCentralCore && coreReading.pressurePascals > 2.0e11,
+                             "center inspection hits central core ball at >200 GPa");
+        }
+    }
+    view.flatMap = true;
+    const auto mapPick = planetView::pickScreen(*stepOne.snapshot, view, 16.0 / 9.0, 0.5, 0.5);
+    ok &= checkFailure(mapPick.has_value(), "2:1 flat map center pick succeeds");
+
+    // 2. Test PlanetaryLight in Y-up frame.
+    const auto light = planetaryLight::evaluateAt(stepOne.snapshot->sample->time.elapsedSeconds);
+    ok &= checkFailure(light.has_value() && light->irradianceWattsPerSquareMeter > 800.0,
+                       "PlanetaryLight evaluates valid solar irradiance");
+
+    // 3. Test Archive v3 encoding/decoding, CRC-32 corruption rejection, legacy v2 rejection, and PlanetRestoration.
+    const auto encoded = planetRestoration::encode(stepOne);
+    ok &= checkFailure(encoded.has_value() && !encoded->empty(), "PlanetRestoration::encode produces archive v3 bytes");
+    if (encoded) {
+        auto corrupted = *encoded;
+        corrupted[corrupted.size() / 2U] ^= std::byte{0xFF};
+        ok &= checkFailure(!planetRestoration::decode(corrupted, 99U).has_value(),
+                           "CRC-32 rejects corrupted archive bytes");
+
+        auto legacyVersion = *encoded;
+        legacyVersion[8] = std::byte{2}; // formatVersion 2
+        ok &= checkFailure(!planetRestoration::decode(legacyVersion, 99U).has_value(),
+                           "Archive v3 rejects legacy v2 tetrahedral format cleanly");
+
+        const auto restored = planetRestoration::decode(*encoded, 99U);
+        ok &= checkFailure(restored.has_value() && restored->snapshot != nullptr &&
+                               restored->snapshot->sample->time == stepOne.snapshot->sample->time &&
+                               restored->snapshot->sample->matter->fields->revision == 2U,
+                           "PlanetRestoration::decode round-trips Voronoi snapshot cleanly");
+    }
+
+    // 4. Test Day Time transition at final Deep Time step.
+    ok &= checkFailure(run.runTo(4U).has_value(), "PlanetRun::runTo(4) succeeds");
+    const auto deepEnd = waitUntilPausedOrFailed(run);
+    ok &= checkFailure(deepEnd.phase == planetRun::Phase::paused && deepEnd.snapshot->sample->time.step == 4U,
+                       "PlanetRun reaches final Deep Time step");
+    ok &= checkFailure(run.enterDayTime().has_value(), "PlanetRun::enterDayTime succeeds");
+    const auto dayStart = waitUntilPausedOrFailed(run);
+    ok &= checkFailure(dayStart.snapshot && dayStart.snapshot->sample->time.mode == simulation::time::TimeMode::DayTime,
+                       "PlanetRun enters Day Time");
+    ok &= checkFailure(run.advanceDayTime(simulation::time::ExactSeconds{1U, 2U}).has_value(),
+                       "PlanetRun::advanceDayTime(1/2 s) succeeds");
+    const auto dayNext = waitUntilPausedOrFailed(run);
+    ok &= checkFailure(dayNext.phase == planetRun::Phase::paused &&
+                           dayNext.snapshot->sample->time.elapsedSeconds ==
+                               dayStart.snapshot->sample->time.elapsedSeconds + simulation::time::ExactSeconds{1U, 2U},
+                       "Day Time advances by exact 1/2 s");
+
+    // 5. Record startup + step timings for 642, 2,562, and 10,242 columns!
+    WorkQueue benchmarkQueue{4U};
+    for (unsigned level : {3U, 4U, 5U}) {
+        planetRun::Configuration benchConfig{};
+        benchConfig.seed = 42U;
+        benchConfig.surfaceRefinements = level;
+        benchConfig.stepCount = 4568U;
+        const auto t0 = std::chrono::steady_clock::now();
+        auto init = planetRun::PlanetModel::initialize(benchConfig, 1U, {}, benchmarkQueue);
+        const auto t1 = std::chrono::steady_clock::now();
+        ok &= checkFailure(init.has_value(), "benchmark initialization succeeds");
+        if (init) {
+            const auto prepared = simulation::time::prepareDeepTimeSample((*init)->sample->time).value();
+            const auto t2 = std::chrono::steady_clock::now();
+            auto stepped = planetRun::PlanetModel::advance(**init, prepared, benchmarkQueue);
+            const auto t3 = std::chrono::steady_clock::now();
+            ok &= checkFailure(stepped.has_value(), "benchmark step succeeds");
+            const double initMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
+            const double stepMs = std::chrono::duration<double, std::milli>(t3 - t2).count();
+            std::printf("  [Voronoi level %u | %u cols | %zu cells] init: %.2f ms | step: %.2f ms\n", level,
+                        (*init)->sample->matter->grid->totalCellCount,
+                        world::cellCount(*(*init)->sample->matter->fields), initMs, stepMs);
+        }
+    }
+
+    return ok;
+}
+
+} // namespace derivean::engine::test

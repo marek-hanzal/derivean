@@ -1,45 +1,44 @@
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
+
 #include <limits>
 
 namespace derivean::simulation::time {
 namespace {
-using Integer = boost::multiprecision::cpp_int;
+
 using enum SampleTimeError;
 
-// Scenario duration from PlanetGenerationTime.hpp, Julian units from the IAU (credits.md,
-// Table 6, section 5.15). Convert the two exact integers separately before multiplying.
 constexpr std::uint64_t years = chronology::planetGenerationYears;
 constexpr std::uint64_t secondsPerYear = chronology::secondsPerJulianYear;
 constexpr std::uint64_t maximumIndex = std::numeric_limits<std::uint64_t>::max();
-static_assert(years == chronology::planetGenerationYears && secondsPerYear == chronology::secondsPerJulianYear);
-static_assert(years > 0 && secondsPerYear > 0 && years <= maximumIndex / secondsPerYear);
+static_assert(years > 0U && secondsPerYear > 0U && years <= maximumIndex / secondsPerYear);
 constexpr std::uint64_t deepTimeSeconds = years * secondsPerYear;
 
-SampleTime boundary(std::uint64_t step, std::uint64_t stepCount) {
-    return {TimeMode::DeepTime, step, stepCount, ExactSeconds{Integer{step} * deepTimeSeconds, stepCount}};
+[[nodiscard]] SampleTime boundary(std::uint64_t step, std::uint64_t stepCount) noexcept {
+    return {TimeMode::DeepTime, step, stepCount, ExactSeconds::fromProductRatio(step, deepTimeSeconds, stepCount)};
 }
 
-std::expected<void, SampleTimeError> requireMode(const SampleTime& time, TimeMode required) {
+[[nodiscard]] std::expected<void, SampleTimeError> requireMode(const SampleTime& time, TimeMode required) noexcept {
     if (time.mode != required) {
         return std::unexpected(InvalidMode);
     }
     return validateSampleTime(time);
 }
+
 } // namespace
 
-std::expected<SampleTime, SampleTimeError> deepTimeBoundary(const Integer& step, const Integer& stepCount) {
-    if (stepCount <= 0 || stepCount > maximumIndex) {
+std::expected<SampleTime, SampleTimeError> deepTimeBoundary(std::uint64_t step, std::uint64_t stepCount) noexcept {
+    if (stepCount == 0U) {
         return std::unexpected(InvalidStepCount);
     }
-    if (step < 0 || step > stepCount) {
+    if (step > stepCount) {
         return std::unexpected(InvalidStep);
     }
-    return boundary(static_cast<std::uint64_t>(step), static_cast<std::uint64_t>(stepCount));
+    return boundary(step, stepCount);
 }
 
-std::expected<void, SampleTimeError> validateSampleTime(const SampleTime& time) {
-    if (!time.stepCount) {
+std::expected<void, SampleTimeError> validateSampleTime(const SampleTime& time) noexcept {
+    if (time.stepCount == 0U) {
         return std::unexpected(InvalidStepCount);
     }
     if (time.step > time.stepCount) {
@@ -50,7 +49,7 @@ std::expected<void, SampleTimeError> validateSampleTime(const SampleTime& time) 
             return std::unexpected(InconsistentTime);
         }
     } else if (time.mode == TimeMode::DayTime) {
-        if (time.step != time.stepCount || time.elapsedSeconds < deepTimeSeconds) {
+        if (time.step != time.stepCount || time.elapsedSeconds < ExactSeconds{deepTimeSeconds}) {
             return std::unexpected(InconsistentTime);
         }
     } else {
@@ -59,31 +58,28 @@ std::expected<void, SampleTimeError> validateSampleTime(const SampleTime& time) 
     return {};
 }
 
-std::expected<std::uint64_t, SampleTimeError> deepTimeTarget(const SampleTime& time, const Integer& steps) {
+std::expected<std::uint64_t, SampleTimeError> deepTimeTarget(const SampleTime& time, std::uint64_t steps) noexcept {
     if (const auto valid = requireMode(time, TimeMode::DeepTime); !valid) {
         return std::unexpected(valid.error());
-    }
-    if (steps < 0) {
-        return std::unexpected(InvalidAdvance);
     }
     if (steps >= time.stepCount - time.step) {
         return time.stepCount;
     }
-    return time.step + static_cast<std::uint64_t>(steps);
+    return time.step + steps;
 }
 
-std::expected<PreparedSample, SampleTimeError> prepareDeepTimeSample(const SampleTime& time) {
+std::expected<PreparedSample, SampleTimeError> prepareDeepTimeSample(const SampleTime& time) noexcept {
     if (const auto valid = requireMode(time, TimeMode::DeepTime); !valid) {
         return std::unexpected(valid.error());
     }
     if (time.step == time.stepCount) {
         return std::unexpected(DeepTimeComplete);
     }
-    return PreparedSample{{time.elapsedSeconds, ExactSeconds{deepTimeSeconds, time.stepCount}},
-                          boundary(time.step + 1, time.stepCount)};
+    const SampleTime next = boundary(time.step + 1U, time.stepCount);
+    return PreparedSample{{time.elapsedSeconds, ExactSeconds{deepTimeSeconds, time.stepCount}}, next};
 }
 
-std::expected<SampleTime, SampleTimeError> enterDayTime(const SampleTime& time) {
+std::expected<SampleTime, SampleTimeError> enterDayTime(const SampleTime& time) noexcept {
     if (const auto valid = requireMode(time, TimeMode::DeepTime); !valid) {
         return std::unexpected(valid.error());
     }
@@ -94,26 +90,28 @@ std::expected<SampleTime, SampleTimeError> enterDayTime(const SampleTime& time) 
 }
 
 std::expected<PreparedSample, SampleTimeError> prepareDayTimeSample(const SampleTime& time,
-                                                                    const ExactSeconds& durationSeconds) {
+                                                                    const ExactSeconds& durationSeconds) noexcept {
     if (const auto valid = requireMode(time, TimeMode::DayTime); !valid) {
         return std::unexpected(valid.error());
     }
-    if (durationSeconds <= 0) {
+    if (durationSeconds <= ExactSeconds{0}) {
         return std::unexpected(InvalidDuration);
     }
     return PreparedSample{{time.elapsedSeconds, durationSeconds},
                           {time.mode, time.step, time.stepCount, time.elapsedSeconds + durationSeconds}};
 }
 
-std::expected<void, SampleTimeError> validatePreparedSample(const SampleTime& time, const PreparedSample& sample) {
+std::expected<void, SampleTimeError> validatePreparedSample(const SampleTime& time,
+                                                            const PreparedSample& sample) noexcept {
     const auto expected = time.mode == TimeMode::DeepTime ? prepareDeepTimeSample(time)
                                                           : prepareDayTimeSample(time, sample.physical.durationSeconds);
     if (!expected) {
         return std::unexpected(expected.error());
     }
-    if (*expected != sample) {
+    if (sample != *expected) {
         return std::unexpected(InconsistentSample);
     }
     return {};
 }
+
 } // namespace derivean::simulation::time

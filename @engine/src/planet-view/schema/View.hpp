@@ -1,17 +1,26 @@
 #pragma once
+
 #include "planet-view/schema/Layer.hpp"
-#include "planet-view/schema/Section.hpp"
 #include "planet-view/schema/Selection.hpp"
 
+#include <optional>
+
 namespace derivean::engine::planetView {
+
 struct View {
-    // At rest look from (-3, -4, 0) as in the S08 comparison.
-    double longitudeRadians = -2.214297435588181;
-    double latitudeRadians = 0;
-    double zoom = 1;
-    Layer layer = Layer::iron;
-    std::optional<Section> section{};
+    double longitudeRadians = 0.55;
+    double latitudeRadians = 0.28;
+    double zoom = 1.0;
+    bool flatMap = false;
+    double flatZoom = 0.92;
+    double flatCenterLongitudeRadians = 0.0;
+    double flatCenterLatitudeRadians = 0.0;
+    bool showGrid = false;
+    Layer layer = Layer::natural;
     std::optional<Selection> selection{};
     bool daylight = true;
+
+    bool operator==(const View&) const = default;
 };
+
 } // namespace derivean::engine::planetView

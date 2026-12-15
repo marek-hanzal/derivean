@@ -1,5 +1,39 @@
 #pragma once
 
+#include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
+
+#include <cstdint>
+
 namespace derivean::engine::planetView {
-enum class Layer { iron, temperature, pressure, density, liquid, gravity, speed };
+
+enum class Layer : std::uint8_t {
+    natural = 0,
+    temperature = 1,
+    iron = 2,
+    pressure = 3,
+    density = 4,
+    liquid = 5,
+    gravity = 6,
+};
+
+[[nodiscard]] constexpr camera::OrbitalDiagnosticOverlayMode toOverlayMode(Layer layer) noexcept {
+    switch (layer) {
+    case Layer::natural:
+        return camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
+    case Layer::temperature:
+        return camera::OrbitalDiagnosticOverlayMode::Temperature;
+    case Layer::iron:
+        return camera::OrbitalDiagnosticOverlayMode::IronFraction;
+    case Layer::pressure:
+        return camera::OrbitalDiagnosticOverlayMode::Pressure;
+    case Layer::density:
+        return camera::OrbitalDiagnosticOverlayMode::Density;
+    case Layer::liquid:
+        return camera::OrbitalDiagnosticOverlayMode::LiquidFraction;
+    case Layer::gravity:
+        return camera::OrbitalDiagnosticOverlayMode::Gravity;
+    }
+    return camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
+}
+
 } // namespace derivean::engine::planetView

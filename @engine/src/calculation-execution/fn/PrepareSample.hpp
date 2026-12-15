@@ -1,22 +1,20 @@
 #pragma once
+
 #include "calculation-execution/fn/OwnBoundary.hpp"
 #include "calculation-execution/fn/ValidateActivation.hpp"
 #include "calculation-execution/schema/ExecutionAttempt.hpp"
-#include "matter-field/fn/MaterialField.hpp"
+
+#include <algorithm>
+#include <optional>
+#include <tuple>
+#include <utility>
 
 namespace derivean::engine::execution::detail {
+
 template <class Continuation>
-WorkingState<Continuation> workingCopy(const world::MaterialFields& fields, const Continuation& continuation) {
-    WorkingState<Continuation> state{{}, continuation};
-    state.points.reserve(fields.extents.size());
-    for (std::size_t index = 0; index < fields.extents.size(); ++index) {
-        const auto components = world::pointComponents(fields, static_cast<std::uint32_t>(index));
-        state.points.push_back({fields.extents[index],
-                                {components.begin(), components.end()},
-                                fields.internalEnergyJoules[index],
-                                fields.momentumKilogramMetersPerSecond[index]});
-    }
-    return state;
+WorkingState<Continuation> workingCopy(const world::MaterialFields& fields, const Continuation& continuation,
+                                       const world::MatterView& matter) {
+    return WorkingState<Continuation>{fields, continuation, matter};
 }
 
 template <typename Attempt> Evaluation prepare(Attempt& attempt, const auto& base) {
@@ -25,11 +23,6 @@ template <typename Attempt> Evaluation prepare(Attempt& attempt, const auto& bas
     }
     if (base && (!base->matter || !base->matter->fields)) {
         return reject(attempt.current, "invalid sample inventory");
-    }
-    if constexpr (!Attempt::initializing && !Attempt::preservesSpatialFields) {
-        if (base && world::hasMaterialFieldGradients(*base->matter->fields)) {
-            return reject(attempt.current, "S03 execution cannot evolve matter with spatial gradients");
-        }
     }
     if constexpr (Attempt::preservesSpatialFields) {
         if (auto valid = std::as_const(attempt.bindings).validateBase(base->matter); !valid) {
@@ -81,4 +74,5 @@ template <typename Attempt> Evaluation prepare(Attempt& attempt, const auto& bas
     }
     return {};
 }
+
 } // namespace derivean::engine::execution::detail

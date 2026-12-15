@@ -1,5 +1,7 @@
 #pragma once
+
 #include "sample-time/schema/ExactSeconds.hpp"
+
 #include <cstddef>
 #include <expected>
 #include <span>
@@ -8,10 +10,10 @@
 
 namespace derivean::engine::planetArchive {
 
-// The decoder consumes one canonical nonnegative rational from the front of bytes.
-[[nodiscard]] std::expected<void, std::string> appendExactSeconds(std::vector<std::byte>& bytes,
-                                                                  const simulation::time::ExactSeconds& time);
-[[nodiscard]] std::expected<simulation::time::ExactSeconds, std::string> takeExactSeconds(
+inline constexpr std::size_t exactTimeRecordBytes = sizeof(std::uint64_t) * 3U;
+
+void appendExactTime(std::vector<std::byte>& bytes, const simulation::time::ExactSeconds& time);
+[[nodiscard]] std::expected<simulation::time::ExactSeconds, std::string> takeExactTime(
     std::span<const std::byte>& bytes);
 
 } // namespace derivean::engine::planetArchive

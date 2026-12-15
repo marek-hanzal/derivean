@@ -1,7 +1,7 @@
 #pragma once
 
+#include "device/schema/ComputePipelineSpecification.hpp"
 #include "device/schema/ShaderLoadSpecification.hpp"
-#include "voxel-render/service/VoxelTerrainResources.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
@@ -26,27 +26,21 @@ class GraphicsDevice {
 
     bool initialize(SDL_Window* window);
     void shutdown() noexcept;
-    // Queue a mismatched shared target for retirement together with the flight attachments.
     void releaseMismatchedDepth(std::uint32_t widthPixels, std::uint32_t heightPixels) noexcept;
-    // Returns a device-owned depth attachment for these exact dimensions, or null on allocation failure.
     [[nodiscard]] SDL_GPUTexture* prepareDepthTarget(
         std::uint32_t widthPixels, std::uint32_t heightPixels,
         decltype(&SDL_CreateGPUTexture) createTexture = SDL_CreateGPUTexture);
 
     SDL_GPUShader* createEmbeddedShader(const ShaderLoadSpecification& specification) const;
+    SDL_GPUComputePipeline* createEmbeddedComputePipeline(const ComputePipelineSpecification& specification) const;
+    SDL_GPUComputePipeline* acquireCachedComputePipeline(const ComputePipelineSpecification& specification) const;
 
-    // Returns a device-owned cached graphics pipeline compiled once per (cacheName, colorFormat).
-    // Callers must NOT release the returned handle; GraphicsDevice::shutdown() releases all cached pipelines.
     SDL_GPUGraphicsPipeline* acquireCachedGraphicsPipeline(
         std::string_view cacheName, SDL_GPUTextureFormat colorFormat,
         const std::function<SDL_GPUGraphicsPipeline*(SDL_GPUDevice*)>& pipelineBuilder) const;
 
     SDL_GPUTexture* createTextureRgba8(const std::uint8_t* pixelData, std::uint32_t widthPixels,
                                        std::uint32_t heightPixels) const;
-
-    [[nodiscard]] VoxelTerrainResources& voxelTerrainResources() noexcept {
-        return voxelTerrainResources_;
-    }
 
     SDL_GPUDevice* deviceHandle() const noexcept {
         return gpuDevice_;
@@ -77,7 +71,6 @@ class GraphicsDevice {
     }
 
   private:
-    VoxelTerrainResources voxelTerrainResources_;
     SDL_Window* window_ = nullptr;
     SDL_GPUDevice* gpuDevice_ = nullptr;
     SDL_GPUTextureFormat swapchainFormat_ = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
@@ -88,6 +81,7 @@ class GraphicsDevice {
 
     mutable std::mutex pipelineCacheMutex_;
     mutable std::unordered_map<std::string, SDL_GPUGraphicsPipeline*> graphicsPipelineCache_;
+    mutable std::unordered_map<std::string, SDL_GPUComputePipeline*> computePipelineCache_;
 };
 
 } // namespace derivean::render::device
