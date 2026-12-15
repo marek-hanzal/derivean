@@ -12,7 +12,7 @@ LocalTerrainControl::Snapshot snapshotFor(const engine::voxelStream::Source& sou
 LocalTerrainControl::Frame submit(LocalTerrainControl& terrain, const LocalTerrainControl::Snapshot& snapshot,
                                   SDL_Rect viewport, double eyeY, double sign = 1);
 LocalTerrainControl::Frame submit(LocalTerrainControl& terrain, const LocalTerrainControl::Snapshot& snapshot,
-                                  SDL_Rect viewport, const engine::camera::FlightState& pose);
+                                  SDL_Rect viewport, const engine::camera::FlightState& pose, bool expectNative = true);
 nlohmann::json readScreen(const LocalTerrainFrame& frame, double horizontal, double vertical);
 LocalTerrainRayReading checkPixel(LocalTerrainControl& terrain, const LocalTerrainControl::Frame& frame, bool visible,
                                   unsigned column = 544, unsigned row = 362);

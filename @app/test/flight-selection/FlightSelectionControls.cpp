@@ -42,16 +42,21 @@ LocalTerrainControl::Frame submit(LocalTerrainControl& terrain, const LocalTerra
 }
 
 LocalTerrainControl::Frame submit(LocalTerrainControl& terrain, const LocalTerrainControl::Snapshot& snapshot,
-                                  SDL_Rect viewport, const engine::camera::FlightState& pose) {
+                                  SDL_Rect viewport, const engine::camera::FlightState& pose, bool expectNative) {
     const auto deadline = std::chrono::steady_clock::now() + 30s;
     do {
         terrain.update(snapshot, viewport, pose);
         const auto frame = terrain.frame();
         require(frame && frame->error.empty(), frame ? frame->error : "missing flight frame");
         if (frame->phase == LocalTerrainPhase::ready) {
-            require(frame->flight && frame->snapshot == snapshot && frame->flightTerrain && frame->terrain &&
-                        frame->terrain->collision && frame->appearance,
-                    "missing native flight coverage");
+            require(frame->flight && frame->snapshot == snapshot && frame->flightTerrain,
+                    "missing flight terrain for the requested snapshot");
+            if (expectNative) {
+                require(frame->terrain && frame->terrain->collision && frame->appearance,
+                        "missing native flight coverage");
+            } else {
+                require(!frame->terrain && !frame->appearance, "unexpected native terrain beyond pixel range");
+            }
             return frame;
         }
         std::this_thread::sleep_for(1ms);

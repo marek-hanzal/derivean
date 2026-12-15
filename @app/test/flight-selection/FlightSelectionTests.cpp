@@ -21,22 +21,30 @@ void checkDistantSelection() {
     addBox(points, {-1, 450, 6370999}, {1, 451, 6371002});
     addBox(points, {-1, 512, 6370999}, {1, 513, 6371002});
     const auto snapshot = snapshotFor(std::move(points), 1);
-    LocalTerrainControl terrain;
     constexpr SDL_Rect screen{0, 0, 3456, 2168};
-    terrain.enter({{0, 450, 6371001}, {0, 0, 1}, {}}, screen, true).value();
-    for (double eyeY : {150., 0.}) {
-        const auto frame = submit(terrain, snapshot, screen, eyeY);
+    const auto check = [&](LocalTerrainControl& terrain, bool native) {
+        const double eyeY = 450. - (native ? 300. : 450.);
+        const engine::camera::FlightState pose{{0.0625, eyeY, 6371001.0625}, {1, 0, 0}, {0, 0, 1}, 0, 1024};
+        const auto frame = submit(terrain, snapshot, screen, pose, native);
         for (double offsetPixels : {0., -1.5, 2.5}) {
             const double horizontal = 0.5 + offsetPixels / screen.w;
             const auto ray = checked(engine::camera::cameraRay(*frame->flight, horizontal, 0.5));
             const double distance = (450. - ray.originMeters.coordinateY) / ray.direction.coordinateY;
             const auto data = readScreen(*frame, horizontal, 0.5);
+            require(data.at("matter").at("status") == "hit", "S01 missed the first wall");
+            compare(data.at("matter").at("distanceMeters"), distance, "S01 distance (m)", 1e-10);
+            if (!native) {
+                require(data.at("selection").at("status") == "unavailable" &&
+                            data.at("collision").at("status") == "unavailable" && !data.contains("voxel") &&
+                            !terrain.pick(frame, ray),
+                        "the distant S01 wall reported a native contact");
+                continue;
+            }
             auto extended = ray;
             extended.maximumDistanceMeters = 500;
             const auto comparison = engine::voxelView::pick(extended, frame->terrain->collision.get()).matter;
             require(comparison.contact.has_value(), "500 m control missed the first wall");
             compare(comparison.contact->distanceMeters, distance, "500 m ray (m)", 1e-10);
-            compare(data.at("matter").at("distanceMeters"), distance, "S01 distance (m)", 1e-10);
             require(data.at("selection").at("status") == "hit" && terrain.pick(frame, ray).has_value(),
                     std::format("Missed visible wall at {} m for {} pixel offset", distance, offsetPixels));
             compare(data.at("collision").at("distanceMeters"), distance, "native distance from near plane (m)", 1e-10);
@@ -46,6 +54,12 @@ void checkDistantSelection() {
         require(empty.at("collision").at("status") == "unavailable" &&
                     empty.at("selection").at("status") == "unavailable",
                 "a ray leaving coverage reported a clear path");
+    };
+    for (bool nativeFirst : {true, false}) {
+        LocalTerrainControl terrain;
+        terrain.enter({{0, 450, 6371001}, {0, 0, 1}, {}}, screen, true).value();
+        check(terrain, nativeFirst);
+        check(terrain, !nativeFirst);
     }
 }
 
