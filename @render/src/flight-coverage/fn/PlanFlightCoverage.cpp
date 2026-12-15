@@ -4,6 +4,7 @@
 #include "flight-coverage/schema/ProjectedRegion.hpp"
 #include "material-geometry/fn/BoxBounds.hpp"
 #include "terrain-detail/schema/Region.hpp"
+#include "terrain-selection/fn/Visibility.hpp"
 #include "voxel-render/constant/FlightBudget.hpp"
 #include "voxel-render/fn/ClipFlightRegion.hpp"
 #include "voxel-render/fn/FlightPass.hpp"
@@ -134,6 +135,16 @@ std::expected<FlightCoveragePlan, std::string> planFlightCoverage(const engine::
         plan.incompleteScan = plan.budgetExceeded = true;
         return plan;
     }
+    auto projection = engine::terrainDetail::visibility(view);
+    if (!projection) {
+        return std::unexpected(projection.error());
+    }
+    // Surface requests pad every plane by a voxel diagonal. For S01 use the actual frustum,
+    // including the positive near distance, before dividing by depth.
+    const double padding = projection->planes.front().offsetMeters;
+    for (auto& plane : projection->planes) {
+        plane.offsetMeters -= padding;
+    }
     Tiles tiles;
     std::vector<ProjectedRegion> regions;
     // Reserve half of the CPU visits for proving complete overlap.
@@ -171,7 +182,7 @@ std::expected<FlightCoveragePlan, std::string> planFlightCoverage(const engine::
                 plan.budgetExceeded = true;
                 break;
             }
-            selectCoverage(triangle, plan, tiles, limit);
+            selectCoverage(triangle, *projection, plan, tiles, limit);
         }
     }
     history(plan, previous, tiles, limit);

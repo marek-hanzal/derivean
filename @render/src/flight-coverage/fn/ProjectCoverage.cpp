@@ -1,9 +1,11 @@
 #include "flight-coverage/fn/ProjectCoverage.hpp"
 #include "camera/fn/FlightProjection.hpp"
-#include "terrain-detail/schema/Triangle.hpp"
+#include "terrain-selection/fn/Visibility.hpp"
+#include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace derivean::render::flightCoverage {
 namespace {
@@ -77,29 +79,24 @@ void extend(Viewport& area, Viewport crop) {
             std::max(area.topPixels + area.heightPixels, crop.topPixels + crop.heightPixels) - top};
 }
 
-// This only requests extra samples. The GPU clips and depth-tests the original
-// triangles of every overlapping region, including broad occluders.
-void selectCoverage(const engine::terrainDetail::Triangle& triangle, FlightCoveragePlan& plan, Tiles& tiles,
-                    std::size_t limit) {
+namespace {
+using Projected = std::array<world::Vector3Double, 3>;
+
+void selectProjected(const Projected& corners, FlightCoveragePlan& plan, Tiles& tiles, std::size_t limit) {
     constexpr auto edge = FlightCoverageBudget::tileEdgePixels;
-    const auto& view = plan.view;
-    const auto [left, top, width, height] = view.viewport;
+    const auto [left, top, width, height] = plan.view.viewport;
     std::array<double, 3> horizontal{}, vertical{};
     for (unsigned corner = 0; corner < 3; ++corner) {
-        const auto position = engine::camera::clipPosition(view, triangle.cornersMeters[corner]);
-        if (!position) {
-            return;
-        }
-        horizontal[corner] = (1 + position->coordinateX) * (width * .5);
-        vertical[corner] = (1 - position->coordinateY) * (height * .5);
+        horizontal[corner] = (1 + corners[corner].coordinateX) * (width * .5);
+        vertical[corner] = (1 - corners[corner].coordinateY) * (height * .5);
     }
     const auto [first, last] = std::ranges::minmax(horizontal);
     const auto [upper, lower] = std::ranges::minmax(vertical);
     const auto span = std::max(last - first, lower - upper);
     const auto twiceArea = std::abs((horizontal[1] - horizontal[0]) * (vertical[2] - vertical[0]) -
                                     (horizontal[2] - horizontal[0]) * (vertical[1] - vertical[0]));
-    // Small patches and strips at most a pixel thick can miss every pixel centre.
-    if (!(twiceArea > 0) || (span > 4 && twiceArea > span)) {
+    // Area divided by span is the mean width. A tapered strip can lose its entire tip between centres.
+    if (!(twiceArea > 0) || (span > 4 && twiceArea > 2 * span)) {
         return;
     }
     const auto pixel = [](double value, unsigned extent) {
@@ -116,6 +113,7 @@ void selectCoverage(const engine::terrainDetail::Triangle& triangle, FlightCover
     // corners or edge crossings (Sutherland and Hodgman, docs/credits.md).
     for (auto row = begin / edge; row <= (bottom - 1) / edge; ++row) {
         if (plan.tileVisits == limit) {
+            plan.budgetExceeded = true;
             return;
         }
         ++plan.tileVisits;
@@ -143,6 +141,7 @@ void selectCoverage(const engine::terrainDetail::Triangle& triangle, FlightCover
         }
         for (auto column = start / edge; column <= (end - 1) / edge; ++column) {
             if (plan.tileVisits == limit) {
+                plan.budgetExceeded = true;
                 return;
             }
             ++plan.tileVisits;
@@ -153,6 +152,45 @@ void selectCoverage(const engine::terrainDetail::Triangle& triangle, FlightCover
             tile.crop = tile.current;
             tile.small |= span <= 4;
         }
+    }
+}
+} // namespace
+
+// Only clip the request. The GPU still tests the complete original geometry at every selected sample.
+void selectCoverage(const engine::terrainDetail::Triangle& triangle, const engine::terrainDetail::Visibility& projection,
+                    FlightCoveragePlan& plan, Tiles& tiles, std::size_t limit) {
+    const auto& view = plan.view;
+    Projected corners;
+    unsigned visible = 0;
+    for (const auto vertex : triangle.cornersMeters) {
+        const auto position = engine::camera::clipPosition(view, vertex);
+        if (position && position->coordinateZ <= 1) {
+            corners[visible++] = *position;
+        }
+    }
+    if (visible == 3) {
+        return selectProjected(corners, plan, tiles, limit);
+    }
+    if (!visible) {
+        return;
+    }
+    std::vector<world::Vector3Double> polygon;
+    polygon.reserve(3 + projection.planes.size());
+    for (const auto vertex : triangle.cornersMeters) {
+        polygon.push_back(world::subtractVectors(vertex, view.eyeMeters));
+    }
+    polygon = engine::terrainDetail::clipForSelection(std::move(polygon), projection.planes);
+    auto relative = view;
+    relative.eyeMeters = {};
+    for (auto& vertex : polygon) {
+        const auto position = engine::camera::clipPosition(relative, vertex);
+        if (!position) {
+            return;
+        }
+        vertex = *position;
+    }
+    for (std::size_t index = 2; index < polygon.size(); ++index) {
+        selectProjected({polygon.front(), polygon[index - 1], polygon[index]}, plan, tiles, limit);
     }
 }
 
