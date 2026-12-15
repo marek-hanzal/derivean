@@ -1,5 +1,6 @@
 #include "CheckFlightMapReturn.hpp"
 #include "calculation-acceptance/Expect.hpp"
+#include "camera/fn/FlightMotion.hpp"
 #include "camera/fn/FlightProjection.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "planet/service/PlanetControl.hpp"
@@ -32,9 +33,10 @@ void awaitStep(const PlanetControl& planet, std::uint64_t step) {
     });
 }
 
-enum class Departure { prepared, delayed, speedChange, speedAndWheel };
+enum class Departure { prepared, delayed, afterReturn, speedChange, speedAndWheel };
 
 void checkReturn(Departure departure) {
+    const bool afterReturn = departure == Departure::afterReturn;
     const bool alreadyPrepared = departure == Departure::prepared;
     const bool wheel = departure == Departure::speedAndWheel;
     const bool speedChange = departure == Departure::speedChange || wheel;
@@ -115,7 +117,7 @@ void checkReturn(Departure departure) {
     }
     planet.toggleMap().value();
     const auto map = submit();
-    if (!alreadyPrepared) {
+    if (!alreadyPrepared && !afterReturn) {
         finish();
     }
     require((speedChange || exterior) && map->mapObserver && map->mapObserver->originMeters == camera.eyeMeters &&
@@ -139,7 +141,7 @@ void checkReturn(Departure departure) {
         require(view.speedMetersPerSecond == camera.speedMetersPerSecond,
                 std::format("map return at revision {} showed {} m/s, expected {} m/s", view.revision.revision,
                             view.speedMetersPerSecond, camera.speedMetersPerSecond));
-        require(engine::camera::flightState(view) == camera && view.forward == initial->flight->forward,
+        require(engine::camera::flightState(view) == camera && view.forward == engine::camera::flightForward(camera),
                 std::format("map return phase {} eye X = {} m, expected {} m from the last submission",
                             static_cast<int>(local->phase), view.eyeMeters.coordinateX, camera.eyeMeters.coordinateX));
         require(view.viewport == engine::camera::FlightViewport{0, 56, 548, 524} &&
@@ -181,10 +183,25 @@ void checkReturn(Departure departure) {
                     first->localTerrain->reading->positionMeters == initial->reading->positionMeters,
                 "the first return must retain the previously submitted terrain");
     }
+    if (afterReturn) {
+        // The abandoned 64 m move finishes after a new 32 m request, before its geometry is ready.
+        constexpr engine::camera::FlightMotion motion{.outward = 1, .elapsedSeconds = 0.03125};
+        planet.moveFlight(motion).value();
+        finish();
+        const auto retained = submit();
+        verify(retained->localTerrain);
+        require(retained->localTerrain->flightSource == initial->flightSource &&
+                    retained->localTerrain->flightTerrain == initial->flightTerrain,
+                "The old request replaced the submitted surface after a new move");
+        camera = engine::camera::moveFlight(camera, destination->reference.centerOfMassMeters, motion).value();
+    }
     firstSubmitted.set_value();
     until("returned flight did not settle on the new revision", [&] {
         const auto submitted = submit();
         const auto& local = submitted->localTerrain;
+        if (afterReturn && local->flight && local->flight->eyeMeters == initial->flight->eyeMeters) {
+            return false;
+        }
         verify(local);
         require(local->snapshot == submitted->status.snapshot, "inconsistent physical identity on return");
         return local->phase == LocalTerrainPhase::ready && local->snapshot == destination;
@@ -200,6 +217,7 @@ void checkReturn(Departure departure) {
 } // namespace
 
 void checkFlightMapReturn() {
+    checkReturn(Departure::afterReturn);
     checkReturn(Departure::speedAndWheel);
     checkReturn(Departure::speedChange);
     checkReturn(Departure::prepared);
