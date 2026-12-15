@@ -18,5 +18,5 @@ namespace derivean::render::flightCoverage {
                                                                std::vector<ProjectedTriangle>& triangles);
 [[nodiscard]] std::expected<void, std::string> excludeNative(CoverageGrid& grid, const FlightTerrain& terrain);
 void excludeBounds(CoverageGrid& grid, engine::camera::FlightViewport bounds);
-void applyExclusions(CoverageGrid& grid, bool native);
+void applyBudgetExclusions(CoverageGrid& grid);
 } // namespace derivean::render::flightCoverage
