@@ -133,13 +133,11 @@ void checkSelection() {
     require(!close.surfaceTiles.empty() && !close.surfaceTileBudgetExceeded &&
                 std::ranges::contains(close.surfaceTiles, voxelGrid::VoxelIndex{-32, -32, -32}),
             "missing surface tile across signed origin");
-    const auto pixelShift = [&](const camera::FlightView& projection, double edge) {
-        const auto first = camera::clipPosition(projection, {0, 0, 0});
-        const auto second = camera::clipPosition(projection, {edge, 0, 0});
-        require(first && second, "missing projection");
-        return (second->coordinateX - first->coordinateX) * projection.viewport.widthPixels / 2;
-    };
-    compare(pixelShift(view, 0.125), close.focalLengthPixels * 0.125 / 1.5, "projected native edge [px]", 1e-12);
+    const auto first = camera::clipPosition(view, {0, 0, 0}).value();
+    const auto second = camera::clipPosition(view, {0.125, 0, 0}).value();
+    const auto projection = checked(terrainDetail::visibility(view));
+    compare((second.coordinateX - first.coordinateX) * view.viewport.widthPixels / 2,
+            projection.focalLengthPixels * 0.125 / 1.5, "projected native edge [px]", 1e-12);
     view.originMeters = {-6371000, 1234, 6371000};
     const auto rebased = checked(terrainDetail::selectDetail(coverage, view));
     require(close.visibleRegions == rebased.visibleRegions && close.nativeRegions == rebased.nativeRegions &&
@@ -152,7 +150,7 @@ void checkSelection() {
         require(std::ranges::is_permutation(previous, close.nativeRegions),
                 "one-centimetre reversal thrashed the native window");
     }
-    const double limit = checked(terrainDetail::visibility(project(1))).detailLimit.offsetMeters;
+    const double limit = projection.detailLimit.offsetMeters;
     view = project(limit * 1.1);
     require(checked(terrainDetail::selectDetail(coverage, view, previous)).nativeRegions.empty(),
             "a previous window kept subpixel terrain active");

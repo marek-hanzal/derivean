@@ -10,7 +10,6 @@ struct Selection {
     std::vector<std::size_t> visibleRegions;
     // Near work in priority order. An empty list requires no native window.
     std::vector<voxelStream::RegionCoordinate> nativeRegions;
-    double focalLengthPixels = 0;
     // Ordered global lower corners of 32³ display tiles, including the native collision window.
     std::vector<voxelGrid::VoxelIndex> surfaceTiles{};
     bool surfaceTileBudgetExceeded = false;

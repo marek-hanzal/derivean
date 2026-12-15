@@ -65,13 +65,6 @@ bool outside(VisibilityPlane plane, world::SpaceBox relative) {
     return distance(plane, furthest) < 0;
 }
 
-bool visible(const Visibility& view, world::SpaceBox bounds) {
-    const auto relative = world::relativeBox(bounds, view.eyeMeters);
-    return std::ranges::none_of(view.planes, [&](auto plane) {
-        return outside(plane, relative);
-    });
-}
-
 // Sutherland and Hodgman (credits.md). Only clip the requested footprint, never the displayed exterior.
 std::vector<world::Vector3Double> clipForSelection(std::vector<world::Vector3Double> polygon,
                                                    std::span<const VisibilityPlane> planes) {

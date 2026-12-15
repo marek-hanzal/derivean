@@ -77,7 +77,6 @@ std::expected<Selection, std::string> selectDetail(
         return std::unexpected(projection.error());
     }
     Selection result;
-    result.focalLengthPixels = projection->focalLengthPixels;
     auto detailPlanes = projection->planes;
     detailPlanes.back() = projection->detailLimit;
     const auto target = world::scaleVector(view.forward, regionSideMeters);
@@ -88,11 +87,14 @@ std::expected<Selection, std::string> selectDetail(
         if (!region) {
             return std::unexpected("Incomplete terrain coverage");
         }
-        if (!visible(*projection, region->bounds)) {
+        const auto bounds = world::relativeBox(region->bounds, view.eyeMeters);
+        if (std::ranges::any_of(projection->planes, [&](const auto& plane) {
+                return outside(plane, bounds);
+            })) {
             continue;
         }
         result.visibleRegions.push_back(index);
-        if (outside(projection->detailLimit, world::relativeBox(region->bounds, view.eyeMeters))) {
+        if (outside(projection->detailLimit, bounds)) {
             continue;
         }
         for (const auto& triangle : region->triangles) {
