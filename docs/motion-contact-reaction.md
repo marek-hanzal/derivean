@@ -129,6 +129,61 @@ kinetic energy checks still bound its error. The full continuous search
 remains mandatory for intermediate contacts, edge pairs and changes of
 support. A failure rejects the trial without changing any owner.
 
+## Corner displacement after the sliding solve
+
+For [sliding with a midpoint reaction](motion-contact-sliding.md#position-and-impulse)
+the [moment projection](motion-contact-sliding.md#work-and-angular-momentum)
+can preserve all integrals while moving individual corners too far.
+[ConstrainMotionKick](../@simulation/src/motion-contact/fn/ConstrainMotionKick.cpp)
+checks all four corners of each owner before updating either one.
+
+Over a step of duration `h` s a velocity increment at fraction `s` contributes
+`1−s` of that increment to the mean rate and half to the endpoint average
+`v̄=(v₀+v₁)/2`. The two coefficients differ by at most ½. Use the
+[consistent mass](credits.md#moving-contact) of Hesch and Betsch (2009),
+eqs. 19–20, p. 1472. For a private P1 tetrahedron of mass `m` kg the
+inverse matrix has entries `16/m` and `−4/m`. Nonnegative shape weights
+sum to one, so a force impulse of magnitude `J` N s distributed on the
+element changes any corner velocity by at most `16 J/m` m/s. The bound
+below applies that identity to a three-dimensional tetrahedron. The
+paper treats planar elements.
+
+Use the midpoint force samples and count the load magnitudes before
+cancellation. With pressure `p` in Pa and face area `Aᵢ` in m² the corner
+work coefficient has magnitude `p Aᵢ/3` N. Let `Gᵢ` be the gravity load
+in N and `Jₙ` the magnitude of the net contact impulse in N s. The latter
+is the sum of the compressive impulses on a common midpoint normal.
+The resulting local speed allowance in m/s is
+
+```
+B = 8 (Jₙ + h Σᵢ (p Aᵢ + |Gᵢ|)) / m.
+```
+
+This is a necessary consistency check for the sampled loads. It assumes
+their scalar impulse budget covers the step. It cannot certify unsampled
+forces, sustained sliding or the separate transport of an initial reaction.
+For each component add the [projection arithmetic allowance](motion-contact-sliding.md#work-and-angular-momentum)
+`512 ε max(|v₀|, |v₁|)` to B. Check the moment solution against `v̄`
+before placing any coupled section. Then check the displacement actually
+used, including for a spinning section. Multiply the speed allowance by
+`h` and add [512 ε times the local span](motion-layers.md#common-rotation-during-slip)
+on that axis for placement. Test the increment before adding the origin.
+Monotone rounding puts the stored endpoint between the rounded extremes.
+No distant coordinate enlarges the bound on another axis. A violation
+rejects the trial and requests a shorter step without clipping the motion.
+
+In [SlidingContact](../@simulation/test/motion-reference-layers/SlidingContact.cpp)
+repeat the [tilted gas pair](motion-contact-turning.md#choosing-the-section)
+at 10⁶ m with apex speeds ±9/512 m/s and `h=2⁻²⁸` s. Change only the
+X derivative of the normal speed from 0.0125 to 2⁻¹⁹ s⁻¹. At `beefb8cf`
+the initial projection passed. Lower corner zero moved at −1.99165725 m/s
+in X from −2 m/s. Upper corner two moved at 513.9758994 m/s from 514 m/s.
+At `9948c4a1` the midpoint scalar load was 9.46407 N and the normal
+impulse was 5.02992×10⁻⁹ N s. The lower corner's X rate differed from `v̄` by
+0.00834277 m/s against B of 3.223×10⁻⁷ m/s. Both owner orders requested
+half the duration. Automatic retry failed at the initial contact with
+revision 474 retained on macOS arm64.
+
 ## Reproduction on macOS arm64
 
 [EndpointContacts](../@simulation/test/motion-reference-layers/EndpointContacts.cpp)
