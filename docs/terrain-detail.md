@@ -26,7 +26,7 @@ is the stable local origin. Actual triangle bounds govern visibility. Regions ma
 in space, and each patch has exactly one owner. Triangle corners stay in planetary
 binary64 metres. Changing the camera origin cannot renumber them.
 
-[Revision planning](../@engine/src/terrain-revision/fn/PlanCoverage.cpp) compares source
+[Coverage assembly](../@engine/src/terrain-detail/fn/BuildCoverage.cpp) compares source
 extents in point order and invalidates changed addresses and contact candidates at
 **both** endpoints. A split, disappearance or reordering can change point addresses.
 A point number indexes only the source retained by that coverage. After rebuilding
