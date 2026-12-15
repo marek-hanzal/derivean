@@ -13,7 +13,9 @@ void DiagnosticHud::updateLayout() {
     const auto viewport = ui::planetViewport(viewportWidthPixels_, viewportHeightPixels_, displayDensityScale_,
                                              inspectorVisible_ || helpVisible_, flightVisible_);
     document.SetClass("home", home);
-    document.SetClass("flying", flying);
+    if (!flying) {
+        flightFeedbackDeadline_ = 0;
+    }
     const float width = static_cast<float>(viewportWidthPixels_) / displayDensityScale_;
     document.SetClass("narrow", width < 768);
     document.SetClass("compact", viewportHeightPixels_ / displayDensityScale_ < 610);

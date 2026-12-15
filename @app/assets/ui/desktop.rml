@@ -197,6 +197,7 @@
             <div class="split"><div>Move</div><span>W A S D</span></div>
             <div class="split"><div>Rise / descend</div><span>Space / Ctrl</span></div>
             <div class="split"><div>Change speed</div><span>Wheel</span></div>
+            <div class="split"><div>Fly faster</div><span>Hold Shift</span></div>
             <div class="split"><div>Fly to crosshair</div><span>Shift + Left click</span></div>
             <div class="split"><div>Open map / return</div><span>Tab</span></div>
             <div class="split"><div>Inspector</div><span>I</span></div>
