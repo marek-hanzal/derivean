@@ -137,6 +137,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         synchronizeRun(scene.planet.pumpStorage());
         if (window) {
             redraw = desktop->advanceFlight(SDL_GetTicksNS()) || redraw;
+            redraw = desktop->expireFlightFeedback() || redraw;
         }
         scene.planet.pumpLocalTerrain();
         invalidateLocalPresentation();
@@ -180,6 +181,8 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
             invalidateLocalPresentation();
         }
         if (window) {
+            // Play and map arrivals can enter flight during publication, after this iteration's input.
+            desktop->synchronizeFlightInput();
             // A null event leaves the first input in the queue for DesktopEventQueue.
             SDL_WaitEventTimeout(nullptr, connection || redraw ? 5 : 16);
         } else {

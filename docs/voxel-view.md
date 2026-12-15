@@ -69,21 +69,23 @@ The initial speed is 1 m/s. Six steps down give 1/64 m/s, one eighth
 of a native voxel per second. Twenty steps up give 1,048,576 m/s for
 planetary travel. Shift uses the V4 near-surface speed ratio (75/12) at
 all elevations. It scales the collision-checked travel distance for the
-held interval and preserves the wheel setting. Simultaneous controls add their direction vectors and
-cap the resulting magnitude at one. Looking straight down aligns W with
-Ctrl. Opposite directions cancel. A positive pitch looks up and stops at
-the zenith. A negative pitch stops at the nadir. Turning at either limit
-changes the horizontal heading retained for the next pitch change.
+held interval and preserves the wheel setting. Simultaneous controls add
+their direction vectors and cap the resulting magnitude at one. Looking
+straight down aligns W with Ctrl. Opposite directions cancel. A positive
+pitch looks up and stops at the zenith. A negative pitch stops at the
+nadir. Turning at either limit changes the horizontal heading retained
+for the next pitch change.
 
 [Desktop controls](../@app/src/input/flight/fn/FlightControls.cpp) use
 SDL keyboard and mouse event timestamps and the same monotonic nanosecond
 clock between events. Each interval contributes at most 100 ms so a stall
 cannot send the camera through a long unobserved flight. Pause and a busy
-simulation worker leave these controls available. Focus loss, the map,
-the inspector, a modal or text editing releases the pointer and clears
-held movement. Key repeat cannot restart it. Returning to focused free
-flight captures the pointer automatically. Motion from before that capture
-cannot turn the camera. Tab opens the [observer map](observer-map.md)
+simulation worker leave these controls available. The desktop releases
+the pointer and clears held movement on focus loss, when opening the
+map, inspector or a modal, and when editing text. Key repeat cannot
+restart movement. Returning to focused free flight captures the pointer
+automatically. Motion from before that capture cannot turn the camera.
+Tab opens the [observer map](observer-map.md)
 at the last submitted eye and direction. Returning keeps the displayed
 position, heading, pitch and speed. The [map](../@app/src/planet/service/PlanetMap.cpp)
 stores just the camera for a rapid reopen. Terrain preparation can
