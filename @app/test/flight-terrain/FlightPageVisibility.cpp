@@ -76,8 +76,17 @@ void checkPage(GraphicsDevice& graphics, bool oblique) {
                 "%.8f m, full %.8f m | red %d -> %d\n",
                 physical.crossings.size(), raw.contact->distanceMeters, behind, visible, distance,
                 pixel(rear, 256, 160)[0], pixel(packed, 256, 160)[0]);
-    requireNear(behind, raw.contact->distanceMeters, 1e-6, "unobstructed rear native wall (m)");
-    requireNear(visible, oblique ? (std::sqrt(17.) - 1) / 64. : 0.234375, 1e-6, "foreground display page (m)");
+    if (oblique) {
+        requireNear(raw.contact->distanceMeters, (9 * std::sqrt(17.) - 1) / 64., 1e-6, "rear Jolt distance (m)");
+        require(behind > visible && visible > 0, "missing oblique wall in D32");
+        const auto rearError = wallErrorPixels(view, ray, behind, &Vector3Double::coordinateX, 0.125);
+        const auto pageError = wallErrorPixels(view, ray, visible, &Vector3Double::coordinateX, 0);
+        std::printf("[flight-terrain] oblique wall error rear %.6f px, front %.6f px\n", rearError, pageError);
+        require(rearError < 1. / 256 && pageError < 1. / 256, "oblique depth differs from the native wall");
+    } else {
+        requireNear(behind, raw.contact->distanceMeters, 1e-6, "unobstructed rear native wall (m)");
+        requireNear(visible, 0.234375, 1e-6, "foreground display page (m)");
+    }
     requireNear(distance, visible, 0, "compact versus full native depth (m)");
     requireSameImage(packed, full);
     if (!oblique) {

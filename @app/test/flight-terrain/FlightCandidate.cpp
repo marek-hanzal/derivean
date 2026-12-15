@@ -88,7 +88,9 @@ void checkDelayedEntry(GraphicsDevice& graphics) {
     const auto exterior = renderImage(graphics, view, *prepare(coverage), illumination);
     const auto native =
         renderImage(graphics, view, *checked(render::prepareFlightTerrain(coverage, {}, &frame)), illumination);
+    const auto standaloneDepth = nativeDepths(graphics, view);
     const auto actual = renderImage(graphics, view, *detailed, illumination);
+    const auto combinedDepth = nativeDepths(graphics, view);
     bool passed = true;
     for (const unsigned row : {518, 522, 535, 540, 545, 550, 555}) {
         constexpr unsigned column = 543;
@@ -108,12 +110,17 @@ void checkDelayedEntry(GraphicsDevice& graphics) {
         const auto reference = pixel(native, column, row);
         const auto visible = pixel(actual, column, row);
         const auto measured = readNativeDistance(graphics, view, column, row);
-        std::printf("[flight-terrain] late grazing row %u | first %.8f native %.8f second %.8f source %u D32 %.8f | "
+        const auto error = measured > 0 ? wallErrorPixels(view, ray, measured, &Vector3Double::coordinateY, 0) : -1;
+        std::printf("[flight-terrain] late grazing row %u | first %.8f native %.8f second %.8f source %u D32 %.8f wall "
+                    "%.6f px | "
                     "red coarse %d native %d combined %d\n",
                     row, first.distanceMeters, distance, physical.crossings[1].distanceMeters, first.point, measured,
-                    coarse[0], reference[0], visible[0]);
+                    error, coarse[0], reference[0], visible[0]);
         require(coarse != reference, "grazing control needs receiver contrast");
-        passed &= visible == reference && std::abs(measured - distance) < 1e-4;
+        const auto index = row * view.viewport.widthPixels + column;
+        require(standaloneDepth[index] > 0, "missing reference depth at the grazing entry");
+        passed &=
+            visible == reference && standaloneDepth[index] == combinedDepth[index] && error >= 0 && error < 1. / 256;
     }
     require(passed, "legitimate grazing entry replaced by S01");
 }

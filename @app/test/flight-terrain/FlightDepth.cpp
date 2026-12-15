@@ -82,15 +82,15 @@ void adjoiningTriangles() {
     Coverage coverage{};
     coverage.regions.push_back(region);
     const auto pair = checked(render::prepareFlightInterfaces(coverage, {}));
-    require(pair->sources.front() == std::vector<std::uint32_t>{16383, 16383U << 14}, "first or last source was lost");
+    require(pair->sources.front() == std::vector<std::uint32_t>{16383, 16383U << 14U}, "first or last source was lost");
     // Add a second admissible source. Preserve the actual point on the
     // middle face, while each outer triangle still has one proven neighbour.
     auto next = std::make_shared<detail::Region>();
     next->triangles.push_back({{upper, right, Vector3Double{1, 1, 0}}, normal, 7});
     coverage.regions.push_back(next);
     const auto connected = checked(render::prepareFlightInterfaces(coverage, pair));
-    require(connected->sources.front().front() == 0x0fffffffu && connected->sources[0][1] == (16383U << 14) &&
-                connected->sources[1][0] == ((16383U << 14) | 7),
+    require(connected->sources.front().front() == 0x0fffffffu && connected->sources[0][1] == (16383U << 14U) &&
+                connected->sources[1][0] == ((16383U << 14U) | 7U),
             "an ambiguous neighbour changed the occupied point or rejected both exterior neighbours");
     auto tilted = std::make_shared<detail::Region>(*region);
     tilted->triangles[1].cornersMeters[2].coordinateZ = std::ldexp(1., -40);
@@ -125,7 +125,7 @@ std::vector<std::uint8_t> readCoverage(GraphicsDevice& graphics, const FlightVie
                     const auto y = rectangle.atlas.topPixels + row * scale + vertical;
                     for (unsigned horizontal = 0; horizontal < scale; ++horizontal) {
                         const auto x = rectangle.atlas.leftPixels + column * scale + horizontal;
-                        const auto alpha = words.at(2 * (y * budget.atlasWidthPixels + x) + 1) >> 16;
+                        const auto alpha = words.at(2 * (y * budget.atlasWidthPixels + x) + 1) >> 16U;
                         require(alpha == 0 || alpha == 0x3c00, "non-binary RGBA16F coverage sample");
                         count += alpha != 0;
                     }
@@ -171,6 +171,19 @@ double readNativeDistance(GraphicsDevice& graphics, const FlightView& view, unsi
                   view.nearMeters) /
                      forward
                : 0;
+}
+
+double wallErrorPixels(const FlightView& view, const engine::voxelView::Ray& ray, double distanceMeters,
+                       double Vector3Double::* axis, double planeMeters) {
+    // At grazing incidence a small normal error is amplified along the ray.
+    // Project the D32 hit back onto the exact voxel plane before comparing with the sample centre.
+    const auto hit = world::addVectors(ray.originMeters, world::scaleVector(ray.direction, distanceMeters));
+    auto plane = hit;
+    plane.*axis = planeMeters;
+    const auto sample = engine::camera::clipPosition(view, hit).value();
+    const auto projected = engine::camera::clipPosition(view, plane).value();
+    return 0.5 * std::hypot((sample.coordinateX - projected.coordinateX) * view.viewport.widthPixels,
+                            (sample.coordinateY - projected.coordinateY) * view.viewport.heightPixels);
 }
 
 void measureDepth(GraphicsDevice& graphics, const FlightView& view, unsigned column, unsigned row) {
