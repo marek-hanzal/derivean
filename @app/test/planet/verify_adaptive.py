@@ -83,9 +83,9 @@ def check_shape(observations, original, updated):
     observations["surfaceDisplacementsMeters"] = [math.dist(start, end) for start, end in zip(earlier, later)]
 
 
-def case(binary, engine, directory, archives, seed, refinement, amplitude):
+def case(binary, engine, directory, archives, seed, refinement, amplitude, *, review=False):
     observations = {}
-    with observe(binary, directory, required_tools=STORAGE_TOOLS, environment=archives.environment) as game:
+    with observe(binary, directory, review=review, required_tools=STORAGE_TOOLS, environment=archives.environment) as game:
         zero = start(game, seed=seed, refinement=refinement, mixing_amplitude=amplitude)
         assert zero["pointCount"] == zero["initialPointCount"], zero
         observations["zero"] = inspect(game, zero, "step-0")
@@ -146,19 +146,22 @@ def compare_controls(cases):
         initial, other = left["zero"], right["zero"]
         if initial["sample"]["initialPointCount"] != other["sample"]["initialPointCount"]:
             continue
-        if initial["sample"]["mixingAmplitude"] == other["sample"]["mixingAmplitude"] == 0:
+        unmixed = initial["sample"]["mixingAmplitude"] == other["sample"]["mixingAmplitude"] == 0
+        if unmixed:
             assert initial["compositionSha256"] == other["compositionSha256"], (first, second)
         else:
             assert initial["compositionSha256"] != other["compositionSha256"], (first, second)
         for site in ("near", "far"):
             for field in ("positionMeters", "cornersMeters", "massKilograms"):
                 assert initial["readings"][site][field] == other["readings"][site][field], (first, second, site, field)
+            acceleration = math.dist(initial["readings"][site][RESULTANT], other["readings"][site][RESULTANT])
+            velocity = math.dist(left["five"]["readings"][site][VELOCITY], right["five"]["readings"][site][VELOCITY])
+            if unmixed:
+                assert acceleration == velocity == 0, (first, second, site, acceleration, velocity)
             comparisons.append({
                 "cases": [first, second], "site": site,
-                "initialAccelerationDifferenceMetersPerSecondSquared": math.dist(
-                    initial["readings"][site][RESULTANT], other["readings"][site][RESULTANT]),
-                "finalVelocityDifferenceMetersPerSecond": math.dist(
-                    left["five"]["readings"][site][VELOCITY], right["five"]["readings"][site][VELOCITY]),
+                "initialAccelerationDifferenceMetersPerSecondSquared": acceleration,
+                "finalVelocityDifferenceMetersPerSecond": velocity,
             })
     return comparisons
 
@@ -170,6 +173,7 @@ def main():
     parser.add_argument("--binary", type=Path, default=ROOT / ".out/app/derivean")
     parser.add_argument("--engine", type=Path, default=ROOT / ".out/engine/derivean-engine-tests")
     parser.add_argument("--revision", required=True, help="commit used to build both binaries")
+    parser.add_argument("--review", action="store_true", help="wait for PNG inspection before reading each startup state")
     parser.add_argument("--seed", type=int, choices=(42, 43), action="append", help="repeat to select seeds")
     parser.add_argument("--volumes", type=int, choices=tuple(REFINEMENTS), action="append", help="repeat to select grids")
     parser.add_argument("--mixing-amplitude", type=float, choices=(0, 0.01), action="append", help="default covers both")
@@ -193,7 +197,8 @@ def main():
             for seed in seeds if options.seed or amplitude else seeds[:1]:
                 for volumes in dict.fromkeys(options.volumes or REFINEMENTS):
                     label = f"{seed}-{volumes}-{amplitude:g}"
-                    result = case(binary, engine, directory / label, Archives(Path(home) / label), seed, REFINEMENTS[volumes], amplitude)
+                    result = case(binary, engine, directory / label, Archives(Path(home) / label),
+                                  seed, REFINEMENTS[volumes], amplitude, review=options.review)
                     report["cases"][label] = result
                     write_report(directory / label, "results.json", result)
                     print(f"Verified readings for {label}, child query and CPU {result['childQueryAndCpu']}", flush=True)

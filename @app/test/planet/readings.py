@@ -5,7 +5,7 @@ import math
 import subprocess
 import sys
 
-from boundaries import query
+from boundaries import RUN_TIMEOUT_SECONDS, query
 
 # Preserve the original XYZ probes in docs/seeded-display.md across S07 revisions.
 FIRST = [-2_496_000, 1_872_000, 2_340_000]
@@ -98,7 +98,9 @@ def compare_engine(executable, directory, identity, reading, *, filename="engine
         *reading["positionMeters"], identity["mixingAmplitude"],
     ]
     command = [executable, "--planet-query", *map(str, configuration)]
-    result = subprocess.run(command, check=True, stdout=subprocess.PIPE, timeout=320)
+    # Allow another 20 s for process startup, direct queries and shutdown.
+    timeout = RUN_TIMEOUT_SECONDS[identity["surfaceRefinements"]] + 20
+    result = subprocess.run(command, check=True, stdout=subprocess.PIPE, timeout=timeout)
     (directory / filename).write_bytes(result.stdout)
     reference = json.loads(result.stdout)
     neighborhoods = reference.pop("neighborhoods", [])
