@@ -8,6 +8,7 @@ bool verifyCaptureRecovery();
 bool verifyDesktop(render::device::GraphicsDevice& graphicsDevice);
 bool measureFlightTerrain(render::device::GraphicsDevice& graphicsDevice);
 bool verifyTerrainLighting(render::device::GraphicsDevice& graphicsDevice);
+bool verifyFlightNativeSeam(render::device::GraphicsDevice& graphicsDevice);
 bool verifyFlightTerrain(render::device::GraphicsDevice& graphicsDevice);
 bool verifyVoxelTerrain(render::device::GraphicsDevice& graphicsDevice);
 bool verifyGlobe(render::device::GraphicsDevice& graphicsDevice);
