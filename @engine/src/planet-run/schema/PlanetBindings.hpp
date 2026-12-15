@@ -87,6 +87,10 @@ struct PlanetBindings {
                                                             const world::MatterView& base, world::MatterView& matter,
                                                             execution::ExecutionCounts& counts);
 
+    [[nodiscard]] bool replacesPendingCut(const execution::detail::Subdivision& cut) const {
+        return motion::replacesMotionCut(cuts, cut.position.interval);
+    }
+
     void setPendingIntervals(std::size_t pendingIntervals) {
         refinementBinding.setPendingIntervals(pendingIntervals);
     }
