@@ -1,9 +1,12 @@
 #include "FlightSelectionControls.hpp"
 #include "camera/fn/FlightProjection.hpp"
+#include "flight-clearance/fn/FlightClearance.hpp"
 #include "planet/fn/LocalTerrainRay.hpp"
+#include "planet/fn/LocalTerrainVisibility.hpp"
 #include "terrain-stream/schema/TerrainFrame.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
 #include "voxel-render/fn/VoxelFaceStorage.hpp"
+#include "voxel-view/fn/FlightSafety.hpp"
 #include <cmath>
 #include <format>
 
@@ -16,10 +19,10 @@ using engine::test::terrainChecks::addBox;
 using engine::test::terrainChecks::checked;
 using engine::test::terrainChecks::ControlPoints;
 
-LocalTerrainControl::Snapshot boxes(bool foreground) {
+LocalTerrainControl::Snapshot boxes(bool foreground, std::uint64_t revision = 1, double frontMeters = 1.5) {
     ControlPoints points;
     if (foreground) {
-        addBox(points, {0.046875, 1.5, 0}, {0.75, 1.75, 0.5});
+        addBox(points, {0.046875, frontMeters, 0}, {0.75, frontMeters + 0.25, 0.5});
         material::assignIron(points, 1800);
     }
     ControlPoints rear;
@@ -27,9 +30,10 @@ LocalTerrainControl::Snapshot boxes(bool foreground) {
     material::assignIron(rear, 2700);
     points.append_range(rear);
     const world::SpatialLayout layout{{{-8e6, -8e6, -8e6}, {8e6, 8e6, 8e6}}, 1024, 500000};
-    const auto matter = checked(world::makeMatterView(points, 1, layout));
-    const engine::voxelStream::Source source{
-        {516, 1, simulation::time::deepTimeBoundary(1, 128).value()}, matter, material::ironColumn(matter)};
+    const auto matter = checked(world::makeMatterView(points, revision, layout));
+    const engine::voxelStream::Source source{{516, revision, simulation::time::deepTimeBoundary(revision, 128).value()},
+                                             matter,
+                                             material::ironColumn(matter)};
     return snapshotFor(source, FlightMeasurements::withGravity);
 }
 
@@ -37,6 +41,29 @@ LocalTerrainControl::Snapshot inclined() {
     constexpr world::Vector3Double first{-0.1787109375, 1, -2}, second{1.5166015625, 8, 0}, third{-0.1787109375, 1, 2},
         fourth{3.8212890625, 1, 0};
     return snapshotFor({material::uniformMatter({{first, second, third, fourth}}, 0)}, 1);
+}
+
+void checkUncoveredPage() {
+    using engine::voxelCollision::CollisionStatus;
+    constexpr SDL_Rect screen{0, 0, 513, 321};
+    LocalTerrainControl terrain;
+    terrain.enter({{0, 1, 0}, {0, 0, 1}, {}}, screen, true).value();
+    const engine::camera::FlightState pose{{0.009765625, 1.4765625, 0.0625}, {1, 0, 0}, {0, 0, 1}, 0, 1};
+    const auto clearance = [&](const auto& frame) {
+        return checked(engine::voxelView::moveFlight(pose, *frame->snapshot, {}, frame->flightSource.get())).status;
+    };
+    const auto before = submit(terrain, boxes(true, 1, 1.75), screen, pose);
+    require(clearance(before) == CollisionStatus::clear, "The original eye must be clear");
+    // The front box is 37.109375 mm to the side. Its voxel face advances to 23.4375 mm in
+    // front of the eye, inside the eye radius but outside the Jolt window around the rear box.
+    const auto after = submit(terrain, boxes(true, 2), screen, pose);
+    const auto ray = checked(engine::camera::pixelRay(*after->flight, 256, 160));
+    const auto hit = readLocalTerrainRay(*after, ray);
+    require(clearance(after) == CollisionStatus::unavailable && hit.matter && hit.matter->crossings.empty() &&
+                hit.collision.contact && hit.collision.contact->voxel.coordinateY == 33,
+            "The eye should miss physical matter with only the rear box covered by Jolt");
+    require(!coveredByFlightPage(*after, ray, engine::flightClearance::eyeRadiusMeters - after->flight->nearMeters, {}),
+            "A display page reached the eye outside Jolt coverage");
 }
 
 void checkPage(bool oblique, bool foreground) {
@@ -105,6 +132,7 @@ void checkPage(bool oblique, bool foreground) {
 } // namespace
 
 void checkFlightPages() {
+    checkUncoveredPage();
     checkPage(false, false);
     checkPage(false, true);
     checkPage(true, true);
