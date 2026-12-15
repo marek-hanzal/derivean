@@ -69,7 +69,8 @@ void checkFlightDrawable() {
             const auto departure = planet.localTerrain();
             require(departure && departure->flight &&
                         departure->flight->viewport == initial->localTerrain->flight->viewport &&
-                        departure->flightTerrain == local->flightTerrain && !departure->appearance &&
+                        departure->flightTerrain == local->flightTerrain &&
+                        departure->fullFlight == local->fullFlight && !departure->appearance &&
                         planet.presented() == pending.get(),
                     "A resize revealed unpublished native geometry while holding the crosshair departure");
             planet.resizeViewport(width, height, 2);

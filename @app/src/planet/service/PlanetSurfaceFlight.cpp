@@ -97,11 +97,13 @@ PlanetControl::Result PlanetControl::requestSurfaceFlight() {
             return std::unexpected("Wait for the surface under the crosshair to appear.");
         }
         flight_ = previous;
-        // A resize can precede its first submission. Hold the displayed pose at the new drawable size.
+        // A resize must not replace the submitted image with newly completed, unchecked terrain.
         const auto area = viewport();
         if (!SDL_RectsEqual(&area, &displayed->viewport)) {
-            localTerrain_.update(current.snapshot, area, flight_);
-            departure = localTerrain_.frame();
+            auto resized = std::make_shared<LocalTerrainFrame>(*departure);
+            resized->flight->viewport = {static_cast<std::uint32_t>(area.x), static_cast<std::uint32_t>(area.y),
+                                         static_cast<std::uint32_t>(area.w), static_cast<std::uint32_t>(area.h)};
+            departure = std::move(resized);
         }
     }
     surfaceFlight_ =
