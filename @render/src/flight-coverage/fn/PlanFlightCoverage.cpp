@@ -7,12 +7,20 @@
 #include <array>
 #include <limits>
 #include <new>
+#include <tuple>
 
 namespace derivean::render {
 namespace {
 using namespace flightCoverage;
 constexpr auto edge = FlightCoverageBudget::tileEdgePixels;
 constexpr auto scale = FlightCoverageBudget::samplesPerAxis;
+
+// Only the physical ray bundle determines whether screen footprints persist.
+// A floating origin and navigation controls can change without moving any ray.
+auto projection(const engine::camera::FlightView& view) {
+    return std::tie(view.eyeMeters, view.forward, view.right, view.up, view.viewport, view.tangentHalfVertical,
+                    view.nearMeters, view.farMeters);
+}
 
 void addDepartures(CoverageGrid& grid, const FlightCoveragePlan* previous) {
     auto& plan = grid.plan;
@@ -23,9 +31,7 @@ void addDepartures(CoverageGrid& grid, const FlightCoveragePlan* previous) {
         previous->view.revision.revision > plan.view.revision.revision) {
         return;
     }
-    auto comparable = previous->view;
-    comparable.revision = plan.view.revision;
-    if (comparable != plan.view) {
+    if (projection(previous->view) != projection(plan.view)) {
         return;
     }
     // Only the preceding footprint can request a re-evaluation. On pause keep that
@@ -145,13 +151,13 @@ std::expected<FlightCoveragePlan, std::string> planFlightCoverage(const engine::
             excludeBounds(grid, region.bounds);
         }
     }
-    applyExclusions(grid, false);
+    applyBudgetExclusions(grid);
     if (!grid.tiles.empty()) {
         if (auto result = excludeNative(grid, terrain); !result) {
             return std::unexpected(result.error());
         }
         if (!plan.incompleteScan) {
-            applyExclusions(grid, true);
+            applyBudgetExclusions(grid);
             publish(grid);
         }
     }

@@ -3,12 +3,51 @@
 #include "flight-terrain/FlightControls.hpp"
 #include "material/fn/BlackbodyRadiation.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
+#include "terrain-detail/fn/SelectDetail.hpp"
+#include "terrain-surface/fn/BuildSurfaceTile.hpp"
+#include "voxel-collision/service/AcquireJoltLibrary.hpp"
+#include "voxel-collision/service/CollisionSnapshot.hpp"
 #include "voxel-material/constant/VoxelAppearance.hpp"
+#include "voxel-stream/fn/RegionCoordinates.hpp"
+#include "voxel-stream/schema/Frame.hpp"
 #include <algorithm>
 #include <cmath>
 
 namespace derivean::application::test::flightTerrain {
 namespace subpixel {
+using Source = engine::voxelStream::Source;
+inline constexpr int middle = drawable.widthPixels / 2;
+inline constexpr int row = drawable.heightPixels / 2 - 1;
+
+inline Source controlSource(const ControlPoints& points, unsigned revision,
+                            world::SpatialLayout layout = {{{-1024, 0, -1024}, {1024, 9216, 1024}}, 1024, 256}) {
+    const auto matter = checked(world::makeMatterView(points, revision, layout));
+    return {{517, revision, simulation::time::deepTimeBoundary(revision, 128).value()},
+            matter,
+            engine::test::voxelControl::ironColumn(matter)};
+}
+
+inline Source scene(unsigned revision, std::optional<double> centerPixels, bool withPage = false) {
+    // At focal length 256 px the near face of this 19.2 m cube covers 0.6 x 0.6 px.
+    // The colder slab spans [0.4,1.6] px at its near face. Both are solid S01 volumes.
+    ControlPoints points;
+    const double offset = withPage ? 1 : 0;
+    if (withPage) {
+        addBox(points, {1.5, 3, 1}, {2, 7, 1.5});
+    }
+    addBox(points, {6.4 + offset, 4096 + offset, -16 + offset}, {25.6 + offset, 4100 + offset, 32 + offset});
+    engine::test::voxelControl::assignIron(points, 1800);
+    if (centerPixels) {
+        ControlPoints cube;
+        const double centerMeters = *centerPixels * 32 + offset;
+        addBox(cube, {centerMeters - 9.6, 8192 + offset, 6.4 + offset},
+               {centerMeters + 9.6, 8211.2 + offset, 25.6 + offset});
+        engine::test::voxelControl::assignIron(cube, 2700);
+        points.append_range(cube);
+    }
+    return controlSource(points, revision);
+}
+
 inline constexpr render::VoxelLighting emissionOnly{0, {0, -1, 0}, 10000};
 
 // Linear sRGB relative luminance, IEC 61966-2-1 and BT.709 (docs/credits.md).
@@ -66,11 +105,8 @@ template <typename Observe> void checkNarrowFront(double slope, const Observe& o
         points.append_range(foreground);
         const world::SpatialLayout layout{{{-4096, 0, -2048}, {4096, 9216, 2048}}, 1024, 4096};
         const auto revision = phase + 1;
-        const auto matter = checked(world::makeMatterView(points, revision, layout));
-        const auto coverage =
-            checked(buildCoverage({{517, revision, simulation::time::deepTimeBoundary(revision, 128).value()},
-                                   matter,
-                                   engine::test::voxelControl::ironColumn(matter)}));
+        const auto coverage = checked(buildCoverage(controlSource(points, revision, layout)));
+        const auto& matter = coverage.source.matter;
         auto view = side(coverage, {});
         view.tangentHalfVertical = drawable.heightPixels / 512.;
         const auto terrain = prepare(coverage);
@@ -107,6 +143,103 @@ template <typename Observe> void checkNarrowFront(double slope, const Observe& o
         observe(view, *terrain, *coverage.source.material, phase);
         previous = std::move(plan);
     }
+}
+
+inline bool covers(const render::FlightCoveragePlan& plan, unsigned column, unsigned line) {
+    return std::ranges::any_of(plan.rectangles, [=](const auto& rectangle) {
+        const auto [left, top, width, height] = rectangle.drawable;
+        return left <= column && column < left + width && top <= line && line < top + height;
+    });
+}
+
+inline void checkSpeedHistory() {
+    render::FlightCoveragePlan previous{};
+    for (unsigned revision : {1U, 2U}) {
+        ControlPoints points;
+        addBox(points, {136, 4096, 136}, {776, 8192, 776});
+        const double offset = (revision - 1) * 192.;
+        addBox(points, {33.6 + offset, 2048, 81.6}, {38.4 + offset, 2052.8, 86.4});
+        engine::test::voxelControl::assignIron(points, 2700);
+        const auto coverage = checked(buildCoverage(controlSource(points, revision)));
+        auto view = side(coverage, {});
+        view.tangentHalfVertical = drawable.heightPixels / 512.;
+        const auto terrain = prepare(coverage);
+        previous = checked(render::planFlightCoverage(view, *terrain, {}, &previous));
+        if (revision == 2) {
+            // The broad plate remains behind the departed cube at drawable (273,168).
+            for (int divisions : {4, 20}) {
+                int hits = 0;
+                for (int sample = 0; sample < divisions * divisions; ++sample) {
+                    const auto ray = checked(engine::camera::cameraRay(
+                        view, (260 + (sample % divisions + 0.5) / divisions) / drawable.widthPixels,
+                        (149 + (sample / divisions + 0.5) / divisions) / drawable.heightPixels));
+                    hits += !checked(world::readSurfaceRay(coverage.source.matter, ray.originMeters, ray.direction))
+                                 .crossings.empty();
+                }
+                require(4 * hits == 3 * divisions * divisions, "departed pixel S01 coverage");
+            }
+            require(std::ranges::contains(previous.departedTiles, 304U) && covers(previous, 273, 168),
+                    "missing departed footprint");
+            view.speedMetersPerSecond *= 2;
+            auto paused = checked(render::planFlightCoverage(view, *terrain, {}, &previous));
+            paused.view = previous.view;
+            require(paused == previous, "speed change lost stationary coverage history");
+            view.eyeMeters.coordinateX += 0.125;
+            require(checked(render::planFlightCoverage(view, *terrain, {}, &previous)).departedTiles.empty(),
+                    "camera motion retained departed coverage");
+        }
+    }
+}
+
+template <typename Observe> void checkPageAdmission(const Observe& observe) {
+    namespace detail = engine::terrainDetail;
+    namespace streaming = engine::voxelStream;
+    namespace collision = engine::voxelCollision;
+    const auto coverage = checked(buildCoverage(scene(1, -1, true)));
+    auto view = side(coverage, {1, 1, 1});
+    view.tangentHalfVertical = drawable.heightPixels / 512.;
+    const auto selection = checked(detail::selectDetail(coverage, view));
+    streaming::Frame frame{};
+    frame.source = coverage.source;
+    std::vector<engine::voxelGrid::GeometryView> geometries;
+    for (const auto coordinate : selection.nativeRegions) {
+        auto product = std::make_shared<streaming::RegionProduct>();
+        const auto box = streaming::regionBox(coordinate).value();
+        product->geometry = checked(engine::voxelGrid::buildGeometry(frame.source.matter, box));
+        frame.regions.push_back({coordinate, streaming::RegionStatus::ready, product, {}});
+        geometries.push_back(product->geometry);
+    }
+    frame.collision = checked(collision::CollisionSnapshot::build(collision::acquireJoltLibrary(), geometries, {}));
+    const auto before = checked(render::prepareFlightTerrain(coverage, selection.visibleRegions, &frame, nullptr));
+    const engine::voxelGrid::VoxelIndex lower{0, 32, 0};
+    require(std::ranges::contains(selection.surfaceTiles, lower), "page outside selected tiles");
+    const std::array tiles{
+        std::make_shared<const detail::SurfaceTile>(checked(detail::buildSurfaceTile(coverage, lower)))};
+    const auto after =
+        checked(render::prepareFlightTerrain(coverage, selection.visibleRegions, &frame, before.get(), tiles));
+    require(before->native && !before->native->faces.empty() && after->pages.size() == 1 &&
+                !after->pages.front().appearance->pageFaces.empty(),
+            "missing local or packed detail");
+    const auto initial = checked(render::planFlightCoverage(view, *before, {}));
+    const auto admitted = checked(render::planFlightCoverage(view, *after, {}, &initial));
+    const auto cubePixels = [](const auto& plan) {
+        const auto left = drawable.leftPixels + middle - 2;
+        return covers(plan, left, drawable.topPixels + row) + covers(plan, left + 1, drawable.topPixels + row);
+    };
+    observe(frame.source, view, *before, *after);
+    require(cubePixels(initial) == 2 && cubePixels(admitted) == 2, "off-axis page removed distant cube");
+    render::FlightCoverageBudget limited{};
+    limited.maximumNativeBounds = initial.nativeBounds + 1;
+    const auto unresolved = checked(render::planFlightCoverage(view, *after, limited));
+    require(unresolved.budgetExceeded && !unresolved.incompleteScan && cubePixels(unresolved) == 0 &&
+                !unresolved.budgetExcludedTiles.empty(),
+            "unverified page published a crop");
+    // Isolate page faces from the collision window and align the cold solid with the cube.
+    const auto page =
+        checked(render::prepareFlightTerrain(coverage, selection.visibleRegions, nullptr, nullptr, tiles));
+    view.eyeMeters.coordinateX = 1.75;
+    const auto blocked = checked(render::planFlightCoverage(view, *page, {}));
+    require(cubePixels(blocked) == 0 && !blocked.nativeExcludedTiles.empty(), "overlapping page did not exclude cube");
 }
 
 } // namespace subpixel

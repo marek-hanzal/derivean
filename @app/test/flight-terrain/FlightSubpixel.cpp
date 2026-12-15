@@ -8,31 +8,8 @@
 namespace derivean::application::test::flightTerrain {
 namespace {
 using namespace subpixel;
-using Source = engine::voxelStream::Source;
-constexpr int middle = drawable.widthPixels / 2;
-constexpr int row = drawable.heightPixels / 2 - 1;
 constexpr int radius = 3;
 using Strip = std::array<double, 2 * radius>;
-
-Source scene(unsigned revision, std::optional<double> centerPixels) {
-    // At focal length 256 px the near face of this 19.2 m cube covers 0.6 x 0.6 px.
-    // The colder slab spans [0.4,1.6] px at its near face. Both are solid S01 volumes.
-    ControlPoints points;
-    addBox(points, {6.4, 4096, -16}, {25.6, 4100, 32});
-    engine::test::voxelControl::assignIron(points, 1800);
-    if (centerPixels) {
-        ControlPoints cube;
-        const double centerMeters = *centerPixels * 32;
-        addBox(cube, {centerMeters - 9.6, 8192, 6.4}, {centerMeters + 9.6, 8211.2, 25.6});
-        engine::test::voxelControl::assignIron(cube, 2700);
-        points.append_range(cube);
-    }
-    const world::SpatialLayout layout{{{-1024, 0, -1024}, {1024, 9216, 1024}}, 1024, 256};
-    const auto matter = checked(world::makeMatterView(points, revision, layout));
-    return {{517, revision, simulation::time::deepTimeBoundary(revision, 128).value()},
-            matter,
-            engine::test::voxelControl::ironColumn(matter)};
-}
 
 Strip readStrip(const Image& image) {
     Strip result{};
@@ -104,6 +81,21 @@ double difference(const Strip& first, const Strip& second) {
 } // namespace
 
 void checkSubpixel(GraphicsDevice& graphics) {
+    checkSpeedHistory();
+    checkPageAdmission([&](const Source& source, const FlightView& view, const render::FlightTerrain& before,
+                           const render::FlightTerrain& after) {
+        const auto expected = measure(integrate(source, view, 20).visible);
+        requireNear(expected.area, 0.36, 1e-12, "page admission S01 coverage");
+        requireNear(measure(integrate(source, view, 1).visible).area, 0, 0, "page admission centre coverage");
+        const auto initial = readStrip(renderImage(graphics, view, before, emissionOnly));
+        const auto admitted = readStrip(renderImage(graphics, view, after, emissionOnly));
+        const auto hot = fullPixel(source.material->back());
+        const auto area = (admitted[1] + admitted[2]) / hot;
+        std::printf("[flight-terrain] page admission before/after/S01 %.5f/%.5f/%.5f px^2\n",
+                    (initial[1] + initial[2]) / hot, area, expected.area);
+        requireNear(area, expected.area, 0.125, "page admission cube coverage");
+        require(initial == admitted, "stationary distant light changed on off-axis page admission");
+    });
     for (double slope : {0., 0.125}) {
         checkNarrowFront(slope, [&](const FlightView& view, const render::FlightTerrain& terrain,
                                     const engine::planetRun::MaterialColumn& material, unsigned phase) {
