@@ -21,7 +21,7 @@ using engine::test::terrainChecks::ControlPoints;
 
 void checkFlightAim() {
     PlanetControl planet;
-    planet.start({}).value();
+    planet.start({42, 0, 16, 0}).value();
     flightMap::awaitStep(planet, 0);
     flightMap::submit(planet);
     planet.pick(0.5, 0.5).value();
