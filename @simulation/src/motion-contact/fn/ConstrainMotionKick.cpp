@@ -81,6 +81,7 @@ std::expected<void, MotionError> constrainMotionKick(const MotionStage& start, c
                 drift[side][corner] = addVectors(initial, scaleVector(change, 0.5));
             }
         }
+        const auto freeDrift = drift;
         const bool spinning = surface.turn && surface.turn->spin;
         ContactConstraint midpoint{};
         if (spinning) {
@@ -112,6 +113,17 @@ std::expected<void, MotionError> constrainMotionKick(const MotionStage& start, c
                     return std::unexpected(MotionError{.reason = "rotating support not representable",
                                                        .point = surface.owners.front(),
                                                        .shorterStepMayHelp = true});
+                }
+                break;
+            }
+            if (**impulse == world::Vector3Double{}) {
+                // Both owners have private nodes. Drop any earlier normal reaction
+                // and let the continuous search check the unprojected chord.
+                for (std::size_t side = 0; side < 2; ++side) {
+                    const auto owner = surface.owners[side];
+                    finalVelocities[owner] = freeVelocities[side];
+                    averageVelocities[owner] = freeDrift[side];
+                    work[owner].pressureImpulseKilogramMetersPerSecond = {};
                 }
                 break;
             }
