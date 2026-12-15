@@ -37,20 +37,10 @@ void compareColumn(const Coverage& coverage, double horizontal, double depth, st
     std::vector<std::pair<double, std::uint32_t>> crossings;
     for (const auto& region : coverage.regions) {
         for (const auto& triangle : region->triangles) {
-            if (triangle.outward.coordinateZ == 0) {
-                continue;
-            }
-            const auto& corners = triangle.cornersMeters;
-            bool inside = true;
-            for (unsigned index = 0; index < 3; ++index) {
-                const auto edge = world::subtractVectors(corners[(index + 1) % 3], corners[index]);
-                const auto offset = world::subtractVectors(start, corners[index]);
-                inside &= world::computeCrossProduct(edge, offset).coordinateZ * triangle.outward.coordinateZ >= 0;
-            }
-            if (inside) {
-                const auto offset = world::subtractVectors(corners.front(), start);
-                crossings.emplace_back(
-                    world::computeDotProduct(triangle.outward, offset) / triangle.outward.coordinateZ, triangle.point);
+            // Start at zero to preserve the one-spacing gap between z=3 and its successor.
+            const auto height = triangleDistance(triangle, start, {0, 0, 1});
+            if (std::isfinite(height)) {
+                crossings.emplace_back(height, triangle.point);
             }
         }
     }

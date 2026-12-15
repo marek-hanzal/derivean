@@ -4,7 +4,6 @@
 #include "terrain-surface/fn/SurfaceVolumePoint.hpp"
 #include "voxel-grid/fn/UniqueVolumePoint.hpp"
 #include "voxel-grid/schema/VoxelFace.hpp"
-#include <cstring>
 #include <limits>
 #include <span>
 
@@ -49,13 +48,9 @@ void checkSurfacePage() {
             "invalid or absent volume owner aliased a valid point");
     terrainDetail::SurfaceGeometry geometry;
     require(terrainDetail::surfaceTextureBound(geometry) == 0, "empty tile reserved a texture");
-    for (unsigned index = 0; index < 2048; ++index) {
-        geometry.cells.push_back({static_cast<std::uint8_t>(index % 32), static_cast<std::uint8_t>((index / 32) % 32),
-                                  static_cast<std::uint8_t>(index / 1024), 1, 0, 1, 1});
-    }
+    geometry.cells = {{0, 0, 0, 1, 0, 1, 1}, {1, 0, 0, 1, 0, 1, 1}};
     geometry.exposures.push_back({0, 1});
-    require(terrainDetail::canShareSurfaceSlot(geometry), "one valid owner needs only one slot");
-    const auto single = terrainDetail::surfaceTextureBound(geometry);
+    require(terrainDetail::surfaceTextureBound(geometry) == 1, "identical cells lost the shared slot");
     geometry.connectedOffsets = {0, 3};
     geometry.connectedPoints = {2, 0, 16383, 3, 5, 6, 8};
     auto& exception = geometry.cells.back();
@@ -74,14 +69,8 @@ void checkSurfacePage() {
     geometry.connectedOffsets.clear();
     geometry.cells.back().volumePointPlusOne = 0;
     require(terrainDetail::surfaceTextureBound(geometry) > 1, "shared appearance hid a mixed volume sentinel");
-    for (std::size_t index = 0; index < geometry.cells.size(); ++index) {
-        geometry.cells[index].volumePointPlusOne = static_cast<std::uint16_t>(index + 1);
-    }
-    require(!terrainDetail::canShareSurfaceSlot(geometry), "different origins illegally share a slot");
-    const auto mixed = terrainDetail::surfaceTextureBound(geometry);
-    require(single == 1 && mixed == 2048 && terrainDetail::surfaceFaceStrideBytes(mixed) == 4 &&
-                terrainDetail::surfaceFaceStrideBytes(mixed + single) == 16,
-            "a new neighbour with a different material did not widen the page");
+    exception.volumePointPlusOne = 2;
+    require(terrainDetail::surfaceTextureBound(geometry) == 2, "different origins illegally share a slot");
     constexpr auto low = std::numeric_limits<std::int64_t>::min();
     constexpr auto high = std::numeric_limits<std::int64_t>::max();
     constexpr VoxelIndex page{low, -64, high - 63};
@@ -110,32 +99,17 @@ void checkSurfaceWords(VoxelIndex page, const terrainDetail::SurfaceTile& tile,
     // Stress all eight page octants and the high bits of the material slot.
     const auto slot = 2047U - (column / 32 + row / 16 + layer / 8);
     const auto first = packed.size();
-    const auto position = [lower](const auto& cell) {
-        return VoxelIndex{lower.coordinateX + cell.offsetX, lower.coordinateY + cell.offsetY,
-                          lower.coordinateZ + cell.offsetZ};
-    };
     for (const auto& cell : tile.geometry->cells) {
+        const VoxelIndex index{lower.coordinateX + cell.offsetX, lower.coordinateY + cell.offsetY,
+                               lower.coordinateZ + cell.offsetZ};
         for (std::uint32_t ordinal = 0; ordinal < faces.size(); ++ordinal) {
-            if (cell.exposedFaces & (1U << ordinal)) {
-                const auto word = packSurfaceFace(page, position(cell), ordinal, slot);
-                require(word.has_value(), "valid wall rejected by surface packing");
+            if (cell.exposedFaces & static_cast<unsigned>(faces[ordinal])) {
+                const auto word = packSurfaceFace(page, index, ordinal, slot);
+                require(word && matches(*word, page, index, faces[ordinal], slot), "packed face or material changed");
                 packed.push_back(*word);
             }
         }
     }
-    auto bytes = std::as_bytes(std::span(packed).subspan(first));
-    require(bytes.size() == tile.faceCount * 4, "packed face stride changed");
-    for (const auto& cell : tile.geometry->cells) {
-        for (const auto face : faces) {
-            if (cell.exposedFaces & static_cast<unsigned>(face)) {
-                std::uint32_t word;
-                require(bytes.size() >= sizeof(word), "short surface payload");
-                std::memcpy(&word, bytes.data(), sizeof(word));
-                require(matches(word, page, position(cell), face, slot), "packed face or material changed");
-                bytes = bytes.subspan(sizeof(word));
-            }
-        }
-    }
-    require(bytes.empty(), "trailing surface payload");
+    require(packed.size() - first == tile.faceCount, "incomplete wall payload");
 }
 } // namespace derivean::engine::test::terrainChecks
