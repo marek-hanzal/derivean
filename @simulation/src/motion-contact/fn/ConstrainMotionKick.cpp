@@ -11,7 +11,9 @@
 #include "planet-motion-force/fn/MotionForces.hpp"
 #include <algorithm>
 #include <limits>
+#include <new>
 #include <numeric>
+#include <stdexcept>
 
 namespace derivean::simulation::motion {
 namespace {
