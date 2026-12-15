@@ -1,3 +1,4 @@
+#include "camera/fn/FlightHorizon.hpp"
 #include "camera/fn/FlightMotion.hpp"
 #include "camera/fn/FlightProjection.hpp"
 #include "flight-clearance/fn/FlightClearance.hpp"
@@ -17,20 +18,27 @@ using voxelCollision::CollisionStatus;
 using world::Vector3Double;
 
 camera::FlightState aim(const camera::FlightState& previous, Vector3Double center, Vector3Double eye,
-                        Vector3Double forward) {
+                        Vector3Double forward, std::optional<camera::FlightHorizon> horizon = {}) {
     const auto outward = world::normalizeVector(world::subtractVectors(eye, center));
-    auto right = world::computeCrossProduct(forward, outward);
+    // At the arrival stand-off the local vertical has its full weight.
+    const auto vertical = horizon ? horizon->normal : outward;
+    auto right = world::computeCrossProduct(forward, vertical);
     const double horizontal = world::computeVectorLength(right);
     if (horizontal <= 64 * std::numeric_limits<double>::epsilon()) {
         // The ray fixes no heading at the pitch limits. Keep the old axis if it is still usable.
-        right = previous.right;
-        if (std::abs(world::computeDotProduct(right, outward)) > 0.99) {
+        right = camera::flightSight(previous).second;
+        if (std::abs(world::computeDotProduct(right, vertical)) > 0.99) {
             right = previous.outward;
         }
     }
-    right = world::normalizeVector(world::projectOntoTangentPlane(right, outward));
-    return {eye, right, outward, std::atan2(world::computeDotProduct(forward, outward), horizontal),
-            previous.speedMetersPerSecond};
+    right = world::normalizeVector(world::projectOntoTangentPlane(right, vertical));
+    const auto transported = camera::rotateHorizontal(right, vertical, outward);
+    return {eye,
+            transported,
+            outward,
+            std::atan2(world::computeDotProduct(forward, vertical), horizontal),
+            previous.speedMetersPerSecond,
+            horizon};
 }
 } // namespace
 
@@ -57,7 +65,17 @@ std::expected<FlightTarget, std::string> findFlightTarget(const planetRun::Snaps
     const auto eye = first.distanceMeters <= standOffMeters
                          ? ray.originMeters
                          : world::subtractVectors(first.positionMeters, world::scaleVector(direction, standOffMeters));
-    const auto flight = aim(previous, snapshot.reference.centerOfMassMeters, eye, direction);
+    const auto center = snapshot.reference.centerOfMassMeters;
+    auto flight = aim(previous, center, eye, direction);
+    if (previous.horizon) {
+        const auto horizon = camera::entryHorizon(snapshot.sample->matter, center, first.positionMeters, flight);
+        if (!horizon) {
+            return std::unexpected(horizon.error());
+        }
+        if (*horizon) {
+            flight = aim(previous, center, eye, direction, *horizon);
+        }
+    }
     if (!camera::validFlight(flight) ||
         flightClearance::checkClearance(snapshot, nullptr, eye, eye, 0, false) == CollisionStatus::hit) {
         return std::unexpected("There is no room for the camera on the visible side.");
