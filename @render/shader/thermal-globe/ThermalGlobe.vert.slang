@@ -1,4 +1,3 @@
-#include "thermal-globe/ThermalGlobeExposure.slang"
 #include "thermal-globe/ThermalGlobeUniforms.slang"
 #include "world/PhysicalBlackbodyCommon.slang"
 
@@ -19,7 +18,6 @@ ThermalGlobeVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID) {
     output.clipPosition = float4(clipCoordinates, 0.0, 1.0);
     output.worldRay = worldPoint.xyz / worldPoint.w - uniforms.cameraPositionAndRadius.xyz;
     output.clipCoordinates = clipCoordinates;
-    output.previewEmissionRadiance = compressThermalGlobeHighlights(
-        emissivity * computePhysicalBlackbodyLinearColor(temperatureKelvin));
+    output.previewEmissionRadiance = emissivity * computePhysicalBlackbodyLinearColor(temperatureKelvin);
     return output;
 }

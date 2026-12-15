@@ -117,7 +117,7 @@ bool checkSingleClickAndDrag(render::device::GraphicsDevice& graphics) {
         return false;
     }
 
-    // 4. Orbital globe left-drag AND right-drag rotate camera longitude/latitude cleanly.
+    // 4. Orbital globe left-drag AND right-drag rotate camera in natural grab-and-drag direction.
     const auto viewport = desktop.planetViewport();
     const float density = desktop.displayDensityScale();
     const float dragStartX = (static_cast<float>(viewport.x) + static_cast<float>(viewport.w) * 0.5f) / density;
@@ -127,9 +127,9 @@ bool checkSingleClickAndDrag(render::device::GraphicsDevice& graphics) {
     sendMouseMotion(desktop, dragStartX + 90.0f, dragStartY + 45.0f);
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, dragStartX + 90.0f, dragStartY + 45.0f);
     const auto afterLeftDrag = scene.planet.view();
-    if (std::abs(afterLeftDrag.longitudeRadians - beforeLeftDrag.longitudeRadians) < 0.05 ||
-        std::abs(afterLeftDrag.latitudeRadians - beforeLeftDrag.latitudeRadians) < 0.02) {
-        std::fprintf(stderr, "[ui-test] Orbital left-drag did not rotate camera.\n");
+    if ((afterLeftDrag.longitudeRadians - beforeLeftDrag.longitudeRadians) < 0.05 ||
+        (afterLeftDrag.latitudeRadians - beforeLeftDrag.latitudeRadians) < 0.02) {
+        std::fprintf(stderr, "[ui-test] Orbital left-drag did not rotate in natural grab direction.\n");
         scene.releaseRenderResources();
         return false;
     }
@@ -138,9 +138,9 @@ bool checkSingleClickAndDrag(render::device::GraphicsDevice& graphics) {
     sendMouseMotion(desktop, dragStartX - 80.0f, dragStartY - 35.0f);
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_RIGHT, dragStartX - 80.0f, dragStartY - 35.0f);
     const auto afterRightDrag = scene.planet.view();
-    if (std::abs(afterRightDrag.longitudeRadians - afterLeftDrag.longitudeRadians) < 0.05 ||
-        std::abs(afterRightDrag.latitudeRadians - afterLeftDrag.latitudeRadians) < 0.02) {
-        std::fprintf(stderr, "[ui-test] Orbital right-drag did not rotate camera.\n");
+    if ((afterLeftDrag.longitudeRadians - afterRightDrag.longitudeRadians) < 0.05 ||
+        (afterLeftDrag.latitudeRadians - afterRightDrag.latitudeRadians) < 0.02) {
+        std::fprintf(stderr, "[ui-test] Orbital right-drag did not rotate in natural grab direction.\n");
         scene.releaseRenderResources();
         return false;
     }
@@ -173,19 +173,38 @@ bool checkSingleClickAndDrag(render::device::GraphicsDevice& graphics) {
         return false;
     }
 
-    // 6. 2:1 flat map drag pans cleanly.
+    // 6. 2:1 flat map centers cleanly at zoom 1.0 (zero vertical drift), pans 1:1 horizontally, and pans vertically
+    // within pole clamps once zoomed in via mouse wheel.
     if (!scene.planet.setFlatMap(true) || !drawTestFrame(graphics, desktop, scene)) {
         scene.releaseRenderResources();
         return false;
     }
     const auto beforeFlatDrag = scene.planet.view();
+    if (std::abs(beforeFlatDrag.flatZoom - 1.0) > 1.0e-5 ||
+        std::abs(beforeFlatDrag.flatCenterLatitudeRadians) > 1.0e-5) {
+        std::fprintf(stderr, "[ui-test] Expected centered flat map (zoom=1.0, centerLat=0).\n");
+        scene.releaseRenderResources();
+        return false;
+    }
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, dragStartX, dragStartY);
     sendMouseMotion(desktop, dragStartX + 70.0f, dragStartY + 30.0f);
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, dragStartX + 70.0f, dragStartY + 30.0f);
     const auto afterFlatDrag = scene.planet.view();
-    if (std::abs(afterFlatDrag.flatCenterLongitudeRadians - beforeFlatDrag.flatCenterLongitudeRadians) < 0.03 ||
-        std::abs(afterFlatDrag.flatCenterLatitudeRadians - beforeFlatDrag.flatCenterLatitudeRadians) < 0.01) {
-        std::fprintf(stderr, "[ui-test] 2:1 flat map drag did not pan camera.\n");
+    if ((beforeFlatDrag.flatCenterLongitudeRadians - afterFlatDrag.flatCenterLongitudeRadians) < 0.05 ||
+        std::abs(afterFlatDrag.flatCenterLatitudeRadians) > 1.0e-5) {
+        std::fprintf(stderr, "[ui-test] 2:1 flat map drag at zoom 1.0 failed horizontal pan or latitude clamp.\n");
+        scene.releaseRenderResources();
+        return false;
+    }
+    sendMouseWheel(desktop, dragStartX, dragStartY, 6.0f);
+    const auto zoomedFlat = scene.planet.view();
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, dragStartX, dragStartY);
+    sendMouseMotion(desktop, dragStartX, dragStartY + 40.0f);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, dragStartX, dragStartY + 40.0f);
+    const auto pannedZoomedFlat = scene.planet.view();
+    if (zoomedFlat.flatZoom <= 1.5 ||
+        (pannedZoomedFlat.flatCenterLatitudeRadians - zoomedFlat.flatCenterLatitudeRadians) < 0.05) {
+        std::fprintf(stderr, "[ui-test] 2:1 flat map wheel zoom or natural vertical drag failed.\n");
         scene.releaseRenderResources();
         return false;
     }
@@ -199,9 +218,10 @@ bool checkSingleClickAndDrag(render::device::GraphicsDevice& graphics) {
 bool verifyDesktopUiInteractions(render::device::GraphicsDevice& graphicsDevice) {
     const bool clickAndDrag = checkSingleClickAndDrag(graphicsDevice);
     const bool statesAndNotices = verifyDisabledStatesAndNotices(graphicsDevice);
-    std::printf("Single-click jitter & orbital drag %d, disabled states & auto-dismiss notices %d\n", clickAndDrag,
-                statesAndNotices);
-    return clickAndDrag && statesAndNotices;
+    const bool surfaceAndMap = verifySurfaceControlsAndMapInteractions(graphicsDevice);
+    std::printf("Single-click jitter & orbital drag %d, disabled states & notices %d, surface controls & 2:1 map %d\n",
+                clickAndDrag, statesAndNotices, surfaceAndMap);
+    return clickAndDrag && statesAndNotices && surfaceAndMap;
 }
 
 } // namespace derivean::application::test

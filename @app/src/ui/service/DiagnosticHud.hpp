@@ -55,6 +55,7 @@ class DiagnosticHud final : public Rml::EventListener {
     void handleEvent(const SDL_Event& event);
     void ProcessEvent(Rml::Event& event) override;
     [[nodiscard]] engine::surfaceExplorer::SurfaceMotion consumeSurfaceMotion() noexcept;
+    void acquireSurfacePointerLock(bool allowWithInspector = false) noexcept;
     void releaseSurfacePointerLock() noexcept;
 
     [[nodiscard]] Rml::ElementDocument* document() noexcept {
@@ -75,6 +76,10 @@ class DiagnosticHud final : public Rml::EventListener {
 
     [[nodiscard]] bool setupVisible() const noexcept {
         return setupVisible_;
+    }
+
+    [[nodiscard]] bool homeMenuVisible() const noexcept {
+        return homeMenuVisible_;
     }
 
     [[nodiscard]] bool helpVisible(std::optional<std::uint64_t> runIdentity = {}) const noexcept {
@@ -103,6 +108,7 @@ class DiagnosticHud final : public Rml::EventListener {
     void cancelPointerInteractions(bool releaseContextPointer);
     void activate(const std::string& action);
     void showSetup(bool visible);
+    void showHomeMenu(bool visible);
     void showHelp(bool visible);
     void updateLayout();
     void updateFeedback();
@@ -123,21 +129,25 @@ class DiagnosticHud final : public Rml::EventListener {
     void rotate(double horizontalRadians, double verticalRadians);
     void zoom(double factor);
     void selectPlace(float horizontal, float vertical);
+    void landOrTeleportAtPlace(float horizontal, float vertical);
     void updateSurfaceStatus(const PlanetFrame& frame);
 
     bool interactive_ = false;
     bool setupVisible_ = false;
     bool customSetup_ = false;
+    bool homeMenuVisible_ = false;
     bool helpVisible_ = false;
     bool globeAvailable_ = false;
     bool surfaceModeActive_ = false;
     bool surfaceFlatMap_ = false;
     bool surfaceLookCaptured_ = false;
-    bool surfaceRightDragging_ = false;
     bool dragging_ = false;
     std::optional<std::uint8_t> dragButton_;
     std::optional<SDL_FPoint> dragOrigin_;
+    std::uint8_t dragClickCount_ = 0U;
     SDL_FPoint lastPosition_{};
+    std::uint64_t lastCanvasClickNanoseconds_ = 0U;
+    SDL_FPoint lastCanvasClickPosition_{};
     std::string pressedButtonIdentifier_;
     std::string pressedBannerIdentifier_;
     bool buttonCommandHandled_ = false;

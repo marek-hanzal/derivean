@@ -1,5 +1,10 @@
+// Cohesive PlanetControl view & lifecycle operations (~302 lines): owns orbital/2:1 flat-map view edits,
+// clamping, picking, landing delegation, and simulation stepping forwards.
 #include "planet/service/PlanetControl.hpp"
 
+#include "ui/planet/fn/PlanetViewport.hpp"
+
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <utility>
@@ -109,14 +114,51 @@ bool PlanetControl::inspectorVisible() const {
     return inspectorVisible_;
 }
 
+SDL_Rect PlanetControl::currentPlanetViewport() const noexcept {
+    const bool fullViewport = surface_.active && !surface_.flatMap;
+    return ui::planetViewport(widthPixels_, heightPixels_, pixelDensity_, inspectorVisible_ || guideVisible_,
+                              fullViewport);
+}
+
+double PlanetControl::currentViewportAspectRatio() const noexcept {
+    const SDL_Rect viewport = currentPlanetViewport();
+    return viewport.h > 0 ? static_cast<double>(viewport.w) / static_cast<double>(viewport.h) : 1.6;
+}
+
 PlanetControl::Result PlanetControl::rotate(double deltaLongitudeRadians, double deltaLatitudeRadians) {
-    view_ = engine::planetView::rotateView(view_, deltaLongitudeRadians, deltaLatitudeRadians);
+    const bool savedOrbitalFlatMap = view_.flatMap;
+    auto effectiveView = view_;
+    effectiveView.flatMap = isFlatMapActive();
+    effectiveView = engine::planetView::rotateView(effectiveView, deltaLongitudeRadians, deltaLatitudeRadians,
+                                                   currentViewportAspectRatio());
+    effectiveView.flatMap = savedOrbitalFlatMap;
+    view_ = effectiveView;
+    prepared_.reset();
+    return {};
+}
+
+PlanetControl::Result PlanetControl::panFlatMapPixels(double deltaHorizontalPixels, double deltaVerticalPixels) {
+    if (!std::isfinite(deltaHorizontalPixels) || !std::isfinite(deltaVerticalPixels)) {
+        return std::unexpected("Map pan delta must be finite.");
+    }
+    const SDL_Rect viewport = currentPlanetViewport();
+    const double viewportWidth = static_cast<double>(std::max(1, viewport.w));
+    const double viewportHeight = static_cast<double>(std::max(1, viewport.h));
+    const double aspectRatio = viewportWidth / viewportHeight;
+    const double horizontalClipDelta = 2.0 * deltaHorizontalPixels / viewportWidth;
+    const double verticalClipDelta = -2.0 * deltaVerticalPixels / viewportHeight;
+    view_ = engine::planetView::panFlatMapView(view_, aspectRatio, horizontalClipDelta, verticalClipDelta);
     prepared_.reset();
     return {};
 }
 
 PlanetControl::Result PlanetControl::zoom(double factor) {
-    view_ = engine::planetView::zoomView(view_, factor);
+    const bool savedOrbitalFlatMap = view_.flatMap;
+    auto effectiveView = view_;
+    effectiveView.flatMap = isFlatMapActive();
+    effectiveView = engine::planetView::zoomView(effectiveView, factor, currentViewportAspectRatio());
+    effectiveView.flatMap = savedOrbitalFlatMap;
+    view_ = effectiveView;
     prepared_.reset();
     return {};
 }
@@ -143,6 +185,9 @@ PlanetControl::Result PlanetControl::setDaylight(bool daylight) {
 
 PlanetControl::Result PlanetControl::setFlatMap(bool enabled) {
     view_.flatMap = enabled;
+    if (enabled) {
+        view_ = engine::planetView::clampFlatMapView(view_, currentViewportAspectRatio());
+    }
     prepared_.reset();
     return {};
 }
@@ -209,10 +254,11 @@ PlanetControl::Result PlanetControl::pick(double normalizedHorizontal, double no
     if (!status.snapshot) {
         return std::unexpected("No planet on screen.");
     }
-    const double aspect = prepared_ ? prepared_->aspectRatio
-                                    : (heightPixels_ > 0U ? static_cast<double>(widthPixels_) / heightPixels_ : 1.6);
-    auto selected =
-        engine::planetView::pickScreen(*status.snapshot, view_, aspect, normalizedHorizontal, normalizedVertical);
+    const double aspect = prepared_ ? prepared_->aspectRatio : currentViewportAspectRatio();
+    auto effectiveView = view_;
+    effectiveView.flatMap = isFlatMapActive();
+    auto selected = engine::planetView::pickScreen(*status.snapshot, effectiveView, aspect, normalizedHorizontal,
+                                                   normalizedVertical);
     if (!selected) {
         return std::unexpected(std::move(selected.error()));
     }
@@ -237,8 +283,18 @@ PlanetControl::Result PlanetControl::pickPixel(double horizontal, double vertica
     return pick(normalizedX, normalizedY);
 }
 
+PlanetControl::Result PlanetControl::landAtPixel(double horizontal, double vertical) {
+    if (auto picked = pickPixel(horizontal, vertical); !picked) {
+        return picked;
+    }
+    if (!view_.selection) {
+        return std::unexpected("No planet surface under the selected screen coordinate");
+    }
+    return enterLocalSurface(view_.selection->surfaceDirectionUnit);
+}
+
 PlanetControl::Result PlanetControl::applyView(engine::planetView::View nextView) {
-    view_ = std::move(nextView);
+    view_ = engine::planetView::clampFlatMapView(std::move(nextView), currentViewportAspectRatio());
     prepared_.reset();
     return {};
 }

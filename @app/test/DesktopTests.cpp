@@ -105,6 +105,13 @@ bool checkControls(render::device::GraphicsDevice& graphics) {
     event.key.repeat = false;
     event.key.key = SDLK_ESCAPE;
     desktop.handleEvent(event);
+    if (!desktop.running()) {
+        std::fprintf(stderr, "Escape unexpectedly quit the application.\n");
+        return false;
+    }
+    event = {};
+    event.type = SDL_EVENT_QUIT;
+    desktop.handleEvent(event);
     return !desktop.running();
 }
 

@@ -13,6 +13,9 @@ struct PlanetSurfaceUniforms {
     uint4 surfaceGrid; // xy: origin in cells, z: cells per meter, w: terrain pass.
     uint4 regionalGeometry; // x: wall offset, y: solar shadow possible, z: mixed roofs, w: transition roofs.
     EclipseGeometry localEclipseGeometry;
+    float4 flashlightOriginOffsetAndRangeMeters;
+    float4 flashlightDirectionAndPower;
+    float4 flashlightConeAndReferenceDistance;
     uint voxelGridVisible;
     uint gapOffset;
     uint paddingFirst;
@@ -25,7 +28,8 @@ struct PlanetSurfaceVertexOutput {
     float3 materialCoordinatesMeters : TEXCOORD1;
     nointerpolation float3 matteAlbedoRgb : TEXCOORD2;
     nointerpolation uint materialFaceAxis : TEXCOORD4;
-    nointerpolation float3 emissionRadiance : TEXCOORD5;
+    nointerpolation float4 emissionRadianceAndTemperature : TEXCOORD5;
+    float3 surfaceOffsetFromEyeMeters : TEXCOORD6;
     float3 planetCenteredPosition : TEXCOORD7;
 };
 

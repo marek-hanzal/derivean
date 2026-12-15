@@ -1,12 +1,9 @@
-// Cohesive DiagnosticHud keyboard router (~253 lines): owns surface exploration shortcuts (walk/fly, speed, grid,
-// map) and orbital globe/HUD keyboard navigation.
 #include "input/keyboard/fn/DesktopKeys.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <RmlUi/Core/Element.h>
-#include <limits>
 #include <numbers>
 
 namespace derivean::application::ui {
@@ -21,7 +18,7 @@ void DiagnosticHud::handleSurfaceKeyboard(const SDL_KeyboardEvent& event) {
         if (event.repeat) {
             return;
         }
-        constexpr std::uint64_t doublePressWindowNanoseconds = 300'000'000U;
+        constexpr std::uint64_t doublePressWindowNanoseconds = 380'000'000U;
         const std::uint64_t now = event.timestamp == 0U ? SDL_GetTicksNS() : event.timestamp;
         if (lastSurfaceSpaceNanoseconds_ > 0U && now >= lastSurfaceSpaceNanoseconds_ &&
             now - lastSurfaceSpaceNanoseconds_ <= doublePressWindowNanoseconds) {
@@ -42,13 +39,10 @@ void DiagnosticHud::handleSurfaceKeyboard(const SDL_KeyboardEvent& event) {
     }
     switch (key) {
     case SDLK_F:
-        static_cast<void>(planet_->toggleSurfaceFlight());
+        static_cast<void>(planet_->cycleSurfaceFlashlightMode());
         break;
     case SDLK_G:
         activate("grid");
-        break;
-    case SDLK_D:
-        activate("daylight");
         break;
     case SDLK_LEFTBRACKET:
         static_cast<void>(planet_->adjustSurfaceCruiseSpeed(-1.0));
@@ -85,9 +79,7 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
         if (event.repeat) {
             return;
         }
-        if (surfaceLookCaptured_) {
-            releaseSurfacePointerLock();
-        } else if (helpVisible_) {
+        if (helpVisible_) {
             showHelp(false);
         } else if (setupVisible_) {
             if (displayedRun_ != 0U) {
@@ -95,19 +87,16 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
             } else if (customSetup_) {
                 customSetup_ = false;
                 updateLayout();
-            } else {
-                requestQuit();
             }
+        } else if (homeMenuVisible_) {
+            showHomeMenu(false);
         } else if (inField) {
             document_->Focus();
-        } else if (surfaceFlatMap_ && planet_) {
-            static_cast<void>(planet_->setSurfaceFlatMap(false));
-        } else if (surfaceModeActive_ && planet_) {
-            static_cast<void>(planet_->leaveLocalSurface());
+        } else if (surfaceModeActive_) {
+            releaseSurfacePointerLock();
+            showHomeMenu(true);
         } else if (inspectorVisible()) {
             showInspector(false);
-        } else {
-            requestQuit();
         }
         return;
     }
@@ -115,7 +104,7 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
         if (event.repeat) {
             return;
         }
-        if (!inField && !setupVisible_ && !helpVisible_ && globeAvailable_) {
+        if (!inField && !setupVisible_ && !helpVisible_ && !homeMenuVisible_ && globeAvailable_) {
             releaseSurfacePointerLock();
             activate("flatMap");
         } else {
@@ -167,13 +156,13 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
         }
         return;
     }
-    if (key == SDLK_I && (!setupVisible_ || displayedRun_ == 0U)) {
+    if (key == SDLK_I && !homeMenuVisible_ && (!setupVisible_ || displayedRun_ == 0U)) {
         if (!event.repeat) {
             showInspector(!inspectorVisible());
         }
         return;
     }
-    if (setupVisible_ || helpVisible_ || !planet_) {
+    if (setupVisible_ || helpVisible_ || homeMenuVisible_ || !planet_) {
         return;
     }
     if (surfaceModeActive_ && !surfaceFlatMap_) {
@@ -219,10 +208,6 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
         break;
     case SDLK_D:
         activate("daylight");
-        break;
-    case SDLK_L:
-    case SDLK_V:
-        activate("localTerrain");
         break;
     case SDLK_LEFT:
         rotate(-turnRadians, 0.0);

@@ -1,3 +1,5 @@
+// Cohesive DiagnosticHud pointer & SDL event dispatcher (~255 lines): owns RmlUi button click tracking,
+// natural grab-and-drag orbital/2:1-map pan/zoom, double-click landing/teleport, and scancode state tracking.
 #include "input/keyboard/fn/DesktopKeys.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "ui/fn/HitTesting.hpp"
@@ -15,8 +17,9 @@ namespace derivean::application::ui {
 void DiagnosticHud::cancelPointerInteractions(bool releaseContextPointer) {
     dragOrigin_.reset();
     dragButton_.reset();
+    dragClickCount_ = 0U;
     dragging_ = false;
-    surfaceRightDragging_ = false;
+    lastCanvasClickNanoseconds_ = 0U;
     pressedButtonIdentifier_.clear();
     pressedBannerIdentifier_.clear();
     if (!releaseContextPointer || context_ == nullptr) {
@@ -36,7 +39,7 @@ void DiagnosticHud::movePointer(float horizontal, float vertical) {
 }
 
 bool DiagnosticHud::isPointerOverPlanetCanvas(float horizontal, float vertical) const noexcept {
-    return globeAvailable_ && !setupVisible_ && !helpVisible_ &&
+    return globeAvailable_ && !setupVisible_ && !helpVisible_ && !homeMenuVisible_ &&
            isPointInViewport(planetViewport(), horizontal, vertical, displayDensityScale_) &&
            !isOverInteractiveControl(context_->GetHoverElement());
 }
@@ -91,7 +94,7 @@ void DiagnosticHud::handlePointer(const SDL_Event& event) {
     if (!interactive_ || !context_ || !document_) {
         return;
     }
-    if (surfaceModeActive_ && !surfaceFlatMap_ && !setupVisible_ && !helpVisible_) {
+    if (surfaceModeActive_ && !surfaceFlatMap_ && !setupVisible_ && !helpVisible_ && !homeMenuVisible_) {
         handleSurfacePointer(event);
         return;
     }
@@ -100,7 +103,8 @@ void DiagnosticHud::handlePointer(const SDL_Event& event) {
         movePointer(event.wheel.mouse_x, event.wheel.mouse_y);
         const float amount = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.y : event.wheel.y;
         if (isPointerOverPlanetCanvas(event.wheel.mouse_x, event.wheel.mouse_y)) {
-            zoom(std::pow(1.16, static_cast<double>(amount)));
+            const double zoomBase = (planet_ && planet_->isFlatMapActive()) ? 1.12 : 1.16;
+            zoom(std::pow(zoomBase, static_cast<double>(amount)));
         } else {
             context_->ProcessMouseWheel(-amount, 0);
         }
@@ -109,16 +113,24 @@ void DiagnosticHud::handlePointer(const SDL_Event& event) {
         if (dragOrigin_) {
             if (!dragging_ && std::hypot(point.x - dragOrigin_->x, point.y - dragOrigin_->y) > 3.0f) {
                 dragging_ = true;
+                lastCanvasClickNanoseconds_ = 0U;
             }
             if (dragging_) {
-                const double horizontalPixels =
-                    static_cast<double>(lastPosition_.x - point.x) * static_cast<double>(displayDensityScale_);
-                const double verticalPixels =
+                const double deltaHorizontalPixels =
+                    static_cast<double>(point.x - lastPosition_.x) * static_cast<double>(displayDensityScale_);
+                const double deltaVerticalPixels =
                     static_cast<double>(point.y - lastPosition_.y) * static_cast<double>(displayDensityScale_);
-                const auto viewport = planetViewport();
-                const double radiansPerPixel =
-                    std::numbers::pi / static_cast<double>(std::max(1, std::min(viewport.w, viewport.h)));
-                rotate(horizontalPixels * radiansPerPixel, verticalPixels * radiansPerPixel);
+                if (planet_ && planet_->isFlatMapActive()) {
+                    if (auto outcome = planet_->panFlatMapPixels(deltaHorizontalPixels, deltaVerticalPixels);
+                        !outcome) {
+                        setFeedback(outcome.error());
+                    }
+                } else {
+                    const auto viewport = planetViewport();
+                    const double radiansPerPixel =
+                        std::numbers::pi / static_cast<double>(std::max(1, std::min(viewport.w, viewport.h)));
+                    rotate(deltaHorizontalPixels * radiansPerPixel, deltaVerticalPixels * radiansPerPixel);
+                }
                 lastPosition_ = point;
             }
             return;
@@ -133,6 +145,7 @@ void DiagnosticHud::handlePointer(const SDL_Event& event) {
                 dragOrigin_ = lastPosition_ = point;
                 dragButton_ = SDL_BUTTON_RIGHT;
                 dragging_ = true;
+                lastCanvasClickNanoseconds_ = 0U;
             }
         } else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && dragOrigin_ && dragButton_ == SDL_BUTTON_RIGHT) {
             dragOrigin_.reset();
@@ -148,18 +161,35 @@ void DiagnosticHud::handlePointer(const SDL_Event& event) {
                 document_->Focus();
                 dragOrigin_ = lastPosition_ = point;
                 dragButton_ = SDL_BUTTON_LEFT;
+                dragClickCount_ = event.button.clicks;
                 dragging_ = false;
             } else if (!dragOrigin_) {
+                lastCanvasClickNanoseconds_ = 0U;
                 handleInterfaceLeftButtonDown(event.button);
             }
         } else if (dragOrigin_ && dragButton_ == SDL_BUTTON_LEFT) {
             const bool wasDragging = dragging_;
+            const std::uint8_t recordedClicks = std::exchange(dragClickCount_, 0U);
             dragOrigin_.reset();
             dragButton_.reset();
             dragging_ = false;
             movePointer(point.x, point.y);
             if (!wasDragging && isPointerOverPlanetCanvas(point.x, point.y)) {
-                selectPlace(point.x, point.y);
+                constexpr std::uint64_t doubleClickWindowNanoseconds = 350'000'000U;
+                const std::uint64_t now = event.button.timestamp == 0U ? SDL_GetTicksNS() : event.button.timestamp;
+                const bool quickSecondClick =
+                    lastCanvasClickNanoseconds_ > 0U && now >= lastCanvasClickNanoseconds_ &&
+                    (now - lastCanvasClickNanoseconds_) <= doubleClickWindowNanoseconds &&
+                    std::hypot(point.x - lastCanvasClickPosition_.x, point.y - lastCanvasClickPosition_.y) <= 8.0f;
+                const bool isDoubleClick = (event.button.clicks >= 2U) || (recordedClicks >= 2U) || quickSecondClick;
+                if (isDoubleClick) {
+                    lastCanvasClickNanoseconds_ = 0U;
+                    landOrTeleportAtPlace(point.x, point.y);
+                } else {
+                    lastCanvasClickNanoseconds_ = now;
+                    lastCanvasClickPosition_ = point;
+                    selectPlace(point.x, point.y);
+                }
             }
         } else if (!dragOrigin_) {
             movePointer(point.x, point.y);
@@ -169,9 +199,13 @@ void DiagnosticHud::handlePointer(const SDL_Event& event) {
 }
 
 void DiagnosticHud::handleEvent(const SDL_Event& event) {
-    if ((event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) &&
-        event.key.scancode > SDL_SCANCODE_UNKNOWN && event.key.scancode < SDL_SCANCODE_COUNT) {
-        heldKeys_.set(static_cast<std::size_t>(event.key.scancode), event.type == SDL_EVENT_KEY_DOWN);
+    if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) {
+        const SDL_Scancode scancode = event.key.scancode != SDL_SCANCODE_UNKNOWN
+                                          ? event.key.scancode
+                                          : SDL_GetScancodeFromKey(event.key.key, nullptr);
+        if (scancode > SDL_SCANCODE_UNKNOWN && scancode < SDL_SCANCODE_COUNT) {
+            heldKeys_.set(static_cast<std::size_t>(scancode), event.type == SDL_EVENT_KEY_DOWN);
+        }
     }
     switch (event.type) {
     case SDL_EVENT_QUIT:

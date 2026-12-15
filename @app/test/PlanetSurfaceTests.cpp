@@ -3,36 +3,22 @@
 #include "desktop/fn/DrawDesktop.hpp"
 #include "desktop/schema/DesktopScene.hpp"
 #include "frame-capture/service/PresentedFrame.hpp"
+#include "matter/fn/ColumnGeometry.hpp"
 #include "planet-surface/fn/SelectVisibleSurfaceChunks.hpp"
+#include "planet-surface/schema/SurfaceFlashlightMode.hpp"
 #include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "ui/DesktopUiTestHelpers.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <thread>
 #include <vector>
 
 namespace derivean::application::test {
 namespace {
-
-bool waitPlanetReady(PlanetControl& planet) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
-    while (std::chrono::steady_clock::now() < deadline) {
-        const auto status = planet.read();
-        if (status.phase == engine::planetRun::Phase::paused && status.snapshot) {
-            return true;
-        }
-        if (status.phase == engine::planetRun::Phase::failed) {
-            std::fprintf(stderr, "[planet-surface-test] Planet initialization failed: %s\n", status.error.c_str());
-            return false;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-    return false;
-}
 
 double sampleMeanLuminance(const SDL_Surface& surface, int startX, int startY, int width, int height) {
     double sum = 0.0;
@@ -178,7 +164,36 @@ bool verifyPlanetSurface(render::device::GraphicsDevice&) {
             passed = false;
         }
 
-        // 3. Toggle 2:1 surface flat map (with player marker) and return cleanly to orbit.
+        // 3. Verify flashlight illuminates dark matte terrain (Off vs Searchlight).
+        const auto snapshot = scene.planet.read().snapshot;
+        const auto& grid = *snapshot->sample->matter->grid;
+        const auto& fields = *snapshot->sample->matter->fields;
+        world::Vector3Double darkSite = grid.cellDirections.front();
+        double lowestTemperature = 1.0e9;
+        for (std::uint32_t column = 0U; column < grid.totalCellCount; ++column) {
+            const double temperature =
+                snapshot->material[world::surfaceCellIndex(column, fields.radialLayerCount)].temperatureKelvin;
+            if (temperature < lowestTemperature) {
+                lowestTemperature = temperature;
+                darkSite = grid.cellDirections[column];
+            }
+        }
+        passed &= scene.planet.enterLocalSurface(darkSite, false, 0.0, 0.0, -0.35).has_value();
+        passed &= scene.planet.setSurfaceFlashlightMode(render::world::SurfaceFlashlightMode::Off).has_value();
+        const auto darkOff = renderFrame("flashlight-off");
+        passed &= scene.planet.setSurfaceFlashlightMode(render::world::SurfaceFlashlightMode::Searchlight).has_value();
+        const auto darkOn = renderFrame("flashlight-searchlight");
+        if (darkOff != nullptr && darkOn != nullptr) {
+            const double flashlightOffLuminance = sampleMeanLuminance(*darkOff, 220, 200, 200, 120);
+            const double flashlightSearchlightLuminance = sampleMeanLuminance(*darkOn, 220, 200, 200, 120);
+            std::printf("[planet-surface-test] flashlight offLum=%.2f searchlightLum=%.2f\n", flashlightOffLuminance,
+                        flashlightSearchlightLuminance);
+            passed &= (flashlightSearchlightLuminance > flashlightOffLuminance + 10.0);
+        } else {
+            passed = false;
+        }
+
+        // 4. Toggle 2:1 surface flat map (with player marker) and return cleanly to orbit.
         passed &= scene.planet.setSurfaceFlatMap(true).has_value();
         const auto surfaceMap = renderFrame("surface-flat-map");
         passed &= (surfaceMap != nullptr);

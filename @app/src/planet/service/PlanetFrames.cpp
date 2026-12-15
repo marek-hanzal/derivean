@@ -62,6 +62,7 @@ void PlanetControl::resizeViewport(std::uint32_t widthPixels, std::uint32_t heig
         heightPixels_ = std::max(heightPixels, 1U);
         pixelDensity_ = safeDensity;
         guideVisible_ = guideVisible;
+        view_ = engine::planetView::clampFlatMapView(view_, currentViewportAspectRatio());
         prepared_.reset();
     }
 }
@@ -70,9 +71,11 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare() {
     static_cast<void>(pumpStorage());
     const auto combined = readWithStorage();
     const auto& status = combined.run;
-    const SDL_Rect viewport =
-        ui::planetViewport(widthPixels_, heightPixels_, pixelDensity_, inspectorVisible_ || guideVisible_, false);
+    const SDL_Rect viewport = currentPlanetViewport();
     const double aspect = viewport.h > 0 ? static_cast<double>(viewport.w) / static_cast<double>(viewport.h) : 1.6;
+    if (isFlatMapActive()) {
+        view_ = engine::planetView::clampFlatMapView(view_, aspect);
+    }
 
     const auto samePrepared = [&] {
         if (!prepared_) {

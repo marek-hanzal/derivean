@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet-surface/schema/SurfaceFlashlightMode.hpp"
 #include "regional-surface-geometry/schema/RegionalSurfaceGeometry.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"
@@ -28,6 +29,7 @@ struct SpaceSkyLayout;
 struct PlanetSurfaceDrawOptions {
     bool showVoxelGrid = false;
     bool unlitDaylightOverride = false;
+    SurfaceFlashlightMode flashlightMode = SurfaceFlashlightMode::Off;
     float surfaceAtmosphericPressureScale = 0.0f;
     float atmosphericScaleHeightMeters = 8400.0f;
     std::optional<SDL_Rect> viewport{};

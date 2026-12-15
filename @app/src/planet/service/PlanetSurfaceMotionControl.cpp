@@ -1,3 +1,4 @@
+#include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
 #include "planet/fn/BuildSurfacePlayerMarker.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
@@ -109,6 +110,21 @@ PlanetControl::Result PlanetControl::setSurfaceVoxelGrid(bool visible) {
 
 PlanetControl::Result PlanetControl::toggleSurfaceVoxelGrid() {
     return setSurfaceVoxelGrid(!surface_.showVoxelGrid);
+}
+
+PlanetControl::Result PlanetControl::setSurfaceFlashlightMode(render::world::SurfaceFlashlightMode mode) {
+    if (!surface_.active) {
+        return std::unexpected("Not in 3D surface mode.");
+    }
+    surface_.flashlightMode = mode;
+    ++surfaceRevision_;
+    surface_.surfaceRevision = surfaceRevision_;
+    prepared_.reset();
+    return {};
+}
+
+PlanetControl::Result PlanetControl::cycleSurfaceFlashlightMode() {
+    return setSurfaceFlashlightMode(render::world::nextSurfaceFlashlightMode(surface_.flashlightMode));
 }
 
 PlanetControl::Result PlanetControl::stepSurfaceMotion(const SurfaceMotion& motion, double deltaSeconds) {

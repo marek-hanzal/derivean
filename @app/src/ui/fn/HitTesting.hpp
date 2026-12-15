@@ -38,7 +38,8 @@ namespace derivean::application::ui {
         }
         const std::string_view identifier = current->GetId();
         if (identifier == "header" || identifier == "details" || identifier == "timeline" || identifier == "setup" ||
-            identifier == "guide" || identifier == "storageNotice" || identifier == "feedback") {
+            identifier == "guide" || identifier == "pauseMenu" || identifier == "storageNotice" ||
+            identifier == "feedback") {
             return true;
         }
     }

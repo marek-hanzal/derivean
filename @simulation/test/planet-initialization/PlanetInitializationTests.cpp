@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <span>
 
 namespace derivean::simulation::test {
 
@@ -57,18 +58,47 @@ int runPlanetInitializationTests() {
     const auto recovered = thermodynamics::recoverMaterialStates(*planet->matter->fields);
     requireSimulationCondition(failures, recovered.has_value() && recovered->size() == planet->material.size(),
                                "Universal EOS recovers every Voronoi column cell cleanly");
-    if (recovered) {
+    const auto measureSurfaceTemperatureSpan = [](std::span<const thermodynamics::ThermodynamicState> states,
+                                                  std::uint32_t columns, std::uint32_t radialLayerCount) -> double {
         double minimumSurfaceTemperature = 1.0e9;
         double maximumSurfaceTemperature = 0.0;
-        const std::uint32_t columns = planet->matter->grid->totalCellCount;
         for (std::uint32_t column = 0U; column < columns; ++column) {
-            const std::uint32_t topCell = world::surfaceCellIndex(column, configuration.radialLayerCount);
-            const double temperature = (*recovered)[topCell].temperatureKelvin;
+            const std::uint32_t topCell = world::surfaceCellIndex(column, radialLayerCount);
+            const double temperature = states[topCell].temperatureKelvin;
             minimumSurfaceTemperature = std::min(minimumSurfaceTemperature, temperature);
             maximumSurfaceTemperature = std::max(maximumSurfaceTemperature, temperature);
         }
-        requireSimulationCondition(failures, maximumSurfaceTemperature - minimumSurfaceTemperature > 600.0,
+        return maximumSurfaceTemperature - minimumSurfaceTemperature;
+    };
+    if (recovered) {
+        const double recoveredSpan = measureSurfaceTemperatureSpan(*recovered, planet->matter->grid->totalCellCount,
+                                                                   configuration.radialLayerCount);
+        requireSimulationCondition(failures, recoveredSpan > 500.0,
                                    "seeded mixing produces genuine hot-vs-cooler surface thermal contrast");
+    }
+
+    // Verify strictly linear mixingAmplitude scaling (zero nonlinear ridge or sqrt thermal boost).
+    configuration.subdivisionLevel = 2U;
+    configuration.mixingAmplitude = 0.025;
+    const auto halfMixing = initializePlanet(configuration);
+    configuration.mixingAmplitude = 0.05;
+    const auto nominalMixing = initializePlanet(configuration);
+    configuration.mixingAmplitude = 0.10;
+    const auto doubleMixing = initializePlanet(configuration);
+    requireSimulationCondition(failures,
+                               halfMixing.has_value() && nominalMixing.has_value() && doubleMixing.has_value(),
+                               "linear mixingAmplitude scaling planets initialize cleanly");
+    if (halfMixing && nominalMixing && doubleMixing) {
+        const double halfSpan = measureSurfaceTemperatureSpan(
+            halfMixing->material, halfMixing->matter->grid->totalCellCount, configuration.radialLayerCount);
+        const double nominalSpan = measureSurfaceTemperatureSpan(
+            nominalMixing->material, nominalMixing->matter->grid->totalCellCount, configuration.radialLayerCount);
+        const double doubleSpan = measureSurfaceTemperatureSpan(
+            doubleMixing->material, doubleMixing->matter->grid->totalCellCount, configuration.radialLayerCount);
+        requireSimulationNear(failures, "nominal-to-half mixing temperature span ratio", nominalSpan / halfSpan, 2.0,
+                              1.0e-3, "ratio");
+        requireSimulationNear(failures, "double-to-nominal mixing temperature span ratio", doubleSpan / nominalSpan,
+                              2.0, 1.0e-3, "ratio");
     }
 
     // Verify mixingAmplitude == 0 produces exact spherical symmetry across all surface columns.
@@ -77,9 +107,14 @@ int runPlanetInitializationTests() {
     const auto symmetric = initializePlanet(configuration);
     requireSimulationCondition(failures, symmetric.has_value(), "zero-mixing symmetric control succeeds");
     if (symmetric) {
-        const auto& ref = symmetric->matter->reference;
-        requireSimulationNear(failures, "zero-mixing surface radius uniformity", ref.maximumSurfaceRadiusMeters,
-                              ref.minimumSurfaceRadiusMeters, 1.0e-6, "m");
+        const auto& reference = symmetric->matter->reference;
+        requireSimulationNear(failures, "zero-mixing surface radius uniformity", reference.maximumSurfaceRadiusMeters,
+                              reference.minimumSurfaceRadiusMeters, 1.0e-6, "m");
+        requireSimulationNear(failures, "zero-mixing surface temperature uniformity",
+                              measureSurfaceTemperatureSpan(symmetric->material,
+                                                            symmetric->matter->grid->totalCellCount,
+                                                            configuration.radialLayerCount),
+                              0.0, 1.0e-9, "K");
     }
     return failures;
 }

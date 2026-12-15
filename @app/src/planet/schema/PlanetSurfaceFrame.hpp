@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet-surface/schema/SurfaceFlashlightMode.hpp"
 #include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
@@ -15,7 +16,8 @@ namespace derivean::application {
 struct PlanetSurfaceFrame {
     bool active = false;
     bool flatMap = false;
-    bool showVoxelGrid = false;
+    bool showVoxelGrid = true;
+    render::world::SurfaceFlashlightMode flashlightMode = render::world::SurfaceFlashlightMode::Off;
     double cruiseMetersPerSecond = engine::surfaceExplorer::flightMetersPerSecond;
     double groundElevationMeters = 0.0;
     double localGravityMetersPerSecondSquared = 9.81;

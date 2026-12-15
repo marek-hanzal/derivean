@@ -12,8 +12,12 @@ namespace derivean::engine::planetView {
 
 [[nodiscard]] camera::CameraState toCameraState(const View& view) noexcept;
 
-[[nodiscard]] View rotateView(View view, double deltaLongitudeRadians, double deltaLatitudeRadians) noexcept;
-[[nodiscard]] View zoomView(View view, double factor) noexcept;
+[[nodiscard]] View clampFlatMapView(View view, double aspectRatio) noexcept;
+[[nodiscard]] View panFlatMapView(View view, double aspectRatio, double horizontalClipDelta,
+                                  double verticalClipDelta) noexcept;
+[[nodiscard]] View rotateView(View view, double deltaLongitudeRadians, double deltaLatitudeRadians,
+                              double aspectRatio = 1.6) noexcept;
+[[nodiscard]] View zoomView(View view, double factor, double aspectRatio = 1.6) noexcept;
 
 [[nodiscard]] Reading inspectPosition(const planetRun::Snapshot& snapshot, const world::Vector3Double& positionMeters);
 

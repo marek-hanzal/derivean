@@ -27,8 +27,24 @@ void DiagnosticHud::selectPlace(float horizontal, float vertical) {
     }
     const double scaledX = static_cast<double>(horizontal) * static_cast<double>(displayDensityScale_);
     const double scaledY = static_cast<double>(vertical) * static_cast<double>(displayDensityScale_);
+    auto outcome = planet_->pickPixel(scaledX, scaledY);
+    setFeedback(outcome ? std::string{} : outcome.error());
+}
+
+void DiagnosticHud::landOrTeleportAtPlace(float horizontal, float vertical) {
+    if (!planet_) {
+        return;
+    }
+    const double scaledX = static_cast<double>(horizontal) * static_cast<double>(displayDensityScale_);
+    const double scaledY = static_cast<double>(vertical) * static_cast<double>(displayDensityScale_);
     auto outcome = planet_->surfaceFlatMap() ? planet_->teleportSurfacePixel(scaledX, scaledY)
-                                             : planet_->pickPixel(scaledX, scaledY);
+                                             : planet_->landAtPixel(scaledX, scaledY);
+    if (outcome) {
+        surfaceModeActive_ = planet_->surfaceActive();
+        surfaceFlatMap_ = planet_->surfaceFlatMap();
+        homeMenuVisible_ = false;
+        updateLayout();
+    }
     setFeedback(outcome ? std::string{} : outcome.error());
 }
 

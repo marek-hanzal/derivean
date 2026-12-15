@@ -1,8 +1,8 @@
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "planet-surface/SurfaceFaceCoordinates.slang"
+#include "planet-surface/SurfaceFlashlight.slang"
 #include "planet-surface/SurfaceMaterialGrain.slang"
 #include "planet-surface/SurfaceVoxelGrid.slang"
-#include "thermal-globe/ThermalGlobeExposure.slang"
 #include "world/CameraDisplayTransform.slang"
 #include "world/SkyAtmosphericShell.slang"
 
@@ -13,8 +13,9 @@ ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 #endif
 
 // Strictly matte Lambertian diffuse reflectance (ZERO plastic specular / Fresnel / Phong glare)
-// driven by committed Voronoi material albedo + filtered micro-grain + 16-bin Planck blackbody
-// thermal emission + optional atmospheric shell + 16.5 EV AgX tone mapping.
+// driven by committed Voronoi material albedo + multi-scale filtered matte micro-grain +
+// 16-bin Planck blackbody thermal emission + matte handheld flashlight + optional atmospheric shell
+// + 16.5 EV AgX display transform.
 [shader("fragment")]
 float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float3 radialUp = normalize(input.planetCenteredPosition);
@@ -34,19 +35,35 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
 
     const float3 voxelCoordinates = input.materialCoordinatesMeters * float(uniforms.surfaceGrid.z);
     const float2 faceCoordinates = readSurfaceFaceCoordinates(voxelCoordinates, input.materialFaceAxis);
-    const float grain = surfaceVoxelGain(voxelCoordinates, faceCoordinates, uniforms.surfaceGrid.xy, input.materialFaceAxis);
+    const SurfaceMaterialMicroGrain microGrain =
+        evaluateSurfaceMaterialMicroGrain(voxelCoordinates, faceCoordinates, uniforms.surfaceGrid.xy, input.materialFaceAxis);
 
-    // Strictly Lambertian diffuse illumination; subtle hemisphere ambient keeps vertical voxel relief readable.
+    // Strictly Lambertian diffuse illumination; upwardFacing contrast keeps 0.125 m voxel risers readable.
     const float upwardFacing = 0.5 + 0.5 * dot(surfaceNormal, radialUp);
-    const float ambientIrradiance = 0.022 + 0.014 * upwardFacing;
+    const float verticalFaceContrast = lerp(0.70, 1.0, smoothstep(0.45, 0.95, upwardFacing));
+    const float ambientIrradiance = (0.020 + 0.016 * upwardFacing) * verticalFaceContrast;
     const float reflectedIrradiance = uniforms.solarIrradianceAndLightingOptions.y > 0.5
-        ? (0.34 + 0.14 * upwardFacing)
+        ? ((0.30 + 0.18 * upwardFacing) * verticalFaceContrast)
         : (ambientIrradiance + 1.15 * sunlight * uniforms.solarIrradianceAndLightingOptions.x);
+    const float3 flashlightIrradiance = evaluateSurfaceFlashlightIrradiance(
+        input.surfaceOffsetFromEyeMeters,
+        surfaceNormal,
+        uniforms.flashlightOriginOffsetAndRangeMeters,
+        uniforms.flashlightDirectionAndPower,
+        uniforms.flashlightConeAndReferenceDistance
+    );
 
-    const float3 matteAlbedo = max(input.matteAlbedoRgb, float3(0.0)) * grain;
-    const float3 reflectedRadiance = matteAlbedo * reflectedIrradiance;
-    const float emissivityGrain = 1.0 + 0.25 * (grain - 1.0);
-    const float3 emissionRadiance = compressThermalGlobeHighlights(input.emissionRadiance * emissivityGrain);
+    const float3 matteAlbedo = max(input.matteAlbedoRgb, float3(0.0)) * microGrain.albedoScale;
+    const float3 reflectedRadiance = matteAlbedo * (float3(reflectedIrradiance) + flashlightIrradiance);
+    const float thermalStepRelief = lerp(0.72, 1.0, smoothstep(0.45, 0.95, upwardFacing));
+    const float baseTemperatureKelvin = max(input.emissionRadianceAndTemperature.w, 600.0);
+    // Physical Wien spectral shift across vesicular scoria micro-crust temperature roughness (+/-55 K).
+    const float microTemperatureDeltaKelvin = 55.0 * microGrain.signedThermalRoughness;
+    const float wienExponentFactor =
+        microTemperatureDeltaKelvin / (baseTemperatureKelvin * max(baseTemperatureKelvin + microTemperatureDeltaKelvin, 500.0));
+    const float3 wienSpectralShift = exp(float3(23600.0, 26400.0, 31300.0) * wienExponentFactor);
+    const float3 emissionRadiance =
+        input.emissionRadianceAndTemperature.xyz * wienSpectralShift * (microGrain.thermalEmissivity * thermalStepRelief);
     float3 surfaceRadiance = reflectedRadiance + emissionRadiance;
 
     // Physical atmospheric aerial perspective (strictly 0.0 on airless Year-0 world).

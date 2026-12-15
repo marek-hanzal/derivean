@@ -3,7 +3,6 @@
 #include "thermal-globe/SampleThermalGlobeRegions.slang"
 #include "thermal-globe/SurfaceLocationArrow.slang"
 #include "thermal-globe/ThermalGlobeBuffers.slang"
-#include "thermal-globe/ThermalGlobeExposure.slang"
 #include "thermal-globe/ThermalGlobeGrid.slang"
 #include "thermal-globe/ThermalGlobeVectorOverlay.slang"
 #include "world/CameraDisplayTransform.slang"
@@ -19,8 +18,8 @@ float3 evaluateNaturalSurfaceRadiance(ThermalGlobeRegionSample regionSample, flo
     const float3 weights = regionSample.barycentricWeights;
     const float3 matteAlbedo = max(visual0.xyz * weights.x + visual1.xyz * weights.y + visual2.xyz * weights.z, float3(0.0));
     const float temperatureKelvin = visual0.w * weights.x + visual1.w * weights.y + visual2.w * weights.z;
-    const float3 blackbodyEmission = compressThermalGlobeHighlights(
-        computePhysicalBlackbodyLinearColor(temperatureKelvin) * uniforms.temperatureEmissivityAndMapCenter.y);
+    const float3 blackbodyEmission =
+        computePhysicalBlackbodyLinearColor(temperatureKelvin) * uniforms.temperatureEmissivityAndMapCenter.y;
     return matteAlbedo * reflectedIrradiance + blackbodyEmission;
 }
 

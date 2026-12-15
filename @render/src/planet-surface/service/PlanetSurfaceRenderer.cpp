@@ -1,4 +1,4 @@
-// Cohesive PlanetSurfaceRenderer GPU service (~297 lines): owns SDL_GPU surface/sky pipelines, index/storage buffer
+// Cohesive PlanetSurfaceRenderer GPU service (~308 lines): owns SDL_GPU surface/sky pipelines, index/storage buffer
 // lifecycle, WorkQueue chunk geometry dispatch, and reversed-Z 5-pass surface + space-sky rendering.
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 
@@ -7,6 +7,7 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "planet-surface/fn/AcquirePlanetSurfacePipeline.hpp"
 #include "planet-surface/fn/SelectVisibleSurfaceChunks.hpp"
+#include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
 #include "planet-surface/schema/PlanetSurfaceSkyUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
@@ -196,6 +197,16 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     }
     surface.regionalGeometry.y = skyLayout.solarDiscAndEclipseModes.w > 0.5f ? 1U : 0U;
     surface.voxelGridVisible = options.showVoxelGrid ? 1U : 0U;
+    const SurfaceFlashlightBeam flashlightBeam = readSurfaceFlashlightBeam(options.flashlightMode);
+    const glm::vec3 flashlightOriginOffset = glm::vec3(view.right * 0.16 - viewUp * 0.14);
+    surface.flashlightOriginOffsetAndRangeMeters = {flashlightOriginOffset, flashlightBeam.rangeMeters};
+    surface.flashlightDirectionAndPower = {glm::vec3(view.look), flashlightBeam.power};
+    surface.flashlightConeAndReferenceDistance = {
+        flashlightBeam.innerCosine,
+        flashlightBeam.outerCosine,
+        flashlightBeam.referenceDistanceMeters,
+        0.0f,
+    };
 
     buildRegionalSurfaceGeometry(regionalGeometry_, surface, visibleChunks_, explorer, radiusMeters, relief,
                                  workQueue_.get(), &scratchBatches_);

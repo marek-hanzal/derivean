@@ -12,7 +12,7 @@ struct View {
     double latitudeRadians = 0.28;
     double zoom = 1.0;
     bool flatMap = false;
-    double flatZoom = 0.92;
+    double flatZoom = 1.0;
     double flatCenterLongitudeRadians = 0.0;
     double flatCenterLatitudeRadians = 0.0;
     bool showGrid = false;

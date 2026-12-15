@@ -61,6 +61,7 @@ class PlanetControl final {
                         bool guideVisible = false);
 
     [[nodiscard]] Result rotate(double deltaLongitudeRadians, double deltaLatitudeRadians);
+    [[nodiscard]] Result panFlatMapPixels(double deltaHorizontalPixels, double deltaVerticalPixels);
     [[nodiscard]] Result zoom(double factor);
     [[nodiscard]] Result resetCamera();
     [[nodiscard]] Result setDaylight(bool daylight);
@@ -74,6 +75,7 @@ class PlanetControl final {
     [[nodiscard]] Result selectPosition(world::Vector3Double positionMeters);
     [[nodiscard]] Result pick(double normalizedHorizontal, double normalizedVertical);
     [[nodiscard]] Result pickPixel(double horizontal, double vertical);
+    [[nodiscard]] Result landAtPixel(double horizontal, double vertical);
     [[nodiscard]] Result applyView(engine::planetView::View nextView);
 
     // 3D surface landing, walking/flying navigation, and chunk streaming controls.
@@ -94,6 +96,8 @@ class PlanetControl final {
     [[nodiscard]] Result setSurfaceCruiseSpeed(double speedMetersPerSecond);
     [[nodiscard]] Result setSurfaceVoxelGrid(bool visible);
     [[nodiscard]] Result toggleSurfaceVoxelGrid();
+    [[nodiscard]] Result setSurfaceFlashlightMode(render::world::SurfaceFlashlightMode mode);
+    [[nodiscard]] Result cycleSurfaceFlashlightMode();
     [[nodiscard]] Result stepSurfaceMotion(const engine::surfaceExplorer::SurfaceMotion& motion, double deltaSeconds);
 
     [[nodiscard]] bool surfaceActive() const noexcept {
@@ -102,6 +106,10 @@ class PlanetControl final {
 
     [[nodiscard]] bool surfaceFlatMap() const noexcept {
         return surface_.active && surface_.flatMap;
+    }
+
+    [[nodiscard]] bool isFlatMapActive() const noexcept {
+        return surface_.active ? surface_.flatMap : view_.flatMap;
     }
 
     [[nodiscard]] const PlanetSurfaceFrame& surfaceState() const noexcept {
@@ -146,6 +154,8 @@ class PlanetControl final {
                                         std::optional<std::string_view> slot);
     [[nodiscard]] Result verifyBoundary(std::optional<std::uint64_t> runIdentity,
                                         std::optional<std::uint64_t> revision) const;
+    [[nodiscard]] SDL_Rect currentPlanetViewport() const noexcept;
+    [[nodiscard]] double currentViewportAspectRatio() const noexcept;
     void resetView(std::uint64_t runIdentity);
     void resetSurfaceState();
     void synchronizeSurfaceWithSnapshot(const engine::planetRun::Snapshot& snapshot);

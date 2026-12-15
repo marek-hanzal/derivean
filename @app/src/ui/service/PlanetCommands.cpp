@@ -1,3 +1,4 @@
+// Cohesive DiagnosticHud UI action & RmlUi click/change command router (~253 lines).
 #include "matter/fn/MaterialFields.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "ui/planet/fn/Elements.hpp"
@@ -36,12 +37,20 @@ void DiagnosticHud::activate(const std::string& action) {
         dismissBanner("feedback");
         return;
     }
-    if (action == "quit") {
+    if (action == "quit" || action == "menuQuit") {
         requestQuit();
+        return;
+    }
+    if (action == "menuResume") {
+        showHomeMenu(false);
         return;
     }
     if (action == "help") {
         showHelp(!helpVisible_);
+        return;
+    }
+    if (action == "menuHelp") {
+        showHelp(true);
         return;
     }
     if (action == "closeHelp") {
@@ -52,7 +61,7 @@ void DiagnosticHud::activate(const std::string& action) {
         showInspector(!inspectorVisible());
         return;
     }
-    if (action == "newPlanet") {
+    if (action == "newPlanet" || action == "menuNewPlanet") {
         showSetup(true);
         return;
     }
@@ -93,11 +102,11 @@ void DiagnosticHud::activate(const std::string& action) {
     if (!planet_) {
         return;
     }
-    if (action == "savePlanet") {
+    if (action == "savePlanet" || action == "menuSavePlanet") {
         requestStorage(engine::planetStorage::OperationKind::save);
         return;
     }
-    if (action == "loadPlanet") {
+    if (action == "loadPlanet" || action == "menuLoadPlanet") {
         requestStorage(engine::planetStorage::OperationKind::load);
         return;
     }
@@ -150,26 +159,24 @@ void DiagnosticHud::activate(const std::string& action) {
         outcome = planet_->resetCamera();
     } else if (action == "daylight") {
         outcome = planet_->setDaylight(!planet_->view().daylight);
-    } else if (action == "flatMap") {
-        outcome = planet_->surfaceActive() ? planet_->toggleSurfaceFlatMap() : planet_->toggleFlatMap();
-    } else if (action == "globeMode") {
-        outcome = planet_->surfaceActive() ? planet_->setSurfaceFlatMap(false) : planet_->setFlatMap(false);
-    } else if (action == "mapMode") {
-        outcome = planet_->surfaceActive() ? planet_->setSurfaceFlatMap(true) : planet_->setFlatMap(true);
+    } else if (action == "flatMap" || action == "globeMode" || action == "mapMode") {
+        if (action == "flatMap") {
+            outcome = planet_->surfaceActive() ? planet_->toggleSurfaceFlatMap() : planet_->toggleFlatMap();
+        } else {
+            const bool enableFlatMap = action == "mapMode";
+            outcome = planet_->surfaceActive() ? planet_->setSurfaceFlatMap(enableFlatMap)
+                                               : planet_->setFlatMap(enableFlatMap);
+        }
+        if (outcome && planet_->surfaceActive()) {
+            surfaceModeActive_ = planet_->surfaceActive();
+            surfaceFlatMap_ = planet_->surfaceFlatMap();
+            updateLayout();
+        }
     } else if (action == "grid") {
         outcome = (planet_->surfaceActive() && !planet_->surfaceFlatMap()) ? planet_->toggleSurfaceVoxelGrid()
                                                                            : planet_->toggleShowGrid();
     } else if (action == "nextLayer") {
         outcome = planet_->cycleLayer();
-    } else if (action == "flightMode") {
-        outcome = planet_->toggleSurfaceFlight();
-    } else if (action == "localTerrain") {
-        if (planet_->surfaceActive()) {
-            releaseSurfacePointerLock();
-            outcome = planet_->leaveLocalSurface();
-        } else {
-            outcome = planet_->enterLocalSurface();
-        }
     } else if (action == "top") {
         outcome = planet_->setDepth(0.0);
         if (outcome) {

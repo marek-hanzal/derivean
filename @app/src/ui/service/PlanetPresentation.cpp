@@ -1,5 +1,6 @@
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "matter/fn/MaterialFields.hpp"
+#include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "ui/constant/NoticeTimings.hpp"
@@ -38,17 +39,15 @@ void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
         label(document, "localTerrainStatus", "");
         return;
     }
-    const auto& explorer = frame.surface.explorer;
-    const bool flying = explorer.flying;
-    label(document, "flightMode", flying ? "Fly [F]" : "Walk [F]");
-    element(document, "flightMode").SetClass("chosen", flying);
-
     if (frame.surface.flatMap) {
         label(document, "localTerrainStatus",
-              "2:1 Surface Map   ·   Click anywhere to teleport   ·   Tab to return to 3D surface");
+              "2:1 Surface Map   ·   Click to inspect   ·   Double-click to teleport   ·   Drag to pan   ·   Wheel "
+              "to zoom   ·   Tab for 3D");
         return;
     }
 
+    const auto& explorer = frame.surface.explorer;
+    const bool flying = explorer.flying;
     const double radiusMeters = frame.status.snapshot->reference.meanSurfaceRadiusMeters;
     const auto direction = engine::surfaceExplorer::surfaceExplorerDirection(explorer, radiusMeters);
     const auto geographic =
@@ -60,15 +59,19 @@ void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
             std::format("{:.0f} K · {:.0f}% Fe · {:.0f}% melt", frame.selection->temperatureKelvin,
                         frame.selection->ironMassFraction * 100.0, frame.selection->liquidMassFraction * 100.0);
     }
+    const std::string flashlightSegment =
+        frame.surface.flashlightMode == render::world::SurfaceFlashlightMode::Off
+            ? std::string{}
+            : std::format("  |  Light: {}", render::world::surfaceFlashlightModeLabel(frame.surface.flashlightMode));
     const std::size_t streamChunks = frame.surface.chunkStream.chunks.size();
     const std::string chunkText = std::format("{} chunks", streamChunks);
 
     label(document, "localTerrainStatus",
-          std::format("{}  |  Alt {}  |  {} m/s  |  {} {}  |  {}  |  {}", flying ? "FLY" : "WALK",
+          std::format("{}  |  Alt {}  |  {} m/s  |  {} {}  |  {}{}  |  {}", flying ? "FLY" : "WALK",
                       formatDistance(explorer.altitudeMeters),
                       static_cast<int>(std::lround(frame.surface.cruiseMetersPerSecond)),
                       formatLatitude(geographic.latitudeDegrees), formatLongitude(geographic.longitudeDegrees),
-                      materialSummary, chunkText));
+                      materialSummary, flashlightSegment, chunkText));
 }
 
 void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
@@ -89,6 +92,7 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         if (interactive_) {
             openForm(*document_, status.configuration, displayedRun_ != 0U);
         }
+        homeMenuVisible_ = false;
         showSetup(false);
     }
     const bool available = status.snapshot != nullptr;
@@ -143,7 +147,11 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
     }
 
     element(document, "daylight").SetClass("chosen", frame.view.daylight);
-    element(document, "flatMap").SetClass("chosen", frame.surface.active ? frame.surface.flatMap : frame.view.flatMap);
+    const bool showingFlatMap = frame.surface.active ? frame.surface.flatMap : frame.view.flatMap;
+    element(document, "flatMap").SetClass("chosen", showingFlatMap);
+    label(document, "flatMap",
+          frame.surface.active ? (frame.surface.flatMap ? "3D surface [Tab]" : "Flat map [Tab]")
+                               : (frame.view.flatMap ? "Globe [Tab]" : "Flat map [Tab]"));
     element(document, "grid")
         .SetClass("chosen",
                   (frame.surface.active && !frame.surface.flatMap) ? frame.surface.showVoxelGrid : frame.view.showGrid);

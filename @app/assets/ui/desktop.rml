@@ -32,8 +32,6 @@
             <button id="daylight" class="quiet">Daylight</button>
             <button id="flatMap" class="quiet">Flat map [Tab]</button>
             <button id="grid" class="quiet">Grid [G]</button>
-            <button id="flightMode" class="quiet">Walk [F]</button>
-            <button id="localTerrain" class="quiet">Land [L]</button>
         </div>
         <div id="crosshair">
             <div id="sightLeft"></div><div id="sightRight"></div>
@@ -178,18 +176,30 @@
     </div>
 
     <div id="shade"></div>
+    <div id="pauseMenu" class="panel">
+        <div class="eyebrow">PAUSED</div>
+        <div id="pauseTitle">DeRivean</div>
+        <div id="pauseActions">
+            <button id="menuResume" class="single primary">Resume</button>
+            <button id="menuNewPlanet" class="single">New planet</button>
+            <button id="menuSavePlanet" class="single">Save planet</button>
+            <button id="menuLoadPlanet" class="single">Load planet</button>
+            <button id="menuHelp" class="single">Help</button>
+            <button id="menuQuit" class="single">Quit</button>
+        </div>
+    </div>
     <div id="guide" class="panel">
         <div class="split">
             <div class="eyebrow">CONTROLS</div>
             <button id="closeHelp" class="quiet">Close</button>
         </div>
         <div class="group">
-            <div class="eyebrow">ORBITAL VIEW</div>
-            <div class="split"><div>Select a Voronoi column</div><span>Click</span></div>
-            <div class="split"><div>Land on 3D surface</div><span>L / V</span></div>
+            <div class="eyebrow">ORBITAL VIEW &amp; MAP</div>
+            <div class="split"><div>Inspect Voronoi column</div><span>Click</span></div>
+            <div class="split"><div>Land / teleport to site</div><span>Double-click</span></div>
             <div class="split"><div>Rotate globe / pan map</div><span>Drag / Arrows</span></div>
             <div class="split"><div>Zoom</div><span>Wheel / + −</span></div>
-            <div class="split"><div>Toggle 2:1 flat map</div><span>Tab</span></div>
+            <div class="split"><div>Toggle 2:1 map</div><span>Tab</span></div>
             <div class="split"><div>Toggle Voronoi grid</div><span>G</span></div>
             <div class="split"><div>Next diagnostic layer</div><span>M</span></div>
             <div class="split"><div>Toggle daylight</div><span>D</span></div>
@@ -198,16 +208,17 @@
         </div>
         <div class="group">
             <div class="eyebrow">3D SURFACE</div>
-            <div class="split"><div>Mouse look</div><span>Click lock / Right-drag</span></div>
+            <div class="split"><div>Mouse look</div><span>Mouse (auto-lock)</span></div>
             <div class="split"><div>Walk / fly</div><span>W A S D</span></div>
             <div class="split"><div>Sprint / boost</div><span>Shift</span></div>
-            <div class="split"><div>Jump / ascend</div><span>Space / E</span></div>
-            <div class="split"><div>Descend (fly)</div><span>Ctrl / Q / C</span></div>
-            <div class="split"><div>Toggle Walk / Fly</div><span>F / 2×Space</span></div>
-            <div class="split"><div>Adjust flight speed</div><span>Wheel / [ ]</span></div>
+            <div class="split"><div>Jump / ascend (fly)</div><span>Space</span></div>
+            <div class="split"><div>Toggle Fly (+ hold up)</div><span>2×Space</span></div>
+            <div class="split"><div>Descend (fly)</div><span>Ctrl</span></div>
+            <div class="split"><div>Flight cruise speed</div><span>[  ]</span></div>
+            <div class="split"><div>Flashlight (4 modes)</div><span>F</span></div>
             <div class="split"><div>Voxel grid overlay</div><span>G</span></div>
-            <div class="split"><div>2:1 map / teleport</div><span>Tab + Click</span></div>
-            <div class="split"><div>Unlock / Return to orbit</div><span>Esc</span></div>
+            <div class="split"><div>In-game 2:1 map</div><span>Tab</span></div>
+            <div class="split"><div>Pause / Home menu</div><span>Esc</span></div>
         </div>
         <div class="group">
             <div class="eyebrow">PLANET &amp; TIME</div>
@@ -217,7 +228,7 @@
             <div class="split"><div>Advance steps</div><span>1 / 2 / 5</span></div>
             <div class="split"><div>Pause / resume</div><span>Space</span></div>
             <div class="split"><div>Help</div><span>F1</span></div>
-            <div class="split"><div>Back / Quit</div><span>Esc</span></div>
+            <div class="split"><div>Close menu / panel</div><span>Esc</span></div>
         </div>
     </div>
 </body>

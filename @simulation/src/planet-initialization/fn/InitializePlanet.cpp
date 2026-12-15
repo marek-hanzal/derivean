@@ -274,9 +274,7 @@ std::expected<InitializedPlanet, std::string> initializePlanet(const PlanetIniti
         const auto compositionField = detail::SeededSphericalField::build(configuration.seed, 2U);
         for (std::uint32_t column = 0U; column < columnCount; ++column) {
             const auto& direction = grid->cellDirections[column];
-            // Combine primary plumes with a subtle squared ridge contrast so magma rifts and cooler plates stand out.
-            const double rawThermal = thermalField.evaluate(direction);
-            thermalPattern[column] = rawThermal + 0.35 * (rawThermal * std::abs(rawThermal));
+            thermalPattern[column] = thermalField.evaluate(direction);
             compositionPattern[column] = compositionField.evaluate(direction);
         }
         normalizeZeroMeanAndUnitPeak(thermalPattern, grid->cellSolidAnglesSteradians);
@@ -341,10 +339,10 @@ std::expected<InitializedPlanet, std::string> initializePlanet(const PlanetIniti
         }
     }
 
+    // Scale lateral thermal heterogeneity linearly with mixingAmplitude around the hydrostatic profile.
     const double surfaceThermalAmplitudeKelvin =
-        configuration.mixingAmplitude > 0.0
-            ? (650.0 * std::clamp(std::sqrt(configuration.mixingAmplitude / 0.05), 0.35, 1.45))
-            : 0.0;
+        std::min(configuration.mixingAmplitude * configuration.potentialTemperatureKelvin * 3.0,
+                 configuration.potentialTemperatureKelvin * 0.65);
 
     std::vector<thermodynamics::ThermodynamicState> materialStates;
     materialStates.reserve(totalCells);

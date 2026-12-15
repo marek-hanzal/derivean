@@ -1,3 +1,5 @@
+// Cohesive planet-view camera & Voronoi inspection module (~275 lines): owns orbital/2:1 flat-map camera mapping,
+// latitude clamping, 1:1 pan/zoom, screen raycasting, and radial column inspection.
 #include "planet-view/fn/PlanetView.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -42,21 +44,45 @@ camera::CameraState toCameraState(const View& view) noexcept {
         .orbitalDistanceUnits = static_cast<float>(distanceUnits),
         .verticalFieldOfViewRadians = 1.082104f,
         .orbitalFlatMapEnabled = view.flatMap,
-        .orbitalFlatZoom = static_cast<float>(std::clamp(view.flatZoom, 0.5, 12.0)),
+        .orbitalFlatZoom = static_cast<float>(std::clamp(view.flatZoom, 1.0, 8.0)),
         .orbitalFlatCenterLongitudeRadians = static_cast<float>(view.flatCenterLongitudeRadians),
         .orbitalFlatCenterLatitudeRadians = static_cast<float>(view.flatCenterLatitudeRadians),
         .orbitalUnlitEnabled = !view.daylight,
     };
 }
 
-View rotateView(View view, double deltaLongitudeRadians, double deltaLatitudeRadians) noexcept {
+View clampFlatMapView(View view, double aspectRatio) noexcept {
+    view.flatZoom = std::clamp(view.flatZoom, 1.0, 8.0);
+    view.flatCenterLongitudeRadians = std::remainder(view.flatCenterLongitudeRadians, 2.0 * std::numbers::pi);
+    const glm::vec2 projectionScale =
+        camera::computeOrbitalFlatMapScale(static_cast<float>(aspectRatio), static_cast<float>(view.flatZoom));
+    view.flatCenterLatitudeRadians = static_cast<double>(camera::clampOrbitalFlatMapCenterLatitude(
+        static_cast<float>(view.flatCenterLatitudeRadians), projectionScale.y));
+    return view;
+}
+
+View panFlatMapView(View view, double aspectRatio, double horizontalClipDelta, double verticalClipDelta) noexcept {
+    view.flatZoom = std::clamp(view.flatZoom, 1.0, 8.0);
+    const glm::vec2 projectionScale =
+        camera::computeOrbitalFlatMapScale(static_cast<float>(aspectRatio), static_cast<float>(view.flatZoom));
+    const double longitudeMotionRadians =
+        (horizontalClipDelta / static_cast<double>(std::max(projectionScale.x, 1.0e-5f))) * std::numbers::pi;
+    const double latitudeMotionRadians =
+        (verticalClipDelta / static_cast<double>(std::max(projectionScale.y, 1.0e-5f))) * (std::numbers::pi * 0.5);
+    view.flatCenterLongitudeRadians =
+        std::remainder(view.flatCenterLongitudeRadians - longitudeMotionRadians, 2.0 * std::numbers::pi);
+    view.flatCenterLatitudeRadians = static_cast<double>(camera::clampOrbitalFlatMapCenterLatitude(
+        static_cast<float>(view.flatCenterLatitudeRadians - latitudeMotionRadians), projectionScale.y));
+    return view;
+}
+
+View rotateView(View view, double deltaLongitudeRadians, double deltaLatitudeRadians, double aspectRatio) noexcept {
     if (view.flatMap) {
-        const double scale = 1.0 / std::max(view.flatZoom, 0.5);
+        const double scale = 1.0 / std::clamp(view.flatZoom, 1.0, 8.0);
         view.flatCenterLongitudeRadians =
-            wrapRadiansMinusPiPi(view.flatCenterLongitudeRadians - deltaLongitudeRadians * scale);
-        view.flatCenterLatitudeRadians = std::clamp(view.flatCenterLatitudeRadians + deltaLatitudeRadians * scale,
-                                                    -0.5 * std::numbers::pi, 0.5 * std::numbers::pi);
-        return view;
+            std::remainder(view.flatCenterLongitudeRadians + deltaLongitudeRadians * scale, 2.0 * std::numbers::pi);
+        view.flatCenterLatitudeRadians += deltaLatitudeRadians * scale;
+        return clampFlatMapView(view, aspectRatio);
     }
     view.longitudeRadians = wrapRadiansMinusPiPi(view.longitudeRadians + deltaLongitudeRadians);
     view.latitudeRadians =
@@ -64,12 +90,13 @@ View rotateView(View view, double deltaLongitudeRadians, double deltaLatitudeRad
     return view;
 }
 
-View zoomView(View view, double factor) noexcept {
+View zoomView(View view, double factor, double aspectRatio) noexcept {
     if (!(factor > 0.0) || !std::isfinite(factor)) {
         return view;
     }
     if (view.flatMap) {
-        view.flatZoom = std::clamp(view.flatZoom * factor, 0.5, 12.0);
+        view.flatZoom = std::clamp(view.flatZoom * factor, 1.0, 8.0);
+        return clampFlatMapView(view, aspectRatio);
     } else {
         view.zoom = std::clamp(view.zoom * factor, minimumOrbitZoom, maximumOrbitZoom);
     }
@@ -193,16 +220,18 @@ std::expected<Selection, std::string> pickScreen(const planetRun::Snapshot& snap
     const auto cameraState = toCameraState(view);
 
     if (view.flatMap) {
-        const auto mapScale =
-            camera::computeOrbitalFlatMapScale(static_cast<float>(aspectRatio), cameraState.orbitalFlatZoom);
+        const auto clampedView = clampFlatMapView(view, aspectRatio);
+        const auto mapScale = camera::computeOrbitalFlatMapScale(static_cast<float>(aspectRatio),
+                                                                 static_cast<float>(clampedView.flatZoom));
         const double clipX = normalizedHorizontal * 2.0 - 1.0;
         const double clipY = 1.0 - normalizedVertical * 2.0;
         const double normalizedMapX = clipX / static_cast<double>(mapScale.x);
         const double normalizedMapY = clipY / static_cast<double>(mapScale.y);
-        const double longitudeDegrees =
-            normalizedMapX * 180.0 + view.flatCenterLongitudeRadians * (180.0 / std::numbers::pi);
+        const double longitudeRadians = std::remainder(
+            normalizedMapX * std::numbers::pi + clampedView.flatCenterLongitudeRadians, 2.0 * std::numbers::pi);
+        const double longitudeDegrees = longitudeRadians * (180.0 / std::numbers::pi);
         const double latitudeDegrees =
-            normalizedMapY * 90.0 + view.flatCenterLatitudeRadians * (180.0 / std::numbers::pi);
+            normalizedMapY * 90.0 + clampedView.flatCenterLatitudeRadians * (180.0 / std::numbers::pi);
         if (std::abs(normalizedMapX) > 1.0 || std::abs(latitudeDegrees) > 90.0) {
             return std::unexpected("No planet surface at the selected map coordinate");
         }

@@ -132,7 +132,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         lastMotionClock = nowClock;
         bool activeSurfaceMotion = false;
         if (window && desktop && scene.planet.surfaceActive() && !scene.planet.surfaceFlatMap() &&
-            !desktop->setupVisible() && !desktop->helpVisible()) {
+            !desktop->setupVisible() && !desktop->helpVisible() && !desktop->homeMenuVisible()) {
             const auto motion = desktop->consumeSurfaceMotion();
             const auto& explorer = scene.planet.surfaceState().explorer;
             const bool driving = motion.forward != 0.0 || motion.lateral != 0.0 ||

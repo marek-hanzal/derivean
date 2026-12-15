@@ -4,8 +4,8 @@
 
 static const float kBlackbodyReferenceLinearLuminanceAt1800K = 5.8013436e-5;
 // Visual exposure choice [linear radiance units]: CIE Rec. 709 luminance at 1800 K calibrated for
-// AgX 16.5 EV magma headroom (yields linear sRGB {1.462, 0.320, 0.000} at 1800 K).
-static const float kBlackbodyExposureLuminanceAtReference = 0.54;
+// AgX 16.5 EV HDR headroom without pre-compression so incandescent terrain glows naturally.
+static const float kBlackbodyExposureLuminanceAtReference = 1.78;
 // Smooth C1 visibility taper [K] strictly below the ~798 K physical Draper point (Draper 1847):
 // at 650 K physical radiance is 1.07e-10 of 1800 K (< 10^-7 of an 8-bit sRGB step), eliminating
 // any discontinuity around 700 K while short-circuiting cold terrain pixels below 550 K.

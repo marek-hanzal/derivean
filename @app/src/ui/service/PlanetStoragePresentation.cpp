@@ -115,14 +115,22 @@ void DiagnosticHud::updateStorageButtons(bool pending) {
     const bool storageReady = planet_ != nullptr && planet_->storageAvailable();
     const bool savedPlanetAvailable = storageReady && planet_->hasSavedPlanet();
     const bool blocked = pending || holdsStorageForQuit(saveBeforeQuit_);
-    element(*document_, "savePlanet").SetClass("inactive", blocked || !storageReady || !globeAvailable_);
-    element(*document_, "loadPlanet").SetClass("inactive", blocked || !savedPlanetAvailable);
+    const bool saveInactive = blocked || !storageReady || !globeAvailable_;
+    const bool loadInactive = blocked || !savedPlanetAvailable;
+    element(*document_, "savePlanet").SetClass("inactive", saveInactive);
+    element(*document_, "menuSavePlanet").SetClass("inactive", saveInactive);
+    element(*document_, "loadPlanet").SetClass("inactive", loadInactive);
+    element(*document_, "menuLoadPlanet").SetClass("inactive", loadInactive);
 }
 
 void DiagnosticHud::requestStorage(OperationKind kind) {
     const bool saving = kind == OperationKind::save;
-    auto& button = element(*document_, saving ? "savePlanet" : "loadPlanet");
-    if (!planet_ || !button.IsVisible(true) || button.IsClassSet("inactive") || holdsStorageForQuit(saveBeforeQuit_)) {
+    auto& primaryButton = element(*document_, saving ? "savePlanet" : "loadPlanet");
+    auto& menuButton = element(*document_, saving ? "menuSavePlanet" : "menuLoadPlanet");
+    const bool disabled = primaryButton.IsClassSet("inactive") || menuButton.IsClassSet("inactive");
+    const bool allowedInCurrentState =
+        saving ? (displayedRun_ != 0U && globeAvailable_ && !setupVisible_) : (!setupVisible_ || !customSetup_);
+    if (!planet_ || disabled || !allowedInCurrentState || holdsStorageForQuit(saveBeforeQuit_)) {
         return;
     }
     const auto request = saving ? planet_->savePlanet() : planet_->loadPlanet();

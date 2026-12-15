@@ -5,6 +5,7 @@
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "lunar-observation/fn/ObserveMoon.hpp"
+#include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 
@@ -46,6 +47,18 @@ namespace {
     return std::optional<world::Vector3Double>{};
 }
 
+[[nodiscard]] PlanetControl::Result applyOptionalFlashlightMode(PlanetControl& planet,
+                                                                const nlohmann::json& arguments) {
+    if (!arguments.contains("flashlightMode")) {
+        return {};
+    }
+    const auto parsed = render::world::parseSurfaceFlashlightMode(arguments.at("flashlightMode").get<std::string>());
+    if (!parsed) {
+        return std::unexpected("Unknown flashlightMode; expected off, pocket, searchlight, or flood.");
+    }
+    return planet.setSurfaceFlashlightMode(*parsed);
+}
+
 } // namespace
 
 PlanetControl::Result handleEnterSurfaceMcp(PlanetControl& planet, const nlohmann::json& arguments) {
@@ -72,7 +85,7 @@ PlanetControl::Result handleEnterSurfaceMcp(PlanetControl& planet, const nlohman
             return grid;
         }
     }
-    return {};
+    return applyOptionalFlashlightMode(planet, arguments);
 }
 
 PlanetControl::Result handleMoveSurfaceMcp(PlanetControl& planet, const nlohmann::json& arguments) {
@@ -123,6 +136,9 @@ PlanetControl::Result handleMoveSurfaceMcp(PlanetControl& planet, const nlohmann
             return result;
         }
     }
+    if (auto result = applyOptionalFlashlightMode(planet, arguments); !result) {
+        return result;
+    }
     if (arguments.contains("flatMap")) {
         if (auto result = planet.setSurfaceFlatMap(arguments.at("flatMap").get<bool>()); !result) {
             return result;
@@ -152,6 +168,7 @@ nlohmann::json describeSurfaceStateMcp(const PlanetControl& planet,
         {"flatMap", surface.flatMap},
         {"flying", surface.explorer.flying},
         {"voxelGrid", surface.showVoxelGrid},
+        {"flashlightMode", std::string{render::world::surfaceFlashlightModeIdentifier(surface.flashlightMode)}},
         {"altitudeMeters", surface.explorer.altitudeMeters},
         {"groundElevationMeters", surface.groundElevationMeters},
         {"cruiseMetersPerSecond", surface.cruiseMetersPerSecond},

@@ -44,6 +44,13 @@ float3 applyAgxToneMapping(float3 linearRadiance, float exposureScale) {
     workingColor = log2(workingColor);
     workingColor = saturate((workingColor - minimumExposureValue) / (maximumExposureValue - minimumExposureValue));
     workingColor = evaluateAgxContrastCurve(workingColor);
+    // Troy Sobotka subtle AgX Punchy CDL look in AgX display space (preserves crisp stars while rendering
+    // incandescent blackbody emission cleanly without muddy desaturation).
+    const float3 punchyPower = float3(1.26, 1.26, 1.26);
+    const float punchySaturation = 1.35;
+    workingColor = pow(max(workingColor, float3(0.0, 0.0, 0.0)), punchyPower);
+    const float punchyLuminance = dot(workingColor, float3(0.2126, 0.7152, 0.0722));
+    workingColor = max(punchyLuminance + punchySaturation * (workingColor - punchyLuminance), float3(0.0, 0.0, 0.0));
     workingColor = mul(agxOutsetMatrix, workingColor);
     workingColor = pow(max(workingColor, float3(0.0, 0.0, 0.0)), float3(2.2, 2.2, 2.2));
     workingColor = mul(rec2020ToSrgbMatrix, workingColor);

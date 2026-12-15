@@ -4,5 +4,5 @@
 
 namespace derivean::application::ui {
 [[nodiscard]] SDL_Rect planetViewport(std::uint32_t width, std::uint32_t height, float density, bool panelVisible,
-                                      bool flight) noexcept;
+                                      bool fullViewport) noexcept;
 } // namespace derivean::application::ui

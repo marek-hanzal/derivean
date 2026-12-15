@@ -85,18 +85,19 @@ PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceI
     PlanetSurfaceVertexOutput output;
     float3 point;
     output.clipPosition = projectStitchedSurface(chart, stitch, elevation, radius, point);
+    output.surfaceOffsetFromEyeMeters = point - uniforms.eyeMetersAndRadius.xyz;
     output.planetCenteredPosition = point / radius + float3(0.0, 1.0, 0.0);
     // Pre-filter unresolved sub-pixel stair risers toward the macro-surface outward normal so distant gentle
-    // planetary slopes remain crisp and moire-free while close voxels and tall cliffs keep exact wall shading.
+    // planetary slopes remain crisp and moire-free while close voxels and stair steps keep exact wall shading.
     const float3 geometricWallNormal = normalize(cross(tangent, outward));
     const float wallHeightMeters = abs(wallMetadata.y - wallMetadata.x);
-    const float eyeDistanceMeters = max(length(point - uniforms.eyeMetersAndRadius.xyz), 1.0);
-    const float wallSharpness = smoothstep(0.0008, 0.0035, wallHeightMeters / eyeDistanceMeters);
+    const float eyeDistanceMeters = max(length(output.surfaceOffsetFromEyeMeters), 1.0);
+    const float wallSharpness = smoothstep(0.00045, 0.0022, wallHeightMeters / eyeDistanceMeters);
     output.radialNormal = normalize(lerp(outward, geometricWallNormal, wallSharpness));
     output.materialCoordinatesMeters = float3(occupiedCell.x, elevation, occupiedCell.y);
     output.matteAlbedoRgb = wallMaterial.xyz;
     output.materialFaceAxis = eastFacing ? 0u : 2u;
-    output.emissionRadiance = resolveSurfaceEmissionRadiance(wallMetadata.z);
+    output.emissionRadianceAndTemperature = float4(resolveSurfaceEmissionRadiance(wallMetadata.z), wallMetadata.z);
     return output;
 }
 
@@ -118,12 +119,14 @@ PlanetSurfaceVertexOutput drawHorizontalSurface(float2 grid, float2 coarseChordO
     output.radialNormal = verticalSign * outward;
     float3 point;
     output.clipPosition = projectStitchedSurface(chart, stitch, elevation, radius, point);
+    output.surfaceOffsetFromEyeMeters = point - uniforms.eyeMetersAndRadius.xyz;
     output.planetCenteredPosition = point / radius + float3(0.0, 1.0, 0.0);
     output.materialCoordinatesMeters = float3(chart.x,
         elevation - verticalSign * 0.5 / float(uniforms.surfaceGrid.z), chart.y);
     output.matteAlbedoRgb = matteAlbedoRgb;
     output.materialFaceAxis = 1u;
-    output.emissionRadiance = resolveSurfaceEmissionRadiance(surfaceTemperatureKelvin);
+    output.emissionRadianceAndTemperature =
+        float4(resolveSurfaceEmissionRadiance(surfaceTemperatureKelvin), surfaceTemperatureKelvin);
     return output;
 }
 

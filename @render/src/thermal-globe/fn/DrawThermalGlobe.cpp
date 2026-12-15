@@ -76,8 +76,11 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
         camera.verticalFieldOfViewRadians, viewportAspectRatio, engine::camera::orbitalGlobeNearPlaneDistanceUnits,
         engine::camera::orbitalGlobeFarPlaneDistanceUnits);
     const auto mapScale = engine::camera::computeOrbitalFlatMapScale(viewportAspectRatio, camera.orbitalFlatZoom);
-    const auto viewProjection = projection * engine::camera::computeCameraViewMatrix(camera);
-    const auto observer = engine::camera::computeActiveCameraPosition(camera);
+    auto clampedCamera = camera;
+    clampedCamera.orbitalFlatCenterLatitudeRadians =
+        engine::camera::clampOrbitalFlatMapCenterLatitude(camera.orbitalFlatCenterLatitudeRadians, mapScale.y);
+    const auto viewProjection = projection * engine::camera::computeCameraViewMatrix(clampedCamera);
+    const auto observer = engine::camera::computeActiveCameraPosition(clampedCamera);
 
     const bool hasPlanet =
         regionalMap != nullptr && regionalMap->grid != nullptr && regionalMap->grid->totalCellCount > 0U;
@@ -93,15 +96,15 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
             {
                 temperatureKelvin,
                 emissivity,
-                camera.orbitalFlatCenterLongitudeRadians,
-                camera.orbitalFlatCenterLatitudeRadians,
+                clampedCamera.orbitalFlatCenterLongitudeRadians,
+                clampedCamera.orbitalFlatCenterLatitudeRadians,
             },
         .mapScaleAndVisibility =
             {
                 mapScale.x,
                 mapScale.y,
-                (hasPlanet && camera.orbitalFlatMapEnabled) ? 1.0f : 0.0f,
-                camera.orbitalUnlitEnabled ? 1.0f : 0.0f,
+                (hasPlanet && clampedCamera.orbitalFlatMapEnabled) ? 1.0f : 0.0f,
+                clampedCamera.orbitalUnlitEnabled ? 1.0f : 0.0f,
             },
         .spaceSky = spaceSky,
         .flatMarkerLocationAndHeading = {},
@@ -121,8 +124,8 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
     };
 
     if (hasPlanet && marker) {
-        if (camera.orbitalFlatMapEnabled) {
-            uniforms.flatMarkerLocationAndHeading = projectFlatSurfaceMarker(camera, mapScale, *marker);
+        if (clampedCamera.orbitalFlatMapEnabled) {
+            uniforms.flatMarkerLocationAndHeading = projectFlatSurfaceMarker(clampedCamera, mapScale, *marker);
         } else {
             const auto normal = glm::vec3(marker->surfaceDirection);
             const auto clip = viewProjection * glm::vec4{normal * globeRadius, 1.0f};

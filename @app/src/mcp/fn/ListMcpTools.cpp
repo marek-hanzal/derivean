@@ -121,6 +121,7 @@ json definitions() {
         std::move(viewProperties), true);
 
     const json unitAxis{{"type", "number"}, {"minimum", -1}, {"maximum", 1}};
+    const json flashlightMode{{"type", "string"}, {"enum", {"off", "pocket", "searchlight", "flood"}}};
     add("game_enter_surface",
         "Land in 3D surface mode at the selected Voronoi site, specified direction/coordinates, or camera center.",
         {{"direction", position},
@@ -130,7 +131,8 @@ json definitions() {
          {"altitudeMeters", {{"type", "number"}, {"minimum", 0}}},
          {"yawRadians", number},
          {"pitchRadians", number},
-         {"voxelGrid", boolean}},
+         {"voxelGrid", boolean},
+         {"flashlightMode", flashlightMode}},
         true);
     add("game_leave_surface", "Return from 3D surface mode cleanly to the orbital globe.");
     add("game_move_surface", "Move, fly, walk, jump, look, toggle 2:1 surface map, or teleport in 3D surface mode.",
@@ -150,7 +152,8 @@ json definitions() {
          {"teleportLatitudeDegrees", {{"type", "number"}, {"minimum", -90}, {"maximum", 90}}},
          {"teleportLongitudeDegrees", number},
          {"flatMap", boolean},
-         {"voxelGrid", boolean}},
+         {"voxelGrid", boolean},
+         {"flashlightMode", flashlightMode}},
         true);
 
     return {{"tools", std::move(tools)}};

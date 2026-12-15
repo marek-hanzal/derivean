@@ -83,10 +83,10 @@ button.bannerClose {
 #colors { gap: 0; margin: 6dp 0 4dp; }
 #colors div { flex: 1; height: 6dp; }
 #crosshair, #crosshair div { position: absolute; pointer-events: none; }
-#crosshair { left: 50%; top: 50%; width: 20dp; height: 20dp; margin-left: -10dp; margin-top: -10dp; }
-#crosshair div { background-color: #ffffff; border: 1dp #07121c; }
-#sightLeft, #sightRight { top: 8dp; width: 7dp; height: 4dp; }
-#sightTop, #sightBottom { left: 8dp; width: 4dp; height: 7dp; }
+#crosshair { left: 50%; top: 50%; width: 16dp; height: 16dp; margin-left: -8dp; margin-top: -8dp; }
+#crosshair div { background-color: #ffffffeb; border: 1dp #07121cc8; }
+#sightLeft, #sightRight { top: 6dp; width: 5dp; height: 4dp; }
+#sightTop, #sightBottom { left: 6dp; width: 4dp; height: 5dp; }
 #sightLeft { left: 0; }
 #sightRight { right: 0; }
 #sightTop { top: 0; }
@@ -108,9 +108,10 @@ button.bannerClose {
 }
 #mapStatus { max-width: 90%; }
 #localTerrainStatus, #mapStatus {
-    position: absolute; left: 22dp; bottom: 14dp; display: inline-block;
-    padding: 6dp 10dp; white-space: nowrap; background-color: #0c1118ed;
-    border-radius: 5dp; color: #e6edf2; pointer-events: none;
+    position: absolute; left: 16dp; bottom: 14dp; display: inline-block;
+    padding: 6dp 12dp; white-space: nowrap; font-size: 13dp;
+    background-color: #0b1118c8; border: 1dp #33435188;
+    border-radius: 6dp; color: #e6edf2; pointer-events: none;
 }
 #feedback {
     position: absolute; top: 66dp; left: 4%; width: 92%; max-width: 600dp; max-height: 52%; overflow-y: auto;
@@ -258,5 +259,20 @@ button.bannerClose {
 #launch { position: absolute; top: 44%; width: 100%; text-align: center; }
 #launchStatus { font-size: 28dp; margin-top: 12dp; }
 #launchTip { margin-top: 16dp; padding: 0 16dp; }
-#stage #storageNotice { display: none; }
-#stage #storageNotice.error { display: flex; position: absolute; left: 4%; top: 12dp; max-width: 92%; }
+#stage #storageNotice {
+    position: absolute; left: 50%; top: 14dp; width: 420dp; max-width: 90%;
+    margin-left: -210dp; z-index: 6;
+}
+#details.fullHeight, #guide.fullHeight { top: 0; bottom: 0; }
+#pauseMenu {
+    position: absolute; left: 50%; top: 50%; right: auto; bottom: auto;
+    width: 320dp; margin-left: -160dp; margin-top: -195dp;
+    padding: 24dp 26dp; text-align: center;
+    background-color: #111922f2; border: 1dp #2f4252; border-radius: 8dp;
+    z-index: 5;
+}
+#pauseTitle { font-size: 28dp; font-weight: bold; letter-spacing: -0.8dp; margin: 6dp 0 18dp; }
+#pauseActions button {
+    display: block; width: 100%; height: 40dp; line-height: 38dp;
+    margin-top: 8dp; font-size: 15dp;
+}

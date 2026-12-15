@@ -1,3 +1,4 @@
+// Cohesive PlanetControl 3D surface landing, map sync, and teleport operations (~275 lines).
 #include "camera/fn/CameraOperations.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "gravity/fn/Gravity.hpp"
@@ -140,6 +141,8 @@ PlanetControl::Result PlanetControl::enterLocalSurface(std::optional<world::Vect
 
     surface_.active = true;
     surface_.flatMap = false;
+    surface_.showVoxelGrid = true;
+    surface_.flashlightMode = render::world::SurfaceFlashlightMode::Off;
     surface_.relief = std::move(relief);
     surface_.explorer = placeSurfaceExplorer(landingDirection);
     if (yawRadians && std::isfinite(*yawRadians)) {
@@ -171,7 +174,7 @@ PlanetControl::Result PlanetControl::leaveLocalSurface() {
         const auto geographic =
             simulation::sphere::computeGeographicCoordinatesDegrees({direction.x, direction.y, direction.z});
         constexpr double radiansPerDegree = std::numbers::pi / 180.0;
-        view_.longitudeRadians = geographic.longitudeDegrees * radiansPerDegree;
+        view_.longitudeRadians = -geographic.longitudeDegrees * radiansPerDegree;
         view_.latitudeRadians = std::clamp(geographic.latitudeDegrees * radiansPerDegree, -1.54, 1.54);
         refreshSurfaceSelection(*status.snapshot);
     }
@@ -199,6 +202,7 @@ PlanetControl::Result PlanetControl::setSurfaceFlatMap(bool enabled) {
             view_.flatCenterLongitudeRadians = geographic.longitudeDegrees * radiansPerDegree;
             view_.flatCenterLatitudeRadians = geographic.latitudeDegrees * radiansPerDegree;
         }
+        view_ = engine::planetView::clampFlatMapView(view_, currentViewportAspectRatio());
     }
     ++surfaceRevision_;
     prepared_.reset();

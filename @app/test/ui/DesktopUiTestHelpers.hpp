@@ -52,30 +52,59 @@ struct ElementBounds {
     return {offset.x / density, offset.y / density, size.x / density, size.y / density};
 }
 
-inline void sendMouseMotion(ui::DiagnosticHud& desktop, float horizontal, float vertical) {
+inline void sendMouseMotion(ui::DiagnosticHud& desktop, float horizontal, float vertical, float relativeX = 0.0f,
+                            float relativeY = 0.0f) {
     SDL_Event event{};
     event.type = SDL_EVENT_MOUSE_MOTION;
     event.motion.x = horizontal;
     event.motion.y = vertical;
+    event.motion.xrel = relativeX;
+    event.motion.yrel = relativeY;
+    desktop.handleEvent(event);
+}
+
+inline void sendMouseWheel(ui::DiagnosticHud& desktop, float mouseX, float mouseY, float wheelY) {
+    SDL_Event event{};
+    event.type = SDL_EVENT_MOUSE_WHEEL;
+    event.wheel.mouse_x = mouseX;
+    event.wheel.mouse_y = mouseY;
+    event.wheel.y = wheelY;
+    event.wheel.direction = SDL_MOUSEWHEEL_NORMAL;
     desktop.handleEvent(event);
 }
 
 inline void sendMouseButton(ui::DiagnosticHud& desktop, Uint32 type, Uint8 button, float horizontal, float vertical,
-                            Uint8 clicks = 1U) {
+                            Uint8 clicks = 1U, std::uint64_t timestampNanoseconds = 0U) {
     SDL_Event event{};
     event.type = type;
     event.button.button = button;
     event.button.x = horizontal;
     event.button.y = vertical;
     event.button.clicks = clicks;
+    event.button.timestamp = timestampNanoseconds;
     desktop.handleEvent(event);
 }
 
-inline void sendKeyDown(ui::DiagnosticHud& desktop, SDL_Keycode key, SDL_Keymod modifiers = SDL_KMOD_NONE) {
+inline void sendKeyDown(ui::DiagnosticHud& desktop, SDL_Keycode key, SDL_Keymod modifiers = SDL_KMOD_NONE,
+                        SDL_Scancode scancode = SDL_SCANCODE_UNKNOWN, std::uint64_t timestampNanoseconds = 0U,
+                        bool repeat = false) {
     SDL_Event event{};
     event.type = SDL_EVENT_KEY_DOWN;
     event.key.key = key;
+    event.key.scancode = scancode;
     event.key.mod = modifiers;
+    event.key.timestamp = timestampNanoseconds;
+    event.key.repeat = repeat;
+    desktop.handleEvent(event);
+}
+
+inline void sendKeyUp(ui::DiagnosticHud& desktop, SDL_Keycode key, SDL_Scancode scancode = SDL_SCANCODE_UNKNOWN,
+                      std::uint64_t timestampNanoseconds = 0U) {
+    SDL_Event event{};
+    event.type = SDL_EVENT_KEY_UP;
+    event.key.key = key;
+    event.key.scancode = scancode;
+    event.key.timestamp = timestampNanoseconds;
     desktop.handleEvent(event);
 }
 
@@ -136,5 +165,6 @@ inline void replaceFieldText(ui::DiagnosticHud& desktop, const std::string& iden
 }
 
 [[nodiscard]] bool verifyDisabledStatesAndNotices(render::device::GraphicsDevice& graphicsDevice);
+[[nodiscard]] bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& graphicsDevice);
 
 } // namespace derivean::application::test
