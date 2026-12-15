@@ -22,11 +22,52 @@ auto projection(const engine::camera::FlightView& view) {
                     view.nearMeters, view.farMeters);
 }
 
+// Do not fill the gap between two crops. It can contain a native face that
+// occludes neither. Only the difference needs a separate depth and overlap proof.
+void requestDeparture(CoverageGrid& grid, std::size_t index, engine::camera::FlightViewport prior) {
+    const auto [left, top, width, height] = prior;
+    const auto right = left + width;
+    const auto bottom = top + height;
+    const auto current = grid.tiles.lower_bound(index);
+    const auto add = [&](std::uint32_t first, std::uint32_t upper, std::uint32_t last, std::uint32_t lower) {
+        if (first >= last || upper >= lower) {
+            return;
+        }
+        if (grid.tiles.size() >= grid.budget.maximumGridTiles) {
+            grid.plan.budgetExceeded = true;
+            grid.plan.budgetExcludedTiles.push_back(index);
+            return;
+        }
+        CoverageTile departed{};
+        departed.departed = true;
+        departed.footprint = {first, upper, last - first, lower - upper};
+        grid.tiles.emplace(index, std::move(departed));
+    };
+    if (current == grid.tiles.end() || current->first != index) {
+        add(left, top, right, bottom);
+    } else {
+        const auto& crop = current->second.footprint;
+        const auto first = std::max(left, crop.leftPixels);
+        const auto last = std::min(right, crop.leftPixels + crop.widthPixels);
+        const auto upper = std::max(top, crop.topPixels);
+        const auto lower = std::min(bottom, crop.topPixels + crop.heightPixels);
+        if (first >= last || upper >= lower) {
+            add(left, top, right, bottom);
+        } else {
+            if (first == left && last == right && upper == top && lower == bottom) {
+                return;
+            }
+            add(left, top, right, upper);
+            add(left, lower, right, bottom);
+            add(left, upper, first, lower);
+            add(last, upper, right, lower);
+        }
+    }
+    grid.plan.departedTiles.push_back(prior);
+}
+
 void addDepartures(CoverageGrid& grid, const FlightCoveragePlan* previous) {
     auto& plan = grid.plan;
-    for (auto& entry : grid.tiles) {
-        entry.second.footprint = entry.second.current;
-    }
     if (!previous || previous->view.revision.runIdentity != plan.view.revision.runIdentity ||
         previous->view.revision.revision > plan.view.revision.revision) {
         return;
@@ -46,11 +87,7 @@ void addDepartures(CoverageGrid& grid, const FlightCoveragePlan* previous) {
             height > std::min(edge - top % edge, viewport.heightPixels - top)) {
             continue;
         }
-        auto& tile = grid.tiles[top / edge * grid.columns + left / edge];
-        includeFootprint(tile.footprint, crop);
-        if (tile.footprint != tile.current) {
-            plan.departedTiles.push_back(crop);
-        }
+        requestDeparture(grid, top / edge * grid.columns + left / edge, crop);
     }
 }
 
@@ -68,7 +105,7 @@ void publish(CoverageGrid& grid) {
     std::uint32_t usedRows = 0;
     for (unsigned priority = 0; priority < 4; ++priority) {
         for (auto& [index, tile] : grid.tiles) {
-            const unsigned category = tile.narrow ? 0 : tile.small ? 1 : tile.current.widthPixels ? 2 : 3;
+            const unsigned category = tile.narrow ? 0 : tile.small ? 1 : tile.departed ? 3 : 2;
             if (priority != category || tile.regions.empty()) {
                 // A departed tile with no new matter is already clear in the base pass.
                 continue;
@@ -90,8 +127,8 @@ void publish(CoverageGrid& grid) {
             const auto atlasLeft = shelfUsed[height] * scale;
             const auto atlasTop = shelfTop[height] * scale;
             shelfUsed[height] += width;
-            if (tile.current.widthPixels) {
-                plan.currentTiles.push_back(tile.current);
+            if (!tile.departed) {
+                plan.currentTiles.push_back(tile.footprint);
             }
             std::ranges::sort(tile.regions);
             plan.rectangles.push_back({{viewport.leftPixels + left, viewport.topPixels + top, width, height},
