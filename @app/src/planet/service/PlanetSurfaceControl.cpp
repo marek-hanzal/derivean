@@ -1,0 +1,266 @@
+#include "camera/fn/CameraOperations.hpp"
+#include "geography/fn/GeographicCoordinates.hpp"
+#include "gravity/fn/Gravity.hpp"
+#include "matter/fn/MaterialFields.hpp"
+#include "planet/fn/BuildSurfacePlayerMarker.hpp"
+#include "planet/service/PlanetControl.hpp"
+#include "surface-chart/fn/TerrainChart.hpp"
+#include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
+#include "surface-destination/fn/SurfaceDestination.hpp"
+#include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-player-collision/service/SurfacePlayerCollision.hpp"
+#include "surface-relief/fn/PrepareSurfaceRelief.hpp"
+#include "world-vector/fn/Vector3DoubleOperations.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <glm/geometric.hpp>
+#include <numbers>
+
+namespace derivean::application {
+namespace {
+
+using namespace engine::surfaceExplorer;
+
+[[nodiscard]] double resolveLocalGravity(const engine::planetRun::Snapshot& snapshot,
+                                         const world::Vector3Double& positionMeters) noexcept {
+    if (snapshot.mechanics.field) {
+        if (const auto sample = simulation::gravity::gravityAt(snapshot.mechanics.field, positionMeters); sample) {
+            const double magnitude = world::computeVectorLength(sample->accelerationMetersPerSecondSquared);
+            if (std::isfinite(magnitude) && magnitude > 0.05) {
+                return magnitude;
+            }
+        }
+    }
+    return 9.81;
+}
+
+} // namespace
+
+PlanetControl::~PlanetControl() = default;
+
+void PlanetControl::resetSurfaceState() {
+    surface_ = {};
+    if (surfaceCollision_) {
+        surfaceCollision_->invalidateTerrain();
+    }
+    lastVisibleChunkCount_ = 0U;
+    lastMixedChunkCount_ = 0U;
+    lastWallCount_ = 0U;
+    ++surfaceRevision_;
+}
+
+void PlanetControl::synchronizeSurfaceWithSnapshot(const engine::planetRun::Snapshot& snapshot) {
+    if (!surface_.active) {
+        return;
+    }
+    const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;
+    auto nextRelief = prepareSurfaceRelief(snapshot, surface_.relief);
+    if (nextRelief && nextRelief != surface_.relief) {
+        if (surface_.relief) {
+            reconcileSurfaceSupport(surface_.explorer, radiusMeters, *surface_.relief, *nextRelief);
+        } else {
+            settleSurfaceLanding(surface_.explorer, radiusMeters, *nextRelief);
+        }
+        surface_.relief = std::move(nextRelief);
+        if (surfaceCollision_) {
+            surfaceCollision_->invalidateTerrain();
+        }
+    }
+    surface_.groundElevationMeters =
+        readSurfaceExplorerGroundElevationMeters(surface_.explorer, radiusMeters, surface_.relief.get());
+    updateSurfaceChunkStream(surface_.chunkStream, surface_.explorer.chartMeters, surface_.explorer.altitudeMeters);
+    surface_.playerMarker = buildSurfacePlayerMarker(surface_.explorer, radiusMeters);
+    const auto direction = surfaceExplorerDirection(surface_.explorer, radiusMeters);
+    const double playerRadius = radiusMeters + surface_.groundElevationMeters + surface_.explorer.altitudeMeters;
+    surface_.localGravityMetersPerSecondSquared = resolveLocalGravity(
+        snapshot, {direction.x * playerRadius, direction.y * playerRadius, direction.z * playerRadius});
+    surface_.surfaceRevision = surfaceRevision_;
+}
+
+void PlanetControl::refreshSurfaceSelection(const engine::planetRun::Snapshot& snapshot) {
+    if (!snapshot.sample || !snapshot.sample->matter) {
+        return;
+    }
+    const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;
+    const auto direction = surfaceExplorerDirection(surface_.explorer, radiusMeters);
+    const world::Vector3Double unitDirection{direction.x, direction.y, direction.z};
+    const auto query = world::querySurfaceAtDirection(*snapshot.sample->matter, unitDirection);
+    // Offset 0.5 m inward from the exact outer radius so IEEE-754 rounding never classifies the surface as vacuum.
+    const double sampleRadius = std::max(0.0, query.surfaceRadiusMeters - 0.5);
+    view_.selection = engine::planetView::Selection{
+        .positionMeters = world::scaleVector(query.unitDirection, sampleRadius),
+        .surfaceDirectionUnit = query.unitDirection,
+        .columnIndex = query.columnIndex,
+        .depthMeters = 0.0,
+    };
+}
+
+PlanetControl::Result PlanetControl::enterLocalSurface(std::optional<world::Vector3Double> targetDirection,
+                                                       bool startFlying, double startAltitudeMeters,
+                                                       std::optional<double> yawRadians,
+                                                       std::optional<double> pitchRadians) {
+    const auto status = read();
+    if (!status.snapshot || !status.snapshot->sample || !status.snapshot->sample->matter) {
+        return std::unexpected("No planet available to land on.");
+    }
+    if (!std::isfinite(startAltitudeMeters) || startAltitudeMeters < 0.0) {
+        return std::unexpected("Surface altitude must be finite and nonnegative.");
+    }
+
+    const auto& snapshot = *status.snapshot;
+    const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;
+    glm::dvec3 landingDirection{0.0, 0.0, 1.0};
+    if (targetDirection) {
+        const double length = world::computeVectorLength(*targetDirection);
+        if (!std::isfinite(length) || length <= 0.0) {
+            return std::unexpected("Landing direction must be a nonzero finite vector.");
+        }
+        landingDirection = glm::normalize(
+            glm::dvec3{targetDirection->coordinateX, targetDirection->coordinateY, targetDirection->coordinateZ});
+    } else if (view_.selection) {
+        const auto& unit = view_.selection->surfaceDirectionUnit;
+        landingDirection = glm::normalize(glm::dvec3{unit.coordinateX, unit.coordinateY, unit.coordinateZ});
+    } else {
+        const auto cameraPosition =
+            engine::camera::computeActiveCameraPosition(engine::planetView::toCameraState(view_));
+        landingDirection = glm::normalize(glm::dvec3(cameraPosition));
+    }
+
+    auto relief = prepareSurfaceRelief(snapshot, surface_.relief);
+    if (!relief) {
+        return std::unexpected("Could not prepare Voronoi surface relief.");
+    }
+    if (!surfaceCollision_) {
+        surfaceCollision_ = std::make_unique<SurfacePlayerCollision>();
+    } else {
+        surfaceCollision_->invalidateTerrain();
+    }
+
+    surface_.active = true;
+    surface_.flatMap = false;
+    surface_.relief = std::move(relief);
+    surface_.explorer = placeSurfaceExplorer(landingDirection);
+    if (yawRadians && std::isfinite(*yawRadians)) {
+        surface_.explorer.yawRadians = *yawRadians;
+    }
+    if (pitchRadians && std::isfinite(*pitchRadians)) {
+        constexpr double pitchLimitRadians = 89.0 * std::numbers::pi / 180.0;
+        surface_.explorer.pitchRadians = std::clamp(*pitchRadians, -pitchLimitRadians, pitchLimitRadians);
+    }
+    settleSurfaceLanding(surface_.explorer, radiusMeters, *surface_.relief);
+    surface_.explorer.flying = startFlying || startAltitudeMeters > 0.0;
+    surface_.explorer.altitudeMeters = std::min(startAltitudeMeters, maximumSurfaceAltitudeMeters);
+    surface_.chunkStream = {};
+    ++surfaceRevision_;
+    synchronizeSurfaceWithSnapshot(snapshot);
+    refreshSurfaceSelection(snapshot);
+    prepared_.reset();
+    return {};
+}
+
+PlanetControl::Result PlanetControl::leaveLocalSurface() {
+    if (!surface_.active) {
+        return {};
+    }
+    const auto status = read();
+    if (status.snapshot) {
+        const double radiusMeters = status.snapshot->reference.meanSurfaceRadiusMeters;
+        const auto direction = surfaceExplorerDirection(surface_.explorer, radiusMeters);
+        const auto geographic =
+            simulation::sphere::computeGeographicCoordinatesDegrees({direction.x, direction.y, direction.z});
+        constexpr double radiansPerDegree = std::numbers::pi / 180.0;
+        view_.longitudeRadians = geographic.longitudeDegrees * radiansPerDegree;
+        view_.latitudeRadians = std::clamp(geographic.latitudeDegrees * radiansPerDegree, -1.54, 1.54);
+        refreshSurfaceSelection(*status.snapshot);
+    }
+    view_.flatMap = false;
+    surface_.active = false;
+    surface_.flatMap = false;
+    ++surfaceRevision_;
+    prepared_.reset();
+    return {};
+}
+
+PlanetControl::Result PlanetControl::setSurfaceFlatMap(bool enabled) {
+    if (!surface_.active) {
+        return setFlatMap(enabled);
+    }
+    surface_.flatMap = enabled;
+    if (enabled) {
+        const auto status = read();
+        if (status.snapshot) {
+            const auto direction =
+                surfaceExplorerDirection(surface_.explorer, status.snapshot->reference.meanSurfaceRadiusMeters);
+            const auto geographic =
+                simulation::sphere::computeGeographicCoordinatesDegrees({direction.x, direction.y, direction.z});
+            constexpr double radiansPerDegree = std::numbers::pi / 180.0;
+            view_.flatCenterLongitudeRadians = geographic.longitudeDegrees * radiansPerDegree;
+            view_.flatCenterLatitudeRadians = geographic.latitudeDegrees * radiansPerDegree;
+        }
+    }
+    ++surfaceRevision_;
+    prepared_.reset();
+    return {};
+}
+
+PlanetControl::Result PlanetControl::toggleSurfaceFlatMap() {
+    return setSurfaceFlatMap(!surface_.flatMap);
+}
+
+PlanetControl::Result PlanetControl::teleportSurface(world::Vector3Double unitDirection) {
+    const auto status = read();
+    if (!status.snapshot || !surface_.active) {
+        return std::unexpected("Enter 3D surface mode before teleporting.");
+    }
+    const double length = world::computeVectorLength(unitDirection);
+    if (!std::isfinite(length) || length <= 0.0) {
+        return std::unexpected("Teleport direction must be finite and nonzero.");
+    }
+    const glm::dvec3 normalized{unitDirection.coordinateX / length, unitDirection.coordinateY / length,
+                                unitDirection.coordinateZ / length};
+    const double radiusMeters = status.snapshot->reference.meanSurfaceRadiusMeters;
+    const double preservedAltitude = surface_.explorer.flying ? surface_.explorer.altitudeMeters : 0.0;
+    surface_.explorer = relocateSurfaceExplorer(surface_.explorer, normalized, radiusMeters);
+    if (surface_.relief) {
+        settleSurfaceLanding(surface_.explorer, radiusMeters, *surface_.relief);
+    }
+    surface_.explorer.altitudeMeters = std::min(preservedAltitude, maximumSurfaceAltitudeMeters);
+    surface_.flatMap = false;
+    surface_.chunkStream = {};
+    if (surfaceCollision_) {
+        surfaceCollision_->invalidateTerrain();
+    }
+    ++surfaceRevision_;
+    synchronizeSurfaceWithSnapshot(*status.snapshot);
+    refreshSurfaceSelection(*status.snapshot);
+    prepared_.reset();
+    return {};
+}
+
+PlanetControl::Result PlanetControl::teleportSurfacePixel(double horizontal, double vertical) {
+    if (!surface_.active || !surface_.flatMap) {
+        return pickPixel(horizontal, vertical);
+    }
+    const auto status = read();
+    const auto* frame = presented() ? presented() : prepared_.get();
+    if (!status.snapshot || !frame || frame->viewport.w <= 0 || frame->viewport.h <= 0) {
+        return std::unexpected("No flat map on screen.");
+    }
+    const double normalizedX = (horizontal - static_cast<double>(frame->viewport.x)) / frame->viewport.w;
+    const double normalizedY = (vertical - static_cast<double>(frame->viewport.y)) / frame->viewport.h;
+    if (!(normalizedX >= 0.0 && normalizedX <= 1.0 && normalizedY >= 0.0 && normalizedY <= 1.0)) {
+        return std::unexpected("The pixel is outside the flat map viewport.");
+    }
+    auto mapView = view_;
+    mapView.flatMap = true;
+    auto picked =
+        engine::planetView::pickScreen(*status.snapshot, mapView, frame->aspectRatio, normalizedX, normalizedY);
+    if (!picked) {
+        return std::unexpected(std::move(picked.error()));
+    }
+    return teleportSurface(picked->surfaceDirectionUnit);
+}
+
+} // namespace derivean::application

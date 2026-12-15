@@ -31,6 +31,9 @@ NATIVE_TOOLS = {
     "game_advance_day_time",
     "game_set_view",
     "game_query",
+    "game_enter_surface",
+    "game_leave_surface",
+    "game_move_surface",
 }
 # Use a 10 s interval for the socket checks with fast subdivision level 1 (42 Voronoi columns).
 START = {"seed": "0", "surfaceRefinements": 1, "stepCount": "14415511680000000", "targetStep": "0"}
@@ -196,6 +199,18 @@ def verify_active_run(client, previous_run):
     client.call("game_pause")
     final = paused(client, run)
     assert final["targetStep"] == MAXIMUM and int(final["step"]) >= int(stopped["step"]), final
+
+    # Verify 3D surface landing, walking/flying movement, 2:1 flat map toggle, and orbital return via MCP.
+    entered = client.call("game_enter_surface", {"flying": False, "yawRadians": 0.5, "pitchRadians": -0.1})
+    assert entered["surface"]["active"] is True and entered["surface"]["flying"] is False, entered["surface"]
+    assert entered["surface"]["streamedChunkCount"] > 50, entered["surface"]
+    moved = client.call("game_move_surface", {"forward": 1.0, "durationSeconds": 0.5, "voxelGrid": True})
+    assert moved["surface"]["active"] is True and moved["surface"]["voxelGrid"] is True, moved["surface"]
+    assert moved["surface"]["altitudeMeters"] < 0.25, moved["surface"]
+    flat = client.call("game_move_surface", {"flatMap": True})
+    assert flat["surface"]["flatMap"] is True, flat["surface"]
+    left = client.call("game_leave_surface")
+    assert left["surface"]["active"] is False and left["surface"]["flatMap"] is False, left["surface"]
 
 
 def verify_precision(binary):

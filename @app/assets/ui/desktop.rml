@@ -29,8 +29,14 @@
             <button id="daylight" class="quiet">Daylight</button>
             <button id="flatMap" class="quiet">Flat map [Tab]</button>
             <button id="grid" class="quiet">Grid [G]</button>
-            <button id="localTerrain" class="quiet">Surface [V]</button>
+            <button id="flightMode" class="quiet">Walk [F]</button>
+            <button id="localTerrain" class="quiet">Land [L]</button>
         </div>
+        <div id="crosshair">
+            <div id="sightLeft"></div><div id="sightRight"></div>
+            <div id="sightTop"></div><div id="sightBottom"></div>
+        </div>
+        <div id="localTerrainStatus" class="number"></div>
         <div id="legend">
             <div id="legendTitle" class="caption"></div>
             <div id="layerValue" class="number"></div>
@@ -174,14 +180,28 @@
         <div class="group">
             <div class="eyebrow">ORBITAL VIEW</div>
             <div class="split"><div>Select a Voronoi column</div><span>Click</span></div>
+            <div class="split"><div>Land on 3D surface</div><span>L / V</span></div>
             <div class="split"><div>Rotate globe / pan map</div><span>Drag / Arrows</span></div>
             <div class="split"><div>Zoom</div><span>Wheel / + −</span></div>
             <div class="split"><div>Toggle 2:1 flat map</div><span>Tab</span></div>
             <div class="split"><div>Toggle Voronoi grid</div><span>G</span></div>
-            <div class="split"><div>Next diagnostic layer</div><span>L</span></div>
+            <div class="split"><div>Next diagnostic layer</div><span>M</span></div>
             <div class="split"><div>Toggle daylight</div><span>D</span></div>
             <div class="split"><div>Reset camera</div><span>R</span></div>
             <div class="split"><div>Inspector</div><span>I</span></div>
+        </div>
+        <div class="group">
+            <div class="eyebrow">3D SURFACE</div>
+            <div class="split"><div>Mouse look</div><span>Click lock / Right-drag</span></div>
+            <div class="split"><div>Walk / fly</div><span>W A S D</span></div>
+            <div class="split"><div>Sprint / boost</div><span>Shift</span></div>
+            <div class="split"><div>Jump / ascend</div><span>Space / E</span></div>
+            <div class="split"><div>Descend (fly)</div><span>Ctrl / Q / C</span></div>
+            <div class="split"><div>Toggle Walk / Fly</div><span>F / 2×Space</span></div>
+            <div class="split"><div>Adjust flight speed</div><span>Wheel / [ ]</span></div>
+            <div class="split"><div>Voxel grid overlay</div><span>G</span></div>
+            <div class="split"><div>2:1 map / teleport</div><span>Tab + Click</span></div>
+            <div class="split"><div>Unlock / Return to orbit</div><span>Esc</span></div>
         </div>
         <div class="group">
             <div class="eyebrow">PLANET &amp; TIME</div>

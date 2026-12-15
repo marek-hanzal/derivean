@@ -1,0 +1,29 @@
+#pragma once
+
+#include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"
+#include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
+#include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-location-marker/schema/SurfaceLocationMarker.hpp"
+#include "surface-relief/schema/SurfaceRelief.hpp"
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+
+namespace derivean::application {
+
+struct PlanetSurfaceFrame {
+    bool active = false;
+    bool flatMap = false;
+    bool showVoxelGrid = false;
+    double cruiseMetersPerSecond = engine::surfaceExplorer::flightMetersPerSecond;
+    double groundElevationMeters = 0.0;
+    double localGravityMetersPerSecondSquared = 9.81;
+    std::uint64_t surfaceRevision = 0U;
+    engine::surfaceExplorer::SurfaceExplorer explorer{};
+    engine::surfaceExplorer::SurfaceChunkStream chunkStream{};
+    std::shared_ptr<const engine::surfaceExplorer::SurfaceRelief> relief;
+    std::optional<render::world::SurfaceLocationMarker> playerMarker{};
+};
+
+} // namespace derivean::application

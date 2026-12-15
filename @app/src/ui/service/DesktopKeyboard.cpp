@@ -1,12 +1,77 @@
+// Cohesive DiagnosticHud keyboard router (~253 lines): owns surface exploration shortcuts (walk/fly, speed, grid,
+// map) and orbital globe/HUD keyboard navigation.
 #include "input/keyboard/fn/DesktopKeys.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <RmlUi/Core/Element.h>
+#include <limits>
 #include <numbers>
 
 namespace derivean::application::ui {
+
+void DiagnosticHud::handleSurfaceKeyboard(const SDL_KeyboardEvent& event) {
+    if (!planet_) {
+        return;
+    }
+    const SDL_Keycode key = event.key;
+    constexpr double arrowTurnRadians = 0.08;
+    if (key == SDLK_SPACE) {
+        if (event.repeat) {
+            return;
+        }
+        constexpr std::uint64_t doublePressWindowNanoseconds = 300'000'000U;
+        const std::uint64_t now = event.timestamp == 0U ? SDL_GetTicksNS() : event.timestamp;
+        if (lastSurfaceSpaceNanoseconds_ > 0U && now >= lastSurfaceSpaceNanoseconds_ &&
+            now - lastSurfaceSpaceNanoseconds_ <= doublePressWindowNanoseconds) {
+            static_cast<void>(planet_->toggleSurfaceFlight());
+            lastSurfaceSpaceNanoseconds_ = 0U;
+            pendingSurfaceJump_ = false;
+        } else {
+            lastSurfaceSpaceNanoseconds_ = now;
+            if (!planet_->surfaceState().explorer.flying) {
+                pendingSurfaceJump_ = true;
+            }
+        }
+        return;
+    }
+    if (event.repeat && key != SDLK_LEFT && key != SDLK_RIGHT && key != SDLK_UP && key != SDLK_DOWN &&
+        key != SDLK_LEFTBRACKET && key != SDLK_RIGHTBRACKET) {
+        return;
+    }
+    switch (key) {
+    case SDLK_F:
+        static_cast<void>(planet_->toggleSurfaceFlight());
+        break;
+    case SDLK_G:
+        activate("grid");
+        break;
+    case SDLK_D:
+        activate("daylight");
+        break;
+    case SDLK_LEFTBRACKET:
+        static_cast<void>(planet_->adjustSurfaceCruiseSpeed(-1.0));
+        break;
+    case SDLK_RIGHTBRACKET:
+        static_cast<void>(planet_->adjustSurfaceCruiseSpeed(1.0));
+        break;
+    case SDLK_LEFT:
+        static_cast<void>(planet_->turnSurface(-arrowTurnRadians, 0.0));
+        break;
+    case SDLK_RIGHT:
+        static_cast<void>(planet_->turnSurface(arrowTurnRadians, 0.0));
+        break;
+    case SDLK_UP:
+        static_cast<void>(planet_->turnSurface(0.0, arrowTurnRadians));
+        break;
+    case SDLK_DOWN:
+        static_cast<void>(planet_->turnSurface(0.0, -arrowTurnRadians));
+        break;
+    default:
+        break;
+    }
+}
 
 void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
     if (!interactive_ || !context_ || !document_) {
@@ -20,7 +85,9 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
         if (event.repeat) {
             return;
         }
-        if (helpVisible_) {
+        if (surfaceLookCaptured_) {
+            releaseSurfacePointerLock();
+        } else if (helpVisible_) {
             showHelp(false);
         } else if (setupVisible_) {
             if (displayedRun_ != 0U) {
@@ -33,6 +100,10 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
             }
         } else if (inField) {
             document_->Focus();
+        } else if (surfaceFlatMap_ && planet_) {
+            static_cast<void>(planet_->setSurfaceFlatMap(false));
+        } else if (surfaceModeActive_ && planet_) {
+            static_cast<void>(planet_->leaveLocalSurface());
         } else if (inspectorVisible()) {
             showInspector(false);
         } else {
@@ -45,6 +116,7 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
             return;
         }
         if (!inField && !setupVisible_ && !helpVisible_ && globeAvailable_) {
+            releaseSurfacePointerLock();
             activate("flatMap");
         } else {
             context_->ProcessKeyDown(Rml::Input::KI_TAB, input::modifiers(event.mod));
@@ -74,11 +146,11 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
         }
         return;
     }
-    if (event.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI | SDL_KMOD_ALT)) {
+    if (event.mod & (SDL_KMOD_GUI | SDL_KMOD_ALT)) {
         return;
     }
     if (key == SDLK_F5 || key == SDLK_F9) {
-        if (!event.repeat) {
+        if (!event.repeat && !(event.mod & SDL_KMOD_CTRL)) {
             activate(key == SDLK_F5 ? "savePlanet" : "loadPlanet");
         }
         return;
@@ -102,6 +174,13 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
         return;
     }
     if (setupVisible_ || helpVisible_ || !planet_) {
+        return;
+    }
+    if (surfaceModeActive_ && !surfaceFlatMap_) {
+        handleSurfaceKeyboard(event);
+        return;
+    }
+    if (event.mod & SDL_KMOD_CTRL) {
         return;
     }
 
@@ -132,7 +211,7 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
     case SDLK_G:
         activate("grid");
         break;
-    case SDLK_L:
+    case SDLK_M:
         activate("nextLayer");
         break;
     case SDLK_R:
@@ -141,6 +220,7 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
     case SDLK_D:
         activate("daylight");
         break;
+    case SDLK_L:
     case SDLK_V:
         activate("localTerrain");
         break;

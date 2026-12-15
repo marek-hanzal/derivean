@@ -1,9 +1,6 @@
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 
-#include "matter/fn/ColumnGeometry.hpp"
-#include "matter/fn/MaterialFields.hpp"
-#include "thermodynamics/constant/ComponentKeys.hpp"
-#include "world-vector/fn/Vector3DoubleOperations.hpp"
+#include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
 
 #include <algorithm>
 #include <array>
@@ -79,40 +76,16 @@ constexpr ColorStops liquidPalette{{
     return layer;
 }
 
-// Physically inspired matte geological diffuse albedo in linear sRGB (strictly non-specular).
-[[nodiscard]] glm::vec3 computeMatteSurfaceAlbedo(double ironFraction, double liquidFraction,
-                                                  double temperatureKelvin) noexcept {
-    // Basaltic/olivine mafic silicate rock vs darker iron-bearing metallic-charcoal crust.
-    const glm::vec3 silicateRockAlbedo{0.165f, 0.142f, 0.118f};
-    const glm::vec3 ironRichRockAlbedo{0.072f, 0.076f, 0.086f};
-    const glm::vec3 moltenBasaltAlbedo{0.052f, 0.042f, 0.038f};
-
-    const float ironWeight = static_cast<float>(std::clamp(ironFraction * 3.5, 0.0, 1.0));
-    const glm::vec3 solidAlbedo = glm::mix(silicateRockAlbedo, ironRichRockAlbedo, ironWeight);
-
-    // Hotter cooling crust darkens slightly toward fresh dark basaltic scoria before melting.
-    const float crustDarkening = static_cast<float>(std::clamp((temperatureKelvin - 850.0) / 700.0, 0.0, 1.0));
-    const glm::vec3 cooledToHotRock = glm::mix(solidAlbedo, solidAlbedo * 0.62f, crustDarkening);
-
-    const float meltWeight = static_cast<float>(std::clamp(liquidFraction, 0.0, 1.0));
-    return glm::mix(cooledToHotRock, moltenBasaltAlbedo, meltWeight);
-}
-
 } // namespace
 
 std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::planetRun::Snapshot& snapshot) {
-    if (!snapshot.sample || !snapshot.sample->matter || !snapshot.sample->matter->fields ||
-        !snapshot.sample->matter->grid) {
+    if (!engine::surfaceExplorer::hasValidSurfaceSnapshot(snapshot)) {
         return nullptr;
     }
     const auto& matter = *snapshot.sample->matter;
     const auto& fields = *matter.fields;
     const auto& grid = *matter.grid;
     const std::uint32_t columnCount = grid.totalCellCount;
-    const std::uint32_t radialLayerCount = fields.radialLayerCount;
-    if (columnCount == 0U || radialLayerCount == 0U) {
-        return nullptr;
-    }
 
     auto surfaceMap = std::make_shared<PlanetSurfaceMap>();
     surfaceMap->grid = matter.grid;
@@ -132,37 +105,18 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
     double solidAngleSum = 0.0;
 
     for (std::uint32_t column = 0U; column < columnCount; ++column) {
-        const std::uint32_t topCell = derivean::world::surfaceCellIndex(column, radialLayerCount);
-        const auto& state = snapshot.material.at(topCell);
-        const double cellMass = derivean::world::cellMassKilograms(fields, topCell);
-
-        double ironMass = 0.0;
-        double liquidMass = 0.0;
-        for (const auto& phase : state.components) {
-            if (phase.component == simulation::thermodynamics::ironComponent) {
-                ironMass += phase.solidMassKilograms + phase.liquidMassKilograms;
-            }
-            liquidMass += phase.liquidMassKilograms;
-        }
-        const double ironFraction = cellMass > 0.0 ? std::clamp(ironMass / cellMass, 0.0, 1.0) : 0.0;
-        const double liquidFraction = cellMass > 0.0 ? std::clamp(liquidMass / cellMass, 0.0, 1.0) : 0.0;
-
-        temperatures[column] = state.temperatureKelvin;
-        ironFractions[column] = ironFraction;
-        pressuresGpa[column] = state.pressurePascals * 1.0e-9;
-        densities[column] = state.densityKilogramsPerCubicMeter;
-        liquidFractions[column] = liquidFraction;
-        if (topCell < snapshot.mechanics.volumes.size()) {
-            gravities[column] = derivean::world::computeVectorLength(
-                snapshot.mechanics.volumes[topCell].meanAccelerationMetersPerSecondSquared);
-        }
-
-        const glm::vec3 albedo = computeMatteSurfaceAlbedo(ironFraction, liquidFraction, state.temperatureKelvin);
+        const auto properties = engine::surfaceExplorer::readSurfaceColumnProperties(snapshot, column);
+        temperatures[column] = properties.temperatureKelvin;
+        ironFractions[column] = properties.ironFraction;
+        pressuresGpa[column] = properties.pressureGigapascals;
+        densities[column] = properties.densityKilogramsPerCubicMeter;
+        liquidFractions[column] = properties.liquidFraction;
+        gravities[column] = properties.gravityMetersPerSecondSquared;
         surfaceMap->naturalAlbedoAndTemperature[column] =
-            glm::vec4{albedo, static_cast<float>(state.temperatureKelvin)};
+            glm::vec4{properties.matteAlbedoRgb, static_cast<float>(properties.temperatureKelvin)};
 
         const double solidAngle = grid.cellSolidAnglesSteradians[column];
-        weightedTemperatureSum += state.temperatureKelvin * solidAngle;
+        weightedTemperatureSum += properties.temperatureKelvin * solidAngle;
         solidAngleSum += solidAngle;
     }
 

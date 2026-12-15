@@ -5,6 +5,7 @@
 #include "mcp/constant/PlanetLayers.hpp"
 #include "mcp/fn/DescribePlanetBoundary.hpp"
 #include "mcp/fn/DescribeReading.hpp"
+#include "mcp/fn/SurfaceMcpTools.hpp"
 #include "mcp/schema/McpTools.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "planet/service/PlanetControl.hpp"
@@ -158,6 +159,9 @@ nlohmann::json describePlanetState(const McpTools& tools) {
     auto data = describePlanet(status.run, tools.planet.view());
     data["headless"] = tools.headless;
     data["inspectorVisible"] = tools.planet.inspectorVisible();
+    if (status.run.snapshot) {
+        data["surface"] = describeSurfaceStateMcp(tools.planet, status.run.snapshot);
+    }
     if (status.operation) {
         data["storage"] = describeStorage(*status.operation);
     }

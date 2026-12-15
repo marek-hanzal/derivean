@@ -15,7 +15,9 @@ bool ensureSceneRenderResources(render::device::GraphicsDevice& graphicsDevice, 
     if (scene.renderResourcesInitialized) {
         return true;
     }
-    if (!scene.skyTextures.initialize(graphicsDevice) || !scene.globeBuffers.initialize(graphicsDevice)) {
+    if (!scene.skyTextures.initialize(graphicsDevice) || !scene.globeBuffers.initialize(graphicsDevice) ||
+        !scene.surfaceRenderer.initialize(graphicsDevice)) {
+        scene.releaseRenderResources();
         return false;
     }
     scene.renderResourcesInitialized = true;
@@ -66,16 +68,45 @@ bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCom
 
     const auto& frame = *scene.prepared;
     const bool drawPlanetGlobe = planetVisible && frame.surfaceMap != nullptr;
-    const auto cameraState = engine::planetView::toCameraState(frame.view);
-    const auto overlayMode = engine::planetView::toOverlayMode(frame.view.layer);
+    if (drawPlanetGlobe && frame.surface.active && !frame.surface.flatMap) {
+        SDL_GPUTexture* depthTarget = graphicsDevice.prepareDepthTarget(width, height);
+        if (depthTarget == nullptr) {
+            return false;
+        }
+        const render::world::PlanetSurfaceDrawOptions options{
+            .showVoxelGrid = frame.surface.showVoxelGrid,
+            .unlitDaylightOverride = !frame.view.daylight,
+            .surfaceAtmosphericPressureScale = static_cast<float>(frame.surfaceMap->surfaceAtmosphericPressureScale),
+            .atmosphericScaleHeightMeters = static_cast<float>(frame.surfaceMap->atmosphericScaleHeightMeters),
+            .viewport = frame.viewport,
+        };
+        const bool drawn = scene.surfaceRenderer.draw(
+            commands, screen, depthTarget, scene.skyTextures, frame.surface.explorer, frame.surface.chunkStream,
+            frame.surfaceMap->meanSurfaceRadiusMeters, static_cast<float>(frame.aspectRatio), frame.spaceSky,
+            frame.surface.relief.get(), options);
+        if (drawn) {
+            scene.planet.recordSurfaceRenderStats(scene.surfaceRenderer.visibleChunkCount(),
+                                                  scene.surfaceRenderer.mixedChunkCount(),
+                                                  scene.surfaceRenderer.wallCount());
+        }
+        return drawn;
+    }
+
+    auto effectiveView = frame.view;
+    if (drawPlanetGlobe && frame.surface.active && frame.surface.flatMap) {
+        effectiveView.flatMap = true;
+    }
+    const auto cameraState = engine::planetView::toCameraState(effectiveView);
+    const auto overlayMode = engine::planetView::toOverlayMode(effectiveView.layer);
     const float meanTemperature =
         drawPlanetGlobe ? static_cast<float>(frame.surfaceMap->meanSurfaceTemperatureKelvin) : 0.0f;
+    const auto marker = (drawPlanetGlobe && frame.surface.active) ? frame.surface.playerMarker : std::nullopt;
 
     if (drawPlanetGlobe) {
         return render::world::drawThermalGlobe(commands, screen, pipeline, scene.skyTextures, scene.globeBuffers,
                                                cameraState, static_cast<float>(frame.aspectRatio), meanTemperature,
-                                               1.0f, frame.spaceSky, std::nullopt, frame.surfaceMap.get(), overlayMode,
-                                               frame.view.showGrid, false, false, frame.viewport);
+                                               1.0f, frame.spaceSky, marker, frame.surfaceMap.get(), overlayMode,
+                                               effectiveView.showGrid, false, false, frame.viewport);
     }
 
     // Welcome/setup screen: render full Space Sky (stars, Milky Way, Sun, PSI corona, Moon) behind HUD.

@@ -40,6 +40,7 @@ static int runApplication(int argumentCount, char** argumentValues) {
 #endif
         return runDesktop(nullptr, inspect, &connection);
     }
+    SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "[application] SDL_Init failed: %s\n", SDL_GetError());
         return 1;
@@ -51,6 +52,7 @@ static int runApplication(int argumentCount, char** argumentValues) {
         std::fprintf(stderr, "[application] Window creation failed: %s\n", SDL_GetError());
         return 1;
     }
+    SDL_RaiseWindow(window.get());
     return runDesktop(window.get(), inspect, localControl ? &connection : nullptr);
 }
 

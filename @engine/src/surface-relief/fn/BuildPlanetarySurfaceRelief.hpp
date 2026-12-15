@@ -1,0 +1,123 @@
+#pragma once
+
+#include "surface-relief/constant/SurfaceVoxelHeight.hpp"
+#include "surface-relief/fn/SurfaceVoxelColumn.hpp"
+#include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <glm/vec3.hpp>
+#include <limits>
+#include <span>
+#include <utility>
+
+namespace derivean::engine::surfaceExplorer {
+
+inline constexpr glm::vec3 defaultMatteSurfaceAlbedoRgb{0.14f, 0.125f, 0.105f};
+
+[[nodiscard]] inline bool hasValidPlanetarySurfaceRelief(const PlanetarySurfaceRelief& relief) noexcept {
+    return relief.grid != nullptr && relief.grid->totalCellCount > 0U &&
+           relief.cellColumns.size() == relief.grid->totalCellCount &&
+           relief.cellElevationsMeters.size() == relief.grid->totalCellCount;
+}
+
+[[nodiscard]] inline SurfaceVoxelColumn makeSurfaceVoxelColumn(double elevationMeters) noexcept {
+    if (!std::isfinite(elevationMeters)) {
+        return {};
+    }
+    const double scaledLayers = elevationMeters * surfaceVoxelLayersPerMeter;
+    const double clampedLayers = std::clamp(scaledLayers, static_cast<double>(std::numeric_limits<std::int32_t>::min()),
+                                            static_cast<double>(std::numeric_limits<std::int32_t>::max()));
+    return SurfaceVoxelColumn{
+        .topLayer = static_cast<std::int32_t>(std::llround(clampedLayers)),
+    };
+}
+
+[[nodiscard]] inline double surfaceVoxelColumnElevationMeters(const SurfaceVoxelColumn& column) noexcept {
+    return column.topLayer * surfaceVoxelHeightMeters;
+}
+
+inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) noexcept {
+    if (relief.cellColumns.empty()) {
+        relief.minimumTopLayer = 0;
+        relief.maximumTopLayer = 0;
+        relief.isUniformElevation = true;
+        relief.isUniformTemperature = true;
+        relief.isUniformAlbedo = true;
+        relief.hasSurfaceGaps = false;
+        return;
+    }
+    relief.minimumTopLayer = relief.cellColumns[0U].topLayer;
+    relief.maximumTopLayer = relief.cellColumns[0U].topLayer;
+    bool hasGaps = false;
+    for (const SurfaceVoxelColumn& column : relief.cellColumns) {
+        const bool gap = hasSurfaceGap(column);
+        hasGaps = hasGaps || gap;
+        const auto lowest = gap ? column.floorLayer : column.topLayer;
+        relief.minimumTopLayer = std::min(relief.minimumTopLayer, lowest);
+        relief.maximumTopLayer = std::max(relief.maximumTopLayer, column.topLayer);
+    }
+    relief.hasSurfaceGaps = hasGaps;
+    relief.isUniformElevation = !hasGaps && relief.minimumTopLayer == relief.maximumTopLayer;
+
+    if (relief.cellSurfaceTemperaturesKelvin.empty()) {
+        relief.isUniformTemperature = true;
+    } else {
+        const float firstTemperature = relief.cellSurfaceTemperaturesKelvin.front();
+        relief.isUniformTemperature = std::ranges::all_of(relief.cellSurfaceTemperaturesKelvin, [&](float value) {
+            return value == firstTemperature;
+        });
+    }
+
+    if (relief.cellMatteAlbedoRgb.empty()) {
+        relief.isUniformAlbedo = true;
+    } else {
+        const glm::vec3 firstAlbedo = relief.cellMatteAlbedoRgb.front();
+        relief.isUniformAlbedo = std::ranges::all_of(relief.cellMatteAlbedoRgb, [&](const glm::vec3& value) {
+            return value == firstAlbedo;
+        });
+    }
+}
+
+[[nodiscard]] inline PlanetarySurfaceRelief buildPlanetarySurfaceRelief(
+    std::shared_ptr<const world::voronoiSphere::VoronoiSphereGrid> grid, double referenceRadiusMeters = 0.0,
+    std::span<const double> cellElevationsMeters = {}, std::span<const double> cellSurfaceTemperaturesKelvin = {},
+    std::span<const glm::vec3> cellMatteAlbedoRgb = {}, bool interpolateDelaunay = true) {
+    PlanetarySurfaceRelief relief{};
+    if (grid == nullptr || grid->totalCellCount == 0U) {
+        return relief;
+    }
+    relief.grid = std::move(grid);
+    relief.referenceRadiusMeters =
+        referenceRadiusMeters > 0.0 ? referenceRadiusMeters : relief.grid->planetRadiusMeters;
+    relief.interpolateDelaunay = interpolateDelaunay;
+    const std::size_t cellCount = relief.grid->totalCellCount;
+    relief.cellElevationsMeters.assign(cellCount, 0.0);
+    relief.cellColumns.resize(cellCount);
+    if (cellElevationsMeters.size() == cellCount) {
+        for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const double elevation =
+                std::isfinite(cellElevationsMeters[cellIndex]) ? cellElevationsMeters[cellIndex] : 0.0;
+            relief.cellElevationsMeters[cellIndex] = elevation;
+            relief.cellColumns[cellIndex] = makeSurfaceVoxelColumn(elevation);
+        }
+    }
+    if (cellSurfaceTemperaturesKelvin.size() == cellCount) {
+        relief.cellSurfaceTemperaturesKelvin.resize(cellCount, 0.0f);
+        for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const double kelvin = cellSurfaceTemperaturesKelvin[cellIndex];
+            const float temperatureFloat = (std::isfinite(kelvin) && kelvin > 0.0) ? static_cast<float>(kelvin) : 0.0f;
+            relief.cellSurfaceTemperaturesKelvin[cellIndex] = std::isfinite(temperatureFloat) ? temperatureFloat : 0.0f;
+        }
+    }
+    if (cellMatteAlbedoRgb.size() == cellCount) {
+        relief.cellMatteAlbedoRgb.assign(cellMatteAlbedoRgb.begin(), cellMatteAlbedoRgb.end());
+    } else {
+        relief.cellMatteAlbedoRgb.assign(cellCount, defaultMatteSurfaceAlbedoRgb);
+    }
+    refreshPlanetarySurfaceReliefBounds(relief);
+    return relief;
+}
+
+} // namespace derivean::engine::surfaceExplorer

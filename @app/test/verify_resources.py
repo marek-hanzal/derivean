@@ -30,6 +30,10 @@ if __name__ == "__main__":
     render_resources = {
         "shader/" + name: shaders / f"{name}.{extension}"
         for name in (
+            "planet-surface/PlanetSurface.vert",
+            "planet-surface/PlanetSurface.frag",
+            "planet-surface/PlanetSurfaceSky.vert",
+            "planet-surface/PlanetSurfaceSky.frag",
             "ui/InterfaceOverlay.vert",
             "ui/InterfaceOverlay.frag",
             "thermal-globe/ThermalGlobe.vert",

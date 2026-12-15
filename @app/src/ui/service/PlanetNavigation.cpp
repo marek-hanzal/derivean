@@ -29,7 +29,9 @@ void DiagnosticHud::selectPlace(float horizontal, float vertical) {
     }
     const double scaledX = static_cast<double>(horizontal) * static_cast<double>(displayDensityScale_);
     const double scaledY = static_cast<double>(vertical) * static_cast<double>(displayDensityScale_);
-    if (auto outcome = planet_->pickPixel(scaledX, scaledY); !outcome) {
+    auto outcome = planet_->surfaceFlatMap() ? planet_->teleportSurfacePixel(scaledX, scaledY)
+                                             : planet_->pickPixel(scaledX, scaledY);
+    if (!outcome) {
         feedback_ = outcome.error();
     } else {
         feedback_.clear();

@@ -142,17 +142,25 @@ void DiagnosticHud::activate(const std::string& action) {
     } else if (action == "daylight") {
         outcome = planet_->setDaylight(!planet_->view().daylight);
     } else if (action == "flatMap") {
-        outcome = planet_->toggleFlatMap();
+        outcome = planet_->surfaceActive() ? planet_->toggleSurfaceFlatMap() : planet_->toggleFlatMap();
     } else if (action == "globeMode") {
-        outcome = planet_->setFlatMap(false);
+        outcome = planet_->surfaceActive() ? planet_->setSurfaceFlatMap(false) : planet_->setFlatMap(false);
     } else if (action == "mapMode") {
-        outcome = planet_->setFlatMap(true);
+        outcome = planet_->surfaceActive() ? planet_->setSurfaceFlatMap(true) : planet_->setFlatMap(true);
     } else if (action == "grid") {
-        outcome = planet_->toggleShowGrid();
+        outcome = (planet_->surfaceActive() && !planet_->surfaceFlatMap()) ? planet_->toggleSurfaceVoxelGrid()
+                                                                           : planet_->toggleShowGrid();
     } else if (action == "nextLayer") {
         outcome = planet_->cycleLayer();
+    } else if (action == "flightMode") {
+        outcome = planet_->toggleSurfaceFlight();
     } else if (action == "localTerrain") {
-        outcome = planet_->enterLocalSurface();
+        if (planet_->surfaceActive()) {
+            releaseSurfacePointerLock();
+            outcome = planet_->leaveLocalSurface();
+        } else {
+            outcome = planet_->enterLocalSurface();
+        }
     } else if (action == "top") {
         outcome = planet_->setDepth(0.0);
         if (outcome) {

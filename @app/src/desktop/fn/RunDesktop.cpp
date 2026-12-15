@@ -8,7 +8,9 @@
 #include "mcp/schema/McpTools.hpp"
 #include "mcp/service/McpSession.hpp"
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <optional>
@@ -76,6 +78,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
     bool redraw = window != nullptr;
     bool retryPending = false;
     std::uint64_t sceneRunIdentity = 0U;
+    auto lastMotionClock = std::chrono::steady_clock::now();
 
     const auto synchronizeRun = [&](std::uint64_t runIdentity) {
         if (sceneRunIdentity != runIdentity) {
@@ -122,6 +125,27 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         }
 
         synchronizeRun(scene.planet.pumpStorage());
+
+        const auto nowClock = std::chrono::steady_clock::now();
+        const double elapsedSeconds =
+            std::clamp(std::chrono::duration<double>(nowClock - lastMotionClock).count(), 0.0, 0.05);
+        lastMotionClock = nowClock;
+        bool activeSurfaceMotion = false;
+        if (window && desktop && scene.planet.surfaceActive() && !scene.planet.surfaceFlatMap() &&
+            !desktop->setupVisible() && !desktop->helpVisible()) {
+            const auto motion = desktop->consumeSurfaceMotion();
+            const auto& explorer = scene.planet.surfaceState().explorer;
+            const bool driving = motion.forward != 0.0 || motion.lateral != 0.0 ||
+                                 (explorer.flying && motion.vertical != 0.0) || motion.jump;
+            const bool airborne =
+                !explorer.flying && (explorer.altitudeMeters > 0.0 || explorer.radialVelocityMetersPerSecond != 0.0);
+            if ((driving || airborne) && elapsedSeconds > 0.0) {
+                static_cast<void>(scene.planet.stepSurfaceMotion(motion, elapsedSeconds));
+                activeSurfaceMotion = true;
+                redraw = true;
+            }
+        }
+
         const auto current = scene.planet.readWithStorage();
         if (window &&
             (!scene.prepared || scene.prepared->status.snapshot != current.run.snapshot ||
@@ -129,6 +153,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
              scene.prepared->status.targetStep != current.run.targetStep ||
              scene.prepared->status.error != current.run.error ||
              scene.prepared->storageOperation != current.operation || scene.prepared->view != scene.planet.view() ||
+             scene.prepared->surface.surfaceRevision != scene.planet.surfaceState().surfaceRevision ||
              scene.prepared->inspectorVisible != scene.planet.inspectorVisible())) {
             redraw = true;
         }
@@ -155,7 +180,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         }
 
         if (window) {
-            SDL_WaitEventTimeout(nullptr, connection || redraw ? 5 : 16);
+            SDL_WaitEventTimeout(nullptr, (activeSurfaceMotion || connection || redraw) ? 2 : 16);
         } else {
             SDL_Delay(5);
         }

@@ -2,6 +2,7 @@
 #include "jolt/service/JoltLibrary.hpp"
 #include "planet-file/CheckPlanetFile.hpp"
 #include "planet-run/PlanetEngineTests.hpp"
+#include "surface-explorer/SurfaceExplorerTests.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include "work-queue/WorkQueueTests.hpp"
 
@@ -54,8 +55,9 @@ int main() {
     const bool queue = derivean::engine::test::checkWorkQueue();
     const bool planetFile = derivean::engine::test::checkPlanetFile();
     const bool planetEngine = derivean::engine::test::checkPlanetEngine();
-    std::printf("Engine tests | camera=%s jolt=%s queue=%s file=%s planet=%s\n", camera ? "PASS" : "FAIL",
+    const bool surface = derivean::engine::test::checkSurfaceExplorer();
+    std::printf("Engine tests | camera=%s jolt=%s queue=%s file=%s planet=%s surface=%s\n", camera ? "PASS" : "FAIL",
                 registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL", planetFile ? "PASS" : "FAIL",
-                planetEngine ? "PASS" : "FAIL");
-    return (camera && registration && queue && planetFile && planetEngine) ? 0 : 1;
+                planetEngine ? "PASS" : "FAIL", surface ? "PASS" : "FAIL");
+    return (camera && registration && queue && planetFile && planetEngine && surface) ? 0 : 1;
 }

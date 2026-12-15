@@ -88,6 +88,7 @@ void PlanetControl::resetView(std::uint64_t runIdentity) {
     cachedMapRunIdentity_ = 0U;
     cachedMapRevision_ = 0U;
     cachedSurfaceMap_.reset();
+    resetSurfaceState();
     prepared_.reset();
     submitted_.reset();
     planetVisible_ = false;
@@ -240,10 +241,6 @@ PlanetControl::Result PlanetControl::applyView(engine::planetView::View nextView
     view_ = std::move(nextView);
     prepared_.reset();
     return {};
-}
-
-PlanetControl::Result PlanetControl::enterLocalSurface() const {
-    return std::unexpected("3D surface landing arrives in Step 5.");
 }
 
 } // namespace derivean::application

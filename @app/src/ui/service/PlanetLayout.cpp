@@ -56,6 +56,15 @@ void DiagnosticHud::updateLayout() {
     show(document, "identity", !setupVisible_ && displayedRun_ != 0U);
     show(document, "stage", !setupVisible_);
     show(document, "waiting", !globeAvailable_);
+    const bool inThreeDimensionalSurface = surfaceModeActive_ && !surfaceFlatMap_;
+    show(document, "zoomOut", !inThreeDimensionalSurface);
+    show(document, "zoomIn", !inThreeDimensionalSurface);
+    show(document, "resetView", !inThreeDimensionalSurface);
+    show(document, "flightMode", inThreeDimensionalSurface);
+    show(document, "crosshair", inThreeDimensionalSurface && surfaceLookCaptured_ && !setupVisible_ && !helpVisible_);
+    show(document, "localTerrainStatus", surfaceModeActive_ && globeAvailable_ && !setupVisible_);
+    label(document, "localTerrain", surfaceModeActive_ ? "Orbit [Esc]" : "Land [L]");
+    element(document, "localTerrain").SetClass("chosen", surfaceModeActive_);
     show(document, "navigation", globeAvailable_ && interactive_);
     show(document, "timeline", !setupVisible_ && displayedRun_ != 0U);
     show(document, "transport", interactive_);
@@ -68,8 +77,11 @@ void DiagnosticHud::updateLayout() {
     element(document, "inspect").SetClass("chosen", inspectorVisible());
     element(document, "help").SetClass("chosen", helpVisible_);
     label(document, "inspect", globeAvailable_ ? "Inspector   [I]" : "System   [I]");
-    if (!globeAvailable_) {
+    if (!globeAvailable_ || inThreeDimensionalSurface) {
         show(document, "legend", false);
+    }
+    if (!inThreeDimensionalSurface || setupVisible_ || helpVisible_) {
+        releaseSurfacePointerLock();
     }
 }
 

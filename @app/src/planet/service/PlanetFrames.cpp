@@ -10,6 +10,7 @@
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "solar-eclipse/fn/ObserveSolarEclipse.hpp"
 #include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "ui/planet/fn/PlanetViewport.hpp"
 
 #include <algorithm>
@@ -19,19 +20,29 @@ namespace derivean::application {
 namespace {
 
 render::world::SpaceSkyLayout evaluateSpaceSky(const simulation::time::SampleTime& sampleTime,
-                                               const engine::planetView::View& view, double planetRadiusMeters) {
+                                               const engine::planetView::View& view, const PlanetSurfaceFrame& surface,
+                                               double planetRadiusMeters) {
     static const auto orbitConfiguration = simulation::astronomy::makeInitialOrbitConfiguration();
     const auto clock = sampleTime.elapsedSeconds.toSimulationClock();
     const auto sky = simulation::astronomy::evaluatePlanetSkyAstronomy(orbitConfiguration, clock);
-    const auto cameraState = engine::planetView::toCameraState(view);
-    const glm::dvec3 cameraRenderPosition = glm::dvec3(engine::camera::computeActiveCameraPosition(cameraState));
-    const double metersPerRenderUnit =
-        planetRadiusMeters / static_cast<double>(engine::camera::orbitalGlobeRenderRadius);
-    const simulation::math::Vector3Double observerPositionMeters{
-        cameraRenderPosition.x * metersPerRenderUnit,
-        cameraRenderPosition.y * metersPerRenderUnit,
-        cameraRenderPosition.z * metersPerRenderUnit,
-    };
+    simulation::math::Vector3Double observerPositionMeters{};
+    if (surface.active && !surface.flatMap) {
+        const auto surfaceView = engine::surfaceExplorer::readSurfaceExplorerView(surface.explorer, planetRadiusMeters,
+                                                                                  surface.relief.get());
+        const glm::dvec3 worldEye = engine::surfaceExplorer::surfaceDirectionToWorld(
+            surface.explorer, surfaceView.eyeMeters + glm::dvec3{0.0, planetRadiusMeters, 0.0});
+        observerPositionMeters = {worldEye.x, worldEye.y, worldEye.z};
+    } else {
+        const auto cameraState = engine::planetView::toCameraState(view);
+        const glm::dvec3 cameraRenderPosition = glm::dvec3(engine::camera::computeActiveCameraPosition(cameraState));
+        const double metersPerRenderUnit =
+            planetRadiusMeters / static_cast<double>(engine::camera::orbitalGlobeRenderRadius);
+        observerPositionMeters = {
+            cameraRenderPosition.x * metersPerRenderUnit,
+            cameraRenderPosition.y * metersPerRenderUnit,
+            cameraRenderPosition.z * metersPerRenderUnit,
+        };
+    }
     const auto moonObservation = simulation::astronomy::observeMoon(sky, observerPositionMeters);
     const auto solarEclipse =
         simulation::astronomy::observeSolarEclipse(sky, observerPositionMeters, planetRadiusMeters);
@@ -70,10 +81,10 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare() {
         return prepared_->status.runIdentity == status.runIdentity && prepared_->status.phase == status.phase &&
                prepared_->status.targetStep == status.targetStep && prepared_->status.error == status.error &&
                prepared_->status.snapshot == status.snapshot && prepared_->view == view_ &&
-               prepared_->viewport.x == viewport.x && prepared_->viewport.y == viewport.y &&
-               prepared_->viewport.w == viewport.w && prepared_->viewport.h == viewport.h &&
-               prepared_->pixelDensity == pixelDensity_ && prepared_->inspectorVisible == inspectorVisible_ &&
-               prepared_->storageOperation == combined.operation;
+               prepared_->surface.surfaceRevision == surfaceRevision_ && prepared_->viewport.x == viewport.x &&
+               prepared_->viewport.y == viewport.y && prepared_->viewport.w == viewport.w &&
+               prepared_->viewport.h == viewport.h && prepared_->pixelDensity == pixelDensity_ &&
+               prepared_->inspectorVisible == inspectorVisible_ && prepared_->storageOperation == combined.operation;
     };
     if (samePrepared()) {
         return prepared_;
@@ -96,14 +107,21 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare() {
             cachedMapRunIdentity_ = status.runIdentity;
             cachedMapRevision_ = revision;
         }
+        if (surface_.active) {
+            synchronizeSurfaceWithSnapshot(*status.snapshot);
+        }
         frame->surfaceMap = cachedSurfaceMap_;
-        frame->spaceSky =
-            evaluateSpaceSky(status.snapshot->sample->time, view_, status.snapshot->reference.meanSurfaceRadiusMeters);
+        frame->surface = surface_;
+        frame->surface.surfaceRevision = surfaceRevision_;
+        frame->spaceSky = evaluateSpaceSky(status.snapshot->sample->time, view_, surface_,
+                                           status.snapshot->reference.meanSurfaceRadiusMeters);
         if (view_.selection) {
             frame->selection = engine::planetView::inspectPosition(*status.snapshot, view_.selection->positionMeters);
         }
     } else {
-        frame->spaceSky = evaluateSpaceSky({}, view_, 6.371e6);
+        frame->surface = surface_;
+        frame->surface.surfaceRevision = surfaceRevision_;
+        frame->spaceSky = evaluateSpaceSky({}, view_, surface_, 6.371e6);
     }
 
     prepared_ = frame;

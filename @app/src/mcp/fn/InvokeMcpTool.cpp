@@ -5,6 +5,7 @@
 #include "mcp/fn/ListMcpTools.hpp"
 #include "mcp/fn/ParseMcpArguments.hpp"
 #include "mcp/fn/PlanetViewTools.hpp"
+#include "mcp/fn/SurfaceMcpTools.hpp"
 #include "mcp/schema/McpTools.hpp"
 #include "planet/service/PlanetControl.hpp"
 
@@ -89,6 +90,15 @@ PlanetControl::Result command(PlanetControl& planet, const std::string& name, co
     }
     if (name == "game_set_view") {
         return editPlanetView(planet, arguments, planet.read().snapshot);
+    }
+    if (name == "game_enter_surface") {
+        return handleEnterSurfaceMcp(planet, arguments);
+    }
+    if (name == "game_leave_surface") {
+        return planet.leaveLocalSurface();
+    }
+    if (name == "game_move_surface") {
+        return handleMoveSurfaceMcp(planet, arguments);
     }
     return std::unexpected("Operation unavailable.");
 }

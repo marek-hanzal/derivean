@@ -169,16 +169,28 @@ void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, 
     const auto& snapshot = *frame.status.snapshot;
     const auto& fields = *snapshot.sample->matter->fields;
 
+    const bool inThreeDimensionalSurface = frame.surface.active && !frame.surface.flatMap;
     show(document, "surfaceControls", interactive);
-    show(document, "layerControls", interactive);
-    show(document, "depthControls", interactive && frame.selection.has_value());
-    element(document, "globeMode").SetClass("chosen", !frame.view.flatMap);
-    element(document, "mapMode").SetClass("chosen", frame.view.flatMap);
+    show(document, "layerControls", interactive && !inThreeDimensionalSurface);
+    show(document, "depthControls", interactive && !inThreeDimensionalSurface && frame.selection.has_value());
+    element(document, "globeMode")
+        .SetClass("chosen", frame.surface.active ? !frame.surface.flatMap : !frame.view.flatMap);
+    element(document, "mapMode").SetClass("chosen", frame.surface.active ? frame.surface.flatMap : frame.view.flatMap);
+    label(document, "globeMode", frame.surface.active ? "3D Surface" : "Globe");
     for (std::size_t index = 0U; index < orderedLayers.size(); ++index) {
         element(document, layerButtonIds[index]).SetClass("chosen", frame.view.layer == orderedLayers[index]);
     }
 
     std::string report;
+    if (frame.surface.active) {
+        std::string surfaceRows;
+        surfaceRows += row("Mode", frame.surface.explorer.flying ? "Flying" : "Walking (Jolt)");
+        surfaceRows += row("Altitude", std::format("{:.2f} m", frame.surface.explorer.altitudeMeters));
+        surfaceRows += row("Ground elevation", std::format("{:.2f} m", frame.surface.groundElevationMeters));
+        surfaceRows += row("Cruise speed", std::format("{:.1f} m/s", frame.surface.cruiseMetersPerSecond));
+        surfaceRows += row("Streamed chunks", std::to_string(frame.surface.chunkStream.chunks.size()));
+        report += group("Surface Explorer", surfaceRows);
+    }
     if (frame.selection) {
         const auto& reading = *frame.selection;
         std::string locationRows;

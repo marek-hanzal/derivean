@@ -120,6 +120,39 @@ json definitions() {
     add("game_set_view", "Edit orbital camera, 2:1 flat map, Voronoi grid, diagnostic layer, or inspected site.",
         std::move(viewProperties), true);
 
+    const json unitAxis{{"type", "number"}, {"minimum", -1}, {"maximum", 1}};
+    add("game_enter_surface",
+        "Land in 3D surface mode at the selected Voronoi site, specified direction/coordinates, or camera center.",
+        {{"direction", position},
+         {"latitudeDegrees", {{"type", "number"}, {"minimum", -90}, {"maximum", 90}}},
+         {"longitudeDegrees", number},
+         {"flying", boolean},
+         {"altitudeMeters", {{"type", "number"}, {"minimum", 0}}},
+         {"yawRadians", number},
+         {"pitchRadians", number},
+         {"voxelGrid", boolean}},
+        true);
+    add("game_leave_surface", "Return from 3D surface mode cleanly to the orbital globe.");
+    add("game_move_surface", "Move, fly, walk, jump, look, toggle 2:1 surface map, or teleport in 3D surface mode.",
+        {{"forward", unitAxis},
+         {"lateral", unitAxis},
+         {"vertical", unitAxis},
+         {"accelerated", boolean},
+         {"jump", boolean},
+         {"durationSeconds", {{"type", "number"}, {"minimum", 0}}},
+         {"flying", boolean},
+         {"cruiseMetersPerSecond", {{"type", "number"}, {"minimum", 1}, {"maximum", 2000}}},
+         {"yawRadians", number},
+         {"pitchRadians", number},
+         {"deltaYawRadians", number},
+         {"deltaPitchRadians", number},
+         {"teleportDirection", position},
+         {"teleportLatitudeDegrees", {{"type", "number"}, {"minimum", -90}, {"maximum", 90}}},
+         {"teleportLongitudeDegrees", number},
+         {"flatMap", boolean},
+         {"voxelGrid", boolean}},
+        true);
+
     return {{"tools", std::move(tools)}};
 }
 

@@ -1,0 +1,142 @@
+#include "planet/fn/BuildSurfacePlayerMarker.hpp"
+#include "planet/service/PlanetControl.hpp"
+#include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
+#include "surface-player-collision/service/SurfacePlayerCollision.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+namespace derivean::application {
+namespace {
+
+using namespace engine::surfaceExplorer;
+
+} // namespace
+
+PlanetControl::Result PlanetControl::turnSurface(double deltaYawRadians, double deltaPitchRadians) {
+    if (!surface_.active) {
+        return std::unexpected("Not in 3D surface mode.");
+    }
+    if (!std::isfinite(deltaYawRadians) || !std::isfinite(deltaPitchRadians)) {
+        return std::unexpected("Camera turn angles must be finite.");
+    }
+    turnSurfaceExplorer(surface_.explorer, deltaYawRadians, deltaPitchRadians);
+    const auto status = read();
+    if (status.snapshot) {
+        surface_.playerMarker =
+            buildSurfacePlayerMarker(surface_.explorer, status.snapshot->reference.meanSurfaceRadiusMeters);
+    }
+    ++surfaceRevision_;
+    surface_.surfaceRevision = surfaceRevision_;
+    prepared_.reset();
+    return {};
+}
+
+PlanetControl::Result PlanetControl::setSurfaceOrientation(double yawRadians, double pitchRadians) {
+    if (!surface_.active) {
+        return std::unexpected("Not in 3D surface mode.");
+    }
+    if (!std::isfinite(yawRadians) || !std::isfinite(pitchRadians)) {
+        return std::unexpected("Orientation angles must be finite.");
+    }
+    surface_.explorer.yawRadians = std::remainder(yawRadians, 2.0 * std::numbers::pi);
+    constexpr double pitchLimitRadians = 89.0 * std::numbers::pi / 180.0;
+    surface_.explorer.pitchRadians = std::clamp(pitchRadians, -pitchLimitRadians, pitchLimitRadians);
+    const auto status = read();
+    if (status.snapshot) {
+        surface_.playerMarker =
+            buildSurfacePlayerMarker(surface_.explorer, status.snapshot->reference.meanSurfaceRadiusMeters);
+    }
+    ++surfaceRevision_;
+    surface_.surfaceRevision = surfaceRevision_;
+    prepared_.reset();
+    return {};
+}
+
+PlanetControl::Result PlanetControl::setSurfaceFlying(bool flying) {
+    if (!surface_.active) {
+        return std::unexpected("Not in 3D surface mode.");
+    }
+    if (surface_.explorer.flying != flying) {
+        engine::surfaceExplorer::toggleSurfaceFlight(surface_.explorer);
+        ++surfaceRevision_;
+        surface_.surfaceRevision = surfaceRevision_;
+        prepared_.reset();
+    }
+    return {};
+}
+
+PlanetControl::Result PlanetControl::toggleSurfaceFlight() {
+    return setSurfaceFlying(!surface_.explorer.flying);
+}
+
+PlanetControl::Result PlanetControl::adjustSurfaceCruiseSpeed(double wheelNotches) {
+    if (!surface_.active) {
+        return std::unexpected("Not in 3D surface mode.");
+    }
+    surface_.cruiseMetersPerSecond = adjustSurfaceFlightSpeed(surface_.cruiseMetersPerSecond, wheelNotches);
+    ++surfaceRevision_;
+    surface_.surfaceRevision = surfaceRevision_;
+    prepared_.reset();
+    return {};
+}
+
+PlanetControl::Result PlanetControl::setSurfaceCruiseSpeed(double speedMetersPerSecond) {
+    if (!surface_.active) {
+        return std::unexpected("Not in 3D surface mode.");
+    }
+    if (!std::isfinite(speedMetersPerSecond) || speedMetersPerSecond < minimumFlightMetersPerSecond ||
+        speedMetersPerSecond > maximumCruiseMetersPerSecond) {
+        return std::unexpected("Cruise speed out of range [1, 2000] m/s.");
+    }
+    surface_.cruiseMetersPerSecond = speedMetersPerSecond;
+    ++surfaceRevision_;
+    surface_.surfaceRevision = surfaceRevision_;
+    prepared_.reset();
+    return {};
+}
+
+PlanetControl::Result PlanetControl::setSurfaceVoxelGrid(bool visible) {
+    surface_.showVoxelGrid = visible;
+    ++surfaceRevision_;
+    surface_.surfaceRevision = surfaceRevision_;
+    prepared_.reset();
+    return {};
+}
+
+PlanetControl::Result PlanetControl::toggleSurfaceVoxelGrid() {
+    return setSurfaceVoxelGrid(!surface_.showVoxelGrid);
+}
+
+PlanetControl::Result PlanetControl::stepSurfaceMotion(const SurfaceMotion& motion, double deltaSeconds) {
+    if (!surface_.active) {
+        return std::unexpected("Not in 3D surface mode.");
+    }
+    if (!std::isfinite(deltaSeconds) || deltaSeconds < 0.0) {
+        return std::unexpected("Motion duration must be finite and nonnegative.");
+    }
+    const auto status = read();
+    if (!status.snapshot) {
+        return std::unexpected("No planet available.");
+    }
+    if (!surfaceCollision_) {
+        surfaceCollision_ = std::make_unique<SurfacePlayerCollision>();
+    }
+    const auto& snapshot = *status.snapshot;
+    synchronizeSurfaceWithSnapshot(snapshot);
+    SurfaceMotion effectiveMotion = motion;
+    effectiveMotion.cruiseMetersPerSecond = surface_.cruiseMetersPerSecond;
+    advanceSurfaceExplorer(*surfaceCollision_, surface_.explorer, effectiveMotion,
+                           snapshot.reference.meanSurfaceRadiusMeters, surface_.localGravityMetersPerSecondSquared,
+                           maximumSurfaceAltitudeMeters, deltaSeconds, surface_.relief.get());
+    ++surfaceRevision_;
+    synchronizeSurfaceWithSnapshot(snapshot);
+    refreshSurfaceSelection(snapshot);
+    prepared_.reset();
+    return {};
+}
+
+} // namespace derivean::application

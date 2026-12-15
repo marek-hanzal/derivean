@@ -1,6 +1,7 @@
 #pragma once
 
 #include "planet-storage/schema/Operation.hpp"
+#include "surface-explorer/schema/SurfaceMotion.hpp"
 #include "ui/planet/fn/PlanetViewport.hpp"
 #include "ui/schema/InterfaceResourceFunctions.hpp"
 #include "ui/schema/SaveBeforeQuit.hpp"
@@ -12,6 +13,8 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/EventListener.h>
 #include <SDL3/SDL.h>
+#include <bitset>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <utility>
@@ -49,6 +52,8 @@ class DiagnosticHud final : public Rml::EventListener {
     [[nodiscard]] bool quitFailureNeedsPresentation() const;
     void handleEvent(const SDL_Event& event);
     void ProcessEvent(Rml::Event& event) override;
+    [[nodiscard]] engine::surfaceExplorer::SurfaceMotion consumeSurfaceMotion() noexcept;
+    void releaseSurfacePointerLock() noexcept;
 
     [[nodiscard]] bool running() const noexcept {
         return running_;
@@ -93,19 +98,29 @@ class DiagnosticHud final : public Rml::EventListener {
     void updateStorage(const PlanetFrame& frame, bool runChanged);
     void updateStorageButtons(bool pending);
     void handleKeyboard(const SDL_KeyboardEvent& event);
+    void handleSurfaceKeyboard(const SDL_KeyboardEvent& event);
     void handlePointer(const SDL_Event& event);
+    void handleSurfacePointer(const SDL_Event& event);
     void rotate(double horizontalRadians, double verticalRadians);
     void zoom(double factor);
     void selectPlace(float horizontal, float vertical);
+    void updateSurfaceStatus(const PlanetFrame& frame);
 
     bool interactive_ = false;
     bool setupVisible_ = false;
     bool customSetup_ = false;
     bool helpVisible_ = false;
     bool globeAvailable_ = false;
+    bool surfaceModeActive_ = false;
+    bool surfaceFlatMap_ = false;
+    bool surfaceLookCaptured_ = false;
+    bool surfaceRightDragging_ = false;
     bool dragging_ = false;
     std::optional<SDL_FPoint> dragOrigin_;
     SDL_FPoint lastPosition_{};
+    std::bitset<SDL_SCANCODE_COUNT> heldKeys_{};
+    bool pendingSurfaceJump_ = false;
+    std::uint64_t lastSurfaceSpaceNanoseconds_ = 0U;
     std::uint64_t displayedRun_ = 0U;
     std::optional<std::uint64_t> displayedTarget_;
     std::optional<std::pair<std::uint64_t, engine::planetStorage::OperationPhase>> displayedStorageState_;
@@ -114,6 +129,7 @@ class DiagnosticHud final : public Rml::EventListener {
     std::string feedback_;
     std::string calculationError_;
 
+    SDL_Window* window_ = nullptr;
     PlanetControl* planet_ = nullptr;
     InterfaceSystemBackend systemBackend_;
     InterfaceFileBackend fileBackend_;

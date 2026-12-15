@@ -40,8 +40,9 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
         return false;
     }
 
-    interactive_ = graphicsDevice.windowHandle() != nullptr;
-    systemBackend_.setWindow(graphicsDevice.windowHandle());
+    window_ = graphicsDevice.windowHandle();
+    interactive_ = window_ != nullptr;
+    systemBackend_.setWindow(window_);
     Rml::SetSystemInterface(&systemBackend_);
     Rml::SetFileInterface(&fileBackend_);
     Rml::SetRenderInterface(&renderBackend_);
@@ -100,6 +101,8 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
 }
 
 void DiagnosticHud::shutdown() noexcept {
+    releaseSurfacePointerLock();
+    window_ = nullptr;
     if (document_ != nullptr) {
         document_->Close();
         systemBackend_.DeactivateKeyboard();

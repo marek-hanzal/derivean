@@ -1,0 +1,195 @@
+#include "GpuContractTests.hpp"
+
+#include "desktop/fn/DrawDesktop.hpp"
+#include "desktop/schema/DesktopScene.hpp"
+#include "frame-capture/service/PresentedFrame.hpp"
+#include "planet-surface/fn/SelectVisibleSurfaceChunks.hpp"
+#include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "ui/service/DiagnosticHud.hpp"
+#include "work-queue/service/WorkQueue.hpp"
+
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <thread>
+#include <vector>
+
+namespace derivean::application::test {
+namespace {
+
+bool waitPlanetReady(PlanetControl& planet) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    while (std::chrono::steady_clock::now() < deadline) {
+        const auto status = planet.read();
+        if (status.phase == engine::planetRun::Phase::paused && status.snapshot) {
+            return true;
+        }
+        if (status.phase == engine::planetRun::Phase::failed) {
+            std::fprintf(stderr, "[planet-surface-test] Planet initialization failed: %s\n", status.error.c_str());
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
+}
+
+double sampleMeanLuminance(const SDL_Surface& surface, int startX, int startY, int width, int height) {
+    double sum = 0.0;
+    std::size_t count = 0U;
+    for (int row = startY; row < startY + height && row < surface.h; ++row) {
+        const auto* pixels = static_cast<const std::uint8_t*>(surface.pixels) + row * surface.pitch;
+        for (int column = startX; column < startX + width && column < surface.w; ++column) {
+            const double red = pixels[column * 3 + 0];
+            const double green = pixels[column * 3 + 1];
+            const double blue = pixels[column * 3 + 2];
+            sum += 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+            ++count;
+        }
+    }
+    return count > 0U ? (sum / static_cast<double>(count)) : 0.0;
+}
+
+// Verify parallel WorkQueue chunk batching produces bit-for-bit identical GPU draw buffers to sequential execution.
+bool verifyWorkQueueBatchDeterminism(const PlanetControl& planet) {
+    const auto status = planet.read();
+    if (!status.snapshot || !planet.surfaceActive()) {
+        return false;
+    }
+    const auto& surface = planet.surfaceState();
+    const double radiusMeters = status.snapshot->reference.meanSurfaceRadiusMeters;
+    const auto view =
+        engine::surfaceExplorer::readSurfaceExplorerView(surface.explorer, radiusMeters, surface.relief.get());
+    std::vector<glm::vec4> visible;
+    render::world::selectVisibleSurfaceChunks(surface.chunkStream, view, radiusMeters, 0.6, 1.6, visible,
+                                              surface.relief.get(), &surface.explorer);
+    if (visible.empty()) {
+        std::fprintf(stderr, "[planet-surface-test] Expected visible chunks for WorkQueue determinism check.\n");
+        return false;
+    }
+
+    render::world::RegionalSurfaceGeometry sequentialGeometry{};
+    render::world::PlanetSurfaceUniforms sequentialUniforms{};
+    render::world::buildRegionalSurfaceGeometry(sequentialGeometry, sequentialUniforms, visible, surface.explorer,
+                                                radiusMeters, surface.relief.get(), nullptr, nullptr);
+
+    engine::WorkQueue queue(4U);
+    std::vector<render::world::RegionalSurfaceGeometry> scratch;
+    render::world::RegionalSurfaceGeometry parallelGeometry{};
+    render::world::PlanetSurfaceUniforms parallelUniforms{};
+    render::world::buildRegionalSurfaceGeometry(parallelGeometry, parallelUniforms, visible, surface.explorer,
+                                                radiusMeters, surface.relief.get(), &queue, &scratch);
+
+    const bool identical = sequentialGeometry.drawWords == parallelGeometry.drawWords &&
+                           sequentialGeometry.chunkCount == parallelGeometry.chunkCount &&
+                           sequentialGeometry.transitionChunkCount == parallelGeometry.transitionChunkCount &&
+                           sequentialGeometry.mixedChunkCount == parallelGeometry.mixedChunkCount &&
+                           sequentialGeometry.wallCount == parallelGeometry.wallCount &&
+                           sequentialGeometry.gapCount == parallelGeometry.gapCount;
+    if (!identical) {
+        std::fprintf(stderr, "[planet-surface-test] WorkQueue parallel chunk geometry diverged from sequential.\n");
+    }
+    return identical;
+}
+
+} // namespace
+
+bool verifyPlanetSurface(render::device::GraphicsDevice&) {
+    render::device::GraphicsDevice headless;
+    if (!headless.initialize(nullptr)) {
+        std::fprintf(stderr, "[planet-surface-test] Headless GPU init failed.\n");
+        return false;
+    }
+
+    bool passed = false;
+    {
+        ui::DiagnosticHud desktop;
+        if (!desktop.initialize(headless, 640, 360, 1.0f, false, false)) {
+            headless.shutdown();
+            return false;
+        }
+
+        DesktopScene scene;
+        desktop.bindPlanet(scene.planet);
+        engine::planetRun::Configuration configuration{};
+        configuration.seed = 42U;
+        configuration.surfaceRefinements = 2U;
+        configuration.stepCount = 4568U;
+        configuration.targetStep = 0U;
+        configuration.mixingAmplitude = 0.05;
+        if (!scene.planet.start(configuration) || !waitPlanetReady(scene.planet)) {
+            scene.releaseRenderResources();
+            return false;
+        }
+
+        PresentedFrame frame;
+        const auto renderFrame = [&](const char* label) -> PresentedFrame::Surface {
+            if (drawDesktop(headless, desktop, &frame, &scene) != DesktopFrameResult::Complete) {
+                std::fprintf(stderr, "[planet-surface-test] drawDesktop failed for %s.\n", label);
+                return PresentedFrame::Surface{nullptr, SDL_DestroySurface};
+            }
+            return frame.download();
+        };
+
+        // 1. Land on surface and verify matte terrain + space sky render + WorkQueue batch determinism.
+        passed = scene.planet.enterLocalSurface(std::nullopt, true, 120.0, 0.45, -0.20).has_value();
+        passed &= verifyWorkQueueBatchDeterminism(scene.planet);
+        const auto renderStart = std::chrono::steady_clock::now();
+        const auto landed = renderFrame("surface-landing");
+        const double landedMs =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - renderStart).count();
+        if (landed != nullptr) {
+            const double groundLuminance = sampleMeanLuminance(*landed, 160, 210, 320, 120);
+            const std::size_t visibleChunks = scene.planet.surfaceVisibleChunkCount();
+            std::printf("[planet-surface-test] landed %.1fms groundLum=%.2f visibleChunks=%zu mixed=%u walls=%u\n",
+                        landedMs, groundLuminance, visibleChunks, scene.planet.surfaceMixedChunkCount(),
+                        scene.planet.surfaceWallCount());
+            passed &= (visibleChunks > 20U) && (groundLuminance > 15.0);
+        } else {
+            passed = false;
+        }
+
+        // 2. Fly >30 km laterally at elevated level flight (triggering multiple chart switches & chunk loads).
+        passed &= scene.planet.setSurfaceOrientation(0.45, 0.0).has_value();
+        engine::surfaceExplorer::SurfaceMotion flight{};
+        flight.forward = 1.0;
+        flight.vertical = 0.5;
+        flight.accelerated = true;
+        passed &= scene.planet.setSurfaceCruiseSpeed(800.0).has_value();
+        const auto flightStart = std::chrono::steady_clock::now();
+        passed &= scene.planet.stepSurfaceMotion(flight, 6.0).has_value();
+        const double flightMs =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - flightStart).count();
+        passed &= scene.planet.setSurfaceOrientation(0.45, -0.18).has_value();
+        const auto farRenderStart = std::chrono::steady_clock::now();
+        const auto farFlight = renderFrame("surface-far-flight");
+        const double farRenderMs =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - farRenderStart).count();
+        if (farFlight != nullptr) {
+            const double farGroundLuminance = sampleMeanLuminance(*farFlight, 160, 210, 320, 120);
+            const std::size_t farChunks = scene.planet.surfaceVisibleChunkCount();
+            std::printf("[planet-surface-test] farFlight step=%.1fms render=%.1fms alt=%.1fm groundLum=%.2f "
+                        "visibleChunks=%zu\n",
+                        flightMs, farRenderMs, scene.planet.surfaceState().explorer.altitudeMeters, farGroundLuminance,
+                        farChunks);
+            passed &= (scene.planet.surfaceState().explorer.altitudeMeters > 500.0) && (farChunks > 20U) &&
+                      (farGroundLuminance > 10.0);
+        } else {
+            passed = false;
+        }
+
+        // 3. Toggle 2:1 surface flat map (with player marker) and return cleanly to orbit.
+        passed &= scene.planet.setSurfaceFlatMap(true).has_value();
+        const auto surfaceMap = renderFrame("surface-flat-map");
+        passed &= (surfaceMap != nullptr);
+        passed &= scene.planet.leaveLocalSurface().has_value() && !scene.planet.surfaceActive();
+        const auto backToOrbit = renderFrame("return-orbit");
+        passed &= (backToOrbit != nullptr);
+
+        scene.releaseRenderResources();
+    }
+    headless.shutdown();
+    return passed;
+}
+
+} // namespace derivean::application::test

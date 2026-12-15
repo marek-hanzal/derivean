@@ -15,6 +15,9 @@ namespace derivean::render::device {
 [[nodiscard]] SDL_GPUTexture* uploadFourChannelFloatTexture(SDL_GPUDevice* gpuDevice, std::span<const float> channels,
                                                             std::uint32_t widthPixels, std::uint32_t heightPixels,
                                                             SDL_GPUCopyPass* copies = nullptr) noexcept;
+[[nodiscard]] SDL_GPUBuffer* uploadGpuBuffer(SDL_GPUDevice* gpuDevice, SDL_GPUBufferUsageFlags usage,
+                                             std::span<const std::byte> bytes,
+                                             SDL_GPUCopyPass* copies = nullptr) noexcept;
 [[nodiscard]] SDL_GPUBuffer* uploadVertexBuffer(SDL_GPUDevice* gpuDevice, std::span<const std::byte> bytes,
                                                 SDL_GPUCopyPass* copies = nullptr) noexcept;
 

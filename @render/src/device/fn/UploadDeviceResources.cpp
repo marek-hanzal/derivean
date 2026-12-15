@@ -114,14 +114,14 @@ SDL_GPUTexture* uploadFourChannelFloatTexture(SDL_GPUDevice* gpuDevice, std::spa
                                 SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT, 4 * sizeof(float), copies);
 }
 
-SDL_GPUBuffer* uploadVertexBuffer(SDL_GPUDevice* gpuDevice, std::span<const std::byte> bytes,
-                                  SDL_GPUCopyPass* copies) noexcept {
+SDL_GPUBuffer* uploadGpuBuffer(SDL_GPUDevice* gpuDevice, SDL_GPUBufferUsageFlags usage,
+                               std::span<const std::byte> bytes, SDL_GPUCopyPass* copies) noexcept {
     if (gpuDevice == nullptr || bytes.empty() || bytes.size() > std::numeric_limits<std::uint32_t>::max()) {
-        SDL_SetError("Invalid vertex buffer upload");
+        SDL_SetError("Invalid GPU buffer upload");
         return nullptr;
     }
     const auto size = static_cast<std::uint32_t>(bytes.size());
-    const SDL_GPUBufferCreateInfo allocation{SDL_GPU_BUFFERUSAGE_VERTEX, size, 0};
+    const SDL_GPUBufferCreateInfo allocation{usage, size, 0};
     auto* buffer = SDL_CreateGPUBuffer(gpuDevice, &allocation);
     if (!buffer) {
         return nullptr;
@@ -136,6 +136,11 @@ SDL_GPUBuffer* uploadVertexBuffer(SDL_GPUDevice* gpuDevice, std::span<const std:
         return nullptr;
     }
     return buffer;
+}
+
+SDL_GPUBuffer* uploadVertexBuffer(SDL_GPUDevice* gpuDevice, std::span<const std::byte> bytes,
+                                  SDL_GPUCopyPass* copies) noexcept {
+    return uploadGpuBuffer(gpuDevice, SDL_GPU_BUFFERUSAGE_VERTEX, bytes, copies);
 }
 
 } // namespace derivean::render::device

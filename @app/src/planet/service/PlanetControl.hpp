@@ -5,7 +5,10 @@
 #include "planet-view/fn/PlanetView.hpp"
 #include "planet/fn/PlanetSlot.hpp"
 #include "planet/schema/PlanetFrame.hpp"
+#include "surface-explorer/schema/SurfaceMotion.hpp"
+#include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -23,6 +26,7 @@ class PlanetControl final {
     using Frame = std::shared_ptr<const PlanetFrame>;
 
     PlanetControl();
+    ~PlanetControl();
 
     void prepareStorage(std::expected<PlanetSlotDirectories, std::string> directories = preparePlanetSlotDirectories());
 
@@ -68,8 +72,56 @@ class PlanetControl final {
     [[nodiscard]] Result pickPixel(double horizontal, double vertical);
     [[nodiscard]] Result applyView(engine::planetView::View nextView);
 
-    // Clean Step 5 placeholder hook for 3D surface landing (terrain-v4-before-math-rework).
-    [[nodiscard]] Result enterLocalSurface() const;
+    // 3D surface landing, walking/flying navigation, and chunk streaming controls.
+    [[nodiscard]] Result enterLocalSurface(std::optional<world::Vector3Double> targetDirection = {},
+                                           bool startFlying = false, double startAltitudeMeters = 0.0,
+                                           std::optional<double> yawRadians = {},
+                                           std::optional<double> pitchRadians = {});
+    [[nodiscard]] Result leaveLocalSurface();
+    [[nodiscard]] Result setSurfaceFlatMap(bool enabled);
+    [[nodiscard]] Result toggleSurfaceFlatMap();
+    [[nodiscard]] Result teleportSurface(world::Vector3Double unitDirection);
+    [[nodiscard]] Result teleportSurfacePixel(double horizontal, double vertical);
+    [[nodiscard]] Result turnSurface(double deltaYawRadians, double deltaPitchRadians);
+    [[nodiscard]] Result setSurfaceOrientation(double yawRadians, double pitchRadians);
+    [[nodiscard]] Result setSurfaceFlying(bool flying);
+    [[nodiscard]] Result toggleSurfaceFlight();
+    [[nodiscard]] Result adjustSurfaceCruiseSpeed(double wheelNotches);
+    [[nodiscard]] Result setSurfaceCruiseSpeed(double speedMetersPerSecond);
+    [[nodiscard]] Result setSurfaceVoxelGrid(bool visible);
+    [[nodiscard]] Result toggleSurfaceVoxelGrid();
+    [[nodiscard]] Result stepSurfaceMotion(const engine::surfaceExplorer::SurfaceMotion& motion, double deltaSeconds);
+
+    [[nodiscard]] bool surfaceActive() const noexcept {
+        return surface_.active;
+    }
+
+    [[nodiscard]] bool surfaceFlatMap() const noexcept {
+        return surface_.active && surface_.flatMap;
+    }
+
+    [[nodiscard]] const PlanetSurfaceFrame& surfaceState() const noexcept {
+        return surface_;
+    }
+
+    void recordSurfaceRenderStats(std::size_t visibleChunkCount, std::uint32_t mixedChunkCount,
+                                  std::uint32_t wallCount) noexcept {
+        lastVisibleChunkCount_ = visibleChunkCount;
+        lastMixedChunkCount_ = mixedChunkCount;
+        lastWallCount_ = wallCount;
+    }
+
+    [[nodiscard]] std::size_t surfaceVisibleChunkCount() const noexcept {
+        return lastVisibleChunkCount_;
+    }
+
+    [[nodiscard]] std::uint32_t surfaceMixedChunkCount() const noexcept {
+        return lastMixedChunkCount_;
+    }
+
+    [[nodiscard]] std::uint32_t surfaceWallCount() const noexcept {
+        return lastWallCount_;
+    }
 
     [[nodiscard]] std::expected<Frame, std::string> prepare();
     [[nodiscard]] const PlanetFrame* presented() const;
@@ -91,6 +143,9 @@ class PlanetControl final {
     [[nodiscard]] Result verifyBoundary(std::optional<std::uint64_t> runIdentity,
                                         std::optional<std::uint64_t> revision) const;
     void resetView(std::uint64_t runIdentity);
+    void resetSurfaceState();
+    void synchronizeSurfaceWithSnapshot(const engine::planetRun::Snapshot& snapshot);
+    void refreshSurfaceSelection(const engine::planetRun::Snapshot& snapshot);
     [[nodiscard]] bool authorizePresentation(const Frame& frame, bool visible);
     [[nodiscard]] std::uint64_t recordSubmission(Frame frame, bool visible);
 
@@ -110,6 +165,13 @@ class PlanetControl final {
     std::uint64_t cachedMapRunIdentity_ = 0U;
     std::uint64_t cachedMapRevision_ = 0U;
     std::shared_ptr<const render::world::PlanetSurfaceMap> cachedSurfaceMap_;
+
+    PlanetSurfaceFrame surface_{};
+    std::unique_ptr<engine::surfaceExplorer::SurfacePlayerCollision> surfaceCollision_;
+    std::uint64_t surfaceRevision_ = 0U;
+    std::size_t lastVisibleChunkCount_ = 0U;
+    std::uint32_t lastMixedChunkCount_ = 0U;
+    std::uint32_t lastWallCount_ = 0U;
 
     Frame prepared_;
     Frame submitted_;

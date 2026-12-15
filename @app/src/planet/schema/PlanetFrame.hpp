@@ -4,6 +4,7 @@
 #include "planet-storage/schema/Operation.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "planet-view/fn/PlanetView.hpp"
+#include "planet/schema/PlanetSurfaceFrame.hpp"
 #include "space-sky/schema/SpaceSkyLayout.hpp"
 
 #include <SDL3/SDL_rect.h>
@@ -24,6 +25,7 @@ struct PlanetFrame {
     std::optional<engine::planetStorage::Operation> storageOperation;
     std::shared_ptr<const render::world::PlanetSurfaceMap> surfaceMap;
     render::world::SpaceSkyLayout spaceSky{};
+    PlanetSurfaceFrame surface{};
 };
 
 } // namespace derivean::application
