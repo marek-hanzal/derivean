@@ -53,6 +53,19 @@ bool coversMotion(const engine::terrainStream::TerrainFrame& frame, const engine
     }
     return true;
 }
+
+// A draw can be skipped after preparing a distant move. When reversing it, the submitted
+// window still owns the original terrain and pick. A round trip off axis may round the
+// eye differently, so also recognize a return from outside to proven coverage.
+bool returnsToImage(const LocalTerrainFrame& image, const engine::camera::FlightView& previous,
+                    const engine::camera::FlightView& next) {
+    if (!image.flight || !image.flightSource || engine::camera::sameFlightPose(previous, next) ||
+        engine::camera::sameFlightPose(previous, *image.flight)) {
+        return false;
+    }
+    return engine::camera::sameFlightPose(next, *image.flight) ||
+           (coversMotion(*image.flightSource, next) && !coversMotion(*image.flightSource, previous));
+}
 } // namespace
 
 LocalTerrainControl::Result LocalTerrainControl::restoreFlight(const Frame& image) {
@@ -88,7 +101,8 @@ LocalTerrainControl::Result LocalTerrainControl::restoreFlight(const Frame& imag
 }
 
 LocalTerrainControl::Result LocalTerrainControl::changeFlight(const Snapshot& snapshot, SDL_Rect viewport,
-                                                              const engine::camera::FlightState& flight) {
+                                                              const engine::camera::FlightState& flight,
+                                                              const Frame& submitted) {
     if (viewport.x < 0 || viewport.y < 0 || viewport.w <= 0 || viewport.h <= 0) {
         return std::unexpected("Flight needs a valid drawable viewport.");
     }
@@ -104,6 +118,11 @@ LocalTerrainControl::Result LocalTerrainControl::changeFlight(const Snapshot& sn
             flightStream_.emplace();
         } catch (const std::exception& failure) {
             return std::unexpected(failure.what());
+        }
+    }
+    if (submitted && flight_ && returnsToImage(*submitted, *flight_, *view)) {
+        if (auto restored = restoreFlight(submitted); !restored) {
+            return restored;
         }
     }
     if (auto result = flightStream_->request(snapshot, *view); !result) {
@@ -148,14 +167,12 @@ bool LocalTerrainControl::retainFlightOver(const FlightFrame& candidate) const {
         return returned && (candidate->view.viewport != flight_->viewport || keepNative);
     }
     // presentedFlight crops the retained frustum across a resize before exposing any new rays.
-    if (candidate->view != *flight_ && (returned || coversMotion(current, *flight_))) {
-        return true;
+    if (candidate->view != *flight_) {
+        return returned || coversMotion(current, *flight_);
     }
-    // Never trade matching collision and walls for an intermediate coarse copy of the same view.
+    // Never trade covered collision and walls for an interim coarse copy during a rebuild.
     return current.nativeFrame && !candidate->nativeFrame && !candidate->nativeRegions.empty() &&
-           current.visibleRegions == candidate->visibleRegions &&
-           std::ranges::is_permutation(current.nativeRegions, candidate->nativeRegions) &&
-           current.view.eyeMeters == candidate->view.eyeMeters && current.view.forward == candidate->view.forward;
+           coversMotion(current, *flight_);
 }
 
 engine::camera::FlightView LocalTerrainControl::presentedFlight() {
