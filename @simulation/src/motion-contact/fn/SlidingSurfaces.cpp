@@ -16,7 +16,8 @@ namespace {
 using world::Vector3Double;
 
 std::optional<SlidingSurface> slidingSurface(const MotionStage& start, const ContactPatch& patch,
-                                             std::span<const std::size_t> incidence, double durationSeconds) {
+                                             std::span<const std::size_t> incidence, double durationSeconds,
+                                             std::span<CornerVectors> predictor) {
     if (patch.rows.size() < 3) {
         return std::nullopt;
     }
@@ -97,6 +98,9 @@ std::optional<SlidingSurface> slidingSurface(const MotionStage& start, const Con
         return std::nullopt;
     }
     if (!surface.opening && !setSlidingTurn(start, surface, slip, uncertainty, durationSeconds)) {
+        if (!predictor.empty()) {
+            constrainTurningPredictor(start, surface, predictor, 0.5 * durationSeconds, uncertainty);
+        }
         return std::nullopt;
     }
     return surface;
@@ -161,7 +165,8 @@ void projectDrift(const SlidingSurface& surface, std::span<const double> masses,
 
 std::expected<std::vector<SlidingSurface>, MotionError> slidingSurfaces(const MotionStage& start,
                                                                         std::stop_token cancellation,
-                                                                        double durationSeconds) {
+                                                                        double durationSeconds,
+                                                                        std::span<CornerVectors> predictor) {
     if (cancellation.stop_requested() || !completeSlidingStage(start)) {
         return std::unexpected(MotionError{"invalid or cancelled sliding contact"});
     }
@@ -184,7 +189,7 @@ std::expected<std::vector<SlidingSurface>, MotionError> slidingSurfaces(const Mo
         if (cancellation.stop_requested()) {
             return std::unexpected(MotionError{"sliding contact cancelled"});
         }
-        const auto surface = slidingSurface(start, patch, incidence, durationSeconds);
+        const auto surface = slidingSurface(start, patch, incidence, durationSeconds, predictor);
         if (!surface) {
             continue;
         }
@@ -214,7 +219,7 @@ std::expected<void, MotionError> constrainMotionPredictor(const MotionStage& sta
     if (rates.size() != start.mesh.nodes.size() || !(halfDurationSeconds > 0) || !std::isfinite(halfDurationSeconds)) {
         return std::unexpected(MotionError{"invalid sliding predictor size"});
     }
-    auto surfaces = slidingSurfaces(start, cancellation, 2 * halfDurationSeconds);
+    auto surfaces = slidingSurfaces(start, cancellation, 2 * halfDurationSeconds, rates);
     if (!surfaces) {
         return std::unexpected(surfaces.error());
     }
