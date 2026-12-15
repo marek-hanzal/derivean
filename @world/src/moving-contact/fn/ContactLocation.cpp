@@ -11,7 +11,7 @@ using Fraction = boost::multiprecision::cpp_rational;
 Fraction crossingFraction(const Cubic& values) {
     // In the quadratic case the secant can miss a rational root of a rotating plane.
     Integer start = values.front();
-    const auto& end = values.back();
+    Integer end = values.back();
     Integer cubic = end - 3 * values[2] + 3 * values[1] - start;
     Integer quadratic = 3 * (values[2] - 2 * values[1] + start);
     if (start == 0) {
@@ -19,14 +19,28 @@ Fraction crossingFraction(const Cubic& values) {
         start = 3 * (values[1] == 0 ? values[2] : values[1]);
         quadratic = values[1] == 0 ? Integer{} : cubic;
         cubic = 0;
+    } else if (end == 0 && cubic != 0) {
+        // Divide by 1-u to retain any earlier closure. The quotient ends at -p'(1).
+        end = 3 * values[2];
+        quadratic = -cubic;
+        cubic = 0;
     }
     if (cubic == 0 && quadratic != 0) {
         const Integer linear = end - quadratic - start;
         const Integer discriminant = linear * linear - 4 * quadratic * start;
-        // Opposite endpoint signs guarantee a real root with derivative opposed to the initial sign.
+        // Equal signs after division can only hide a crossing at an interior extremum.
+        const bool sameSign = start.sign() == end.sign();
+        if (sameSign && (discriminant < 0 || linear.sign() != -start.sign() ||
+                         Integer(linear + 2 * quadratic).sign() != start.sign())) {
+            return 1;
+        }
         const Integer root = sqrt(discriminant);
         if (root * root == discriminant) {
             return Fraction(-linear - start.sign() * root) / (2 * quadratic);
+        }
+        if (sameSign) {
+            // The secant from zero to the extremum -linear/(2 quadratic) vanishes here.
+            return Fraction(-2 * start) / linear;
         }
     }
     return {abs(start), abs(start - end)};
@@ -73,6 +87,17 @@ bool strictlySeparatedUntil(const AxisProjection& projection, int direction, con
     return nonzero;
 }
 
+Fraction upperCrossingBound(const Cubic& values, int direction) {
+    // -f' is bounded above by its largest Bernstein ordinate M for f signed towards separation.
+    // Thus f(u) <= f(1) + M (1-u). Probe on the closing side of the root.
+    Integer maximum = 0;
+    for (std::size_t index = 1; index < values.size(); ++index) {
+        const Integer drop = direction * (values[index - 1] - values[index]);
+        maximum = std::max(maximum, drop);
+    }
+    return 1 + Fraction(direction * values.back()) / (3 * maximum);
+}
+
 std::optional<std::pair<Fraction, Edge>> firstCrossing(const CornerPaths& paths, const AxisProjection& projection,
                                                        int direction, const Fraction& lower, const Fraction& upper) {
     std::optional<std::pair<Fraction, Edge>> earliest;
@@ -85,11 +110,15 @@ std::optional<std::pair<Fraction, Edge>> firstCrossing(const CornerPaths& paths,
             (values.front() == 0 && values.back() == 0 && values[1].sign() * values[2].sign() >= 0)) {
             continue;
         }
-        const auto local = crossingFraction(values);
-        if (prefixInterval(values, local).back() != 0) {
+        auto local = crossingFraction(values);
+        const int residual = prefixInterval(values, local).back().sign();
+        if (residual != 0) {
             const auto exact = meetingTime(paths, projection.axis, edge, lower, upper);
             if (exact && strictlySeparatedUntil(projection, direction, (*exact - lower) / (upper - lower))) {
                 return std::pair{*exact, edge};
+            }
+            if (residual == direction && values.back().sign() == -direction) {
+                local = upperCrossingBound(values, direction);
             }
         }
         const Fraction time = lower + (upper - lower) * local;
