@@ -191,32 +191,31 @@ void preserveSectionWork(const SlidingSurface& surface, std::span<const world::M
             const auto response = subtractVectors(change(corner), change(opposite));
             target += computeDotProduct(subtractVectors(mean, rates[corner]), response);
             const auto effectiveness = computeDotProduct(axis, response);
-            const auto location = volume.cornersMeters[corner];
-            const auto scale =
-                coupled ? 1.0 : computeVectorLength(location) + seconds * computeVectorLength(rates[corner]);
-            if (scale > 0 && std::abs(effectiveness) / scale > best) {
-                best = std::abs(effectiveness) / scale;
+            if (std::abs(effectiveness) > best) {
+                best = std::abs(effectiveness);
                 gradient = effectiveness;
                 selected = corner;
             }
         }
         double limit = 0;
-        if (coupled) {
-            // A pair correction changes two velocities. Bound their total variation
-            // by the actual representation change, even for a near-zero work derivative.
-            for (std::size_t corner = 0; corner < 4; ++corner) {
-                limit += 0.5 * computeVectorLength(subtractVectors(rates[corner], projected[side][corner]));
-            }
-            if (target == 0 || !(limit > 0) || !std::isfinite(limit) ||
-                restoreAtFixedSamples(volume, seconds, initial[side], finalVelocities[side], rates, target, limit)) {
-                continue;
-            }
+        // A pair correction changes two velocities. Bound their total variation
+        // by the actual representation change. Spinning samples were placed
+        // from the arithmetic mean in constrainMotionKick before this call.
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            const auto unplaced =
+                coupled ? projected[side][corner]
+                        : scaleVector(addVectors(finalVelocities[side][corner], initial[side][corner]), 0.5);
+            limit += 0.5 * computeVectorLength(subtractVectors(rates[corner], unplaced));
+        }
+        if (target == 0 || !(limit > 0) || !std::isfinite(limit) ||
+            restoreAtFixedSamples(volume, seconds, initial[side], finalVelocities[side], rates, target, limit)) {
+            continue;
         }
         if (selected != opposite) {
             const auto correction = scaleVector(axis, target / gradient);
             const auto next = addVectors(rates[selected], correction);
-            if (coupled && (!world::finitePosition(correction) || computeVectorLength(correction) > limit ||
-                            !alongSection(volume.cornersMeters[selected], axis, rates[selected], next, seconds))) {
+            if (!world::finitePosition(correction) || computeVectorLength(correction) > limit ||
+                !alongSection(volume.cornersMeters[selected], axis, rates[selected], next, seconds)) {
                 // Keep the representable chord subject to the full work and balance checks.
                 continue;
             }
