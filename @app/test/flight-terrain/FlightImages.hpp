@@ -13,12 +13,17 @@ inline render::FlightTile surfaceTile(const Coverage& coverage, engine::voxelGri
 }
 
 inline Image nativeImage(GraphicsDevice& graphics, const FlightView& view, const Terrain& terrain,
-                         const render::VoxelLighting& lighting) {
-    const auto [left, top, width, height] = view.viewport;
-    require(!left && !top, "native control requires a full drawable");
+                         const render::VoxelLighting& lighting, unsigned width, unsigned height) {
     return readGpuImage(graphics, width, height, {0, 0, 0, 1}, [&](auto* commands, auto* target) {
         return render::drawFlightVoxels(graphics, commands, target, width, height, view, terrain, lighting);
     });
+}
+
+inline Image nativeImage(GraphicsDevice& graphics, const FlightView& view, const Terrain& terrain,
+                         const render::VoxelLighting& lighting) {
+    const auto [left, top, width, height] = view.viewport;
+    require(!left && !top, "native control requires a full drawable");
+    return nativeImage(graphics, view, terrain, lighting, width, height);
 }
 
 // readGpuImage guarantees RGB24. Use each surface's pitch, including for offset viewports.

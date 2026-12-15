@@ -58,17 +58,151 @@ Phong terms from the [optical credits](credits.md#native-voxel-materials) are
 `(1−k) D / π` and `k (e+2)/(2π) max(0, reflect(−l, n) · v)^e`. The latter
 term is used on the outward side. The display mapping `e = 1 + 127(1−r)²`
 sets the width of the highlight. Coefficients stay inside the model's
-unit reflectance budget. The surface approximation uses one directional
-light, with no transport between faces.
+unit reflectance budget. The display model treats the incident bolometric
+irradiance in W/m² as neutral in the three observer channels, as in the
+[stellar camera response](planetary-light.md#camera-response).
 
-The shader multiplies the reflected term by visible irradiance and `c`.
-The camera exposes that radiance and the signed S04 emission separately,
-then combines them for display. Irradiance zero leaves the emission intact
-on every outward face. The same [thermal display
-response](thermal-rendering.md#emissivity-illumination-and-exposure) clips
-negative channels after the addition, maps positive radiance using the
-peak-channel exposure, and encodes sRGB into the ordinary UNORM target.
-None of these operations writes to material state.
+### Surface visibility and one diffuse bounce
+
+[LightSurfaces](../@render/src/terrain-light/fn/LightSurfaces.cpp) reads
+the committed S01 exterior, including surfaces outside the camera frustum.
+Flight uses the entire coverage underlying the displayed terrain. A
+standalone voxel draw uses the exterior of points with volume in the
+prepared regions. Contact subtraction still considers all other points.
+Each triangle obtains its two S04 texels through the same point lookup
+as the visible exterior. The native receiver keeps the material chosen
+once for its whole voxel. Secondary rays intersect the physical triangles
+even for a native receiver. This resolves real steps and thin occluders.
+It omits mutual shadowing of the individual steps introduced by projecting
+a single plane on the 0.125 m lattice. Native and exterior sample positions
+can differ by the [projection error](voxel-grid.md#geometric-error).
+
+A triangle can intercept an entering ray from the boundary only if some
+boundary vertex lies in its outward half-space. Skip a supporting plane
+after testing the extreme corner of each region box and then the candidate
+vertices. Treat a displacement as coplanar within 16 binary64 epsilons
+times its largest absolute component in metres, with a 1 m minimum scale.
+This allows rounding of subtraction, normalization and a three-term dot
+product. It describes a display approximation, including at a convex
+surface with no interreflection. A flight publication reuses this list
+only while the full set of immutable S01 and optical region identities is
+unchanged. The next publication sees additions and removals, even with
+a fixed eye and unchanged receiver. No old pixel, depth, shadow or
+irradiance is sampled on a camera change, load or new revision.
+
+[TerrainLight](../@render/shader/terrain-light/TerrainLight.slang)
+uses the [credited rendering equation, ambient visibility and one-sided
+intersection](credits.md#native-voxel-materials). The stellar ray from
+each fragment follows the same unit XYZ direction as the star. An
+entering intersection cancels the diffuse and specular direct terms.
+There is no distance cutoff along that ray. This approximates the disc
+by its centre and gives hard shadows. For local directions, retain only
+the closest entering hit. This implements cosine-weighted ambient
+occlusion **inside** the integral. For example, a cold foreground screen
+removes the radiance from the hotter surface behind it. The screen can
+itself scatter light. Vacuum contributes zero. Multiplying the resulting
+indirect light by another scalar visibility would count the screen twice.
+Neither visibility test attenuates self-emission.
+
+Write `a = (1−k) D`, `E` for direct irradiance and `Lₑ` for the
+signed S04 emission in W/(m² sr). Integrate the diffuse receiver over
+the projected unit disc, where `dA = cos(θ) dω`. Two equal-area annuli
+have midpoint squared radii 1/4 and 3/4. Use the midpoints of eight
+equal angular sectors on each, fixed to the XYZ face axes. Every
+direction represents 1/16 of the cosine integral divided by π. A hit
+contributes the following radiance at the receiver, componentwise.
+
+* Thermal reflection is `a_receiver w Lₑ_hit / 16`.
+* Stellar reflection via the hit is
+  `a_receiver w a_hit E max(0, n_hit · l) V_hit / (16 π)`.
+  Compute `V_hit` with another direct shadow ray when the hit is lit.
+
+The weight `w` is one through 0.5 m, then `1 − t² (3 − 2t)` for
+`t = (distance − 0.5 m) / 0.5 m` up to 1 m, then zero. These limits
+cover the nearest four voxel edges fully and taper to zero by eight.
+This bounds local work and avoids a jump at the cutoff. The deterministic
+quadrature can miss a small or grazing source and makes angular changes in
+steps of 1/16. It models one diffuse exchange, omitting glossy indirect
+paths, further scattering and distant interreflection. The optical
+coefficients and local range are display assumptions. No flux or heat
+is sent to simulation.
+
+[ShadeVoxel](../@render/shader/voxel-render/ShadeVoxel.slang) adds
+self-emission and thermal reflection at the thermal exposure. Only light
+of stellar origin, direct and bounced, receives the stellar display gain.
+Clip negative channels after the sum, apply the common peak response,
+and encode sRGB once into the ordinary UNORM target. Zero irradiance
+still allows thermal exchange. The separate emission-only diagnostic
+disables all reflection. The globe inspector and section palettes retain
+their own response.
+
+### Lighting budgets and checks
+
+A light triangle occupies five aligned float4 values. One 32-bit mask
+bounds the local tests to 32 triangles in a 2608-byte fragment uniform,
+including 48 bytes for the light, camera and material layout. No extra
+render pass, depth image or texture is needed. A retained CPU light
+surface holds its binary64 triangle and two optical texels. The worker
+tests support planes once per changed exterior, without traversing
+millions of native wall instances. The worst case can visit every
+region and corner for each candidate.
+
+[Selection](../@render/src/terrain-light/fn/SelectLightTriangles.cpp)
+passes the whole list when it fits. Otherwise it checks each triangle
+against the receiver bounds. Exterior draws use the region's triangle
+bounds. Native groups and pages accumulate bounds of cells contributing
+at least one wall while packing the existing instances. Empty parts of a
+page cannot displace a blocker. A crop, camera or origin change alone
+does not affect selection. Rank neighbours within 1 m by increasing
+squared box gap. Independently sweep the actual bounds toward the star
+and rank potential blockers by decreasing area projected across the
+beam. A nearby surface can qualify in both lists. Send each triangle
+only once. Reserve up to eight places for neighbours, enough for the
+eight interacting triangles in the perpendicular corner control below.
+Take direct blockers next, then remaining neighbours. Only then consider
+blockers of a secondary ray in a sweep expanded by 1 m along each axis,
+also by decreasing projected area. Break ties in source order. At zero
+irradiance only the local test applies. With more than 32 relevant
+triangles this per-draw approximation can miss a shadow, lose a source
+or admit a contribution from behind an omitted blocker. Receiver groups
+can choose different subsets if their bounds differ, for example when
+other surfaces share one group or after voxel projection.
+
+The CPU subtracts the eye or mesh origin in binary64 before narrowing
+the triangle origin. Edges narrow independently. Reject a plane separation
+within four binary32 epsilons times the largest absolute relative receiver
+component (minimum 1 m). The guard is about 0.48 μm at 1 m, 3.91 mm at
+8192 m and 4.77 m at 10,000 km. At orbital scale the local metre of
+indirect exchange can be unresolved. The guard does not bound grazing
+or ill-conditioned triangle intersection error.
+
+Run `derivean-gpu-tests --only terrain-lighting`. The [control](../@app/test/flight-terrain/TerrainLighting.cpp)
+observes a 1200 K iron receiver at 0.125 m above a perpendicular
+0.5 m × 0.25 m shelf. Integrating `cos θ₁ cos θ₂ dA / (π r²)` over
+the shelf with 256 × 128 and 512 × 256 midpoint samples gives 0.24854368
+and 0.24853929. Four of sixteen projected directions hit. Their 0.25
+weight changes these channel values by less than one RGB8 code. Allow
+another code for rounding in the display response. Check self-emission,
+a 2700 K neighbour, a 31.25 mm cold screen, grazing direct light, a
+vertical beam reaching only the shelf, cropping and origin changes,
+a 1 km cast shadow over a fixed 64 km² receiver, a 7.875 m blocker
+behind eight nearby boxes outside the central beam and a smaller blocker
+at that distance beside stacks of 16 larger plates. A diagonal stack
+has two 0.875 m transverse gaps. Their combined distance exceeds 1 m.
+The [crowded shadow controls](../@app/test/flight-terrain/CrowdedShadows.cpp)
+also bring the blocker to 0.625 m and compare the same shadow across
+exterior, native and packed page draws.
+In the hot corner a single opaque plate at least 1.875 m away shadows
+the entire wall. Adding 15 identical plates behind it must leave the
+thermal reflection unchanged.
+In the [orthographic control](../@app/test/flight-terrain/OrthographicShadow.cpp)
+adding a local shelf must preserve the distant shadow. With the distant
+block removed, the shelf shades only the lower wall at grazing incidence.
+A roof 7.875 m above the shelf removes reflected starlight while the
+thermal contribution remains. Check thermal radiance at 0° and 60° from 10,000 km. The [paired timing](../@app/test/flight-terrain/MeasureTerrainLighting.cpp)
+keeps the target and geometry fixed and compares the same draw with
+and without secondary surfaces. CPU recording excludes submission.
+The submit-to-fence interval includes driver and queue latency.
 
 ## Submission
 
@@ -117,11 +251,17 @@ takes ray slopes from the same flight basis and vertical tangent. Its
 horizontal tangent is the vertical tangent times the viewport aspect
 ratio. Draw the disc first, preserving its color in the terrain pass.
 The prepared exterior can supply the horizon without collision data.
-A local receiver's occlusion flag applies only to its native group. It has
-no spatial support on another page or on a distant triangle. Those retain
-the incident flux before local occlusion. Their response accounts for
-incidence but does not compute cast shadows. Display exposure multiplies
-only reflected light before the sum with the signed S04 emission.
+The local centre ray remains a single sample for the inspector.
+The [orthographic light](../@app/src/planet/fn/LocalTerrainLighting.cpp)
+checks its S01 crossing point identifiers against the displayed local
+exterior. An inward beam at the wall can encounter a second blocker
+beyond that wall. Check the subsequent entries even when the centre
+itself is locally shadowed. If all blockers are represented locally,
+let fragments resolve the shadow. Otherwise a blocked centre beam suppresses stellar paths
+throughout this patch. This cannot represent a distant shadow boundary
+crossing the patch. In flight the production light carries
+unattenuated irradiance. The same [surface visibility](#surface-visibility-and-one-diffuse-bounce)
+applies to native walls, pages, exterior triangles and coverage samples.
 
 ### Precision at native page corners
 

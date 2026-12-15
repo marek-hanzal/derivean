@@ -70,7 +70,8 @@ void checkGrazingBeam() {
     const auto matter = control::commit(std::move(points));
     const auto blocked = [&](double focusHeight, world::Vector3Double direction) {
         const view::View camera{{0.25, 0.375, focusHeight}, {0, 0, 1}, {}, 0, std::numbers::pi / 2, 1};
-        return checked(directLightOccluded(matter, checked(view::project(camera, 801, 601)), direction));
+        return checked(withDirectShadow(matter, checked(view::project(camera, 801, 601)), {0, direction}, nullptr))
+            .occluded;
     };
     // A focus 12.5 mm inside the top slab would report a 358 mm exit at two degrees.
     const double slope = std::tan(std::numbers::pi / 90);

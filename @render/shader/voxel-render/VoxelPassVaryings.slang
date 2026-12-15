@@ -1,6 +1,7 @@
 struct VoxelPassVaryings {
     float4 clipPosition : SV_Position;
     nointerpolation uint faceAndMaterial : TEXCOORD0;
+    float3 positionMeters : TEXCOORD1;
 };
 
 float3 voxelFaceNormal(uint faceOrdinal) {

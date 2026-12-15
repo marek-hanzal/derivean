@@ -4,6 +4,7 @@
 #include "voxel-grid/fn/VoxelBoxLayout.hpp"
 #include "voxel-material/fn/SelectVoxelMaterial.hpp"
 #include "voxel-render/fn/VoxelAtlas.hpp"
+#include "voxel-render/fn/VoxelFaceStorage.hpp"
 #include "voxel-stream/schema/Frame.hpp"
 #include <algorithm>
 #include <map>
@@ -122,6 +123,7 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> pack(const Fligh
                 addExposedFaces(*output, Voxel{index, cell.exposedFaces}, *slot);
                 continue;
             }
+            includeReceiver(*output, index);
             for (std::uint32_t ordinal = 0; ordinal < 6; ++ordinal) {
                 if (cell.exposedFaces & (1U << ordinal)) {
                     const auto word = engine::terrainDetail::packSurfaceFace(page.origin, index, ordinal, *slot);
