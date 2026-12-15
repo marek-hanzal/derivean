@@ -415,12 +415,75 @@ Use `game_set_view` to select a site on the globe or cut. Call
 | Argument | Action |
 | --- | --- |
 | `enabled` | `true` enters at the retained site. `false` restores the previous globe or cut. |
+| `flight` | `true` starts perspective flight at the selected surface. `false` returns to the globe or cut. |
+| `lookRadians` | Turn right and up by the two signed angles. |
+| `speedDoublings` | Change the flight speed by a power of two. |
+| `flySeconds` | Fly for the signed forward, right and outward durations. See [flight controls](voxel-view.md#local-control). |
+| `flyToSurface` | Use `"crosshair"` in flight or `"map"` to confirm the visible surface selection on the open observer map. |
 | `positionMeters` | Enter at a fixed planet XYZ position in meters. |
 | `orbitRadians` | Rotate by `[horizontal, vertical]` radians around the local focus. |
 | `zoomFactor` | Magnify the orthographic view by a positive factor. Values above one show a smaller span. |
 | `panMeters` | Move the local focus by `[right, up]` meters in the camera plane. |
 | `daylight` | Enable or disable direct sunlight for the local view. |
 | `screen` | Select the native voxel at normalized viewport coordinates. |
+
+### Flying to a surface
+
+In flight, **Shift + left click** over the scene uses the crosshair. The pointer
+decides whether the interface consumes the click. The sight is centered inside
+the drawable planet viewport, with the center left clear. At even widths or
+heights the optical axis falls between pixel centers. The
+[submitted perspective](../@app/src/planet/service/PlanetSurfaceFlight.cpp)
+supplies the continuous ray through `[0.5, 0.5]` from the near to the far plane.
+An ordinary click still inspects the drawable pixel under the pointer.
+
+**Tab** opens the [observer map](observer-map.md). Select a visible surface
+on the globe and choose **Fly here** to confirm that map ray. **Tab** or
+**Esc** without confirmation resumes the previous view. A section or a
+selection below the surface cannot provide a destination. Both confirmations
+keep the original run, revision, sample time, submitted frame number and ray.
+The [first physical crossing](surface-height.md#ray-and-contact-ownership)
+must still be the visible entry from the new eye. The [camera clearance
+check](voxel-collision.md) uses the matter boundary even over liquid.
+A flight needs no supporting floor and creates no character or simulation input.
+
+Use `game_set_local_view` with `{"flyToSurface":"crosshair"}` or
+`{"flyToSurface":"map"}`. The current submitted image supplies the target
+even when another view has already been prepared. Headless callers must
+first submit the intended image with `game_screenshot`. In a window wait
+for `game_get_state.presented` to show the intended view. An unavailable or
+obsolete source, an empty ray or an invalid approach returns a tool error.
+
+On admission, `game_get_state.surfaceFlight` describes the latest request.
+Match its decimal `requestNumber`, source `frameNumber`, `runIdentity` and
+`revision`. It includes the ray's `originMeters` and `direction`, the first
+physical `positionMeters` and the proposed `eyeMeters`. A later request
+supersedes the previous one, including during preparation. Leaving the view
+or replacing the run clears its receipt.
+
+| Phase | Meaning |
+| --- | --- |
+| `pending` | The existing stream is preparing the target. The original view stays active. |
+| `prepared` | The matching native geometry, appearance and Jolt collision passed clearance, visibility and drawable budget checks. Headless callers now use `game_screenshot` to submit the destination. |
+| `presented` | The destination image and flight camera were published together. Flight can continue at the retained speed. |
+| `rejected` | The camera did not switch. Read `error` for the reason. |
+
+[Submission](../@app/src/desktop/fn/DrawDesktop.cpp) admits the prepared
+handle and checks the physical snapshot once, just before acquiring the
+[SDL swapchain image](credits.md#third-party-libraries--fonts). A commit
+before this check invalidates the target. A later commit belongs to the
+next frame. Only successful submission at the intended size installs the
+camera. An unavailable or stretched frame retries with fresh authorization.
+The desktop keeps consuming held-key time while waiting, so it cannot add
+the wait to the first movement at the destination.
+
+The [socket check](../@app/test/mcp/verify_surface_flight.py) uses seed 42,
+200 initial volumes and step zero. It climbs 8,388,608 m, captures the
+downward view, queues a turn skyward without submitting it, then requests
+the displayed target. It compares the S01 crossing, Jolt contact and eye
+and continues flight on the same paused boundary.
+
+### Reading local terrain
 
 Use `game_query_local` with `screen: [x,y]` measured from the top left of the planet
 viewport. Omit the arguments to use the center `[0.5, 0.5]`. The screen ray reports

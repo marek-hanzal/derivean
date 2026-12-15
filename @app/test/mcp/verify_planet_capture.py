@@ -8,6 +8,7 @@ from verify_motion import LAYERS, verify_initial_motion, verify_interval, verify
 from verify_neighborhoods import vacuum_position, verify_inspector_neighborhoods
 from verify_planet_control import IDENTITY, MAXIMUM, START, boundary, paused, start_planet
 from verify_section import verify_orientation, verify_section
+from verify_surface_flight import verify_surface_flight
 
 
 def verify_captures(binary):
@@ -57,4 +58,5 @@ def verify_captures(binary):
         paused(client, restarted["runIdentity"], 1)
         verify_orientation(client)
         verify_local_frame(client)
+        verify_surface_flight(client)
     print("Captured sample survives new queries, selection and motion until another submission")
