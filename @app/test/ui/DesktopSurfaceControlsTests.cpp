@@ -83,6 +83,22 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
     }
     sendKeyDown(desktop, SDLK_G, SDL_KMOD_NONE, SDL_SCANCODE_G);
     sendKeyUp(desktop, SDLK_G, SDL_SCANCODE_G);
+    // P toggles Live Day-Time playback (LIVE <-> PAUSED) cleanly in 3D surface mode.
+    if (!scene.planet.surfaceState().liveTimePlaying) {
+        return fail("Expected Live Day-Time enabled by default when entering 3D surface.");
+    }
+    sendKeyDown(desktop, SDLK_P, SDL_KMOD_NONE, SDL_SCANCODE_P);
+    sendKeyUp(desktop, SDLK_P, SDL_SCANCODE_P);
+    if (scene.planet.surfaceState().liveTimePlaying || !drawTestFrame(graphics, desktop, scene) ||
+        desktop.document()->GetElementById("localTerrainStatus")->GetInnerRML().find("PAUSED") == std::string::npos) {
+        return fail("P did not pause Live Day-Time and display PAUSED in HUD.");
+    }
+    sendKeyDown(desktop, SDLK_P, SDL_KMOD_NONE, SDL_SCANCODE_P);
+    sendKeyUp(desktop, SDLK_P, SDL_SCANCODE_P);
+    if (!scene.planet.surfaceState().liveTimePlaying || !drawTestFrame(graphics, desktop, scene) ||
+        desktop.document()->GetElementById("localTerrainStatus")->GetInnerRML().find("LIVE") == std::string::npos) {
+        return fail("Second P did not resume Live Day-Time and display LIVE in HUD.");
+    }
     using render::world::SurfaceFlashlightMode;
     for (const auto expected : {SurfaceFlashlightMode::Pocket, SurfaceFlashlightMode::Searchlight,
                                 SurfaceFlashlightMode::Flood, SurfaceFlashlightMode::Off}) {

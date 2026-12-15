@@ -56,10 +56,9 @@ using TileColumns = std::array<std::array<SurfaceVoxelColumn, width + 2>, width 
     // Convex spherical Delaunay triangle under gnomonic projection guarantees interior elevations stay bounded.
     const double bandCenter = surfaceVoxelColumnElevationMeters(firstSample.column);
     const double safeHalfBand = 0.45 * surfaceVoxelHeightMeters;
-    if (minimumElevation >= bandCenter - safeHalfBand && maximumElevation <= bandCenter + safeHalfBand) {
-        return firstSample.column;
-    }
-    return std::nullopt;
+    return (minimumElevation >= bandCenter - safeHalfBand && maximumElevation <= bandCenter + safeHalfBand)
+               ? std::optional<SurfaceVoxelColumn>{firstSample.column}
+               : std::nullopt;
 }
 
 [[nodiscard]] std::optional<SurfaceVoxelColumn> readTileColumns(const SurfaceExplorer& explorer,
@@ -72,27 +71,33 @@ using TileColumns = std::array<std::array<SurfaceVoxelColumn, width + 2>, width 
         return relief->reference;
     }
     const auto& planetary = *relief->planetaryCells;
-    if (const auto uniform = findUniformPlanetaryColumn(explorer, planetary, radiusMeters, minimumCell)) {
-        return uniform;
+    const double inverseCellsPerMeter = 1.0 / static_cast<double>(surfaceCellsPerMeter);
+    const bool tileTouchesLocalFlow =
+        relief->localFlow && hasValidLocalSurfaceFlowSnapshot(*relief->localFlow) &&
+        chartBoundsOverlapLocalSurfaceFlow(*relief->localFlow, explorer, radiusMeters,
+                                           glm::dvec2(minimumCell - glm::ivec2{1, 1}) * inverseCellsPerMeter,
+                                           glm::dvec2(minimumCell + glm::ivec2{width + 1, width + 1}) *
+                                               inverseCellsPerMeter);
+    if (!tileTouchesLocalFlow) {
+        if (const auto uniform = findUniformPlanetaryColumn(explorer, planetary, radiusMeters, minimumCell)) {
+            return uniform;
+        }
     }
-
     bool uniform = true;
     std::uint32_t triangleHint = invalidDelaunayTriangleHint;
     for (int southOffset = 0; southOffset <= width + 1; ++southOffset) {
-        const int south = southOffset - 1;
         for (int eastOffset = 0; eastOffset <= width + 1; ++eastOffset) {
-            const int east = eastOffset - 1;
-            const auto center = readSurfaceVoxelCellCenterMeters(minimumCell + glm::ivec2{east, south}) / radiusMeters;
+            const auto center =
+                readSurfaceVoxelCellCenterMeters(minimumCell + glm::ivec2{eastOffset - 1, southOffset - 1}) /
+                radiusMeters;
             const auto direction = glm::normalize(surfaceDirectionToWorld(explorer, {center.x, 1.0, center.y}));
             auto& column = columns[static_cast<std::size_t>(southOffset)][static_cast<std::size_t>(eastOffset)];
-            column = samplePlanetarySurfaceWithHint(planetary, direction, triangleHint).column;
+            column = tileTouchesLocalFlow ? sampleSurfaceReliefWithHint(*relief, direction, triangleHint).column
+                                          : samplePlanetarySurfaceWithHint(planetary, direction, triangleHint).column;
             uniform = uniform && column == columns.front().front();
         }
     }
-    if (uniform) {
-        return columns.front().front();
-    }
-    return std::nullopt;
+    return uniform ? std::optional<SurfaceVoxelColumn>{columns.front().front()} : std::nullopt;
 }
 
 [[nodiscard]] float layerHeightMeters(std::int32_t layer) noexcept {
@@ -216,12 +221,11 @@ JPH::RefConst<JPH::Shape> buildSurfaceCollisionPatch(const SurfaceCollisionPatch
     constexpr float side = smallestSurfaceChunkMeters;
     const auto& first = patch.tiles.front().front();
     if (const auto* column = std::get_if<SurfaceVoxelColumn>(&first)) {
-        bool uniform = true;
-        for (const auto& row : patch.tiles) {
-            for (const auto& tile : row) {
-                uniform = uniform && tile == first;
-            }
-        }
+        const bool uniform = std::ranges::all_of(patch.tiles, [&](const auto& row) {
+            return std::ranges::all_of(row, [&](const auto& tile) {
+                return tile == first;
+            });
+        });
         if (uniform) {
             constexpr float extent = SurfaceCollisionPatch::width * side;
             JPH::TriangleList triangles;
@@ -243,5 +247,4 @@ JPH::RefConst<JPH::Shape> buildSurfaceCollisionPatch(const SurfaceCollisionPatch
     }
     return shape.Get();
 }
-
 } // namespace derivean::engine::surfaceExplorer

@@ -36,10 +36,14 @@ namespace {
     if (!relief) {
         return 0.0;
     }
+    double maximumElevation = surfaceVoxelColumnElevationMeters(relief->reference);
     if (relief->planetaryCells && hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
-        return relief->planetaryCells->maximumTopLayer * surfaceVoxelHeightMeters;
+        maximumElevation = relief->planetaryCells->maximumTopLayer * surfaceVoxelHeightMeters;
     }
-    return surfaceVoxelColumnElevationMeters(relief->reference);
+    if (relief->localFlow && hasValidLocalSurfaceFlowSnapshot(*relief->localFlow)) {
+        maximumElevation = std::max(maximumElevation, relief->localFlow->maximumElevationMeters);
+    }
+    return maximumElevation;
 }
 
 bool reanchorSurfaceExplorer(SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief* relief) noexcept {

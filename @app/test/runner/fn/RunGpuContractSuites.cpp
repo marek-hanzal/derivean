@@ -26,6 +26,7 @@ constexpr GpuContractSuite suites[]{
     {"desktop", "desktop", runDeviceContract<verifyDesktop>},
     {"orbital-globe", "orbitalGlobe", runDeviceContract<verifyOrbitalGlobe>},
     {"planet-surface", "planetSurface", runDeviceContract<verifyPlanetSurface>},
+    {"surface-flow-stress", "surfaceFlowStress", runDeviceContract<verifySurfaceFlowStress>},
     {"solar-optics", "solarOptics", runDeviceContract<verifySolarOptics>},
 };
 

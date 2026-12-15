@@ -1,6 +1,8 @@
 #include "radial-mechanics/fn/ComputeCellMobility.hpp"
 
 #include "radial-mechanics/constant/RadialMechanicsConstants.hpp"
+#include "rheology/constant/RheologyConstants.hpp"
+#include "rheology/fn/ShearViscosity.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 
@@ -11,25 +13,65 @@
 namespace derivean::simulation::radialMechanics {
 namespace {
 
-[[nodiscard]] CellMechanicalMobility assembleMobility(double totalVolumeCubicMeters, double liquidVolumeCubicMeters,
-                                                      double viscosityVolumeCubicMeters, double weightedLogLiquid,
-                                                      double weightedLogSolid,
-                                                      double weightedPercolationThreshold) noexcept {
+struct MobilityAccumulator {
+    double totalVolumeCubicMeters = 0.0;
+    double liquidVolumeCubicMeters = 0.0;
+    double viscosityVolumeCubicMeters = 0.0;
+    double weightedLogLiquid = 0.0;
+    double weightedLogSolid = 0.0;
+    double weightedPercolationThreshold = 0.0;
+};
+
+void accumulateSpeciesMobility(MobilityAccumulator& accumulator,
+                               const thermodynamics::MaterialEquationOfState& equation, double pressurePascals,
+                               double temperatureKelvin, double solidVolumeCubicMeters,
+                               double liquidVolumeCubicMeters) noexcept {
+    const double speciesVolume = solidVolumeCubicMeters + liquidVolumeCubicMeters;
+    accumulator.totalVolumeCubicMeters += speciesVolume;
+    accumulator.liquidVolumeCubicMeters += liquidVolumeCubicMeters;
+
+    if (!(equation.liquidViscosityPascalSeconds > 0.0) || !(equation.solidReferenceViscosityPascalSeconds > 0.0) ||
+        !(speciesVolume > 0.0)) {
+        return;
+    }
+
+    const double clampedPressure = std::max(0.0, pressurePascals);
+    const double solidusKelvin = thermodynamics::solidusTemperatureKelvin(equation, clampedPressure);
+    const double liquidusKelvin = thermodynamics::liquidusTemperatureKelvin(equation, clampedPressure);
+    const double liquidViscosity = rheology::computeArrheniusScaledViscosityPascalSeconds(
+        equation.liquidViscosityPascalSeconds, temperatureKelvin, liquidusKelvin,
+        rheology::defaultLiquidArrheniusActivationRatio, rheology::minimumLiquidArrheniusExponent,
+        rheology::maximumLiquidArrheniusExponent);
+    const double solidViscosity = std::max(
+        liquidViscosity, rheology::computeArrheniusScaledViscosityPascalSeconds(
+                             equation.solidReferenceViscosityPascalSeconds, temperatureKelvin, solidusKelvin,
+                             rheology::defaultSolidArrheniusActivationRatio, rheology::minimumSolidArrheniusExponent,
+                             rheology::maximumSolidArrheniusExponent));
+
+    accumulator.viscosityVolumeCubicMeters += speciesVolume;
+    accumulator.weightedLogLiquid += speciesVolume * std::log(liquidViscosity);
+    accumulator.weightedLogSolid += speciesVolume * std::log(solidViscosity);
+    accumulator.weightedPercolationThreshold += speciesVolume * equation.meltPercolationThreshold;
+}
+
+[[nodiscard]] CellMechanicalMobility finalizeMobility(const MobilityAccumulator& accumulator) noexcept {
     const double liquidFraction =
-        totalVolumeCubicMeters > 0.0 ? std::clamp(liquidVolumeCubicMeters / totalVolumeCubicMeters, 0.0, 1.0) : 0.0;
+        accumulator.totalVolumeCubicMeters > 0.0
+            ? std::clamp(accumulator.liquidVolumeCubicMeters / accumulator.totalVolumeCubicMeters, 0.0, 1.0)
+            : 0.0;
     const double percolationThreshold =
-        viscosityVolumeCubicMeters > 0.0
-            ? std::clamp(weightedPercolationThreshold / viscosityVolumeCubicMeters, 0.0, 1.0)
+        accumulator.viscosityVolumeCubicMeters > 0.0
+            ? std::clamp(accumulator.weightedPercolationThreshold / accumulator.viscosityVolumeCubicMeters, 0.0, 1.0)
             : 0.40;
-    const double fluidMobility = computeSmoothFluidMobilityFactor(liquidFraction, percolationThreshold);
+    const double fluidMobility = rheology::computeSmoothFluidMobilityFactor(liquidFraction, percolationThreshold);
     const double tidalYield = solidElasticTidalYieldFactor + (1.0 - solidElasticTidalYieldFactor) * fluidMobility;
 
     double effectiveViscosity = 0.0;
-    if (viscosityVolumeCubicMeters > 0.0) {
-        const double meanLogLiquid = weightedLogLiquid / viscosityVolumeCubicMeters;
-        const double meanLogSolid = weightedLogSolid / viscosityVolumeCubicMeters;
+    if (accumulator.viscosityVolumeCubicMeters > 0.0) {
+        const double meanLogLiquid = accumulator.weightedLogLiquid / accumulator.viscosityVolumeCubicMeters;
+        const double meanLogSolid = accumulator.weightedLogSolid / accumulator.viscosityVolumeCubicMeters;
         const double logViscosity = (1.0 - fluidMobility) * meanLogSolid + fluidMobility * meanLogLiquid;
-        effectiveViscosity = std::exp(logViscosity);
+        effectiveViscosity = std::min(std::exp(logViscosity), rheology::maximumShearViscosityPascalSeconds);
     }
 
     return CellMechanicalMobility{
@@ -43,36 +85,14 @@ namespace {
 } // namespace
 
 double computeSmoothFluidMobilityFactor(double liquidVolumeFraction, double percolationThreshold) noexcept {
-    const double clampedFraction = std::clamp(liquidVolumeFraction, 0.0, 1.0);
-    if (clampedFraction <= 0.0) {
-        return 0.0;
-    }
-    if (clampedFraction >= 1.0) {
-        return 1.0;
-    }
-    const double clampedThreshold = std::clamp(percolationThreshold, 0.0, 1.0);
-    const double inverseWidth = 1.0 / defaultRheologicalTransitionWidth;
-    const double lowerBound = std::erf(-clampedThreshold * inverseWidth);
-    const double upperBound = std::erf((1.0 - clampedThreshold) * inverseWidth);
-    const double span = upperBound - lowerBound;
-    if (!(span > 0.0)) {
-        return clampedFraction;
-    }
-    const double evaluated = std::erf((clampedFraction - clampedThreshold) * inverseWidth);
-    return std::clamp((evaluated - lowerBound) / span, 0.0, 1.0);
+    return rheology::computeSmoothFluidMobilityFactor(liquidVolumeFraction, percolationThreshold);
 }
 
 CellMechanicalMobility evaluateCellMobilityFromSpecies(
     std::span<const double> speciesMassesKilograms,
     std::span<const thermodynamics::MaterialEquationOfState* const> speciesEquations, double pressurePascals,
     double temperatureKelvin) noexcept {
-    double totalVolume = 0.0;
-    double liquidVolume = 0.0;
-    double viscosityVolume = 0.0;
-    double weightedLogLiquid = 0.0;
-    double weightedLogSolid = 0.0;
-    double weightedThreshold = 0.0;
-
+    MobilityAccumulator accumulator{};
     const double clampedPressure = std::max(0.0, pressurePascals);
     const double clampedTemperature = std::max(0.0, temperatureKelvin);
 
@@ -86,23 +106,11 @@ CellMechanicalMobility evaluateCellMobilityFromSpecies(
             continue;
         }
         const auto phase = thermodynamics::evaluateMaterialProperties(*equation, clampedPressure, clampedTemperature);
-        const double solidVolume = massKilograms * phase.solidVolumeCubicMetersPerKilogram;
-        const double moltenVolume = massKilograms * phase.liquidVolumeCubicMetersPerKilogram;
-        const double speciesVolume = solidVolume + moltenVolume;
-        totalVolume += speciesVolume;
-        liquidVolume += moltenVolume;
-
-        if (equation->liquidViscosityPascalSeconds > 0.0 && equation->solidReferenceViscosityPascalSeconds > 0.0 &&
-            speciesVolume > 0.0) {
-            viscosityVolume += speciesVolume;
-            weightedLogLiquid += speciesVolume * std::log(equation->liquidViscosityPascalSeconds);
-            weightedLogSolid += speciesVolume * std::log(equation->solidReferenceViscosityPascalSeconds);
-            weightedThreshold += speciesVolume * equation->meltPercolationThreshold;
-        }
+        accumulateSpeciesMobility(accumulator, *equation, clampedPressure, clampedTemperature,
+                                  massKilograms * phase.solidVolumeCubicMetersPerKilogram,
+                                  massKilograms * phase.liquidVolumeCubicMetersPerKilogram);
     }
-
-    return assembleMobility(totalVolume, liquidVolume, viscosityVolume, weightedLogLiquid, weightedLogSolid,
-                            weightedThreshold);
+    return finalizeMobility(accumulator);
 }
 
 std::expected<std::vector<CellMechanicalMobility>, std::string> computeCellMobilities(
@@ -111,33 +119,18 @@ std::expected<std::vector<CellMechanicalMobility>, std::string> computeCellMobil
     mobilities.reserve(states.size());
 
     for (std::size_t cellIndex = 0U; cellIndex < states.size(); ++cellIndex) {
-        double totalVolume = 0.0;
-        double liquidVolume = 0.0;
-        double viscosityVolume = 0.0;
-        double weightedLogLiquid = 0.0;
-        double weightedLogSolid = 0.0;
-        double weightedThreshold = 0.0;
-
-        for (const auto& phase : states[cellIndex].components) {
+        MobilityAccumulator accumulator{};
+        const auto& state = states[cellIndex];
+        for (const auto& phase : state.components) {
             const auto* equation = thermodynamics::findMaterialEquationOfState(laws, phase.component);
             if (equation == nullptr) {
                 return std::unexpected(std::format("Missing material equation of state for component {} at cell {}",
                                                    phase.component, cellIndex));
             }
-            const double speciesVolume = phase.solidVolumeCubicMeters + phase.liquidVolumeCubicMeters;
-            totalVolume += speciesVolume;
-            liquidVolume += phase.liquidVolumeCubicMeters;
-            if (equation->liquidViscosityPascalSeconds > 0.0 && equation->solidReferenceViscosityPascalSeconds > 0.0 &&
-                speciesVolume > 0.0) {
-                viscosityVolume += speciesVolume;
-                weightedLogLiquid += speciesVolume * std::log(equation->liquidViscosityPascalSeconds);
-                weightedLogSolid += speciesVolume * std::log(equation->solidReferenceViscosityPascalSeconds);
-                weightedThreshold += speciesVolume * equation->meltPercolationThreshold;
-            }
+            accumulateSpeciesMobility(accumulator, *equation, state.pressurePascals, state.temperatureKelvin,
+                                      phase.solidVolumeCubicMeters, phase.liquidVolumeCubicMeters);
         }
-
-        mobilities.push_back(assembleMobility(totalVolume, liquidVolume, viscosityVolume, weightedLogLiquid,
-                                              weightedLogSolid, weightedThreshold));
+        mobilities.push_back(finalizeMobility(accumulator));
     }
     return mobilities;
 }

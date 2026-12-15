@@ -9,6 +9,7 @@
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
 #include "surface-player-collision/service/JoltSurfaceWorldLayers.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
+#include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 
 #include <Jolt/Core/TempAllocator.h>
@@ -60,7 +61,9 @@ struct SurfacePlayerCollision::Resources {
     SurfaceCollisionPatch patch;
     glm::ivec2 firstTile{};
     const SurfaceRelief* currentRelief = nullptr;
+    std::uint64_t currentBaseRevision = 0U;
     std::uint64_t currentRevision = 0U;
+    std::uint64_t currentLocalFlowRevision = 0U;
     glm::dvec3 chartUp{};
     glm::dvec3 chartEast{};
     double chartRadiusMeters = 0.0;
@@ -100,31 +103,55 @@ struct SurfacePlayerCollision::Resources {
 
     void refreshTerrain(const SurfaceExplorer& explorer, const SurfaceRelief* relief, double radiusMeters,
                         glm::dvec2 center) {
+        const LocalSurfaceFlowSnapshot* activeFlow =
+            (relief && relief->localFlow && hasValidLocalSurfaceFlowSnapshot(*relief->localFlow))
+                ? relief->localFlow.get()
+                : nullptr;
+        const auto baseRevision = relief ? relief->baseRevision : 0U;
         const auto revision = relief ? relief->revision : 0U;
-        const bool reusable = !invalidated && relief == currentRelief && revision == currentRevision &&
-                              explorer.up == chartUp && explorer.east == chartEast && radiusMeters == chartRadiusMeters;
+        const auto localFlowRevision = activeFlow ? activeFlow->patchRevision : 0U;
+        const bool sameFrameAndBase = !invalidated && baseRevision == currentBaseRevision && explorer.up == chartUp &&
+                                      explorer.east == chartEast && radiusMeters == chartRadiusMeters &&
+                                      ((relief == nullptr) == (currentRelief == nullptr));
         const auto minimum = glm::ivec2(glm::floor(center / tileWidthMeters)) - SurfaceCollisionPatch::reach;
-        if (reusable && minimum == firstTile) {
+        if (sameFrameAndBase && revision == currentRevision && localFlowRevision == currentLocalFlowRevision &&
+            minimum == firstTile) {
             return;
         }
-
+        const bool localFlowChanged = localFlowRevision != currentLocalFlowRevision;
         SurfaceCollisionPatch next;
         constexpr int width = SurfaceCollisionPatch::width;
+        bool anyTileRebuilt = !sameFrameAndBase || minimum != firstTile;
         for (int south = 0; south < width; ++south) {
             for (int east = 0; east < width; ++east) {
                 const auto coordinates = minimum + glm::ivec2{east, south};
                 const auto previous = coordinates - firstTile;
                 auto& tile = next.tiles[static_cast<std::size_t>(south)][static_cast<std::size_t>(east)];
-                if (reusable && previous.x >= 0 && previous.x < width && previous.y >= 0 && previous.y < width) {
+                const bool inPreviousWindow =
+                    sameFrameAndBase && previous.x >= 0 && previous.x < width && previous.y >= 0 && previous.y < width;
+                const bool tileTouchedByFlowChange =
+                    localFlowChanged &&
+                    (activeFlow == nullptr ||
+                     chartBoundsOverlapLocalSurfaceFlow(
+                         *activeFlow, explorer, radiusMeters, glm::dvec2(coordinates) * tileWidthMeters - 0.25,
+                         glm::dvec2(coordinates + glm::ivec2{1, 1}) * tileWidthMeters + 0.25));
+                if (inPreviousWindow && !tileTouchedByFlowChange) {
                     tile = patch.tiles[static_cast<std::size_t>(previous.y)][static_cast<std::size_t>(previous.x)];
                 } else {
                     tile = readSurfaceCollisionTile(explorer, relief, radiusMeters, tileWidthCells * coordinates);
+                    anyTileRebuilt = true;
                 }
             }
         }
+        if (!anyTileRebuilt) {
+            currentRelief = relief;
+            currentRevision = revision;
+            currentLocalFlowRevision = localFlowRevision;
+            return;
+        }
         const auto shape = buildSurfaceCollisionPatch(next, allocator);
-        const JPH::RVec3 origin{minimum.x * tileWidthMeters, 0.0, minimum.y * tileWidthMeters};
-        const JPH::BodyCreationSettings settings(shape, origin, JPH::Quat::sIdentity(), JPH::EMotionType::Static, 0);
+        const JPH::BodyCreationSettings settings(shape, {minimum.x * tileWidthMeters, 0.0, minimum.y * tileWidthMeters},
+                                                 JPH::Quat::sIdentity(), JPH::EMotionType::Static, 0);
         const auto body = world.GetBodyInterface().CreateAndAddBody(settings, JPH::EActivation::DontActivate);
         if (body.IsInvalid()) {
             throw std::runtime_error("Jolt surface collision body capacity exhausted");
@@ -134,7 +161,9 @@ struct SurfacePlayerCollision::Resources {
         patch = std::move(next);
         firstTile = minimum;
         currentRelief = relief;
+        currentBaseRevision = baseRevision;
         currentRevision = revision;
+        currentLocalFlowRevision = localFlowRevision;
         chartUp = explorer.up;
         chartEast = explorer.east;
         chartRadiusMeters = radiusMeters;
@@ -218,5 +247,4 @@ SurfacePlayerCollisionResult SurfacePlayerCollision::move(const SurfaceExplorer&
             explorer.flying ? 0.0 : verticalMetersPerSecond,
             character.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround};
 }
-
 } // namespace derivean::engine::surfaceExplorer

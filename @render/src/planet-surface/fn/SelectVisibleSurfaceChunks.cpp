@@ -5,6 +5,7 @@
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 
 #include <algorithm>
@@ -41,6 +42,7 @@ void selectVisibleSurfaceChunks(const engine::surfaceExplorer::SurfaceChunkStrea
     double globalMinimumElevation = 0.0;
     double globalMaximumElevation = 0.0;
     const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary = nullptr;
+    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot* localFlow = nullptr;
     if (relief != nullptr) {
         using engine::surfaceExplorer::surfaceVoxelColumnElevationMeters;
         using engine::surfaceExplorer::surfaceVoxelHeightMeters;
@@ -55,6 +57,11 @@ void selectVisibleSurfaceChunks(const engine::surfaceExplorer::SurfaceChunkStrea
                 std::min(globalMinimumElevation, planetary->minimumTopLayer * surfaceVoxelHeightMeters);
             globalMaximumElevation =
                 std::max(globalMaximumElevation, planetary->maximumTopLayer * surfaceVoxelHeightMeters);
+        }
+        if (relief->localFlow && engine::surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*relief->localFlow)) {
+            localFlow = relief->localFlow.get();
+            globalMinimumElevation = std::min(globalMinimumElevation, localFlow->minimumElevationMeters - 1.0);
+            globalMaximumElevation = std::max(globalMaximumElevation, localFlow->maximumElevationMeters + 1.0);
         }
     }
 
@@ -114,6 +121,12 @@ void selectVisibleSurfaceChunks(const engine::surfaceExplorer::SurfaceChunkStrea
             const double verticalMargin = std::max(4.0, 0.15 * (localMaximum - localMinimum));
             chunkMinimumElevation = std::max(globalMinimumElevation, localMinimum - verticalMargin);
             chunkMaximumElevation = std::min(globalMaximumElevation, localMaximum + verticalMargin);
+            if (localFlow != nullptr &&
+                engine::surfaceExplorer::chartBoundsOverlapLocalSurfaceFlow(
+                    *localFlow, *explorer, planetRadiusMeters, {west, north}, {west + edge, north + edge})) {
+                chunkMinimumElevation = std::min(chunkMinimumElevation, localFlow->minimumElevationMeters - 1.0);
+                chunkMaximumElevation = std::max(chunkMaximumElevation, localFlow->maximumElevationMeters + 1.0);
+            }
         }
 
         std::array<glm::dvec3, 10> cornerPoints{};

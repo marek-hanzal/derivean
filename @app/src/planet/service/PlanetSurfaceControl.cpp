@@ -46,9 +46,12 @@ void PlanetControl::resetSurfaceState() {
     if (surfaceCollision_) {
         surfaceCollision_->invalidateTerrain();
     }
+    surfaceFlowPatch_.reset();
     lastVisibleChunkCount_ = 0U;
     lastMixedChunkCount_ = 0U;
     lastWallCount_ = 0U;
+    lastSurfaceFlowMilliseconds_ = 0.0;
+    lastSurfaceCollisionMilliseconds_ = 0.0;
     ++surfaceRevision_;
 }
 
@@ -57,8 +60,11 @@ void PlanetControl::synchronizeSurfaceWithSnapshot(const engine::planetRun::Snap
         return;
     }
     const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;
+    const std::uint64_t previousBaseRevision = surface_.relief ? surface_.relief->baseRevision : 0U;
     auto nextRelief = prepareSurfaceRelief(snapshot, surface_.relief);
-    if (nextRelief && nextRelief != surface_.relief) {
+    const bool baseChanged =
+        nextRelief && nextRelief != surface_.relief && nextRelief->baseRevision != previousBaseRevision;
+    if (baseChanged) {
         if (surface_.relief) {
             reconcileSurfaceSupport(surface_.explorer, radiusMeters, *surface_.relief, *nextRelief);
         } else {
@@ -69,6 +75,7 @@ void PlanetControl::synchronizeSurfaceWithSnapshot(const engine::planetRun::Snap
             surfaceCollision_->invalidateTerrain();
         }
     }
+    refreshLocalSurfaceFlowPatch(snapshot, baseChanged);
     surface_.groundElevationMeters =
         readSurfaceExplorerGroundElevationMeters(surface_.explorer, radiusMeters, surface_.relief.get());
     updateSurfaceChunkStream(surface_.chunkStream, surface_.explorer.chartMeters, surface_.explorer.altitudeMeters);
@@ -142,6 +149,8 @@ PlanetControl::Result PlanetControl::enterLocalSurface(std::optional<core::Vecto
     surface_.active = true;
     surface_.flatMap = false;
     surface_.showVoxelGrid = true;
+    surface_.liveTimePlaying = true;
+    surface_.localElapsedSeconds = 0.0;
     surface_.flashlightMode = render::world::SurfaceFlashlightMode::Off;
     surface_.relief = std::move(relief);
     surface_.explorer = placeSurfaceExplorer(landingDirection);
@@ -152,6 +161,7 @@ PlanetControl::Result PlanetControl::enterLocalSurface(std::optional<core::Vecto
         constexpr double pitchLimitRadians = 89.0 * std::numbers::pi / 180.0;
         surface_.explorer.pitchRadians = std::clamp(*pitchRadians, -pitchLimitRadians, pitchLimitRadians);
     }
+    refreshLocalSurfaceFlowPatch(snapshot, true);
     settleSurfaceLanding(surface_.explorer, radiusMeters, *surface_.relief);
     surface_.explorer.flying = startFlying || startAltitudeMeters > 0.0;
     surface_.explorer.altitudeMeters = std::min(startAltitudeMeters, maximumSurfaceAltitudeMeters);
@@ -227,6 +237,7 @@ PlanetControl::Result PlanetControl::teleportSurface(core::Vector3Double unitDir
     const double radiusMeters = status.snapshot->reference.meanSurfaceRadiusMeters;
     const double preservedAltitude = surface_.explorer.flying ? surface_.explorer.altitudeMeters : 0.0;
     surface_.explorer = relocateSurfaceExplorer(surface_.explorer, normalized, radiusMeters);
+    refreshLocalSurfaceFlowPatch(*status.snapshot, true);
     if (surface_.relief) {
         settleSurfaceLanding(surface_.explorer, radiusMeters, *surface_.relief);
     }

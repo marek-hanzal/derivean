@@ -34,14 +34,37 @@ std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(const planetRun::Snaps
         matteAlbedos[column] = properties.matteAlbedoRgb;
     }
 
-    auto planetary = buildPlanetarySurfaceRelief(matter.grid, matter.reference.meanSurfaceRadiusMeters,
-                                                 elevationsMeters, temperaturesKelvin, matteAlbedos, true);
+    auto planetary = std::make_shared<const PlanetarySurfaceRelief>(
+        buildPlanetarySurfaceRelief(matter.grid, matter.reference.meanSurfaceRadiusMeters, elevationsMeters,
+                                    temperaturesKelvin, matteAlbedos, true));
+    const std::uint64_t nextBaseRevision = previous ? (previous->baseRevision + 1U) : 1U;
     return std::make_shared<const SurfaceRelief>(SurfaceRelief{
         .reference = {},
         .planetaryCells = std::move(planetary),
+        .localFlow = nullptr,
         .sourceRunIdentity = snapshot.runIdentity,
         .sourceMatterRevision = fields.revision,
+        .baseRevision = nextBaseRevision,
         .revision = previous ? (previous->revision + 1U) : 1U,
+    });
+}
+
+std::shared_ptr<const SurfaceRelief> attachLocalSurfaceFlowSnapshot(
+    const std::shared_ptr<const SurfaceRelief>& baseRelief, std::shared_ptr<const LocalSurfaceFlowSnapshot> localFlow) {
+    if (!baseRelief) {
+        return nullptr;
+    }
+    if (baseRelief->localFlow == localFlow) {
+        return baseRelief;
+    }
+    return std::make_shared<const SurfaceRelief>(SurfaceRelief{
+        .reference = baseRelief->reference,
+        .planetaryCells = baseRelief->planetaryCells,
+        .localFlow = std::move(localFlow),
+        .sourceRunIdentity = baseRelief->sourceRunIdentity,
+        .sourceMatterRevision = baseRelief->sourceMatterRevision,
+        .baseRevision = baseRelief->baseRevision,
+        .revision = baseRelief->revision + 1U,
     });
 }
 

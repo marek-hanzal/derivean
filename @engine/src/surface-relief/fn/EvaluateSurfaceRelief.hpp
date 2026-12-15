@@ -2,6 +2,7 @@
 
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "surface-relief/schema/SurfaceMaterialSample.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
@@ -115,8 +116,44 @@ inline constexpr std::uint32_t invalidDelaunayTriangleHint = std::numeric_limits
     return surfaceVoxelColumnElevationMeters(readPlanetarySurfaceVoxelColumn(relief, surfaceDirection));
 }
 
+[[nodiscard]] inline SurfaceMaterialSample sampleSurfaceReliefWithHint(
+    const SurfaceRelief& relief, glm::dvec3 surfaceDirection, std::uint32_t& hintTriangleIndex,
+    double* continuousElevationOut = nullptr) noexcept {
+    double elevationMeters = surfaceVoxelColumnElevationMeters(relief.reference);
+    SurfaceMaterialSample sample{
+        .column = relief.reference,
+        .surfaceTemperatureKelvin = 0.0f,
+        .matteAlbedoRgb = defaultMatteSurfaceAlbedoRgb,
+    };
+    if (relief.planetaryCells && hasValidPlanetarySurfaceRelief(*relief.planetaryCells)) {
+        sample = samplePlanetarySurfaceWithHint(*relief.planetaryCells, surfaceDirection, hintTriangleIndex,
+                                                &elevationMeters);
+    }
+    if (relief.localFlow && hasValidLocalSurfaceFlowSnapshot(*relief.localFlow)) {
+        double blendedElevation = elevationMeters;
+        float blendedTemperature = sample.surfaceTemperatureKelvin;
+        glm::vec3 blendedAlbedo = sample.matteAlbedoRgb;
+        if (sampleLocalSurfaceFlowOverlay(*relief.localFlow, surfaceDirection, elevationMeters,
+                                          sample.surfaceTemperatureKelvin, sample.matteAlbedoRgb, blendedElevation,
+                                          blendedTemperature, blendedAlbedo)) {
+            elevationMeters = blendedElevation;
+            sample.column = makeSurfaceVoxelColumn(elevationMeters);
+            sample.surfaceTemperatureKelvin = blendedTemperature;
+            sample.matteAlbedoRgb = blendedAlbedo;
+        }
+    }
+    if (continuousElevationOut != nullptr) {
+        *continuousElevationOut = elevationMeters;
+    }
+    return sample;
+}
+
 [[nodiscard]] inline SurfaceVoxelColumn sampleSurfaceVoxelColumn(const SurfaceRelief& relief,
                                                                  glm::dvec3 surfaceDirection) noexcept {
+    if (relief.localFlow && hasValidLocalSurfaceFlowSnapshot(*relief.localFlow)) {
+        std::uint32_t hint = invalidDelaunayTriangleHint;
+        return sampleSurfaceReliefWithHint(relief, surfaceDirection, hint).column;
+    }
     return relief.planetaryCells && hasValidPlanetarySurfaceRelief(*relief.planetaryCells)
                ? readPlanetarySurfaceVoxelColumn(*relief.planetaryCells, surfaceDirection)
                : relief.reference;

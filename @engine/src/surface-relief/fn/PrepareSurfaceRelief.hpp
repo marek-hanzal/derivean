@@ -1,6 +1,7 @@
 #pragma once
 
 #include "planet-run/schema/Snapshot.hpp"
+#include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 
 #include <memory>
@@ -11,5 +12,10 @@ namespace derivean::engine::surfaceExplorer {
 // from the committed planetary snapshot.
 [[nodiscard]] std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(
     const planetRun::Snapshot& snapshot, const std::shared_ptr<const SurfaceRelief>& previous = {});
+
+// Attaches an immutable dynamic LocalSurfaceFlowSnapshot to an existing SurfaceRelief without copying
+// the underlying Voronoi PlanetarySurfaceRelief arrays, preserving baseRevision while bumping revision.
+[[nodiscard]] std::shared_ptr<const SurfaceRelief> attachLocalSurfaceFlowSnapshot(
+    const std::shared_ptr<const SurfaceRelief>& baseRelief, std::shared_ptr<const LocalSurfaceFlowSnapshot> localFlow);
 
 } // namespace derivean::engine::surfaceExplorer

@@ -82,7 +82,8 @@ bool checkLongDistanceChartRecentering() {
     }
     const SurfaceRelief relief{
         .reference = {},
-        .planetaryCells = buildPlanetarySurfaceRelief(grid, radiusMeters, elevations),
+        .planetaryCells =
+            std::make_shared<const PlanetarySurfaceRelief>(buildPlanetarySurfaceRelief(grid, radiusMeters, elevations)),
         .revision = 1U,
     };
 
@@ -157,7 +158,8 @@ bool checkJoltWalkingAndLanding() {
     }
     const SurfaceRelief relief{
         .reference = {},
-        .planetaryCells = buildPlanetarySurfaceRelief(grid, radiusMeters, elevations),
+        .planetaryCells =
+            std::make_shared<const PlanetarySurfaceRelief>(buildPlanetarySurfaceRelief(grid, radiusMeters, elevations)),
         .revision = 1U,
     };
 

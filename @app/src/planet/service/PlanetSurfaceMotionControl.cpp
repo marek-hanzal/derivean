@@ -1,12 +1,14 @@
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
 #include "planet/fn/BuildSurfacePlayerMarker.hpp"
 #include "planet/service/PlanetControl.hpp"
+#include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <numbers>
 
@@ -25,8 +27,7 @@ PlanetControl::Result PlanetControl::turnSurface(double deltaYawRadians, double 
         return std::unexpected("Camera turn angles must be finite.");
     }
     turnSurfaceExplorer(surface_.explorer, deltaYawRadians, deltaPitchRadians);
-    const auto status = read();
-    if (status.snapshot) {
+    if (const auto status = read(); status.snapshot) {
         surface_.playerMarker =
             buildSurfacePlayerMarker(surface_.explorer, status.snapshot->reference.meanSurfaceRadiusMeters);
     }
@@ -46,8 +47,7 @@ PlanetControl::Result PlanetControl::setSurfaceOrientation(double yawRadians, do
     surface_.explorer.yawRadians = std::remainder(yawRadians, 2.0 * std::numbers::pi);
     constexpr double pitchLimitRadians = 89.0 * std::numbers::pi / 180.0;
     surface_.explorer.pitchRadians = std::clamp(pitchRadians, -pitchLimitRadians, pitchLimitRadians);
-    const auto status = read();
-    if (status.snapshot) {
+    if (const auto status = read(); status.snapshot) {
         surface_.playerMarker =
             buildSurfacePlayerMarker(surface_.explorer, status.snapshot->reference.meanSurfaceRadiusMeters);
     }
@@ -145,9 +145,12 @@ PlanetControl::Result PlanetControl::stepSurfaceMotion(const SurfaceMotion& moti
     synchronizeSurfaceWithSnapshot(snapshot);
     SurfaceMotion effectiveMotion = motion;
     effectiveMotion.cruiseMetersPerSecond = surface_.cruiseMetersPerSecond;
+    const auto collisionStart = std::chrono::steady_clock::now();
     advanceSurfaceExplorer(*surfaceCollision_, surface_.explorer, effectiveMotion,
                            snapshot.reference.meanSurfaceRadiusMeters, surface_.localGravityMetersPerSecondSquared,
                            maximumSurfaceAltitudeMeters, deltaSeconds, surface_.relief.get());
+    lastSurfaceCollisionMilliseconds_ =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - collisionStart).count();
     ++surfaceRevision_;
     synchronizeSurfaceWithSnapshot(snapshot);
     refreshSurfaceSelection(snapshot);

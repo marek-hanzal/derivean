@@ -8,10 +8,6 @@ namespace derivean::simulation::radialMechanics {
 // See docs/credits.md#radial-differentiation-and-isostasy-v6.
 inline constexpr double solarGravitationalParameterCubicMetersPerSecondSquared = 1.3271244e20;
 
-// Smooth error-function transition half-width in melt fraction across the rheological
-// disaggregation threshold (Costa, Caricchi & Bagdassarov 2009).
-inline constexpr double defaultRheologicalTransitionWidth = 0.08;
-
 // Ratio of solid-elastic to hydrostatic-fluid degree-2 tidal radial Love number (h_2^solid / h_2^fluid ~ 0.61 / 1.93;
 // Love 1909; Murray & Dermott 1999). Fluid shells approach 1.0; solid shells damp to this elastic factor.
 inline constexpr double solidElasticTidalYieldFactor = 0.316;

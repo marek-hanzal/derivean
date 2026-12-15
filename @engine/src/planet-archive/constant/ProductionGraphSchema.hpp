@@ -4,6 +4,6 @@
 
 namespace derivean::engine::planetArchive {
 
-inline constexpr GraphSchema productionGraphSchema{0x54454E414C505244ULL, 7U};
+inline constexpr GraphSchema productionGraphSchema{0x54454E414C505244ULL, 8U};
 
 } // namespace derivean::engine::planetArchive

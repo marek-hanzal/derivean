@@ -1,5 +1,5 @@
-// Cohesive PlanetSurfaceRenderer GPU service (~308 lines): owns SDL_GPU surface/sky pipelines, index/storage buffer
-// lifecycle, WorkQueue chunk geometry dispatch, and reversed-Z 5-pass surface + space-sky rendering.
+// Cohesive PlanetSurfaceRenderer GPU service (~374 lines): owns SDL_GPU surface/sky pipelines, index/storage buffer
+// lifecycle, static/dynamic WorkQueue chunk geometry caching, and reversed-Z 5-pass surface + space-sky rendering.
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -10,14 +10,17 @@
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
 #include "planet-surface/schema/PlanetSurfaceSkyUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
+#include "regional-surface-geometry/fn/AppendRegionalSurfaceBatches.hpp"
 #include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
 #include "space-sky/schema/SpaceSkyLayout.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <glm/geometric.hpp>
@@ -77,6 +80,68 @@ void PlanetSurfaceRenderer::release() noexcept {
     surfacePipeline_ = nullptr;
     skyPipeline_ = nullptr;
     chunkCapacityBytes_ = 0U;
+    cachedStaticChunks_.clear();
+    cachedStaticBaseRevision_ = 0U;
+}
+
+void PlanetSurfaceRenderer::assembleCachedRegionalGeometry(PlanetSurfaceUniforms& uniforms,
+                                                           const SurfaceExplorer& explorer, double radiusMeters,
+                                                           const SurfaceRelief* relief) {
+    const auto remeshStarted = std::chrono::steady_clock::now();
+    staticChunks_.clear();
+    dynamicChunks_.clear();
+
+    const LocalSurfaceFlowSnapshot* activeFlow =
+        (relief != nullptr && relief->localFlow && hasValidLocalSurfaceFlowSnapshot(*relief->localFlow))
+            ? relief->localFlow.get()
+            : nullptr;
+
+    if (activeFlow == nullptr) {
+        staticChunks_.assign(visibleChunks_.begin(), visibleChunks_.end());
+    } else {
+        for (const glm::vec4 chunk : visibleChunks_) {
+            const double spacing = static_cast<double>(chunk.z) / static_cast<double>(cellsPerSurfaceChunkSide);
+            const double borderPaddingMeters = 2.0 * spacing;
+            const glm::dvec2 minimum{static_cast<double>(chunk.x) - borderPaddingMeters,
+                                     static_cast<double>(chunk.y) - borderPaddingMeters};
+            const glm::dvec2 maximum{static_cast<double>(chunk.x) + static_cast<double>(chunk.z) + borderPaddingMeters,
+                                     static_cast<double>(chunk.y) + static_cast<double>(chunk.z) + borderPaddingMeters};
+            if (chartBoundsOverlapLocalSurfaceFlow(*activeFlow, explorer, radiusMeters, minimum, maximum)) {
+                dynamicChunks_.push_back(chunk);
+            } else {
+                staticChunks_.push_back(chunk);
+            }
+        }
+    }
+
+    const std::uint64_t baseRevision = relief != nullptr ? relief->baseRevision : 0U;
+    const bool hasRelief = relief != nullptr;
+    const bool staticCacheValid = cachedStaticHadRelief_ == hasRelief && cachedStaticBaseRevision_ == baseRevision &&
+                                  cachedStaticExplorerUp_ == explorer.up &&
+                                  cachedStaticExplorerEast_ == explorer.east &&
+                                  cachedStaticRadiusMeters_ == radiusMeters && cachedStaticChunks_ == staticChunks_;
+
+    if (!staticCacheValid) {
+        populateRegionalSurfaceGeometry(cachedStaticGeometry_, staticChunks_, explorer, radiusMeters, relief,
+                                        workQueue_.get(), &scratchBatches_);
+        cachedStaticChunks_ = staticChunks_;
+        cachedStaticBaseRevision_ = baseRevision;
+        cachedStaticExplorerUp_ = explorer.up;
+        cachedStaticExplorerEast_ = explorer.east;
+        cachedStaticRadiusMeters_ = radiusMeters;
+        cachedStaticHadRelief_ = hasRelief;
+    }
+
+    clearRegionalSurfaceBatch(regionalGeometry_);
+    appendRegionalSurfaceBatch(regionalGeometry_, cachedStaticGeometry_);
+    if (!dynamicChunks_.empty()) {
+        populateRegionalSurfaceGeometry(dynamicGeometry_, dynamicChunks_, explorer, radiusMeters, relief,
+                                        workQueue_.get(), &scratchBatches_);
+        appendRegionalSurfaceBatch(regionalGeometry_, dynamicGeometry_);
+    }
+    finalizeRegionalSurfaceGeometry(regionalGeometry_, uniforms);
+    lastRemeshMilliseconds_ =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - remeshStarted).count();
 }
 
 bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
@@ -208,8 +273,8 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         0.0f,
     };
 
-    buildRegionalSurfaceGeometry(regionalGeometry_, surface, visibleChunks_, explorer, radiusMeters, relief,
-                                 workQueue_.get(), &scratchBatches_);
+    assembleCachedRegionalGeometry(surface, explorer, radiusMeters, relief);
+    const auto gpuEncodeStarted = std::chrono::steady_clock::now();
     if (!uploadSurfaceGeometry(commands)) {
         return false;
     }
@@ -302,6 +367,8 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     SDL_PushGPUFragmentUniformData(commands, 0U, &sky, sizeof(sky));
     SDL_DrawGPUPrimitives(pass, 3U, 1U, 0U, 0U);
     SDL_EndGPURenderPass(pass);
+    lastGpuEncodeMilliseconds_ =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - gpuEncodeStarted).count();
     return true;
 }
 

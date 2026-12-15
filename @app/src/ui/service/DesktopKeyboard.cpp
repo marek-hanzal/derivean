@@ -49,6 +49,9 @@ void DiagnosticHud::handleSurfaceKeyboard(const SDL_KeyboardEvent& event) {
     case SDLK_G:
         activate("grid");
         break;
+    case SDLK_P:
+        reportIfFailed(planet_->toggleSurfaceLiveTime());
+        break;
     case SDLK_LEFTBRACKET:
         reportIfFailed(planet_->adjustSurfaceCruiseSpeed(-1.0));
         break;

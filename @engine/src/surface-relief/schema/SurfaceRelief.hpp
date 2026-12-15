@@ -1,18 +1,21 @@
 #pragma once
 
+#include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
 #include "surface-relief/schema/SurfaceVoxelColumn.hpp"
 
 #include <cstdint>
-#include <optional>
+#include <memory>
 
 namespace derivean::engine::surfaceExplorer {
 
 struct SurfaceRelief {
     SurfaceVoxelColumn reference{};
-    std::optional<PlanetarySurfaceRelief> planetaryCells{};
+    std::shared_ptr<const PlanetarySurfaceRelief> planetaryCells{};
+    std::shared_ptr<const LocalSurfaceFlowSnapshot> localFlow{};
     std::uint64_t sourceRunIdentity = 0U;
     std::uint64_t sourceMatterRevision = 0U;
+    std::uint64_t baseRevision = 1U;
     std::uint64_t revision = 1U;
 };
 

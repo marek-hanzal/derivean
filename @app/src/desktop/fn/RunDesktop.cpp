@@ -145,6 +145,12 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
                     redraw = true;
                 }
             }
+            if (scene.planet.surfaceState().liveTimePlaying && elapsedSeconds > 0.0) {
+                if (const auto steppedLive = scene.planet.stepSurfaceLiveTime(elapsedSeconds); steppedLive) {
+                    activeSurfaceMotion = true;
+                    redraw = true;
+                }
+            }
         }
 
         const auto current = scene.planet.readWithStorage();

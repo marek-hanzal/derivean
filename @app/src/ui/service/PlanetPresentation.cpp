@@ -64,9 +64,14 @@ void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
             : std::format("  |  Light: {}", render::world::surfaceFlashlightModeLabel(frame.surface.flashlightMode));
     const std::size_t streamChunks = frame.surface.chunkStream.chunks.size();
     const std::string chunkText = std::format("{} chunks", streamChunks);
+    const std::string liveSegment = frame.surface.liveTimePlaying
+                                        ? (frame.surface.localElapsedSeconds >= 0.5
+                                               ? std::format("LIVE +{:.0f}s", frame.surface.localElapsedSeconds)
+                                               : std::string{"LIVE"})
+                                        : std::string{"PAUSED"};
 
     label(document, "localTerrainStatus",
-          std::format("{}  |  Alt {}  |  {} m/s  |  {} {}  |  {}{}  |  {}", flying ? "FLY" : "WALK",
+          std::format("{}  |  {}  |  Alt {}  |  {} m/s  |  {} {}  |  {}{}  |  {}", liveSegment, flying ? "FLY" : "WALK",
                       formatDistance(explorer.altitudeMeters),
                       static_cast<int>(std::lround(frame.surface.cruiseMetersPerSecond)),
                       formatLatitude(geographic.latitudeDegrees), formatLongitude(geographic.longitudeDegrees),

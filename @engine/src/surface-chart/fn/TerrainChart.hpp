@@ -9,7 +9,7 @@
 namespace derivean::engine::surfaceExplorer {
 
 [[nodiscard]] inline bool hasPlanetarySurfaceRelief(const SurfaceRelief* relief) noexcept {
-    return relief != nullptr && relief->planetaryCells.has_value() && relief->planetaryCells->grid != nullptr &&
+    return relief != nullptr && relief->planetaryCells != nullptr && relief->planetaryCells->grid != nullptr &&
            relief->planetaryCells->grid->totalCellCount > 0U;
 }
 

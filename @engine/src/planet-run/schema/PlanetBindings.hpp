@@ -32,6 +32,7 @@ struct PlanetBindings {
     std::shared_ptr<const std::vector<simulation::thermodynamics::ThermodynamicState>> material{};
     std::shared_ptr<const simulation::thermalEvolution::ThermalEnergyLedger> thermalLedger{};
     std::shared_ptr<const simulation::radialMechanics::RadialMechanicsLedger> radialLedger{};
+    std::shared_ptr<const simulation::surfaceFlow::SurfaceFlowLedger> surfaceFlowLedger{};
     std::shared_ptr<const simulation::gravity::GravityMechanics> mechanics{};
 
     template <class Continuation>
@@ -127,6 +128,11 @@ struct PlanetBindings {
                 return std::unexpected("Missing radial mechanics ledger");
             }
             radialLedger = output.value;
+        } else if constexpr (std::same_as<Output, ComputedSurfaceFlowLedger>) {
+            if (!output.value) {
+                return std::unexpected("Missing surface-flow ledger");
+            }
+            surfaceFlowLedger = output.value;
         } else if constexpr (std::same_as<Output, ComputedGravityMechanics>) {
             if (!output.value) {
                 return std::unexpected("Missing gravitational mechanics");

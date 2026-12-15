@@ -17,6 +17,9 @@ struct PlanetSurfaceFrame {
     bool active = false;
     bool flatMap = false;
     bool showVoxelGrid = true;
+    bool liveTimePlaying = true;
+    bool hasActiveSurfaceFlow = false;
+    double localElapsedSeconds = 0.0;
     render::world::SurfaceFlashlightMode flashlightMode = render::world::SurfaceFlashlightMode::Off;
     double cruiseMetersPerSecond = engine::surfaceExplorer::flightMetersPerSecond;
     double groundElevationMeters = 0.0;

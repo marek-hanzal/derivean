@@ -1,0 +1,45 @@
+#pragma once
+
+#include <vector>
+
+namespace derivean::simulation::surfaceFlow {
+
+// Reusable scratch storage for allocation-free 60 Hz real-time local surface-flow steps.
+struct SurfaceFlowWorkspace {
+    std::vector<double> cellEffectiveViscositiesPascalSeconds;
+    std::vector<double> initialHeadsMeters;
+    std::vector<double> edgeWetDepthsMeters;
+    std::vector<double> edgeDragFactors;
+    std::vector<double> edgeConductivitiesCubicMetersPerSecond;
+    std::vector<double> edgeMatrixWeightsSquareMeters;
+    std::vector<double> edgeViscositiesPascalSeconds;
+    std::vector<double> edgeDensitiesKilogramsPerCubicMeter;
+    std::vector<double> edgeExplicitDischargesSquareMetersPerSecond;
+    std::vector<double> edgeVolumeFluxesCubicMeters;
+    std::vector<double> edgeViscousHeatingJoules;
+
+    std::vector<double> cellOutflowLimiterScales;
+    std::vector<double> diagonalEntriesSquareMeters;
+    std::vector<double> rightHandSideCubicMeters;
+    std::vector<double> deltaDepthMeters;
+    std::vector<double> boundaryVolumeFluxesCubicMeters;
+
+    std::vector<double> inverseDiagonal;
+    std::vector<double> residual;
+    std::vector<double> preconditionedResidual;
+    std::vector<double> searchDirection;
+    std::vector<double> matrixProduct;
+    std::vector<double> chunkPartialSums;
+
+    std::vector<double> initialSpecificEnergiesJoulesPerKilogram;
+    std::vector<double> cellInflowVolumesCubicMeters;
+    std::vector<double> cellInflowMassesKilograms;
+    std::vector<double> cellInflowEnergiesJoules;
+    std::vector<double> cellOutflowVolumesCubicMeters;
+    std::vector<double> nextMobileVolumesCubicMeters;
+    std::vector<double> nextMobileMassesKilograms;
+    std::vector<double> nextThermalEnergiesJoules;
+    std::vector<double> cellViscousHeatingJoules;
+};
+
+} // namespace derivean::simulation::surfaceFlow

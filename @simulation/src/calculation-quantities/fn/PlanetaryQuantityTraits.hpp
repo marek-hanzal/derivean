@@ -40,6 +40,10 @@ namespace derivean::simulation::radialMechanics {
 struct RadialMechanicsLedger;
 } // namespace derivean::simulation::radialMechanics
 
+namespace derivean::simulation::surfaceFlow {
+struct SurfaceFlowLedger;
+} // namespace derivean::simulation::surfaceFlow
+
 namespace derivean::simulation::graph {
 // Include CalculationContext.hpp when binding the physical clock. Other graphs need no clock arithmetic.
 struct CalculationContext;
@@ -101,6 +105,9 @@ template <> struct QuantityTraits<simulation::graph::Quantity> {
         } else if constexpr (quantity == Quantity::radialLedger) {
             return Measurement<std::shared_ptr<const simulation::radialMechanics::RadialMechanicsLedger>, ShapeType>{
                 "J, kg, m", ShapeType::radialLedger};
+        } else if constexpr (quantity == Quantity::surfaceFlowLedger) {
+            return Measurement<std::shared_ptr<const simulation::surfaceFlow::SurfaceFlowLedger>, ShapeType>{
+                "m^3, kg, J", ShapeType::surfaceFlowLedger};
         } else if constexpr (quantity == Quantity::cancellation) {
             return Measurement<std::stop_token, ShapeType>{"1", ShapeType::cancellation};
         } else if constexpr (quantity == Quantity::settlement) {

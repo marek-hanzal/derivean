@@ -479,3 +479,14 @@ The [surface inventory estimate and mixture checks](thermal-limits.md) use the f
   - **Informs:** Degree-2 lunar and solar tide-raising potential (`P_2` Legendre harmonic), elastic-to-fluid Love number modulation (`h_2^solid / h_2^fluid ~ 0.316`), exact diurnal/orbital/nodal rotation averaging in Deep Time, and instantaneous prolate tidal bulge in Day Time in `@simulation/src/radial-mechanics/fn/ComputeTidalPotential.cpp`.
 - **IAU 2015 Resolution B3.** [Nominal Solar and Planetary Conversion Constants](https://www.iau.org/static/resolutions/IAU2015_English.pdf) (Prša et al. 2016, *The Astronomical Journal* 152, 41).
   - **Informs:** Nominal solar gravitational parameter `(GM)_sun = 1.3271244e20 m^3/s^2` in `@simulation/src/radial-mechanics/constant/RadialMechanicsConstants.hpp`.
+
+## Unified viscous surface flow (v6)
+
+- **Casulli, V. (1990).** [Semi-implicit finite difference methods for the two-dimensional shallow water equations](https://doi.org/10.1016/0021-9991(90)90091-E), *Journal of Computational Physics* 86(1), 56–74.
+  - **Informs:** Semi-implicit free-surface hydraulic head discretization, symmetric positive definite M-matrix elevation-increment assembly, and unconditionally stable Day-Time gravity-wave / Deep-Time hydrostatic leveling unification in `@simulation/src/surface-flow/fn/AssembleSurfaceFlowSystem.cpp`, `SolveSurfaceFlowLinearSystem.cpp`, and `EvolveSurfaceFlow.cpp`.
+- **Huppert, H. E. (1982).** [The propagation of two-dimensional and axisymmetric viscous gravity currents over a rigid horizontal surface](https://doi.org/10.1017/S0022112082001797), *Journal of Fluid Mechanics* 121, 43–58.
+  - **Informs:** Lubrication-limit laminar bed shear drag (`3 * nu / h^2`) and depth-integrated parabolic-profile viscous shear dissipation power (`3 * eta * q^2 / h^3`, S11) in `@simulation/src/rheology/fn/ShearViscosity.cpp` and `@simulation/src/surface-flow/fn/AssembleSurfaceFlowSystem.cpp`.
+- **Audusse, E., Bouchut, F., Bristeau, M.-O., Klein, R., & Perthame, B. (2004).** [A Fast and Stable Well-Balanced Scheme with Hydrostatic Reconstruction for Shallow Water Flows](https://doi.org/10.1137/S1064827503431090), *SIAM Journal on Scientific Computing* 25(6), 2050–2065.
+  - **Informs:** Well-balanced sill-aware wet/dry face depth reconstruction (`max(z_i + h_i, z_j + h_j) - max(z_i, z_j)`) preventing spurious flow across dry cliffs in `@simulation/src/surface-flow/fn/AssembleSurfaceFlowSystem.cpp`.
+- **Zalesak, S. T. (1979).** [Fully multidimensional flux-corrected transport algorithms for fluids](https://doi.org/10.1016/0021-9991(79)90051-2), *Journal of Computational Physics* 31(3), 335–362.
+  - **Informs:** Conservative paired outflow positivity flux limiting preserving exact M-matrix multi-cell transport while guaranteeing nonnegative mobile depth and `< 1e-13` volume conservation in `@simulation/src/surface-flow/fn/ApplySurfaceFlowFluxes.cpp`.

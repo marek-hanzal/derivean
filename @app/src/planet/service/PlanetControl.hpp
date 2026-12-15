@@ -6,7 +6,9 @@
 #include "planet/fn/PlanetSlot.hpp"
 #include "planet/schema/PlanetFrame.hpp"
 #include "surface-explorer/schema/SurfaceMotion.hpp"
+#include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -98,6 +100,9 @@ class PlanetControl final {
     [[nodiscard]] Result toggleSurfaceVoxelGrid();
     [[nodiscard]] Result setSurfaceFlashlightMode(render::world::SurfaceFlashlightMode mode);
     [[nodiscard]] Result cycleSurfaceFlashlightMode();
+    [[nodiscard]] Result setSurfaceLiveTimePlaying(bool playing);
+    [[nodiscard]] Result toggleSurfaceLiveTime();
+    [[nodiscard]] Result stepSurfaceLiveTime(double deltaSeconds);
     [[nodiscard]] Result stepSurfaceMotion(const engine::surfaceExplorer::SurfaceMotion& motion, double deltaSeconds);
 
     [[nodiscard]] bool surfaceActive() const noexcept {
@@ -135,6 +140,14 @@ class PlanetControl final {
         return lastWallCount_;
     }
 
+    [[nodiscard]] double lastSurfaceFlowMilliseconds() const noexcept {
+        return lastSurfaceFlowMilliseconds_;
+    }
+
+    [[nodiscard]] double lastSurfaceCollisionMilliseconds() const noexcept {
+        return lastSurfaceCollisionMilliseconds_;
+    }
+
     [[nodiscard]] std::expected<Frame, std::string> prepare();
     [[nodiscard]] const PlanetFrame* presented() const;
     [[nodiscard]] std::optional<std::uint64_t> presentedFrameNumber() const;
@@ -158,6 +171,7 @@ class PlanetControl final {
     [[nodiscard]] double currentViewportAspectRatio() const noexcept;
     void resetView(std::uint64_t runIdentity);
     void resetSurfaceState();
+    void refreshLocalSurfaceFlowPatch(const engine::planetRun::Snapshot& snapshot, bool forceReinitialize);
     void synchronizeSurfaceWithSnapshot(const engine::planetRun::Snapshot& snapshot);
     void refreshSurfaceSelection(const engine::planetRun::Snapshot& snapshot);
     [[nodiscard]] bool authorizePresentation(const Frame& frame, bool visible);
@@ -184,10 +198,14 @@ class PlanetControl final {
 
     PlanetSurfaceFrame surface_{};
     std::unique_ptr<engine::surfaceExplorer::SurfacePlayerCollision> surfaceCollision_;
+    std::unique_ptr<engine::surfaceFlowPatch::LocalSurfaceFlowPatch> surfaceFlowPatch_;
+    std::unique_ptr<core::WorkQueue> surfaceFlowWorkQueue_;
     std::uint64_t surfaceRevision_ = 0U;
     std::size_t lastVisibleChunkCount_ = 0U;
     std::uint32_t lastMixedChunkCount_ = 0U;
     std::uint32_t lastWallCount_ = 0U;
+    double lastSurfaceFlowMilliseconds_ = 0.0;
+    double lastSurfaceCollisionMilliseconds_ = 0.0;
 
     Frame prepared_;
     Frame submitted_;

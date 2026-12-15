@@ -11,6 +11,7 @@
 #include "solar-eclipse/fn/ObserveSolarEclipse.hpp"
 #include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "time/fn/SimulationClockOperations.hpp"
 #include "ui/planet/fn/PlanetViewport.hpp"
 
 #include <algorithm>
@@ -23,7 +24,10 @@ render::world::SpaceSkyLayout evaluateSpaceSky(const simulation::time::SampleTim
                                                const engine::planetView::View& view, const PlanetSurfaceFrame& surface,
                                                double planetRadiusMeters) {
     static const auto orbitConfiguration = simulation::astronomy::makeInitialOrbitConfiguration();
-    const auto clock = sampleTime.elapsedSeconds.toSimulationClock();
+    auto clock = sampleTime.elapsedSeconds.toSimulationClock();
+    if (surface.active && surface.localElapsedSeconds > 0.0) {
+        clock = simulation::time::advanceSimulationClock(clock, surface.localElapsedSeconds);
+    }
     const auto sky = simulation::astronomy::evaluatePlanetSkyAstronomy(orbitConfiguration, clock);
     simulation::math::Vector3Double observerPositionMeters{};
     if (surface.active && !surface.flatMap) {

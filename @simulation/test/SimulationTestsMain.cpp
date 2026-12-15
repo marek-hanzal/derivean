@@ -37,6 +37,8 @@ int runSimulationClockTickAndToleranceTests();
 int runSolarCoronaTests();
 int runSolarOrbitTests();
 int runSphereBvhTests();
+int runSurfaceFlowCoreTests();
+int runSurfaceFlowIntegrationTests();
 int runSynchronousTidalSpinTests();
 int runThermalEvolutionCoreTests();
 int runThermalEvolutionHistoryBenchmark();
@@ -82,6 +84,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "solarCorona", .core = runSolarCoronaTests},
     {.name = "solarOrbit", .core = runSolarOrbitTests},
     {.name = "sphereBvh", .core = runSphereBvhTests},
+    {.name = "surfaceFlow", .core = runSurfaceFlowCoreTests, .integration = runSurfaceFlowIntegrationTests},
     {.name = "synchronousTidalSpin", .core = runSynchronousTidalSpinTests},
     {.name = "thermalEvolution",
      .core = runThermalEvolutionCoreTests,

@@ -224,6 +224,7 @@
             <div class="split"><div>Flight cruise speed</div><span>[  ]</span></div>
             <div class="split"><div>Flashlight (4 modes)</div><span>F</span></div>
             <div class="split"><div>Voxel grid overlay</div><span>G</span></div>
+            <div class="split"><div>Pause / resume live time</div><span>P</span></div>
             <div class="split"><div>In-game 2:1 map</div><span>Tab</span></div>
             <div class="split"><div>Pause / Home menu</div><span>Esc</span></div>
         </div>

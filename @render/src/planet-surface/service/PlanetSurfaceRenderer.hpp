@@ -12,6 +12,7 @@
 #include <SDL3/SDL_rect.h>
 #include <cstddef>
 #include <cstdint>
+#include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 #include <memory>
 #include <optional>
@@ -57,6 +58,14 @@ class PlanetSurfaceRenderer {
         return visibleChunks_.size();
     }
 
+    [[nodiscard]] std::size_t cachedStaticChunkCount() const noexcept {
+        return staticChunks_.size();
+    }
+
+    [[nodiscard]] std::size_t dynamicFlowChunkCount() const noexcept {
+        return dynamicChunks_.size();
+    }
+
     [[nodiscard]] std::uint32_t mixedChunkCount() const noexcept {
         return regionalGeometry_.mixedChunkCount;
     }
@@ -65,7 +74,18 @@ class PlanetSurfaceRenderer {
         return regionalGeometry_.wallCount;
     }
 
+    [[nodiscard]] double lastRemeshMilliseconds() const noexcept {
+        return lastRemeshMilliseconds_;
+    }
+
+    [[nodiscard]] double lastGpuEncodeMilliseconds() const noexcept {
+        return lastGpuEncodeMilliseconds_;
+    }
+
   private:
+    void assembleCachedRegionalGeometry(struct PlanetSurfaceUniforms& uniforms,
+                                        const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
+                                        const engine::surfaceExplorer::SurfaceRelief* relief);
     [[nodiscard]] bool uploadSurfaceGeometry(SDL_GPUCommandBuffer* commands);
 
     SDL_GPUDevice* device_ = nullptr;
@@ -77,8 +97,20 @@ class PlanetSurfaceRenderer {
     std::uint32_t chunkCapacityBytes_ = 0U;
     std::unique_ptr<core::WorkQueue> workQueue_;
     std::vector<glm::vec4> visibleChunks_;
+    std::vector<glm::vec4> staticChunks_;
+    std::vector<glm::vec4> dynamicChunks_;
+    std::vector<glm::vec4> cachedStaticChunks_;
+    std::uint64_t cachedStaticBaseRevision_ = 0U;
+    glm::dvec3 cachedStaticExplorerUp_{};
+    glm::dvec3 cachedStaticExplorerEast_{};
+    double cachedStaticRadiusMeters_ = 0.0;
+    bool cachedStaticHadRelief_ = false;
+    RegionalSurfaceGeometry cachedStaticGeometry_;
+    RegionalSurfaceGeometry dynamicGeometry_;
     std::vector<RegionalSurfaceGeometry> scratchBatches_;
     RegionalSurfaceGeometry regionalGeometry_;
+    double lastRemeshMilliseconds_ = 0.0;
+    double lastGpuEncodeMilliseconds_ = 0.0;
 };
 
 } // namespace world
