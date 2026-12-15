@@ -87,6 +87,9 @@ void TerrainStream::State::prepare(Request request, const std::shared_ptr<const 
     const auto count = std::min(maximumSurfaceTiles, surface.requestedCount);
     surface.tiles.reserve(count);
 
+    // The renderer reuses pages only from its preceding publication. Keep the current
+    // detail through camera motion until the next admitted set is complete.
+    const bool retainDetail = previous && previous->snapshot == request.snapshot && previous->surface->faceCount > 0;
     auto initial =
         std::make_shared<TerrainFrame>(std::move(request.snapshot), std::move(request.view), coverage,
                                        std::move(selection.visibleRegions), std::move(plan.visible), nullptr, nullptr);
@@ -117,8 +120,7 @@ void TerrainStream::State::prepare(Request request, const std::shared_ptr<const 
         return !queued;
     };
 
-    // Admit the nearest tiles first, regardless of cache state. Hand off the exterior
-    // before building a missing tile and batch subsequent detail for the desktop.
+    // On first entry or a new snapshot, publish the exterior early and batch subsequent detail.
     using Clock = std::chrono::steady_clock;
     auto lastPublication = Clock::now();
     for (std::size_t index = 0; index < count; ++index) {
@@ -129,7 +131,7 @@ void TerrainStream::State::prepare(Request request, const std::shared_ptr<const 
         auto tile = previous ? reuseSurface(*previous->surface, lower, source) : nullptr;
         const bool reused = tile != nullptr;
         if (!tile) {
-            if (initial && !publish()) {
+            if (initial && !retainDetail && !publish()) {
                 return;
             }
             tile = std::make_shared<const terrainDetail::SurfaceTile>(
