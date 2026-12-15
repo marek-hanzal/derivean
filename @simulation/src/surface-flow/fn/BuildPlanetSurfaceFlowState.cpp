@@ -3,9 +3,9 @@
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "surface-flow/fn/EvaluateSurfaceFlowMixture.hpp"
 #include "surface-flow/fn/SurfaceFlowGraph.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
-#include "thermodynamics/fn/MaterialEvaluation.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -23,48 +23,15 @@ namespace {
     const double outerRadius = fields.outerRadiusMeters[cellIndex];
     const double cellVolume = fields.volumeCubicMeters[cellIndex];
 
-    double totalMass = 0.0;
-    double totalVolume = 0.0;
-    double liquidVolume = 0.0;
-    double weightedHeatCapacity = 0.0;
-    double weightedLatentHeat = 0.0;
-    double weightedSolidus = 0.0;
-    double weightedLiquidus = 0.0;
-    double weightedEmissivity = 0.0;
-    double weightedAlbedo = 0.0;
-    double weightedConductivity = 0.0;
-    double viscosityVolume = 0.0;
-    double weightedLogLiquidViscosity = 0.0;
-    double weightedLogSolidViscosity = 0.0;
-    double weightedPercolation = 0.0;
-
-    for (const auto& phase : state.components) {
-        const auto* equation = thermodynamics::findMaterialEquationOfState(laws, phase.component);
-        if (equation == nullptr) {
-            return std::unexpected(std::format("Missing equation of state for component {}", phase.component));
-        }
-        const double speciesMass = phase.solidMassKilograms + phase.liquidMassKilograms;
-        const double speciesVolume = phase.solidVolumeCubicMeters + phase.liquidVolumeCubicMeters;
-        totalMass += speciesMass;
-        totalVolume += speciesVolume;
-        liquidVolume += phase.liquidVolumeCubicMeters;
-        weightedHeatCapacity += speciesMass * equation->specificHeatCapacityJoulesPerKilogramKelvin;
-        weightedLatentHeat += speciesMass * equation->latentHeatOfFusionJoulesPerKilogram;
-        weightedSolidus += speciesMass * thermodynamics::solidusTemperatureKelvin(*equation, state.pressurePascals);
-        weightedLiquidus += speciesMass * thermodynamics::liquidusTemperatureKelvin(*equation, state.pressurePascals);
-        weightedEmissivity += speciesVolume * equation->surfaceThermalEmissivity;
-        weightedAlbedo += speciesVolume * equation->surfaceBondAlbedo;
-        weightedConductivity += speciesVolume * equation->thermalConductivityWattsPerMeterKelvin;
-        if (equation->liquidViscosityPascalSeconds > 0.0 && equation->solidReferenceViscosityPascalSeconds > 0.0 &&
-            speciesVolume > 0.0) {
-            viscosityVolume += speciesVolume;
-            weightedLogLiquidViscosity += speciesVolume * std::log(equation->liquidViscosityPascalSeconds);
-            weightedLogSolidViscosity += speciesVolume * std::log(equation->solidReferenceViscosityPascalSeconds);
-            weightedPercolation += speciesVolume * equation->meltPercolationThreshold;
-        }
+    const auto mixture = evaluateSurfaceFlowMixture(state, laws);
+    if (!mixture) {
+        return std::unexpected(mixture.error());
     }
 
-    const double liquidFraction = totalVolume > 0.0 ? std::clamp(liquidVolume / totalVolume, 0.0, 1.0) : 0.0;
+    const double liquidFraction =
+        mixture->totalVolumeCubicMeters > 0.0
+            ? std::clamp(mixture->liquidVolumeCubicMeters / mixture->totalVolumeCubicMeters, 0.0, 1.0)
+            : 0.0;
     const double effectiveShellDepth = columnAreaSquareMeters > 0.0 ? (cellVolume / columnAreaSquareMeters) : 0.0;
     const double mobileDepth = std::min(liquidFraction * effectiveShellDepth,
                                         std::clamp(maximumTransferFraction, 0.05, 0.90) * effectiveShellDepth);
@@ -80,18 +47,16 @@ namespace {
         .temperatureKelvin = state.temperatureKelvin,
         .densityKilogramsPerCubicMeter = state.densityKilogramsPerCubicMeter,
         .liquidMassFraction = liquidFraction,
-        .specificHeatCapacityJoulesPerKilogramKelvin = totalMass > 0.0 ? (weightedHeatCapacity / totalMass) : 1200.0,
-        .latentHeatOfFusionJoulesPerKilogram = totalMass > 0.0 ? (weightedLatentHeat / totalMass) : 0.0,
-        .solidusTemperatureKelvin = totalMass > 0.0 ? (weightedSolidus / totalMass) : 1400.0,
-        .liquidusTemperatureKelvin = totalMass > 0.0 ? (weightedLiquidus / totalMass) : 2000.0,
-        .liquidViscosityPascalSeconds =
-            viscosityVolume > 0.0 ? std::exp(weightedLogLiquidViscosity / viscosityVolume) : 1.0,
-        .solidReferenceViscosityPascalSeconds =
-            viscosityVolume > 0.0 ? std::exp(weightedLogSolidViscosity / viscosityVolume) : 1.0e21,
-        .meltPercolationThreshold = viscosityVolume > 0.0 ? (weightedPercolation / viscosityVolume) : 0.40,
-        .thermalConductivityWattsPerMeterKelvin = totalVolume > 0.0 ? (weightedConductivity / totalVolume) : 4.0,
-        .surfaceEmissivity = totalVolume > 0.0 ? (weightedEmissivity / totalVolume) : 0.9,
-        .surfaceAlbedo = totalVolume > 0.0 ? (weightedAlbedo / totalVolume) : 0.12,
+        .specificHeatCapacityJoulesPerKilogramKelvin = mixture->specificHeatCapacityJoulesPerKilogramKelvin,
+        .latentHeatOfFusionJoulesPerKilogram = mixture->latentHeatOfFusionJoulesPerKilogram,
+        .solidusTemperatureKelvin = mixture->massWeightedSolidusTemperatureKelvin,
+        .liquidusTemperatureKelvin = mixture->liquidusTemperatureKelvin,
+        .liquidViscosityPascalSeconds = mixture->liquidViscosityPascalSeconds,
+        .solidReferenceViscosityPascalSeconds = mixture->solidReferenceViscosityPascalSeconds,
+        .meltPercolationThreshold = mixture->meltPercolationThreshold,
+        .thermalConductivityWattsPerMeterKelvin = mixture->thermalConductivityWattsPerMeterKelvin,
+        .surfaceEmissivity = mixture->surfaceEmissivity,
+        .surfaceAlbedo = mixture->surfaceAlbedo,
         .gravityMetersPerSecondSquared = surfaceGravity,
         .tidalPotentialJoulesPerKilogram = tidalPotential,
     };

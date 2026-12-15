@@ -9,7 +9,7 @@
 namespace derivean::engine::surfaceFlowPatch {
 
 std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishLocalSurfaceFlowSnapshot(
-    LocalSurfaceFlowPatch& patch) {
+    LocalSurfaceFlowPatch& patch, std::uint64_t explicitPatchRevision) {
     if (!patch.hasActiveMobileFlow) {
         patch.snapshot.reset();
         return nullptr;
@@ -29,7 +29,12 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishLocalSur
     snapshot->cellSpacingMeters = patch.cellSpacingMeters;
     snapshot->halfExtentMeters = halfExtent;
     snapshot->edgeBlendMarginMeters = patch.edgeBlendMarginMeters;
-    snapshot->patchRevision = ++patch.patchRevision;
+    if (explicitPatchRevision != 0U) {
+        patch.patchRevision = explicitPatchRevision;
+    } else {
+        ++patch.patchRevision;
+    }
+    snapshot->patchRevision = patch.patchRevision;
     snapshot->hasActiveMobileFlow = true;
 
     snapshot->surfaceElevationMeters.resize(cellCount);

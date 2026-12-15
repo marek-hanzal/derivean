@@ -46,7 +46,7 @@ void PlanetControl::resetSurfaceState() {
     if (surfaceCollision_) {
         surfaceCollision_->invalidateTerrain();
     }
-    surfaceFlowPatch_.reset();
+    surfaceFlowStore_.reset();
     lastVisibleChunkCount_ = 0U;
     lastMixedChunkCount_ = 0U;
     lastWallCount_ = 0U;
@@ -146,12 +146,15 @@ PlanetControl::Result PlanetControl::enterLocalSurface(std::optional<core::Vecto
         surfaceCollision_->invalidateTerrain();
     }
 
+    const std::uint64_t matterRevision = snapshot.sample->matter->fields->revision;
+    const bool sameFlowSession = surfaceFlowStore_ && surfaceFlowStore_->sourceRunIdentity == snapshot.runIdentity &&
+                                 surfaceFlowStore_->sourceMatterRevision == matterRevision;
     surface_.active = true;
     surface_.mapOverlayOpen = false;
     surface_.flatMap = false;
     surface_.showVoxelGrid = true;
     surface_.liveTimePlaying = true;
-    surface_.localElapsedSeconds = 0.0;
+    surface_.localElapsedSeconds = sameFlowSession ? surfaceFlowStore_->sessionElapsedSeconds : 0.0;
     surface_.flashlightMode = render::world::SurfaceFlashlightMode::Off;
     surface_.relief = std::move(relief);
     surface_.explorer = placeSurfaceExplorer(landingDirection);

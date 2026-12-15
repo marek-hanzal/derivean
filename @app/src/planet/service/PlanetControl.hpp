@@ -7,7 +7,7 @@
 #include "planet/fn/PlanetSlot.hpp"
 #include "planet/schema/PlanetFrame.hpp"
 #include "surface-explorer/schema/SurfaceMotion.hpp"
-#include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
+#include "surface-flow-patch/schema/PersistentSurfaceFlowStore.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -213,7 +213,7 @@ class PlanetControl final {
 
     PlanetSurfaceFrame surface_{};
     std::unique_ptr<engine::surfaceExplorer::SurfacePlayerCollision> surfaceCollision_;
-    std::unique_ptr<engine::surfaceFlowPatch::LocalSurfaceFlowPatch> surfaceFlowPatch_;
+    std::unique_ptr<engine::surfaceFlowPatch::PersistentSurfaceFlowStore> surfaceFlowStore_;
     std::unique_ptr<core::WorkQueue> surfaceFlowWorkQueue_;
     std::uint64_t surfaceRevision_ = 0U;
     std::size_t lastVisibleChunkCount_ = 0U;

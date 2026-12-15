@@ -2,8 +2,7 @@
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
-#include "surface-flow-patch/fn/BuildLocalSurfaceFlowPatch.hpp"
-#include "surface-flow-patch/fn/StepLocalSurfaceFlowPatch.hpp"
+#include "surface-flow-patch/fn/PersistentSurfaceFlowStore.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
@@ -27,22 +26,39 @@ void PlanetControl::refreshLocalSurfaceFlowPatch(const engine::planetRun::Snapsh
     const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;
     const glm::dvec3 currentDirection = surfaceExplorerDirection(surface_.explorer, radiusMeters);
     const std::uint64_t matterRevision = snapshot.sample->matter->fields->revision;
-    const bool needsReinitialize =
-        forceReinitialize || !surfaceFlowPatch_ || surfaceFlowPatch_->sourceRunIdentity != snapshot.runIdentity ||
-        surfaceFlowPatch_->sourceMatterRevision != matterRevision ||
-        engine::surfaceFlowPatch::shouldRecenterLocalSurfaceFlowPatch(*surfaceFlowPatch_, currentDirection);
-    if (!needsReinitialize) {
+    if (!surfaceFlowStore_) {
+        surfaceFlowStore_ = std::make_unique<engine::surfaceFlowPatch::PersistentSurfaceFlowStore>();
+    }
+    const bool sessionReset = engine::surfaceFlowPatch::synchronizePersistentSurfaceFlowStoreSession(
+        *surfaceFlowStore_, snapshot.runIdentity, matterRevision);
+    if (sessionReset) {
+        surface_.localElapsedSeconds = 0.0;
+    }
+    const bool needsSwitch = forceReinitialize || sessionReset ||
+                             engine::surfaceFlowPatch::shouldSwitchPersistentSurfaceFlowTile(
+                                 *surfaceFlowStore_, currentDirection, radiusMeters, forceReinitialize);
+    if (!needsSwitch) {
+        if (const auto* activePatch = engine::surfaceFlowPatch::activePersistentSurfaceFlowTile(*surfaceFlowStore_)) {
+            surface_.hasActiveSurfaceFlow = activePatch->hasActiveMobileFlow;
+            surface_.relief = attachLocalSurfaceFlowSnapshot(surface_.relief, activePatch->snapshot);
+        }
         return;
     }
-    if (!surfaceFlowPatch_) {
-        surfaceFlowPatch_ = std::make_unique<engine::surfaceFlowPatch::LocalSurfaceFlowPatch>();
+    if (!surfaceFlowWorkQueue_) {
+        const std::size_t threads = std::clamp<std::size_t>(std::thread::hardware_concurrency() / 2U, 1U, 4U);
+        surfaceFlowWorkQueue_ = std::make_unique<core::WorkQueue>(threads);
     }
-    const auto liveClock = simulation::time::advanceSimulationClock(
-        snapshot.sample->time.elapsedSeconds.toSimulationClock(), surface_.localElapsedSeconds);
-    engine::surfaceFlowPatch::initializeLocalSurfaceFlowPatch(*surfaceFlowPatch_, snapshot, *surface_.relief,
-                                                              currentDirection, liveClock);
-    surface_.hasActiveSurfaceFlow = surfaceFlowPatch_->hasActiveMobileFlow;
-    surface_.relief = attachLocalSurfaceFlowSnapshot(surface_.relief, surfaceFlowPatch_->snapshot);
+    auto selected = engine::surfaceFlowPatch::selectOrAcquirePersistentSurfaceFlowTile(
+        *surfaceFlowStore_, snapshot, currentDirection, surface_.localElapsedSeconds, forceReinitialize,
+        surfaceFlowWorkQueue_.get());
+    if (!selected) {
+        surface_.hasActiveSurfaceFlow = false;
+        surface_.relief = attachLocalSurfaceFlowSnapshot(surface_.relief, nullptr);
+        return;
+    }
+    surface_.localElapsedSeconds = surfaceFlowStore_->sessionElapsedSeconds;
+    surface_.hasActiveSurfaceFlow = (*selected)->hasActiveMobileFlow;
+    surface_.relief = attachLocalSurfaceFlowSnapshot(surface_.relief, (*selected)->snapshot);
 }
 
 PlanetControl::Result PlanetControl::setSurfaceLiveTimePlaying(bool playing) {
@@ -79,39 +95,45 @@ PlanetControl::Result PlanetControl::stepSurfaceLiveTime(double deltaSeconds) {
 
     const auto startClock = simulation::time::advanceSimulationClock(
         snapshot.sample->time.elapsedSeconds.toSimulationClock(), surface_.localElapsedSeconds);
-    surface_.localElapsedSeconds += deltaSeconds;
 
     lastSurfaceFlowMilliseconds_ = 0.0;
     lastSurfaceCollisionMilliseconds_ = 0.0;
-    if (surfaceFlowPatch_ && surfaceFlowPatch_->hasActiveMobileFlow) {
+    if (surfaceFlowStore_) {
         if (!surfaceFlowWorkQueue_) {
             const std::size_t threads = std::clamp<std::size_t>(std::thread::hardware_concurrency() / 2U, 1U, 4U);
             surfaceFlowWorkQueue_ = std::make_unique<core::WorkQueue>(threads);
         }
         const auto flowStart = std::chrono::steady_clock::now();
-        auto stepped = engine::surfaceFlowPatch::stepLocalSurfaceFlowPatch(*surfaceFlowPatch_, startClock, deltaSeconds,
-                                                                           surfaceFlowWorkQueue_.get());
+        auto stepped = engine::surfaceFlowPatch::stepActivePersistentSurfaceFlowTile(
+            *surfaceFlowStore_, startClock, deltaSeconds, surfaceFlowWorkQueue_.get());
         lastSurfaceFlowMilliseconds_ =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - flowStart).count();
         if (!stepped) {
             return std::unexpected(std::move(stepped.error()));
         }
-        const auto previousRelief = surface_.relief;
-        surface_.relief = attachLocalSurfaceFlowSnapshot(surface_.relief, surfaceFlowPatch_->snapshot);
-        surface_.hasActiveSurfaceFlow = surfaceFlowPatch_->hasActiveMobileFlow;
-        if (!surface_.explorer.flying && previousRelief && surface_.relief) {
-            reconcileSurfaceSupport(surface_.explorer, radiusMeters, *previousRelief, *surface_.relief);
-            if (!surfaceCollision_) {
-                surfaceCollision_ = std::make_unique<SurfacePlayerCollision>();
+        surface_.localElapsedSeconds = surfaceFlowStore_->sessionElapsedSeconds;
+        const auto* activePatch = engine::surfaceFlowPatch::activePersistentSurfaceFlowTile(*surfaceFlowStore_);
+        if (activePatch != nullptr && activePatch->hasActiveMobileFlow) {
+            const auto previousRelief = surface_.relief;
+            surface_.relief = attachLocalSurfaceFlowSnapshot(surface_.relief, activePatch->snapshot);
+            surface_.hasActiveSurfaceFlow = true;
+            if (!surface_.explorer.flying && previousRelief && surface_.relief) {
+                reconcileSurfaceSupport(surface_.explorer, radiusMeters, *previousRelief, *surface_.relief);
+                if (!surfaceCollision_) {
+                    surfaceCollision_ = std::make_unique<SurfacePlayerCollision>();
+                }
+                const auto collisionStart = std::chrono::steady_clock::now();
+                SurfaceMotion stationary{};
+                advanceSurfaceExplorer(*surfaceCollision_, surface_.explorer, stationary, radiusMeters,
+                                       surface_.localGravityMetersPerSecondSquared, maximumSurfaceAltitudeMeters,
+                                       std::min(deltaSeconds, 0.05), surface_.relief.get());
+                lastSurfaceCollisionMilliseconds_ =
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - collisionStart)
+                        .count();
             }
-            const auto collisionStart = std::chrono::steady_clock::now();
-            SurfaceMotion stationary{};
-            advanceSurfaceExplorer(*surfaceCollision_, surface_.explorer, stationary, radiusMeters,
-                                   surface_.localGravityMetersPerSecondSquared, maximumSurfaceAltitudeMeters,
-                                   std::min(deltaSeconds, 0.05), surface_.relief.get());
-            lastSurfaceCollisionMilliseconds_ =
-                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - collisionStart).count();
         }
+    } else {
+        surface_.localElapsedSeconds += deltaSeconds;
     }
 
     surface_.groundElevationMeters =

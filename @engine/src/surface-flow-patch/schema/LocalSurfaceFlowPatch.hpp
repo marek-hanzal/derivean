@@ -1,11 +1,13 @@
 #pragma once
 
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
+#include "surface-flow-patch/schema/WorldSurfaceFlowTileKey.hpp"
 #include "surface-flow/schema/SurfaceFlowConfiguration.hpp"
 #include "surface-flow/schema/SurfaceFlowGraph.hpp"
+#include "surface-flow/schema/SurfaceFlowLedger.hpp"
 #include "surface-flow/schema/SurfaceFlowState.hpp"
-#include "surface-flow/schema/SurfaceFlowWorkspace.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
+#include "time/schema/SimulationClock.hpp"
 
 #include <cstdint>
 #include <glm/vec3.hpp>
@@ -14,34 +16,39 @@
 
 namespace derivean::engine::surfaceFlowPatch {
 
-// Authoritative local 3D surface-flow state anchored in world-space sphere coordinates around the player.
-// Evolves via the exact same simulation::surfaceFlow::evolveSurfaceFlow solver used on the global Voronoi sphere.
+// Authoritative local 3D surface-flow tile anchored in fixed world-space sphere coordinates.
+// Evolves strictly via simulation::surfaceFlow::evolveSurfaceFlow under real gravity, viscosity,
+// topography, substrate K-2 conduction, radiation, and Moon + Sun degree-2 tidal potential.
 struct LocalSurfaceFlowPatch {
+    WorldSurfaceFlowTileKey tileKey{};
     std::uint64_t sourceRunIdentity = 0U;
     std::uint64_t sourceMatterRevision = 0U;
     std::uint64_t patchRevision = 0U;
     glm::dvec3 centerDirectionUnit{0.0, 1.0, 0.0};
     glm::dvec3 eastAxisUnit{1.0, 0.0, 0.0};
     glm::dvec3 southAxisUnit{0.0, 0.0, 1.0};
-    double planetRadiusMeters = 6.371e6;
+    double planetRadiusMeters = 0.0;
     std::uint32_t gridSideCells = defaultLocalFlowGridSideCells;
     double cellSpacingMeters = defaultLocalFlowCellSpacingMeters;
     double edgeBlendMarginMeters = defaultLocalFlowEdgeBlendMarginMeters;
     double maximumLiquidFractionInPatch = 0.0;
-    double surfaceGravityMetersPerSecondSquared = 9.81;
+    double meanAvailableLiquidDepthMeters = 0.0;
+    double surfaceGravityMetersPerSecondSquared = 0.0;
     double localElapsedSeconds = 0.0;
+    simulation::time::SimulationClock lastSimulationClock{};
+    bool enableAstronomicalForcing = true;
     bool hasActiveMobileFlow = false;
 
     std::vector<double> cellBaseElevationsMeters;
-    std::vector<double> cellEquilibriumDepthsMeters;
+    std::vector<double> cellAvailableLiquidDepthsMeters;
     std::vector<double> cellInitialBedsMeters;
     std::vector<float> cellIronFractions;
     std::vector<std::uint8_t> cellOpenBoundaryMask;
 
-    simulation::surfaceFlow::SurfaceFlowGraph graph{};
+    std::shared_ptr<const simulation::surfaceFlow::SurfaceFlowGraph> sharedGraph{};
     simulation::surfaceFlow::SurfaceFlowState state{};
-    simulation::surfaceFlow::SurfaceFlowWorkspace workspace{};
     simulation::surfaceFlow::SurfaceFlowConfiguration solverConfiguration{};
+    simulation::surfaceFlow::SurfaceFlowLedger cumulativeLedger{};
     std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> snapshot{};
 };
 

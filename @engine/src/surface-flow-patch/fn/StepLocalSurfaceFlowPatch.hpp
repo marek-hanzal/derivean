@@ -2,10 +2,12 @@
 
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
 #include "surface-flow/schema/SurfaceFlowLedger.hpp"
+#include "surface-flow/schema/SurfaceFlowState.hpp"
+#include "surface-flow/schema/SurfaceFlowWorkspace.hpp"
 #include "time/schema/SimulationClock.hpp"
 
+#include <cstdint>
 #include <expected>
-#include <glm/vec3.hpp>
 #include <string>
 
 namespace derivean::core {
@@ -14,14 +16,13 @@ class WorkQueue;
 
 namespace derivean::engine::surfaceFlowPatch {
 
-// Returns true when the player has moved far enough from the patch anchor to warrant re-centering.
-[[nodiscard]] bool shouldRecenterLocalSurfaceFlowPatch(const LocalSurfaceFlowPatch& patch,
-                                                       glm::dvec3 currentDirectionUnit) noexcept;
-
-// Advances the local 3D active patch by deltaSeconds using the exact same unified
-// simulation::surfaceFlow::evolveSurfaceFlow solver and live astronomical Moon + Sun tidal forcing.
+// Advances the local 3D active patch by deltaSeconds using simulation::surfaceFlow::evolveSurfaceFlow
+// under pure gravitational slopes, viscosity, radiation, layer K-2 conduction, and astronomical Moon + Sun
+// degree-2 tidal forcing. Aggregates ALL substeps into the returned SurfaceFlowLedger and atomically retains
+// the prior valid state if any substep or full-interval conservation check fails.
 [[nodiscard]] std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocalSurfaceFlowPatch(
     LocalSurfaceFlowPatch& patch, const simulation::time::SimulationClock& liveClock, double deltaSeconds,
-    core::WorkQueue* workQueue = nullptr);
+    simulation::surfaceFlow::SurfaceFlowWorkspace* externalWorkspace = nullptr, core::WorkQueue* workQueue = nullptr,
+    simulation::surfaceFlow::SurfaceFlowState* rollbackStateBuffer = nullptr, std::uint64_t explicitPatchRevision = 0U);
 
 } // namespace derivean::engine::surfaceFlowPatch

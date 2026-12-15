@@ -2,118 +2,93 @@
 
 #include "surface-flow-patch/fn/EvaluateLocalSurfaceTides.hpp"
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
+#include "surface-flow/fn/AccumulateSurfaceFlowLedger.hpp"
 #include "surface-flow/fn/EvolveSurfaceFlow.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <glm/geometric.hpp>
+#include <format>
+#include <utility>
+#include <vector>
 
 namespace derivean::engine::surfaceFlowPatch {
-namespace {
-
-[[nodiscard]] constexpr double legendreSecondDegree(double cosineAngle) noexcept {
-    return 0.5 * (3.0 * cosineAngle * cosineAngle - 1.0);
-}
-
-void updatePatchAstronomicalForcing(LocalSurfaceFlowPatch& patch, const simulation::time::SimulationClock& clock,
-                                    core::WorkQueue* workQueue) {
-    const auto forcing = evaluateLocalAstronomicalTidalForcing(patch, clock);
-    const std::uint32_t side = patch.gridSideCells;
-    const double halfExtent = 0.5 * static_cast<double>(side) * patch.cellSpacingMeters;
-    const double gravity = std::max(patch.surfaceGravityMetersPerSecondSquared, 1.0);
-
-    const double centerMoonCosine =
-        std::clamp(glm::dot(patch.centerDirectionUnit, forcing.moonDirectionUnit), -1.0, 1.0);
-    const double centerSunCosine = std::clamp(glm::dot(patch.centerDirectionUnit, forcing.sunDirectionUnit), -1.0, 1.0);
-    const double centerTidalPotential = -(forcing.lunarTidalPotentialScale * legendreSecondDegree(centerMoonCosine) +
-                                          forcing.solarTidalPotentialScale * legendreSecondDegree(centerSunCosine));
-
-    const auto updateRowBand = [&](std::size_t rowBegin, std::size_t rowEnd) noexcept {
-        for (std::size_t row = rowBegin; row < rowEnd; ++row) {
-            const double localSouth = (static_cast<double>(row) + 0.5) * patch.cellSpacingMeters - halfExtent;
-            for (std::uint32_t column = 0U; column < side; ++column) {
-                const double localEast = (static_cast<double>(column) + 0.5) * patch.cellSpacingMeters - halfExtent;
-                const std::size_t index = row * side + column;
-                auto& cell = patch.state.cells[index];
-
-                const glm::dvec3 direction = glm::normalize(
-                    patch.centerDirectionUnit + patch.eastAxisUnit * (localEast / patch.planetRadiusMeters) +
-                    patch.southAxisUnit * (localSouth / patch.planetRadiusMeters));
-                const double moonCosine = std::clamp(glm::dot(direction, forcing.moonDirectionUnit), -1.0, 1.0);
-                const double sunCosine = std::clamp(glm::dot(direction, forcing.sunDirectionUnit), -1.0, 1.0);
-                // Subtract constant patch-center tidal offset so local gradient matches exact sphere tide
-                // while retaining full binary64 precision near zero head.
-                const double cellTidalPotential =
-                    -(forcing.lunarTidalPotentialScale * legendreSecondDegree(moonCosine) +
-                      forcing.solarTidalPotentialScale * legendreSecondDegree(sunCosine));
-                cell.tidalPotentialJoulesPerKilogram = cellTidalPotential - centerTidalPotential;
-                cell.solarIrradianceWattsPerSquareMeter = forcing.solarIrradianceWattsPerSquareMeter;
-
-                if (patch.cellOpenBoundaryMask[index] != 0U) {
-                    const auto wave = evaluateWorldSpaceSwellWave(direction, patch.planetRadiusMeters, gravity,
-                                                                  patch.cellEquilibriumDepthsMeters[index],
-                                                                  forcing.swellAmplitudeMeters, clock.localSeconds);
-                    cell.boundaryPrescribedHeadMeters = patch.cellBaseElevationsMeters[index] + wave.elevationMeters +
-                                                        cell.tidalPotentialJoulesPerKilogram / gravity;
-                }
-            }
-        }
-    };
-
-    constexpr std::size_t rowChunkSize = 16U;
-    const std::size_t chunkCount = (static_cast<std::size_t>(side) + rowChunkSize - 1U) / rowChunkSize;
-    if (workQueue == nullptr || chunkCount <= 2U) {
-        updateRowBand(0U, side);
-    } else {
-        workQueue->runBatch(chunkCount, [&](std::size_t chunkIndex) {
-            const std::size_t begin = chunkIndex * rowChunkSize;
-            const std::size_t end = std::min(begin + rowChunkSize, static_cast<std::size_t>(side));
-            updateRowBand(begin, end);
-        });
-    }
-}
-
-} // namespace
-
-bool shouldRecenterLocalSurfaceFlowPatch(const LocalSurfaceFlowPatch& patch, glm::dvec3 currentDirectionUnit) noexcept {
-    if (patch.sourceRunIdentity == 0U || patch.planetRadiusMeters <= 0.0) {
-        return true;
-    }
-    const double cosineAngle =
-        std::clamp(glm::dot(patch.centerDirectionUnit, glm::normalize(currentDirectionUnit)), -1.0, 1.0);
-    const double distanceMeters = patch.planetRadiusMeters * std::acos(cosineAngle);
-    return distanceMeters > defaultLocalFlowRecenterDistanceMeters;
-}
 
 std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocalSurfaceFlowPatch(
     LocalSurfaceFlowPatch& patch, const simulation::time::SimulationClock& liveClock, double deltaSeconds,
-    core::WorkQueue* workQueue) {
+    simulation::surfaceFlow::SurfaceFlowWorkspace* externalWorkspace, core::WorkQueue* workQueue,
+    simulation::surfaceFlow::SurfaceFlowState* rollbackStateBuffer, std::uint64_t explicitPatchRevision) {
     if (!patch.hasActiveMobileFlow || !std::isfinite(deltaSeconds) || !(deltaSeconds > 0.0)) {
-        return simulation::surfaceFlow::SurfaceFlowLedger{};
+        return simulation::surfaceFlow::SurfaceFlowLedger{
+            .availableLiquidDepthMeters = patch.meanAvailableLiquidDepthMeters,
+        };
+    }
+    if (!patch.sharedGraph || !(patch.planetRadiusMeters > 0.0) ||
+        !(patch.surfaceGravityMetersPerSecondSquared > 0.0)) {
+        return std::unexpected("Local surface-flow patch has invalid graph, radius, or gravity state");
     }
 
-    const int substepCount =
-        std::max(1, static_cast<int>(std::ceil(deltaSeconds / defaultLocalFlowMaximumSubstepSeconds)));
-    const double substepSeconds = deltaSeconds / static_cast<double>(substepCount);
-    simulation::surfaceFlow::SurfaceFlowLedger lastLedger{};
+    const double rawSubsteps = deltaSeconds / defaultLocalFlowMaximumSubstepSeconds;
+    const double roundedSubsteps = std::round(rawSubsteps);
+    int substepCount = std::max(1, static_cast<int>(std::ceil(rawSubsteps)));
+    double substepSeconds = deltaSeconds / static_cast<double>(substepCount);
+    if (roundedSubsteps >= 1.0 && std::abs(rawSubsteps - roundedSubsteps) <= 1.0e-9 * roundedSubsteps) {
+        substepCount = static_cast<int>(roundedSubsteps);
+        substepSeconds = defaultLocalFlowMaximumSubstepSeconds;
+    }
+
+    // Snapshot pre-step state into a reusable buffer so any failure atomically retains the last valid state
+    // without allocating per frame.
+    simulation::surfaceFlow::SurfaceFlowState localRollbackState{};
+    simulation::surfaceFlow::SurfaceFlowState& previousState =
+        rollbackStateBuffer != nullptr ? *rollbackStateBuffer : localRollbackState;
+    previousState = patch.state;
+    const double previousElapsedSeconds = patch.localElapsedSeconds;
+    const simulation::time::SimulationClock previousClock = patch.lastSimulationClock;
+
+    simulation::surfaceFlow::SurfaceFlowWorkspace localWorkspace{};
+    simulation::surfaceFlow::SurfaceFlowWorkspace& workspace =
+        externalWorkspace != nullptr ? *externalWorkspace : localWorkspace;
+
+    std::vector<simulation::surfaceFlow::SurfaceFlowLedger> substepLedgers;
+    substepLedgers.reserve(static_cast<std::size_t>(substepCount));
     simulation::time::SimulationClock stepClock = liveClock;
 
     for (int substep = 0; substep < substepCount; ++substep) {
         patch.localElapsedSeconds += substepSeconds;
         stepClock = simulation::time::advanceSimulationClock(stepClock, substepSeconds);
-        updatePatchAstronomicalForcing(patch, stepClock, workQueue);
-        auto ledger = simulation::surfaceFlow::evolveSurfaceFlow(
-            patch.graph, patch.state, substepSeconds, patch.solverConfiguration, patch.workspace, {}, workQueue);
+        applyPatchAstronomicalForcing(patch, stepClock, workQueue);
+        auto ledger = simulation::surfaceFlow::evolveSurfaceFlow(*patch.sharedGraph, patch.state, substepSeconds,
+                                                                 patch.solverConfiguration, workspace, {}, workQueue);
         if (!ledger) {
+            patch.state = previousState;
+            patch.localElapsedSeconds = previousElapsedSeconds;
+            patch.lastSimulationClock = previousClock;
             return std::unexpected(std::move(ledger.error()));
         }
-        lastLedger = *ledger;
+        ledger->availableLiquidDepthMeters = patch.meanAvailableLiquidDepthMeters;
+        substepLedgers.push_back(*ledger);
     }
 
-    static_cast<void>(publishLocalSurfaceFlowSnapshot(patch));
-    return lastLedger;
+    simulation::surfaceFlow::SurfaceFlowLedger aggregatedLedger =
+        simulation::surfaceFlow::combineSurfaceFlowLedgers(substepLedgers);
+    aggregatedLedger.availableLiquidDepthMeters = patch.meanAvailableLiquidDepthMeters;
+    if (!std::isfinite(aggregatedLedger.relativeVolumeConservationError) ||
+        aggregatedLedger.relativeVolumeConservationError >
+            patch.solverConfiguration.volumeConservationRelativeTolerance) {
+        patch.state = previousState;
+        patch.localElapsedSeconds = previousElapsedSeconds;
+        patch.lastSimulationClock = previousClock;
+        return std::unexpected(std::format(
+            "Local surface-flow multi-substep interval violated volume conservation (relError {:.3e} > {:.3e})",
+            aggregatedLedger.relativeVolumeConservationError,
+            patch.solverConfiguration.volumeConservationRelativeTolerance));
+    }
+
+    patch.lastSimulationClock = stepClock;
+    simulation::surfaceFlow::appendSurfaceFlowLedger(patch.cumulativeLedger, aggregatedLedger);
+    static_cast<void>(publishLocalSurfaceFlowSnapshot(patch, explicitPatchRevision));
+    return aggregatedLedger;
 }
 
 } // namespace derivean::engine::surfaceFlowPatch

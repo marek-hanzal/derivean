@@ -1,10 +1,12 @@
-// Cohesive unified surface-flow core law test suite (~584 lines): verifies Day-Time gravity-wave speed,
-// shoreline solidification into accreted ridges, thin-trough thermal boundary-layer continuity & 60 s shore
-// freezing, 1 Myr Deep-Time equipotential leveling, S11 shear heating, and bitwise multi-thread determinism.
+// Cohesive unified surface-flow core law test suite: verifies Day-Time gravity-wave speed, quiescent zero-forcing
+// basin rest, multi-substep ledger aggregation, shoreline solidification into accreted ridges, thin-trough thermal
+// boundary-layer continuity & 60 s shore freezing, 1 Myr Deep-Time equipotential leveling, S11 shear heating, and
+// bitwise multi-thread determinism.
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
 #include "rheology/fn/ShearViscosity.hpp"
+#include "surface-flow/fn/AccumulateSurfaceFlowLedger.hpp"
 #include "surface-flow/fn/EvolveSurfaceFlow.hpp"
 #include "surface-flow/fn/SurfaceFlowGraph.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
@@ -568,6 +570,147 @@ void checkThinTroughThermalContinuityAndShoreFreezing(int& failures) {
                                "Thin-trough and 60 s shore tests conserve volume to < 1e-13");
 }
 
+void checkZeroForcingQuiescentBasin(int& failures) {
+    constexpr std::uint32_t sideCells = 16U;
+    constexpr double spacingMeters = 2.0;
+    constexpr double restingDepthMeters = 8.0;
+    auto graph = buildRegularGridSurfaceFlowGraph(sideCells, sideCells, spacingMeters);
+    requireSimulationCondition(failures, graph.has_value(), "Quiescent basin 16x16 graph builds cleanly");
+    if (!graph) {
+        return;
+    }
+
+    SurfaceFlowState state{};
+    state.cells.assign(static_cast<std::size_t>(sideCells) * sideCells,
+                       makeSilicateLikeCell(0.0, restingDepthMeters, 2200.0));
+    state.edgeUnitDischargesSquareMetersPerSecond.assign(graph->edges.size(), 0.0);
+
+    SurfaceFlowConfiguration configuration{};
+    configuration.enableThermalEvolution = false;
+    configuration.enablePhaseExchange = false;
+
+    SurfaceFlowWorkspace workspace{};
+    double maximumUnitDischarge = 0.0;
+    double maximumVolumeError = 0.0;
+    for (int step = 0; step < 100; ++step) {
+        auto ledger = evolveSurfaceFlow(*graph, state, 0.05, configuration, workspace);
+        requireSimulationCondition(failures, ledger.has_value(), "Quiescent basin step succeeds");
+        if (!ledger) {
+            return;
+        }
+        maximumUnitDischarge = std::max(maximumUnitDischarge, ledger->maximumUnitDischargeSquareMetersPerSecond);
+        maximumVolumeError = std::max(maximumVolumeError, ledger->relativeVolumeConservationError);
+    }
+
+    double squaredElevationDeviationSum = 0.0;
+    for (const auto& cell : state.cells) {
+        const double deviation = (cell.bedElevationMeters + cell.mobileDepthMeters) - restingDepthMeters;
+        squaredElevationDeviationSum += deviation * deviation;
+    }
+    const double surfaceRootMeanSquareMeters =
+        std::sqrt(squaredElevationDeviationSum / static_cast<double>(state.cells.size()));
+    if (currentTest.verbose) {
+        std::printf("  [quiescent-basin] 100 steps RMS=%.3e m maxDischarge=%.3e m^2/s volErr=%.3e\n",
+                    surfaceRootMeanSquareMeters, maximumUnitDischarge, maximumVolumeError);
+    }
+    requireSimulationCondition(failures, surfaceRootMeanSquareMeters < 1.0e-12,
+                               "Unforced flat closed molten basin remains at rest (RMS < 1e-12 m across 100 steps)");
+    requireSimulationCondition(failures, maximumUnitDischarge < 1.0e-12,
+                               "Unforced flat closed molten basin develops zero discharge (< 1e-12 m^2/s)");
+    requireSimulationCondition(failures, maximumVolumeError < 1.0e-13,
+                               "Unforced flat closed basin conserves volume to < 1e-13");
+}
+
+void checkKnownImpulseAndMultiSubstepLedgerAggregation(int& failures) {
+    constexpr std::uint32_t cellCount = 64U;
+    constexpr double spacingMeters = 2.0;
+    auto graph = buildRegularGridSurfaceFlowGraph(cellCount, 1U, spacingMeters);
+    requireSimulationCondition(failures, graph.has_value(), "Ledger aggregation 1D graph builds cleanly");
+    if (!graph) {
+        return;
+    }
+
+    SurfaceFlowState state{};
+    state.cells.resize(cellCount);
+    state.edgeUnitDischargesSquareMetersPerSecond.assign(graph->edges.size(), 0.0);
+    for (std::uint32_t index = 0U; index < cellCount; ++index) {
+        const double coordinateMeters = static_cast<double>(index) * spacingMeters;
+        const double offsetMeters = coordinateMeters - 64.0;
+        const double bumpMeters = 0.25 * std::exp(-(offsetMeters * offsetMeters) / (12.0 * 12.0));
+        auto cell = makeSilicateLikeCell(0.0, 6.0 + bumpMeters, 1850.0);
+        cell.tidalPotentialJoulesPerKilogram = -0.02 * offsetMeters;
+        cell.solarIrradianceWattsPerSquareMeter = 600.0;
+        cell.substrateTemperatureKelvin = 1950.0;
+        cell.substrateConductanceWattsPerSquareMeterKelvin = 5.0;
+        state.cells[index] = cell;
+    }
+
+    SurfaceFlowConfiguration configuration{};
+    configuration.enableThermalEvolution = true;
+    configuration.enablePhaseExchange = true;
+    configuration.enableViscousHeating = true;
+
+    SurfaceFlowWorkspace workspace{};
+    std::vector<SurfaceFlowLedger> substeps;
+    SurfaceFlowLedger incremental{};
+    double manualRadiated = 0.0;
+    double manualSolar = 0.0;
+    double manualConduction = 0.0;
+    double manualViscous = 0.0;
+    double manualBoundary = 0.0;
+    double manualSolidified = 0.0;
+    double manualMaximumSubstepVolumeResidual = 0.0;
+    std::uint32_t manualLinearIterations = 0U;
+    for (int step = 0; step < 10; ++step) {
+        auto ledger = evolveSurfaceFlow(*graph, state, 0.05, configuration, workspace);
+        requireSimulationCondition(failures, ledger.has_value(), "Multi-substep impulse step succeeds");
+        if (!ledger) {
+            return;
+        }
+        manualRadiated += ledger->radiatedEnergyJoules;
+        manualSolar += ledger->absorbedSolarEnergyJoules;
+        manualConduction += ledger->substrateConductionEnergyJoules;
+        manualViscous += ledger->viscousDissipationEnergyJoules;
+        manualBoundary += ledger->boundaryVolumeFluxCubicMeters;
+        manualSolidified += ledger->netSolidifiedVolumeCubicMeters;
+        manualMaximumSubstepVolumeResidual =
+            std::max(manualMaximumSubstepVolumeResidual, std::abs(ledger->volumeConservationResidualCubicMeters));
+        manualLinearIterations += ledger->linearSolverIterations;
+        substeps.push_back(*ledger);
+        appendSurfaceFlowLedger(incremental, *ledger);
+    }
+
+    const SurfaceFlowLedger combined = combineSurfaceFlowLedgers(substeps);
+    const auto closeRelative = [](double actual, double expected) {
+        const double scale = std::max({std::abs(actual), std::abs(expected), 1.0});
+        return std::abs(actual - expected) <= 1.0e-12 * scale;
+    };
+    requireSimulationCondition(failures, combined.substepCount == 10U && incremental.substepCount == 10U,
+                               "Aggregated ledger tracks exact substep count");
+    requireSimulationCondition(failures,
+                               combined.linearSolverIterations == manualLinearIterations &&
+                                   incremental.linearSolverIterations == manualLinearIterations,
+                               "Aggregated ledger sums linear solver iterations across all substeps");
+    requireSimulationCondition(failures,
+                               closeRelative(combined.radiatedEnergyJoules, manualRadiated) &&
+                                   closeRelative(incremental.radiatedEnergyJoules, manualRadiated) &&
+                                   combined.radiatedEnergyJoules > 0.0,
+                               "Aggregated ledger sums radiated energy across all substeps");
+    requireSimulationCondition(
+        failures,
+        closeRelative(combined.absorbedSolarEnergyJoules, manualSolar) &&
+            closeRelative(combined.substrateConductionEnergyJoules, manualConduction) &&
+            closeRelative(combined.viscousDissipationEnergyJoules, manualViscous) &&
+            closeRelative(combined.boundaryVolumeFluxCubicMeters, manualBoundary) &&
+            closeRelative(combined.netSolidifiedVolumeCubicMeters, manualSolidified),
+        "Aggregated ledger sums solar, conduction, viscous, boundary, and solidification fluxes");
+    requireSimulationCondition(
+        failures,
+        combined.relativeVolumeConservationError < 1.0e-13 &&
+            closeRelative(combined.maximumSubstepVolumeResidualCubicMeters, manualMaximumSubstepVolumeResidual),
+        "Aggregated ledger checks both full-interval and worst-case per-substep volume residual");
+}
+
 } // namespace
 
 int runSurfaceFlowCoreTests() {
@@ -578,6 +721,8 @@ int runSurfaceFlowCoreTests() {
     checkDataDrivenViscosityAndShearHeating(failures);
     checkBitwiseMultiThreadDeterminism(failures);
     checkThinTroughThermalContinuityAndShoreFreezing(failures);
+    checkZeroForcingQuiescentBasin(failures);
+    checkKnownImpulseAndMultiSubstepLedgerAggregation(failures);
     return failures;
 }
 

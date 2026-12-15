@@ -1,0 +1,24 @@
+#pragma once
+
+#include "surface-flow/schema/SurfaceFlowMixtureProperties.hpp"
+
+namespace derivean::engine::surfaceFlowPatch {
+
+// Authoritative per-Voronoi-column physical properties extracted strictly from planetSnapshot
+// (fields, material, mechanics, tectonicSurface) with zero visual relief or shader mask input.
+struct AuthoritativeFlowColumnData {
+    double elevationMeters = 0.0;
+    double temperatureKelvin = 0.0;
+    double pressurePascals = 0.0;
+    double ironFraction = 0.0;
+    double liquidMassFraction = 0.0;
+    double availableLiquidDepthMeters = 0.0;
+    double shellThicknessMeters = 0.0;
+    double gravityMetersPerSecondSquared = 0.0;
+    double substrateTemperatureKelvin = 0.0;
+    double substrateConductanceWattsPerSquareMeterKelvin = 0.0;
+    simulation::surfaceFlow::SurfaceFlowMixtureProperties mixture{};
+    bool valid = false;
+};
+
+} // namespace derivean::engine::surfaceFlowPatch

@@ -123,12 +123,15 @@ std::expected<SurfaceFlowLedger, std::string> evolveSurfaceFlow(const SurfaceFlo
         .relativeVolumeConservationError = relativeVolumeError,
         .massConservationResidualKilograms = massResidual,
         .relativeMassConservationError = std::abs(massResidual) / massScale,
+        .maximumSubstepVolumeResidualCubicMeters = std::abs(volumeResidual),
+        .maximumSubstepMassResidualKilograms = std::abs(massResidual),
         .netSolidifiedVolumeCubicMeters = thermalOutcome.netSolidifiedVolumeCubicMeters,
         .viscousDissipationEnergyJoules = fluxSummary.viscousDissipationEnergyJoules,
         .radiatedEnergyJoules = thermalOutcome.radiatedEnergyJoules,
         .absorbedSolarEnergyJoules = thermalOutcome.absorbedSolarEnergyJoules,
         .substrateConductionEnergyJoules = thermalOutcome.substrateConductionEnergyJoules,
         .maximumUnitDischargeSquareMetersPerSecond = fluxSummary.maximumUnitDischargeSquareMetersPerSecond,
+        .substepCount = 1U,
         .linearSolverIterations = *linearIterations,
     };
 }
