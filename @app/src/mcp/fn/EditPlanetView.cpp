@@ -2,6 +2,8 @@
 #include "mcp/fn/PlanetViewTools.hpp"
 #include "mcp/fn/SelectPlanetSite.hpp"
 
+#include <string>
+#include <string_view>
 #include <utility>
 
 namespace derivean::application {
@@ -46,9 +48,10 @@ PlanetControl::Result editPlanetView(PlanetControl& planet, const nlohmann::json
     view.latitudeRadians = arguments.value("latitudeRadians", view.latitudeRadians);
     view.zoom = arguments.value("zoom", view.zoom);
     view.daylight = arguments.value("daylight", view.daylight);
-    if (arguments.contains("layer")) {
+    if (const auto value = arguments.find("layer"); value != arguments.end() && value->is_string()) {
+        const std::string_view requested = value->get_ref<const std::string&>();
         for (const auto& [layer, name] : planetLayers) {
-            if (arguments.at("layer") == name) {
+            if (requested == name) {
                 view.layer = layer;
             }
         }

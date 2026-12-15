@@ -5,19 +5,45 @@
 #include "planet/schema/PlanetFrame.hpp"
 #include "planetary-light/fn/Evaluate.hpp"
 #include "sky/fn/ProjectStar.hpp"
+#include "voxel-render/schema/FlightTerrain.hpp"
+#include "world-vector/fn/Vector3DoubleOperations.hpp"
 
 namespace derivean::application {
 std::expected<std::optional<render::OpaqueSurface>, std::string> preparePlanetSurface(const PlanetFrame& frame,
                                                                                       float density,
                                                                                       render::GlobeCache& cache) {
     if (const auto& local = frame.localTerrain) {
-        if (!local->appearance || !local->daylight) {
+        if (!local->daylight || (local->flight ? !local->flightTerrain : !local->appearance)) {
             return std::nullopt;
         }
         // This frame may intentionally show an older, fully covered revision while the next is built.
         const auto& lighting = local->lighting;
         const engine::planetaryLight::PlanetaryLight light{lighting.towardLight, lighting.distanceMeters,
                                                            lighting.irradianceWattsPerSquareMeter};
+        if (local->flight) {
+            const auto& view = *local->flight;
+            if (!local->snapshot || local->snapshot != frame.status.snapshot || local->projection ||
+                view.revision != engine::planetRun::describeRevision(*local->snapshot) ||
+                view.revision != local->flightTerrain->revision || !view.viewport.heightPixels) {
+                return std::unexpected("Flight sky and terrain require one committed camera and sample");
+            }
+            // appendStar uses width/depth and height/depth as ray slopes. Use the actual
+            // perspective frustum at one metre. The complete terrain pass covers the disc.
+            const double height = 2 * view.tangentHalfVertical;
+            const double width = height * view.viewport.widthPixels / view.viewport.heightPixels;
+            const engine::planetView::Camera camera{world::addVectors(view.eyeMeters, view.forward),
+                                                    world::scaleVector(view.forward, -1),
+                                                    view.right,
+                                                    view.up,
+                                                    width,
+                                                    height,
+                                                    2};
+            render::OpaqueSurface sky{frame.viewport, {}};
+            if (const auto disc = render::appendStar(sky, camera, light); !disc) {
+                return std::unexpected(disc.error());
+            }
+            return sky;
+        }
         return render::projectLocalSky(frame.viewport, *local->projection, light,
                                        local->snapshot->sample->matter->fields, cache.boundary);
     }

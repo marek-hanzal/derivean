@@ -110,6 +110,15 @@ void GraphicsDevice::shutdown() noexcept {
     depthHeightPixels_ = 0U;
 }
 
+void GraphicsDevice::releaseMismatchedDepth(std::uint32_t widthPixels, std::uint32_t heightPixels) noexcept {
+    if (depthTexture_ && (widthPixels != depthWidthPixels_ || heightPixels != depthHeightPixels_)) {
+        SDL_ReleaseGPUTexture(gpuDevice_, depthTexture_);
+        depthTexture_ = nullptr;
+        depthWidthPixels_ = 0;
+        depthHeightPixels_ = 0;
+    }
+}
+
 SDL_GPUTexture* GraphicsDevice::prepareDepthTarget(std::uint32_t widthPixels, std::uint32_t heightPixels,
                                                    decltype(&SDL_CreateGPUTexture) createTexture) {
     if (gpuDevice_ == nullptr || widthPixels == 0U || heightPixels == 0U) {
@@ -118,12 +127,7 @@ SDL_GPUTexture* GraphicsDevice::prepareDepthTarget(std::uint32_t widthPixels, st
     if (depthTexture_ != nullptr && depthWidthPixels_ == widthPixels && depthHeightPixels_ == heightPixels) {
         return depthTexture_;
     }
-    // Drop the mismatched attachment before allocating so a resize can recover under memory pressure.
-    SDL_ReleaseGPUTexture(gpuDevice_, depthTexture_);
-    depthTexture_ = nullptr;
-    depthWidthPixels_ = 0U;
-    depthHeightPixels_ = 0U;
-
+    releaseMismatchedDepth(widthPixels, heightPixels);
     SDL_GPUTextureCreateInfo textureInformation{};
     textureInformation.type = SDL_GPU_TEXTURETYPE_2D;
     textureInformation.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;

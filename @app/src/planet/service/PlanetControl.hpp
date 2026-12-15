@@ -1,4 +1,6 @@
 #pragma once
+#include "camera/schema/FlightMotion.hpp"
+#include "camera/schema/FlightState.hpp"
 #include "planet-storage/service/PlanetStorage.hpp"
 #include "planet/fn/PlanetSlot.hpp"
 #include "planet/fn/PlanetSource.hpp"
@@ -17,6 +19,8 @@ class PlanetControl final {
     using StorageStatus = engine::planetStorage::StorageStatus<engine::planetRun::Snapshot>;
 
     PlanetControl();
+    explicit PlanetControl(LocalTerrainControl::FlightBuilder build,
+                           LocalTerrainControl::CoverageBuilder coverage = {});
     void prepareStorage(std::expected<PlanetSlotDirectories, std::string> directories = preparePlanetSlotDirectories());
 
     [[nodiscard]] Result start(engine::planetRun::Configuration configuration);
@@ -52,6 +56,9 @@ class PlanetControl final {
     [[nodiscard]] Result pick(double horizontal, double vertical);
     [[nodiscard]] Result pickPixel(double horizontal, double vertical);
     [[nodiscard]] Result enterLocalTerrain(std::optional<world::Vector3Double> positionMeters = std::nullopt);
+    [[nodiscard]] Result enterFlight();
+    [[nodiscard]] Result moveFlight(const engine::camera::FlightMotion& motion);
+    [[nodiscard]] bool flightActive() const;
     [[nodiscard]] Result toggleMap();
     [[nodiscard]] bool mapActive() const;
     void leaveLocalTerrain();
@@ -76,6 +83,12 @@ class PlanetControl final {
     [[nodiscard]] bool needsRedraw() const;
     [[nodiscard]] std::expected<Frame, std::string> prepare();
     std::optional<std::uint64_t> publish(Frame frame, bool visible = true);
+
+    // A submitted resize blit replaced the old image without a matching drawable projection.
+    void invalidatePresentation() noexcept {
+        submitted_.reset();
+    }
+
     [[nodiscard]] const PlanetFrame* presented() const;
     [[nodiscard]] std::optional<std::uint64_t> presentedFrameNumber() const;
 
@@ -93,6 +106,7 @@ class PlanetControl final {
     engine::planetRun::PlanetRun run_;
     engine::planetStorage::PlanetStorage storage_;
     LocalTerrainControl localTerrain_;
+    std::optional<engine::camera::FlightState> flight_;
     MapState map_;
     std::expected<PlanetSlotDirectories, std::string> directories_ = std::unexpected("Planet storage is unavailable");
     std::uint64_t viewRunIdentity_ = 0;

@@ -2,6 +2,7 @@
 #include "calculation-execution/CheckActivation.hpp"
 #include "calculation-execution/CheckExecution.hpp"
 #include "camera/fn/CameraOperations.hpp"
+#include "flight-camera/CheckFlightCamera.hpp"
 #include "gravity-graph/CheckGravityGraph.hpp"
 #include "hydrostatic-graph/CheckHydrostaticGraph.hpp"
 #include "initial-planet/CheckInitialPlanet.hpp"
@@ -14,6 +15,8 @@
 #include "planet-run/CheckPlanetRun.hpp"
 #include "planet-storage/CheckPlanetStorage.hpp"
 #include "seeded-planet/CheckSeededPlanet.hpp"
+#include "terrain-detail/CheckTerrainDetail.hpp"
+#include "terrain-detail/MeasureTerrainDetail.hpp"
 #include "thermodynamic-graph/CheckThermodynamicGraph.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include "voxel-control/CheckVoxelControls.hpp"
@@ -66,6 +69,9 @@ int main(int argumentCount, char* arguments[]) {
         if (options.size() == 1 && std::string_view(options.front()) == "--planet-controls") {
             return derivean::engine::test::checkPlanetControls() ? 0 : 1;
         }
+        if (options.size() == 1 && std::string_view(options.front()) == "--measure-terrain-detail") {
+            return derivean::engine::test::measureTerrainDetail() ? 0 : 1;
+        }
         const bool passed = std::string_view(options.front()).starts_with("--seeded")
                                 ? derivean::engine::test::checkSeededPlanet(options)
                                 : derivean::engine::test::checkInitialPlanet(options);
@@ -77,12 +83,13 @@ int main(int argumentCount, char* arguments[]) {
         applyCurrentThreadQualityOfService(ThreadQualityOfService::PerformanceCore);
     });
     worker.join();
-    const bool camera = checkCamera();
+    const bool camera = checkCamera() && derivean::engine::test::checkFlightCamera();
     const bool initialized = checkJolt();
     const bool registration = initialized && checkJolt();
     std::printf("Worker joined, camera %s, Jolt registration and shutdown %s\n", camera ? "PASS" : "FAIL",
                 registration ? "PASS" : "FAIL");
     const bool queue = derivean::engine::test::checkWorkQueue();
+    const bool terrain = derivean::engine::test::checkTerrainDetail();
     const bool activation = derivean::engine::test::checkActivation();
     const bool execution = derivean::engine::test::checkExecution();
     const bool acceptance = derivean::engine::test::checkCalculationAcceptance();
@@ -106,6 +113,6 @@ int main(int argumentCount, char* arguments[]) {
     const bool voxelControls = derivean::engine::test::voxelControl::checkVoxelControls();
     const bool passed = camera && registration && queue && activation && execution && acceptance && thermodynamics &&
                         gravity && hydrostatic && motionAccuracy && planet && planetEndpointBalance && planetArchive &&
-                        planetFile && planetRestoration && planetStorage && voxelControls;
+                        planetFile && planetRestoration && planetStorage && voxelControls && terrain;
     return passed ? 0 : 1;
 }
