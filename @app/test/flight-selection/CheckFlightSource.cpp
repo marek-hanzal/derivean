@@ -5,7 +5,6 @@
 #include "voxel-grid/fn/VoxelGrid.hpp"
 #include "voxel-material/fn/ProjectVoxelMaterial.hpp"
 #include "voxel-stream/schema/Frame.hpp"
-#include <cstdio>
 #include <numbers>
 
 namespace derivean::application::test {
@@ -114,10 +113,6 @@ void checkSource(Scene scene) {
             "the control did not distinguish physical volume ownership from projected material");
     const auto data = readScreen(*frame, 0.5, 0.5);
     const bool picked = result.selection.contact.has_value();
-    std::printf("scene %d S01 %u texture %u first volume %.9g of %.9g cell, expected %d picked %d\n",
-                static_cast<int>(scene), first.point, material.sourcePoint, matched * 512, total * 512, visible,
-                picked);
-    std::fflush(stdout);
     require(data.at("matter").at("status") == "hit" && data.at("collision").at("status") == "hit" &&
                 picked == visible && (data.at("selection").at("status") == "hit") == visible &&
                 data.contains("voxel") == visible,
@@ -147,8 +142,7 @@ void checkEarlyWall(double slope, bool foreground) {
     constexpr SDL_Rect screen{0, 0, 1089, 725};
     terrain.enter({{0, 1, 6371001}, {0, 0, 1}, {}}, screen, true).value();
     const auto frame = submit(terrain, snapshot, screen, pose);
-    const auto ray = checked(engine::camera::pixelRay(*frame->flight, 544, 362));
-    const auto result = readLocalTerrainRay(*frame, ray);
+    const auto result = checkPixel(terrain, frame, !foreground);
     require(result.matter && result.matter->crossings.size() == (foreground ? 4 : 2) && result.collision.contact &&
                 result.collision.contact->voxel == engine::voxelGrid::VoxelIndex{-1, 16, 50968008} &&
                 result.collision.contact->face == engine::voxelGrid::VoxelFace::negativeY,
@@ -165,27 +159,12 @@ void checkEarlyWall(double slope, bool foreground) {
                     (native + diagonal < crossings[1].distanceMeters) == (slope > 4),
                 "expected to probe both sides of the voxel diagonal");
     }
-    const auto data = readScreen(*frame, 0.5, 0.5);
-    const auto picked = terrain.pick(frame, ray);
-    const auto presented = submit(terrain, snapshot, screen, pose);
-    std::printf("early wall slope %.0f foreground %d native %.9g m, first %.9g m, next %.9g m, selected %d MCP %d\n",
-                slope, foreground, native, crossings[0].distanceMeters, crossings[1].distanceMeters,
-                result.selection.contact.has_value(), data.at("selection").at("status") == "hit");
-    std::fflush(stdout);
-    require(result.selection.contact.has_value() == !foreground &&
-                (data.at("selection").at("status") == "hit") == !foreground && data.contains("voxel") == !foreground &&
-                picked.has_value() == !foreground && presented->reading.has_value() == !foreground &&
-                presented->selection.has_value() == !foreground,
-            "early native wall did not match the first sheet");
-    compare(data.at("matter").at("distanceMeters"), crossings.front().distanceMeters, "early wall S01 (m)", 1e-10);
     if (foreground) {
+        const auto data = readScreen(*frame, 0.5, 0.5);
         require(result.selection.status == engine::voxelCollision::CollisionStatus::unavailable &&
                     data.at("selection").at("status") == "unavailable" && data.at("collision").at("status") == "hit" &&
                     data.at("support").at("status") == "unavailable",
                 "a rejected wall cannot establish clearance over an uncovered ray");
-    } else {
-        require(presented->reading->positionMeters == crossings.front().positionMeters,
-                "wrong reading on the unoccluded wall");
     }
 }
 
@@ -200,8 +179,7 @@ void checkNextWall() {
     constexpr SDL_Rect screen{0, 0, 1089, 725};
     terrain.enter({{0, 1, 6371001}, {0, 0, 1}, {}}, screen, true).value();
     const auto frame = submit(terrain, snapshot, screen, pose);
-    const auto ray = checked(engine::camera::pixelRay(*frame->flight, 544, 362));
-    const auto result = readLocalTerrainRay(*frame, ray);
+    const auto result = checkPixel(terrain, frame, true);
     require(result.matter && result.matter->crossings.size() == 2 && result.collision.contact &&
                 result.collision.contact->voxel.coordinateY == 12 && !result.support.contact,
             "wrong lateral collision");
@@ -211,20 +189,11 @@ void checkNextWall() {
     const auto data = readScreen(*frame, 0.5, 0.5);
     compare(data.at("collision").at("distanceMeters"), 0.484375, "MCP lateral raw collision (m)", 1e-6);
     const auto& selected = result.selection.contact;
-    std::printf("lateral raw %.9g m, first %.9g m, pick %.9g m, MCP %d\n", result.collision.contact->distanceMeters,
-                first.distanceMeters, selected ? selected->distanceMeters : -1.,
-                data.at("selection").at("status") == "hit");
-    std::fflush(stdout);
     require(selected && selected->face == engine::voxelGrid::VoxelFace::negativeY &&
                 selected->voxel.coordinateY == 16 && data.at("selection").at("voxelCoordinates")[1] == "16" &&
                 data.contains("voxel"),
             "the lateral contact hid the visible wall");
     compare(selected->distanceMeters, 0.984375, "visible wall (m)", 1e-6);
-    terrain.pick(frame, ray).value();
-    const auto presented = submit(terrain, snapshot, screen, pose);
-    require(presented->reading && presented->reading->positionMeters == first.positionMeters && presented->selection &&
-                presented->selection->voxel == selected->voxel,
-            "inspector lost the first visible face");
 }
 } // namespace
 

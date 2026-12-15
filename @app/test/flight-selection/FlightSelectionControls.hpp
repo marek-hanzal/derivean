@@ -1,4 +1,5 @@
 #pragma once
+#include "planet/schema/LocalTerrainRayReading.hpp"
 #include "planet/service/LocalTerrainControl.hpp"
 #include "terrain-detail/TerrainControls.hpp"
 #include <nlohmann/json.hpp>
@@ -13,6 +14,9 @@ LocalTerrainControl::Frame submit(LocalTerrainControl& terrain, const LocalTerra
 LocalTerrainControl::Frame submit(LocalTerrainControl& terrain, const LocalTerrainControl::Snapshot& snapshot,
                                   SDL_Rect viewport, const engine::camera::FlightState& pose);
 nlohmann::json readScreen(const LocalTerrainFrame& frame, double horizontal, double vertical);
+LocalTerrainRayReading checkPixel(LocalTerrainControl& terrain, const LocalTerrainControl::Frame& frame, bool visible,
+                                  unsigned column = 544, unsigned row = 362);
+void checkFlightMapReturn();
 void checkFlightDrawable();
 void checkFlightPages();
 void checkFlightSource();

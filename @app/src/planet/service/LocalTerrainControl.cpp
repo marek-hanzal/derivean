@@ -116,7 +116,7 @@ void LocalTerrainControl::request(const Snapshot& snapshot) {
 }
 
 void LocalTerrainControl::update(const Snapshot& snapshot, SDL_Rect viewport,
-                                 const std::optional<engine::camera::FlightState>& flight, const Frame& submitted) {
+                                 const std::optional<engine::camera::FlightState>& flight) {
     if (requestedSnapshot_ && snapshot->runIdentity < requestedSnapshot_->runIdentity) {
         return;
     }
@@ -127,7 +127,7 @@ void LocalTerrainControl::update(const Snapshot& snapshot, SDL_Rect viewport,
         clearRequest();
     }
     if (flight) {
-        if (const auto changed = changeFlight(snapshot, viewport, *flight, submitted); !changed) {
+        if (const auto changed = changeFlight(snapshot, viewport, *flight); !changed) {
             projectionError = changed.error();
         }
         publish(snapshot, std::move(projectionError));
@@ -158,11 +158,14 @@ void LocalTerrainControl::update(const Snapshot& snapshot, SDL_Rect viewport,
 }
 
 void LocalTerrainControl::publish(const Snapshot& snapshot, std::string projectionError) {
-    const bool withinWindow = flight_
-                                  ? completeFlightSource_ && completeFlightSource_->view == *flight_ && !flightPending_
-                                  : complete_ && covers(completeRegions_, visibleRegions_);
+    const bool withinWindow =
+        flight_ ? completeFlightSource_ && !flightPending_ : complete_ && covers(completeRegions_, visibleRegions_);
     const bool covered = flight_ ? completeFlightSource_ != nullptr : projectionError.empty() && withinWindow;
-    const auto flight = flight_ && covered ? std::optional{presentedFlight()} : flight_;
+    auto flight = flight_;
+    if (flight && completeFlightSource_) {
+        // Only the sample comes from the displayed terrain. Eye, basis and drawable always follow input.
+        flight->revision = completeFlightSource_->view.revision;
+    }
     const auto terrain = covered ? complete_ : nullptr;
     const auto boundary = covered ? completeSnapshot_ : snapshot;
     const auto revision = snapshot->sample->matter->fields->revision;
