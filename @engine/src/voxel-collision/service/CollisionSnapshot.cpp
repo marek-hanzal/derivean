@@ -186,9 +186,11 @@ CollisionReading CollisionSnapshot::castSupportSphere(world::Vector3Double start
 
 bool CollisionSnapshot::coversSweep(world::Vector3Double startMeters, world::Vector3Double endMeters,
                                     double radiusMeters) const {
-    return radiusMeters > 0 && radiusMeters <= MaximumShapeCoordinateMeters &&
-           coversSupportSweep(state_->boxes, world::subtractVectors(startMeters, state_->originMeters),
-                              world::subtractVectors(endMeters, state_->originMeters), radiusMeters);
+    const auto start = world::subtractVectors(startMeters, state_->originMeters);
+    const auto end = world::subtractVectors(endMeters, state_->originMeters);
+    return withinCoordinateLimit(start, MaximumQueryCoordinateMeters) &&
+           withinCoordinateLimit(end, MaximumQueryCoordinateMeters) && radiusMeters > 0 &&
+           radiusMeters <= MaximumShapeCoordinateMeters && coversSupportSweep(state_->boxes, start, end, radiusMeters);
 }
 
 CollisionReading CollisionSnapshot::castSphere(world::Vector3Double startCenterMeters,

@@ -1,6 +1,5 @@
 #include "CheckVoxelControls.hpp"
 #include "camera/fn/FlightMotion.hpp"
-#include "surface-height/fn/SurfaceHeight.hpp"
 #include "terrain-stream/StreamControls.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
 #include "voxel-view/fn/FlightSafety.hpp"
@@ -63,6 +62,12 @@ void checkPassage(const planetRun::Snapshot& snapshot, const terrainStream::Terr
         std::hypot(slow.flight.eyeMeters.coordinateX - site, 0.125 - slow.flight.eyeMeters.coordinateY);
     require(slow.status == CollisionStatus::hit && edgeDistance >= 0.03125,
             std::format("after 5 mm step toward native edge, clearance {} m, required 0.03125 m", edgeDistance));
+    // Both endpoints are 31.333 mm from that edge. The midpoint is only 31.113 mm away.
+    const camera::FlightState grazing{{site - 0.024625, 0.125 - 0.019375, 0.0625}, {0, 1, 0}, {1, 0, 0}};
+    const camera::FlightMotion across{.right = -1, .outward = 1, .elapsedSeconds = 0.00525 * std::numbers::sqrt2};
+    const auto clipped = checked(voxelView::moveFlight(grazing, snapshot, across, &terrain));
+    require(clipped.status == CollisionStatus::hit && clipped.flight.eyeMeters == grazing.eyeMeters,
+            "a 7.425 mm chord clipped the middle of a native edge between two clear endpoints");
 }
 
 void checkTargets(const terrainStream::TerrainStream::Snapshot& snapshot) {
@@ -107,6 +112,10 @@ void checkTargets(const terrainStream::TerrainStream::Snapshot& snapshot) {
             behind.crossing.positionMeters.coordinateX += 0.5;
             require(voxelView::checkFlightTarget(*snapshot, *frame, behind) == CollisionStatus::hit,
                     "an occluded second layer was accepted");
+            auto unrelated = target;
+            ++unrelated.crossing.point;
+            require(voxelView::checkFlightTarget(*snapshot, *frame, unrelated) == CollisionStatus::hit,
+                    "another S01 owner supplied the selected interface");
             auto stale = target;
             ++stale.revision.revision;
             require(voxelView::checkFlightTarget(*snapshot, *frame, stale) == CollisionStatus::unavailable,
