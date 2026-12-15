@@ -48,7 +48,6 @@ bool FlightResources::select(const FlightResources& previous, const FlightTerrai
         transfer.residentBytes += bytes;
         depthWidth = width;
         depthHeight = height;
-        comparison = previous.comparison;
         strictComparison = previous.strictComparison;
         nearest = previous.nearest;
         if (previous.depth && previous.depthWidth == width && previous.depthHeight == height) {

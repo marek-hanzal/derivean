@@ -58,7 +58,6 @@ void FlightResources::clear() noexcept {
     boundary.reset();
     interfaceTexture.reset();
     nearest.reset();
-    comparison.reset();
     strictComparison.reset();
     depthWidth = depthHeight = 0;
     lastTransfer = {};
@@ -82,11 +81,10 @@ bool FlightResources::allocate(SDL_GPUDevice* device, const ClippedRegions& clip
             return false;
         }
     }
-    if (native && (!comparison || !strictComparison || !nearest)) {
+    if (native && (!strictComparison || !nearest)) {
         nearest = makeSampler(device, SDL_GPU_COMPAREOP_INVALID);
-        comparison = makeSampler(device, SDL_GPU_COMPAREOP_GREATER_OR_EQUAL);
         strictComparison = makeSampler(device, SDL_GPU_COMPAREOP_GREATER);
-        if (!comparison || !strictComparison || !nearest) {
+        if (!strictComparison || !nearest) {
             return false;
         }
     }

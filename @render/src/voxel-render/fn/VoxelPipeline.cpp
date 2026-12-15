@@ -12,7 +12,7 @@ SDL_GPUGraphicsPipeline* createVoxelPipeline(const device::GraphicsDevice& graph
     if (composite) {
         return createOpaquePipeline(
             graphics, {"shader/voxel-render/FlightVoxel.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1},
-            {"shader/voxel-render/CompositeFlightVoxel.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 0, 2},
+            {"shader/voxel-render/CompositeFlightVoxel.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 0, 2},
             {&layout, 1, attributes, 2}, order);
     }
     if (order == DepthOrder::nearAtOne) {
@@ -31,7 +31,7 @@ SDL_GPUGraphicsPipeline* createPagePipeline(const device::GraphicsDevice& graphi
     const SDL_GPUVertexAttribute attribute{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, 0};
     return createOpaquePipeline(
         graphics, {"shader/voxel-render/FlightPage.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1},
-        {"shader/voxel-render/CompositeFlightVoxel.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 0, 2},
+        {"shader/voxel-render/CompositeFlightVoxel.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 0, 2},
         {&layout, 1, &attribute, 1}, DepthOrder::nearAtOne);
 }
 } // namespace derivean::render

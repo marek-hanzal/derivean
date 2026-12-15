@@ -229,10 +229,10 @@ volume when the eye starts inside matter. This avoids mistaking a rounded
 depth from the same triangle for another layer.
 
 Native faces use a third reversed D32 for their own ordering. Given
-increasing distances from the near plane, a native hit must satisfy both
-`native ≤ first + √3 × 0.125 m` and `native < second`. Missing crossings
-leave the cleared far depth. Equality at the second interface belongs to
-the exterior. Point-sample both comparisons at the same physical pixel
+increasing distances from the near plane, a native hit must satisfy
+`native < second`. Missing crossings leave the cleared far depth.
+Equality at the second interface belongs to the exterior. Point-sample
+the first source and the second depth at the same physical pixel
 using the fragment's drawable position and reciprocal target dimensions.
 Where there is an S01 hit, the native hit must have the same entry or
 exit sense. A native silhouette can remain visible where S01 misses.
@@ -253,11 +253,11 @@ are checked again when neighbouring region identities change.
 No depth is displaced. The [foreground test](../@app/test/flight-terrain/FlightForeground.cpp)
 checks S01 and Jolt independently at this pixel, including a detached
 0.03125 m sheet in both directions and valid 0.046875 m displacements.
-The allowance comes from the one-way [native face bound](voxel-grid.md#geometric-error).
-It is a display rule limiting the tolerated axial disagreement along a
-ray. The bound proves proximity to some interface, and does not guarantee
-a matching intersection along a grazing ray. At such a disagreement the
-foreground exterior can remain visible. Pixels with no native fragment
+The [native face bound](voxel-grid.md#geometric-error) limits distance
+to an interface in space. At a grazing angle a displacement of 0.062 m
+in the normal direction moves a hit by 0.252 m along the ray in the
+[delayed entry control](../@app/test/flight-terrain/FlightCandidate.cpp).
+The same local ownership and second crossing tests apply at all angles. Pixels with no native fragment
 retain their true exterior, including subvoxel details. The renderer never
 extends an edge, caps a hole or advances a time sample.
 

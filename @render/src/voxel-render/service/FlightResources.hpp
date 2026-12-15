@@ -47,10 +47,6 @@ class FlightResources final {
         return lastTransfer;
     }
 
-    [[nodiscard]] SDL_GPUSampler* comparisonSampler() const noexcept {
-        return comparison.get();
-    }
-
     [[nodiscard]] SDL_GPUSampler* strictComparisonSampler() const noexcept {
         return strictComparison.get();
     }
@@ -96,7 +92,6 @@ class FlightResources final {
     std::shared_ptr<SDL_GPUTexture> boundary;
     std::shared_ptr<SDL_GPUTexture> interfaceTexture;
     std::shared_ptr<SDL_GPUSampler> nearest;
-    std::shared_ptr<SDL_GPUSampler> comparison;
     std::shared_ptr<SDL_GPUSampler> strictComparison;
     unsigned depthWidth = 0;
     unsigned depthHeight = 0;
