@@ -381,6 +381,24 @@ the full upload size plus driver alignment. A failed allocation or submission
 discards the partial set. The previous image, snapshot and selection stay
 published until a complete retry succeeds.
 
+[Page uploads](../@render/src/voxel-render/service/UploadFlightPages.cpp)
+group newly uploaded compact pages with identical atlas dimensions and
+bytes, including every ownership word. A group of 16 or more shares one
+vertex buffer, atlas and sampler. Bind the byte offset for each page and
+keep the original draw order, face count, camera and lighting bounds.
+Smaller groups remain independently replaceable.
+At the measured 852 new pages in about 550 ms on the GTX 1660 Ti, 16
+separate uploads represent roughly 10 ms at the average rate.
+
+Uploaded bytes count the shared atlas once. The reservation still charges
+each page its full individual cost. Retain a shared buffer only while the
+remaining pages together cover the entire allocation, including unused
+ranges. Otherwise upload those pages again and retire the old allocation
+under the same queue rule. Temporary CPU packing holds at most one group's
+face words and one atlas at a time. The [packing check](../@app/test/flight-terrain/FlightPacking.cpp)
+compares all pixels with independent full-size faces and exercises both
+sides of the retention limit.
+
 ### Coverage at a native boundary
 
 Draw the complete selected exterior first, including internal passages and

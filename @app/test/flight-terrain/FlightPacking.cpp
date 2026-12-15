@@ -4,6 +4,7 @@
 #include "voxel-stream/schema/Frame.hpp"
 #include <algorithm>
 #include <cstdio>
+#include <numbers>
 #include <set>
 
 namespace derivean::application::test::flightTerrain {
@@ -43,6 +44,74 @@ void checkPageOwners(GraphicsDevice& graphics) {
         requireSameImage(image, renderImage(graphics, view, *terrain));
         std::printf("[flight-terrain] %u distinct owners with equal optical response | %zu B uploaded\n", count, bytes);
     }
+}
+
+void checkSharedPages(GraphicsDevice& graphics) {
+    // Each tile has 1024 faces on a horizontal S01 surface. Vary the occupied quadrant by page
+    // so an ignored byte offset changes the image. A separate body has matching optics but another owner.
+    using engine::test::voxelControl::uniformMatter;
+    const auto body = [](double shift) {
+        return uniformMatter({{Vector3Double{shift - 64, -64, 2.03125}, Vector3Double{shift + 160, -64, 2.03125},
+                               Vector3Double{shift - 64, 160, 2.03125}, Vector3Double{shift + 16, 16, -100}}},
+                             0);
+    };
+    const auto coverage = checked(buildCoverage(makeSource({body(0), body(256)}, 1)));
+    const auto view = checked(engine::camera::projectFlight({{16, 16, 34}, {1, 0, 0}, {0, 0, 1}, -std::numbers::pi / 2},
+                                                            coverage.source.revision, drawable));
+    std::vector<render::FlightTile> tiles;
+    for (int row = 0; row < 4; ++row) {
+        for (int column = 0; column < 4; ++column) {
+            tiles.push_back(surfaceTile(coverage, {64 * column + 32 * (row % 2), 64 * row + 32 * (column % 2), 0}));
+        }
+    }
+    tiles.push_back(surfaceTile(coverage, {2048, 0, 0}));
+    auto terrain = *checked(render::prepareFlightTerrain(coverage, {}, nullptr, nullptr, tiles));
+    require(terrain.pages.size() == 17, "unexpected shared surface fixture");
+    const auto& original = terrain.pages.front().appearance->materialTexels;
+    const auto& separate = terrain.pages.back().appearance->materialTexels;
+    require(original.size() == separate.size() && original.size() == 1024 && original.back() != separate.back() &&
+                std::equal(original.begin(), original.end() - 1, separate.begin()),
+            "expected only the owner to differ");
+    auto expanded = terrain;
+    for (auto& page : expanded.pages) {
+        render::FlightTerrain single;
+        single.pages.push_back(page);
+        page.appearance = unpackPage(single).pages.front().appearance;
+    }
+    const render::VoxelLighting illumination{200000, {0, 0, 1}};
+    const auto reference = renderImage(graphics, view, expanded, illumination);
+    requireSameImage(reference, renderImage(graphics, view, terrain, illumination));
+    require(nativePixelCount(graphics, view) > 0, "missing shared surface pixels");
+    const auto& resources = graphics.voxelTerrainResources().flight();
+    constexpr std::size_t faceBytes = 1024 * sizeof(std::uint32_t);
+    constexpr std::size_t atlasBytes = 256 * 4 * sizeof(float);
+    const auto& first = resources.pageBinding(terrain.pages.front().appearance);
+    std::set<std::uint32_t> offsets;
+    for (std::size_t index = 0; index < 16; ++index) {
+        const auto& binding = resources.pageBinding(terrain.pages[index].appearance);
+        require(binding.buffers == first.buffers && binding.sharedAllocationBytes == 16 * faceBytes + atlasBytes &&
+                    binding.offsetBytes % faceBytes == 0 && binding.offsetBytes < 16 * faceBytes &&
+                    offsets.insert(binding.offsetBytes).second,
+                "invalid shared page offset");
+    }
+    require(resources.pageBinding(terrain.pages.back().appearance).buffers != first.buffers &&
+                resources.transfer().uploadedBytes == 17 * faceBytes + 2 * atlasBytes,
+            "surface atlas lost the distinct geometric owner");
+    // Nine full logical charges cover the original buffer and atlas. Eight no longer do.
+    terrain.pages.resize(9);
+    const auto retained = renderImage(graphics, view, terrain, illumination);
+    require(resources.transfer().reusedPages == 9 && !resources.transfer().uploadedBytes,
+            "released a fully accounted flight allocation");
+    terrain.pages.resize(8);
+    const auto detached = renderImage(graphics, view, terrain, illumination);
+    require(resources.transfer().uploadedPages == 8 &&
+                resources.transfer().uploadedBytes == 8 * (faceBytes + atlasBytes),
+            "kept a shared buffer larger than the surviving reservation");
+    expanded.pages.resize(9);
+    requireSameImage(retained, renderImage(graphics, view, expanded, illumination));
+    expanded.pages.resize(8);
+    requireSameImage(detached, renderImage(graphics, view, expanded, illumination));
+    std::printf("[flight-terrain] 16 shared offsets | separate owner | 9 retained, 8 repacked | RGB24 matched\n");
 }
 } // namespace
 
@@ -115,6 +184,7 @@ void comparePacking(GraphicsDevice& graphics, const Coverage& coverage, const en
     requireSameImage(original, renderImage(graphics, view, *expanded, lighting));
     requireSameImage(original, renderImage(graphics, view, extended, lighting));
     checkPageOwners(graphics);
+    checkSharedPages(graphics);
     std::printf("[flight-terrain] adjacent tiles | %zu faces | identical packed faces, atlas and pixels\n",
                 unpacked.size());
 }
