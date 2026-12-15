@@ -9,7 +9,9 @@
 #include "planet-motion/fn/FirstMotionContact.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <numeric>
 
 namespace derivean::simulation::motion {
@@ -94,18 +96,21 @@ std::expected<std::optional<double>, MotionError> impactDuration(const MotionSta
                 const double fraction = (*event)->timeFraction;
                 upper = probe;
                 bracketed = true;
-                if (iteration == 0 && early && fraction > 0 && fraction < 0.5) {
+                if (iteration == 0 && fraction > 0 && fraction < 0.5) {
                     const double candidate = probe * fraction;
-                    if (candidate > 0 && resolvedEstimate(contact, velocities, candidate, paths, connected)) {
+                    if (!(candidate > 0)) {
+                        return std::nullopt;
+                    }
+                    if (early && resolvedEstimate(contact, velocities, candidate, paths, connected)) {
                         return candidate;
                     }
                     probe = candidate;
                     continue;
                 }
                 if (iteration < estimateAttempts && fraction > 0) {
-                    // Step just across the root to bracket it quickly. This is not a contact tolerance.
+                    // Extrapolating just above half can send the next probe arbitrarily close to zero.
                     const double estimate = probe * (2 * fraction - 1);
-                    if (estimate > lower && estimate < upper) {
+                    if (estimate >= 0.5 * upper && estimate > lower && estimate < upper) {
                         probe = estimate;
                         continue;
                     }
@@ -115,19 +120,20 @@ std::expected<std::optional<double>, MotionError> impactDuration(const MotionSta
                 if (probe == sweptSeconds) {
                     return std::nullopt;
                 }
-                // The long chord can establish an upper bound many exponents above a missed short
-                // estimate. Grow from the latter before spending the bisection budget on its significand.
-                if (lower > 0 && upper > 2 * lower) {
-                    probe = 2 * lower;
-                    continue;
-                }
                 if (!bracketed) {
                     probe = upper;
                     continue;
                 }
             }
         }
-        probe = std::midpoint(lower, upper);
+        // Nonnegative binary64 durations have the same order as their unsigned encodings.
+        // Halve the count of representable times after the estimates. Even [0, max] takes at most 63 cuts.
+        if (iteration < estimateAttempts) {
+            probe = std::midpoint(lower, upper);
+        } else {
+            const auto middle = std::midpoint(std::bit_cast<std::uint64_t>(lower), std::bit_cast<std::uint64_t>(upper));
+            probe = std::bit_cast<double>(middle);
+        }
         if (probe == lower || probe == upper) {
             return upper;
         }
@@ -161,7 +167,7 @@ std::unexpected<MotionError> refineContactTime(const MotionStage& start, std::ui
     // A positive displacement fraction can underflow on the time scale of the probe.
     // The acceleration estimate only seeds the search. Every trial still requires its own sweep.
     const double original = sweptSeconds * contact.timeFraction;
-    double seconds = original > 0 ? original : sweptSeconds * std::sqrt(contact.timeFraction);
+    double seconds = 0.5 * original > 0 ? original : sweptSeconds * std::sqrt(contact.timeFraction);
     double previous = 0;
     double previousResidual = 0;
     for (unsigned iteration = 0; iteration < 12; ++iteration) {
@@ -219,9 +225,9 @@ std::unexpected<MotionError> refineContactTime(const MotionStage& start, std::ui
             return request(seconds);
         }
         double next = **result;
-        if (iteration == 0 && next > seconds) {
-            // For zero initial approach speed the frozen-speed map is C / h. Its positive fixed
-            // point is the geometric mean of the trial and the inferred time.
+        if (iteration == 0 && (next > seconds || next < 0.5 * seconds)) {
+            // From rest the frozen-speed map C / h has fixed point sqrt(C). Also use it when
+            // acceleration more than doubles the closing speed relative to a linear predictor.
             next = std::sqrt(seconds) * std::sqrt(next);
         } else if (previous != 0 && (residual < 0) != (previousResidual < 0)) {
             // Interpolate the zero between opposite residuals. The full law retests every cut.
