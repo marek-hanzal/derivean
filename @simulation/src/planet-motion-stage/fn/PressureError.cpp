@@ -77,21 +77,26 @@ bool resolvesTurn(const MotionStage& start, const MotionStage& end, std::size_t 
                 const double first = initial[positive].*axis - initial[negative].*axis;
                 const double last = final[positive].*axis - final[negative].*axis;
                 const bool turns = first != 0 && last != 0 && (first < 0) != (last < 0);
-                const double fraction = turns ? first / (first - last) : turnFraction;
-                const double time = seconds * fraction;
-                const double stroke = time * (turns ? first * 0.5 : std::lerp(first, last, 0.5 * fraction));
-                const auto visible = [&](std::size_t corner, double relative) {
-                    const double origin = corners[corner].*axis;
-                    const double before = initial[corner].*axis;
-                    const double after = final[corner].*axis;
-                    // At a relative turn the corners have the same velocity. Remove
-                    // that tangent drift before testing each corner's own displacement.
-                    const double average =
-                        turns ? 0.5 * fraction * (before - after) : std::lerp(before, after, 0.5 * fraction);
-                    const double displacement = time * average;
-                    return origin + relative != origin && origin + displacement != origin;
+                const double pairFraction = turns ? first / (first - last) : 0;
+                // A pair can turn before its displacement resolves, then contribute
+                // a visible return stroke by the time the whole volume turns.
+                const auto visibleAt = [&](double fraction, double relativeAverage) {
+                    const double time = seconds * fraction;
+                    const double stroke = time * relativeAverage;
+                    const auto visible = [&](std::size_t corner, double relative) {
+                        const double origin = corners[corner].*axis;
+                        const double before = initial[corner].*axis;
+                        const double after = final[corner].*axis;
+                        // Remove the velocity shared at a relative turn at both
+                        // sample times so common drift cannot expose a hidden stroke.
+                        const double average = turns ? (pairFraction - 0.5 * fraction) * (before - after)
+                                                     : std::lerp(before, after, 0.5 * fraction);
+                        return origin + relative != origin && origin + time * average != origin;
+                    };
+                    return visible(positive, stroke) || visible(negative, -stroke);
                 };
-                if (visible(positive, stroke) || visible(negative, -stroke)) {
+                if ((turns && visibleAt(pairFraction, first * 0.5)) ||
+                    visibleAt(turnFraction, std::lerp(first, last, 0.5 * turnFraction))) {
                     const double weight = positiveGradient * (negativeMagnitude / negativeSum);
                     accumulate(initialRate, weight * first);
                     accumulate(finalRate, weight * last);
