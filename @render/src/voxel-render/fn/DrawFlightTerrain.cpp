@@ -141,7 +141,7 @@ bool drawFlightTerrain(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* c
     resources.local().clear();
     auto* depthTarget = graphics.prepareDepthTarget(widthPixels, heightPixels);
     if (!depthTarget ||
-        !resources.flight().update(handle, graphics.swapchainFormat(), terrain, view, widthPixels, heightPixels) ||
+        !resources.flight().update(handle, terrain, view, widthPixels, heightPixels, graphics.swapchainFormat()) ||
         !captureFlightBackground(commands, image, resources.flight().coverage())) {
         return false;
     }

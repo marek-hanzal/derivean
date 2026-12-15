@@ -22,8 +22,9 @@ class FlightResources final {
     FlightResources(const FlightResources&) = delete;
     FlightResources& operator=(const FlightResources&) = delete;
 
-    [[nodiscard]] bool update(SDL_GPUDevice* device, SDL_GPUTextureFormat format, const FlightTerrain& terrain,
-                              const engine::camera::FlightView& view, unsigned width, unsigned height);
+    [[nodiscard]] bool update(SDL_GPUDevice* device, const FlightTerrain& terrain,
+                              const engine::camera::FlightView& view, unsigned width, unsigned height,
+                              SDL_GPUTextureFormat format = SDL_GPU_TEXTUREFORMAT_INVALID);
     void clear() noexcept;
 
     [[nodiscard]] const FlightCoverageAtlas& coverage() const noexcept {
