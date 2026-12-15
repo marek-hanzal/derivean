@@ -20,14 +20,7 @@ void checkFlightMapArrival() {
     const auto map = flightMap::submit(planet);
     const auto target = requestMapSurfaceTarget(*map, planet.read()).value();
     const auto prepare = [&] {
-        planet.requestSurfaceFlight().value();
-        PlanetControl::Frame candidate;
-        flightMap::until("No complete map destination", [&] {
-            candidate = planet.prepare().value();
-            const auto& request = *planet.surfaceFlight();
-            require(request.error.empty(), request.error);
-            return request.arrival != nullptr;
-        });
+        const auto candidate = flightMap::prepareArrival(planet);
         require(planet.mapActive() && planet.presented() == map.get() && !planet.localTerrain() &&
                     planet.surfaceFlight()->target.crossing.positionMeters == target.positionMeters,
                 "Preparation installed an unsubmitted map target");

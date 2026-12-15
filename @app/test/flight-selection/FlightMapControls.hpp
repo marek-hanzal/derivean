@@ -30,6 +30,18 @@ inline PlanetControl::Frame submit(PlanetControl& planet) {
     return frame;
 }
 
+inline PlanetControl::Frame prepareArrival(PlanetControl& planet) {
+    planet.requestSurfaceFlight().value();
+    PlanetControl::Frame candidate;
+    until("No complete map destination", [&] {
+        candidate = planet.prepare().value();
+        const auto& request = *planet.surfaceFlight();
+        engine::test::require(request.error.empty(), request.error);
+        return request.arrival != nullptr;
+    });
+    return candidate;
+}
+
 inline LocalTerrainControl::Frame departure(PlanetControl& planet) {
     planet.start({42, 0, 14'415'511'680'000'000, 0}).value();
     awaitStep(planet, 0);

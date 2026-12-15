@@ -147,6 +147,7 @@ void checkUnambiguousDetail(bool silhouette) {
 int main() {
     using namespace derivean::application::test;
     try {
+        checkFlightRevision();
         checkPresentedFlightPick();
         checkFlightDrawable();
         checkFlightPages();
