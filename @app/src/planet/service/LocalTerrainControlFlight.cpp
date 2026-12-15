@@ -10,6 +10,7 @@ namespace derivean::application {
 namespace {
 bool advancesSameView(const LocalTerrainFrame& current, const engine::camera::FlightView& submitted) {
     if (!current.flight || !current.flightTerrain || !current.flightSource ||
+        current.flightSource->view.viewport != submitted.viewport ||
         current.flight->revision.runIdentity != submitted.revision.runIdentity ||
         current.flight->revision.revision <= submitted.revision.revision) {
         return false;
@@ -151,9 +152,12 @@ bool LocalTerrainControl::retainFlightOver(const FlightFrame& candidate) const {
     if (returned && !engine::camera::sameFlightPose(candidate->view, *flight_)) {
         return true;
     }
-    // A move after returning cannot validate an unsubmitted narrower projection either.
-    if (coveredFlight_ &&
-        coveredTangent(candidate->view, flight_->viewport) < coveredTangent(*coveredFlight_, flight_->viewport)) {
+    // The projected detail budget uses pixels, so even a resize with the same aspect can
+    // lose native coverage. Preserve a matching window through later movement and commits.
+    // If neither fits yet, keep the wider safe crop until the requested viewport arrives.
+    if (coveredFlight_ && candidate->view.viewport != flight_->viewport &&
+        (coveredFlight_->viewport == flight_->viewport ||
+         coveredTangent(candidate->view, flight_->viewport) < coveredTangent(*coveredFlight_, flight_->viewport))) {
         return true;
     }
     if (candidate->snapshot != completeSnapshot_) {
