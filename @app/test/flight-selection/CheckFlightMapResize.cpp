@@ -1,5 +1,6 @@
 #include "CheckFlightMapReturn.hpp"
 #include "FlightMapControls.hpp"
+#include "planet-run/fn/DescribeRevision.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
 #include <atomic>
 #include <format>
@@ -8,28 +9,38 @@ namespace derivean::application::test {
 namespace {
 using engine::test::require;
 
-enum class Completion { prepared, duringMap, afterReturn };
+enum class Completion { prepared, duringMap, afterReturn, intermediateRevision };
 
 void resizeBeforeMap(Completion completion) {
     const bool delayed = completion != Completion::prepared;
+    const bool intermediate = completion == Completion::intermediateRevision;
+    const std::uint64_t lastStep = intermediate ? 2 : 1;
     flightMap::Gate resized, physical;
+    std::weak_ptr<const render::FlightTerrain> pendingAppearance;
     std::atomic<bool> hold = false;
     PlanetControl planet(
         [&](const auto&... arguments) {
             auto prepared = render::prepareFlightTerrain(arguments...);
             if (hold.exchange(false)) {
+                if (prepared) {
+                    pendingAppearance = *prepared;
+                }
                 resized.hold();
             }
             return prepared;
         },
         [&](const auto& source, const auto* previous, std::stop_token stop) {
-            if (source.revision.time.step == 1) {
+            if (source.revision.time.step == lastStep) {
                 physical.hold(stop);
             }
             return engine::terrainDetail::buildCoverage(source, previous, stop);
         });
     const flightMap::ReleaseOnExit guard{resized, physical};
     const auto initial = flightMap::departure(planet);
+    if (intermediate) {
+        planet.advance(1).value();
+        flightMap::awaitStep(planet, 1);
+    }
     hold = delayed;
     planet.resizeViewport(320, 900, 1);
     flightMap::until("smaller unsubmitted viewport did not reach the flight builder", [&] {
@@ -41,6 +52,12 @@ void resizeBeforeMap(Completion completion) {
         }
         return delayed && resized.started();
     });
+    require(!delayed || !pendingAppearance.expired(), "missing held appearance of the narrow viewport");
+    if (intermediate) {
+        const auto boundary = engine::planetRun::describeRevision(*planet.read().snapshot);
+        planet.advance(1, boundary.runIdentity, boundary.revision).value();
+        flightMap::awaitStep(planet, lastStep);
+    }
     planet.toggleMap().value();
     const auto map = flightMap::submit(planet);
     require(map->mapObserver && map->mapObserver->originMeters == initial->flight->eyeMeters &&
@@ -48,10 +65,17 @@ void resizeBeforeMap(Completion completion) {
             "map lost the observer from the submitted flight");
     if (completion == Completion::duringMap) {
         resized.release();
+        // The future owns this appearance until the map actually consumes the completed job.
+        flightMap::until("the open map did not discard the completed narrow image", [&] {
+            planet.pumpLocalTerrain();
+            require(planet.mapActive() && planet.presented() == map.get(), "the map closed before consumption");
+            return pendingAppearance.expired();
+        });
     }
-    planet.advance(1).value();
-    flightMap::awaitStep(planet, 1);
-    planet.pumpLocalTerrain();
+    if (!intermediate) {
+        planet.advance(1).value();
+        flightMap::awaitStep(planet, lastStep);
+    }
     planet.resizeViewport(1088, 900, 1);
     planet.toggleMap().value();
     const auto verify = [&](const PlanetControl::Frame& frame) {
@@ -70,7 +94,7 @@ void resizeBeforeMap(Completion completion) {
     resized.release();
     flightMap::until("next revision was not admitted after resize", [&] {
         verify(flightMap::submit(planet));
-        return physical.started();
+        return physical.started() && pendingAppearance.expired();
     });
     physical.release();
     flightMap::until("no complete flight on the requested revision after resize", [&] {
@@ -86,6 +110,7 @@ void resizeBeforeMap(Completion completion) {
 } // namespace
 
 void checkFlightMapResize() {
+    resizeBeforeMap(Completion::intermediateRevision);
     resizeBeforeMap(Completion::duringMap);
     resizeBeforeMap(Completion::prepared);
     resizeBeforeMap(Completion::afterReturn);

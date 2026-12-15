@@ -24,6 +24,13 @@ bool advancesSameView(const LocalTerrainFrame& current, const engine::camera::Fl
     return view == submitted;
 }
 
+double coveredTangent(const engine::camera::FlightView& view, engine::camera::FlightViewport destination) {
+    const auto aspect = [](engine::camera::FlightViewport area) {
+        return static_cast<double>(area.widthPixels) / area.heightPixels;
+    };
+    return view.tangentHalfVertical * std::min(1.0, aspect(view.viewport) / aspect(destination));
+}
+
 bool coversMotion(const engine::terrainStream::TerrainFrame& frame, const engine::camera::FlightView& requested) {
     if (frame.view == requested) {
         return true;
@@ -127,8 +134,12 @@ bool LocalTerrainControl::retainFlightOver(const FlightFrame& candidate) const {
     // A physical commit cannot make an abandoned camera current again. Hold the entire previous
     // image on return, but allow a completed step at that pose even if a newer step is pending.
     const bool returned = coveredFlight_ && samePose(*coveredFlight_, *flight_);
-    if (returned && !samePose(candidate->view, *flight_)) {
-        return true;
+    if (returned) {
+        // Even a newer step can carry an abandoned resize. Its crop must cover every retained ray.
+        if (!samePose(candidate->view, *flight_) ||
+            coveredTangent(candidate->view, flight_->viewport) < coveredTangent(*coveredFlight_, flight_->viewport)) {
+            return true;
+        }
     }
     if (candidate->snapshot != completeSnapshot_) {
         return false;
@@ -164,10 +175,7 @@ engine::camera::FlightView LocalTerrainControl::presentedFlight() {
     view.speedMetersPerSecond = flight_->speedMetersPerSecond;
     if (view.viewport != flight_->viewport) {
         // Until the wider frustum has been selected, show only rays inside the retained coverage.
-        const auto aspect = [](engine::camera::FlightViewport viewport) {
-            return static_cast<double>(viewport.widthPixels) / viewport.heightPixels;
-        };
-        view.tangentHalfVertical *= std::min(1.0, aspect(view.viewport) / aspect(flight_->viewport));
+        view.tangentHalfVertical = coveredTangent(view, flight_->viewport);
         view.viewport = flight_->viewport;
     }
     return view;
