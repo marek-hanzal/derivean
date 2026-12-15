@@ -54,18 +54,6 @@ double projectedSpan(const ProjectedTriangle& triangle) {
     return std::max(right - left, bottom - top);
 }
 
-void includeFootprint(engine::camera::FlightViewport& footprint, engine::camera::FlightViewport crop) {
-    if (!footprint.widthPixels) {
-        footprint = crop;
-        return;
-    }
-    const auto left = std::min(footprint.leftPixels, crop.leftPixels);
-    const auto top = std::min(footprint.topPixels, crop.topPixels);
-    const auto right = std::max(footprint.leftPixels + footprint.widthPixels, crop.leftPixels + crop.widthPixels);
-    const auto bottom = std::max(footprint.topPixels + footprint.heightPixels, crop.topPixels + crop.heightPixels);
-    footprint = {left, top, right - left, bottom - top};
-}
-
 template <typename Range, typename Visitor>
 void visit(CoverageGrid& grid, double top, double bottom, Range range, bool insert, Visitor visitor) {
     const auto viewport = grid.plan.view.viewport;
@@ -106,12 +94,7 @@ void visit(CoverageGrid& grid, double top, double bottom, Range range, bool inse
                 if (tile == grid.tiles.end() || tile->first != index) {
                     tile = grid.tiles.emplace_hint(tile, index, CoverageTile{});
                 }
-                includeFootprint(tile->second.footprint,
-                                 {firstColumn, firstRow, lastColumn - firstColumn, lastLine - firstRow});
-                const auto mask = columnsInTile(firstColumn - tileLeft, lastColumn - firstColumn);
-                for (auto line = firstRow; line < lastLine; ++line) {
-                    tile->second.support[line - tileTop] |= mask;
-                }
+                includeSupport(tile->second, {firstColumn, firstRow, lastColumn - firstColumn, lastLine - firstRow});
                 visitor(tile->second);
             }
         } else {

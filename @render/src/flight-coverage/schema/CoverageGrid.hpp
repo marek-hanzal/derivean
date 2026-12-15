@@ -11,7 +11,8 @@ struct CoverageGrid {
     std::size_t columns;
     std::size_t visitLimit;
     std::vector<int> excluded;
-    // Current crop first, followed by non-overlapping pieces of the preceding crop.
+    // Per index, one current mask followed by one optional history mask.
+    // After splitting, only disjoint pieces remain.
     std::multimap<std::size_t, CoverageTile> tiles;
 };
 } // namespace derivean::render::flightCoverage
