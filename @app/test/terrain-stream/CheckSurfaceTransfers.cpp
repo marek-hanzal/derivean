@@ -1,42 +1,27 @@
-// 274 lines keep the physical owner controls, cold reference and device readback in one transfer sequence.
 #include "terrain-stream/CheckSurfaceTransfers.hpp"
 #include "camera/fn/FlightProjection.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "terrain-stream/SurfaceTransferCoverage.hpp"
-#include "terrain-stream/fn/SurfaceReuse.hpp"
-#include "terrain-surface/fn/BuildSurfaceTile.hpp"
 #include "voxel-render/fn/PrepareFlightPages.hpp"
 #include "voxel-render/fn/VoxelFaceStorage.hpp"
 #include "voxel-render/service/VoxelBuffers.hpp"
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <cstring>
+#include <format>
 #include <memory>
 #include <numbers>
 #include <ranges>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace derivean::application::test {
 namespace {
 using engine::terrainStream::SurfaceSet;
+using engine::test::prepareTiles;
 using engine::test::require;
 using engine::test::planetChecks::checked;
-
-SurfaceSet prepareTiles(const engine::terrainDetail::Coverage& coverage, const SurfaceSet& previous) {
-    SurfaceSet next;
-    for (std::int64_t column = 0; column < 8; ++column) {
-        const engine::voxelGrid::VoxelIndex lower{column * 32, 0, 0};
-        auto tile = engine::terrainStream::reuseSurface(previous, lower, coverage.source);
-        if (!tile) {
-            tile = std::make_shared<const engine::terrainDetail::SurfaceTile>(
-                checked(engine::terrainDetail::buildSurfaceTile(coverage, lower)));
-        }
-        require(engine::terrainStream::addSurface(next, std::move(tile)), "surface transfer control was truncated");
-    }
-    return next;
-}
 
 // A released texture address can be reused. Check the submitted RGBA32F contents
 // against the independently rebuilt page, including its trailing owner lists.
@@ -120,8 +105,7 @@ render::FlightPage checkAtlasWidth(std::size_t boxes, std::uint32_t expectedWidt
     controls::ControlPoints points;
     for (std::size_t index = 0; index < boxes; ++index) {
         const auto column = static_cast<double>(index % 8) * 0.25;
-        const auto rowIndex = index / 8;
-        const auto row = static_cast<double>(rowIndex) * 0.25;
+        const auto row = static_cast<double>(index / 8) * 0.25;
         controls::addBox(points, {column, row, 0}, {column + 0.125, row + 0.125, 0.125});
     }
     const auto coverage = checked(engine::terrainDetail::buildCoverage(controls::makeSource(points, 1)));
@@ -150,12 +134,8 @@ render::FlightPage checkAtlasWidth(std::size_t boxes, std::uint32_t expectedWidt
         require(std::ranges::equal(owners, std::views::iota(start, start + 6)),
                 "packed face lost a physical tetrahedron or borrowed another box");
     }
-    require(std::ranges::all_of(masks,
-                                [](unsigned mask) {
-                                    return mask == 63;
-                                }),
-            "incomplete box control");
-    return std::move(terrain.pages.front());
+    require(std::cmp_equal(std::ranges::count(masks, 63U), boxes), "incomplete box control");
+    return std::move(page);
 }
 
 std::size_t checkOwners(const render::FlightPage& previous, const render::FlightPage& current) {
@@ -203,8 +183,6 @@ void checkSurfaceTransfers(render::device::GraphicsDevice& graphics) {
     render::VoxelBuffers atlasBuffers;
     for (const auto& page : {checkAtlasWidth(64, 256), checkAtlasWidth(65, 512)}) {
         require(atlasBuffers.update(graphics.deviceHandle(), page.appearance), "connected atlas upload failed");
-        std::printf("[flight-stream] verified and uploaded %u texels for %zu isolated boxes\n",
-                    page.appearance->materialTextureWidth, page.appearance->pageFaces.size() / 6);
     }
     render::FlightResources resources;
     SurfaceSet previous;
@@ -219,7 +197,7 @@ void checkSurfaceTransfers(render::device::GraphicsDevice& graphics) {
         previous = prepareTiles(coverage, previous);
         // Keep only surface pages in the upload so coarse triangles cannot hide extra page transfers.
         terrain = checked(render::prepareFlightTerrain(coverage, {}, nullptr, terrain.get(), previous.tiles));
-        const auto rebuilt = prepareTiles(coverage, {});
+        const auto rebuilt = prepareTiles(coverage);
         const auto cold = checked(render::prepareFlightTerrain(coverage, {}, nullptr, nullptr, rebuilt.tiles));
         require(terrain->pages.size() == faces.size() && cold->pages.size() == faces.size(),
                 "expected four surface pages");
@@ -255,11 +233,9 @@ void checkSurfaceTransfers(render::device::GraphicsDevice& graphics) {
         }
         require(!reassigned || connected > 0, "owner reassignment did not exercise a connected atlas entry");
         const auto& transfer = resources.transfer();
-        std::printf("[flight-stream] %s | uploaded %zu pages %zu B | reused %zu pages\n", label, transfer.uploadedPages,
-                    transfer.uploadedBytes, transfer.reusedPages);
         require(transfer.uploadedPages == changedPages && transfer.reusedPages == faces.size() - changedPages &&
                     transfer.uploadedBytes == expectedBytes,
-                "unexpected surface page traffic");
+                std::format("unexpected page traffic after {}", label));
     };
     submit("initial", surfaceTransferCoverage(100, 1), 4);
     submit("unchanged", surfaceTransferCoverage(100, 2), 0);

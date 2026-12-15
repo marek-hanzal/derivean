@@ -1,14 +1,13 @@
 #include "terrain-stream/CheckFlightRegions.hpp"
 #include "planet-run/RunExpectations.hpp"
+#include "terrain-detail/TerrainControls.hpp"
 #include "voxel-collision/service/AcquireJoltLibrary.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
-#include "voxel-control/IronMatter.hpp"
 #include "voxel-control/StreamChecks.hpp"
 #include "voxel-stream/constant/RegionBudget.hpp"
 #include "voxel-stream/fn/PlanFlightRegions.hpp"
 #include "voxel-stream/fn/RegionCoordinates.hpp"
 #include <atomic>
-#include <cstdio>
 #include <future>
 #include <limits>
 #if defined(__APPLE__)
@@ -55,7 +54,6 @@ void checkEviction(const Source& source) {
     RegionStream stream;
     std::weak_ptr<const voxelStream::RegionProduct> oldest;
     std::size_t hits = 0;
-    std::size_t peak = 0;
     // Each successive slab visits 64 disjoint regions, 192 total for a 157-entry cache.
     for (const int slab : {0, 1, 2, 1, 0, 1, 2, 1, 0}) {
         const double start = 10.0 + slab * 8;
@@ -71,14 +69,12 @@ void checkEviction(const Source& source) {
             require(oldest.expired(), "the cache pinned the oldest of 192 visited regions");
         }
         hits += frame->metrics.reusedRegionCount;
-        peak = std::max(peak, frame->metrics.geometryBytes);
     }
     // Each of three reversals hits all 64 centre cells plus 29 cells from the opposite slab.
     const std::size_t expectedHits = 3 * (64 + voxelStream::maximumCachedRegions - 128);
     require(hits == expectedHits, std::format("two round trips reused {} regions, expected {}", hits, expectedHits));
     stream.reset();
     require(oldest.expired(), "reset pinned a native product");
-    std::printf("[flight-stream] 2 round trips | 576 requests | %zu hits | peak visible %zu bytes\n", hits, peak);
 }
 
 void checkSpeculation(const Source& source) {
@@ -151,19 +147,12 @@ void checkSpeculation(const Source& source) {
     require(!stream.request(source, 1, visible) && stream.read() == replacement &&
                 !replacement->metrics.reusedRegionCount,
             "a previous run displaced or populated the replacement stream");
-    std::printf("[flight-stream] visible %zu bytes | prepared %zu bytes | hits %zu | obsolete prefetch cancelled\n",
-                complete->metrics.geometryBytes, advanced->metrics.geometryBytes, advanced->metrics.reusedRegionCount);
 }
 } // namespace
 
 void checkFlightRegions() {
     checkPriority();
-    auto points = voxelControl::slope();
-    voxelControl::assignIron(points, 1000);
-    const auto matter = voxelControl::commit(points);
-    const Source source{{517, matter->fields->revision, simulation::time::deepTimeBoundary(0, 8).value()},
-                        matter,
-                        voxelControl::ironColumn(matter)};
+    const auto source = terrainChecks::makeSource(voxelControl::slope(), 1, 1000);
     checkSpeculation(source);
     checkEviction(source);
 }
