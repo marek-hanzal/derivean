@@ -1,11 +1,14 @@
 #include "Replay.hpp"
 #include "planet-diagnostics-replay/CheckDiagnosticInventory.hpp"
+#include "planet-diagnostics/fn/ReadPlanetMotion.hpp"
 #include "planet-restart/RestartFiles.hpp"
 #include "planet-restoration/fn/PlanetRestoration.hpp"
 #include "planet-run/CheckPlanetDerivation.hpp"
 #include "planet-run/CheckPlanetRefinement.hpp"
 #include <algorithm>
 #include <cstdio>
+#include <limits>
+#include <utility>
 
 namespace derivean::engine::test::motionReplay {
 namespace {
@@ -42,6 +45,86 @@ PlanetHistory jumpAndContinue(Configuration options) {
     return history;
 }
 
+// Even bitwise-identical replays must reject the same invalid measurement on both routes.
+// Bind a private report to a copy of the closing columns. Never write into a published snapshot.
+void checkInvalidReports(const Snapshot& before, const Snapshot& after) {
+    auto report = std::make_shared<simulation::motion::MotionReport>(*after.motion);
+    Snapshot copy{after.runIdentity,
+                  after.sample,
+                  {after.material.begin(), after.material.end()},
+                  after.mechanics,
+                  after.layerByPoint,
+                  after.reference,
+                  after.version,
+                  after.initialPointCount,
+                  report};
+    copy.lastInterval = after.lastInterval;
+    checkInterval(before, copy);
+    const auto rejectValue = [&](double& field, double fault, std::string_view expected) {
+        const double original = std::exchange(field, fault);
+        try {
+            checkInterval(before, copy);
+        } catch (const std::runtime_error& failure) {
+            field = original;
+            require(std::string_view(failure.what()).contains(expected), failure.what());
+            return;
+        }
+        throw std::runtime_error(std::format("accepted corrupt {}", expected));
+    };
+    constexpr double invalid = std::numeric_limits<double>::quiet_NaN();
+    auto& balance = report->balance;
+    rejectValue(balance.energyAllowanceJoules, balance.energyExchangeJoules, "mechanical allowance");
+    rejectValue(balance.momentumResidualKilogramMetersPerSecond.coordinateX, invalid, "linear momentum");
+    rejectValue(balance.angularMomentumResidualKilogramSquareMetersPerSecond.coordinateY, invalid, "angular momentum");
+    rejectValue(balance.centerOfMassResidualMeters.coordinateZ, 1, "center of mass");
+    rejectValue(copy.lastInterval->endpointBalance->internalEnergyJoules, invalid, "endpoint internal change");
+    rejectValue(copy.lastInterval->endpointBalance->resolvedKineticEnergyJoules, invalid, "endpoint kinetic change");
+    rejectValue(report->work.back().gravityWorkJoules, invalid, "nonfinite work");
+    rejectValue(report->acceleration.back().pressureMetersPerSecondSquared.coordinateY, invalid,
+                "nonfinite acceleration");
+
+    const auto owner = report->work.size() - 1;
+    auto& load = report->work.at(owner).gravityLoadImpulseKilogramMetersPerSecond;
+    const auto rejectLoad = [&](double& coordinate, double fault) {
+        rejectValue(coordinate, fault, "nonfinite work");
+        const auto original = std::exchange(coordinate, fault);
+        const auto local = planetDiagnostics::readOwnerWork(copy, owner);
+        const auto total = planetDiagnostics::readPlanetWork(copy);
+        coordinate = original;
+        require(!local && !total && local.error() == "nonfiniteOwnerWork" && total.error() == local.error(),
+                "owner or total work accepted a nonfinite S05 load impulse");
+    };
+    constexpr double infinity = std::numeric_limits<double>::infinity();
+    rejectLoad(load.coordinateX, invalid);
+    rejectLoad(load.coordinateY, infinity);
+    rejectLoad(load.coordinateZ, -infinity);
+
+    // Independent arithmetic control. Give the load a small signed sum on all axes even if the
+    // isolated planet's net load rounds to zero. Only the diagnostic reducers see this copy.
+    for (auto& ownerWork : report->work) {
+        ownerWork.gravityLoadImpulseKilogramMetersPerSecond = {};
+    }
+    report->work.at(0).gravityLoadImpulseKilogramMetersPerSecond = {0x1p60, -0x1p60, 0x1p60};
+    report->work.at(1).gravityLoadImpulseKilogramMetersPerSecond = {1, -2, 3};
+    load = {-0x1p60, 0x1p60, -0x1p60};
+    const auto local = planetDiagnostics::readOwnerWork(copy, 1);
+    const auto total = planetDiagnostics::readPlanetWork(copy);
+    constexpr world::Vector3Double expected{1, -2, 3};
+    require(local && total && local->gravityLoadImpulseKilogramMetersPerSecond == expected &&
+                total->total.gravityLoadImpulseKilogramMetersPerSecond == expected,
+            "S05 volume load impulse lost (1, -2, 3) kg m/s during reduction");
+
+    // Even when every input is finite, the exact sum may lie beyond the binary64 range.
+    constexpr double lowest = std::numeric_limits<double>::lowest();
+    report->work.at(0).gravityLoadImpulseKilogramMetersPerSecond.coordinateY = lowest;
+    rejectValue(load.coordinateY, lowest, "nonfinite total work");
+    load.coordinateY = lowest;
+    const auto overflow = planetDiagnostics::readPlanetWork(copy);
+    require(!overflow && overflow.error() == "nonfiniteTotalWork" && planetDiagnostics::readOwnerWork(copy, owner) &&
+                planetDiagnostics::readOwnerWork(copy, 0),
+            "overflow hid a finite owner or published an invalid total");
+}
+
 void reference(const path& directory) {
     const auto history = jumpAndContinue(configuration);
     // No material or diagnostic reads until the unobserved route has committed the continuation.
@@ -53,6 +136,7 @@ void reference(const path& directory) {
     }
     std::puts("S10 | +5 then +1, all seven publications recorded");
     std::fflush(stdout);
+    checkInvalidReports(*history.front(), *history.at(1));
     checkPlanetRefinement(*history.front(), *history.at(1));
     checkPlanetDerivation(*history.front());
 }

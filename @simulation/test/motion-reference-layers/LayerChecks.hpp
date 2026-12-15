@@ -83,6 +83,7 @@ void checkContactBalance(const world::MatterView& start, const motion::MotionRes
 void checkClockRounding();
 void checkContactCrossings();
 void checkBoostContact();
+void checkPressureWork();
 void checkEndpointContacts();
 void checkSlidingContact();
 void checkTriangularContact();

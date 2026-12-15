@@ -1,6 +1,7 @@
 #pragma once
 #include "planet-view/schema/MaterialObservation.hpp"
 #include "planet-view/schema/Ray.hpp"
+#include "planet-view/schema/VacantOrigin.hpp"
 #include <optional>
 
 namespace derivean::engine::planetView {
@@ -14,6 +15,6 @@ struct Selection {
     // Independent of the fixed-site query. Starting or restoring a run discards this observation.
     std::optional<MaterialObservation> materialOrigin{};
     // A selected gap stays untracked even when matter later enters it. A new pick starts a new selection.
-    std::optional<world::Vector3Double> vacantOriginMeters{};
+    std::optional<VacantOrigin> vacantOrigin{};
 };
 } // namespace derivean::engine::planetView

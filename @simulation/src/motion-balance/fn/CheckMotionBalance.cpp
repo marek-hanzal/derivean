@@ -1,5 +1,7 @@
 #include "planet-motion/fn/CheckMotionBalance.hpp"
+#include "material-geometry/fn/RoundRational.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter/fn/EndpointSum.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "motion-balance-integral/fn/AccumulateOwnerMotion.hpp"
 #include "motion-balance-integral/fn/MeasureOwnerMotion.hpp"
@@ -21,10 +23,20 @@ bool validEndpoint(const gravity::GravityMechanics& mechanics) {
     return mechanics.volumes.size() == size && mechanics.field->massesKilograms.size() == size;
 }
 
+world::Vector3Double centerVelocity(const detail::MomentumAccounting& momentum) {
+    // checkMomentum has certified positive mass and finite inputs. The integer units cancel.
+    const world::Integer mass(momentum.mass.units);
+    const auto velocity = [&](std::size_t axis) {
+        return world::roundRatioToBinary64(world::Integer(momentum.openingMomentum[axis].units), mass);
+    };
+    return {velocity(0), velocity(1), velocity(2)};
+}
+
 bool validWork(const MotionWork& work) {
     return std::isfinite(work.pressureWorkJoules) && std::isfinite(work.gravityWorkJoules) &&
            world::finitePosition(work.pressureImpulseKilogramMetersPerSecond) &&
-           world::finitePosition(work.gravityImpulseKilogramMetersPerSecond);
+           world::finitePosition(work.gravityImpulseKilogramMetersPerSecond) &&
+           world::finitePosition(work.gravityLoadImpulseKilogramMetersPerSecond);
 }
 } // namespace
 
@@ -46,6 +58,13 @@ std::expected<MotionBalance, MotionError> checkMotionBalance(const gravity::Grav
         return failure("motion balance requires a work entry for every persistent material owner");
     }
 
+    // Retest finite-duration quadrature errors on a shorter drift. An impulse has no such interval.
+    const auto residual = [&](const std::string& reason, std::optional<std::size_t> point = {}) {
+        return std::unexpected(MotionError{.reason = reason,
+                                           .point = point,
+                                           .elapsedSeconds = durationSeconds,
+                                           .shorterStepMayHelp = durationSeconds > 0});
+    };
     detail::MotionIntegralSums motion;
     detail::MomentumAccounting momentum;
     detail::EnergyAccounting energy;
@@ -89,12 +108,12 @@ std::expected<MotionBalance, MotionError> checkMotionBalance(const gravity::Grav
         if (auto local = detail::recordEnergy(energy, *initial, *final, before.internalEnergyJoules[point],
                                               after.internalEnergyJoules[point], exchange);
             !local) {
-            return failure(local.error(), point);
+            return residual(local.error(), point);
         }
         if (auto local =
                 detail::recordMomentum(momentum, before, after, point, *initial, *final, exchange, durationSeconds);
             !local) {
-            return failure(local.error(), point);
+            return residual(local.error(), point);
         }
     }
 
@@ -106,12 +125,22 @@ std::expected<MotionBalance, MotionError> checkMotionBalance(const gravity::Grav
     result.angularMomentumResidualKilogramSquareMetersPerSecond = change->angularMomentumKilogramSquareMetersPerSecond;
     if (auto vectors = detail::checkMomentum(result, momentum, before.extents.front().cornersMeters.front());
         !vectors) {
-        return failure(vectors.error());
+        return residual(vectors.error());
+    }
+    // One fixed frame over the checked interval, including across reversals. Translation
+    // couples to the S05 volume load, not to the acceleration after shared-node reactions.
+    const auto translation = centerVelocity(momentum);
+    if (!world::finitePosition(translation)) {
+        return failure("unrepresentable center velocity in m/s");
+    }
+    for (const auto& owner : work) {
+        const auto carried = world::computeDotProduct(translation, owner.gravityLoadImpulseKilogramMetersPerSecond);
+        world::accumulate(energy.absoluteRelativeGravityWork, std::abs(owner.gravityWorkJoules - carried));
     }
     if (auto scalar = detail::checkEnergy(result, energy, motion.kineticEnergy, start.potentialEnergyJoules,
                                           end.potentialEnergyJoules);
         !scalar) {
-        return failure(scalar.error());
+        return residual(scalar.error());
     }
     return result;
 } catch (const std::exception& exception) {

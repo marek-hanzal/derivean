@@ -1,8 +1,10 @@
 #include "planet-motion-stage/fn/StepResolution.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include <algorithm>
+#include <format>
 #include <limits>
 #include <numeric>
+#include <optional>
 
 namespace derivean::simulation::motion {
 namespace {
@@ -36,14 +38,15 @@ double volumeRate(const MotionStage& stage, std::size_t point) {
 
 // Estimate a return stroke before its work cancels the opposite stroke. Linear interpolation of
 // the endpoint volume rates gives a triangular area on either side of the zero.
-double reversalError(const MotionStage& start, const MotionStage& end, std::size_t point, double seconds) {
+std::pair<double, double> reversalError(const MotionStage& start, const MotionStage& end, std::size_t point,
+                                        double seconds) {
     const double initial = volumeRate(start, point);
     const double final = volumeRate(end, point);
     if (!std::isfinite(initial) || !std::isfinite(final)) {
-        return std::numeric_limits<double>::infinity();
+        return {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
     }
     if (initial == 0 || final == 0 || (initial < 0) == (final < 0)) {
-        return 0;
+        return {};
     }
     const auto& nearest = std::abs(initial) < std::abs(final) ? start : end;
     const double smaller = std::min(std::abs(initial), std::abs(final));
@@ -54,7 +57,7 @@ double reversalError(const MotionStage& start, const MotionStage& end, std::size
     const double pressure = nearest.material.states[point].pressurePascals;
     // At fixed entropy the fractional volume excursion changes pressure by about rho c² |dV|/V.
     const double sensitivity = pressure > 0 ? std::max(1.0, density * speed * speed / pressure) : 1;
-    return sensitivity * (excursion / volume);
+    return {sensitivity * (excursion / volume), excursion};
 }
 
 double tripleProduct(world::Vector3Double first, world::Vector3Double second, world::Vector3Double third) {
@@ -88,8 +91,9 @@ double storageResolution(world::Vector3Double endpoint, world::Vector3Double nor
     return allowance;
 }
 
-double pressureError(const MotionStage& start, const MotionStage& middle, const MotionStage& end, std::size_t point,
-                     double seconds, double spatialRate, double work) {
+std::expected<double, MotionError> pressureError(const MotionStage& start, const MotionStage& middle,
+                                                 const MotionStage& end, std::size_t point, double seconds,
+                                                 double spatialRate, double work) {
     const auto& volume = start.matter->fields->extents[point];
     const auto& nextVolume = end.matter->fields->extents[point];
     const auto planes = volumePlanes(middle.matter->fields->extents[point]);
@@ -106,27 +110,52 @@ double pressureError(const MotionStage& start, const MotionStage& middle, const 
     const double change = volumeChange(volume, nextVolume, displacement);
     const double pressure = middle.material.states[point].pressurePascals;
     const double geometricWork = -pressure * change;
-    if (!std::isfinite(geometricWork) || !std::isfinite(work) || !std::isfinite(resolution) ||
-        (geometricWork > 0) != (work > 0) || (geometricWork < 0) != (work < 0)) {
+    if (!std::isfinite(geometricWork) || !std::isfinite(work) || !std::isfinite(resolution) || !std::isfinite(swept) ||
+        !std::isfinite(pressure * resolution)) {
         return std::numeric_limits<double>::infinity();
     }
     const double error = std::abs(change - swept);
+    const auto [reversal, excursion] = reversalError(start, end, point, seconds);
+    const double initialPressure = start.material.states[point].pressurePascals;
+    const double finalPressure = end.material.states[point].pressurePascals;
     if (pressure == 0) {
-        return error / materialVolumeCubicMeters(volume);
+        if (work != 0 || initialPressure > 0 || finalPressure > 0) {
+            return std::numeric_limits<double>::infinity();
+        }
+        return std::max(reversal, error / materialVolumeCubicMeters(volume));
     }
-    const double reversal = reversalError(start, end, point, seconds);
-    if (change == 0) {
-        return reversal;
+    // A common translation can round differently at each corner. Accept zero work
+    // only when neither geometric estimate resolves a volume change.
+    if (work == 0) {
+        const bool unresolved = std::abs(change) <= resolution && std::abs(swept) <= resolution;
+        return unresolved ? reversal : std::numeric_limits<double>::infinity();
+    }
+    if (change == 0 || (change < 0) != (work > 0)) {
+        // A resolved turn can hide large compression and expansion in one trial. Retry it.
+        // A smaller excursion than one storage interval cannot resolve the sign by halving.
+        if (excursion <= resolution && std::abs(change) <= resolution && std::abs(work) <= pressure * resolution) {
+            return std::unexpected(MotionError{
+                .reason =
+                    std::format("Pressure work {} J conflicts with volume change {} m^3 at {} Pa below coordinate "
+                                "resolution {} m^3",
+                                work, change, pressure, resolution),
+                .point = point,
+                .elapsedSeconds = seconds,
+                .coordinateLimit = true});
+        }
+        return std::numeric_limits<double>::infinity();
     }
     // Only the projection of the coordinate spacing can excuse a difference between the
     // compatible work (kinetic identity) and the work of the actually stored displacements.
+    if (geometricWork == 0) {
+        return std::numeric_limits<double>::infinity();
+    }
     const double mismatch = std::max(0., std::abs(work + pressure * swept) - pressure * resolution);
-    const double mean =
-        std::midpoint(start.material.states[point].pressurePascals, end.material.states[point].pressurePascals);
     // Compare the predicted pressure to the endpoint trapezoid in volume. Allocate its
     // relative budget over one inverse acoustic frequency. See docs/motion-work.md.
     const double acousticRate = std::sqrt(20.) * start.material.soundSpeedMetersPerSecond[point] * spatialRate;
     const double fraction = acousticRate > 0 ? std::min(1., seconds * acousticRate) : 1.;
+    const double mean = std::midpoint(initialPressure, finalPressure);
     const double quadrature = std::abs(pressure - mean) / pressure;
     return std::max({reversal, error / std::abs(change), mismatch / std::abs(geometricWork), quadrature / fraction});
 }
@@ -151,12 +180,14 @@ LocatedValue stableDuration(const MotionStage& stage) {
     return limit;
 }
 
-LocatedValue motionError(const MotionStage& start, const MotionStage& middle, const MotionStage& end,
-                         double durationSeconds, std::span<const MotionWork> work) {
+std::expected<LocatedValue, MotionError> motionError(const MotionStage& start, const MotionStage& middle,
+                                                     const MotionStage& end, double durationSeconds,
+                                                     std::span<const MotionWork> work, double maximumRelativeError) {
     if (work.size() != start.mesh.nodes.size()) {
-        return {std::numeric_limits<double>::infinity(), work.size()};
+        return std::unexpected(MotionError{"Missing local pressure work", {}, durationSeconds});
     }
     LocatedValue worst{};
+    std::optional<MotionError> coordinateLimit;
     for (std::size_t point = 0; point < start.mesh.nodes.size(); ++point) {
         const auto& volume = start.matter->fields->extents[point];
         const double spatialRate = inverseLength(volume);
@@ -175,15 +206,23 @@ LocatedValue motionError(const MotionStage& start, const MotionStage& middle, co
                 computeVectorLength(subtractVectors(last, first)) * durationSeconds * durationSeconds / 12;
             relative = std::max({relative, impulse / velocityScale, position * spatialRate});
         }
-        const double workError =
+        auto workError =
             pressureError(start, middle, end, point, durationSeconds, spatialRate, work[point].pressureWorkJoules);
-        relative = std::max(relative, workError);
-        if (!std::isfinite(relative) || !std::isfinite(workError)) {
-            return {std::numeric_limits<double>::infinity(), point};
+        if (!workError && !coordinateLimit) {
+            coordinateLimit.emplace(std::move(workError.error()));
         }
+        if (!std::isfinite(relative) || (workError && !std::isfinite(*workError))) {
+            return LocatedValue{std::numeric_limits<double>::infinity(), point};
+        }
+        relative = std::max(relative, workError.value_or(0.));
         if (relative > worst.first) {
             worst = {relative, point};
         }
+    }
+    // Every owner shares the step. Resolve a retryable discrepancy before reporting the
+    // first coordinate limit on an otherwise accurate trajectory.
+    if (coordinateLimit && worst.first <= maximumRelativeError) {
+        return std::unexpected(std::move(*coordinateLimit));
     }
     return worst;
 }

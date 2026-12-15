@@ -50,7 +50,7 @@ certified isolated graze. An unresolved ordering rejects the trial.
 
 The `simulation-motion-reference` executable runs the layer checks first.
 [BoostContact.cpp](../@simulation/test/motion-reference-layers/BoostContact.cpp)
-uses two deterministic controls without time integration.
+checks the following time and location controls before integrating motion.
 
 * Opposing unit right triangles start at Z = 0 and Z = h metres. Keep the
   lower one fixed and move the upper one to −1 m. The exact first fraction
@@ -66,13 +66,183 @@ uses two deterministic controls without time integration.
   leaves only the shared vertex. Decreasing it by one spacing adds
   −2⁻⁵¹(1−s) m to the gap. Check opposite signs of this independent
   quadratic at the returned lower fraction and its successor. Both
-  component assignments give the same result.
+  component assignments give the same result. Finally give another vertex
+  a gap 1.5−2s m. The search must pass the harmless graze and report the
+  newly closing edge at ¾, with midpoint (1/16, 1/2, −15/64) m.
 
-On `73be47d6` the earliest failing height above was 2⁻⁷⁶ m and the
-unperturbed shared-vertex case rejected the drift. Both controls now pass.
+On `73be47d6` the first failing gap in descending order was 2⁻⁷⁶ m.
+The unperturbed shared-vertex case also rejected the drift. Both controls
+now pass. A separate frame check applied all 48 signed permutations of XYZ
+before adding (2,2,−2) + s(128,−96,64) m to every path. With or without
+the crossing at ¾, for both owner orders and both component assignments,
+all 384 cases returned the expected event or its absence. The event
+fraction and transformed midpoint matched exactly.
+
 For 21 consecutive searches at each height in a single release process,
 median times at 2⁻¹⁰ and 2⁻⁷⁵ m changed from 1.917 and 4.484 ms to 1.792
 and 3.601 ms. At 2⁻⁷⁶ and 2⁻⁸⁷ m the earlier searches rejected after
 3.861 and 4.045 ms. The resolved searches took 4.203 and 4.786 ms.
 Peak resident memory for this four-height process changed from 9,027,584
 to 3,522,560 bytes. These local timings exclude physics and broad phase.
+
+## Which normal a point impact can use
+
+A vertex opposite a vertex may admit several supporting normals. A tiny
+tangential difference in the two input corners can select just one of the
+adjacent faces. On a subsequent rebound the different tangential impulse
+can affect which end of a closing edge appears first.
+
+The [corner query](../@world/src/moving-contact/fn/CornerContactCandidate.cpp)
+takes an already witnessed moving point hit. Keep its exact sample fraction,
+interpolate the eight corners at that fraction and find each corner nearest
+to its owner's contact site. Require at least one of these corners to be
+an actual site or prove incidence with two crossing edges. For the latter
+case use the edge e from each corner and the site's displacement r from
+that corner. Test r × e = 0 and 0 < r·e < e·e on both sides. Require the
+two edges to be nonparallel. These tests are exact, including the two
+sites on their respective planes when they differ by a secant residual.
+For corners a and b, require each site displacement to be no greater than
+‖b−a‖. Return the full vector b−a as the residual.
+
+For the two corners let D = Δa − Δb in metres, using their exact
+displacements over the full drift. Choose the largest absolute component
+of D, breaking ties in X, Y, Z order. Start with the first owner if that
+component is positive and the second otherwise. Enumerate its faces,
+then the opposite faces, then edge pairs in the same owner order.
+Exchanging the owners negates D and preserves the physical axis order.
+
+Orient each candidate axis n so that n·D > 0. This is strict approach
+since the derivative of (b−a)·n with respect to the drift fraction at
+fixed n is −D·n. Discard any axis with n·D = 0. At the sample fraction
+test (x−a)·n ≤ 0 for every first corner x and (y−b)·n ≥ 0 for every
+second corner y. These exact inequalities prove that n supports both
+tetrahedra at their respective tips. Use the first such axis. Selection
+takes place after the collision search and cannot advance the impact.
+
+[Fetecau et al.](credits.md#moving-contact), p. 386, Eqs. 1a–b require
+a normal impulse and energy conservation. Their law does not select a
+unique normal at a nonsmooth feature. Axis order is a numerical
+convention. Rotating the geometry, perturbing tied components of D or
+changing the local corner order can affect this convention.
+
+This candidate alone never authorizes an impulse. The original contact
+must be accepted first. Check the candidate's approach, gap, lever arm
+and residual independently in [the impulse solver](motion-contact.md).
+In particular, the norm of the retained vector bounds both site changes
+and must fit within the projected spatial resolution. No input coordinate
+or event time is replaced.
+
+For the opposing tips at height 1.5 m, the bottom face has slopes −¼ in X
+and Y. The top tip starts at (±d,±d,1.5) m and drops ¼ m. Equal signs
+select one of the two faces, opposite signs select two crossing edges.
+The first admissible corner normal is (1,1,4)/√18 for all four choices.
+For |d| = 2⁻⁶⁶ m both tips pass the resolution check. At |d| = 1.5 × 2⁻⁵² m the first contact still passes,
+but the tip separation in XY alone exceeds two spacings in Z, requiring
+rejection of the corner candidate. Exchange the two owners in each case.
+Require exactly exchanged sites and exactly opposite normals. On
+`7b912916` the X and Y components kept their signs upon exchange. The
+same defect occurred for all 288 combinations of d = ±2⁻⁶⁶ m, the 48
+signed permutations of XYZ and uniform scales ½, 1 and 2. All 288 now
+preserve the physical normal under exchange.
+
+For an exact tip encounter the incident face itself can change upon
+owner exchange. Put the lower tip at the origin with neighbours at
+(1,0,−k), (0,1,−k) and (0,0,−1) m. Reflect the tetrahedron in Z and lift
+it by (1/8 − s/4) m. The two bodies lie in opposite open half-spaces
+until s = ½, when only the tips meet. The lower face supplies the normal
+(k,k,1)/√(1+2k²). At k = ⅞ the earlier incident-face convention in
+`a656d6f4` gave X = +0.12309149098 instead of −0.54997194092 after
+exchange. Relative travel gives the opposite normal exactly under
+exchange. Test k = ⅞ and 2. Halting the approach with 1/16 m still
+between the tips must produce no event.
+
+A separate check varied the two slopes independently over ¼, ⅞, 1, 1⅛
+and 2. Add (½−s)u to the upper X coordinates with u = −¼, −1/16, 0,
+1/16 or ¼ m. In both orders, require opposite normals with positive
+approach. Failures dropped from 94 of 250 evaluations to zero.
+
+## Two impacts under a change of frame
+
+Use opposite faces of unit right tetrahedra at Z = 1.5 ± h m, each
+approaching at 2 m/s. For step duration T, set h = 2T + 10pT²/(6m) in
+metres with the factors of unit leg length implicit. The pressure force
+at the tip is p times 1/6 m² in Z. Applying the isolated tetrahedron's
+[consistent inertia](motion-law.md#material-coordinates-and-inertia)
+to the zero-sum pressure load gives acceleration 20p/(6m) for those
+legs. This sets the initial gap close to the first step's displacement.
+The production calculation also includes self-gravity.
+
+* Gas control with T = 1/8192 s, m = 1 kg, U = 1 J, p = 4 Pa. Shift both
+  owners by (2,2,0) m. On `aaca96eb` the unshifted second step failed at
+  the subdivision limit. The full half-step predictor now finds a positive
+  fraction 1.07618196994616 × 10⁻²⁶ within the spatial resolution. The
+  same predictor shortened by 4096 gives 4.40804133796354 × 10⁻²³.
+* S04 control with T = 1 µs, m = 722.96618139221391 kg,
+  U = 2127681698.9937918 J, iron and forsterite mass fractions 0.3 and
+  0.7, nominal p = 27.246 GPa. These fixed inputs reproduce the original
+  collision. On `aaca96eb` the lower owner's corner 1 reached
+  −16.4549356867 m/s in Z after 2 µs. A common (2,2,0) m/s gave
+  −98.7366379224 m/s and (128,128,0) m/s failed the barycentric check.
+  Repeat with each boost, (64,64,0) m/s and a (2,2,0) m shift. At 64 m/s
+  the incident sites can lie inside the two edges. In the first predictor
+  used at the impact on `0828c134` the squared site displacements were
+  1.615 × 10⁻⁴⁰ and 2.197 × 10⁻⁴⁰ m², each below the squared tip
+  separation 3.812 × 10⁻⁴⁰ m². Requiring a vertex at one site missed
+  this pair. The two vertical edge velocities were −65.801988143 and
+  −65.801982283 m/s. Proving both edge incidences gave −65.8019807023
+  m/s at both corners, as without the boost. On `7b912916`, owner exchange
+  changed the X velocity after removing drift from 250.80398272558 to
+  250.77897969581 m/s. Both orders now gave 250.80398272558 m/s at
+  0 and 2 m/s common drift per horizontal component.
+
+At an interval boundary the first impact can fall at the exact end or within
+one position spacing of the next drift. Check the balances at each step.
+Compare the combined pressure impulse, final corner velocities, positions
+and internal energies after subtracting the common motion. Use the [layer checks](motion-layers.md#error-budgets-and-limits)
+arithmetic allowance 512ε on 4 m for the shifted geometry, the initial
+energy per owner, and 8 or 512 m/s for gas or S04. These powers of two
+cover the fixture's corner speeds including the imposed drift. Scale
+the impulse allowance by owner mass. Independent XY exchange symmetry
+requires equal vertical velocities at corners 1 and 2. This tests frame
+sensitivity at fixed resolution and does not establish a restitution
+coefficient for a real mixture.
+
+## Curvature at the gas step boundary
+
+Isolate the pre-impact gas law without gravity. Measure length in the initial leg L = 1 m.
+For the [ideal gas](credits.md#motion-controls) with γ = 5/3, pV = (γ−1)U and dU = −p dV
+give U/U₀ = (V/V₀)^(−2/3). Use the [pressure load and inertia](motion-law.md#pressure-and-body-forces)
+of [Dobrev et al., Eqs. 3.6–3.12 and Powell and Abel, Eq. 3.3](credits.md#planetary-motion). On a zero-sum pressure
+load the inverse mass is 20/m. Subtract the tip acceleration from each other corner.
+In the initial orthogonal leg frame the matrix A of relative edges obeys
+A″ = C (det A)^(−2/3) A⁻ᵀ (I + J), with J all ones and C = 20(γ−1)U₀/(mL²) = 40/3 s⁻².
+Permutation symmetry leaves one stretch a along (1,1,1) and a repeated transverse stretch b.
+Both start at one with zero derivative. Thus a″ = 4C a^(−5/3)b^(−4/3), b″ = C a^(−2/3)b^(−7/3).
+The half gap from uniform center translation and the relative tip position is
+h₀ − (2 m/s)t − L(a−1)/4, where h₀ uses the stored initial tip height.
+
+With u = Ct², positivity first bounds a by 1 and 1+2u, b by 1 and 1+u/2.
+Tangent lower bounds on the convex acceleration factors are 1−4u and 1−5u/2.
+Integrating twice yields a ≥ 1+2u−4u²/3 and b ≥ 1+u/2−5u²/24.
+Then 4u−6u² ≤ z = (5 log a + 4 log b)/3 ≤ 4u by x−x²/2 ≤ log(1+x) ≤ x for x ≥ 0.
+Using exp(−z) ≤ 1−z+z²/2 and integrating gives a ≤ 1+2u−4u²/3+28u³/15.
+The full gap at T lies in [2.6464420, 2.6464428] × 10⁻¹⁴ m. Bisecting the two
+polynomial bounds puts first contact 6.61072 to 6.61073 fs after T. This bounds
+the isolated gas model only. Linear collision detection sees the supplied chord.
+
+On macOS arm64 at `6b6ccc93`, use roots T+δ and T−δ and cap substeps at each
+root's duration divided by N = 1, 2, 4 or 8. At δ = 0 the coarse run stored both
+tip heights at 1.5 m. After translation the tips coincided and the first impulse
+fell at T. Without translation a positive gap remained. The tip Z speeds at T
+were −2.001628 and +2.001628 m/s, respectively. Both gave −1.997830 m/s at 2T.
+For N = 2, 4 and 8 the full gaps at T were 1.954, 2.487 and 2.576 × 10⁻¹⁴ m
+in both frames, including gravity. With δ = ±2⁻⁴⁰ s all first roots approached
+for negative δ and rebounded for positive δ. Continuing from negative δ or
+from refined δ = 0 rejected 14 of 24 trials on pressure work. At N = 4, δ = 0,
+`3b637b4d` gave ΔV = +1.02013 × 10⁻¹⁷ m³ from the exact unrounded motion of
+owner zero and −1.51033 × 10⁻¹⁷ m³ from the stored corners. The discrepancy
+arises during storage. The curved reference does not authorize an earlier impulse.
+
+For δ = ±2⁻²⁸ s all 16 continuations passed their balances. At N = 4 and negative δ,
+the translated corner 1 differed in Z velocity by 8.63 × 10⁻⁷ m/s at 2T. The squared relocation
+of one edge site was 1.0000000000000295 times the squared tip separation, excluding the corner candidate.

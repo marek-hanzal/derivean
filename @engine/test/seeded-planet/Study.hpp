@@ -20,7 +20,7 @@ inline double ironFraction(const world::MaterialFields& matter, std::size_t poin
 
 initialPlanet::Balance totals(const world::MaterialFields& matter, double gravityJoules);
 void inspect(const Initialization& result, const initialPlanet::Initialization* original);
-void checkRest(const Initialization& control);
+void checkRest(const Initialization& control, const initialPlanet::Initialization* original);
 void checkReintegratedGravity(const Initialization& result);
 void checkReorderedExchange(const initialPlanet::Initialization& original, const Initialization& result);
 double measureVariation(const Initialization& result);

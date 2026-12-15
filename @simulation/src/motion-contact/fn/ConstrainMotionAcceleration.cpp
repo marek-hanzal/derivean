@@ -16,7 +16,8 @@ std::expected<bool, MotionError> correctReaction(const ContactPatch& patch, cons
                                                  Rates& acceleration, double& reaction, double rate, bool finiteDrift) {
     const auto& contact = patch.contact;
     if (!std::isfinite(rate)) {
-        return std::unexpected(MotionError{"invalid rotating contact chord", contact.firstPoint});
+        return std::unexpected(
+            MotionError{"invalid rotating contact chord", contact.firstPoint, 0, {}, false, finiteDrift});
     }
     if ((finiteDrift || reaction == 0) && rate >= 0) {
         return false;
@@ -108,8 +109,8 @@ std::expected<void, MotionError> solveReactions(const world::MatterView& atConta
             return {};
         }
     }
-    return std::unexpected(
-        MotionError{"resting contact reaction did not converge", patches.front().contact.firstPoint});
+    return std::unexpected(MotionError{
+        "resting contact reaction did not converge", patches.front().contact.firstPoint, 0, {}, false, true});
 }
 
 std::expected<void, MotionError> applyReaction(const world::MatterView& atContact, const MotionMesh& mesh,

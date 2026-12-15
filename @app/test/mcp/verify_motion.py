@@ -4,7 +4,7 @@ from fractions import Fraction
 import math
 from pathlib import Path
 
-from verify_planet_control import IDENTITY
+from verify_planet_boundary import IDENTITY
 
 
 LAYERS = {"pressureAcceleration": "m/s²", "gravityAcceleration": "m/s²",
@@ -151,10 +151,18 @@ def verify_interval(client, start, end, initial_report):
     verify_work(totals, "committedOwnerIntegrals")
     for field, magnitude in WORK_FIELDS.items():
         assert finite_number(totals[magnitude]) and abs(totals[field]) <= totals[magnitude], totals
-    exchange = max(totals[field] for field in WORK_FIELDS.values())
     accounting = motion["balance"]
-    assert accounting["availability"] == "available" and accounting["energyExchangeJoules"] == exchange > 0, motion
-    assert abs(accounting["energyResidualJoules"]) <= accounting["energyAllowanceJoules"], accounting
+    assert accounting["availability"] == "available" and accounting["scope"] == "committedMotionBalance", accounting
+    exchange = accounting["energyExchangeJoules"]
+    allowance = accounting["energyAllowanceJoules"]
+    residual = accounting["energyResidualJoules"]
+    assert all(map(finite_number, (exchange, allowance, residual))), accounting
+    # MCP omits each owner's S05 load impulse. The two work sums still bound the scale in docs/motion-monitor.md.
+    pressure_work = totals["absolutePressureWorkJoules"]
+    gravity_work = totals["absoluteGravityWorkJoules"]
+    assert pressure_work <= exchange <= max(pressure_work, gravity_work), (pressure_work, exchange, gravity_work, "J")
+    assert exchange > 0 and allowance == 0.001 * exchange, accounting
+    assert abs(residual) <= allowance, accounting
     return report
 
 

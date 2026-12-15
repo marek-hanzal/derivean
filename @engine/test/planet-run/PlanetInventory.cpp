@@ -46,7 +46,9 @@ void compareMotion(const simulation::motion::MotionReport& actual, const simulat
                                           sameVector(first.pressureImpulseKilogramMetersPerSecond,
                                                      second.pressureImpulseKilogramMetersPerSecond) &&
                                           sameVector(first.gravityImpulseKilogramMetersPerSecond,
-                                                     second.gravityImpulseKilogramMetersPerSecond);
+                                                     second.gravityImpulseKilogramMetersPerSecond) &&
+                                          sameVector(first.gravityLoadImpulseKilogramMetersPerSecond,
+                                                     second.gravityLoadImpulseKilogramMetersPerSecond);
                                }),
             "motion work or impulse changed during replay");
     const auto& first = actual.balance;
@@ -93,10 +95,11 @@ planetRun::Snapshot seededReference(Configuration configuration) {
     const auto& matter = initial->sample->matter;
     auto instant = simulation::motion::advanceMotion(matter, matter->fields->revision, 0);
     require(instant && instant->matter == matter, "instant evaluation changed the independent S08 source");
+    checkInitialMaterial(*matter->fields, initial->material, instant->material);
     return {0,
             std::move(initial->sample),
             std::move(instant->material),
-            std::move(instant->mechanics),
+            std::move(initial->mechanics),
             std::move(initial->layerByPoint),
             reference,
             initial->version,
@@ -168,6 +171,7 @@ void checkForeignColumns(const planetRun::Snapshot& snapshot, const planetRun::S
                 original.matter->fields->components != other.matter->fields->components &&
                 original.matter->fields->internalEnergyJoules != other.matter->fields->internalEnergyJoules,
             "cross-run control needs distinct seeds on the same boundary");
+    checkMotionDiagnostics(snapshot);
     const auto prepared = simulation::time::prepareDeepTimeSample(original.time).value();
     WorkQueue queue{2};
     const auto rejectMixed = [&](std::string_view column, auto replace) {

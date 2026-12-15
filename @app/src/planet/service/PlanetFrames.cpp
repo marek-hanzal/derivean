@@ -18,13 +18,17 @@ bool sameOperation(const std::optional<engine::planetStorage::Operation>& previo
                                : !previous && !current;
 }
 
-void rememberSelection(engine::planetView::Selection& selection, const engine::planetView::Reading& reading) {
-    if ((selection.materialOrigin && selection.materialOrigin->siteMeters == reading.positionMeters) ||
-        selection.vacantOriginMeters == reading.positionMeters) {
-        return;
-    }
+bool hasOrigin(const engine::planetView::Selection& selection) {
+    return (selection.materialOrigin && selection.materialOrigin->siteMeters == selection.positionMeters) ||
+           (selection.vacantOrigin && selection.vacantOrigin->siteMeters == selection.positionMeters);
+}
+
+void rememberSelection(engine::planetView::Selection& selection, const engine::planetView::Reading& reading,
+                       std::uint64_t runIdentity) {
     selection.materialOrigin = reading.trackedMaterial;
-    selection.vacantOriginMeters = reading.material ? std::nullopt : std::optional{reading.positionMeters};
+    selection.vacantOrigin = reading.material
+                                 ? std::nullopt
+                                 : std::optional{engine::planetView::VacantOrigin{runIdentity, reading.positionMeters}};
 }
 
 void readInspectorNeighborhoods(PlanetFrame& frame, const PlanetFrame* previous) {
@@ -110,12 +114,8 @@ double PlanetControl::aspectRatio() const {
     return static_cast<double>(area.w) / area.h;
 }
 
-PlanetControl::Result PlanetControl::setView(engine::planetView::View view) {
-    return applyView(std::move(view), nullptr);
-}
-
-PlanetControl::Result PlanetControl::applyView(engine::planetView::View view,
-                                               const engine::planetRun::Snapshot* pickedFrom) {
+PlanetControl::Result PlanetControl::setView(engine::planetView::View view,
+                                             const std::shared_ptr<const engine::planetRun::Snapshot>& selectedFrom) {
     if (localTerrainActive()) {
         return std::unexpected("Return to the globe or cut to edit that view.");
     }
@@ -123,13 +123,20 @@ PlanetControl::Result PlanetControl::applyView(engine::planetView::View view,
     if (!status.run.snapshot) {
         return std::unexpected("No planet available.");
     }
-    // A worker can commit between presentation and the click. Only that case needs two readings.
-    if (pickedFrom && view.selection && pickedFrom != status.run.snapshot.get()) {
-        auto displayed = engine::planetView::inspect(planetSource(*pickedFrom), *view.selection);
+    const auto runIdentity = status.run.snapshot->runIdentity;
+    const auto& site = view.selection;
+    if ((selectedFrom && selectedFrom->runIdentity != runIdentity) ||
+        (site && site->materialOrigin && site->materialOrigin->runIdentity != runIdentity) ||
+        (site && site->vacantOrigin && site->vacantOrigin->runIdentity != runIdentity)) {
+        return std::unexpected("The selected planet run has changed.");
+    }
+    // A worker can commit between a pick and its application. Camera edits keep the original observation.
+    if (selectedFrom && selectedFrom != status.run.snapshot && site && !hasOrigin(*site)) {
+        auto displayed = engine::planetView::inspect(planetSource(*selectedFrom), *view.selection);
         if (!displayed) {
             return std::unexpected(displayed.error());
         }
-        rememberSelection(*view.selection, *displayed);
+        rememberSelection(*view.selection, *displayed, runIdentity);
     }
     const auto source = planetSource(*status.run.snapshot);
     // A queued cut or turn may already differ from the image used for a click.
@@ -150,8 +157,8 @@ PlanetControl::Result PlanetControl::applyView(engine::planetView::View view,
     }
     // Only an accepted edit can start following a volume. Passive frames retain the original bookmark.
     auto& selection = (*frame)->view.selection;
-    if (selection && (*frame)->selection) {
-        rememberSelection(*selection, *(*frame)->selection);
+    if (selection && (*frame)->selection && !hasOrigin(*selection)) {
+        rememberSelection(*selection, *(*frame)->selection, runIdentity);
     }
     view_ = (*frame)->view;
     prepared_ = std::move(*frame);

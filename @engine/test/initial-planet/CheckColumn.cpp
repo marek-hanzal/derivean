@@ -103,6 +103,7 @@ void checkColumn(const initialPlanet::Initialization& initial, unsigned refineme
     const auto control = simulation::test::initialControls::prepareControl(initial.parameters, count);
     const double entropy = control.layers.front().specificEntropyJoulesPerKilogramKelvin.value();
     std::vector<simulation::hydrostatic::GeometryLayer> layers;
+    layers.reserve(count);
     for (const auto& shell : radial.shells) {
         layers.push_back({shell.components, shell.volumeCubicMeters, shell.internalEnergyJoules});
     }
@@ -110,15 +111,10 @@ void checkColumn(const initialPlanet::Initialization& initial, unsigned refineme
     if (!reference) {
         throw std::runtime_error(reference.error().reason);
     }
-    checkProjection(initial, *reference, refinements, entropy);
+    checkProjection(initial, *reference, refinements, control);
     require(!fields.extents.empty() && radial.diagnostics.maximumRelativePressureError <= control.relativeTolerance &&
                 radial.diagnostics.maximumRelativeBalanceError <= control.relativeTolerance,
             "S07 equilibrium iteration count or residual differs from the solve contract");
-    const auto& corners = planet.balance.corners;
-    const double target = std::sqrt(control.relativeTolerance) * gravity * initial.parameters.massKilograms /
-                          (radial.radiusMeters * radial.radiusMeters);
-    require(corners && initial.relaxationIterations <= 128, "S07 missing corner or relaxation diagnostics");
-    compare(corners->maximumAccelerationMetersPerSecondSquared, 0, "S07 relaxed peak m/s^2", target);
     compare(radial.centralPressurePascals, radial.shells.front().innerPressurePascals, "S07 central Pa");
     compare(radial.shells.back().outerPressurePascals, 0, "S07 free surface Pa");
     compare(radial.radiusMeters, radial.shells.back().outerRadiusMeters, "S07 outer radius m");

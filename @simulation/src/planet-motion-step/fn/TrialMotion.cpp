@@ -6,6 +6,7 @@
 #include "planet-motion-step/fn/DisplaceMatter.hpp"
 #include "planet-motion-step/fn/PredictMiddle.hpp"
 #include "planet-motion-step/fn/PressureKick.hpp"
+#include "planet-motion/fn/CanShorten.hpp"
 #include "planet-motion/fn/CheckMotionBalance.hpp"
 #include "planet-motion/fn/FirstMotionContact.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
@@ -14,8 +15,9 @@ namespace derivean::simulation::motion {
 namespace {
 using Volumes = std::vector<world::MaterialVolume>;
 
-std::unexpected<MotionError> shorten(MotionError error, double durationSeconds) {
-    if (!error.retrySeconds || !(*error.retrySeconds > 0 && *error.retrySeconds < durationSeconds)) {
+std::unexpected<MotionError> rejectTrial(MotionError error, double durationSeconds) {
+    if (canShorten(error) &&
+        !(error.retrySeconds && *error.retrySeconds > 0 && *error.retrySeconds < durationSeconds)) {
         error.retrySeconds = 0.5 * durationSeconds;
     }
     return std::unexpected(std::move(error));
@@ -68,62 +70,71 @@ std::expected<MotionStepTrial, MotionError> moveFromBoundary(const MotionStage& 
     if (!predicted) {
         auto error = predicted.error();
         error.elapsedSeconds = 0.5 * durationSeconds;
-        return shorten(std::move(error), durationSeconds);
+        return rejectTrial(std::move(error), durationSeconds);
     }
     const auto& middle = *predicted;
     const auto [middleLimit, middlePoint] = stableDuration(middle);
     if (durationSeconds > middleLimit) {
-        return shorten(MotionError{"midpoint motion exceeds acoustic or deformation limit", middlePoint},
-                       durationSeconds);
+        return std::unexpected(MotionError{"midpoint motion exceeds acoustic or deformation limit", middlePoint, 0,
+                                           0.5 * durationSeconds});
     }
     const auto count = start.mesh.nodes.size();
     std::vector<CornerVectors> finalVelocities(count);
     std::vector<CornerVectors> averageVelocities(count);
     std::vector<MotionWork> work(count);
-    pressureKick(start, middle, durationSeconds, finalVelocities, averageVelocities, work);
+    auto kick = pressureKick(start, middle, durationSeconds, finalVelocities, averageVelocities, work, cancellation);
+    if (!kick) {
+        return rejectTrial(std::move(kick.error()), durationSeconds);
+    }
     const auto volumes = displaceMatter(start, averageVelocities, durationSeconds);
     if (!volumes) {
-        return shorten(volumes.error(), durationSeconds);
+        return rejectTrial(volumes.error(), durationSeconds);
     }
     const auto contacts = firstMotionContacts(start.matter, *volumes, start.mesh.components, cancellation);
     if (!contacts) {
-        return shorten(contacts.error(), durationSeconds);
+        return rejectTrial(contacts.error(), durationSeconds);
     }
     if (!contacts->empty() && contacts->front().timeFraction < 1) {
         return refineContactTime(start, revision, contacts->front(), durationSeconds, material, cancellation);
     }
     const auto candidate = movedInventory(start, revision, *volumes, finalVelocities, work);
     if (!candidate) {
-        return shorten(candidate.error(), durationSeconds);
+        return rejectTrial(candidate.error(), durationSeconds);
     }
     auto end = evaluateStage(*candidate, material, cancellation);
     if (!end) {
         end.error().elapsedSeconds = durationSeconds;
-        return shorten(std::move(end.error()), durationSeconds);
+        return rejectTrial(std::move(end.error()), durationSeconds);
     }
     const auto [endLimit, endPoint] = stableDuration(*end);
     if (durationSeconds > endLimit) {
-        return shorten(MotionError{"endpoint motion exceeds acoustic or deformation limit", endPoint}, durationSeconds);
+        return std::unexpected(
+            MotionError{"endpoint motion exceeds acoustic or deformation limit", endPoint, 0, 0.5 * durationSeconds});
     }
-    const auto [error, point] = motionError(start, middle, *end, durationSeconds, work);
+    auto estimate = motionError(start, middle, *end, durationSeconds, work, maximumRelativeError);
+    if (!estimate) {
+        return std::unexpected(std::move(estimate.error()));
+    }
+    const auto [error, point] = *estimate;
     if (error > maximumRelativeError) {
-        return shorten(MotionError{"motion impulse or swept volume exceeds error limit", point}, durationSeconds);
+        return std::unexpected(
+            MotionError{"motion impulse or swept volume exceeds error limit", point, 0, 0.5 * durationSeconds});
     }
     auto balance = checkMotionBalance(start.gravity.mechanics, end->gravity.mechanics, durationSeconds, work);
     if (!balance) {
-        return shorten(balance.error(), durationSeconds);
+        return rejectTrial(balance.error(), durationSeconds);
     }
     if (!contacts->empty()) {
         // The smooth drift, the instantaneous collision and their composition must each balance.
         auto updated = impact(*end, revision, *contacts, work, material, cancellation);
         if (!updated) {
             updated.error().elapsedSeconds = durationSeconds;
-            return shorten(std::move(updated.error()), durationSeconds);
+            return rejectTrial(std::move(updated.error()), durationSeconds);
         }
         end = std::move(updated);
         balance = checkMotionBalance(start.gravity.mechanics, end->gravity.mechanics, durationSeconds, work);
         if (!balance) {
-            return shorten(balance.error(), durationSeconds);
+            return rejectTrial(balance.error(), durationSeconds);
         }
     }
     return MotionStepTrial{std::move(*end), *balance, std::move(work), error};
@@ -138,14 +149,13 @@ std::expected<MotionStepTrial, MotionError> trialMotion(const MotionStage& start
     for (std::size_t events = 0; events <= 4 * start.mesh.nodes.size(); ++events) {
         const auto& active = afterImpact ? *afterImpact : start;
         const double half = durationSeconds * 0.5;
-        auto predictor = displaceMatter(active, active.mesh.velocities, half);
+        auto predictor = predictorVolumes(active, half, cancellation);
         if (!predictor) {
-            return shorten(predictor.error(), durationSeconds);
+            return rejectTrial(predictor.error(), durationSeconds);
         }
         auto contacts = firstMotionContacts(active.matter, *predictor, active.mesh.components, cancellation);
         if (!contacts) {
-            // A shorter physical trial can resolve a positive hit too close to the start of this chord.
-            return shorten(contacts.error(), durationSeconds);
+            return rejectTrial(contacts.error(), durationSeconds);
         }
         if (contacts->empty()) {
             auto result = moveFromBoundary(active, revision, durationSeconds, material, cancellation,
@@ -157,7 +167,7 @@ std::expected<MotionStepTrial, MotionError> trialMotion(const MotionStage& start
             auto balance = checkMotionBalance(start.gravity.mechanics, result->end.gravity.mechanics, durationSeconds,
                                               result->work);
             if (!balance) {
-                return shorten(balance.error(), durationSeconds);
+                return rejectTrial(balance.error(), durationSeconds);
             }
             result->balance = *balance;
             return result;

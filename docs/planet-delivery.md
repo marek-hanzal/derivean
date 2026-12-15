@@ -2,9 +2,8 @@
 
 For the corrected four-shell S07 planet use the [motion measurements](motion-live.md),
 [adaptive socket verification](planet-adaptive-checks.md) and
-[archive restart checks](planet-restart.md). The release observations below
-belong to the original, static initial state. Its radius and temperatures
-are historical measurements.
+[archive restart checks](planet-restart.md). The release observations at the
+end belong to the original static planet.
 
 ## Reproduce the socket measurements on macOS
 
@@ -128,6 +127,46 @@ N = 14415511680000000. Steps 0, 2, 3, 5 and 6 occur at 0, 20, 30, 50 and
   Motion exchanges internal, kinetic and potential energy. Compare seed zero
   and the optional 3200-volume site with their own direct CPU runs.
 
+## Motion after three-dimensional relaxation
+
+Use the [motion driver](motion-live.md) on macOS arm64 with seed 42, 200
+volumes and mixing amplitude 0.01. The game from `b524d013` had SHA-256
+`f4393fab7f33342a82ca63d3aa94f5038a9f3db711959430a13ba4101e71ddae`.
+Use `--step-seconds 10 --first-interval` for one step and `--step-seconds 100`
+for restart and replay. Both clocks started with identical material bytes.
+The short run took 5.497 s to create the world and 1.084 s to advance.
+Peak resident size was 111525888 bytes. The slowest screenshot took 16.798 s.
+
+| Step length (s) | Elapsed (s) | A pressure (GPa) | A temperature (K) | Ray radius (m) | Kinetic energy (J) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| Both | 0 | 76.654247 | 4073.379 | 6316325.306 | 0 |
+| 10 | 10 | 76.654074 | 4073.376 | 6316325.364 | 3.321987 × 10²² |
+| 100 | 500 | 76.504366 | 4071.371 | 6315929.187 | 1.307270 × 10²⁴ |
+
+The 10 s step had one substep. The energy residual was −1.66585 × 10¹⁸ J
+within 4.67108 × 10²² J. At A, owner 100 moved by (0.0383, 0.0381, 0.2173) m.
+The surface voxel changed from (38883890, 28350817, 15414796) to
+(38883891, 28350817, 15414796). At 500 s in the second run it was
+(38881452, 28349039, 15413829). The central globe and local pixels stayed
+(128, 88, 46) with the same exposure and daylight off. Surface temperatures
+were 2866.16950, 2866.16964 and 2866.67011 K. The texture changed at both
+visits. Verified support was absent in all three measurements.
+
+With 100 s steps, startup took 4.379 s and the five-step jump 46.221 s.
+The corresponding observations at `45c33794` were 0.961 s and 50.592 s.
+Writer peak grew from 111771648 to 117063680 bytes. These are individual
+observations under variable load. Initial acceleration at A fell from
+0.140334 to 0.004479 m/s². Ray radius changed by −396.120 m in 500 s,
+compared with +15878.729 m before relaxation. The maximum pressure among
+seven boundaries was 160.931 GPa at 400 s, above the 160 GPa color ceiling.
+
+The second process peaked at 117374976 bytes and restored step 5 in 0.462 s.
+Archives agreed exactly after five requests, the jump and restoration,
+including their continuation to 600 s. Accepted substep counts in order
+were 8, 7, 8, 7, 7 and 7. The last energy residual was 4.68376 × 10¹⁹ J
+within 3.97561 × 10²⁴ J. Each run checked work at six distinct owners.
+Neither run exercised a split or Day Time.
+
 ## Release observations on macOS arm64
 
 The original offscreen and two window runs used commit `a89e95a4`. A
@@ -146,8 +185,9 @@ step 5 of 8. The 800-volume
 reading also matched the direct CPU measurement at step 0. For all three
 grids the center remained at the origin and the equal-volume radius remained
 6,295,578.911 m. The different depths reflect the independently resolved
-faceted surfaces. For the [corrected S07](motion-live.md#corrected-s07-on-200-volumes)
-the initial equal-volume radius at 200 volumes was 6,307,097.577 m.
+faceted surfaces. At 200 volumes the initial equal-volume radius was
+6,307,097.577 m on [`45c33794`](motion-live.md#corrected-s07-on-200-volumes)
+and 6,309,824.749 m on [`455d2b41`](motion-live.md#relaxed-initial-geometry).
 
 | Volumes | Point | Depth m | Temperature K | Iron mass % |
 | ---: | ---: | ---: | ---: | ---: |

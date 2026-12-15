@@ -25,7 +25,7 @@ range. If unsupported, try both ends and interior dyadic subdivisions through
 32 parts until a supported point is found. The first pressure increment is
 h = max(10⁴ Pa, 10⁻⁶ p) toward the requested volume. Subsequent secants
 require a decreasing volume and an estimate inside the remaining interval.
-An overshoot may test the pressure ceiling itself. Bisect at least every
+On overshoot test the corresponding pressure limit once. Bisect at least every
 fourth iteration, splitting first at the solidus intersection if crossed.
 [Brent (1971), §§2–3](credits.md#equilibrium-of-condensed-mixtures) motivates
 safeguarding the interpolation. The periodic rule follows the S04 solver.
@@ -79,6 +79,22 @@ the phase shares vary. Kₛ is exactly zero and U changes by −p ΔV. The query
 uses the section slope at its ends too. Outside the section the regular
 branches have positive stiffness.
 
+The two isolated **entropy extrema** are single vertices. The ordinary
+pressure and entropy query already resolves each one. The section calculation
+also returns its unique phase and energy. At these vertices the zero-width
+section admits no finite volume redistribution. Use the regular one-sided
+slopes for Kₛ.
+
+Just inside an extremum the two section volumes can round to the same
+binary64 number. A trace mineral can also leave the entropy endpoints
+indistinguishable. A phase choice at this precision would be arbitrary.
+When the exact section is ambiguous, evaluate the nearest representable
+pressure on each side independently. On a stable branch V decreases with p.
+Only if the target lies above both volumes or below both volumes by more
+than the full S04 volume budget (32 epsilons of V) continue on the indicated
+side, using that neighbour's actual pressure and state. Otherwise retain
+the ambiguity. No phase share or modulus is assigned to an unresolved split.
+
 ## Reproduction and error scales
 
 Run `mise run test-core --only motionMaterial`. The [volume tests](../@simulation/test/motion-material/IsentropicVolumeChecks.cpp)
@@ -109,6 +125,79 @@ to the lower-pressure state plus constant-pressure work within 64 epsilons
 of U for the two phase combinations and work arithmetic. The omitted
 curvature over the 1 Pa approach is of order V (1 Pa)²/(2 Kₛ), below
 10⁻¹⁵ J. Recover both exterior pressures within 0.01 Pa and require Kₛ > 0.
+
+### Physical pressure limits
+
+At the occupied minimum use 1 kg pure [iron](iron.md) at 298.15 K and
+1.62929603264 × 10⁻⁶⁰ Pa or 1 kg pure [Mg₂SiO₄](forsterite.md) at 1900 K
+and 10.4 Pa. Start at 1 GPa. Recover the exact endpoint and a positive
+one-sided modulus. At the same entropy compress by one part per million
+and require a pressure rise. Expansion by that amount must fail.
+
+At `c060a34a` count iterations of the pressure loop for the rejected expansion.
+The Fe case took all 256 iterations and Mg₂SiO₄ took 80. Testing each limit
+once on overshoot reduced both to three. An unsupported temperature at that
+pressure still requires a search on the covered side. Neither law permits
+the zero-pressure reference as an occupied state.
+
+### Crossing a section that collapses under rounding
+
+The [vertex checks](../@simulation/test/motion-material/IsentropicVertices.cpp)
+use 1 kg pure Mg₂SiO₄. At p* the cold and hot entropies are 297.89626084821526
+and 645.66163289935503 J/(kg K). Compare the moduli with the independent
+±2⁻²¹ work calculation above. The two estimates were 644.396 and 791.287 GPa,
+within 5.1 × 10⁻⁷ relative of the control. Move each entropy one representable
+step toward the intermediate solid. Generate V at 130 and 150 GPa in turn,
+using the opposite pressure as the hint.
+
+Repeat with 0.30 kg Fe and 0.70 kg Mg₂SiO₄. The endpoint entropies are
+821.7960558613955 and 1065.2318162971933 J/(kg K). For both compositions
+at p* and the hot vertex volume, one entropy step below the hot endpoint
+makes both section volumes round together on macOS arm64. Require
+`ambiguousState` there and a regular solution on each crossing.
+
+At `c060a34a` both crossings failed from each side. The same failure occurs
+with a condensed reference of 2397.2322053155085 K giving
+645.6616328993548 J/(kg K) and V = 0.00019445381839561655 m³ at 150 GPa.
+The corrected pressure differed by 0.00058 Pa. The extreme entropy values
+themselves passed the public inversion before the change. The direct section
+calculation had rejected both. With 1 kg Fe plus 10⁻²⁰ kg Mg₂SiO₄, even
+the extreme totals coincide. Test that the exact query stays ambiguous
+and both crossings still recover regular states. These are arithmetic
+stress cases, independent of any claim about achievable planetary pressure.
+
+### Acoustic probes at the intersection
+
+A displaced pressure sample can fall exactly at p*. At fixed entropy there is
+no unique density inside the three-phase section. The [acoustic calculation](motion-state.md#acoustic-restriction)
+uses the general entropy query at p*. If ambiguous, end the incoming interval
+at the nearest representable pressure on its original side. When a second
+interval follows, start it at the nearest representable pressure on the
+other side. Use the actual pressure differences. The intervening density
+jump at fixed pressure has zero stiffness. These two regular states define
+slopes only, leaving the central V and U unchanged. An ambiguity elsewhere
+still fails. No nearest phase is assigned to the physical inventory.
+
+At `2c586429` use the 1 kg, 30% Fe, 2400 K reference above. With
+p = p*/(1 + k × 10⁻⁶) for k = −2, −1, 1, 2, the displaced sample at
+p + k h landed exactly on p*. All four [probe checks](../@simulation/test/motion-material/AcousticProbes.hpp)
+and all four [inventory recoveries](../@simulation/test/motion-material/MotionMaterialTests.cpp)
+failed. For k = −1, use V = 0.00016618645290300427 m³ and U = 6377475.1897596624 J.
+The recovered pressure is 140180133233.7366 Pa. Dropping this probe direction
+would select 9727.051 m/s, missing the faster outgoing slope of 10505.801 m/s.
+
+Compare the central regular response and, for |k| = 1, the regular response
+at the second probe with the [independent work displacements](motion-state.md#independent-checks).
+Use strains ±2⁻²³ and ±2⁻²⁴ to keep each pressure change below 90 kPa,
+within the 140 kPa separation from p*. Halving changed the speed by less
+than 0.00020 m/s. All four signals agreed with the faster available control
+to 0.0031 m/s, within the same 0.05 m/s first-order allowance.
+
+For a coverage check vary the Mg₂SiO₄ mass share over 0.01, 0.5, 0.7,
+0.9 and 1. For each mixture divide its entropy jump at p* into 100 equal
+parts and test each interior value. At each of the four central pressures
+also test the adjacent binary64 pressures on both sides. All 5940 probes
+returned finite positive signals on macOS arm64.
 
 ### CPU measurements on macOS arm64
 

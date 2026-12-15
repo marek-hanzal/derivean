@@ -33,25 +33,6 @@ void connect(std::vector<std::size_t>& parents, std::size_t first, std::size_t s
     parents[std::max(left, right)] = std::min(left, right);
 }
 
-world::Vector3Double velocityResolution(const world::MaterialVolume& volume, const CornerVectors& velocities) {
-    const auto bounds = volumeBounds(volume);
-    const double diameter = computeVectorLength(subtractVectors(bounds.upperMeters, bounds.lowerMeters));
-    const double condition = diameter * diameter * diameter / (6 * materialVolumeCubicMeters(volume));
-    world::Vector3Double resolution{};
-    // Each momentum component is recovered independently. Translation affects the mean, whereas
-    // sensitivity to the tetrahedral inverse applies only to differences along the edges.
-    for (auto axis : world::coordinateAxes) {
-        double maximum = 0;
-        double variation = 0;
-        for (const auto& velocity : velocities) {
-            maximum = std::max(maximum, std::abs(velocity.*axis));
-            variation = std::max(variation, std::abs(velocity.*axis - velocities.front().*axis));
-        }
-        resolution.*axis = std::numeric_limits<double>::epsilon() * (4 * maximum + 32 * variation * condition);
-    }
-    return resolution;
-}
-
 void matchInterface(MotionMesh& mesh, std::vector<std::size_t>& parents, const world::MaterialFields& fields,
                     Owner first, Owner second, std::span<const world::Vector3Double> resolution) {
     const auto [left, leftFace] = first;
@@ -84,6 +65,25 @@ void matchInterface(MotionMesh& mesh, std::vector<std::size_t>& parents, const w
     }
 }
 } // namespace
+
+world::Vector3Double velocityResolution(const world::MaterialVolume& volume, const CornerVectors& velocities) {
+    const auto bounds = volumeBounds(volume);
+    const double diameter = computeVectorLength(subtractVectors(bounds.upperMeters, bounds.lowerMeters));
+    const double condition = diameter * diameter * diameter / (6 * materialVolumeCubicMeters(volume));
+    world::Vector3Double resolution{};
+    // Each momentum component is recovered independently. Translation affects the mean, whereas
+    // sensitivity to the tetrahedral inverse applies only to differences along the edges.
+    for (auto axis : world::coordinateAxes) {
+        double maximum = 0;
+        double variation = 0;
+        for (const auto& velocity : velocities) {
+            maximum = std::max(maximum, std::abs(velocity.*axis));
+            variation = std::max(variation, std::abs(velocity.*axis - velocities.front().*axis));
+        }
+        resolution.*axis = std::numeric_limits<double>::epsilon() * (4 * maximum + 32 * variation * condition);
+    }
+    return resolution;
+}
 
 std::expected<MotionMesh, MotionError> connectMotion(const world::MaterialFields& fields) {
     auto velocities = motionVelocities(fields);

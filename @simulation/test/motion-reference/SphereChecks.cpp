@@ -114,7 +114,11 @@ void checkEnergies(const SphereReading& reading, const SphereInventory& inventor
     const double potentialJoules = -bindingEnergyJoules() / exact.lengthFactor;
     const double internalJoules =
         0.5 * inventory.pressureMultiplier * bindingEnergyJoules() / (exact.lengthFactor * exact.lengthFactor);
-    compare("smooth kinetic energy", reading.kineticJoules, kineticJoules, 0.005 * bindingEnergyJoules(), "J");
+    // Bound the breathing motion at each sample. Translation must not dilute its energy signal.
+    const double speedAllowance = 0.01 * velocityScaleMetersPerSecond();
+    const double kineticAllowanceJoules =
+        0.3 * massKilograms * speedAllowance * (2 * std::abs(speedMetersPerSecond) + speedAllowance);
+    compare("smooth kinetic energy", reading.kineticJoules, kineticJoules, kineticAllowanceJoules, "J");
     compare("smooth potential energy", reading.potentialJoules, potentialJoules, 0.07 * bindingEnergyJoules(), "J");
     compare("smooth internal energy", reading.internalJoules, internalJoules, 0.08 * bindingEnergyJoules(), "J");
 }
@@ -127,8 +131,7 @@ void checkSphereProfiles(const SphereTrajectory& trajectory, const SphereInvento
     checkInitialAcceleration(initial, multiplier);
     double peakRadius = 0, peakSpeed = 0, peakPressure = 0, peakOffset = 0, peakVelocity = 0, peakDistortion = 0,
            peakTransverse = 0;
-    for (std::size_t sampleIndex = 0; sampleIndex < trajectory.size(); ++sampleIndex) {
-        const auto& sample = trajectory[sampleIndex];
+    for (const auto& sample : trajectory) {
         const auto& reading = sample.reading;
         const auto exact = exactMotion(multiplier, reading.seconds);
         const auto profile = measureProfile(initial, sample, inventory);
@@ -151,7 +154,7 @@ void checkSphereProfiles(const SphereTrajectory& trajectory, const SphereInvento
                     profile.signedBoundaryPressureError);
         compare("one-sided surface pressure error", profile.signedBoundaryPressureError, 0,
                 reading.seconds == 0 ? 1e-13 : 0.4, "fraction");
-        if (sampleIndex == 1) {
+        if (reading.seconds == intervalSeconds) {
             checkFirstInterval(initial.reading, reading, exact, profile);
         }
         checkEnergies(reading, inventory, exact);

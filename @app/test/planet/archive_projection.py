@@ -88,11 +88,14 @@ def check_initial(points, refinement):
         expected = total * ((layer + 1) ** 3 - layer**3) / 64
         masses = [math.fsum(value for _, value in point.components) for point in owners]
         assert math.isclose(math.fsum(masses), expected, rel_tol=tolerance), (layer, math.fsum(masses), expected)
-        # Within each depth class the projected density is independent of angular triangle area.
-        densities = [mass / volume(point.corners) for point, mass in zip(owners, masses)]
-        for part in range(parts):
-            column = densities[part::parts]
-            assert math.isclose(min(column), max(column), rel_tol=tolerance), (layer, part, min(column), max(column))
+        # Relaxation moves vertices at fixed mass. Corresponding descendants of the 20
+        # congruent starting triangles keep their projected masses, even at unequal density.
+        assert all(0 < volume(point.corners) < math.inf for point in owners), layer
+        stride = parts * 4**refinement
+        for offset in range(stride):
+            column = masses[offset::stride]
+            assert math.isclose(min(column), max(column), rel_tol=tolerance), (layer, offset, min(column), max(column))
+    assert len(exterior_faces(points)) == angular_faces, "Initial surface has a gap or an unmatched interior face"
     # ComponentKeys.hpp, docs/initial-planet.md and the 16-epsilon exchange budget in docs/seeded-matter.md.
     for component, fraction in ((2, 0.30), (3, 0.70)):
         mass = math.fsum(value for point in points for key, value in point.components if key == component)

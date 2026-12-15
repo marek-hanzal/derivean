@@ -88,14 +88,21 @@ small endpoint changes in large inventories. It cannot recover precision lost
 before the reduction.
 
 `lastInterval.motion.balance` describes motion from the repaired partition.
-The [published endpoint comparison](motion-balance.md#spatial-integrals) also spans any remap. A remap allowance
-applies to the partition change alone. The following fields come from the
-[accepted balance](../@simulation/src/motion-balance/fn/CheckMotionBalance.cpp).
+The [published endpoint comparison](motion-balance.md#spatial-integrals) also spans any remap.
+Its remap allowance applies to the partition change alone.
+
+The [exchange scale](../@simulation/src/motion-balance/fn/CheckEnergy.cpp) in joules is
+`max(Σ|Wp|, min(Σ|Wg|, Σ|Wg − Vcm · Iload|))`. Each sum runs over owners.
+Wp and Wg are their integrated pressure and gravity work. [Vcm](../@simulation/src/motion-balance/fn/CheckMotionBalance.cpp)
+is the opening total momentum divided by total mass, rounded once per component to binary64 in m/s.
+[Iload](../@simulation/src/planet-motion/schema/MotionWork.hpp) integrates the owner's S05 force in kg·m/s before shared vertex reactions.
+Removing common translation can tighten the allowance. Signed work, kinetic energy and residuals
+stay in the planet frame.
 
 | Fields | Meaning |
 | --- | --- |
 | `internalEnergyChangeJoules`, `kineticEnergyChangeJoules`, `potentialEnergyChangeJoules` | Signed changes over the motion interval. |
-| `energyResidualJoules`, `energyExchangeJoules`, `energyAllowanceJoules` | Combined energy change, the larger of the two absolute work sums, and the solver's numerical allowance. The residual is formed before rounding the separate changes. |
+| `energyResidualJoules`, `energyExchangeJoules`, `energyAllowanceJoules` | Combined energy change before rounding the separate changes, the exchange scale above and its [numerical allowance](planet-control.md#reading-confirmed-diagnostics). |
 | `momentumResidualKilogramMetersPerSecond`, `angularMomentumResidualKilogramSquareMetersPerSecond` | Changes in total linear and angular momentum about the fixed origin. |
 | `centerOfMassResidualMeters` | Center displacement after removing translation at the initial total momentum divided by total mass. |
 
@@ -138,11 +145,17 @@ Keep the last published boundary and its cursor on rejection. Record the
 attempted location, time and reason from `game_get_state.error` separately.
 A shorter observation interval cannot establish long-term stability.
 
-### Reading the revised initial state
+### Historical readings before vertex equilibration
 
-At `45c33794` on macOS arm64, the CPU check read every occupied volume at
-revision 1 and 0 s. Use [the S07 solve](../@simulation/src/initial-equilibrium/fn/Solve.cpp)
-with default parameters, four shells, zero margin and `surfaceRefinements` 0 or 1.
+The radius and all six rows below describe `45c33794`, when S07 stopped after
+spherical projection. S07 now [equilibrates shared vertices](initial-equilibrium.md#static-solve-on-the-actual-mesh)
+before S08. For the resulting radii and peak pressures at 200 and 800 volumes,
+see the [three-dimensional check at `a507b894`](initial-equilibrium.md#three-dimensional-check).
+Compare the diagnostic readings with S01 and S04 from the same run and revision.
+
+To reproduce the historical CPU check on macOS arm64, use `45c33794` and read every
+occupied volume at revision 1 and 0 s. Call `initialEquilibrium::solve({}, 4, level, 0)`
+with four shells, zero margin and `surfaceRefinements` (level) 0 or 1.
 Assemble the private S01 fields at revision 0. Run `recoverMaterial` and
 [redistribute](../@engine/src/seeded-planet/fn/Redistribute.hpp) before assembling
 the revision 1 fields. Verify the exchange, call `recoverMotionMaterial` and
@@ -170,7 +183,7 @@ socket transport and evolution.
 
 ### Historical pressure limit control
 
-At `588e5bbf`, the [standalone motion control](motion-state.md#historical-s07-and-s08-planet-measurements)
+At `588e5bbf`, the [standalone motion control](motion-state.md#historical-s07-and-s08-measurements)
 used seed 42, 200 initial volumes, mixing amplitude 0.01 and 100 s per call.
 The first call covered 100 s in seven substeps. The second failed at point 3
 near 110.842 s at the S04 pressure limit of 170 GPa. This time belongs to

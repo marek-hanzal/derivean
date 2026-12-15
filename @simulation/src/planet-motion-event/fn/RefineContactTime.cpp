@@ -1,14 +1,26 @@
 #include "planet-motion-event/fn/RefineContactTime.hpp"
+#include "material-geometry/fn/VolumeGeometry.hpp"
 #include "moving-contact/fn/SweptContact.hpp"
-#include "planet-motion-step/fn/DisplaceMatter.hpp"
 #include "planet-motion-step/fn/PredictMiddle.hpp"
 #include "planet-motion-step/fn/PressureKick.hpp"
+#include "planet-motion/fn/CanShorten.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
+#include <cmath>
 #include <numeric>
 
 namespace derivean::simulation::motion {
 namespace {
+bool overlapAtEnd(const world::moving::CornerPaths& paths) {
+    world::MaterialVolume first{};
+    world::MaterialVolume second{};
+    for (std::size_t corner = 0; corner < 4; ++corner) {
+        first.cornersMeters[corner] = paths[corner].back();
+        second.cornersMeters[corner] = paths[corner + 4].back();
+    }
+    return interiorsIntersect(first, second);
+}
+
 // Find adjacent representable durations on either side of the first impact of this pair.
 // Only the proposed cut uses this local search. Acceptance rechecks the full moving mesh.
 std::expected<std::optional<double>, MotionError> safeDuration(const MotionStage& start, const MotionContact& contact,
@@ -23,6 +35,7 @@ std::expected<std::optional<double>, MotionError> safeDuration(const MotionStage
     double upper = sweptSeconds;
     double probe = seconds;
     bool bracketed = false;
+    constexpr unsigned estimateAttempts = 4;
     for (unsigned iteration = 0; iteration < 80; ++iteration) {
         if (cancellation.stop_requested()) {
             return std::unexpected(MotionError{"motion cancelled", first});
@@ -35,33 +48,41 @@ std::expected<std::optional<double>, MotionError> safeDuration(const MotionStage
                 paths[corner + (point == first ? 0 : 4)] = {position, addVectors(position, shift)};
             }
         }
-        auto event = world::moving::sweptContact(paths, connected);
-        if (!event) {
-            return std::unexpected(MotionError{event.error(), first});
-        }
-        if (*event) {
-            const double fraction = (*event)->timeFraction;
-            if (fraction == 1) {
-                return probe;
-            }
+        // Strict overlap proves a hit before the endpoint. Disjoint endpoints still need a full sweep.
+        if (iteration >= estimateAttempts && overlapAtEnd(paths)) {
             upper = probe;
             bracketed = true;
-            if (iteration < 4 && fraction > 0) {
-                // Step just across the root to bracket it quickly. This is not a contact tolerance.
-                const double estimate = probe * (2 * fraction - 1);
-                if (estimate > lower && estimate < upper) {
-                    probe = estimate;
+        } else {
+            auto event = world::moving::sweptContact(paths, connected);
+            if (!event) {
+                return std::unexpected(MotionError{event.error(), first});
+            }
+            if (*event) {
+                const double fraction = (*event)->timeFraction;
+                if (fraction == 1) {
+                    return probe;
+                }
+                upper = probe;
+                bracketed = true;
+                if (iteration < estimateAttempts && fraction > 0) {
+                    // Step just across the root to bracket it quickly. This is not a contact tolerance.
+                    const double estimate = probe * (2 * fraction - 1);
+                    if (estimate > lower && estimate < upper) {
+                        probe = estimate;
+                        continue;
+                    }
+                }
+            } else {
+                lower = probe;
+                if (probe == sweptSeconds) {
+                    return std::nullopt;
+                }
+                if (!bracketed) {
+                    // A cut just before impact can be many orders shorter than the full interval.
+                    // Keep the bracket local so subdivision resolves the exponent of the event time.
+                    probe = iteration == 0 ? std::min(upper, 2 * probe) : upper;
                     continue;
                 }
-            }
-        } else {
-            lower = probe;
-            if (probe == sweptSeconds) {
-                return std::nullopt;
-            }
-            if (!bracketed) {
-                probe = upper;
-                continue;
             }
         }
         probe = std::midpoint(lower, upper);
@@ -91,33 +112,62 @@ std::unexpected<MotionError> refineContactTime(const MotionStage& start, std::ui
     std::vector<MotionWork> work(count);
     double seconds = original;
     double previous = 0;
+    double previousResidual = 0;
     for (unsigned iteration = 0; iteration < 12; ++iteration) {
         // The midpoint load depends on the cut. Reusing the longer chord leaves a second, sometimes
         // unrepresentably short interval before impact. Freeze only the new mean velocity for this search.
-        const auto half = displaceMatter(start, start.mesh.velocities, seconds * 0.5);
+        const auto half = predictorVolumes(start, seconds * 0.5, cancellation);
         if (!half) {
+            if (!canShorten(half.error()) || cancellation.stop_requested()) {
+                return std::unexpected(half.error());
+            }
             break;
         }
         const auto middle = predictMiddle(start, revision, seconds, *half, material, cancellation);
         if (!middle) {
-            if (cancellation.stop_requested()) {
+            if (!canShorten(middle.error()) || cancellation.stop_requested()) {
                 return std::unexpected(middle.error());
             }
             break;
         }
-        pressureKick(start, *middle, seconds, finalVelocities, averageVelocities, work);
+        auto kick = pressureKick(start, *middle, seconds, finalVelocities, averageVelocities, work, cancellation);
+        if (!kick) {
+            if (!canShorten(kick.error()) || cancellation.stop_requested()) {
+                return std::unexpected(std::move(kick.error()));
+            }
+            break;
+        }
         auto result = safeDuration(start, contact, averageVelocities, seconds, sweptSeconds, cancellation);
         if (!result) {
             return std::unexpected(result.error());
         }
         if (!*result) {
+            // With zero initial closing speed, a displacement fraction s corresponds to sqrt(s)
+            // of the duration for constant acceleration. The linear cut can leave no hit at all.
+            if (iteration == 0) {
+                seconds = sweptSeconds * std::sqrt(contact.timeFraction);
+                continue;
+            }
             break;
         }
-        const double next = **result;
-        if (next == seconds || next == previous) {
-            return request(std::min(next, seconds));
+        const double residual = **result - seconds;
+        if (residual == 0) {
+            return request(seconds);
+        }
+        double next = **result;
+        if (iteration == 0 && next > seconds) {
+            // For zero initial approach speed the frozen-speed map is C / h. Its positive fixed
+            // point is the geometric mean of the trial and the inferred time.
+            next = std::sqrt(seconds) * std::sqrt(next);
+        } else if (previous != 0 && (residual < 0) != (previousResidual < 0)) {
+            // Interpolate the zero between opposite residuals. The full law retests every cut.
+            next = std::lerp(seconds, previous, residual / (residual - previousResidual));
+            if (next == seconds || next == previous) {
+                return request(std::min(seconds, previous));
+            }
         }
         previous = seconds;
+        previousResidual = residual;
         seconds = next;
     }
     return request(0.5 * original);

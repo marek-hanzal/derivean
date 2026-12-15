@@ -1,10 +1,10 @@
 #include "CheckDiagnosticInventory.hpp"
 #include "CheckMotionInventory.hpp"
+#include "CheckMotionReadings.hpp"
 #include "calculation-acceptance/Expect.hpp"
 #include "material-geometry/fn/RoundRational.hpp"
 #include "matter-field/fn/MaterialField.hpp"
 #include "planet-diagnostics/fn/ReadPlanetInventory.hpp"
-#include "planet-diagnostics/fn/ReadPlanetMotion.hpp"
 #include <bit>
 #include <boost/multiprecision/cpp_int.hpp>
 #include <cstdio>
@@ -53,8 +53,7 @@ void checkInventory(const planetRun::Snapshot& snapshot) {
     };
     requireReading(inventory.material, "S01 inventory");
     requireReading(inventory.resolvedMotion, "S01 motion");
-    require(inventory.homogeneousMotion.has_value() == !world::hasMaterialFieldGradients(fields),
-            prefix + " | homogeneous motion availability does not match the stored gradients");
+    checkHomogeneousMotion(fields, inventory);
     requireReading(inventory.thermodynamics, "S04 stock");
     requireReading(inventory.gravitationalPotentialEnergyJoules, "S05 energy");
 
@@ -155,16 +154,9 @@ void checkEndpointBalance(const planetRun::Snapshot& before, const planetRun::Sn
     const auto& receipt = *after.lastInterval;
     const auto openingPotential = before.mechanics.potentialEnergyJoules;
     const auto closingPotential = after.mechanics.potentialEnergyJoules;
-    require(receipt.gravitationalRemapAllowanceJoules.has_value() == (receipt.counts.refinedParents != 0),
-            "revision 2 must expose the S05 remap allowance exactly when repartitioned");
+    checkRemapAllowance(openingPotential, receipt.gravitationalRemapAllowanceJoules, receipt.counts.refinedParents);
     compare(receipt.gravitationalPotentialEnergyChangeJoules, closingPotential - openingPotential,
             "revision 2 difference of stored S05 estimates in J");
-    // Numerical relative allowance from docs/planet-adaptation.md, Derived values and physical limits.
-    constexpr double relativeAllowance = 2e-4 + 1e-10 + 1024 * std::numeric_limits<double>::epsilon();
-    const auto allowanceJoules = relativeAllowance * std::abs(openingPotential);
-    if (receipt.gravitationalRemapAllowanceJoules) {
-        compare(*receipt.gravitationalRemapAllowanceJoules, allowanceJoules, "revision 2 S05 remap allowance in J");
-    }
     std::printf("S09j interval | revision 1 -> 2, repairs=%llu parents=%llu unresolved=%llu internal change=%.17g J, "
                 "S05 estimate change=%.17g J, S05 remap allowance=%.17g J\n",
                 static_cast<unsigned long long>(receipt.counts.spatialRepairs),
@@ -195,20 +187,5 @@ void checkUnrelatedColumns(const planetRun::Snapshot& snapshot, const planetRun:
             "equal-sized S04 and S05 columns owned by a different S01 source must have explicit unavailability");
     require(result.material && result.homogeneousMotion && result.homogeneousMotion->kineticEnergyJoules == 0,
             "unrelated S04 and S05 columns hid S01 and its measured zero motion");
-}
-
-void readRepeatedly(const planetRun::Snapshot& snapshot) {
-    for (unsigned read = 0; read < 32; ++read) {
-        const auto inventory = planetDiagnostics::readPlanetInventory(snapshot);
-        const auto motion = planetDiagnostics::readPlanetMotion(snapshot);
-        const auto work = planetDiagnostics::readPlanetWork(snapshot);
-        require(motion && work.has_value() == snapshot.lastInterval.has_value(),
-                "passive motion reading lost accelerations or misreported previous work");
-        require(inventory.material && inventory.material->materialOwnerCount == snapshot.material.size() &&
-                    inventory.resolvedMotion && inventory.thermodynamics &&
-                    inventory.gravitationalPotentialEnergyJoules,
-                std::format("passive read {} lost its committed inventory at revision {}", read,
-                            snapshot.sample->matter->fields->revision));
-    }
 }
 } // namespace derivean::engine::test::planetDiagnosticsReplay

@@ -5,9 +5,9 @@
 From a configured native release checkout, run the two opt-in checks separately from the short engine tests.
 
 ```sh
-xmake build -P @app -j 2 derivean-motion-replay-tests
+(cd @app && xmake build -j 2 derivean-motion-replay-tests)
 python3 @engine/test/motion-replay/verify.py .out/engine/derivean-motion-replay-tests
-xmake build -P @app -j 2 derivean-planet-diagnostics-tests
+(cd @app && xmake build -j 2 derivean-planet-diagnostics-tests)
 .out/engine/derivean-planet-diagnostics-tests
 ```
 
@@ -30,7 +30,9 @@ of private substeps are three distinct quantities.
 3. `resume` starts in a fresh process. The driver checks the file signature, archive version 2 and graph
    version 3 independently of the loader. The production decoder reconstructs the paused step 5 and a new
    run identity with the original revision as its origin. One worker continues through step 6.
-4. `limit` isolates the measured pressure-domain failure below, independently of the current S07 start.
+4. `limit` isolates the measured pressure-domain failure below and tests S03 rejection during compression.
+5. `long` repeats the jump and single-step comparison to 600 s. This mandatory phase must exercise
+   multiple physically selected substeps on each 100 s interval.
 
 [The S09j diagnostic route](../@engine/test/planet-diagnostics-replay/PlanetDiagnosticsReplayMain.cpp)
 compares all seven boundaries with an independently initialized single-worker run. It also checks
@@ -44,8 +46,44 @@ spatial index, tetrahedra, conserved fields and sparse gradients, shell ownershi
 S05 sources and volume mechanics, surface reference and instantaneous pressure and gravity accelerations.
 [Motion evidence](../@engine/test/motion-replay/Replay.cpp) also covers the accepted interval's duration,
 substep counts, extremes and error, energy, momentum and center of mass residuals, and both kinds of
-work and impulse per volume. Starting a run, entering Day Time and restoring an archive expose
+work plus three impulses per volume. Starting a run, entering Day Time and restoring an archive expose
 instantaneous acceleration without carrying a receipt or work from a preceding interval.
+
+The [diagnostic check](../@engine/test/planet-diagnostics-replay/CheckMotionReadings.cpp) recomputes
+each maximum from the published columns before 32 consecutive reads. Require the exact magnitude,
+vector, first maximizing owner and, for the corner speed, vertex index. Mean velocity uses integrated
+momentum divided by mass. Corner velocity uses the shared S01 trace evaluation. Require matching
+homogeneous and resolved motion when gradients are absent. Compare the work interval, each owner's
+signed work, all three impulses and the complete totals. Sum the signed and absolute work and the
+Cartesian impulse components as binary64 rationals and round once. Reject incomplete or nonfinite
+columns. The first out-of-range owner must have no reading. Keep the S05 volume load separate from
+the two impulses assigned to motion. The arithmetic control inserts (1, −2, 3) kg·m/s between
+opposite loads of magnitude 2⁶⁰ per axis, where a running binary64 sum would lose the middle term.
+Both owner and aggregate readings must reject a nonfinite load component. Two finite loads at
+the most negative binary64 value must leave both owners readable while the total fails.
+
+[Every moving interval](../@engine/test/motion-replay/CheckReportedBalance.cpp) checks the reported
+changes against the interval receipt. On unchanged support, require exact agreement for every
+constituent mass change, the internal, kinetic and potential energy changes and both momenta.
+Recombining three separately rounded energy changes allows four binary64 epsilons times their
+absolute sum for input, addition and final rounding. The signed thermal, kinetic and gravitational
+work identities stay in the planet frame. For the [energy allowance](motion-balance.md#energy-and-work),
+sum the opening momenta and owner masses as exact rationals and round their quotient once to obtain
+the center velocity V. Given pressure work H, gravity work G and source load impulse I per owner,
+the exchange in J is max(Σ|H|, min(Σ|G|, Σ|G − V·I|)). Sum the absolute binary64 differences as
+rationals before rounding. Check the reported exchange and 0.001 times that value with no tolerance.
+The smaller gravity sum also limits the potential-energy discrepancy. On matching supports recheck
+local owner balances and center transport. Reject an inflated allowance, a 1 m center drift and
+nonfinite momenta, energy changes, work or acceleration on a private copy of step 1.
+
+The global transport checks use the [motion budgets](motion-balance.md#state-impulses-and-transport)
+with the largest radius, diameter and recorded vertex displacement as upper bounds for individual
+radii, arms and displacements. Each of the three net impulses is limited independently by
+10⁻¹⁰ times its sum of magnitudes. With a [remap](spatial-accuracy.md#accepted-control-budgets),
+allow 10⁻¹⁰ of the corresponding opening contributions for the transfer alone. Maximum corner speed
+bounds the kinetic contribution of each affine owner. Radius times the absolute momentum scale bounds
+its angular contribution. Verify the [S05 allowance](planet-adaptation.md) numerically and include
+it only in comparisons spanning the remap. Work conservation still uses the mechanical budget alone.
 
 The [transition control](../@engine/test/motion-replay/DayTime.cpp) uses the [shared boundary
 fixture](../@engine/test/planet-restart/FinalIntervalControl.hpp). It copies a moving step 4 as an
@@ -132,17 +170,21 @@ Check that lowering the test pressure by 100 Pa further increases that residual.
 only distinguish the constraint from roundoff and other kinds of rejection. The fixture prescribes
 no path or work and makes no prediction of pressure beyond the table.
 
-Run the additional 100 s case explicitly with
+A separate [S03 trial](../@engine/test/motion-replay/Rollback.cpp) opens with the same inventory
+in 1.0016 times the recorded volume, initially at 169.764698 GPa. Give the owner zero mean velocity
+and a uniform inward velocity gradient of −0.001 s⁻¹ on each axis. These are control inputs only.
+The solver determines subsequent compression and heating. Allow one and eight subdivisions of 1 s
+to intercept the S04 cut before and after private progress. Require the exact failing occurrence,
+owner 0, the 170 GPa table, and no outstanding state, lease or publication. Read volume and internal
+energy from the rejected trial and check the same isobaric constraint as at zero duration.
+At `e1e14f72` the first control failed at 0.25 s with a volume deficit of 8.44323 × 10¹⁴ m³.
+The second accepted four substeps to 0.125 s, then failed on a 1/32 s interval with a deficit of
+9.18815 × 10¹³ m³. Both tolerances were below 4,450 m³.
 
-```sh
-.out/engine/derivean-motion-replay-tests long .out/engine
-```
+To repeat just the 100 s phase, run `.out/engine/derivean-motion-replay-tests long .out/engine`.
+Seed 42 uses 200 initial tetrahedra and 1,441,551,168,000,000 intervals. Each of six advances
+checks the full receipt. A separate +5 and +1 run must match every boundary and report bit for bit.
 
-This selects seed 42 and 200 initial tetrahedra with 1,441,551,168,000,000 intervals. Each of five
-requested 100 s advances and a sixth continuation checks the full receipt. Repeat from an independent
-start with +5 and +1 and compare all seven publications and six interval reports bit for bit.
-A failure reports the last reached interval and its reason. The diagnostic time of a past failure
-is never a target.
 With the earlier S07 initial condition a [trial at 110.842439 s](motion-run.md#rejected-material-trials)
 in the direct material study requested an unsupported point 3 state. That trial time only identifies
 a rejected evaluation on its own subdivision schedule. For a reproduction with the S03 code of
@@ -165,11 +207,9 @@ times for the stated workloads. Process memory is the maximum resident size from
 
 ### Earlier initialization
 
-With the production code of `d9fb4ded`, all six 10 s intervals at seed 42
-and 200 initial volumes used one accepted substep and retained 200 volumes. The 50 s inventory
-had 4.9029608953987622 × 10²⁸ J of resolved kinetic energy. With the 2.5 s cap the private execution
-rejected a split at 55 s after two accepted subintervals. Both the clean and retried solve accepted
-four. The recorded times include test overhead for each native process separately.
+At `d9fb4ded`, seed 42 retained 200 volumes for six single-substep 10 s intervals. The 50 s
+kinetic energy was 4.9029608953987622 × 10²⁸ J. The private 2.5 s cap led to a split rejection
+at 55 s after two accepted subintervals. Both the clean and retried solve accepted four.
 
 | Process | Wall time (s) | Maximum resident bytes |
 | --- | ---: | ---: |
@@ -180,19 +220,13 @@ four. The recorded times include test overhead for each native process separatel
 
 ### Revised S07 initialization
 
-With the production code of `45c33794`, seed 42, 200 initial volumes and the same 10 s schedule, all
-six advances again used one accepted substep each. The 50 s inventory gave 2.2775096918939292 × 10²⁶ J
-of resolved kinetic energy. The four-process check took 61.22 s, including the pressure control.
-The forced subdivision still rejected at 55 s after two private acceptances, kept the 50 s state and
-matched the clean replay on retry. S09j took 59.06 s with 11,681,792 peak resident bytes and
-matched the single-worker reference through 60 s and both restored continuations.
-
-The separate six single 100 s requests through 600 s took 83.61 s with 7,454,720 peak resident
-bytes. The complete `long` command, including an independent +5 then +1, took 146.41 s with
-9,814,016 peak resident bytes. All seven boundaries and all six motion reports agreed bit for bit.
-Each 100 s request took seven accepted substeps ranging from 6.57145 s to 15.58157 s.
-The pressure maximum in the table is over the 200 material owners at each committed boundary.
-It does not bound intermediate pressures. The energy residual and allowance refer to that root alone.
+At `45c33794`, seed 42 and 200 volumes gave 2.2775096918939292 × 10²⁶ J kinetic energy at 50 s.
+The same six single-substep intervals and rollback took 61.22 s across four processes including
+the isolated pressure control. S09j matched the serial and restored routes in 59.06 s (11,681,792 B).
+The six single 100 s commands took 83.61 s (7,454,720 B). Including the matching +5 and +1 run,
+`long` took 146.41 s (9,814,016 B). Each root used seven substeps of 6.57145 s to 15.58157 s.
+Pressure maxima below sample only the 200 owners at the committed boundaries. Each residual and
+allowance covers just the preceding 100 s.
 
 | Boundary (s) | Maximum pressure (GPa) | Energy residual (J) | Allowance (J) |
 | ---: | ---: | ---: | ---: |
@@ -202,3 +236,13 @@ It does not bound intermediate pressures. The energy residual and allowance refe
 | 400 | 154.716922 | 2.115456e+22 | 7.307513e+25 |
 | 500 | 155.447030 | 8.155253e+22 | 6.854647e+25 |
 | 600 | 154.566341 | 7.530995e+22 | 7.661696e+25 |
+
+On `bc537d63` the five phases took 184.06 s, including 134.31 s for `long`. With the 3D
+S07 start the six 100 s requests took 8, 7, 8, 7, 7 and 7 substeps. The largest pressure sampled at
+those boundaries was 160.931125 GPa at 400 s. The separate 10 s route gave 6.844345 × 10²³ J
+of kinetic energy at 50 s. The late S04 control was added after the single-owner correction in `a3382385`.
+
+With the production code at `3b637b4d` all five phases passed in 133.87 s including 81.93 s for
+`long`. The two inventories, first endpoint changes and all six printed 100 s results matched
+`150e2087`. This isolated planet exercises little center translation. The separate
+[boosted controls](motion-balance.md#uniform-translation) cover large uniform velocities.

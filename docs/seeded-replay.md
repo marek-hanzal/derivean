@@ -53,8 +53,9 @@ Compare all S01 columns, revision, index entries, continuation and exact
 clock at each boundary. After each transfer, recover all S04 states from the
 published fields and compare every scalar and both phase partitions,
 including specific internal energy per component. At the final boundary
-independently assemble S05 for both inventories. Compare masses, centroids,
-accelerations, forces, torques, self energies and total gravitational energy.
+independently evaluate [gravity on the moving supports](motion-gravity.md)
+for both inventories. Compare masses, centroids, accelerations, volume
+and corner forces, torques, self energies and total gravitational energy.
 All replay comparisons require exact equality on the same build.
 
 ## Checking generator calls
@@ -68,23 +69,35 @@ sh @engine/test/seeded-replay/check_generator.sh
 /usr/bin/time -lp .out/engine/seeded-replay
 ```
 
-The check links the same xmake release objects with symbols retained and
-uses LLDB breakpoints across threads. The transcript is in
-`.out/engine/seeded-replay.log`. Compare the cumulative hits at entry to
-`compareEvolution`, on return and after an explicit replacement request.
+The check links the xmake release objects with symbols retained. LLDB counts
+calls across all threads and writes the cumulative totals to
+`.out/engine/seeded-replay.log`. After `compareEvolution` returns, the script
+sets a breakpoint on `initialEquilibrium::solve` and skips its first hit
+during the replacement. The next hit marks the start of the serial control.
 
 | Checkpoint | `chooseCenters` | `enterDayTime` |
 | --- | ---: | ---: |
-| After initial publication | 1 | 0 |
-| After both continuations | 1 | 2 |
-| After the failed replacement | 2 | 2 |
+| 1. Entry to `compareEvolution` after initial publication | 1 | 0 |
+| 2. Return from `compareEvolution` | 1 | 2 |
+| 3. Entry to the serial solve after the failed replacement | 2 | 2 |
+| 4. Process exit after the serial reconstruction | 3 | 2 |
 
-The first and last calls verify that the breakpoint observes real generation.
-The middle interval includes the index rebuilds, position queries and both
-Day Time transfers. This covers the tested execution path on macOS arm64.
-The ordinary C++ control runs without a debugger. Injecting a single
-discarded call to `chooseCenters` between the two mode switches raised
-the middle generator count to 2. The call check failed even though both
+Initial publication accounts for the first region selection. Compare the
+increments between consecutive checkpoints.
+
+- **1 to 2.** Both stores enter Day Time once. Neither continuation selects
+  regions, including during index rebuilds, position queries and transfers.
+- **2 to 3.** The rejected replacement selects regions once. Neither store
+  enters Day Time again.
+- **3 to 4.** The serial reconstruction independently selects regions once
+  for the same exchange. The Day Time count stays fixed and the process
+  must exit successfully.
+
+The two selections on either side of checkpoint 3 confirm that the
+breakpoint detects generation in both rejection paths on macOS arm64.
+The ordinary C++ control runs without a debugger. Injecting a discarded
+call to `chooseCenters` between the two mode switches doubled its count
+from one to two by checkpoint 2. The call check failed even though both
 physical histories still matched.
 
 ## Rejected replacement
@@ -99,10 +112,17 @@ queue batch a reader must still get the prior handle. This covers both S04
 passes over the source and redistributed points, including the first
 initialization when the visible handle is empty.
 
-The following measurements used production revision `0faef89a` on macOS
+With seed 8 and three shells, the [serial control](seeded-checks.md#rejected-exchange)
+locates the first rejected point in ascending order. On `b3591be5` this was
+point 4 of shell 0. The whole replay including the serial reconstruction
+took 10.81 s outside LLDB on the shared macOS arm64 host. Peak resident
+memory was 8,552,448 bytes.
+
+The following historical measurements used production revision `0faef89a` on macOS
 arm64 with two threads. The table gives wall time for the replacement
 request alone. The angular refinement sets the force limit to 1/3 or 1/6.
-The normal control uses the first row. The others are separate cost checks.
+The current control retains the inputs of the first row. The rejected
+point can change with the initial geometry. The other rows are cost checks.
 For those runs, supply the listed shell count, angular refinement, force limit
 and seed to the replacement call while keeping the same starting sample.
 Across three runs outside the debugger the full control took 1.93–1.95 s

@@ -18,8 +18,10 @@ Read the resulting status to find out which boundary it has reached.
   The default division of 14,415,511,680,000,000 gives exactly 10 s per
   Deep Time step. A request for five steps asks for five successive commits.
   The division, destination and internal substep count are independent.
-  The [first six samples](motion-run.md#starting-from-the-projected-s07-inventory)
-  include measured timings and motion on both 200 and 800 volumes.
+  See the [3D equilibrium measurements](motion-startproof.md#spatial-relaxation-at-fixed-composition-and-entropy)
+  for initialization on 200 and 800 owners and the [first step](motion-reference.md#first-step-and-numerical-resolution)
+  for duration limits. The [six samples at `980a9e2e`](motion-run.md#historical-projection-before-3d-relaxation)
+  predate 3D relaxation.
 - Each start gets a new identity within the controller. An empty or initializing
   run has no measurements. Keep the immutable snapshot returned by one `read()`
   for a whole frame or query. Use its sample for revision, step, mode and exact
@@ -63,8 +65,12 @@ identifies the mixing algorithm and stays fixed as matter revisions advance.
 At the initial boundary the worker evaluates the forces using the
 [same motion law](motion-run.md) used for a moving planet. This binds the
 endpoint pressure and gravity accelerations to the original S08 inventory.
-At zero elapsed duration there is no interval work. The initial hydrostatic
-construction and seeded exchange finish here.
+After the last S08 batch has joined, S05 borrows the same queue for
+[bounded batches of pairs](../@simulation/src/motion-gravity/fn/EvaluateMotionGravity.cpp).
+The caller reduces the results in source order. The callback expires on
+return. A stage inside a scheduled S03 node uses the serial pair loop to
+avoid submitting work to an already active queue. At zero elapsed duration
+there is no interval work.
 
 For each following boundary the worker prepares one exact S03 transition.
 [PlanetModel](../@engine/src/planet-run/fn/PlanetModel.cpp) seeds a private
@@ -98,6 +104,15 @@ identities on a copy without retaining an older state. A clock-only transition
 keeps the instantaneous acceleration and establishes a new binding without
 carrying work across the boundary.
 
+[Motion readers](../@engine/src/planet-diagnostics/fn/ReadPlanetMotion.cpp)
+check work and acceleration for finiteness as they read the requested owners.
+The interval balance reader checks the reported energy residual against the
+[work allowance](motion-balance.md). For unchanged supports it also checks
+linear and angular momentum against the independent signed endpoint sums
+when available. A remap changes the opening supports of the drift. Its
+momentum comparison needs the [separate replay check](motion-replay.md).
+A rejected reading marks only the affected measurement unavailable.
+
 [The surface reference](surface-height.md) is measured once for each new
 inventory. The sample, S04 states, S05 mechanics, motion report, original shell
 mapping and reference become visible together. [Publication](../@engine/src/planet-run/fn/ComputeBoundary.hpp)
@@ -116,6 +131,71 @@ can finish. Cancellation leaves the physical arithmetic unchanged. A late
 result or error from a superseded run is discarded even if work finished
 before noticing cancellation. Destruction wakes and joins the coordinator
 before releasing the queue and model. See the [C++ thread and mutex contract](credits.md#sample-execution-and-transfers).
+
+## Failed motion trials
+
+[TrialMotion](../@simulation/src/planet-motion-step/fn/TrialMotion.cpp) may
+request a shorter duration only for an [explicit reason](../@simulation/src/planet-motion/fn/CanShorten.hpp).
+A physical cut supplies a duration. An unsupported S04 trial or a numerical
+limit on the drift can request a half step. Storage failures, cancellation
+and unclassified errors terminate the attempt. The original boundary
+remains published. A technical failure on the last retry also takes
+precedence over a preceding unsupported material state.
+
+Run the [motionBalance controls](../@simulation/test/motion-balance/MotionDomainTests.cpp)
+with `mise run test-core --only motionBalance`. On a 0.25 s trial, the same
+failure text at 0.125 or 0.25 s leads to a 0.125 s cut only when the material
+provider reports a domain limit. A translating 4 kg owner also checks a
+terminal failure after 24 cuts at the same starting boundary.
+
+For the macOS arm64 release CPU check, restore revision 1 of seed 42,
+200 owners, amplitude 0.01 and 10 s roots. Use one participant and inject
+one `std::bad_alloc` during the first advance. Select the first matching
+allocation by function on the stack and byte size in each independent run.
+For functions also run on the opening state, select the second match.
+
+| Function | Bytes | Match |
+| --- | ---: | ---: |
+| `makeMatterView` | 9,600 | 1 |
+| `storeMotion` | 35,200 | 1 |
+| `evaluateMotionGravity` | 20,800 | 2 |
+| `firstMotionContacts` | 9,600 | 1 |
+| `motionVelocities` | 19,200 | 2 |
+| `recoverMotionMaterial` | 16,000 | 2 |
+
+At `43315978` the first five faults produced two accepted steps and
+2.6561267640014332 × 10²⁸ J at owner zero. The clean step took one interval
+and gave 2.6561268011218838 × 10²⁸ J. At `56b6d70f` all six faults rejected
+the advance and re-encoding the source reproduced every byte of the opening
+v2 archive. Retrying without a fault reproduced the clean closing archive.
+The allocation sizes depend on the build and platform.
+
+## Initial force evaluation
+
+The [step-zero check](../@engine/test/planet-run/CheckInitialMaterial.cpp)
+compares both S04 inversions against the same volume, energy and density
+exactly. Each pressure and temperature must reproduce the published phases.
+Allow four binary64 epsilons for reconstructing the liquid fraction,
+interpolation and rounding back to stock units. Summing phases uses the
+[S08 inventory budgets](seeded-checks.md). Gravity comes directly from S08.
+Replaying S10 still requires identical motion and material columns.
+
+On the S07/S08 inventory at `7b912916`, use a release CPU build on macOS
+arm64, seed 42, four shells, 200 volumes, amplitude 0.01 and 10 s roots.
+Retain the same initial S08 matter for all four calls to
+[evaluateStage](../@simulation/src/planet-motion-stage/fn/EvaluateStage.cpp).
+Use the production material provider and alternate serial, two participants,
+two participants and serial. Time the entire instantaneous stage, excluding
+S08. The shared host gave 0.826, 0.416, 0.518 and 0.863 s wall time and
+0.373, 0.393, 0.361 and 0.365 s process CPU time, respectively.
+
+Each parallel call scheduled 19,900 pairs in five batches. Compare the
+[S05 scalar and vector representations](../@simulation/test/motion-gravity/SameGravity.hpp)
+including every corner force against the first call. All bits matched.
+Requesting cancellation after the first batch returned a failed stage.
+With the two-participant worker, reloading the initial v2 inventory and
+recomputing its serial stage preserved the published mechanics and
+accelerations. These measurements cover the initial stage only.
 
 ## CPU observations before partitioning
 

@@ -1,9 +1,8 @@
 # Motion on the occupied tetrahedra
 
-[AdvanceMotion](../@simulation/src/planet-motion/fn/AdvanceMotion.cpp) advances isolated matter and its Newtonian field in the inertial planet XYZ frame.
-The unknowns are the three components of velocity at each moving vertex and one internal energy per tetrahedron. Only S01 matter continues to the next
-interval. Everything else, including the connectivity, is recoverable from that state. No shell, radius, seed, reference density or S06 acceleration enters
-the law.
+[AdvanceMotion](../@simulation/src/planet-motion/fn/AdvanceMotion.cpp) advances isolated matter and its Newtonian field in the planet XYZ frame.
+The unknowns are three velocity components per vertex and one internal energy per tetrahedron. S01 matter alone determines continuation, including
+connectivity. No shell, radius, seed, reference density or S06 acceleration enters the law.
 
 ## What the approximation covers
 
@@ -64,7 +63,8 @@ and masses. Buoyancy is already present through the mass and pressure field. The
 after this solve. Multiplying each by m gives the corresponding rate of change of owner momentum. A raw S05 volume force divided by m generally differs from
 that projected acceleration. At a shared vertex the difference between the element's mass times acceleration and its own applied load is the constraint
 reaction. Those reactions sum to zero at that vertex and have zero net power and torque. Independent element translation would violate compatibility.
-Sharing the full velocity can also make this low-order mesh too stiff near incompressibility and sensitive to internal diagonals.
+With no shared nodes the same row sum gives zero pressure and the S05 mean acceleration before contact. Evaluating it directly avoids cancellation
+of large internal loads. Tying the full velocity can make the mesh too stiff near incompressibility and sensitive to internal diagonals.
 
 [SolveInertia](../@simulation/src/planet-motion-force/fn/SolveInertia.cpp) uses the diagonal D of mass row sums only as a preconditioner. Each element
 contributes m/4 per vertex to D. The normalized element eigenvalues are 1/5 and 1, so assembly preserves the bounds on the Rayleigh quotient. Apply
@@ -81,9 +81,8 @@ assembled row must still pass a residual check of 512ε times its absolute load 
 
 ## One private substep
 
-[TrialMotion](../@simulation/src/planet-motion-step/fn/TrialMotion.cpp) uses an explicit midpoint force and a compatible velocity average for work. The
-endpoint velocity average follows [Dobrev et al. §7.1](credits.md#planetary-motion). The following stage positions and predictor specify the variant used
-here. For duration h in s, before any impact at the endpoint, compute
+[TrialMotion](../@simulation/src/planet-motion-step/fn/TrialMotion.cpp) pairs the explicit midpoint force with the endpoint velocity average for work
+([Dobrev et al. §7.1](credits.md#planetary-motion)). In a smooth interval of duration h in s without contact reactions,
 
     x* = x₀ + h v₀ / 2
     U* = U₀ − p₀ (V* − V₀)
@@ -124,39 +123,38 @@ The default accuracy limit is 10⁻³ on the maximum over owners and vertices of
 
 - h |a* − (a₀ + a₁)/2| divided by max(c, max |vᵢ−vⱼ|, 1/(hH)),
 - h² H |a₁ − a₀|/12 from the missing first derivative of acceleration in displacement,
-- |V₁ − V₀ − Σ V* ∇Nᵢ* · Δxᵢ| / V₀.
+- the per-element [pressure work](motion-work.md) error, including the sign of heating, storage resolution, reversals and pressure quadrature.
 
 These estimate temporal discrepancies within the resolved mesh. Spatial pressure and gravity errors require their own comparisons. The [balance
 checks](motion-balance.md) are independent acceptance conditions, including the scale of actual energy exchange.
 
 ### Events and rejection
 
-The predictor and accepted chord both use [continuous contact](motion-contact.md). A fractional hit requests a shorter attempt. The original fraction alone
-is insufficient because the mean velocity depends on h. For the implicated pair,
-[RefineContactTime](../@simulation/src/planet-motion-event/fn/RefineContactTime.cpp) recomputes the middle load at the proposed cut, freezes that mean
-velocity for one search and brackets the last safe representable duration by linear sweeps. Each endpoint uses the same rounded coordinate operation as the
-drift. The search returns an exact end hit or stops at adjacent binary64 times. Up to 80 probes and 12 updates bound the work. Failure to settle the
-estimate requests a shorter trial. The local estimate never authorizes an impulse or a move. The new trial checks all owners and all forces again. An
-unresolved initial sweep can request a smaller physical interval. A zero-time acceleration conflict has no positive root to bracket.
+The predictor and final chord both use [continuous contact](motion-contact.md). The hit fraction alone cannot determine a cut because velocity depends on h.
+[RefineContactTime](../@simulation/src/planet-motion-event/fn/RefineContactTime.cpp) recomputes the midpoint and drift at each proposed duration. Freeze this
+drift to bracket the last safe binary64 time for the implicated pair using the same rounded coordinate operations. The first four probes can use hit
+fractions to accelerate bracketing. Thereafter a strict endpoint overlap ([Eberly §4, Listing 2](credits.md#geometry-and-numerical-methods)) proves an
+earlier encounter by continuity, reducing the upper bound. Even disjoint endpoints require a full sweep. Each new trial rechecks all pairs and loads.
+Stop at an exact end hit or adjacent durations. After 80 probes or 12 updates without convergence request a shorter trial. For gap d and constant
+approach acceleration a from rest the frozen speed a h / 2 gives t = 2d/(a h). Use √(ht) for a late first estimate or h√s for a displacement fraction s
+when the linear cut loses the hit. Interpolate between opposite residuals t − h. A zero-time conflict has no positive root.
 
 At a closed sliding patch the gap and compressive normal reaction are nonnegative and complementary ([Sinou, Chiello and Charroyer §2.1, equation 1
 and Baraff §3, equations 1–4](credits.md#moving-contact)). At zero normal speed the first possible gap term is h² times the normal acceleration divided
-by two. Apply this unilateral constraint to the reported pressure acceleration and the acceleration driving the work. Slip can reduce the overlap at the
-midpoint. The drift must also respect the initial contact patch. A rotating face can still close later in the chord. In both the trial and event search,
-[PredictMiddle](../@simulation/src/planet-motion-step/fn/PredictMiddle.cpp) applies the finite drift constraint for that duration to a private midpoint,
-even from rest. The final sweep still checks all pairs. Any spurious work h v̄ᵀ F_contact appears in the kinetic balance. An angular residual tests the
-effect of applying reactions at different force geometries. An inward normal velocity requires an impact.
+by two. Slip can reduce the overlap at the midpoint. The drift must respect the initial contact patch too. Both the trial and event search use
+[PredictMiddle](../@simulation/src/planet-motion-step/fn/PredictMiddle.cpp) to constrain private predictor rates and the finite drift even from rest.
+The initial momentum stays unchanged. After all vertex velocities are available, [PressureKick](../@simulation/src/planet-motion-step/fn/PressureKick.cpp)
+applies the [sliding reaction](motion-contact-reaction.md) before either work sum. Use the actual drift velocity u in place of v̄ in x₁ and both work sums.
+For impulse I = M(v₁ − v₀), the angular change is Σ(x₀ + hu/2) × I + h Σ(u − v̄) × Mv̄. This follows by expanding the two endpoint moments.
+It includes the shift of the free loads from x* to the chord midpoint. Kinetic change is v̄ᵀI. Check both balances on the stored state.
 
-At an incoming closed contact or a certified unresolved normal gap, apply an elastic impulse before continuing. For the latter the complete predictor must
-witness the event for every pair at the earliest time. An endpoint hit changes its outgoing velocity. No pressure work accrues during a zero-duration impulse. Its
-momentum contribution is included in the contact and pressure impulse column. Check each impulse, smooth drift and combined change separately. The bound of
-four impact events per tetrahedron per attempt limits simultaneous-contact iteration. Failure leaves the original revision intact.
+An incoming closed pair or certified unresolved normal gap receives an elastic impulse. For the latter the predictor must witness every simultaneous
+hit. An endpoint hit changes its outgoing velocity. The impulse enters the pressure column and performs no internal work. Check each impulse, smooth
+drift and combined change separately. The bound of four impact events per tetrahedron per attempt limits iteration. Failure keeps the original revision.
 
-[AdvanceMotionStage](../@simulation/src/planet-motion-stage/fn/AdvanceMotionStage.cpp) tries a single interval from one immutable evaluation. A proposed cut
-is measured in seconds from its beginning. An unsupported state carries the owner and trial time, h/2 for material recovery at the predictor or h at the
-endpoint. The actual limit may lie between the last admissible state and that sample. Shortening can repair a poor estimate. Exhausted retries preserve the
-unresolved material diagnosis. No pressure is clipped. A step too small to represent the energy exchange can fail even with perfectly regular geometry. Zero
-duration only derives instantaneous readings and keeps the original matter pointer.
+[AdvanceMotionStage](../@simulation/src/planet-motion-stage/fn/AdvanceMotionStage.cpp) tries a single interval from one immutable evaluation. A proposed
+cut is measured in seconds from its beginning. Unsupported material carries the owner and trial time, h/2 at the predictor or h at the endpoint.
+A shorter attempt can repair an estimate. A failed search preserves technical errors. No pressure is clipped. At zero duration the matter is unchanged.
 
 The direct driver keeps an exact rational remainder, reserving 5% of the physical bound when subdividing. Defaults allow 4096 substeps and 24 retries.
 S03 owns its own budget and clock. Publication requires full interval coverage and a cumulative balance. No time passes on refusal.
@@ -165,10 +163,10 @@ S03 owns its own budget and clock. Publication requires full interval coverage a
 
 ### Small analytic cases
 
-Use two mirror tetrahedra with a common triangular face at (0,0,0), (1,0,0), (0,1,0) m and tips at (0,0,±1) m. Set both masses to 1 kg, pressure to 6 Pa,
+Use two mirror tetrahedra with a common triangular face at (0,0,0), (1,0,0), (0,1,0) m and tips at (0,0,±1) m. Use 1 kg and 1.5 J of gas (6 Pa) per side
 and supply zero body load directly to the force assembly. Reflection fixes the normal acceleration of the three shared vertices to zero. The normal load at
 a tip is ±1 N. Its diagonal mass entry is 0.1 kg, giving ±10 m/s² and an owner mean of ±2.5 m/s². The other three accelerations are (−20,−20,0), (20,0,0),
-(0,20,0) m/s². At rest an impulse over 0.01 s gains 0.0045 J of kinetic energy per owner and loses the same internal energy. Direct calls to `motionForces`
+(0,20,0) m/s². At rest an impulse over 0.01 s gains 0.0045 J of kinetic energy per owner and loses the same internal energy. At `6b6ccc93`, `motionForces`
 and `pressureKick` reproduced those means within 10⁻¹⁴ m/s² and work within 10⁻¹⁶ J. The corresponding 2 rad/s rotation about Z on the upper tetrahedron has
 momentum (−0.5,0.5,0) kg·m/s and the two nonzero momentum-density derivatives −12 and +12 kg/(m³·s). The transfer reproduced both derivatives and the ±2 m/s
 corner velocities exactly.
@@ -179,16 +177,21 @@ at the three contact sites gives 8R + S = 20/3 and 2R + 19S = 20/3 for the force
 is −(R + 2S) = −4/3 N. For just the origin it is −(80/3)/32 = −5/6 N. At `eea04714` the initial loads from `constrainMotionAcceleration` differed
 by 5.02 × 10⁻¹⁴ and 1.11 × 10⁻¹⁶ N respectively. Zero initial closing acceleration alone does not ensure a clear drift as the lower face tilts.
 
-At `9b9f5be6`, separation at 10⁻¹¹ m/s in Z gave eight nodes with common speeds 0, 1 and 1000 m/s in X. At `e18f9eee` the last gave five.
+Separate the resting mirror pair by 2⁻¹⁸, 2⁻²⁰, 2⁻²², 2⁻²⁶ and 2⁻³⁰ m in Z with 1 J of reference gas each. Try 1/1024 s with gravity. At `6b6ccc93`
+the cut agreed with √(2d/a) within one binary64 spacing in either order, using the initial normal acceleration difference at the two original origins.
 For [layers](motion-layers.md) 5/6, a single cut by the hit fraction left about 2.4 × 10⁻¹⁶ s until contact, too short to store the pressure work.
 At `638babdf` event refinement and relative contact resolution completed 1/4096 s in six substeps with residual −8.64 × 10⁻¹⁵ J. The minimum gap
-grew from 130.34 μm to 256.75 μm in the next 1/8192 s.
+grew from 130.34 μm to 256.75 μm in the next 1/8192 s. At the same revision, set the faces at Z = 1025 m and 1025 + 2⁻¹⁴ m with tips at 1024 and
+1026 m, 65536 kg and 65536 J per side, inward speeds 2 m/s and zero test pressure. One 2⁻¹⁶ s trial gave −98304 N·s on the lower body and total
+residual −1.33 × 10⁻¹⁰ J. Repeating at Z = 1 m with 1 kg and 1 J per side failed because the step could not resolve the weak gravitational work.
 
-For an exact endpoint check place the mirror faces at Z = 1025 m and 1025 + 2⁻¹⁴ m with tips at 1024 and 1026 m. Use 65536 kg and 65536 J per side,
-velocities ±2 m/s in Z and zero test pressure. At `638babdf` one 2⁻¹⁶ s trial gave −98304 N·s on the lower body and total residual −1.33 × 10⁻¹⁰ J.
-The same geometry based at 1 m with 1 kg and 1 J per side failed because the step could not resolve the weak gravitational work.
+For a timing check, use the mirror pair with faces at Z = 1.5 m ± [2 m/s × h + 10p × 1 m² × h²/(6 m)], tips 1 m farther out, inward speed 2 m/s, h = 1 μs,
+p = 27.246 GPa, m = 722.96618139221391 kg, U = 2127681698.9937918 J per side and iron mass fraction 0.3 in forsterite. Call `advanceMotion` twice for h.
+Repeating `9fbdd3f8` with the `b71004e5` overlap check reduced complete pair sweeps in refinement from 4,142 to 1,415. On a shared arm64 host the
+instrumented runs used 14.26 and 2.70 CPU s, peak memory 3.51 and 3.42 MB. All 188 trial outcomes, impact order, 42 accepted states and balances matched
+bitwise. The eight layer checks also gave identical traces over 416 trials, including the sliding angular discrepancy on that historical input.
 
-### Planet measurement at `980a9e2e`
+### First motion and the resolution of short intervals
 
 In a release CPU driver call `initialPlanet::prepare({}, 4)` and `initialEquilibrium::solve({}, 4, 0, 0)`. Use the 200 S01 tetrahedra, 49 nodes,
 zero margin and a fixed partition. Check `recoverMotionMaterial` and `verifyEquilibrium` with relative limit 1/3. Keep the unmixed control unchanged.
@@ -201,42 +204,40 @@ quadrature with four equal weights, permuting the distinct entry in ((5+3√5)/2
 1/20. Solve the 49-node system by elimination with 55-digit decimal arithmetic. The pressure calculation is independent of the face assembly. The second
 solve uses the supplied S05 corner loads. See [the field comparison](motion-gravity.md).
 
-At zero time the maximum discrepancies over all four runs were 2.98 × 10⁻¹⁵ m/s² for the mean pressure acceleration, 2.95 × 10⁻¹⁵ m/s² for the mean gravity
-acceleration and 9.97 × 10⁻¹⁵ m/s² for the combined corner acceleration. For seed 42 and amplitude 0.01 take owner 44 at (1415328.8614, −1105640.7061, 0) m.
-The projected pressure and gravity accelerations in m/s² are (2.45249070, −1.87519095, 0.01740145) and (−2.42813827, 1.84348224, −0.01107052). At rest the
-midpoint equals the start. Multiplication by mass and 10 s predicts an impulse of (9.66871951 × 10²⁰, −1.25894102 × 10²¹, 2.51359098 × 10²⁰) kg·m/s. The
-stored bulk motion agreed within 2.64 × 10⁻¹⁴ relative. Projecting out the radial component at the initial centroid gave a tangential acceleration magnitude
-of 0.0118324 m/s². The tangential vector from the first velocity increment differed by 9.62 × 10⁻¹⁶ m/s².
+At `29f61e19` S07 solves for the three-dimensional starting geometry. Treat each stored binary64 as its exact value for the decimal check.
+With the unmixed control and seed 42 at amplitude 0.01, the maximum errors were 3.14 × 10⁻¹⁵ m/s² for mean pressure acceleration, 1.99 × 10⁻¹⁵ m/s²
+for mean gravitational acceleration and 6.65 × 10⁻¹⁵ m/s² for total corner acceleration. The largest initial accelerations were 3.25 × 10⁻⁶ and
+0.0676642 m/s² respectively. At owner 44, centered at (1454183.878, −1083789.335, 15206.251) m, the seeded pressure and gravity accelerations were
+(2.51531608, −1.81482243, 0.02299757) and (−2.48374270, 1.81686430, −0.03177679) m/s². At rest the midpoint equals the start. Multiplying their sum
+by mass and 10 s predicts an impulse of (1.25356741 × 10²¹, 8.10691185 × 10¹⁹, −3.48563915 × 10²⁰) kg·m/s. The stored bulk velocity gave a relative
+error of 1.28 × 10⁻¹⁴. Removing the radial component at the original centroid gave 0.0223854 m/s² of tangential acceleration against 9.68 × 10⁻⁸ m/s²
+in the control. The seeded tangential vector from the first increment differed from its prediction by 3.63 × 10⁻¹⁶ m/s².
 
-Each of five 10 s calls used one substep without retries. The table gives initial maximum corner acceleration and differences from the control **at the same
-sites** after 50 s. The times cover setup, verification, an extra initial evaluation and the five calls. Measurements use `/usr/bin/time -l` on a shared
-macOS arm64 host.
+The seed 42 trial took one 10 s step. Owner 131 vertex 0 moved 3.38321 m. The energy residual divided by exchange was −3.57 × 10⁻⁸. That step took
+1.06 s wall on a shared macOS arm64 host. Setup, verification, an extra initial evaluation and the step together took 12.09 s wall, 8.12 s user
+and 6914048 peak resident bytes (`/usr/bin/time -l`). From that same moving endpoint, `advanceMotionStage` accepted independent intervals of 1/128,
+1/256, 1/512 and 1/1024 s with maximum displacements of 5.2883, 2.6436, 1.3217 and 0.6608 mm. Peak absolute energy residual over exchange was 2.39 × 10⁻⁶.
 
-| Seed | Amplitude | Peak initial m/s² | Owner 131 vertex 0 difference (m) | Owner 44 velocity difference (m/s) | Wall / user (s) | Resident bytes |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Unmixed | 0 | 0.649197 | 0 | 0 | 19.76 / 6.71 | 5799936 |
-| 42 | 0.005 | 0.658484 | 36.581 | 0.71469 | 15.14 / 6.81 | 5799936 |
-| 42 | 0.01 | 0.667787 | 73.363 | 1.41415 | 24.68 / 6.79 | 5980160 |
-| 43 | 0.01 | 0.649031 | 73.856 | 1.41293 | 12.89 / 6.70 | 5865472 |
+Starting at rest tests a different limit. Position change starts at h² a / 2. For each of the same initial states, form the rounded endpoints for
+1/128 s and halve twice. Recompute the determinants in decimal and sum |Wₚ + p* ΔV| over owners before dividing by Σ|Wₚ|. For seed 42 the fractions
+were 0.000232, 0.001026 and 0.004106. At 1/128 s the maximum displacement was 2.065 μm and 34 volumes exceeded 0.001 locally. The control's predicted
+maximum was just 9.92 × 10⁻¹¹ m. Summing |ΔU − Wₚ| for the stored energies in that control gave 86.5%, 98.7% and 100% of Σ|Wₚ|. Shortening a trial
+can therefore worsen resolution. All six trials were refused on this revision. A rejected trial supplies no physical endpoint.
 
-The control itself moved by up to 799.07 m. The two full-amplitude runs were up to 168.54 m apart at owner 79 vertex 0. For seed 42 the largest motion was
-821.63 m. To check the time partition, restart that run for 10 × 5 s and 20 × 2.5 s. All calls used one substep. The maximum difference between successive
-partitions fell from 1.07435 to 0.26756 m in position, from 0.02256 to 0.00561 m/s in bulk velocity and from 1.273 × 10⁻⁵ to 3.182 × 10⁻⁶ in pressure
-relative to the coarser run. The peak absolute energy residual divided by exchange was below 4.45 × 10⁻⁷, 1.12 × 10⁻⁷ and 2.8 × 10⁻⁸ respectively. This is
-consistent with second-order convergence in time on the same spatial discretization. The control response remains large compared with the seeded
-perturbation. Space convergence is a separate question.
+At `43315978` direct determinant increments and a bound on the rounding of endpoint coordinates resolved the first two seeded intervals from rest.
+At 1/512 s gravity work failed by 9.03 × 10¹⁵ J against 2.71 × 10¹⁴ J allowed. The unmixed 1/128 s trial refused owner 6 at the coordinate limit.
+Both initial states advanced 10 s without cuts. From that seeded endpoint, reverse every corner velocity through `storeMotion` and compare against
+unmodified velocities. At both 1/128 and 1/256 s the counts of compressing and expanding owners swapped from 91 and 109 to 109 and 91. Work and
+stored energy changes always opposed the volume change. Flipping just the sign of owner 33's pressure work failed the estimator in all four cases.
 
-Two consecutive 100 s requests on seed 42 each took seven substeps, with no retries. The maximum relative time error indicators were 3.86 × 10⁻⁶ and 4.87 ×
-10⁻⁶. A single 100 s attempt from rest exceeded the acoustic limit of 16.3571 s at owner 50 and requested 15.5393 s. A requested 10⁹ s exceeded the direct
-substep budget there. At 10⁻⁸ s, the first trial could not represent the energy transfer. The sum of absolute pressure work errors was 5.48010 × 10⁸ J
-against 5.48010 × 10⁵ J allowed. The zero-duration read kept the original view and a subsequent 10 s call succeeded.
+### Historical measurements before the three-dimensional solve
 
-For seed 42 at amplitude 0.01 the first 10 s initially at rest took 3.63 s wall, and the fifth 4.14 s wall. The unchanged midpoint saved one field
-evaluation at rest. A direct moving step generally evaluates the start, middle and end fields. At a constant 6.79 user seconds per 50 s of evolution, the
-4.568 × 10⁹ year horizon would require about 6.2 × 10⁸ CPU years. This extrapolation includes repeated driver setup. It excludes changing resolution,
-material limits and future changes of regime.
-
-### Historical comparison with the earlier initialization
+At `980a9e2e` five successive 10 s calls per run used one substep each. On the 200-owner partition the control moved by up to 799.07 m. Owner
+131 vertex 0 differed from the control by 36.581 m for seed 42 at amplitude 0.005, 73.363 m at 0.01 and 73.856 m for seed 43 at 0.01.
+For seed 42 at 0.01 restart for 10 × 5 s and 20 × 2.5 s. The maximum difference between successive partitions fell from 1.07435 to 0.26756 m in
+position, from 0.02256 to 0.00561 m/s in bulk velocity and from 1.273 × 10⁻⁵ to 3.182 × 10⁻⁶ in relative pressure. This suggests second-order
+convergence in time on that mesh. Two consecutive 100 s requests took seven substeps each. A request for 10⁹ s exceeded the direct substep budget.
+With 6.79 user seconds per 50 s including setup, a 4.568 × 10⁹ year horizon would require about 6.2 × 10⁸ CPU years at unchanged resolution and cost.
 
 At `588e5bbf`, the earlier control used `hydrostatic::solveRadial` followed by `buildHydrostaticGeometry(layers, 0, 0)` with uniform shell states. The
 independent derivative check gave equal radial pressure loads of 4.28636 × 10²² N on the innermost shell to roundoff, tangential fraction below 9 × 10⁻¹⁵.

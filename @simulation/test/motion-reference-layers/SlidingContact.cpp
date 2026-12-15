@@ -27,19 +27,31 @@ void checkMirrorLoad(const world::MatterView& start, motion::MaterialProvider ma
 }
 
 void pressurizedContact(const world::MaterialVolume& top, double tangent, double mass, double internalJoules,
-                        double seconds, motion::MaterialProvider material, std::string_view name) {
+                        double seconds, motion::MaterialProvider material, std::string_view name,
+                        Vector3Double translationMeters = {}) {
     const std::vector<world::ComponentMass> composition{{thermodynamics::ironComponent, 0.3 * mass},
                                                         {thermodynamics::forsteriteComponent, 0.7 * mass}};
-    const std::array pair{world::MaterialPointInput{lower, composition, internalJoules, {-tangent * mass, 0, 0}},
-                          world::MaterialPointInput{top, composition, internalJoules, {tangent * mass, 0, 0}}};
-    const auto start =
-        checked(world::makeMatterView(pair, 474, {{{0, 0, -1}, {1, 1, 2}}, 1, 100}), "store pressurized contact");
+    std::array pair{world::MaterialPointInput{lower, composition, internalJoules, {-tangent * mass, 0, 0}},
+                    world::MaterialPointInput{top, composition, internalJoules, {tangent * mass, 0, 0}}};
+    for (auto& owner : pair) {
+        for (auto& site : owner.extent.cornersMeters) {
+            site = world::addVectors(site, translationMeters);
+        }
+    }
+    const world::SpaceBox bounds{world::addVectors(translationMeters, {0, 0, -1}),
+                                 world::addVectors(translationMeters, {1, 1, 2})};
+    const auto start = checked(world::makeMatterView(pair, 474, {bounds, 1, 100}), "store pressurized contact");
     if (top.cornersMeters == upper.cornersMeters) {
         checkMirrorLoad(start, material, mass);
     }
     const auto step = checked(motion::advanceMotion(start, 475, seconds, material),
                               std::format("{} at opposing tangential speeds {} m/s for {} s", name, tangent, seconds));
-    checkContactBalance(start, step, seconds);
+    try {
+        checkContactBalance(start, step, seconds);
+    } catch (const std::runtime_error& error) {
+        throw std::runtime_error(
+            std::format("{} at opposing tangential speeds {} m/s, {}", name, tangent, error.what()));
+    }
     const auto first = step.report.work.at(0).pressureImpulseKilogramMetersPerSecond;
     const auto second = step.report.work.at(1).pressureImpulseKilogramMetersPerSecond;
     require(first.coordinateZ < 0 && second.coordinateZ > 0,
@@ -75,6 +87,10 @@ void checkSlidingContact() {
         pressurizedContact(upper, tangent, mass, mass * mixture->internalEnergyJoules, 1.e-6,
                            motion::recoverMotionMaterial, "S04 face");
     }
+    constexpr Vector3Double translationMeters{2, 2, 2};
+    pressurizedContact(upper, 2, 1, 1, seconds, recoverReferenceGas, "translated gas face", translationMeters);
+    pressurizedContact(upper, 2, mass, mass * mixture->internalEnergyJoules, 1.e-6, motion::recoverMotionMaterial,
+                       "translated S04 face", translationMeters);
     // Zero initial relative speed. The unconstrained pressure accelerations close the contact.
     constexpr world::MaterialVolume partial{{{{0, 0, 0}, {0.5, 0, 0}, {0, 0.5, 0}, {0, 0, 1}}}};
     constexpr world::MaterialVolume vertex{{{{0, 0, 0}, {1, 0, 0.25}, {0, 1, 0.25}, {0, 0, 1}}}};

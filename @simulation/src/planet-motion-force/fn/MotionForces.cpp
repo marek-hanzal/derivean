@@ -1,6 +1,7 @@
 #include "planet-motion-force/fn/MotionForces.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "planet-motion-force/fn/SolveInertia.hpp"
+#include <algorithm>
 
 namespace derivean::simulation::motion {
 namespace {
@@ -59,7 +60,15 @@ std::expected<MotionForces, MotionError> motionForces(const MotionMesh& mesh, co
         return std::unexpected(gravitational.error());
     }
     for (std::size_t point = 0; point < count; ++point) {
-        result.averages[point] = {mean((*pressure)[point]), mean((*gravitational)[point])};
+        if (std::ranges::any_of(mesh.neighbors[point], [](const auto& neighbor) {
+                return neighbor.has_value();
+            })) {
+            result.averages[point] = {mean((*pressure)[point]), mean((*gravitational)[point])};
+        } else {
+            // No shared nodes. Summing the four mass rows analytically cancels internal pressure
+            // and self-attraction before rounding. Contact reactions enter after this solve.
+            result.averages[point] = {{}, gravity.mechanics.volumes[point].meanAccelerationMetersPerSecondSquared};
+        }
         for (std::size_t corner = 0; corner < 4; ++corner) {
             (*pressure)[point][corner] = addVectors((*pressure)[point][corner], (*gravitational)[point][corner]);
         }

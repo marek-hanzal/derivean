@@ -2,28 +2,30 @@
 #include "hydrostatic/fn/Radial.hpp"
 #include "initial-equilibrium-column/fn/Expand.hpp"
 #include "initial-equilibrium-pressure/fn/Integrate.hpp"
+#include "initial-equilibrium-tangent/constant/MaximumTangentNodeCount.hpp"
 #include "initial-equilibrium/fn/Project.hpp"
 #include "initial-equilibrium/fn/Relax.hpp"
 #include "initial-planet/fn/InitialPlanet.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include <algorithm>
 #include <cmath>
-#include <cstdint>
 #include <format>
-#include <limits>
 #include <stdexcept>
 
 namespace derivean::simulation::initialEquilibrium {
 namespace {
-// A face supplies one central tetrahedron and three per further shell. Reject an
-// unaddressable projection before allocating any radial solve storage.
-bool representable(std::size_t shellCount, unsigned surfaceRefinements) {
-    std::size_t capacity = std::numeric_limits<std::uint32_t>::max() / 20;
-    while (surfaceRefinements > 0 && capacity > 0) {
-        capacity /= 4;
+// A closed triangular sphere has two more vertices than half its face count.
+// Each shell shares those vertices, and the entire mesh shares one central vertex.
+bool fitsTangent(std::size_t shellCount, unsigned surfaceRefinements) {
+    std::size_t halfFaceCount = 10;
+    while (surfaceRefinements > 0) {
+        if (halfFaceCount > maximumTangentNodeCount / 4) {
+            return false;
+        }
+        halfFaceCount *= 4;
         --surfaceRefinements;
     }
-    return shellCount <= (capacity + 2) / 3;
+    return shellCount <= (maximumTangentNodeCount - 1) / (halfFaceCount + 2);
 }
 
 std::expected<bool, std::string> weigh(hydrostatic::RadialSolution& radial, std::span<Column> columns,
@@ -90,8 +92,13 @@ std::expected<Solution, std::string> solve(initialPlanet::Parameters parameters,
     if (cancellation.stop_requested()) {
         return std::unexpected("Initial equilibrium cancelled");
     }
-    if (!representable(shellCount, surfaceRefinements) || !std::isfinite(emptyMarginMeters) || emptyMarginMeters < 0) {
-        return std::unexpected("Invalid initial equilibrium mesh or empty margin");
+    if (!fitsTangent(shellCount, surfaceRefinements)) {
+        return std::unexpected(std::format("Initial equilibrium with {} shells at refinement {} exceeds the dense "
+                                           "solver limit of {} shared vertices",
+                                           shellCount, surfaceRefinements, maximumTangentNodeCount));
+    }
+    if (!std::isfinite(emptyMarginMeters) || emptyMarginMeters < 0) {
+        return std::unexpected("Invalid initial equilibrium empty margin");
     }
     auto input = initialPlanet::prepare(parameters, shellCount);
     if (!input) {
