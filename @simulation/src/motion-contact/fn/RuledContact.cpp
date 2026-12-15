@@ -1,65 +1,91 @@
 #include "motion-contact/fn/RuledContact.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-section/fn/ExactPlaneGeometry.hpp"
+#include <algorithm>
 #include <cmath>
 
 namespace derivean::simulation::motion {
-// A unique pair of parallel lines through the six face vertices determines
-// the common axis even after pressure induces shear along the contact.
+// A continued section has the same three transverse coordinates on both faces.
+// The slip and normal gradient must also be consistent with its direction.
 std::optional<SlidingTurn> ruledContact(const MotionStage& stage, const SlidingSurface& surface,
-                                        world::Vector3Double slip, double uncertainty) {
+                                        world::Vector3Double slip, double uncertainty, double variation) {
     const auto& extents = stage.matter->fields->extents;
-    const auto owner = surface.owners.front();
-    const auto& face = extents[owner].cornersMeters;
-    const auto& velocities = stage.mesh.velocities[owner];
-    const auto opposite = surface.oppositeCorners.front();
-    std::optional<SlidingTurn> result;
-    for (std::size_t offset = 0; offset < 3; ++offset) {
-        const auto corner = [&](std::size_t index) {
-            return (opposite + 1 + (offset + index) % 3) % 4;
-        };
-        const auto base = corner(0), tip = corner(2);
-        const auto first = world::exactPlanePosition(face[base]), last = world::exactPlanePosition(face[tip]);
-        const auto edge = world::faceDifference(world::exactPlanePosition(face[corner(1)]), first);
-        const auto parallel = [&](const auto& position, const auto& origin) {
-            return world::faceCrossProduct(world::faceDifference(position, origin), edge) == world::ExactPosition{};
-        };
-        const auto axis = normalizeVector(world::roundExactPosition(edge));
-        SlidingTurn candidate{axis, normalizeVector(computeCrossProduct(surface.normal, axis))};
-        candidate.transverseFractions.front()[tip] = 1;
-        unsigned onEdge = 0, onParallel = 0;
-        for (std::size_t index = 0; index < 4; ++index) {
-            if (index == surface.oppositeCorners.back()) {
-                continue;
-            }
-            const auto position = world::exactPlanePosition(extents[surface.owners.back()].cornersMeters[index]);
-            if (parallel(position, first)) {
-                ++onEdge;
-            } else if (parallel(position, last)) {
-                ++onParallel;
-                candidate.transverseFractions.back()[index] = 1;
-            }
-        }
-        if (onEdge != 2 || onParallel != 1) {
+    const auto corner = [&](std::size_t side, std::size_t index) {
+        return (surface.oppositeCorners[side] + index + 1) % 4;
+    };
+    const auto point = [&](std::size_t side, std::size_t index) {
+        return world::exactPlanePosition(extents[surface.owners[side]].cornersMeters[corner(side, index)]);
+    };
+    const auto origin = point(0, 0);
+    const auto first = world::faceDifference(point(0, 1), origin), second = world::faceDifference(point(0, 2), origin);
+    const auto area = world::faceCrossProduct(first, second);
+    using Scalar = boost::multiprecision::cpp_rational;
+    for (std::size_t other = 0; other < 3; ++other) {
+        const auto edge = world::faceDifference(point(1, other), origin);
+        if (edge == world::ExactPosition{}) {
             continue;
         }
-        // Congruent faces have several possible axes. Use their velocity field instead.
-        if (result) {
-            return std::nullopt;
+        const auto axis = normalizeVector(world::roundExactPosition(edge));
+        const auto transverse = normalizeVector(computeCrossProduct(surface.normal, axis));
+        if (std::abs(computeDotProduct(slip, axis)) <= uncertainty ||
+            std::abs(computeDotProduct(slip, transverse)) > uncertainty + variation) {
+            continue;
         }
-        // Affine normal derivative between the tip and its perpendicular foot on
-        // the edge. The two traces agree on the positive-area overlap.
-        const auto fraction = world::roundRationalToBinary64(
-            world::faceDotProduct(world::faceDifference(last, first), edge) / world::faceDotProduct(edge, edge));
-        const auto along = scaleVector(subtractVectors(velocities[corner(1)], velocities[base]), fraction);
-        const auto across = subtractVectors(subtractVectors(velocities[tip], velocities[base]), along);
-        candidate.normalSpeedDifference = computeDotProduct(across, surface.normal);
-        result = candidate;
+        const auto across = world::faceCrossProduct(area, edge);
+        std::array<std::array<Scalar, 3>, 2> values;
+        for (std::size_t side = 0; side < 2; ++side) {
+            for (std::size_t index = 0; index < 3; ++index) {
+                values[side][index] = world::faceDotProduct(across, world::faceDifference(point(side, index), origin));
+            }
+        }
+        if (!std::ranges::is_permutation(values[0], values[1])) {
+            continue;
+        }
+        const auto extremes = std::minmax_element(values[0].begin(), values[0].end());
+        const auto lower = *extremes.first, upper = *extremes.second;
+        if (upper == lower) {
+            continue;
+        }
+        SlidingTurn turn{axis, transverse};
+        for (std::size_t side = 0; side < 2; ++side) {
+            for (std::size_t index = 0; index < 3; ++index) {
+                turn.transverseFractions[side][corner(side, index)] =
+                    world::roundRationalToBinary64((values[side][index] - lower) / (upper - lower));
+            }
+        }
+        // Express the perpendicular width in the two edges of the first triangle.
+        const auto& rates = stage.mesh.velocities[surface.owners[0]];
+        const auto& reference = rates[corner(0, 0)];
+        const auto normalDifference = [&](std::size_t index) {
+            return computeDotProduct(subtractVectors(rates[corner(0, index)], reference), surface.normal);
+        };
+        const Scalar width = (upper - lower) / world::faceDotProduct(across, across);
+        const auto coefficient = [&](const world::ExactPosition& product) {
+            return world::roundRationalToBinary64(width * world::faceDotProduct(product, area) /
+                                                  world::faceDotProduct(area, area));
+        };
+        turn.normalSpeedDifference = normalDifference(1) * coefficient(world::faceCrossProduct(across, second)) +
+                                     normalDifference(2) * coefficient(world::faceCrossProduct(first, across));
+        if (std::abs(turn.normalSpeedDifference) <= uncertainty) {
+            continue;
+        }
+        bool valid = true;
+        for (std::size_t side = 0; side < 2; ++side) {
+            for (std::size_t index = 0; index < 3; ++index) {
+                const auto location = corner(side, index);
+                const auto relative = subtractVectors(stage.mesh.velocities[surface.owners[side]][location], reference);
+                const double offset =
+                    turn.transverseFractions[side][location] - turn.transverseFractions[0][corner(0, 0)];
+                if (std::abs(computeDotProduct(relative, surface.normal) - offset * turn.normalSpeedDifference) >
+                    uncertainty + variation) {
+                    valid = false;
+                }
+            }
+        }
+        if (valid) {
+            return turn;
+        }
     }
-    if (!result || std::abs(result->normalSpeedDifference) <= uncertainty ||
-        std::abs(computeDotProduct(slip, result->axis)) <= uncertainty) {
-        return std::nullopt;
-    }
-    return result;
+    return {};
 }
 } // namespace derivean::simulation::motion
