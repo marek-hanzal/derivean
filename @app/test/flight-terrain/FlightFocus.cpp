@@ -1,10 +1,14 @@
 #include "flight-terrain/FlightControls.hpp"
 #include "planet/fn/LocalTerrainRay.hpp"
 #include "planet/service/PlanetControl.hpp"
+#include "voxel-grid/fn/VoxelGrid.hpp"
+#include "voxel-material/fn/ProjectVoxelMaterial.hpp"
+#include "voxel-stream/schema/Frame.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <cmath>
 #include <cstdio>
 #include <numbers>
+#include <string_view>
 
 namespace derivean::application::test::flightTerrain {
 namespace {
@@ -14,6 +18,51 @@ void waitForPublication(auto ready) {
         require(SDL_GetTicks() < limit, "native focus publication timed out");
         SDL_Delay(1);
     }
+}
+
+void checkUnprovenStep(GraphicsDevice& graphics, const LocalTerrainFrame& frame, const Image& image) {
+    // At 5/16 the projected equatorial ray hits a different tetrahedron than either local contributor.
+    namespace grid = engine::voxelGrid;
+    const auto& view = *frame.flight;
+    const auto ray = checked(engine::camera::pixelRay(view, 1420, 20));
+    const auto reading = readLocalTerrainRay(frame, ray);
+    require(reading.collision.contact && !reading.selection.contact && reading.matter &&
+                !reading.matter->crossings.empty(),
+            "missing equatorial rejected step");
+    const auto index = reading.collision.contact->voxel;
+    const auto first = reading.matter->crossings.front().point;
+    bool found = false;
+    for (const auto& region : frame.terrain->regions) {
+        const auto& geometry = *region.product->geometry;
+        const auto* cell = grid::findVoxel(geometry, index);
+        if (!cell) {
+            continue;
+        }
+        const auto optical = checked(render::projectVoxelMaterial(geometry, *cell, *frame.terrain->source.material));
+        const auto volumes = grid::volumeContributions(geometry, *cell);
+        require(optical && volumes.size() == 2 &&
+                    std::ranges::none_of(volumes,
+                                         [&](const auto& source) {
+                                             return source.point == first;
+                                         }),
+                "a rejected step owns the source");
+        std::printf("[flight-terrain] nadir (1420,20) source %u optical %u occupied %u,%u\n", first,
+                    optical->sourcePoint, volumes[0].point, volumes[1].point);
+        found = true;
+    }
+    require(found, "missing equatorial native cell");
+    auto exterior = *frame.flightTerrain;
+    exterior.native.reset();
+    exterior.pages.clear();
+    const auto reference = renderImage(graphics, view, exterior, frame.lighting);
+    const auto column = view.viewport.leftPixels + 1420;
+    const auto row = view.viewport.topPixels + 20;
+    const auto expected = pixel(reference, column, row);
+    const auto visible = pixel(image, column, row);
+    std::printf("[flight-terrain] nadir (1420,20) S01 %d %d %d visible %d %d %d\n", expected[0], expected[1],
+                expected[2], visible[0], visible[1], visible[2]);
+    require(visible != Color{}, "empty nadir sample");
+    requireSameColor(visible, expected, 0, "nadir fallback is not the committed surface");
 }
 
 void sampleFocus(GraphicsDevice& graphics, const LocalTerrainFrame& frame, const char* name) {
@@ -78,6 +127,9 @@ void sampleFocus(GraphicsDevice& graphics, const LocalTerrainFrame& frame, const
     std::printf("[flight-terrain] focus %s | raw %u selected %u matched %u conflicts %u worst %.8f m | cold %.3f "
                 "repeat %.3f readback %.3f ms\n",
                 name, raw, selected, matched, conflicts, worst, cold, warm, elapsed);
+    if (std::string_view(name) == "nadir") {
+        checkUnprovenStep(graphics, frame, image);
+    }
     require(raw && matched == selected && !conflicts, "focus pick and GPU depth disagree");
 }
 } // namespace
