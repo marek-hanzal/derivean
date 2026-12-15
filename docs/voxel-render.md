@@ -263,9 +263,8 @@ entry or exit sense matches. An opposite crossing writes zero alpha
 and its actual depth. This blocks a later reentry through a rear step
 of the same source, even when the ray starts inside a voxel.
 [FlightResolve](../@render/shader/voxel-render/FlightResolve.frag.slang)
-copies only opaque winners over the current exterior after spatial
-sampling. All remaining pixels keep their same-frame color. The depth
-readback uses the same alpha condition.
+copies opaque winners over the current exterior before the selected
+coverage crops. The depth readback uses the same alpha condition.
 
 For each hit, require the selected optical point and the first S01
 point (or its one proven neighbouring point) to belong to the same
@@ -387,10 +386,10 @@ disabled isolates coverage and emission from this directional response.
 ### Spatial sampling of distant matter
 
 The [coverage planner](../@render/src/flight-coverage/fn/PlanFlightCoverage.hpp)
-selects rectangles in the drawable. Each must have complete exterior
-overlap and exclude native geometry. A page box overlapping a crop requires
-checking the actual faces inside that page. Unresolved intersections keep
-the full-resolution draw. The footprint of the last submitted image can
+selects at most one rectangle per 16 × 16 drawable cell. Every
+overlapping exterior buffer must fit the replay budget. The GPU already
+has the native wall depth and color, so the planner need not scan faces.
+The footprint of the last submitted image can
 request a fresh evaluation when matter moves. Preparing a target that is
 never submitted, even at a different resolution, leaves that footprint
 unchanged. A submitted map discards a pending flight proposal while retaining
@@ -406,12 +405,26 @@ the same depth coefficients, geometry, illumination and camera. Only
 the horizontal and vertical clip coordinates are remapped to the crop.
 Each drawable pixel receives four regularly spaced samples per axis at
 offsets 1/8, 3/8, 5/8 and 7/8. Reversed D32 orders all samples, including
-occluding matter. Store linear display light and a covered flag per
-sample. [ResolveFlightCoverage](../@render/shader/voxel-render/ResolveFlightCoverage.frag.slang)
-uses the original sky pixel decoded to linear light for uncovered samples
-and encodes the average once. This refines S01 terrain only. The sky retains
-its original sampling resolution, and collision queries still use the
-camera's centre ray.
+occluding matter. Store linear display light and signed coverage in RGBA16F.
+Zero denotes a miss. [FlightNativeCoverage](../@render/shader/voxel-render/FlightNativeCoverage.frag.slang)
+marks a hit positive only if it lies strictly ahead of the native depth
+and represents a distinct source. Two surfaces sharing a source or a
+proven direct coplanar edge count as one. A negative hit preserves the
+voxel step. Without a centre boundary only depth distinguishes the two
+surfaces.
+
+[ResolveFlightCoverage](../@render/shader/voxel-render/ResolveFlightCoverage.frag.slang)
+keeps all hits if there is no opaque native winner and fills misses from
+the original sky. With a winner it mixes positive hits with the wall color.
+Both background colors are decoded from UNORM before averaging in linear
+light. A wall with no foreground samples retains its exact RGB8. The wall
+depth and sky remain centre samples. Collision queries use that same ray.
+
+The [crossing checks](../@app/test/flight-terrain/FlightCrossing.cpp)
+project a 0.6 px strip across the sky and a wall at 8 m. At 4 m the
+strip starts between pixel centres, then moves by 0.25 px. At 12 m it
+stays behind a tilted wall. Side light distinguishes the smooth plane
+from the actual step. Both face encodings must give identical images.
 
 At 512 × 512 samples, RGBA16F and D32 use 3,145,728 bytes. A 128 × 128
 four-channel background copy adds 65,536 bytes. Count all 3,211,264 bytes
