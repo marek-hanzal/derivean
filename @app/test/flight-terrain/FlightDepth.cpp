@@ -136,6 +136,33 @@ std::vector<std::uint8_t> readCoverage(GraphicsDevice& graphics, const FlightVie
     return result;
 }
 
+std::size_t nativePixelCount(GraphicsDevice& graphics, const FlightView& view) {
+    const auto width = view.viewport.widthPixels;
+    const auto height = view.viewport.heightPixels;
+    const unsigned stride = ((width + 63) / 64) * 64;
+    const auto values = downloadTargets(graphics, std::array{graphics.voxelTerrainResources().flight().nativeDepth()},
+                                        width, height, 1);
+    std::size_t count = 0;
+    for (unsigned row = 0; row < height; ++row) {
+        const auto line = std::span(values).subspan(row * stride, width);
+        count += width - std::ranges::count(line, 0U);
+    }
+    return count;
+}
+
+double readNativeDistance(GraphicsDevice& graphics, const FlightView& view, unsigned column, unsigned row) {
+    const auto width = view.viewport.widthPixels;
+    const auto height = view.viewport.heightPixels;
+    const unsigned stride = ((width + 63) / 64) * 64;
+    const auto values = downloadTargets(graphics, std::array{graphics.voxelTerrainResources().flight().nativeDepth()},
+                                        width, height, 1);
+    const auto depth = std::bit_cast<float>(values[row * stride + column]);
+    return depth > 0
+               ? view.nearMeters * view.farMeters / (depth * (view.farMeters - view.nearMeters) + view.nearMeters) -
+                     view.nearMeters
+               : 0;
+}
+
 void measureDepth(GraphicsDevice& graphics, const FlightView& view, unsigned column, unsigned row) {
     readDepth(graphics, view, column, row);
 }
