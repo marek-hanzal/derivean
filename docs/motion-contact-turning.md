@@ -108,9 +108,15 @@ of section. They never qualify a physical contact.
 [SpinningSection](../@simulation/src/motion-contact/fn/SpinningSection.cpp)
 places the two samples at `t=h/2,h`, keeping the longitudinal motion and
 using the transverse mean rate at **each** corner. With transverse shear
-`s`, use the correction `2 t² s dₓ` to the transverse coordinate when
-`s q̇ (slip)ₓ n_z > 0`. It accounts for the variation in the transverse
-trace as a corner slides to a different longitudinal coordinate. The
+`s`, add `2 t² s (dₓ − uₓ)` to the transverse coordinate when
+`s q̇ (slip)ₓ n_z > 0`. Here `uₓ = Σ mᵢ dᵢₓ / Σ mᵢ` over the six face
+corners, each weighted by its owner's mass as in the plane intercept.
+With `eᵢ = dᵢₓ − uₓ` and apex compensation `−Σᵢ eᵢ`, this mean minimizes
+the [P1 mass norm](motion-contact-sliding.md#position-and-impulse)
+`Σₛ mₛ [Σᵢ eᵢ² + (Σᵢ eᵢ)²]` over the two faces, up to a common factor.
+Adding a common speed `U` to both bodies then leaves the shear unchanged.
+Using the absolute rate would add `2 t s U` m/s at each face corner and
+`−6 t s U` m/s at its owner's apex to preserve the element mean. The
 factor of two supplies a full-step shear displacement at the halfway
 sample. In the opposite direction the chord already opens. For two
 samples of a moving plane the signed vertical deviation of a chord from
