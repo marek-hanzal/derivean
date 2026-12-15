@@ -128,11 +128,9 @@ engine::camera::FlightView LocalTerrainControl::presentedFlight() {
     }
     // Always crop from the last covered projection so consecutive resizes do not accumulate a narrower view.
     auto view = *coveredFlight_;
-    // A newer physical image can cover the restored pose even if its job started before Tab.
-    // Speed belongs to the controls at this pose and changes none of the covered rays.
-    if (samePose(view, *flight_)) {
-        view.speedMetersPerSecond = flight_->speedMetersPerSecond;
-    }
+    // Speed belongs to the controls even while motion retains an earlier image.
+    // Taking it from the coverage job could restore a discarded wheel event on the next Tab.
+    view.speedMetersPerSecond = flight_->speedMetersPerSecond;
     if (view.viewport != flight_->viewport) {
         // Until the wider frustum has been selected, show only rays inside the retained coverage.
         const auto aspect = [](engine::camera::FlightViewport viewport) {

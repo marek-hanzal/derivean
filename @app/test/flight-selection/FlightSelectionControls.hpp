@@ -13,4 +13,5 @@ LocalTerrainControl::Frame submit(LocalTerrainControl& terrain, const LocalTerra
                                   SDL_Rect viewport, const engine::camera::FlightState& pose);
 nlohmann::json readScreen(const LocalTerrainFrame& frame, double horizontal, double vertical);
 void checkFlightSource();
+void checkFlightGrazing();
 } // namespace derivean::application::test

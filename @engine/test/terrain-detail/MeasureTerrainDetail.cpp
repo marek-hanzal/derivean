@@ -206,6 +206,15 @@ void measurePlanet() {
             tilted.tangentHalfVertical /= 2;
             std::printf("tilted 128 m zoom 2 | ");
             checkSurfaceAdmission(snapshot, tilted);
+            for (double pitch : {-1.4, -0.4}) {
+                const double height = pitch > -1 ? 56. : (viewport.heightPixels == 2168 ? 216. : 224.);
+                const auto position = world::addVectors(center, world::scaleVector(triangle.outward, height));
+                auto angled = checked(
+                    camera::projectFlight({position, right, triangle.outward, pitch}, source.revision, viewport));
+                angled.tangentHalfVertical /= pitch > -1 ? 2 : 1;
+                std::printf("tilted %.0f m pitch %.1f | ", height, pitch);
+                checkSurfaceAdmission(snapshot, angled);
+            }
         }
         if (viewport.heightPixels == 2168) {
             for (const double zoom : {1., 2.}) {
