@@ -16,13 +16,13 @@ using world::Vector3Double;
 
 std::optional<SlidingSurface> slidingSurface(const MotionStage& start, const ContactPatch& patch,
                                              std::span<const std::size_t> incidence) {
-    if (patch.rows.size() < 4) {
+    if (patch.rows.size() < 3) {
         return std::nullopt;
     }
     const auto& mesh = start.mesh;
     const auto& extents = start.matter->fields->extents;
     SlidingSurface surface{{patch.contact.firstPoint, patch.contact.secondPoint}, {}, {}};
-    double uncertainty = 0;
+    std::array<Vector3Double, 2> resolution{};
     for (std::size_t side = 0; side < 2; ++side) {
         const auto owner = surface.owners[side];
         if (incidence[owner] != 1 || std::ranges::any_of(mesh.neighbors[owner], [](auto other) {
@@ -37,7 +37,7 @@ std::optional<SlidingSurface> slidingSurface(const MotionStage& start, const Con
         }
         const auto index = static_cast<std::size_t>(opposite - loads.begin());
         surface.oppositeCorners[side] = index;
-        if (side == 0) {
+        if (side == 0 && patch.rows.size() > 3) {
             const auto corner = [&](std::size_t offset) {
                 return world::exactPlanePosition(extents[owner].cornersMeters[(index + offset) % 4]);
             };
@@ -47,16 +47,29 @@ std::optional<SlidingSurface> slidingSurface(const MotionStage& start, const Con
             surface.normal = scaleVector(world::unitFaceNormal(area),
                                          -world::faceDotProduct(area, world::faceDifference(corner(0), origin)).sign());
         }
-        const auto resolution = velocityResolution(extents[owner], mesh.velocities[owner]);
+        resolution[side] = velocityResolution(extents[owner], mesh.velocities[owner]);
+    }
+    const auto segment = patch.rows.size() == 3;
+    if (segment && !continueOpeningEdge(patch, surface, extents, mesh.velocities)) {
+        return std::nullopt;
+    }
+    double uncertainty = 0;
+    for (const auto& bound : resolution) {
         const auto normal = surface.normal;
         uncertainty +=
-            computeDotProduct(resolution, Vector3Double{std::abs(normal.coordinateX), std::abs(normal.coordinateY),
-                                                        std::abs(normal.coordinateZ)});
+            computeDotProduct(bound, Vector3Double{std::abs(normal.coordinateX), std::abs(normal.coordinateY),
+                                                   std::abs(normal.coordinateZ)});
     }
     Vector3Double slip{};
-    surface.opening = openingFace(patch, surface, mesh.velocities, uncertainty);
+    if (segment) {
+        if (std::abs(surface.opening->normalSpeedMetersPerSecond) <= uncertainty) {
+            return std::nullopt;
+        }
+    } else {
+        surface.opening = openingFace(patch, surface, mesh.velocities, uncertainty);
+    }
     for (const auto& row : patch.rows) {
-        if (!surface.opening && std::abs(normalRate(patch.contact, row, mesh.velocities)) > uncertainty) {
+        if ((segment || !surface.opening) && std::abs(normalRate(patch.contact, row, mesh.velocities)) > uncertainty) {
             return std::nullopt;
         }
         const auto reference = mesh.velocities[surface.owners.front()].front();
@@ -173,6 +186,9 @@ std::expected<std::vector<SlidingSurface>, MotionError> slidingSurfaces(const Mo
             unconstrained = std::move(*forces);
         }
         if (std::ranges::any_of(patch.rows, [&](const auto& row) {
+                if (surface->opening && row[surface->opening->side][surface->opening->corner] != Vector3Double{}) {
+                    return false;
+                }
                 return normalRate(patch.contact, row, unconstrained->accelerationMetersPerSecondSquared) < 0;
             })) {
             surfaces.push_back(*surface);
