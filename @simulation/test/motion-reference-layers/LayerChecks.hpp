@@ -1,6 +1,7 @@
 #pragma once
 
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "planet-motion/fn/MotionVelocities.hpp"
 #include "planet-motion/schema/MotionError.hpp"
 #include "planet-motion/schema/MotionResult.hpp"
 #include "spatial-index/fn/SpatialIndex.hpp"
@@ -79,12 +80,18 @@ struct Clearance {
 
 Clearance clearance(const world::MatterView& view);
 LayerPair measureLayers(const world::MaterialFields& fields);
-void checkContactBalance(const world::MatterView& start, const motion::MotionResult& result, double seconds);
+void checkContactBalance(const world::MatterView& start, const motion::MotionResult& result, double seconds,
+                         Vector3Double storageFirstMoment = {}, Vector3Double storageAngularMomentum = {});
 void checkClockRounding();
 void checkContactCrossings();
 void checkBoostContact();
 void checkRefinedImpact();
 void checkPressureWork();
+world::MatterView storeRotatingPair(const std::array<world::MaterialVolume, 2>& volumes,
+                                    const std::array<motion::CornerVectors, 2>& velocities, double massKilograms,
+                                    std::array<double, 2> internalJoules);
+void checkTriangularSupport(const world::MatterView& view, std::string_view name);
+void checkSlidingChords();
 void checkRotatingContact();
 void checkEndpointContacts();
 void checkSlidingContact();

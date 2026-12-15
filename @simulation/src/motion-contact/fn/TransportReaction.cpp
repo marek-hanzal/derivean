@@ -93,7 +93,7 @@ void separate(const MotionStage& start, const SlidingSurface& surface, double se
 // Impose zero net work of the frictionless reaction in the subspace of
 // tangent variations with zero mean on each owner. M acts there as m I/20.
 bool projectWork(const MotionStage& start, const MotionForces& freeForces, const SlidingSurface& surface,
-                 double seconds, std::span<const CornerVectors> velocities, std::span<CornerVectors> drift) {
+                 double seconds, const ContactConstraint& velocityChanges, std::span<CornerVectors> drift) {
     const auto& masses = start.gravity.mechanics.field->massesKilograms;
     double target = 0, mobility = 0;
     ContactConstraint direction{};
@@ -102,7 +102,7 @@ bool projectWork(const MotionStage& start, const MotionForces& freeForces, const
         Vector3Double total{}, changeTotal{}, meanTotal{}, freeTotal{};
         for (std::size_t corner = 0; corner < 4; ++corner) {
             const auto velocity = start.mesh.velocities[owner][corner];
-            const auto change = subtractVectors(velocities[owner][corner], velocity);
+            const auto change = velocityChanges[side][corner];
             const auto mean = addVectors(velocity, scaleVector(change, 0.5));
             const auto displacement = drift[owner][corner];
             const auto freeChange = scaleVector(freeForces.accelerationMetersPerSecondSquared[owner][corner], seconds);
@@ -146,6 +146,9 @@ std::expected<void, MotionError> transportReaction(const MotionStage& start, con
     const auto owners = surface.owners;
     std::array<double, 2> magnitude{};
     std::array<Weights, 2> weights{};
+    // The drift projection amplifies subtraction errors between large stored velocities.
+    // Carry the pressureKick increments and the arm correction directly into the work calculation.
+    ContactConstraint velocityChanges{};
     std::array<Vector3Double, 2> trace{};
     for (std::size_t side = 0; side < 2; ++side) {
         const auto owner = owners[side];
@@ -160,8 +163,10 @@ std::expected<void, MotionError> transportReaction(const MotionStage& start, con
         }
         // Recover the centre of pressure from M delta v. Its weights sum to one.
         for (std::size_t corner = 0; corner < 4; ++corner) {
-            const auto acceleration = subtractVectors(middle.forces.accelerationMetersPerSecondSquared[owner][corner],
-                                                      freeForces.accelerationMetersPerSecondSquared[owner][corner]);
+            const auto constrained = middle.forces.accelerationMetersPerSecondSquared[owner][corner];
+            velocityChanges[side][corner] = scaleVector(constrained, seconds);
+            const auto acceleration =
+                subtractVectors(constrained, freeForces.accelerationMetersPerSecondSquared[owner][corner]);
             const auto weight =
                 0.2 + sign * seconds * masses[owner] / (20 * magnitude[side]) * computeDotProduct(normal, acceleration);
             weights[side][corner] = weight;
@@ -188,6 +193,7 @@ std::expected<void, MotionError> transportReaction(const MotionStage& start, con
                 scaleVector(normal, (side == 0 ? -1 : 1) * change * 20 * magnitude[side] / masses[owner]);
             auto& final = finalVelocities[owner][corner];
             auto& average = averageVelocities[owner][corner];
+            velocityChanges[side][corner] = addVectors(velocityChanges[side][corner], correction);
             final = addVectors(final, correction);
             average = addVectors(average, scaleVector(correction, 0.5));
         }
@@ -197,7 +203,7 @@ std::expected<void, MotionError> transportReaction(const MotionStage& start, con
         }
     }
     separate(start, surface, seconds, averageVelocities);
-    if (!projectWork(start, freeForces, surface, seconds, finalVelocities, averageVelocities)) {
+    if (!projectWork(start, freeForces, surface, seconds, velocityChanges, averageVelocities)) {
         return std::unexpected(MotionError{
             .reason = "singular pressure work on a turning trace", .point = owners[0], .shorterStepMayHelp = true});
     }

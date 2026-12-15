@@ -1,12 +1,14 @@
 #include "planet-motion-stage/fn/PressureError.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "matter/fn/MaterialTotals.hpp"
 #include "world-time/fn/ExactSum.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <limits>
 #include <numeric>
-#include <utility>
+#include <tuple>
 
 namespace derivean::simulation::motion {
 namespace {
@@ -22,28 +24,90 @@ double volumeRate(const MotionStage& stage, std::size_t point) {
 
 // Estimate a return stroke before its work cancels the opposite stroke. Linear interpolation of
 // the endpoint volume rates gives a triangular area on either side of the zero.
-std::pair<double, double> reversalError(const MotionStage& start, const MotionStage& end, std::size_t point,
-                                        double seconds) {
+std::tuple<double, double, double> reversalError(const MotionStage& start, const MotionStage& end, std::size_t point,
+                                                 double seconds) {
     const double initial = volumeRate(start, point);
     const double final = volumeRate(end, point);
     if (!std::isfinite(initial) || !std::isfinite(final)) {
-        return {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
+        return {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(), 0};
     }
     if (initial == 0 || final == 0 || (initial < 0) == (final < 0)) {
         return {};
     }
     const auto& nearest = std::abs(initial) < std::abs(final) ? start : end;
     const double smaller = std::min(std::abs(initial), std::abs(final));
-    const auto stroke = [=](double rate) {
-        return 0.5 * seconds * rate * (rate / std::abs(final - initial));
-    };
+    const double difference = std::abs(final - initial);
+    const double excursion = 0.5 * seconds * smaller * (smaller / difference);
     const double volume = materialVolumeCubicMeters(nearest.matter->fields->extents[point]);
     const double speed = nearest.material.soundSpeedMetersPerSecond[point];
     const double density = nearest.gravity.mechanics.field->massesKilograms[point] / volume;
     const double pressure = nearest.material.states[point].pressurePascals;
     // At fixed entropy the fractional volume excursion changes pressure by about rho c² |dV|/V.
     const double sensitivity = pressure > 0 ? std::max(1.0, density * speed * speed / pressure) : 1;
-    return {sensitivity * (stroke(smaller) / volume), stroke(initial)};
+    const double fraction = std::abs(initial) / difference;
+    return {sensitivity * (excursion / volume), fraction, 0.5 * seconds * std::abs(initial) * fraction};
+}
+
+double projectedHalfSpacing(double normal, double coordinate) {
+    const double magnitude = std::abs(coordinate);
+    const double spacing = std::nextafter(magnitude, std::numeric_limits<double>::infinity()) - magnitude;
+    return std::abs(normal) * spacing / 12;
+}
+
+bool resolvesTurn(const MotionStage& start, const MotionStage& end, std::size_t point,
+                  const std::array<world::BoundaryPlane, 4>& planes, double seconds, double turnFraction) {
+    if (turnFraction == 0) {
+        return false;
+    }
+    const auto& initial = start.mesh.velocities[point];
+    const auto& final = end.mesh.velocities[point];
+    const auto& corners = start.matter->fields->extents[point].cornersMeters;
+    world::CompensatedSum initialRate, finalRate;
+    using world::Vector3Double;
+    for (const auto axis : {&Vector3Double::coordinateX, &Vector3Double::coordinateY, &Vector3Double::coordinateZ}) {
+        // A shear can cancel between corners with very different coordinate
+        // spacings. Form the entire axis rate before testing its resolution.
+        const auto axisRate = [&](const CornerVectors& velocities) {
+            world::CompensatedSum rate;
+            for (std::size_t corner = 1; corner < 4; ++corner) {
+                const double relative = velocities[corner].*axis - velocities.front().*axis;
+                accumulate(rate, (planes[corner].inward.*axis) * relative);
+            }
+            return combined(rate) / 6;
+        };
+        const double first = axisRate(initial);
+        const double last = axisRate(final);
+        if (first == 0 && last == 0) {
+            continue;
+        }
+        const auto visibleAt = [&](double fraction, double averageRate) {
+            const double time = seconds * fraction;
+            double resolution = 0;
+            for (std::size_t corner = 0; corner < 4; ++corner) {
+                const double before = initial[corner].*axis;
+                const double after = final[corner].*axis;
+                const double normal = planes[corner].inward.*axis;
+                if (normal == 0 || (before == 0 && after == 0)) {
+                    continue;
+                }
+                // Drift cancels in the rate but still has to be stored at every moving corner.
+                const double average = std::lerp(before, after, 0.5 * fraction);
+                const double coordinate = corners[corner].*axis + time * average;
+                resolution += projectedHalfSpacing(normal, coordinate);
+            }
+            return std::abs(time * averageRate) > resolution;
+        };
+        // A small early axis turn can precede a resolvable return stroke.
+        const bool turns = first != 0 && last != 0 && (first < 0) != (last < 0);
+        if ((turns && visibleAt(first / (first - last), first * 0.5)) ||
+            visibleAt(turnFraction, std::lerp(first, last, 0.5 * turnFraction))) {
+            accumulate(initialRate, first);
+            accumulate(finalRate, last);
+        }
+    }
+    const double before = combined(initialRate);
+    const double after = combined(finalRate);
+    return before != 0 && after != 0 && (before < 0) != (after < 0);
 }
 
 double tripleProduct(world::Vector3Double first, world::Vector3Double second, world::Vector3Double third) {
@@ -92,12 +156,8 @@ std::expected<double, MotionError> pressureError(const MotionStage& start, const
     const auto firstPlanes = work == 0 ? volumePlanes(volume) : planes;
     const auto lastPlanes = work == 0 ? volumePlanes(nextVolume) : planes;
     constexpr double infinity = std::numeric_limits<double>::infinity();
-    const auto [reversal, firstStroke] = reversalError(start, end, point, seconds);
-    bool turningAxis = false;
-    bool resolvedAxis = false;
     CornerVectors increments{};
     double resolution = 0;
-    double turnResolution = infinity;
     for (const auto axis : {&Vector3Double::coordinateX, &Vector3Double::coordinateY, &Vector3Double::coordinateZ}) {
         // Subtract the common displacement before rounding its small differences. TwoSum
         // retains the low part even when the translation carries corners through zero.
@@ -116,17 +176,7 @@ std::expected<double, MotionError> pressureError(const MotionStage& start, const
             if (normal == 0 || (shift == 0 && initial == 0 && final == 0)) {
                 continue;
             }
-            const double magnitude = std::abs(endpoint);
-            const double projected = normal * (std::nextafter(magnitude, infinity) - magnitude) / 12;
-            resolution += projected;
-            turnResolution = std::min(turnResolution, projected);
-            if (firstStroke > 0 && initial != 0 && final != 0 && (initial < 0) != (final < 0)) {
-                // Round the first stroke on this axis at its own starting coordinate. A much
-                // finer spacing on a uniformly moving axis says nothing about this reversal.
-                turningAxis = true;
-                const double stroke = 0.5 * seconds * initial * (initial / (initial - final));
-                resolvedAxis = resolvedAxis || origin + stroke != origin;
-            }
+            resolution += projectedHalfSpacing(normal, endpoint);
         }
     }
     double swept = 0;
@@ -140,6 +190,10 @@ std::expected<double, MotionError> pressureError(const MotionStage& start, const
         !std::isfinite(pressure * resolution)) {
         return infinity;
     }
+    const auto [reversal, turnFraction, firstExcursion] = reversalError(start, end, point, seconds);
+    if (!std::isfinite(turnFraction)) {
+        return infinity;
+    }
     const double error = std::abs(change - swept);
     const double initialPressure = start.material.states[point].pressurePascals;
     const double finalPressure = end.material.states[point].pressurePascals;
@@ -150,11 +204,10 @@ std::expected<double, MotionError> pressureError(const MotionStage& start, const
         return std::max(reversal, error / materialVolumeCubicMeters(volume));
     }
     if (work == 0) {
-        // The determinant sum divided by six and the sum of projected spacings can round
-        // to adjacent values. At that boundary verify the entire stored translation.
+        // A common displacement known at every corner proves the exact motion directly.
+        // Its rounded determinant and the sum of projected spacings need not round alike.
         const double measured = std::max(std::abs(change), std::abs(swept));
-        if (measured <= resolution ||
-            (measured == std::nextafter(resolution, infinity) && uniformTranslation(start, end, point, seconds))) {
+        if (measured <= resolution || uniformTranslation(start, end, point, seconds)) {
             return reversal;
         }
         return infinity;
@@ -163,9 +216,10 @@ std::expected<double, MotionError> pressureError(const MotionStage& start, const
     const bool unresolved = std::abs(change) <= resolution || std::abs(work) <= pressure * resolution;
     const bool inaccurate = unresolved && discrepancy > maximumRelativeError * std::abs(geometricWork);
     if (change == 0 || (change < 0) != (work > 0) || inaccurate) {
-        // A volume reversal can also arise from opposing monotone displacements.
-        const bool retry = turningAxis ? resolvedAxis : firstStroke > turnResolution;
-        if (!retry && std::abs(change) <= resolution && std::abs(work) <= pressure * resolution) {
+        // An axis may return to its initial position at the volume turn.
+        // Test the whole first excursion before filtering individual axes.
+        if (std::abs(change) <= resolution && std::abs(work) <= pressure * resolution && firstExcursion <= resolution &&
+            !resolvesTurn(start, end, point, planes, seconds, turnFraction)) {
             return std::unexpected(MotionError{
                 .reason =
                     std::format("Pressure work {} J conflicts with volume change {} m^3 at {} Pa below coordinate "

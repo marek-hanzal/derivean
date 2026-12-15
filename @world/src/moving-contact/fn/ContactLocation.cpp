@@ -200,8 +200,9 @@ ContactPolygon sharedFeature(ContactPolygon first, ContactPolygon second) {
 }
 } // namespace
 
-std::optional<ContactInstant> contactLocation(const CornerPaths& paths, const AxisProjection& projection, int direction,
-                                              double lower, const boost::multiprecision::cpp_rational& upper) {
+std::optional<std::pair<ContactInstant, Edge>> contactLocation(const CornerPaths& paths,
+                                                               const AxisProjection& projection, int direction,
+                                                               double lower, const Fraction& upper) {
     const auto start = rationalCoordinate(lower);
     const auto crossing = firstCrossing(paths, projection, direction, start, upper);
     if (!crossing) {
@@ -243,7 +244,7 @@ std::optional<ContactInstant> contactLocation(const CornerPaths& paths, const Ax
                                 unit.coordinateZ * direction};
     const double rounded = roundRationalToBinary64(time);
     const double bound = time == rationalCoordinate(rounded) ? rounded : lower;
-    return ContactInstant{bound, center, std::move(polygon), outward, time, offset};
+    return std::pair{ContactInstant{bound, center, std::move(polygon), outward, time, offset}, witness};
 }
 
 } // namespace derivean::world::moving
