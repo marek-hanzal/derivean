@@ -180,6 +180,23 @@ nlohmann::json describePlanetState(const McpTools& tools) {
         if (const auto local = tools.planet.localTerrain()) {
             data["localTerrain"] = describeLocalTerrain(*local);
         }
+        if (const auto& flight = tools.planet.surfaceFlight()) {
+            auto& receipt = data["surfaceFlight"];
+            receipt = describeBoundary(flight->target.revision);
+            receipt["requestNumber"] = std::to_string(flight->requestNumber);
+            receipt["frameNumber"] = std::to_string(flight->frameNumber);
+            receipt["originMeters"] = coordinates(flight->ray.originMeters);
+            receipt["direction"] = coordinates(flight->ray.direction);
+            receipt["positionMeters"] = coordinates(flight->target.crossing.positionMeters);
+            receipt["eyeMeters"] = coordinates(flight->target.flight.eyeMeters);
+            receipt["phase"] = flight->arrival         ? "prepared"
+                               : flight->source        ? "pending"
+                               : flight->error.empty() ? "presented"
+                                                       : "rejected";
+            if (!flight->error.empty()) {
+                receipt["error"] = flight->error;
+            }
+        }
         const auto* frame = tools.planet.presented();
         if (frame && frame->status.runIdentity == status.runIdentity && frame->status.snapshot) {
             data["presented"] = describePlanetFrame(*frame, tools.planet.presentedFrameNumber());

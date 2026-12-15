@@ -1,4 +1,4 @@
-// 254 lines. Keep timeline, viewport and inspector updates together so a view change uses one submitted frame.
+// 267 lines. Keep timeline, viewport and inspector updates together so a view change uses one submitted frame.
 #include "planet/service/PlanetControl.hpp"
 #include "ui/map/fn/MapPresentation.hpp"
 #include "ui/map/fn/ReleasePointer.hpp"
@@ -78,7 +78,7 @@ void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame) {
     label(document, "hint",
           !time ? "Preparing the first complete state"
           : frame.localTerrain && frame.localTerrain->flight
-              ? "WASD  Fly   /   E Q  Rise or descend   /   Hold right to look   /   Tab  Map"
+              ? "WASD  Fly   /   E Q  Rise or descend   /   Right  Look   /   Shift + click  Fly to target"
           : frame.localTerrain   ? "Tab  Map   /   Shift + drag to pan"
           : frame.mapObserver    ? "Tab  Return   /   Click to inspect"
           : frame.view.selection ? "F  Fly   /   V  Local terrain   /   Click to inspect"
@@ -89,7 +89,8 @@ void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame) {
 
 void DiagnosticHud::updateLayout() {
     auto& document = *document_;
-    const auto viewport = planetViewport();
+    const auto viewport = ui::planetViewport(viewportWidthPixels_, viewportHeightPixels_, displayDensityScale_,
+                                             inspectorVisible_ || helpVisible_);
     const float width = static_cast<float>(viewportWidthPixels_) / displayDensityScale_;
     document.SetClass("narrow", width < 768);
     document.SetClass("compact", viewportHeightPixels_ / displayDensityScale_ < 610);
@@ -133,6 +134,8 @@ void DiagnosticHud::updateLayout() {
     element(document, "help").SetClass("chosen", helpVisible_);
     label(document, "inspect", globeAvailable_ ? "Inspector   [I]" : "System   [I]");
     if (!globeAvailable_) {
+        show(document, "crosshair", false);
+        show(document, "flyHere", false);
         show(document, "legend", false);
         show(document, "mapOverlay", false);
     }
@@ -170,6 +173,10 @@ void DiagnosticHud::showHelp(bool visible) {
 
 void DiagnosticHud::updateFeedback() {
     std::string message = feedback_;
+    if (planet_ && message.empty() && planet_->surfaceFlight()) {
+        const auto& flight = *planet_->surfaceFlight();
+        message = flight.source && !flight.arrival ? "Preparing destination…" : flight.error;
+    }
     if (!calculationError_.empty() && calculationError_ != feedback_) {
         if (!message.empty()) {
             message += "  ·  ";
@@ -196,13 +203,19 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
     }
     const bool available = status.snapshot != nullptr;
     // The form and guide cover the inspector without changing its requested state.
-    const bool requested = planet_ ? planet_->inspectorVisible() : frame.inspectorVisible;
+    const bool requested = planet_ && helpVisible_ ? planet_->inspectorVisible() : frame.inspectorVisible;
     const bool localTerrain = available && frame.localTerrain != nullptr;
     // A new local XYZ starts a separate map visit even if the run and original section stay the same.
     if (runChanged || (!localTerrain && !frame.mapObserver) ||
         (localTerrain && depthVisit_ != frame.localTerrain->selectionIdentity)) {
         inactiveDepth_.clear();
+        mapDepthActive_ = false;
         depthVisit_ = localTerrain ? std::optional{frame.localTerrain->selectionIdentity} : std::nullopt;
+    }
+    if (frame.mapObserver.has_value() != mapDepthActive_) {
+        auto& depth = field(*document_, "depth");
+        depth.SetValue(std::exchange(inactiveDepth_, depth.GetValue()));
+        mapDepthActive_ = frame.mapObserver.has_value();
     }
     if (localTerrainVisible_ != localTerrain || runChanged) {
         releasePointer(*context_);

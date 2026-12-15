@@ -43,6 +43,7 @@ bool PlanetControl::mapActive() const {
 }
 
 PlanetControl::Result PlanetControl::toggleMap() {
+    surfaceFlight_.reset();
     if (mapActive()) {
         map_.observer.reset();
     } else {

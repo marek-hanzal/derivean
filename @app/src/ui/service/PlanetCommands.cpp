@@ -150,6 +150,12 @@ void DiagnosticHud::activate(const std::string& action) {
                 label(*document_, "validation", started.error());
             }
         }
+    } else if (action == "flyHere" || action == "flyToCrosshair") {
+        if (planet_ && !helpVisible_ && planet_->mapActive() == (action == "flyHere")) {
+            const auto result = planet_->requestSurfaceFlight();
+            feedback_ = result ? "" : result.error();
+            updateFeedback();
+        }
     } else if (action == "localTerrain" || action == "toggleMap") {
         if (!planet_ || helpVisible_) {
             return;
@@ -162,8 +168,6 @@ void DiagnosticHud::activate(const std::string& action) {
                     inspectorVisible_ = planet_->inspectorVisible();
                     updateLayout();
                 }
-                auto& depth = field(*document_, "depth");
-                depth.SetValue(std::exchange(inactiveDepth_, depth.GetValue()));
             }
             feedback_ = result ? "" : result.error();
         } else if (planet_->localTerrainActive()) {

@@ -1,8 +1,8 @@
 #include "mcp/fn/DescribeLocalTerrain.hpp"
 #include "camera/schema/FlightView.hpp"
 #include "mcp/fn/DescribeReading.hpp"
-#include "mcp/fn/LocalTerrainTools.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
+#include "planet/fn/LocalTerrainRay.hpp"
 #include "voxel-grid/constant/VoxelScale.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
 #include "voxel-stream/schema/Frame.hpp"
@@ -74,18 +74,6 @@ json describeRegions(const engine::voxelStream::Frame& terrain) {
             {"completeMilliseconds", metrics.completeMilliseconds}};
 }
 } // namespace
-
-bool hasFlightImage(const LocalTerrainFrame& local) {
-    // Exterior coverage can be complete beyond the reach of all native voxel and collision products.
-    if (!local.flight || !local.flightTerrain || !local.snapshot || local.projection) {
-        return false;
-    }
-    const auto& revision = local.flight->revision;
-    return revision == engine::planetRun::describeRevision(*local.snapshot) &&
-           revision == local.flightTerrain->revision && local.flightTerrain->native == local.appearance &&
-           static_cast<bool>(local.terrain) == static_cast<bool>(local.appearance) &&
-           (!local.terrain || revision == local.terrain->source.revision);
-}
 
 nlohmann::json describeLocalTerrain(const LocalTerrainFrame& local) {
     json data{{"phase", phaseName(local.phase)},

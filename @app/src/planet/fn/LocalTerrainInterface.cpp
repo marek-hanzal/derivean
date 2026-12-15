@@ -81,6 +81,15 @@ bool ownsPoint(const render::VoxelTerrain& terrain, std::uint32_t slot, std::uin
 }
 } // namespace
 
+bool showsFlightSurface(const render::FlightTerrain& terrain, const Ray& ray, const world::SurfaceCrossing& first) {
+    // An older coverage set can still be on screen after a turn. Require the picked entry in that set.
+    return std::ranges::any_of(terrain.regions, [&](const auto& region) {
+        return std::ranges::any_of(region->source->triangles, [&](const auto& triangle) {
+            return triangle.point == first.point && containsCrossing(triangle, ray, first.entering);
+        });
+    });
+}
+
 bool ownsFlightInterface(const render::FlightTerrain& terrain, const Ray& ray,
                          const engine::voxelCollision::CollisionContact& contact, const world::SurfaceCrossing& first) {
     if (!terrain.native) {

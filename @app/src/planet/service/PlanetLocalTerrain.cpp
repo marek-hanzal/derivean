@@ -47,6 +47,7 @@ PlanetControl::Result PlanetControl::enterLocalTerrain(std::optional<world::Vect
     if (auto entered = localTerrain_.enter(*camera, viewport(), view_.daylight); !entered) {
         return entered;
     }
+    surfaceFlight_.reset();
     flight_.reset();
     map_ = {};
     prepared_.reset();
@@ -57,6 +58,7 @@ PlanetControl::Result PlanetControl::enterLocalTerrain(std::optional<world::Vect
 
 void PlanetControl::leaveLocalTerrain() {
     if (localTerrainActive()) {
+        surfaceFlight_.reset();
         flight_.reset();
         map_ = {};
         localTerrain_.leave();
@@ -115,6 +117,7 @@ PlanetControl::Result PlanetControl::setLocalTerrainDaylight(bool daylight) {
     if (!localTerrainActive()) {
         return std::unexpected("Open the local terrain view first.");
     }
+    rejectSurfaceFlight("The flight lighting changed.");
     localTerrain_.setDaylight(daylight);
     pumpLocalTerrain();
     return {};
@@ -159,7 +162,7 @@ PlanetControl::Result PlanetControl::pickLocalTerrainRay(const std::shared_ptr<c
 }
 
 void PlanetControl::pumpLocalTerrain() {
-    if (localTerrainActive()) {
+    if (localTerrainActive() || (surfaceFlight_ && surfaceFlight_->source)) {
         updateLocalTerrain(read().snapshot);
     } else {
         localTerrain_.finishAppearance();
@@ -167,6 +170,9 @@ void PlanetControl::pumpLocalTerrain() {
 }
 
 void PlanetControl::updateLocalTerrain(const std::shared_ptr<const engine::planetRun::Snapshot>& snapshot) {
+    if (surfaceFlight_ && surfaceFlight_->source && prepareSurfaceFlight(snapshot)) {
+        return;
+    }
     if (snapshot && localTerrainActive()) {
         localTerrain_.update(snapshot, viewport(), flight_);
     } else {
@@ -175,6 +181,9 @@ void PlanetControl::updateLocalTerrain(const std::shared_ptr<const engine::plane
 }
 
 std::shared_ptr<const LocalTerrainFrame> PlanetControl::localTerrain() const {
+    if (surfaceFlight_ && surfaceFlight_->source) {
+        return surfaceFlight_->source->localTerrain;
+    }
     auto local = mapActive() ? nullptr : completedFrame(localTerrain_, prepared_);
     const auto& picked = localTerrain_.pendingFlightPick();
     if (local && picked && presented() && local->terrain != picked->terrain) {

@@ -9,6 +9,17 @@
 #include <numbers>
 
 namespace derivean::application::test {
+void shift(const Player& player, bool down) {
+    SDL_Event event{};
+    event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+    event.key.windowID = player.window;
+    event.key.key = SDLK_LSHIFT;
+    event.key.scancode = SDL_SCANCODE_LSHIFT;
+    event.key.mod = down ? SDL_KMOD_LSHIFT : SDL_KMOD_NONE;
+    event.key.down = down;
+    player.dispatch(event);
+}
+
 namespace {
 engine::camera::FlightView flightView(const Player& player) {
     const auto deadline = SDL_GetTicks() + 30'000;
@@ -54,17 +65,6 @@ void capturePointer(const Player& player, const engine::camera::FlightView& view
     player.desktop.handleEvent(event);
     require(SDL_GetWindowRelativeMouseMode(SDL_GetWindowFromID(player.window)),
             "Right button did not capture the flight pointer");
-}
-
-void shift(const Player& player, bool down) {
-    SDL_Event event{};
-    event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
-    event.key.windowID = player.window;
-    event.key.key = SDLK_LSHIFT;
-    event.key.scancode = SDL_SCANCODE_LSHIFT;
-    event.key.mod = down ? SDL_KMOD_LSHIFT : SDL_KMOD_NONE;
-    event.key.down = down;
-    player.desktop.handleEvent(event);
 }
 
 void relativeLook(const Player& player) {

@@ -90,6 +90,7 @@ engine::planetRun::Status PlanetControl::read() const {
 
 void PlanetControl::resetView(std::uint64_t runIdentity) {
     viewRunIdentity_ = runIdentity;
+    surfaceFlight_.reset();
     flight_.reset();
     localTerrain_.reset();
     if (mapActive()) {
@@ -109,6 +110,7 @@ engine::planetView::View PlanetControl::view() const {
 
 void PlanetControl::showInspector(bool visible) {
     if (inspectorVisible_ != visible) {
+        rejectSurfaceFlight("The flight viewport changed.");
         inspectorVisible_ = visible;
         prepared_.reset();
     }

@@ -216,6 +216,7 @@ bool verifyPlanetDesktop(render::device::GraphicsDevice& graphics, const input::
     try {
         checkFlightPublication();
         checkFlightSubmission();
+        withDesktopPlayer(graphics, events, checkSurfaceFlight);
         withDesktopPlayer(graphics, events, checkStorageWithoutPlanet);
         withDesktopPlayer(graphics, events, verifyDesktopZeroAmplitude);
         withDesktopPlayer(graphics, events, verifyPlanetBoundaries);

@@ -124,10 +124,12 @@ json definitions() {
             "Orbit by horizontal and vertical radians, magnify by zoomFactor, or pan right and up in meters. "
             "Use flight true to fly from the selected surface, false to return. In flight, turn right and up with "
             "lookRadians, adjust speed by speedDoublings, or give signed forward, right and outward flySeconds. "
+            "Use flyToSurface with the submitted crosshair or map selection. "
             "Use screen to select a site, or daylight to change direct sunlight.",
             {{"enabled", boolean},
              {"positionMeters", position},
              {"flight", boolean},
+             {"flyToSurface", {{"type", "string"}, {"enum", {"crosshair", "map"}}}},
              {"lookRadians", pair},
              {"speedDoublings", number},
              {"flySeconds", {{"type", "array"}, {"items", number}, {"minItems", 3}, {"maxItems", 3}}},

@@ -142,7 +142,7 @@ target("derivean-flight-selection-tests")
     set_default(false)
     set_warnings("all", "extra")
     add_files("test/flight-selection/**.cpp", "src/planet/fn/LocalTerrain*.cpp", "src/planet/service/**.cpp",
-        "src/planet/fn/PlanetSlot.cpp", "src/ui/service/PlanetViewport.cpp",
+        "src/planet/fn/PlanetSlot.cpp", "src/planet/map/fn/MapSurfaceTarget.cpp", "src/ui/service/PlanetViewport.cpp",
         "src/mcp/fn/DescribeLocalTerrain*.cpp", "src/mcp/fn/DescribeReading.cpp", "src/mcp/fn/DescribeVoxel.cpp",
         "src/mcp/fn/DescribePlanetDiagnostics.cpp", "src/mcp/fn/DescribePlanetMotion.cpp",
         "src/mcp/fn/DescribePlanetBoundary.cpp")

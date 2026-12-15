@@ -119,6 +119,7 @@ void PlanetControl::resizeViewport(std::uint32_t widthPixels, std::uint32_t heig
                                    bool helpVisible) {
     if (widthPixels_ != widthPixels || heightPixels_ != heightPixels || pixelDensity_ != pixelDensity ||
         helpVisible_ != helpVisible) {
+        rejectSurfaceFlight("The flight viewport changed.");
         widthPixels_ = widthPixels;
         heightPixels_ = heightPixels;
         pixelDensity_ = pixelDensity;
@@ -182,6 +183,7 @@ PlanetControl::Result PlanetControl::setView(engine::planetView::View view,
     if (selection && (*frame)->selection && !hasOrigin(*selection)) {
         rememberSelection(*selection, *(*frame)->selection, runIdentity);
     }
+    rejectSurfaceFlight("The map selection changed.");
     view_ = (*frame)->view;
     prepared_ = std::move(*frame);
     return {};
@@ -207,7 +209,8 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare() {
     // A pick may report the preceding submitted image to its caller. The next draw always
     // uses the current camera and the latest complete geometry.
     localTerrain_.discardFlightPick();
-    const auto local = localTerrain();
+    const auto arrival = surfaceFlight_ ? surfaceFlight_->arrival : nullptr;
+    const auto local = arrival ? arrival : localTerrain();
     if (local) {
         status.run.snapshot = local->snapshot;
     }
@@ -216,31 +219,15 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare() {
         return prepared_;
     }
     const auto* previous = prepared_ ? prepared_.get() : submitted_.get();
+    const bool leavingMap = arrival && mapActive();
     auto frame =
-        buildFrame(std::move(status), view_, viewport(), pixelDensity_, inspectorVisible_ && !helpVisible_, previous,
-                   map_.observer, fitDrawable(local, widthPixels_, heightPixels_), localTerrain_.camera());
+        buildFrame(std::move(status), leavingMap ? *map_.inactiveView : view_, arrival ? arrivalViewport() : viewport(),
+                   pixelDensity_, leavingMap ? map_.inactiveInspectorVisible : inspectorVisible_ && !helpVisible_,
+                   previous, leavingMap ? std::nullopt : map_.observer, fitDrawable(local, widthPixels_, heightPixels_),
+                   localTerrain_.camera());
     if (frame) {
         prepared_ = *frame;
     }
     return frame;
-}
-
-std::optional<std::uint64_t> PlanetControl::publish(Frame frame, bool visible) {
-    if (!frame || frame != prepared_) {
-        return std::nullopt;
-    }
-    localTerrain_.discardFlightPick();
-    map_.returningCamera.reset();
-    submitted_ = std::move(frame);
-    planetVisible_ = visible;
-    return ++submittedFrameNumber_;
-}
-
-const PlanetFrame* PlanetControl::presented() const {
-    return planetVisible_ ? submitted_.get() : nullptr;
-}
-
-std::optional<std::uint64_t> PlanetControl::presentedFrameNumber() const {
-    return presented() ? std::optional{submittedFrameNumber_} : std::nullopt;
 }
 } // namespace derivean::application

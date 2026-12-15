@@ -23,6 +23,7 @@
             <div id="status">No planet available</div>
             <div id="reason" class="note"></div>
         </div>
+        <div id="crosshair"><div id="horizontalSight"></div><div id="verticalSight"></div></div>
         <div id="mapOverlay">
             <div id="observer"><div id="observerRing"></div><div id="heading"></div></div>
             <div id="mapStatus" class="caption"></div>
@@ -32,6 +33,7 @@
             <button id="resetView" class="quiet">Reset</button>
             <button id="daylight" class="quiet">Daylight</button>
             <button id="localTerrain" class="quiet">Local terrain [V]</button>
+            <button id="flyHere" class="primary">Fly here</button>
         </div>
         <div id="legend">
             <div id="legendTitle" class="caption"></div>
@@ -186,6 +188,8 @@
         </div>
         <div class="group">
             <div class="split"><div>Local terrain</div><span>V</span></div>
+            <div class="split"><div>Fly from selected site</div><span>F</span></div>
+            <div class="split"><div>Fly to crosshair</div><span>Shift + Left click</span></div>
             <div class="split"><div>Open map / return</div><span>Tab</span></div>
             <div class="note">The turquoise ring shows your location. Its arrow shows your heading. The white ring marks the inspected site. Selecting a site leaves your camera in place.</div>
             <div class="split"><div>Pan local terrain</div><span>Shift + Drag / Arrows</span></div>
