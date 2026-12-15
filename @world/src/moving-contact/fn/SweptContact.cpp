@@ -36,10 +36,8 @@ int separation(const AxisProjection& projection, Portion portion, bool strict) {
     int direction = 0;
     for (const auto& entry : projection.distances) {
         const auto& values = entry.second;
-        int sign = values.front().sign();
-        if (portion == Portion::end) {
-            sign = values.back().sign();
-        } else if (portion == Portion::afterEnd) {
+        int sign = (portion == Portion::end ? values.back() : values.front()).sign();
+        if (portion == Portion::afterEnd) {
             // At 1 + h the first nonzero term has the sign of the last nonzero ordinate
             // multiplied by (−1) to the power of its distance from the end.
             sign = 0;
@@ -81,35 +79,50 @@ bool separated(const Projections& projections, Portion portion, bool strict) {
     });
 }
 
-SearchResult locate(const CornerPaths& paths, const Projections& projections, double lower, double upper) {
-    const bool separatedAtStart = separated(projections, Portion::start, true);
+SearchResult locate(const CornerPaths& paths, const Projections& projections, double time) {
     for (const auto& projection : projections) {
-        const int direction = separation(projection, Portion::start, separatedAtStart);
-        if (direction == 0) {
-            continue;
-        }
-        // A weak separator can expire at the lower bound while another axis still separates the interiors.
-        // Strict separation persists locally by continuity. An instantaneous query only needs the bound.
-        if (lower < upper && !separatedAtStart && separation(projection, Portion::afterStart, false) != direction) {
-            continue;
-        }
-        if (auto contact = contactLocation(paths, projection, direction, lower, rationalCoordinate(upper))) {
-            return contact;
+        const int direction = separation(projection, Portion::start, false);
+        if (direction != 0) {
+            if (auto hit = contactLocation(paths, projection, direction, time, rationalCoordinate(time))) {
+                return hit;
+            }
         }
     }
     return std::unexpected("could not resolve a common contact feature");
 }
 
+Projections restrictTo(Projections prefix, const boost::multiprecision::cpp_rational& end) {
+    for (auto& projection : prefix) {
+        for (auto& distance : projection.distances) {
+            distance.second = prefixInterval(distance.second, end);
+        }
+    }
+    return prefix;
+}
+
 SearchResult bracketedContact(const CornerPaths& paths, const Projections& projections, double lower, double upper,
                               bool strict) {
-    if (!separated(projections, Portion::end, strict)) {
-        return locate(paths, projections, lower, upper);
-    }
-    // A grazing instant can lie strictly between adjacent binary64 times.
+    const bool separatedAtEnd = separated(projections, Portion::end, strict);
+    const auto start = rationalCoordinate(lower), finish = rationalCoordinate(upper);
     for (std::size_t index = 0; index < projections.size(); ++index) {
         const auto& axis = projections[index];
-        const int direction = separation(axis, Portion::start, strict);
+        const int direction = separation(axis, Portion::afterStart, strict);
         if (direction == 0) {
+            continue;
+        }
+        auto hit = contactLocation(paths, axis, direction, lower, finish);
+        if (hit && !strict && hit->secondOffsetMeters == ExactPosition{}) {
+            // A shared site can persist after this axis expires. Prove separation up to the
+            // closing root and loss of every separating axis immediately to its right.
+            const auto prefix = restrictTo(projections, (hit->sampleFraction - start) / (finish - start));
+            if (separation(prefix[index], Portion::throughout, false) != 0 &&
+                !separated(prefix, Portion::afterEnd, false)) {
+                return hit;
+            }
+        } else if (hit && !separatedAtEnd) {
+            return hit;
+        }
+        if (!separatedAtEnd) {
             continue;
         }
         for (const auto& entry : axis.distances) {
@@ -117,12 +130,7 @@ SearchResult bracketedContact(const CornerPaths& paths, const Projections& proje
             if (!local || *local <= 0 || *local >= 1 || prefixInterval(entry.second, *local).back() != 0) {
                 continue;
             }
-            auto prefix = projections;
-            for (auto& projection : prefix) {
-                for (auto& distance : projection.distances) {
-                    distance.second = prefixInterval(distance.second, *local);
-                }
-            }
+            const auto prefix = restrictTo(projections, *local);
             if (separation(prefix[index], Portion::throughout, false) == 0) {
                 continue;
             }
@@ -139,9 +147,7 @@ SearchResult bracketedContact(const CornerPaths& paths, const Projections& proje
                     return std::nullopt;
                 }
             } else if (!separated(prefix, Portion::end, true)) {
-                const auto start = rationalCoordinate(lower);
-                auto event = contactLocation(paths, prefix[index], direction, lower,
-                                             start + (rationalCoordinate(upper) - start) * *local);
+                auto event = contactLocation(paths, prefix[index], direction, lower, start + (finish - start) * *local);
                 if (event && event->secondOffsetMeters == ExactPosition{}) {
                     return event;
                 }
@@ -163,7 +169,7 @@ SearchResult search(const CornerPaths& paths, Projections root, bool strict) {
             continue;
         }
         if (!separated(projections, Portion::afterStart, false)) {
-            return locate(paths, projections, lower, lower);
+            return locate(paths, projections, lower);
         }
         const double middle = std::midpoint(lower, upper);
         if (middle == lower || middle == upper) {
@@ -212,7 +218,7 @@ std::expected<std::optional<ContactInstant>, std::string> sweptContact(const Cor
     for (auto& path : endpoint) {
         path.front() = path.back();
     }
-    return locate(endpoint, distances(endpoint), 1, 1);
+    return locate(endpoint, distances(endpoint), 1);
 }
 
 bool closesImmediately(const MaterialVolume& first, const MaterialVolume& second,
@@ -238,7 +244,7 @@ std::optional<ContactInstant> touchingFeature(const MaterialVolume& first, const
     if (separated(projections, Portion::start, true)) {
         return std::nullopt;
     }
-    auto result = locate(paths, projections, 0, 0);
+    auto result = locate(paths, projections, 0);
     return result ? std::move(*result) : std::nullopt;
 }
 } // namespace derivean::world::moving
