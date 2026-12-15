@@ -1,7 +1,9 @@
 #include "flight-terrain/FlightControls.hpp"
+#include "planet/fn/LocalTerrainInterface.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
 #include "voxel-stream/schema/Frame.hpp"
+#include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <cmath>
 #include <cstdio>
 
@@ -71,6 +73,50 @@ void verifyCandidate(GraphicsDevice& graphics, double slope) {
     checkSelection(frame, view, coverage, axial);
 }
 } // namespace
+
+void checkDelayedEntry(GraphicsDevice& graphics) {
+    // Match the camera's seven independent Jolt rays on both sides of the old axial cutoff.
+    ControlPoints points;
+    addBox(points, {-0.5, -0.5, 8}, {0.5, 0.062, 13});
+    const auto source = makeSource(points, 1, 1800);
+    const auto coverage = checked(buildCoverage(source));
+    const auto frame = nativeFrame(source, {{-2, -2, 72}, {3, 2, 100}});
+    const auto view = checked(engine::camera::projectFlight({{0, 3.062, 0}, {-1, 0, 0}, {0, 1, 0}, 0, 1},
+                                                            source.revision, {0, 0, 1089, 725}));
+    const auto detailed = prepare(coverage, &frame);
+    const render::VoxelLighting illumination{200000, {0, 1, 0}, 10000, 0, true};
+    const auto exterior = renderImage(graphics, view, *prepare(coverage), illumination);
+    const auto native =
+        renderImage(graphics, view, *checked(render::prepareFlightTerrain(coverage, {}, &frame)), illumination);
+    const auto actual = renderImage(graphics, view, *detailed, illumination);
+    bool passed = true;
+    for (const unsigned row : {518, 522, 535, 540, 545, 550, 555}) {
+        constexpr unsigned column = 543;
+        const auto ray = checked(engine::camera::pixelRay(view, column, row));
+        const auto physical = checked(world::readSurfaceRay(source.matter, ray.originMeters, ray.direction));
+        const auto end = world::addVectors(ray.originMeters, world::scaleVector(ray.direction, 14));
+        const auto hit = frame.collision->castRay(ray.originMeters, end);
+        require(physical.crossings.size() == 2 && hit.contact && hit.contact->voxel.coordinateY == -1 &&
+                    hit.contact->face == grid::VoxelFace::positiveY,
+                "missing quantized grazing entry");
+        const auto& first = physical.crossings.front();
+        const auto distance = hit.contact->distanceMeters;
+        require(distance > first.distanceMeters && distance < physical.crossings[1].distanceMeters && first.entering &&
+                    ownsFlightInterface(*detailed, ray, *hit.contact, first),
+                "grazing entry needs the same verified owner");
+        const auto coarse = pixel(exterior, column, row);
+        const auto reference = pixel(native, column, row);
+        const auto visible = pixel(actual, column, row);
+        const auto measured = readNativeDistance(graphics, view, column, row);
+        std::printf("[flight-terrain] late grazing row %u | first %.8f native %.8f second %.8f source %u D32 %.8f | "
+                    "red coarse %d native %d combined %d\n",
+                    row, first.distanceMeters, distance, physical.crossings[1].distanceMeters, first.point, measured,
+                    coarse[0], reference[0], visible[0]);
+        require(coarse != reference, "grazing control needs receiver contrast");
+        passed &= visible == reference && std::abs(measured - distance) < 1e-4;
+    }
+    require(passed, "legitimate grazing entry replaced by S01");
+}
 
 void checkCandidates(GraphicsDevice& graphics) {
     bool passed = true;

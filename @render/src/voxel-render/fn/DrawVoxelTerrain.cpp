@@ -90,13 +90,13 @@ bool drawNative(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* commands
         return SDL_SetError("A packed flight page requires the composite pipeline");
     }
     auto& resources = graphics.voxelTerrainResources();
-    resources.flight().clear();
     auto* depthTarget = graphics.prepareDepthTarget(widthPixels, heightPixels);
     const auto name = order == DepthOrder::nearAtOne ? "voxel/flight" : "voxel/terrain";
     auto* pipeline = graphics.acquireCachedGraphicsPipeline(name, graphics.swapchainFormat(), [&](SDL_GPUDevice*) {
         return createVoxelPipeline(graphics, order, false);
     });
-    if (!depthTarget || !pipeline || !resources.local().update(graphics.deviceHandle(), terrain)) {
+    if (!depthTarget || !pipeline ||
+        !resources.flight().prepareLocal(graphics.deviceHandle(), resources.local(), terrain)) {
         return false;
     }
     auto* pass = beginOpaquePass(commands, image, depthTarget, order);
@@ -165,9 +165,8 @@ bool compositeFlightVoxels(device::GraphicsDevice& graphics, SDL_GPUCommandBuffe
     if (!resources.nativeDepth()) {
         return true;
     }
-    const auto camera = flightPassCamera(view, view.eyeMeters);
     const auto viewport = flightViewport(view, widthPixels, heightPixels);
-    if (!viewport || !camera) {
+    if (!viewport) {
         return false;
     }
     const auto needed = [&](bool packed) {
@@ -203,13 +202,10 @@ bool compositeFlightVoxels(device::GraphicsDevice& graphics, SDL_GPUCommandBuffe
     }
     SDL_GPUGraphicsPipeline* active = nullptr;
     setOpaqueViewport(pass, *viewport);
-    const std::array comparison{1.f / widthPixels, 1.f / heightPixels, camera->horizontalAndDepthSlope[3],
-                                camera->verticalAndDepthOffset[3]};
-    const SDL_GPUTextureSamplerBinding exterior{graphics.depthTexture(), resources.comparisonSampler()};
+    const std::array inverseTargetSize{1.f / widthPixels, 1.f / heightPixels, 0.f, 0.f};
     const SDL_GPUTextureSamplerBinding boundary{resources.nextBoundary(), resources.strictComparisonSampler()};
-    const std::array comparisons{exterior, boundary, resources.firstInterface()};
-
-    SDL_PushGPUFragmentUniformData(commands, 1, comparison.data(), sizeof(comparison));
+    const std::array comparisons{boundary, resources.firstInterface()};
+    SDL_PushGPUFragmentUniformData(commands, 1, inverseTargetSize.data(), sizeof(inverseTargetSize));
     const auto record = [&](const std::shared_ptr<const VoxelTerrain>& geometry) {
         if (!geometry || !faceCount(*geometry)) {
             return true;
@@ -227,7 +223,6 @@ bool compositeFlightVoxels(device::GraphicsDevice& graphics, SDL_GPUCommandBuffe
         if (!local || !light) {
             return SDL_SetError("Invalid native flight page camera or material");
         }
-        light->towardCamera[3] = static_cast<float>(std::sqrt(3.) * engine::voxelGrid::VoxelEdgeMeters);
         drawFaces(commands, pass, resources.voxels(geometry), *geometry, *local, *light);
         return true;
     };

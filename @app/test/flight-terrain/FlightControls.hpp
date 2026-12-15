@@ -35,7 +35,7 @@ inline Image renderImage(GraphicsDevice& graphics, const FlightView& view, const
                          const render::VoxelLighting& lighting = light, double* recordedMilliseconds = nullptr) {
     const auto width = view.viewport.leftPixels + view.viewport.widthPixels + (view.viewport.leftPixels ? 17 : 0);
     const auto height = view.viewport.topPixels + view.viewport.heightPixels + (view.viewport.topPixels ? 9 : 0);
-    return readGpuImage(graphics, width, height, {0, 0, 0, 1}, [&](auto* commands, auto* target) {
+    auto image = readGpuImage(graphics, width, height, {0, 0, 0, 1}, [&](auto* commands, auto* target) {
         const auto started = std::chrono::steady_clock::now();
         const bool recorded =
             render::drawFlightTerrain(graphics, commands, target, width, height, view, terrain, lighting);
@@ -45,6 +45,8 @@ inline Image renderImage(GraphicsDevice& graphics, const FlightView& view, const
         }
         return recorded;
     });
+    graphics.voxelTerrainResources().flight().publishCoverage(true);
+    return image;
 }
 
 void comparePacking(GraphicsDevice& graphics, const Coverage& coverage, const engine::voxelStream::Frame& frame,
@@ -59,7 +61,8 @@ void checkSelection(const engine::voxelStream::Frame& frame, const FlightView& v
                     bool visible, bool hasCrossing = true);
 void checkFlightResize(GraphicsDevice& graphics);
 void checkFlightFocus(GraphicsDevice& graphics);
-std::vector<float> nativeDepths(GraphicsDevice& graphics, unsigned width, unsigned height);
+std::vector<float> nativeDepths(GraphicsDevice& graphics, const FlightView& view);
+void checkDelayedEntry(GraphicsDevice& graphics);
 void checkCandidates(GraphicsDevice& graphics);
 std::size_t nativePixelCount(GraphicsDevice& graphics, const FlightView& view);
 double readNativeDistance(GraphicsDevice& graphics, const FlightView& view, unsigned column, unsigned row);
@@ -69,6 +72,7 @@ void checkInsideSlope(GraphicsDevice& graphics);
 void checkGrazing(GraphicsDevice& graphics);
 void checkDiagonal(GraphicsDevice& graphics);
 void checkForeground(GraphicsDevice& graphics);
+void checkPageVisibility(GraphicsDevice& graphics);
 void checkPageCorner(GraphicsDevice& graphics);
 void checkSurfaceTiles(GraphicsDevice& graphics);
 void checkFlightSky(GraphicsDevice& graphics, const Coverage& coverage,

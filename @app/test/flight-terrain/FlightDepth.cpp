@@ -2,6 +2,7 @@
 #include "flight-terrain/FlightControls.hpp"
 #include "voxel-render/fn/FlightInterfaces.hpp"
 #include "voxel-stream/schema/Frame.hpp"
+#include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <bit>
 #include <cstdio>
 
@@ -55,12 +56,13 @@ unsigned readDepth(GraphicsDevice& graphics, const FlightView& view, unsigned co
     const auto& flight = graphics.voxelTerrainResources().flight();
     const std::array targets{graphics.depthTexture(), flight.nextBoundary(), flight.nativeDepth(),
                              flight.firstInterface().texture};
-    const auto width = view.viewport.widthPixels;
-    const auto height = view.viewport.heightPixels;
+    const auto width = graphics.depthWidthPixels();
+    const auto height = graphics.depthHeightPixels();
     const unsigned stride = ((width + 63) / 64) * 64;
     const unsigned plane = stride * ((height + 1) / 2 * 2);
     const auto values = downloadTargets(graphics, targets, width, height, 1);
-    const auto offset = row * stride + column;
+    require(column < view.viewport.widthPixels && row < view.viewport.heightPixels, "depth sample outside viewport");
+    const auto offset = (row + view.viewport.topPixels) * stride + column + view.viewport.leftPixels;
     const auto first = std::bit_cast<float>(values[offset]);
     const auto second = std::bit_cast<float>(values[plane + offset]);
     const auto native = std::bit_cast<float>(values[2 * plane + offset]);
@@ -136,13 +138,17 @@ std::vector<std::uint8_t> readCoverage(GraphicsDevice& graphics, const FlightVie
     return result;
 }
 
-std::vector<float> nativeDepths(GraphicsDevice& graphics, unsigned width, unsigned height) {
-    const unsigned stride = ((width + 63) / 64) * 64;
+std::vector<float> nativeDepths(GraphicsDevice& graphics, const FlightView& view) {
+    const auto [left, top, width, height] = view.viewport;
+    const auto targetWidth = graphics.depthWidthPixels();
+    const auto targetHeight = graphics.depthHeightPixels();
+    require(left + width <= targetWidth && top + height <= targetHeight, "depth viewport outside target");
+    const unsigned stride = ((targetWidth + 63) / 64) * 64;
     const auto values = downloadTargets(graphics, std::array{graphics.voxelTerrainResources().flight().nativeDepth()},
-                                        width, height, 1);
+                                        targetWidth, targetHeight, 1);
     std::vector<float> depths(width * height);
     for (unsigned row = 0; row < height; ++row) {
-        const auto line = std::span(values).subspan(row * stride, width);
+        const auto line = std::span(values).subspan((row + top) * stride + left, width);
         std::ranges::transform(line, depths.begin() + row * width, [](auto word) {
             return std::bit_cast<float>(word);
         });
@@ -151,17 +157,19 @@ std::vector<float> nativeDepths(GraphicsDevice& graphics, unsigned width, unsign
 }
 
 std::size_t nativePixelCount(GraphicsDevice& graphics, const FlightView& view) {
-    const auto values = nativeDepths(graphics, view.viewport.widthPixels, view.viewport.heightPixels);
+    const auto values = nativeDepths(graphics, view);
     return values.size() - std::ranges::count(values, 0.f);
 }
 
 double readNativeDistance(GraphicsDevice& graphics, const FlightView& view, unsigned column, unsigned row) {
-    const auto width = view.viewport.widthPixels;
-    const auto values = nativeDepths(graphics, width, view.viewport.heightPixels);
-    const auto depth = values[row * width + column];
+    const auto ray = checked(engine::camera::pixelRay(view, column, row));
+    const auto values = nativeDepths(graphics, view);
+    const auto depth = values.at(row * view.viewport.widthPixels + column);
+    const double forward = world::computeDotProduct(ray.direction, view.forward);
     return depth > 0
-               ? view.nearMeters * view.farMeters / (depth * (view.farMeters - view.nearMeters) + view.nearMeters) -
-                     view.nearMeters
+               ? (view.nearMeters * view.farMeters / (depth * (view.farMeters - view.nearMeters) + view.nearMeters) -
+                  view.nearMeters) /
+                     forward
                : 0;
 }
 
@@ -181,7 +189,7 @@ void checkFlightSources(GraphicsDevice& graphics) {
     for (bool inside : {false, true}) {
         const auto view =
             checked(engine::camera::projectFlight({{0.0625, inside ? 1.5 : 0, 0.0625}, {1, 0, 0}, {0, 0, 1}, 0, 1024},
-                                                  coverage.source.revision, {0, 0, 65, 65}));
+                                                  coverage.source.revision, {43, 37, 65, 65}));
         for (auto pair : {0U, 0x3fffU, 0x0fffc000U, 0x0fffffffU}) {
             auto terrain = *base;
             for (auto& region : terrain.regions) {

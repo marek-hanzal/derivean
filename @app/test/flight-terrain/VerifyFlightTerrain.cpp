@@ -4,6 +4,7 @@
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "voxel-collision/service/AcquireJoltLibrary.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
+#include "voxel-render/fn/ClipFlightRegion.hpp"
 #include "voxel-render/fn/DrawFlightVoxels.hpp"
 #include "voxel-stream/schema/Frame.hpp"
 #include <cstdio>
@@ -96,7 +97,35 @@ void nativeSeam(GraphicsDevice& graphics) {
                 maximumDifference);
 }
 
+void checkClipGuard() {
+    // At binary64 precision previously interpolated vertices straddle the last
+    // guard plane. A fan of ten vertices is possible despite geometric convexity.
+    FlightView view{};
+    view.nearMeters = 1;
+    view.farMeters = 10;
+    view.tangentHalfVertical = 1;
+    view.viewport = {0, 0, 1000, 1000};
+    view.right = {-1, 0x1.4p-54, 0x1p-53};
+    view.forward = {0x1p-53, -0x1.4p-54, 1};
+    view.up = {0x1.4p-54, 1, 0x1.4p-54};
+    auto source = std::make_shared<engine::terrainDetail::Region>();
+    auto& face = source->triangles.emplace_back();
+    face.cornersMeters = {Vector3Double{2, 0, 0}, Vector3Double{4, 0x1.800030000000ep+3, 0x1.800000000000ep+3},
+                          Vector3Double{-12, 0x1.8000300000001p+2, 0x1.8000000000001p+2}};
+    const render::FlightRegion region{source, {{}}};
+    const auto clipped = render::clipFlightRegion(view, region);
+    for (const auto& triangle : clipped) {
+        for (const auto& corner : triangle.cornersMeters) {
+            require(std::isfinite(corner[0]) && std::isfinite(corner[1]) && std::isfinite(corner[2]) &&
+                        corner[1] > corner[2],
+                    "guard-plane clipping added visible geometry");
+        }
+    }
+    std::printf("[flight-terrain] guard-plane fan | %zu triangles outside viewport\n", clipped.size());
+}
+
 void nearWideInterface(GraphicsDevice& graphics) {
+    checkClipGuard();
     // At this extent one regional binary32 step is larger than the vertical separation from the eye.
     ControlPoints points;
     addBox(points, {-1048576, 0, -1}, {1048576, 1, 0.03125});
@@ -159,13 +188,14 @@ void depthOrder(GraphicsDevice& graphics) {
 bool verifyFlightTerrain(render::device::GraphicsDevice& graphics) {
     bool passed = true;
     for (auto check :
-         {flightTerrain::nativeSeam,          flightTerrain::depthOrder,        flightTerrain::nearWideInterface,
-          flightTerrain::checkSurfaceTiles,   flightTerrain::checkPageCorner,   flightTerrain::checkFlightSources,
-          flightTerrain::checkForeground,     flightTerrain::checkDiagonal,     flightTerrain::checkGrazing,
-          flightTerrain::checkInsideSlope,    flightTerrain::checkOutsideSlope, flightTerrain::checkConnected,
-          flightTerrain::checkCandidates,     flightTerrain::checkOptics,       flightTerrain::checkTransfers,
-          flightTerrain::checkMotion,         flightTerrain::checkPlanet,       flightTerrain::checkSubpixel,
-          flightTerrain::checkFlightRecovery, flightTerrain::checkFlightFocus,  flightTerrain::checkFlightResize}) {
+         {flightTerrain::nativeSeam,        flightTerrain::depthOrder,          flightTerrain::nearWideInterface,
+          flightTerrain::checkSurfaceTiles, flightTerrain::checkPageCorner,     flightTerrain::checkFlightSources,
+          flightTerrain::checkForeground,   flightTerrain::checkDiagonal,       flightTerrain::checkGrazing,
+          flightTerrain::checkInsideSlope,  flightTerrain::checkOutsideSlope,   flightTerrain::checkConnected,
+          flightTerrain::checkCandidates,   flightTerrain::checkDelayedEntry,   flightTerrain::checkOptics,
+          flightTerrain::checkTransfers,    flightTerrain::checkMotion,         flightTerrain::checkPlanet,
+          flightTerrain::checkSubpixel,     flightTerrain::checkFlightRecovery, flightTerrain::checkFlightFocus,
+          flightTerrain::checkFlightResize, flightTerrain::checkPageVisibility}) {
         try {
             check(graphics);
         } catch (const std::exception& failure) {

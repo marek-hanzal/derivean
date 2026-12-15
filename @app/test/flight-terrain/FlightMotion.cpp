@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <format>
+#include <tuple>
 
 namespace derivean::application::test::flightTerrain {
 namespace {
@@ -93,6 +94,7 @@ void sequence(GraphicsDevice& graphics, bool wave) {
     std::size_t uploaded = 0, peak = 0, reused = 0;
     double totalRecord = 0, worstRecord = 0, worstPublication = 0;
     std::vector<Image> playback;
+    std::vector<std::tuple<FlightView, std::shared_ptr<const render::FlightTerrain>, Reading>> references;
     Color revealed{};
     constexpr int turns = 16;
     for (int index = 0; index <= 2 * turns; ++index) {
@@ -122,17 +124,11 @@ void sequence(GraphicsDevice& graphics, bool wave) {
         peak = std::max(peak, transfer.residentBytes);
         reused += transfer.reusedRegions;
         const auto actual = measure(graphics, image, view, 1);
-        auto referenceView = view;
-        referenceView.viewport.widthPixels *= 2;
-        referenceView.viewport.heightPixels *= 2;
-        const auto reference = measure(graphics, renderImage(graphics, referenceView, *terrain), referenceView, 2);
+        references.emplace_back(view, terrain, actual);
         const double edge = left + frontWidthMeters - view.eyeMeters.coordinateX;
         const double focal = drawable.heightPixels / (2 * view.tangentHalfVertical);
         const double expected = drawable.widthPixels / 2. + edge * focal / (depthMeters + (edge < 0 ? 32 : 0));
         maximumPosition = std::max(maximumPosition, std::abs(actual.frontPixels - expected));
-        maximumOutline = std::max(maximumOutline, std::abs(actual.topPixels - reference.topPixels));
-        maximumCoverage = std::max(maximumCoverage, std::abs(actual.coverage - reference.coverage));
-        maximumBrightness = std::max(maximumBrightness, std::abs(actual.brightness - reference.brightness));
         requireNear(actual.frontPixels, expected, 0.51, "front against current committed edge (px)");
         if (index) {
             const int direction = index <= turns ? 1 : -1;
@@ -172,23 +168,60 @@ void sequence(GraphicsDevice& graphics, bool wave) {
             "ghost front after removal");
     require(graphics.voxelTerrainResources().flight().transfer().releasedRegions > 0,
             "departed volumes still resident");
+    // Keep the 2x sequence out of the measured path and its previous visible footprint.
+    for (auto& [referenceView, referenceTerrain, actual] : references) {
+        referenceView.viewport.widthPixels *= 2;
+        referenceView.viewport.heightPixels *= 2;
+        const auto reference =
+            measure(graphics, renderImage(graphics, referenceView, *referenceTerrain), referenceView, 2);
+        maximumOutline = std::max(maximumOutline, std::abs(actual.topPixels - reference.topPixels));
+        maximumCoverage = std::max(maximumCoverage, std::abs(actual.coverage - reference.coverage));
+        maximumBrightness = std::max(maximumBrightness, std::abs(actual.brightness - reference.brightness));
+    }
     std::printf(
-        "[flight-terrain] %s | 33 images + 2x reference | front %.4f px | outline %.4f px | speed %.4f px/sample | "
+        "[flight-terrain] %s | 33 images then 2x reference | front %.4f px | outline %.4f px | speed %.4f "
+        "px/sample | "
         "coverage %.6f | mean RGB delta %.4f | upload %zu B | reused %zu | peak %zu B | readback mean %.3f worst %.3f "
         "ms\n",
         wave ? "wave, moving eye and zoom" : "fixed eye", maximumPosition, maximumOutline, maximumSpeed,
         maximumCoverage, maximumBrightness, uploaded, reused, peak, totalMilliseconds / 33, worstMilliseconds);
-    std::printf("[flight-terrain] recording CPU mean %.3f worst %.3f ms | committed to readback worst %.3f ms\n",
+    std::printf("[flight-terrain] 1x recording CPU mean %.3f worst %.3f ms | committed to "
+                "readback worst %.3f ms\n",
                 totalRecord / 33, worstRecord, worstPublication);
     require(maximumOutline <= 0.5 && maximumCoverage < 0.005 && maximumBrightness < 1 && maximumSpeed < 1.1 &&
                 reused > 0,
             "flight motion exceeded the reference or reuse budget");
 }
 
+void checkDeparture(GraphicsDevice& graphics) {
+    const auto occupied = checked(buildCoverage(bodies(-1792, false, true, 1)));
+    const auto empty = checked(buildCoverage(bodies(-1792, false, false, 2)));
+    const auto initial = prepare(occupied);
+    const auto next = prepare(empty);
+    const auto first = side(occupied, {});
+    const auto second = side(empty, {});
+    const auto& resources = graphics.voxelTerrainResources().flight();
+    static_cast<void>(renderImage(graphics, first, *initial));
+    const auto reference = renderImage(graphics, second, *next);
+    const auto departed = resources.coverage().plan.departedTiles;
+    require(!departed.empty(), "missing source footprint in a direct transition");
+    static_cast<void>(renderImage(graphics, first, *initial));
+    auto resized = second;
+    resized.viewport.widthPixels += 128;
+    require(render::prepareFlightDraw(graphics, 672, 348, resized, *next), "could not prepare an abandoned resize");
+    // No submission for this preparation. The next frame must use the last visible footprint.
+    const auto recovered = renderImage(graphics, second, *next);
+    const auto& after = resources.coverage().plan.departedTiles;
+    std::printf("[flight-terrain] interrupted coverage | %zu departed, %zu after unsubmitted resize\n", departed.size(),
+                after.size());
+    require(after == departed, "an unsubmitted resize replaced the last visible footprint");
+    requireSameImage(reference, recovered);
+}
 } // namespace
 
 void checkMotion(GraphicsDevice& graphics) {
     sequence(graphics, false);
     sequence(graphics, true);
+    checkDeparture(graphics);
 }
 } // namespace derivean::application::test::flightTerrain

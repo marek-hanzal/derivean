@@ -189,7 +189,11 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
                 }
             }
         }
+        const bool flightVisible = identity.planet && identity.planet->localTerrain &&
+                                   identity.planet->localTerrain->flight &&
+                                   identity.planet->localTerrain->flightTerrain;
         frame.publish(std::move(identity));
+        graphicsDevice.voxelTerrainResources().flight().publishCoverage(flightVisible);
     }
     return outcome;
 }

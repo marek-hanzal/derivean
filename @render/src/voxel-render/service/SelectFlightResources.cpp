@@ -14,7 +14,7 @@ bool FlightResources::select(const FlightResources& previous, const FlightTerrai
         if (!appearance || !faceCount(*appearance)) {
             return true;
         }
-        const auto bytes = faceStorage(*appearance).size() + appearance->materialTexels.size() * sizeof(float);
+        const auto bytes = voxelStorageBytes(*appearance);
         if (!completeVoxelStorage(*appearance) || bytes > flightBudgetBytes - transfer.residentBytes ||
             nativeBuffers.size() == maximumFlightBuffers || nativeBuffers.contains(appearance)) {
             return SDL_SetError("Invalid, repeated or oversized native flight page");
@@ -41,16 +41,13 @@ bool FlightResources::select(const FlightResources& previous, const FlightTerrai
     }
     const bool native = !nativeBuffers.empty();
     if (native) {
-        constexpr std::size_t attachmentBytesPerPixel = 3 * sizeof(float);
-        if (!height || !width ||
-            width > (flightBudgetBytes - transfer.residentBytes) / attachmentBytesPerPixel / height) {
+        if (!fitsFlightAttachments(width, height, flightBudgetBytes - transfer.residentBytes)) {
             return SDL_SetError("Native flight depth exceeds the terrain budget");
         }
-        const auto bytes = width * height * attachmentBytesPerPixel;
+        const auto bytes = width * height * flightAttachmentBytesPerPixel;
         transfer.residentBytes += bytes;
         depthWidth = width;
         depthHeight = height;
-        comparison = previous.comparison;
         strictComparison = previous.strictComparison;
         nearest = previous.nearest;
         if (previous.depth && previous.depthWidth == width && previous.depthHeight == height) {
@@ -111,7 +108,19 @@ bool FlightResources::select(const FlightResources& previous, const FlightTerrai
     if (!sameView) {
         previousView = std::make_shared<const engine::camera::FlightView>(view);
     }
-    return selectFlightCoverageAtlas(atlas, previous.atlas, format, view, terrain, transfer,
-                                     flightBudgetBytes - transfer.residentBytes);
+    if (!selectFlightCoverageAtlas(atlas.emplace(), previous.atlas ? &*previous.atlas : nullptr,
+                                   previous.publishedFootprint.get(), format, view, terrain, transfer,
+                                   flightBudgetBytes - transfer.residentBytes)) {
+        return false;
+    }
+    const auto& plan = atlas->plan;
+    if (!plan.currentTiles.empty() || !plan.departedTiles.empty()) {
+        // Copy only spatial support. Keeping a resource set or stale colors here would defeat retirement.
+        preparedFootprint = std::make_unique<FlightCoveragePlan>();
+        preparedFootprint->view = plan.view;
+        preparedFootprint->currentTiles = plan.currentTiles;
+        preparedFootprint->departedTiles = plan.departedTiles;
+    }
+    return true;
 }
 } // namespace derivean::render
