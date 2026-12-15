@@ -105,10 +105,15 @@ bool ownsFlightInterface(const render::FlightTerrain& terrain, const Ray& ray,
         return false;
     }
     const auto slot = instance->faceAndMaterial >> render::VoxelFaceBits;
-    if (ownsPoint(native, slot, first.point)) {
+    return ownsFlightInterface(terrain, native, slot, ray, first);
+}
+
+bool ownsFlightInterface(const render::FlightTerrain& terrain, const render::VoxelTerrain& geometry, std::uint32_t slot,
+                         const engine::voxelView::Ray& ray, const world::SurfaceCrossing& first) {
+    if (ownsPoint(geometry, slot, first.point)) {
         return true;
     }
     const auto adjacent = adjoiningPoint(terrain, ray, first);
-    return adjacent && ownsPoint(native, slot, *adjacent);
+    return adjacent && ownsPoint(geometry, slot, *adjacent);
 }
 } // namespace derivean::application
