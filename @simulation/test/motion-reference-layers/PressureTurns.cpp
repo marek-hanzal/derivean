@@ -59,11 +59,7 @@ void checkOpposingAxes() {
     checkFirstStroke(start, true);
 }
 
-void checkEarlyRelativeTurn() {
-    auto start = prescribedStage({1.e6, 1.e6, 1.e6});
-    start.mesh.velocities[0][1].coordinateX = -1.e-3;
-    start.mesh.velocities[0][2].coordinateY = -1.e-8;
-    start.forces.accelerationMetersPerSecondSquared[0][2].coordinateY = 2000.1;
+void checkBothStrokes(const motion::MotionStage& start) {
     auto end = start;
     std::array<motion::MotionWork, 1> work{};
     const auto full = checked(estimateDrift(start, end, 1.e-6, work), "volume reversal after an early Y turn");
@@ -78,6 +74,33 @@ void checkEarlyRelativeTurn() {
     const auto last = checked(estimateDrift(middle, end, 5.e-7, work), "expansion after volume reversal");
     require(last.first <= motion::MotionLimits{}.maximumRelativeError && work[0].pressureWorkJoules < 0,
             "lost expansion after an early Y turn");
+}
+
+void checkEarlyRelativeTurn() {
+    auto start = prescribedStage({1.e6, 1.e6, 1.e6});
+    auto& velocity = start.mesh.velocities[0];
+    auto& acceleration = start.forces.accelerationMetersPerSecondSquared[0][2].coordinateY;
+    velocity[1].coordinateX = -1.e-3;
+    velocity[2].coordinateY = -1.e-8;
+    acceleration = 2000.1;
+    checkBothStrokes(start);
+
+    // Y returns to its starting coordinate at the volume turn, then moves four spacings.
+    velocity[1].coordinateX = velocity[2].coordinateY = -4.5e-4;
+    acceleration = 1800.1;
+    checkBothStrokes(start);
+
+    velocity[1].coordinateX /= 16;
+    velocity[2].coordinateY /= 16;
+    acceleration /= 16;
+    auto end = start;
+    std::array<motion::MotionWork, 1> work{};
+    const auto unresolved = estimateDrift(start, end, 1.e-6, work);
+    require(!unresolved && unresolved.error().coordinateLimit && !unresolved.error().retrySeconds &&
+                work[0].pressureWorkJoules < 0 &&
+                end.matter->fields->extents.front().cornersMeters ==
+                    start.matter->fields->extents.front().cornersMeters,
+            "an invisible return stroke triggered subdivision");
 }
 
 void checkCombinedTurns(const std::array<std::size_t, 3>& order, bool shifted, double acceleration) {

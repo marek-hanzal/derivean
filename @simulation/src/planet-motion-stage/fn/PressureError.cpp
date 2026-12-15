@@ -8,7 +8,7 @@
 #include <format>
 #include <limits>
 #include <numeric>
-#include <utility>
+#include <tuple>
 
 namespace derivean::simulation::motion {
 namespace {
@@ -24,12 +24,12 @@ double volumeRate(const MotionStage& stage, std::size_t point) {
 
 // Estimate a return stroke before its work cancels the opposite stroke. Linear interpolation of
 // the endpoint volume rates gives a triangular area on either side of the zero.
-std::pair<double, double> reversalError(const MotionStage& start, const MotionStage& end, std::size_t point,
-                                        double seconds) {
+std::tuple<double, double, double> reversalError(const MotionStage& start, const MotionStage& end, std::size_t point,
+                                                 double seconds) {
     const double initial = volumeRate(start, point);
     const double final = volumeRate(end, point);
     if (!std::isfinite(initial) || !std::isfinite(final)) {
-        return {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
+        return {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(), 0};
     }
     if (initial == 0 || final == 0 || (initial < 0) == (final < 0)) {
         return {};
@@ -44,7 +44,8 @@ std::pair<double, double> reversalError(const MotionStage& start, const MotionSt
     const double pressure = nearest.material.states[point].pressurePascals;
     // At fixed entropy the fractional volume excursion changes pressure by about rho c² |dV|/V.
     const double sensitivity = pressure > 0 ? std::max(1.0, density * speed * speed / pressure) : 1;
-    return {sensitivity * (excursion / volume), std::abs(initial) / difference};
+    const double fraction = std::abs(initial) / difference;
+    return {sensitivity * (excursion / volume), fraction, 0.5 * seconds * std::abs(initial) * fraction};
 }
 
 double projectedHalfSpacing(double normal, double coordinate) {
@@ -189,7 +190,7 @@ std::expected<double, MotionError> pressureError(const MotionStage& start, const
         !std::isfinite(pressure * resolution)) {
         return infinity;
     }
-    const auto [reversal, turnFraction] = reversalError(start, end, point, seconds);
+    const auto [reversal, turnFraction, firstExcursion] = reversalError(start, end, point, seconds);
     if (!std::isfinite(turnFraction)) {
         return infinity;
     }
@@ -215,7 +216,9 @@ std::expected<double, MotionError> pressureError(const MotionStage& start, const
     const bool unresolved = std::abs(change) <= resolution || std::abs(work) <= pressure * resolution;
     const bool inaccurate = unresolved && discrepancy > maximumRelativeError * std::abs(geometricWork);
     if (change == 0 || (change < 0) != (work > 0) || inaccurate) {
-        if (std::abs(change) <= resolution && std::abs(work) <= pressure * resolution &&
+        // An axis may return to its initial position at the volume turn.
+        // Test the whole first excursion before filtering individual axes.
+        if (std::abs(change) <= resolution && std::abs(work) <= pressure * resolution && firstExcursion <= resolution &&
             !resolvesTurn(start, end, point, planes, seconds, turnFraction)) {
             return std::unexpected(MotionError{
                 .reason =

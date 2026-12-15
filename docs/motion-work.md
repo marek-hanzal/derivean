@@ -62,12 +62,11 @@ have opposite signs, linearly interpolating the rate gives the first triangular 
     E₀ = h |r₀|² / (2 |r₁ − r₀|)
     E  = h min(|r₀|, |r₁|)² / (2 |r₁ − r₀|).
 
-Take both as zero without a turn. To test resolution, form each axis rate Σᵢ gᵢₖ (vᵢₖ − v₀ₖ) in m³/s at both endpoints, holding the predictor
-gradient fixed. This cancels drift and includes all contributions from shear before rounding can hide a corner. For axis rates u and w, test
-the excursion t [u + (w − u) t / (2h)] in m³ at the volume turn t = h |r₀| / |r₁ − r₀| and, if u and w have opposite signs, at t = h u/(u − w).
-At each sample, integrate each moving corner's absolute velocity by the same linear rule. Evaluate Rᵢₖ at those drifted coordinates.
-Keep the axis once if either excursion magnitude exceeds Σᵢ Rᵢₖ for that axis. Retry a conflict below R for a turn only if the sums of
-retained initial and final rates have opposite nonzero signs. This conservative resolution estimate never changes the pressure work.
+Take both as zero without a turn. A work conflict below R warrants a retry when E₀ > R. Otherwise test for resolved motion per axis
+using endpoint rates u and w from Σᵢ gᵢₖ (vᵢₖ − v₀ₖ) in m³/s at the predictor gradient, including all shear and cancelling uniform drift.
+Test the excursion t [u + (w − u) t / (2h)] in m³ at t = h |r₀| / |r₁ − r₀| and, if u and w have opposite signs, at t = h u/(u − w).
+At each sample integrate each moving corner's absolute velocity by the same rule to evaluate Rᵢₖ at those drifted coordinates.
+Retain the axis once if either magnitude exceeds Σᵢ Rᵢₖ on it. Opposite nonzero sums of retained initial and final rates warrant a retry.
 
 At the endpoint with smaller absolute rate, estimate both fractional volume excursion E/V and fractional pressure excursion (ρ c²/p) E/V.
 Here ρ is density in kg/m³ and c the [isentropic sound speed](motion-state.md#acoustic-restriction) in m/s. The latter follows from
@@ -185,12 +184,13 @@ For the [turn checks](../@simulation/test/motion-reference-layers/PressureTurns.
 - At (10⁶,10⁶,0) m use −10⁻¹⁶ m/s on vertex 1 along X and +0.01 m/s² on vertex 2 along Y. Add +10⁻¹⁸ m/s along Z to all
   vertices or just 0 and 3. Neither X nor Y resolves at t = 10⁻¹⁴ s. Both now stop immediately instead of 27 halvings at
   `dcbe8ccf` and `ed35b7a5` respectively. With −0.001 m/s and +2000.1 m/s² the retry passes with W = +1.13519 J.
-- Superpose −10⁻¹⁶ m/s and +0.01 or +2 × 10⁻¹⁰ m/s² at vertex 3 along Z, replacing the shared speed there. Also test the
-  original offset with no shared speed. At `ed35b7a5` all 24 combinations including axis permutations lost the resolved X/Y
-  stroke. At `66025286` each resolves on halving while its small X/Y control stops immediately.
+- Give vertex 3 Z speed −10⁻¹⁶ m/s and +0.01 or +2 × 10⁻¹⁰ m/s². Repeat at the original offset without drift. All 24 axis and input
+  permutations lost the resolved X/Y stroke at `ed35b7a5`. At `66025286` each resolves on halving and its small control stops immediately.
 - Set vertex 1 X to −0.001 m/s and vertex 2 Y to −10⁻⁸ m/s with +2000.1 m/s². At `cc2f38ea` the early Y stroke of −2.50 × 10⁻²⁰ m
-  hid +2.50 × 10⁻¹⁰ m at the volume turn. The full trial now requests subdivision. Restore S04 after the first half and reapply
-  the prescribed acceleration. Both halves pass with W = +1.13521594 J and −1.13539758 J respectively.
+  hid +2.50 × 10⁻¹⁰ m at the volume turn. Halving and restoring S04 between trials yields W = +1.13521594 J and −1.13539758 J.
+- Repeat with both speeds −0.00045 m/s and Y acceleration +1800.1 m/s². At `89936106` Y returned to its origin at the volume turn.
+  E₀ = 3.74979 × 10⁻¹¹ m³ exceeds R = 1.94026 × 10⁻¹¹ m³. Both halves pass with +1.02166824 J and −1.02189529 J. Scaling both
+  speeds and acceleration by 1/16 leaves every corner fixed and triggers the coordinate limit immediately.
 - Give all vertices X velocity V and subtract 7 × 2⁻⁴² m/s at vertex 1. Accelerate that vertex by 49 or 50 m/s². At V = 2000 m/s
   `ed35b7a5` took 25 halvings for 49 and gave zero work after 24 for 50. Both now stop immediately. Replacing the decrement by
   0.001 m/s and acceleration by 2000.1 m/s² resolves on halving. Repeat on all axes with V = 0, 0.0006, 0.0007 and 2000 m/s.
