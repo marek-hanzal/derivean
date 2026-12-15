@@ -14,7 +14,7 @@ namespace {
 using namespace std::chrono_literals;
 using planetChecks::checked;
 using terrainStream::TerrainStream;
-constexpr planetRun::Configuration configuration{42, 1, 8, 0};
+constexpr planetRun::Configuration configuration{42, 1, 14'415'511'680'000'000, 0};
 
 std::vector<std::byte> physicalState(const TerrainStream::Snapshot& snapshot) {
     planetRun::Status status;
@@ -68,11 +68,10 @@ void checkFlightContinuation() {
     }
     require(physicalState(initial) == before, "viewing the planet changed its archived physical state");
     const auto advanced = checked(planetRun::PlanetModel::advance(*initial, prepared, workers));
+    planetChecks::checkTime(advanced->sample->time, 1, configuration.stepCount, simulation::time::TimeMode::DeepTime);
     require(physicalState(advanced) == control, "viewing the planet changed its next physical boundary");
     const auto stable = stream.read().frame->view.eyeMeters;
     observe(stream, advanced, {stable, right, triangle.outward, -std::numbers::pi / 2}, false);
     require(physicalState(advanced) == control, "viewing the new committed state modified the continuation");
-    std::printf("[flight-stream] seed 42 refinement 1 | steps 0/8 and 1/8 | identical archive bytes %zu and %zu\n",
-                before.size(), control.size());
 }
 } // namespace derivean::engine::test
