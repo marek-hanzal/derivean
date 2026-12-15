@@ -1,6 +1,7 @@
 #include "motion-contact/fn/SlidingTurn.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "motion-contact/fn/RuledContact.hpp"
+#include "motion-contact/fn/SpinningSection.hpp"
 #include "planet-motion-mesh/fn/ConnectMotion.hpp"
 #include <limits>
 
@@ -18,6 +19,10 @@ bool setSlidingTurn(const MotionStage& stage, SlidingSurface& surface, Vector3Do
         for (auto acceleration : stage.forces.accelerationMetersPerSecondSquared[owner]) {
             variation = std::max(variation, durationSeconds * computeVectorLength(acceleration));
         }
+    }
+    if (auto spin = spinningTurn(stage, surface, slip, uncertainty, durationSeconds)) {
+        surface.turn = *spin;
+        return true;
     }
     if (auto common = ruledContact(stage, surface, slip, uncertainty, variation)) {
         surface.turn = *common;
@@ -131,6 +136,9 @@ void constrainTurningPredictor(const MotionStage& stage, const SlidingSurface& s
 void projectTurningDrift(const SlidingSurface& surface, const std::array<double, 2>& masses, ContactConstraint& drift,
                          bool variation) {
     const auto& turn = *surface.turn;
+    if (turn.spin) {
+        return;
+    }
     const auto slope = variation ? 0. : turn.normalSpeedDifference;
     // The transverse speed is affine across the section. Eliminating the opposite
     // corner at fixed element mean gives the two-column Gram matrix Bᵀ(I+11ᵀ)B.

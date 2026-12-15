@@ -17,7 +17,7 @@ double increment(double position, double rate, double seconds) {
 // both bodies. The chord still needs exact support at both sample times.
 bool representSection(const SlidingSurface& surface, std::span<const world::MaterialVolume> extents, double seconds,
                       ContactConstraint& drift) {
-    if (!surface.turn) {
+    if (!surface.turn || surface.turn->spin) {
         return false;
     }
     const auto axis = surface.turn->axis;
