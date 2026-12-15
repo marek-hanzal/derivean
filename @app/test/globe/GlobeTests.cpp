@@ -11,6 +11,21 @@ namespace {
 using namespace engine::planetView;
 constexpr engine::planetaryLight::PlanetaryLight lamp{{-1, 0, 0}, 149'597'870'700., 1361};
 
+void checkSurfaceVaryings(Graphics& graphics) {
+    const render::OpaqueSurface triangle{
+        {0, 0, 8, 8},
+        {
+            {{-1, 1, 0.5f}, {1, 0, 0, 1}},
+            {{1, 1, 0.5f}, {0, 1, 0, 1}},
+            {{-1, -1, 0.5f}, {0, 0, 1, 1}},
+        },
+    };
+    const auto image = draw(graphics, triangle);
+    // At pixel center (1.5, 2.5) the red, green and blue weights are 8/16, 3/16 and 5/16.
+    comparePixel(image, 1, 2, {128, 48, 80});
+    comparePixel(image, 2, 1, {128, 80, 48});
+}
+
 void checkSurface(Graphics& graphics, const Source& source, std::vector<State>& material) {
     render::GlobeCache cache;
     constexpr SDL_Rect viewport{17, 15, 301, 201};
@@ -100,6 +115,7 @@ void checkSection(Graphics& graphics, const Source& source) {
 
 bool verifyGlobe(render::device::GraphicsDevice& graphics) try {
     using namespace globe;
+    checkSurfaceVaryings(graphics);
     const auto matter =
         checked(world::makeMatterView(simulation::test::separatedLayers(), 1, simulation::test::controlLayout));
     // Optical inputs only. No equilibrium or gravity is inferred from this S01 test inventory.

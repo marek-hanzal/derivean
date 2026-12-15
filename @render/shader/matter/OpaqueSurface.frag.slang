@@ -1,4 +1,6 @@
+#include "matter/OpaqueSurfaceVaryings.slang"
+
 [shader("fragment")]
-float4 fragmentMain(float4 displayColor : TEXCOORD0) : SV_Target {
-    return displayColor;
+float4 fragmentMain(OpaqueSurfaceVaryings input) : SV_Target {
+    return input.displayColor;
 }
