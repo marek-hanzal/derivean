@@ -64,11 +64,11 @@ unsigned readDepth(GraphicsDevice& graphics, const FlightView& view, unsigned co
     require(column < view.viewport.widthPixels && row < view.viewport.heightPixels, "depth sample outside viewport");
     const auto offset = (row + view.viewport.topPixels) * stride + column + view.viewport.leftPixels;
     const auto first = std::bit_cast<float>(values[offset]);
-    const auto second = std::bit_cast<float>(values[plane + offset]);
+    const auto limit = std::bit_cast<float>(values[plane + offset]);
     const auto native = std::bit_cast<float>(values[2 * plane + offset]);
     const auto sources = values[3 * plane + offset];
-    std::printf("[flight-terrain] D32 %u,%u | first %.10g %08x second %.10g %08x native %.10g %08x R32 %08x\n", column,
-                row, first, std::bit_cast<unsigned>(first), second, std::bit_cast<unsigned>(second), native,
+    std::printf("[flight-terrain] D32 %u,%u | first %.10g %08x limit %.10g %08x native %.10g %08x R32 %08x\n", column,
+                row, first, std::bit_cast<unsigned>(first), limit, std::bit_cast<unsigned>(limit), native,
                 std::bit_cast<unsigned>(native), sources);
     return sources;
 }
