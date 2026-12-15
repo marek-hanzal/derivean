@@ -11,10 +11,11 @@ struct Contributions {
     Vector3Double radial{};
     Vector3Double continuous{};
     Vector3Double direct{};
+    Vector3Double opposite{};
 };
 
 template <unsigned order>
-Contributions project(const Observation& observation, const world::MaterialFields& fields,
+Contributions project(const Observation& observation, const Observation& opposite, const world::MaterialFields& fields,
                       std::span<const DensitySurface> faces, const Profile& shells, const Profile& radial,
                       const Profile& reference) {
     Contributions result;
@@ -26,14 +27,18 @@ Contributions project(const Observation& observation, const world::MaterialField
         integrateVolume<order>([&](const auto& fractions, double fraction) {
             Vector3Double position{};
             double value = 0;
+            double other = 0;
             for (std::size_t corner = 0; corner < 4; ++corner) {
                 position = addVectors(position, scaleVector(volume.cornersMeters[corner], fractions[corner]));
                 value += weights[corner] * fractions[corner];
+                other += opposite.weights[point][corner] * fractions[corner];
             }
             const double scale = value * fraction * mass;
             normalization += scale;
             Vector3Double uniform{};
             const auto occupied = fieldFromSurfaces(faces, position, &uniform);
+            const auto oppositeWeight = other * fraction * massKilograms(fields, point) / opposite.kilograms;
+            result.opposite = addVectors(result.opposite, scaleVector(occupied, oppositeWeight));
             result.uniformLayers = addVectors(result.uniformLayers, scaleVector(uniform, scale));
             result.occupied = addVectors(result.occupied, scaleVector(occupied, scale));
             result.sphericalShells =
@@ -54,8 +59,9 @@ Contributions project(const Observation& observation, const world::MaterialField
 }
 } // namespace
 
-GravityCheck checkGravity(const Observation& observation, const world::MaterialFields& fields,
-                          const RadialSolution& solution, const RadialSolution& spherical, const Profile& reference) {
+GravityCheck checkGravity(const Observation& observation, const Observation& opposite,
+                          const world::MaterialFields& fields, const RadialSolution& solution,
+                          const RadialSolution& spherical, const Profile& reference) {
     const auto shells = equalVolumeProfile(solution);
     const auto radial = equalVolumeProfile(spherical);
     const auto faces = densitySurfaces(fields, solution);
@@ -67,9 +73,9 @@ GravityCheck checkGravity(const Observation& observation, const world::MaterialF
     const auto radialField = radialAcceleration(radial, positionMeters);
     reportVector("site-relaxation-m/s^2", subtractVectors(equivalent, radialField));
     reportVector("site-profile-m/s^2", subtractVectors(radialField, radialAcceleration(reference, positionMeters)));
-    const auto coarse = project<3>(observation, fields, faces, shells, radial, reference);
-    const auto medium = project<5>(observation, fields, faces, shells, radial, reference);
-    const auto fine = project<7>(observation, fields, faces, shells, radial, reference);
+    const auto coarse = project<3>(observation, opposite, fields, faces, shells, radial, reference);
+    const auto medium = project<5>(observation, opposite, fields, faces, shells, radial, reference);
+    const auto fine = project<7>(observation, opposite, fields, faces, shells, radial, reference);
     const auto drift = [](Vector3Double first, Vector3Double second) {
         return computeVectorLength(subtractVectors(first, second));
     };
@@ -84,7 +90,14 @@ GravityCheck checkGravity(const Observation& observation, const world::MaterialF
     reportVector("projected-profile-m/s^2", subtractVectors(fine.radial, fine.continuous));
     reportVector("direct-volume-gravity-N", scaleVector(fine.direct, observation.kilograms));
     compare(uncertainty, 0, "projected gravity quadrature m/s²", std::min(previous / 2, 1.e-4));
-    return {scaleVector(fine.occupied, observation.kilograms), observation.kilograms * uncertainty, fine.continuous,
-            fine.direct};
+    const double oppositeDrift = drift(medium.opposite, fine.opposite);
+    compare(oppositeDrift, 0, "opposite gravity quadrature m/s²",
+            std::min(drift(coarse.opposite, medium.opposite) / 2, 1.e-4));
+    return {scaleVector(fine.occupied, observation.kilograms),
+            observation.kilograms * uncertainty,
+            fine.continuous,
+            fine.direct,
+            fine.opposite,
+            oppositeDrift};
 }
 } // namespace derivean::engine::test::motionReference

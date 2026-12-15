@@ -122,10 +122,12 @@ std::vector<Prediction> predict(unsigned refinement, const Profile& reference, W
         }
     }
     describeRadial(planet.radial, reference);
-    const auto observation = observe(matter);
+    const auto observation = observe(matter, positionMeters);
+    const auto opposite = observeOpposite(matter);
+    require(opposite.point != observation.point, "depth probes share one owner");
     const auto pressure = pressureForceNewtons(observation, planet.material);
     const auto occupied = occupiedProfile(fields, planet.layerByPoint, planet.radial);
-    const auto gravity = checkGravity(observation, fields, occupied, planet.radial, reference);
+    const auto gravity = checkGravity(observation, opposite, fields, occupied, planet.radial, reference);
     const auto averages = checkDistribution(matter, reference, observation, planet.material);
     const auto compression = compareCompression(matter, occupied, planet.material, averages);
     reportVector(
@@ -173,10 +175,16 @@ std::vector<Prediction> predict(unsigned refinement, const Profile& reference, W
                 divergence += compression.pressureWeights[point] * start->material[point].pressurePascals;
             }
             std::println("predicted-inner-s^-2={:.12g}", divergence);
+            const auto otherPressure = pressureForceNewtons(opposite, start->material);
+            const auto otherAcceleration =
+                addVectors(gravity.oppositeAcceleration, scaleVector(otherPressure, 1 / opposite.kilograms));
+            std::println("opposite seed={} amplitude={} owner={} prediction-m/s²={} uncertainty-m/s²={:.12g}", seed,
+                         strength, opposite.point, coordinates(otherAcceleration), gravity.oppositeDrift);
             predictions.push_back({seed, strength, start->sample->matter, observation.point, observation.kilograms,
                                    force, gravity.newtons, gravity.uncertaintyNewtons,
                                    gravity.directMetersPerSecondSquared, divergence,
-                                   start->mechanics.potentialEnergyJoules, conditional});
+                                   start->mechanics.potentialEnergyJoules, conditional, opposite.point,
+                                   otherAcceleration, gravity.oppositeDrift});
         }
     }
     checkSiteMixing(predictions);

@@ -118,15 +118,21 @@ refinement change in m and 10⁻⁸ m per run for differencing stored coordinate
 the short mixed comparisons. Require the predicted and both measured tangential signals and both centroid separations to exceed the corresponding sums. This measures resolution of the
 discrete contrast. The shared geometry, material law and linear velocity space can introduce larger systematic errors.
 
-Check the maximum global velocity, corner and pressure differences relative to maximum speed, displacement and absolute pressure, adding 10⁻¹⁰ m/s and 10⁻⁸ m where applicable. Use 0.001
-at 1 s and a separate 1% time resolution target on the 10 s root. Production [balance and step limits](motion-balance.md) remain in force. Their 0.001 limit on the local error estimator
-is a different quantity from the relative difference in end velocities across two histories.
+[Compare](../@engine/test/motion-reference/CompareSubsteps.cpp) maximum velocity, corner and pressure differences relative to maximum speed, displacement and **pressure change**
+from the recovered start on the finer path. Add 10⁻¹⁰ m/s, 10⁻⁸ m and [twice 0.05 Pa](mixture.md#numerical-scope) for the two pressure recoveries. Use 0.001 at 1 s and a separate
+1% target on the 10 s root. Production [balance and step limits](motion-balance.md) remain in force. Their local error estimate differs from this endpoint comparison.
 
 [Check](../@engine/test/motion-reference/FirstStep.cpp) the numerical limit for the unmixed 200-volume case. For a single kick from rest the gravitational work W scales as t². Scale the
 accepted 10 s work and sum of absolute contributions to the shorter trial. The two stored planetary binding energies have spacing h = 3.60288 × 10¹⁶ J, so the smallest possible residual
 is the distance of W to the nearest multiple of h. Allow 128 binary64 epsilons of the absolute sum for scaling and summation. Where the minimum exceeds the 0.001 work budget even with
 this margin, require the first trial to fail specifically at gravity work. On `bc537d63` the minima at 1 and 0.5 s are 1.236 × 10¹⁶ and 3.089 × 10¹⁵ J against budgets of 1.877 × 10¹⁵
 and 4.692 × 10¹⁴ J. The measured first residuals are −2.367 × 10¹⁶ and +3.089 × 10¹⁵ J. The two admissible unmixed paths cover 10 s. No 1 s rest trajectory enters the comparison.
+
+[Repeat the initial prediction](../@engine/test/motion-reference/DepthResponse.cpp) on the opposite ray. Subtract the primary radial depth from that ray's last occupied
+radius. Solve a second dual and integrate it at the same quadrature nodes. The two outward normals have opposite signs but identical tangent planes.
+Divide each first impulse by mass and its own duration to compare accelerations. Use the mixed 1 s and unmixed 10 s kicks and their refinements. Require each full and half
+contrast to point along the corresponding predicted change within 1% of its tangential magnitude. At both sites check positive full–half dot products in 3D and in the tangent
+plane. The norm decrease must exceed the summed errors of both changes, including the unmixed uncertainty twice. This ordering tests the initial loads only.
 
 ## Independent inventory
 
@@ -181,9 +187,13 @@ spending at most 3.48% of any energy budget. On a shared macOS arm64 host the st
 and 1.053 CPU seconds for the first and second seed-42 seconds at full amplitude, compared with 0.781 and 1.092 for complete steps and 1.521 and 1.883 for their refined counterparts.
 See [the production graph](planet-reference.md#equilibrated-200-volume-planet) for the corresponding 50 and 600 s diagnostics.
 
+On `8dbff962` the opposite site at depth 2,079,872.572 m was in owner 112. Its 43−42 tangential accelerations were 0.005860 and 0.002931 m/s² at 0.01 and 0.005,
+against 0.00005624 and 0.00005604 m/s² of error and drift. Unmixed pressure changed by up to 133.988 Pa over 10 s, with a 0.470 Pa refinement difference.
+Seed 42 at 0.01 gave 26,450 and 1.347 Pa at 1 s. The two-site study took 75.32 s elapsed and 11,075,584 resident bytes.
+
 ## Equilibrated 800-volume result
 
-On the same production revision, owner 403 contained the fixed point. Its 9.98538 × 10²¹ kg occupied 1.83751 × 10¹⁸ m³, with centroid (−2,521,617, 2,266,612, 2,118,188) m.
+On `bc537d63`, owner 403 contained the fixed point. Its 9.98538 × 10²¹ kg occupied 1.83751 × 10¹⁸ m³, with centroid (−2,521,617, 2,266,612, 2,118,188) m.
 The nominal spherical solution stayed fixed and the occupied equivalent radius increased by 783.41 m to 6,307,880.99 m. The point contributions in the same order as for
 200 volumes were 0.098256, 0.001217, 0.084623 and 0.101075 m/s². Through the momentum observation they were 0.121343, 0.001222, 0.071319 and 0.097566 m/s².
 Pressure plus continuous gravity gave 0.071274 m/s². At the central probe, owner 15, the control V″/V was below the quadrature change of 7.23 × 10⁻¹⁰ s⁻².
@@ -200,22 +210,13 @@ After 1 s the 43−42 tangential signals at 0.01 and 0.005 were 0.029488 and 0.0
 Centroid separations were 14.946 and 7.474 mm against 0.02866 and 0.02856 mm. Both paths from the moving full-strength seed-42 state reached 2 s.
 The 10 s unmixed speed was 3.636 × 10⁻⁶ m/s with a conditional prediction error of 1.32 × 10⁻¹² m/s and a shift of 18.18 µm. The 50 and 600 s graph studies cover 200 volumes only.
 
-## Four-shell distribution before vertex equilibration
+On `bc537d63` both full-amplitude 10 s roots split into two 5 s kicks, checked against four of 2.5 s. The unmixed and half-amplitude cases used 10 s and 5 + 5 s.
+The 43−42 tangential speeds predicted at 10 s were 0.294878 and 0.147467 m/s against 0.001183 and 0.000618 m/s of drift plus errors. The largest endpoint pressure was 165.08361 GPa.
+The single-site process took 631.61 s elapsed, 730.88 s user CPU and 34,062,336 resident bytes. For seed 42 the first and second seconds took 4.050 and 6.043 CPU seconds,
+with separate S05 measurements of 3.993 and 5.830 CPU seconds for the same inputs. The fields and index used 304,304 bytes.
 
-These intermediate values came from `1184f7f7` over `980a9e2e` with the corrected radial distribution, prior to adjusting 3D vertices. The same probe was in owners 100 and 403 with
-masses 3.5467602617 × 10²² and 9.9853822273 × 10²¹ kg. Against the finer spherical reference, maximum field errors at 4, 8, 16 and 32 shells were 0.337598, 0.126028, 0.031738 and
-0.010714 m/s². Local radial field error was 0.098256 m/s² on both four-shell grids.
-
-Before vertex equilibration the unmixed speed after 1 s was 0.13664 m/s at 200 volumes and 0.07330 m/s at 800. The local facet errors were 0.111903 and 0.018653 m/s².
-Density redistribution contributed 0.110817 and 0.054774 m/s² respectively.
-After 1 s the 43−42 velocity differences at 0.01 and 0.005 were 0.018167 and 0.009082 m/s on 200 volumes and 0.030530 and 0.015288 m/s on 800 volumes.
-The corresponding half-strength tangential differences were 0.005072 and 0.015142 m/s. In both cases unseeded movement exceeded the difference between seeds.
-
-At 200 the original central owner 3 recovered 151.170 GPa compared with 153.180 GPa in the fine spherical volume average. Its V″/V was +0.696 × 10⁻⁶ s⁻². With common layer averages on
-both cuts the two values were −8.466 and +5.948 × 10⁻⁶ s⁻². At 800 the central probe was in owner 15 with +0.228 × 10⁻⁶ s⁻² and the cut pair gave −1.823 and +3.105 × 10⁻⁶ s⁻². The
-diagonal dependence persists even with the same layer forces.
-
-Before vertex equilibration, the 200 and 800 volume studies took 81.54 and 365.48 s with peak resident sizes 7,929,856 and 17,285,120 bytes, including independent prediction in 32.57 and 213.79 s. At full amplitude seed 42 used 0.823 and 4.562 CPU seconds for the initial 1 s, and 1.258 and 7.034 for the next. The field and index sizes were 76,064 and 303,968 bytes.
+Before vertex equilibration, `1184f7f7` over `980a9e2e` gave unmixed speeds at 1 s of 0.13664 and 0.07330 m/s on 200 and 800 volumes. The full-strength 43−42 differences were 0.018167 and 0.030530 m/s.
+The two studies used 81.54 and 365.48 s elapsed and 7,929,856 and 17,285,120 resident bytes. See [the paired histories](planet-reference.md#four-shell-redistribution-before-vertex-equilibration).
 
 ## Before redistributing the initial inventory
 
