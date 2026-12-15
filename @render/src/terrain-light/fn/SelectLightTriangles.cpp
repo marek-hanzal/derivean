@@ -11,7 +11,7 @@ namespace derivean::render {
 namespace {
 using world::Vector3Double;
 
-enum class Role { directBlocker, neighbour, indirectBlocker, irrelevant };
+enum class Role { directBlocker, neighbour, indirectBlocker };
 using Key = std::pair<Role, double>;
 
 bool crossesBeam(world::SpaceBox difference, Vector3Double towardStar, double margin) {
@@ -34,7 +34,8 @@ bool crossesBeam(world::SpaceBox difference, Vector3Double towardStar, double ma
 
 // Only secondary stellar rays can start beyond the actual receivers. Never spend the
 // direct shadow budget on a triangle that crosses only the expanded bounds.
-Key selectionKey(const engine::terrainDetail::Triangle& triangle, world::SpaceBox receivers, Vector3Double towardStar) {
+void rankSurface(const engine::terrainDetail::Triangle& triangle, world::SpaceBox receivers, Vector3Double towardStar,
+                 auto add) {
     constexpr double reachMeters = 1;
     const auto& [first, second, third] = triangle.cornersMeters;
     const auto normal = triangle.outward;
@@ -50,22 +51,22 @@ Key selectionKey(const engine::terrainDetail::Triangle& triangle, world::SpaceBo
     }
     const double separation = world::computeDotProduct(normal, world::subtractVectors(positive, first));
     const bool entering = world::computeDotProduct(normal, towardStar) < 0;
-    const auto blocker = [&](Role role) {
+    // A close surface can be both a local source and a stellar blocker. Let it compete
+    // independently in both lists, even if it is too far to win the local comparison.
+    const bool local = squared <= reachMeters * reachMeters && separation > 0;
+    if (local) {
+        add(Role::neighbour, squared);
+    }
+    if (!entering || separation <= -reachMeters) {
+        return;
+    }
+    const bool direct = separation > 0 && crossesBeam(difference, towardStar, 0);
+    if (direct || (!local && crossesBeam(difference, towardStar, reachMeters))) {
         const auto area =
             world::computeCrossProduct(world::subtractVectors(second, first), world::subtractVectors(third, first));
-        return Key{role, -std::abs(world::computeDotProduct(area, towardStar))};
-    };
-    // A close emitter remains local even when it also intercepts the stellar beam.
-    if (squared <= reachMeters * reachMeters && separation > 0) {
-        return {Role::neighbour, squared};
+        add(direct ? Role::directBlocker : Role::indirectBlocker,
+            -std::abs(world::computeDotProduct(area, towardStar)));
     }
-    if (entering && separation > 0 && crossesBeam(difference, towardStar, 0)) {
-        return blocker(Role::directBlocker);
-    }
-    if (entering && separation > -reachMeters && crossesBeam(difference, towardStar, reachMeters)) {
-        return blocker(Role::indirectBlocker);
-    }
-    return {Role::irrelevant, 0};
 }
 
 using Candidate = std::pair<Key, std::size_t>;
@@ -87,31 +88,43 @@ void choose(std::span<const LightSurface> surfaces, world::SpaceBox receivers, V
     Candidates direct, other;
     std::size_t directCount = 0, otherCount = 0, neighbours = 0;
     for (std::size_t index = 0; index < surfaces.size(); ++index) {
-        const auto key = selectionKey(surfaces[index].triangle, receivers, towardStar);
-        if (key.first == Role::directBlocker) {
-            retain(direct, directCount, {key, index});
-        } else if (key.first != Role::irrelevant) {
-            if (key.first == Role::neighbour) {
-                ++neighbours;
+        rankSurface(surfaces[index].triangle, receivers, towardStar, [&](Role role, double score) {
+            const Candidate candidate{{role, score}, index};
+            if (role == Role::directBlocker) {
+                retain(direct, directCount, candidate);
+            } else {
+                if (role == Role::neighbour) {
+                    ++neighbours;
+                }
+                retain(other, otherCount, candidate);
             }
-            retain(other, otherCount, {key, index});
-        }
+        });
     }
-    // Leave room for one complete eight-triangle corner even under a stack of redundant
-    // stellar blockers. Spare slots stay available to the other paths.
+    const auto blockers = std::span(direct).first(directCount);
+    const auto remaining = std::span(other).first(otherCount);
+    std::ranges::sort_heap(blockers);
+    std::ranges::sort_heap(remaining);
+    // Keep room for the eight interacting triangles of one perpendicular corner.
+    // Unused slots and overlaps remain available to either group.
     constexpr std::size_t neighbourReserve = 8;
-    const auto take = [&](Candidates& candidates, std::size_t count, std::size_t limit) {
-        while (count > limit) {
-            std::pop_heap(candidates.begin(), candidates.begin() + count);
-            --count;
+    const auto reserved = std::min(neighbours, neighbourReserve);
+    std::array<std::size_t, maximumLightTriangles> chosen;
+    std::size_t count = 0;
+    const auto take = [&](std::span<const Candidate> candidates) {
+        for (const auto& candidate : candidates) {
+            if (count == chosen.size()) {
+                break;
+            }
+            const auto index = candidate.second;
+            if (!std::ranges::contains(std::span(chosen).first(count), index)) {
+                chosen[count++] = index;
+                append(surfaces[index]);
+            }
         }
-        for (std::size_t index = 0; index < count; ++index) {
-            append(surfaces[candidates[index].second]);
-        }
-        return count;
     };
-    const auto taken = take(direct, directCount, maximumLightTriangles - std::min(neighbours, neighbourReserve));
-    take(other, otherCount, maximumLightTriangles - taken);
+    take(remaining.first(reserved));
+    take(blockers);
+    take(remaining.subspan(reserved));
 }
 } // namespace
 

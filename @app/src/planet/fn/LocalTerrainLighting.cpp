@@ -41,7 +41,7 @@ std::expected<render::VoxelLighting, std::string> withDirectShadow(const world::
     }
     const auto& crossings = visible->crossings;
     auto receiver = world::addVectors(projection.originMeters, projection.centerRelativeMeters);
-    bool startsOnFreeSide = false;
+    bool orientedContact = false;
     if (!crossings.empty() && crossings.front().crossing.distanceMeters <= center->maximumDistanceMeters) {
         const auto& contact = crossings.front();
         receiver = contact.crossing.positionMeters;
@@ -50,9 +50,13 @@ std::expected<render::VoxelLighting, std::string> withDirectShadow(const world::
             // have a spurious initial exit after rounding, arbitrarily far away at grazing angles.
             if (world::computeDotProduct(*contact.outwardUnitNormal, towardStar) <= 0) {
                 block(contact.crossing.point);
-                return lighting;
+                if (!lighting.shadowResolvedLocally) {
+                    return lighting;
+                }
+                // A local back face blocks the centre, but a more distant body can also
+                // block the light reaching other faces and their diffuse reflection.
             }
-            startsOnFreeSide = true;
+            orientedContact = true;
         } else {
             // No unique normal at an edge or vertex. Move a few coordinate spacings along the
             // known vacuum side of the camera ray, then let S01 classify the stellar direction.
@@ -69,7 +73,7 @@ std::expected<render::VoxelLighting, std::string> withDirectShadow(const world::
         return std::unexpected(beam.error());
     }
     for (const auto& crossing : beam->crossings) {
-        if (crossing.entering || (!startsOnFreeSide && crossing.distanceMeters > 0)) {
+        if (crossing.entering || (!orientedContact && crossing.distanceMeters > 0)) {
             block(crossing.point);
             if (!lighting.shadowResolvedLocally) {
                 break;

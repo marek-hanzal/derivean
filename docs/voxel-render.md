@@ -153,16 +153,15 @@ against the receiver bounds. Exterior draws use the region's triangle
 bounds. Native groups and pages accumulate bounds of cells contributing
 at least one wall while packing the existing instances. Empty parts of a
 page cannot displace a blocker. A crop, camera or origin change alone
-does not affect selection. Keep neighbours within 1 m by increasing
-squared box gap, including those also on a direct beam. Sweep the
-actual receiver bounds toward the star for more distant blockers,
-ranked by decreasing area projected across the beam. In a full list,
-reserve up to eight places for neighbours, enough for the eight
-interacting triangles in the perpendicular corner control below. This
-choice limits display work. More complex corners can exceed it. Spare
-places on either side go to the other group. Only then consider blockers of a
-secondary ray in a sweep expanded by 1 m along each axis, also by
-decreasing projected area. Break ties in source order. At zero
+does not affect selection. Rank neighbours within 1 m by increasing
+squared box gap. Independently sweep the actual bounds toward the star
+and rank potential blockers by decreasing area projected across the
+beam. A nearby surface can qualify in both lists. Send each triangle
+only once. Reserve up to eight places for neighbours, enough for the
+eight interacting triangles in the perpendicular corner control below.
+Take direct blockers next, then remaining neighbours. Only then consider
+blockers of a secondary ray in a sweep expanded by 1 m along each axis,
+also by decreasing projected area. Break ties in source order. At zero
 irradiance only the local test applies. With more than 32 relevant
 triangles this per-draw approximation can miss a shadow, lose a source
 or admit a contribution from behind an omitted blocker. Receiver groups
@@ -190,14 +189,17 @@ a 1 km cast shadow over a fixed 64 km² receiver, a 7.875 m blocker
 behind eight nearby boxes outside the central beam and a smaller blocker
 at that distance beside stacks of 16 larger plates. A diagonal stack
 has two 0.875 m transverse gaps. Their combined distance exceeds 1 m.
-Compare the same shadow across exterior, native and packed page draws.
+The [crowded shadow controls](../@app/test/flight-terrain/CrowdedShadows.cpp)
+also bring the blocker to 0.625 m and compare the same shadow across
+exterior, native and packed page draws.
 In the hot corner a single opaque plate at least 1.875 m away shadows
 the entire wall. Adding 15 identical plates behind it must leave the
 thermal reflection unchanged.
 In the [orthographic control](../@app/test/flight-terrain/OrthographicShadow.cpp)
 adding a local shelf must preserve the distant shadow. With the distant
-block removed, the shelf shades only the lower wall at grazing incidence. Check thermal
-radiance at 0° and 60° from 10,000 km. The [paired timing](../@app/test/flight-terrain/MeasureTerrainLighting.cpp)
+block removed, the shelf shades only the lower wall at grazing incidence.
+A roof 7.875 m above the shelf removes reflected starlight while the
+thermal contribution remains. Check thermal radiance at 0° and 60° from 10,000 km. The [paired timing](../@app/test/flight-terrain/MeasureTerrainLighting.cpp)
 keeps the target and geometry fixed and compares the same draw with
 and without secondary surfaces. CPU recording excludes submission.
 The submit-to-fence interval includes driver and queue latency.
@@ -252,8 +254,10 @@ The prepared exterior can supply the horizon without collision data.
 The local centre ray remains a single sample for the inspector.
 The [orthographic light](../@app/src/planet/fn/LocalTerrainLighting.cpp)
 checks its S01 crossing point identifiers against the displayed local
-exterior. If all blockers are represented locally, let fragments resolve
-the shadow. Otherwise a blocked centre beam suppresses stellar paths
+exterior. An inward beam at the wall can encounter a second blocker
+beyond that wall. Check the subsequent entries even when the centre
+itself is locally shadowed. If all blockers are represented locally,
+let fragments resolve the shadow. Otherwise a blocked centre beam suppresses stellar paths
 throughout this patch. This cannot represent a distant shadow boundary
 crossing the patch. In flight the production light carries
 unattenuated irradiance. The same [surface visibility](#surface-visibility-and-one-diffuse-bounce)
