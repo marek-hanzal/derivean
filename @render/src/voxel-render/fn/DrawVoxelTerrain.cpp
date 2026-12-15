@@ -93,7 +93,7 @@ bool drawNative(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* commands
     auto* depthTarget = graphics.prepareDepthTarget(widthPixels, heightPixels);
     const auto name = order == DepthOrder::nearAtOne ? "voxel/flight" : "voxel/terrain";
     auto* pipeline = graphics.acquireCachedGraphicsPipeline(name, graphics.swapchainFormat(), [&](SDL_GPUDevice*) {
-        return createVoxelPipeline(graphics, order, false);
+        return createVoxelPipeline(graphics, order);
     });
     if (!depthTarget || !pipeline ||
         !resources.flight().prepareLocal(graphics.deviceHandle(), resources.local(), terrain)) {
@@ -158,62 +158,41 @@ bool drawFlightVoxels(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* co
                       DepthOrder::nearAtOne);
 }
 
-bool compositeFlightVoxels(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* commands, SDL_GPUTexture* image,
-                           unsigned widthPixels, unsigned heightPixels, const engine::camera::FlightView& view,
-                           const FlightTerrain& terrain, const VoxelLighting& lighting) {
+bool recordFlightVoxels(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass,
+                        FlightVoxelPass stage, unsigned widthPixels, unsigned heightPixels,
+                        const engine::camera::FlightView& view, const FlightTerrain& terrain,
+                        const VoxelLighting& lighting) {
     auto& resources = graphics.voxelTerrainResources().flight();
-    if (!resources.nativeDepth()) {
-        return true;
-    }
-    const auto viewport = flightViewport(view, widthPixels, heightPixels);
-    if (!viewport) {
-        return false;
-    }
-    const auto needed = [&](bool packed) {
-        return std::ranges::any_of(terrain.pages,
-                                   [packed](const FlightPage& page) {
-                                       return faceCount(*page.appearance) &&
-                                              page.appearance->pageFaces.empty() != packed;
-                                   }) ||
-               (!packed && terrain.native && faceCount(*terrain.native));
+    const bool boundary = stage == FlightVoxelPass::boundary;
+    const auto acquire = [&](bool packed) {
+        const auto* name = packed ? (boundary ? "voxel/page-boundary" : "voxel/page")
+                                  : (boundary ? "voxel/boundary" : "voxel/composite");
+        return graphics.acquireCachedGraphicsPipeline(name, graphics.swapchainFormat(), [&](SDL_GPUDevice*) {
+            return createFlightVoxelPipeline(graphics, stage, packed);
+        });
     };
     SDL_GPUGraphicsPipeline* full = nullptr;
     SDL_GPUGraphicsPipeline* compact = nullptr;
-    if (needed(false)) {
-        full =
-            graphics.acquireCachedGraphicsPipeline("voxel/composite", graphics.swapchainFormat(), [&](SDL_GPUDevice*) {
-                return createVoxelPipeline(graphics, DepthOrder::nearAtOne, true);
-            });
-        if (!full) {
-            return false;
-        }
-    }
-    if (needed(true)) {
-        compact = graphics.acquireCachedGraphicsPipeline("voxel/page", graphics.swapchainFormat(), [&](SDL_GPUDevice*) {
-            return createPagePipeline(graphics);
-        });
-        if (!compact) {
-            return false;
-        }
-    }
-    auto* pass = beginOpaquePass(commands, image, resources.nativeDepth(), DepthOrder::nearAtOne);
-    if (!pass) {
-        return false;
-    }
     SDL_GPUGraphicsPipeline* active = nullptr;
-    setOpaqueViewport(pass, *viewport);
     const std::array inverseTargetSize{1.f / widthPixels, 1.f / heightPixels, 0.f, 0.f};
-    const SDL_GPUTextureSamplerBinding boundary{resources.nextBoundary(), resources.strictComparisonSampler()};
-    const std::array comparisons{boundary, resources.firstInterface()};
+    const SDL_GPUTextureSamplerBinding limit{resources.nextBoundary(), resources.strictComparisonSampler()};
+    const std::array comparisons{resources.firstInterface(), limit};
     SDL_PushGPUFragmentUniformData(commands, 1, inverseTargetSize.data(), sizeof(inverseTargetSize));
     const auto record = [&](const std::shared_ptr<const VoxelTerrain>& geometry) {
         if (!geometry || !faceCount(*geometry)) {
             return true;
         }
-        auto* pipeline = geometry->pageFaces.empty() ? full : compact;
+        const bool packed = !geometry->pageFaces.empty();
+        auto*& pipeline = packed ? compact : full;
+        if (!pipeline) {
+            pipeline = acquire(packed);
+            if (!pipeline) {
+                return false;
+            }
+        }
         if (active != pipeline) {
             SDL_BindGPUGraphicsPipeline(pass, pipeline);
-            SDL_BindGPUFragmentSamplers(pass, 1, comparisons.data(), comparisons.size());
+            SDL_BindGPUFragmentSamplers(pass, 1, comparisons.data(), boundary ? 1 : 2);
             active = pipeline;
         }
         const auto local = voxelCamera(view, geometry->origin);
@@ -226,8 +205,6 @@ bool compositeFlightVoxels(device::GraphicsDevice& graphics, SDL_GPUCommandBuffe
         drawFaces(commands, pass, resources.voxels(geometry), *geometry, *local, *light);
         return true;
     };
-    const bool success = record(terrain.native) && std::ranges::all_of(terrain.pages, record, &FlightPage::appearance);
-    SDL_EndGPURenderPass(pass);
-    return success;
+    return record(terrain.native) && std::ranges::all_of(terrain.pages, record, &FlightPage::appearance);
 }
 } // namespace derivean::render

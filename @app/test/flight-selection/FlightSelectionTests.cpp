@@ -1,4 +1,5 @@
 #include "CheckFlightMapReturn.hpp"
+#include "CheckPresentedFlightPick.hpp"
 #include "FlightSelectionControls.hpp"
 #include "camera/fn/FlightProjection.hpp"
 #include "mcp/fn/DescribeLocalTerrain.hpp"
@@ -152,6 +153,7 @@ void checkUnambiguousDetail(bool silhouette) {
 
 int main() {
     try {
+        derivean::application::test::checkPresentedFlightPick();
         derivean::application::test::checkFlightDrawable();
         derivean::application::test::checkFlightPages();
         derivean::application::test::checkFlightGrazing();

@@ -42,9 +42,21 @@ SDL_GPUTexture* PresentedFrame::prepare(SDL_GPUDevice* device, SDL_GPUTextureFor
     return texture_;
 }
 
-void PresentedFrame::present(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* destination, std::uint32_t width,
-                             std::uint32_t height) const {
-    // Swapchain textures are write-only. Use a 1:1 blit unless a resize raced acquisition.
+PresentedFrame::Presentation PresentedFrame::present(SDL_GPUCommandBuffer* commands, SDL_Window* window) const {
+    if (!window && !acquire_) {
+        return Presentation::complete;
+    }
+    const auto acquire = acquire_ ? acquire_ : SDL_WaitAndAcquireGPUSwapchainTexture;
+    SDL_GPUTexture* destination = nullptr;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    if (!acquire(commands, window, &destination, &width, &height)) {
+        return Presentation::failed;
+    }
+    if (!destination) {
+        return Presentation::unavailable;
+    }
+    // An acquired image must be submitted even if a resize raced recording (SDL, docs/credits.md).
     SDL_GPUBlitInfo information{};
     information.source.texture = texture_;
     information.source.w = width_;
@@ -55,6 +67,7 @@ void PresentedFrame::present(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* des
     information.load_op = SDL_GPU_LOADOP_DONT_CARE;
     information.filter = SDL_GPU_FILTER_NEAREST;
     SDL_BlitGPUTexture(commands, &information);
+    return width == width_ && height == height_ ? Presentation::complete : Presentation::stretched;
 }
 
 PresentedFrame::Surface PresentedFrame::download() const {

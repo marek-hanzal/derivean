@@ -18,6 +18,8 @@ class TerrainStream final {
     // Pump once per confirmed snapshot or camera change. Polling an unchanged pair is idempotent.
     [[nodiscard]] std::expected<void, std::string> request(Snapshot snapshot, const camera::FlightView& view);
     [[nodiscard]] TerrainStatus read() const;
+    // Drop abandoned poses without interrupting an admitted revision at the restored eye.
+    void retainPose(const camera::FlightView& view);
     void reset();
 
   private:

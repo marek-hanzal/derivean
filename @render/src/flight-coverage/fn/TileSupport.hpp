@@ -2,6 +2,7 @@
 #include "flight-coverage/schema/CoverageGrid.hpp"
 #include <algorithm>
 #include <bit>
+#include <iterator>
 #include <limits>
 #include <utility>
 
@@ -10,6 +11,28 @@ static_assert(FlightCoverageBudget::tileEdgePixels == std::numeric_limits<std::u
 
 inline std::uint32_t columnsInTile(std::uint32_t first, std::uint32_t width) {
     return ((1U << width) - 1U) << first;
+}
+
+inline void includeFootprint(engine::camera::FlightViewport& footprint, engine::camera::FlightViewport crop) {
+    if (!footprint.widthPixels) {
+        footprint = crop;
+        return;
+    }
+    const auto left = std::min(footprint.leftPixels, crop.leftPixels);
+    const auto top = std::min(footprint.topPixels, crop.topPixels);
+    const auto right = std::max(footprint.leftPixels + footprint.widthPixels, crop.leftPixels + crop.widthPixels);
+    const auto bottom = std::max(footprint.topPixels + footprint.heightPixels, crop.topPixels + crop.heightPixels);
+    footprint = {left, top, right - left, bottom - top};
+}
+
+inline void includeSupport(CoverageTile& tile, engine::camera::FlightViewport crop) {
+    constexpr auto edge = FlightCoverageBudget::tileEdgePixels;
+    const auto [left, top, width, height] = crop;
+    const auto mask = columnsInTile(left % edge, width);
+    for (auto line = top % edge; line < top % edge + height; ++line) {
+        tile.support[line] |= mask;
+    }
+    includeFootprint(tile.footprint, crop);
 }
 
 // Only a projected native bound reaching the crop requires a per-pixel proof.
@@ -33,11 +56,33 @@ inline bool retainUncovered(CoverageTile& tile, engine::camera::FlightViewport b
     });
 }
 
+// One current envelope precedes the merged history at this grid index.
+// After native subtraction it owns either its whole unsplit crop or just
+// the surviving support bits. Subtract that ownership exactly once.
+inline void reserveCurrent(CoverageGrid& grid, decltype(CoverageGrid::tiles)::iterator current) {
+    auto prior = std::next(current);
+    if (prior == grid.tiles.end() || prior->first != current->first) {
+        return;
+    }
+    if (!current->second.split) {
+        includeSupport(current->second, current->second.footprint);
+    }
+    const auto& owned = current->second.support;
+    auto& request = prior->second;
+    for (std::size_t row = 0; row < owned.size(); ++row) {
+        request.split |= (request.support[row] & owned[row]) != 0;
+        request.support[row] &= ~static_cast<unsigned>(owned[row]);
+    }
+}
+
 // Extract disjoint runs from the selected pixels left after all native faces.
 // Each run is independently paired with the current S01 buffers in bindRegions.
 inline void splitSupport(CoverageGrid& grid) {
     constexpr auto edge = FlightCoverageBudget::tileEdgePixels;
     for (auto entry = grid.tiles.begin(); entry != grid.tiles.end();) {
+        if (!entry->second.departed) {
+            reserveCurrent(grid, entry);
+        }
         if (!entry->second.split) {
             ++entry;
             continue;
@@ -52,7 +97,7 @@ inline void splitSupport(CoverageGrid& grid) {
         const auto top = static_cast<std::uint32_t>(index / grid.columns) * edge;
         for (std::uint32_t row = 0; row < edge; ++row) {
             while (tile.support[row]) {
-                if (grid.tiles.size() >= grid.budget.maximumGridTiles || grid.plan.tileVisits == grid.visitLimit) {
+                if (grid.plan.tileVisits == grid.visitLimit) {
                     grid.plan.budgetExceeded = true;
                     grid.plan.budgetExcludedTiles.push_back(index);
                     tile.support.fill(0);
@@ -69,9 +114,9 @@ inline void splitSupport(CoverageGrid& grid) {
                 }
                 CoverageTile piece{};
                 piece.footprint = {left + first, top + row, width, bottom - row};
-                piece.small = tile.small;
-                piece.narrow = tile.narrow;
-                grid.tiles.emplace(index, std::move(piece));
+                piece.departed = tile.departed;
+                // Keep the new piece behind the iterator so it cannot claim pixels a second time.
+                grid.tiles.emplace_hint(entry, index, std::move(piece));
             }
         }
     }

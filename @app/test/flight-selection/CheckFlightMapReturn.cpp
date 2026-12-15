@@ -194,6 +194,7 @@ void checkReturn(Departure departure) {
 } // namespace
 
 void checkFlightMapReturn() {
+    checkFlightReversal();
     checkReturn(Departure::afterReturn);
     checkReturn(Departure::speedAndWheel);
     checkReturn(Departure::speedChange);

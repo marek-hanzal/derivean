@@ -51,6 +51,7 @@ inline Image renderImage(GraphicsDevice& graphics, const FlightView& view, const
 
 void comparePacking(GraphicsDevice& graphics, const Coverage& coverage, const engine::voxelStream::Frame& frame,
                     const render::FlightTile& tile, const FlightView& view, const render::VoxelLighting& lighting);
+void checkFlightPresentation(GraphicsDevice& graphics);
 void checkFlightRecovery(GraphicsDevice& graphics);
 void checkFlightSources(GraphicsDevice& graphics);
 std::vector<std::uint8_t> readCoverage(GraphicsDevice& graphics, const FlightView& view);
@@ -64,6 +65,7 @@ void checkSelection(const engine::voxelStream::Frame& frame, const FlightView& v
 void checkFlightResize(GraphicsDevice& graphics);
 void checkFlightFocus(GraphicsDevice& graphics);
 std::vector<float> nativeDepths(GraphicsDevice& graphics, const FlightView& view);
+void checkCrossings(GraphicsDevice& graphics);
 void checkDelayedEntry(GraphicsDevice& graphics);
 void checkCandidates(GraphicsDevice& graphics);
 std::size_t nativePixelCount(GraphicsDevice& graphics, const FlightView& view);
@@ -74,7 +76,8 @@ void checkInsideSlope(GraphicsDevice& graphics);
 void checkGrazing(GraphicsDevice& graphics);
 void checkDiagonal(GraphicsDevice& graphics);
 void checkForeground(GraphicsDevice& graphics);
-void checkReturnCoverage(GraphicsDevice& graphics, const FlightView& view, const Image& cold, const Image& returned);
+void checkReturnCoverage(GraphicsDevice& graphics, const FlightView& view, const Coverage& source,
+                         const render::FlightTerrain& terrain, const Image& cold, const Image& returned);
 void checkCoverageHistory(GraphicsDevice& graphics);
 void checkPageVisibility(GraphicsDevice& graphics);
 void checkPageCorner(GraphicsDevice& graphics);

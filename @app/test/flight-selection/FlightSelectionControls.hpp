@@ -16,5 +16,6 @@ nlohmann::json readScreen(const LocalTerrainFrame& frame, double horizontal, dou
 void checkFlightDrawable();
 void checkFlightPages();
 void checkFlightSource();
+void checkFlightCrossing();
 void checkFlightGrazing();
 } // namespace derivean::application::test

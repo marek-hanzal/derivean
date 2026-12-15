@@ -23,6 +23,11 @@ struct TerrainStream::State {
         Clock::time_point submitted;
     };
 
+    struct Active {
+        camera::FlightView view;
+        std::stop_source cancellation;
+    };
+
     State(CoverageBuilder build, DetailSelector select);
     ~State();
     void clear();
@@ -40,7 +45,7 @@ struct TerrainStream::State {
     std::optional<Request> latest;
     bool queued = false;
     bool closing = false;
-    std::optional<std::stop_source> active;
+    std::optional<Active> active;
     TerrainStatus status;
     std::jthread worker;
 };

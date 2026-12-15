@@ -83,8 +83,9 @@ together. If the planet advances during the map, the first stale image
 can still use that publication until the newer revision covers this eye.
 The stream finishes an admitted revision at the same pose across repeated
 Tab presses. A pending move or resize cannot replace the restored image
-with an unsubmitted eye or a narrower field of view. Speed belongs to the
-controls even while the screen still shows an earlier position.
+with an unsubmitted eye or a different pixel budget. Even equal fields of
+view can request different detail at different resolutions. Speed belongs
+to the controls even while the screen still shows an earlier position.
 
 Inspecting the map never moves that eye. Replacing the run or restoring
 an archive discards the flight. A newer revision of the same run keeps the
@@ -116,6 +117,22 @@ limited to 2³⁰ m. Even there the spacing of binary64 coordinates is at
 most 2⁻²² m. This is less than 1/256 of a pixel at 0.125 m depth and
 2,160 rows. These bounds describe navigation. They do not constrain the
 underlying matter.
+
+Reversing an undrawn radial move reconstructs the eye twice. Rounding can
+put the requested eye just across a region edge. For an unchanged run and
+axes, the fallback comparison uses the largest XYZ length among the
+submitted, intervening and requested eyes as the position scale. Each step
+allows one subtraction per component, three products and two sums for the
+squared norm, a square root, a reciprocal and a product for normalization,
+a radius increment, a scale and a translation. This counts twelve roundings
+even when the previous unit vector can be reused. With binary64 unit
+roundoff `u = 2⁻⁵³`, budget two steps at `24u / (1 − 24u)` of that scale,
+covering the product of the rounding factors since `(1 + u)²⁴ ≤ 1 / (1 − 24u)`.
+This is about 17 nm at 6,371 km and at most 2.87 µm at the flight limit.
+The comparison only decides whether to hold the exact submitted image.
+The requested eye, region lookup and subsequent rays keep their full
+precision. A replacement click or miss belongs to that same displayed
+window and physical snapshot until a new one is submitted.
 
 ### Projection and picking
 
@@ -188,13 +205,18 @@ query uses the completed CPU publication.
 
 In flight the first S01 crossing, the native collision face and the visible
 selection are independent results. The [shared ray query](../@app/src/planet/fn/LocalTerrainRay.cpp)
-applies the composite pass's reversed D32 comparisons. The
+applies the composite pass's [reversed D32 comparisons](../@app/src/planet/fn/LocalTerrainVisibility.cpp). The
 [voxel diagonal](voxel-grid.md#geometric-error) bounds spatial error.
 On a grazing ray a small normal offset can shift the contact by many
-cells along that ray. A visible face must be strictly closer than the
-next boundary of opposite polarity, including when the ray starts in matter.
-Equal stored depth there fails.
-An entry can represent only an entry, and an exit only an exit. A native
+cells along that ray. At a convex edge the first native step may even
+belong to a different face of the same volume. Select the nearest step
+of the first physical layer before comparing the crossing directions.
+An entry can represent only an entry, and an exit only an exit. If the
+near plane clips a native entrance, its exit can be the first native
+wall. It then blocks a subsequent entrance of the same layer. The
+[renderer](voxel-render.md) and CPU both require a candidate strictly
+closer than the next opposite S01 crossing and any opposite step of this
+layer. Equal stored depth at either limit keeps the exterior. A native
 silhouette against vacuum needs no S01 crossing.
 
 Whenever the ray crosses a physical surface, the cell must belong to the
@@ -214,15 +236,16 @@ inspector anchors the physical reading at that same first S01 crossing
 even if the voxel face lies several cells ahead along the ray.
 
 An occluded native contact remains a collision measurement. If the nearest
-contact fails these tests, the [Jolt collector](../@engine/src/voxel-collision/service/CollisionSnapshot.cpp)
-checks the same segment again and accepts only visible faces. Distance,
-voxel coordinates and face order break ties identically on both passes.
-A later accepted wall supplies the pick and voxel readback. A visible
-surface page in front of that wall masks its pick. Pages use the same
-source and polarity checks and win ties at the stored depth because the
-renderer draws them last. Without a visible native face, an incomplete
-segment leaves the pick unavailable. The full physical ray still reports
-the first surface and its reading.
+contact has a different source, the [Jolt collector](../@engine/src/voxel-collision/service/CollisionSnapshot.cpp)
+checks the same segment again and accepts only faces of the first layer
+before the next physical boundary. Distance, voxel coordinates and face
+order break ties. The closest accepted wall must pass the orientation
+test, including a check for opposite contacts tied at the stored depth.
+A foreground surface page of this layer also masks the pick. A matching
+face wins depth ties because the renderer draws pages last. An opposite
+face writes the strict depth limit. Without a visible native face, an
+incomplete segment leaves the pick unavailable. The full physical ray
+still reports the first surface and its reading.
 
 Before submission, [the renderer's budget check](../@render/src/voxel-render/fn/FitFlightTerrain.cpp)
 uses the entire drawable size, including pixels outside the viewport.

@@ -182,7 +182,7 @@ bindings and optical inputs. Clipped buffers also depend on eye, basis,
 frustum and viewport. A change to light alone only affects uniforms.
 The resident payload limit is 256 MiB and the exterior has at most 16384
 region buffers. The native payload and all three optional attachments
-count against this limit. The second crossing and native draw each use
+count against this limit. The native depth limit and native draw each use
 D32. The first crossing also writes its signed source index to R32_FLOAT.
 The three attachments together consume 12 bytes per drawable pixel
 (15,552,000 bytes at 1440 × 900, 89,911,296 bytes at 3456 × 2168).
@@ -244,16 +244,28 @@ reads back the cleared value and both signs of all pairs of endpoints
 outward normal and the vector from eye to fragment, independent of the
 backend's screen winding. Rasterize the same two-sided triangles again.
 [FlightBoundary](../@render/shader/voxel-render/FlightBoundary.frag.slang)
-discards fragments with the first crossing's direction. The nearest
-opposite crossing can be the exit of a thin sheet or an entry into another
-volume when the eye starts inside matter. This avoids mistaking a rounded
-depth from the same triangle for another layer.
+keeps the depth of the nearest opposite crossing. This can be the exit
+of a thin sheet or an entry into another volume when the eye starts inside
+matter. A repeated fragment of the first triangle still has the same
+orientation, even if its interpolated depth rounds differently.
 
-Native faces use a third reversed D32 for their own ordering. Given
-increasing distances from the near plane, a native hit must satisfy
-`native < second`. Missing crossings leave the cleared far depth.
-Equality at the second interface belongs to the exterior. Point-sample
-the first source and the second depth at the same physical pixel
+In the same depth pass, [FlightVoxelBoundary](../@render/shader/voxel-render/FlightVoxelBoundary.frag.slang)
+also draws the opposite **native** crossings of the first physical
+layer into the same D32 attachment. Both native draws use
+[one membership test](../@render/shader/voxel-render/FlightVoxelInterface.slang)
+for the selected voxel and the visible physical source. An unrelated
+side wall therefore cannot block the next eligible entry. In contrast,
+when the ray starts in a filled voxel and first crosses its exit, a
+later entry on the back of that same volume cannot represent a clipped
+entrance. This applies symmetrically to first physical exits. It costs a
+second traversal of the same native buffers, with no additional geometry
+upload, render target or pass.
+
+The larger of the two reversed depths is the strict limit for the
+native pass. A tie keeps the exterior. A missing crossing contributes
+zero. This limit only rejects candidates. The exterior and native
+surfaces each keep their own actual depth in separate D32 attachments.
+Point-sample the first source and the limit at the same physical pixel
 using the fragment's drawable position and reciprocal target dimensions.
 Where there is an S01 hit, the native hit must have the same entry or
 exit sense. A native silhouette can remain visible where S01 misses.
@@ -278,8 +290,20 @@ The [native face bound](voxel-grid.md#geometric-error) limits distance
 to an interface in space. At a grazing angle a displacement of 0.062 m
 in the normal direction moves a hit by 0.252 m along the ray in the
 [delayed entry control](../@app/test/flight-terrain/FlightCandidate.cpp).
-The same local ownership and second crossing tests apply at all angles. Pixels with no native fragment
-retain their true exterior, including subvoxel details. The renderer never
+The same control checks a +Z step with two rays through one tetrahedron.
+The first ray enters its sloped face. The other enters the opposite face
+and encounters the same step 2.759375 m beyond that plane. Only the first
+ray may display or select the step. The [crossing checks](../@app/test/flight-terrain/FlightCrossing.cpp)
+include a ray entering a box through its front at 8.2 m from the eye.
+After quantization the first native hit is through the top at 8.477889 m.
+A bound along the first plane normal would incorrectly discard this
+step. A shallow tetrahedron entrance has the converse failure. Measured
+from near, the true entry at 0.0078125 m is followed by a native exit at
+1.0765625 m and a reentry at 1.1078125 m. The exit blocks that reentry
+even though both faces share one source.
+
+Pixels without a qualifying native
+fragment retain their true exterior, including subvoxel details. The renderer never
 extends an edge, caps a hole or advances a time sample.
 
 ### Native detail outside the collision window
@@ -446,7 +470,20 @@ target and reads the RGB24 result after submission.
 * The moving controls provide successive committed inputs outside the game.
   Replay all 33 samples at the original resolution before drawing the
   reference at twice the viewport dimensions with the same physical
-  geometry. This keeps reference resizes out of the measured sequence. A separate analytic edge projection checks the front
+  geometry. This keeps reference resizes out of the measured sequence.
+  Replay the returned geometry with the same preceding displacement, and
+  separately restore a stationary view. Each matching footprint requires
+  exact RGB equality. Between different histories a departed crop can
+  replace one center sample with a 4 × 4 mean. For each changed channel the
+  [return check](../@app/test/flight-terrain/FlightCoverageHistory.cpp)
+  requires full area coverage and independently evaluates the incident
+  light and emission at the center and each of the 16 S01 intersections.
+  In the fixture's linear [0.5, 1] range, adjacent binary16 values differ
+  by 2⁻¹¹. Directed rounding can shift the mean by at most that amount.
+  Encode both ends of this interval before applying the RGB8 quantizer.
+  At (217, 167), for example, the center maps to 229.51684 and the area
+  reference maps to 229.51353. A Metal mean of 0.78720093 maps to
+  229.47276, on the other side of the nearest-code boundary. A separate analytic edge projection checks the front
   location, direction and displacement per committed sample. Readback time
   includes target allocation, submission, synchronization and download.
   CPU recording time is the interval spent inside the production draw.

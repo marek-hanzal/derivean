@@ -1,4 +1,4 @@
-// 312 lines keep the S01 sampling and display comparisons for the same subpixel controls together.
+// 388 lines keep the S01 sampling and display comparisons for the same subpixel controls together.
 #include "flight-terrain/FlightSubpixel.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include <algorithm>
@@ -122,6 +122,78 @@ template <typename Observe> void checkSeparatedCrops(const Observe& observe) {
     }
 }
 
+// Two stationary cubes fill the two-column grid. In a third column the moving
+// cube leaves the middle tile to the plate, which needs its own historical crop.
+void checkGridCapacity() {
+    for (unsigned columns : {2U, 3U}) {
+        render::FlightCoverageBudget budget{};
+        budget.maximumGridTiles = columns;
+        render::FlightCoveragePlan previous{};
+        for (unsigned revision : {1U, 2U}) {
+            ControlPoints points;
+            addBox(points, {-512, 4096, -512}, {512, 4200, 512});
+            for (unsigned tile : {0U, revision == 1 ? 1U : columns - 1}) {
+                const double centerMeters = 8. * (16. * tile + 8. - 8. * columns);
+                addBox(points, {centerMeters - 2.4, 2048, -2.4}, {centerMeters + 2.4, 2049.2, 2.4});
+            }
+            engine::test::voxelControl::assignIron(points, 2700);
+            const auto coverage = checked(buildCoverage(controlSource(points, revision)));
+            auto view = side(coverage, {});
+            view.viewport = {0, 0, 16 * columns, 16};
+            view.tangentHalfVertical = view.viewport.heightPixels / 512.;
+            const auto terrain = prepare(coverage);
+            previous = checked(render::planFlightCoverage(view, *terrain, budget, &previous));
+            require(!previous.budgetExceeded && previous.currentTiles.size() == 2 &&
+                        previous.rectangles.size() == (revision == 1 ? 2 : columns) && covers(previous, 24, 8) &&
+                        previous == checked(render::planFlightCoverage(view, *terrain, budget, &previous)),
+                    "redundant history consumed grid capacity");
+        }
+    }
+}
+
+// Two cubes share a sparse envelope in the left cell. With a native face
+// in their gap they publish two pieces, which later depart together.
+void checkSparseGrid(bool split) {
+    namespace detail = engine::terrainDetail;
+    render::FlightCoverageBudget budget{};
+    budget.maximumGridTiles = 2;
+    render::FlightCoveragePlan previous{};
+    for (unsigned revision : {1U, 2U}) {
+        ControlPoints points;
+        addBox(points, {-512, 4096, -512}, {512, 4200, 512});
+        if (revision == 1 || !split) {
+            addBox(points, {-98.4, 2048, 29.6}, {-93.6, 2049.2, 34.4});
+            addBox(points, {-34.4, 2048, -34.4}, {-29.6, 2049.2, -29.6});
+        }
+        if (revision == 1) {
+            addBox(points, {61.6, 2048, -2.4}, {66.4, 2049.2, 2.4});
+            if (split) {
+                addBox(points, {-1, 27, -0.125}, {-0.875, 31, 0});
+            }
+        }
+        engine::test::voxelControl::assignIron(points, 2700);
+        const auto coverage = checked(buildCoverage(controlSource(points, revision)));
+        auto view = side(coverage, {});
+        view.viewport = {0, 0, 32, 16};
+        view.tangentHalfVertical = view.viewport.heightPixels / 512.;
+        auto terrain = prepare(coverage);
+        if (split && revision == 1) {
+            const auto selection = checked(detail::selectDetail(coverage, view));
+            const engine::voxelGrid::VoxelIndex lower{-32, 224, -32};
+            require(std::ranges::contains(selection.surfaceTiles, lower), "missing sparse grid page");
+            const std::array tiles{
+                std::make_shared<const detail::SurfaceTile>(checked(detail::buildSurfaceTile(coverage, lower)))};
+            terrain =
+                checked(render::prepareFlightTerrain(coverage, selection.visibleRegions, nullptr, nullptr, tiles));
+        }
+        previous = checked(render::planFlightCoverage(view, *terrain, budget, &previous));
+        require(!previous.budgetExceeded && previous.rectangles.size() == (split ? 3 : 2) && covers(previous, 4, 4) &&
+                    covers(previous, 12, 12) && covers(previous, 24, 8) && covers(previous, 8, 8) == !split &&
+                    previous == checked(render::planFlightCoverage(view, *terrain, budget, &previous)),
+                "sparse or split support consumed another grid cell");
+    }
+}
+
 double difference(const Strip& first, const Strip& second) {
     double sum = 0;
     for (std::size_t column = 0; column < first.size(); ++column) {
@@ -132,6 +204,10 @@ double difference(const Strip& first, const Strip& second) {
 } // namespace
 
 void checkSubpixel(GraphicsDevice& graphics) {
+    checkGridCapacity();
+    checkSparseGrid(false);
+    checkSparseGrid(true);
+    checkSplitOwnership();
     checkPageAdmission([&](const Source& source, const FlightView& view, const render::FlightTerrain& before,
                            const render::FlightTerrain& after) {
         render::FlightCoverageBudget interrupted{};

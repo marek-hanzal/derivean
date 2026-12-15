@@ -1,3 +1,4 @@
+// 327 lines keep the shared CPU and GPU controls for subpixel coverage and its publication history together.
 #pragma once
 #include "flight-coverage/fn/PlanFlightCoverage.hpp"
 #include "flight-terrain/FlightControls.hpp"
@@ -152,6 +153,56 @@ inline bool covers(const render::FlightCoveragePlan& plan, unsigned column, unsi
     });
 }
 
+inline void checkSplitOwnership() {
+    namespace detail = engine::terrainDetail;
+    render::FlightCoveragePlan previous{};
+    for (unsigned revision : {1U, 2U, 3U, 4U}) {
+        ControlPoints points;
+        addBox(points, {-4, 16, -4}, {0, 32, 0});
+        // At 8 m per pixel the native corner touches only the gap in tile 304.
+        const auto body = [&](double right, double up, double radiusMeters = 2.4) {
+            addBox(points, {8 * right - radiusMeters, 2048, 8 * up - radiusMeters},
+                   {8 * right + radiusMeters, 2049.2, 8 * up + radiusMeters});
+        };
+        render::FlightCoverageBudget budget{};
+        if (revision <= 2) {
+            addBox(points, {-512, 4096, -512}, {512, 4200, 512});
+            if (revision == 1) {
+                body(8, 8);
+            } else {
+                body(0, 16);
+                body(16, 0);
+            }
+        } else {
+            // One narrow patch and the thin sides of a resolved plate share the first tile.
+            // The second draw must go to the small or narrow body in the next tile.
+            body(2, 14);
+            addBox(points, {44, 2048, 12}, {116, 2049.2, 84});
+            body(18, 14, revision == 3 ? 6.4 : 2.4);
+            budget.maximumRegionDraws = 2;
+        }
+        engine::test::voxelControl::assignIron(points, 2700);
+        const auto coverage = checked(buildCoverage(controlSource(points, revision)));
+        auto view = side(coverage, {});
+        view.tangentHalfVertical = drawable.heightPixels / 512.;
+        const auto selection = checked(detail::selectDetail(coverage, view));
+        const std::array tiles{
+            std::make_shared<const detail::SurfaceTile>(checked(detail::buildSurfaceTile(coverage, {-32, 224, -32})))};
+        const auto terrain =
+            checked(render::prepareFlightTerrain(coverage, selection.visibleRegions, nullptr, nullptr, tiles));
+        previous = checked(render::planFlightCoverage(view, *terrain, budget, revision == 2 ? &previous : nullptr));
+        require(previous == checked(render::planFlightCoverage(view, *terrain, budget, &previous)),
+                "paused split ownership changed");
+        if (revision <= 2) {
+            require(covers(previous, 277, 171), "split envelope lost the central plate");
+        } else {
+            require(previous.budgetExceeded && previous.regionDraws == 2 && covers(previous, 271, 165) &&
+                        covers(previous, 287, 165),
+                    "resolved neighbour inherited narrow priority");
+        }
+    }
+}
+
 template <typename Observe> void checkSpeedHistory(double displacementMeters, const Observe& observe) {
     render::FlightCoveragePlan previous{};
     for (unsigned revision : {1U, 2U}) {
@@ -160,6 +211,13 @@ template <typename Observe> void checkSpeedHistory(double displacementMeters, co
         const double offset = (revision - 1) * displacementMeters;
         addBox(points, {33.6 + offset, 2048, 81.6}, {38.4 + offset, 2052.8, 86.4});
         engine::test::voxelControl::assignIron(points, 2700);
+        const bool admitPage = displacementMeters == 192;
+        if (admitPage) {
+            ControlPoints wall;
+            addBox(wall, {0.75, 16, 1.25}, {6.5, 31, 6.5});
+            engine::test::voxelControl::assignIron(wall, 1800);
+            points.append_range(wall);
+        }
         const auto coverage = checked(buildCoverage(controlSource(points, revision)));
         auto view = side(coverage, {});
         view.tangentHalfVertical = drawable.heightPixels / 512.;
@@ -180,6 +238,27 @@ template <typename Observe> void checkSpeedHistory(double displacementMeters, co
                 require(4 * hits == 3 * divisions * divisions, "departed pixel S01 coverage");
             }
             require(!previous.departedTiles.empty() && covers(previous, 273, 168), "missing departed footprint");
+            if (admitPage) {
+                namespace detail = engine::terrainDetail;
+                const auto selection = checked(detail::selectDetail(coverage, view));
+                const engine::voxelGrid::VoxelIndex lower{0, 224, 0};
+                require(std::ranges::contains(selection.surfaceTiles, lower), "missing page beside departed footprint");
+                const std::array tiles{
+                    std::make_shared<const detail::SurfaceTile>(checked(detail::buildSurfaceTile(coverage, lower)))};
+                const auto page = checked(
+                    render::prepareFlightTerrain(coverage, selection.visibleRegions, nullptr, terrain.get(), tiles));
+                const auto admitted = checked(render::planFlightCoverage(view, *page, {}, &previous));
+                // The native guard starts at local column 261. Only columns 259 and 260 remain.
+                require(admitted.currentTiles.empty() && admitted.departedTiles == previous.departedTiles &&
+                            admitted.rectangles.size() == 1 &&
+                            admitted.rectangles.front().drawable == engine::camera::FlightViewport{272, 167, 2, 3},
+                        "native guard clipped the visible part of a departed crop or promoted it to current");
+                require(admitted == checked(render::planFlightCoverage(view, *page, {}, &admitted)) &&
+                            previous == checked(render::planFlightCoverage(view, *terrain, {}, &admitted)),
+                        "page admission changed the paused footprint");
+                observe(view, *page);
+                observe(view, *terrain);
+            }
             view.speedMetersPerSecond *= 2;
             auto paused = checked(render::planFlightCoverage(view, *terrain, {}, &previous));
             paused.view = previous.view;

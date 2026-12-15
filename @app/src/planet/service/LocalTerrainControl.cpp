@@ -117,7 +117,7 @@ void LocalTerrainControl::request(const Snapshot& snapshot) {
 }
 
 void LocalTerrainControl::update(const Snapshot& snapshot, SDL_Rect viewport,
-                                 const std::optional<engine::camera::FlightState>& flight) {
+                                 const std::optional<engine::camera::FlightState>& flight, const Frame& submitted) {
     if (requestedSnapshot_ && snapshot->runIdentity < requestedSnapshot_->runIdentity) {
         return;
     }
@@ -128,7 +128,7 @@ void LocalTerrainControl::update(const Snapshot& snapshot, SDL_Rect viewport,
         clearRequest();
     }
     if (flight) {
-        if (const auto changed = changeFlight(snapshot, viewport, *flight); !changed) {
+        if (const auto changed = changeFlight(snapshot, viewport, *flight, submitted); !changed) {
             projectionError = changed.error();
         }
         publish(snapshot, std::move(projectionError));
