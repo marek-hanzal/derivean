@@ -152,7 +152,7 @@ inline bool covers(const render::FlightCoveragePlan& plan, unsigned column, unsi
     });
 }
 
-inline void checkSpeedHistory(double displacementMeters) {
+template <typename Observe> void checkSpeedHistory(double displacementMeters, const Observe& observe) {
     render::FlightCoveragePlan previous{};
     for (unsigned revision : {1U, 2U}) {
         ControlPoints points;
@@ -165,6 +165,7 @@ inline void checkSpeedHistory(double displacementMeters) {
         view.tangentHalfVertical = drawable.heightPixels / 512.;
         const auto terrain = prepare(coverage);
         previous = checked(render::planFlightCoverage(view, *terrain, {}, &previous));
+        observe(view, *terrain);
         if (revision == 2) {
             // The broad plate remains behind the departed cube at drawable (273,168).
             for (int divisions : {4, 20}) {
