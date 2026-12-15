@@ -137,7 +137,8 @@ PlanetControl::Result PlanetControl::pickLocalTerrainRay(const std::shared_ptr<c
     if (!ray) {
         return std::unexpected(ray.error());
     }
-    auto picked = localTerrain_.pick(frame, *ray);
+    const auto* image = presented();
+    auto picked = localTerrain_.pick(frame, *ray, image ? image->localTerrain.get() : nullptr);
     pumpLocalTerrain();
     return picked;
 }

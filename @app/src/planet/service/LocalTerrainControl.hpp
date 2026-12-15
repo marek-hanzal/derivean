@@ -30,7 +30,8 @@ class LocalTerrainControl final {
     [[nodiscard]] Result changeCamera(const engine::voxelView::View& camera, SDL_Rect viewport);
     [[nodiscard]] Result restoreFlight(const Frame& submitted);
     void setDaylight(bool daylight);
-    [[nodiscard]] Result pick(const Frame& frame, const engine::voxelView::Ray& ray);
+    [[nodiscard]] Result pick(const Frame& frame, const engine::voxelView::Ray& ray,
+                              const LocalTerrainFrame* presented = nullptr);
     void update(const Snapshot& snapshot, SDL_Rect viewport,
                 const std::optional<engine::camera::FlightState>& flight = std::nullopt);
     void finishAppearance();
