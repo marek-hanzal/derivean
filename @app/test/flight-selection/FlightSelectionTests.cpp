@@ -33,6 +33,7 @@ void checkFlightAim() {
     const auto selected = planet.view().selection.value().positionMeters;
     planet.enterFlight().value();
     const auto targeted = planet.localTerrain()->flight.value();
+    compare(targeted.speedMetersPerSecond, 1, "targeted entry speed [m/s]");
     const auto anchor = world::addVectors(targeted.eyeMeters, world::scaleVector(targeted.forward, 1.5));
     compare(world::computeVectorLength(world::subtractVectors(anchor, selected)), 0, "selection aim [m]", 1e-7);
     const auto matter = planet.read().snapshot->sample->matter;
@@ -43,9 +44,9 @@ void checkFlightAim() {
 
     planet.enterFlight(FlightAim::horizon).value();
     const auto player = planet.localTerrain()->flight.value();
-    require(player.eyeMeters == targeted.eyeMeters && player.outward == targeted.outward &&
-                player.speedMetersPerSecond == targeted.speedMetersPerSecond,
-            "Looking ahead changed the cleared eye, radial axis or speed");
+    compare(player.speedMetersPerSecond, 12, "player entry speed [m/s]");
+    require(player.eyeMeters == targeted.eyeMeters && player.outward == targeted.outward,
+            "Looking ahead changed the cleared eye or radial axis");
     // The vanishing line of the physical plane must stay on the same row for the full turn.
     for (unsigned step = 0; step <= 8; ++step) {
         if (step) {
