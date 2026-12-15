@@ -17,6 +17,7 @@
 #include "seeded-planet/CheckSeededPlanet.hpp"
 #include "terrain-detail/CheckTerrainDetail.hpp"
 #include "terrain-detail/MeasureTerrainDetail.hpp"
+#include "terrain-stream/StreamControls.hpp"
 #include "thermodynamic-graph/CheckThermodynamicGraph.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include "voxel-control/CheckVoxelControls.hpp"
@@ -68,6 +69,17 @@ int main(int argumentCount, char* arguments[]) {
         }
         if (options.size() == 1 && std::string_view(options.front()) == "--planet-controls") {
             return derivean::engine::test::checkPlanetControls() ? 0 : 1;
+        }
+        if (options.size() == 1 && std::string_view(options.front()) == "--flight-safety") {
+            try {
+                derivean::engine::test::voxelControl::checkFlightSafety();
+                derivean::engine::test::checkFlightContinuation();
+                std::puts("S10f | flight safety and physical continuation PASS");
+                return 0;
+            } catch (const std::exception& failure) {
+                std::fprintf(stderr, "S10f | flight safety FAIL | %s\n", failure.what());
+                return 1;
+            }
         }
         if (options.size() == 1 && std::string_view(options.front()) == "--measure-terrain-detail") {
             return derivean::engine::test::measureTerrainDetail() ? 0 : 1;
