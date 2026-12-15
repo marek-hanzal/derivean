@@ -33,8 +33,8 @@ inline FlightView side(const Coverage& coverage, Vector3Double eye) {
 
 inline Image renderImage(GraphicsDevice& graphics, const FlightView& view, const render::FlightTerrain& terrain,
                          const render::VoxelLighting& lighting = light, double* recordedMilliseconds = nullptr) {
-    const auto width = view.viewport.leftPixels + view.viewport.widthPixels + 17;
-    const auto height = view.viewport.topPixels + view.viewport.heightPixels + 9;
+    const auto width = view.viewport.leftPixels + view.viewport.widthPixels + (view.viewport.leftPixels ? 17 : 0);
+    const auto height = view.viewport.topPixels + view.viewport.heightPixels + (view.viewport.topPixels ? 9 : 0);
     return readGpuImage(graphics, width, height, {0, 0, 0, 1}, [&](auto* commands, auto* target) {
         const auto started = std::chrono::steady_clock::now();
         const bool recorded =
@@ -49,6 +49,16 @@ inline Image renderImage(GraphicsDevice& graphics, const FlightView& view, const
 
 void comparePacking(GraphicsDevice& graphics, const Coverage& coverage, const engine::voxelStream::Frame& frame,
                     const render::FlightTile& tile, const FlightView& view, const render::VoxelLighting& lighting);
+void measureDepth(GraphicsDevice& graphics, const FlightView& view, unsigned column, unsigned row);
+void checkOptics(GraphicsDevice& graphics);
+engine::voxelStream::Frame nativeFrame(const engine::voxelStream::Source& source, engine::voxelGrid::VoxelBox box);
+void checkSelection(const engine::voxelStream::Frame& frame, const FlightView& view, bool visible,
+                    bool hasCrossing = true);
+void checkConnected(GraphicsDevice& graphics);
+void checkOutsideSlope(GraphicsDevice& graphics);
+void checkInsideSlope(GraphicsDevice& graphics);
+void checkGrazing(GraphicsDevice& graphics);
+void checkDiagonal(GraphicsDevice& graphics);
 void checkForeground(GraphicsDevice& graphics);
 void checkPageCorner(GraphicsDevice& graphics);
 void checkSurfaceTiles(GraphicsDevice& graphics);

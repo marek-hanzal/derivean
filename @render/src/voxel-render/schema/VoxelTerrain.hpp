@@ -11,6 +11,8 @@ struct VoxelTerrain {
     std::vector<VoxelFaceInstance> faces;
     std::uint32_t materialTextureHeight = 0;
     std::vector<float> materialTexels;
+    // Exclusive with faces. Only an aligned flight page can use six-bit coordinates.
+    std::vector<std::uint32_t> pageFaces;
 
     bool operator==(const VoxelTerrain&) const = default;
 };

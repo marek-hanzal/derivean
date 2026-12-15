@@ -38,14 +38,13 @@ void LocalTerrainControl::prepareFlightAppearance(const FlightFrame& frame) {
     preparingFlightSource_ = frame;
     flightStarted_ = std::chrono::steady_clock::now();
     try {
-        preparingFlight_ =
-            std::async(std::launch::async, [frame, previous = completeFlightTerrain_, build = buildFlight_] {
-                engine::threading::applyCurrentThreadQualityOfService(
-                    engine::threading::ThreadQualityOfService::EfficiencyCore);
-                // Page exclusions and native walls must come from the same complete window, including on a cache hit.
-                return build(*frame->coverage, frame->visibleRegions, frame->nativeFrame.get(), previous.get(),
-                             frame->surface->tiles);
-            });
+        preparingFlight_ = std::async(std::launch::async, [frame, previous = completeFlightTerrain_,
+                                                           build = buildFlight_] {
+            engine::threading::applyCurrentThreadQualityOfService(engine::threading::ThreadQualityOfService::Utility);
+            // Page exclusions and native walls must come from the same complete window, including on a cache hit.
+            return build(*frame->coverage, frame->visibleRegions, frame->nativeFrame.get(), previous.get(),
+                         frame->surface->tiles);
+        });
     } catch (const std::exception& failure) {
         requestError_ = failure.what();
     }

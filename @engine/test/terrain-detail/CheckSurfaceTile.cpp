@@ -1,5 +1,7 @@
+#include "CheckSurfacePage.hpp"
+#include "PageAllocationCounter.hpp"
 #include "TerrainControls.hpp"
-#include "terrain-surface/fn/BuildSurfaceTile.hpp"
+#include "terrain-surface/fn/SurfacePage.hpp"
 #include "voxel-grid/fn/VoxelBoxLayout.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
 #include <algorithm>
@@ -22,10 +24,24 @@ ControlPoints plane(Vector3Double origin, double tilt, double skew, double heigh
 }
 
 std::size_t compareNative(const SurfaceTile& tile) {
+    require(tile.geometry &&
+                tile.storageBytes == sizeof(SurfaceTile) + sizeof(terrainDetail::SurfaceGeometry) +
+                                         tile.geometry->cells.capacity() * sizeof(terrainDetail::SurfaceCell) +
+                                         tile.geometry->exposures.capacity() * sizeof(voxelGrid::ExposedContribution),
+            "missing surface geometry or incorrect allocation accounting");
+    PageAllocationCounter counter;
+    std::size_t reservedBytes = 0;
+    {
+        std::pmr::vector<std::uint32_t> words(&counter);
+        words.reserve(tile.faceCount);
+        checkSurfaceWords(terrainDetail::surfacePageOrigin(tile.box.lower), tile, words);
+        reservedBytes = words.capacity() * sizeof(std::uint32_t);
+    }
+    require(counter.balanced(tile.faceCount ? 1 : 0, reservedBytes), "unexpected wall allocation or lifetime");
     const auto reference = checked(voxelGrid::buildGeometry(tile.source.matter, tile.box));
     std::vector<bool> visited(reference->voxelIndices.size());
     std::size_t faces = 0;
-    for (const auto& cell : tile.cells) {
+    for (const auto& cell : tile.geometry->cells) {
         const auto lower = tile.box.lower;
         const voxelGrid::VoxelIndex index{lower.coordinateX + cell.offsetX, lower.coordinateY + cell.offsetY,
                                           lower.coordinateZ + cell.offsetZ};
@@ -35,8 +51,11 @@ std::size_t compareNative(const SurfaceTile& tile) {
                 std::format("tile ({},{},{}) mask {} versus S09b {}", index.coordinateX, index.coordinateY,
                             index.coordinateZ, cell.exposedFaces, voxel ? voxel->exposedFaces : 0));
         visited[slot] = true;
+        const auto volumes = voxelGrid::volumeContributions(*reference, *voxel);
+        const auto owner = volumes.size() == 1 ? volumes.front().point + 1 : 0;
+        require(owner == cell.volumePointPlusOne, "tile reported a different occupied source than S09b");
         const auto expected = voxelGrid::exposedContributions(*reference, *voxel);
-        const auto actual = std::span(tile.exposures).subspan(cell.firstExposure, cell.exposureCount);
+        const auto actual = std::span(tile.geometry->exposures).subspan(cell.firstExposure, cell.exposureCount);
         require(expected.size() == actual.size() && !actual.empty(), "missing material contributions");
         for (std::size_t entry = 0; entry < expected.size(); ++entry) {
             require(expected[entry].point == actual[entry].point && expected[entry].areaSquareMeters > 0,
@@ -49,12 +68,44 @@ std::size_t compareNative(const SurfaceTile& tile) {
     const auto count = std::ranges::count_if(reference->voxels, [](const auto& voxel) {
         return voxel.exposedFaces != 0;
     });
-    require(static_cast<std::size_t>(count) == tile.cells.size() && faces == tile.faceCount, "missing exposed cells");
+    require(static_cast<std::size_t>(count) == tile.geometry->cells.size() && faces == tile.faceCount,
+            "missing exposed cells");
     return faces;
+}
+
+void checkIndirectOwner(bool touching) {
+    ControlPoints points;
+    // The full supporting voxel has no exterior of its own. Its connected cap
+    // lies in a discarded neighbour. Moving both boundaries inside the voxel
+    // instead leaves two disconnected occupied intervals and no unique source.
+    addBox(points, {-1, 0, -1}, {1, touching ? 2. : 1.953125, 2});
+    addBox(points, {-1, touching ? 2. : 1.9609375, -1}, {1, touching ? 2.03125 : 2., 2});
+    const auto coverage = checked(terrainDetail::buildCoverage(makeSource(points, 1)));
+    const auto tile = checked(terrainDetail::buildSurfaceTile(coverage, {}));
+    const auto& geometry = *tile.geometry;
+    const auto cell = std::ranges::find_if(geometry.cells, [](const auto& candidate) {
+        return candidate.offsetX == 0 && candidate.offsetY == 15 && candidate.offsetZ == 8;
+    });
+    require(cell != geometry.cells.end(), "missing supported wall");
+    const auto exposures = std::span(geometry.exposures).subspan(cell->firstExposure, cell->exposureCount);
+    if (touching) {
+        require(cell->volumePointPlusOne != 0 && !exposures.empty() &&
+                    std::ranges::none_of(exposures,
+                                         [&](const auto& part) {
+                                             return part.point + 1 == cell->volumePointPlusOne;
+                                         }),
+                "a neighbouring exposure was mistaken for occupied volume");
+    } else {
+        require(!cell->volumePointPlusOne && exposures.size() > 1, "mixed wall was assigned a unique volume owner");
+    }
 }
 } // namespace
 
 void checkSurfaceTile() {
+    checkSurfacePage();
+    checkPageAdmission();
+    checkIndirectOwner(true);
+    checkIndirectOwner(false);
     constexpr std::array origins{Vector3Double{}, Vector3Double{-6371000, 0, 20}, Vector3Double{0, 6371000, -24}};
     std::size_t total = 0;
     for (unsigned index = 0; index < origins.size(); ++index) {

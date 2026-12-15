@@ -1,22 +1,23 @@
 #include "voxel-render/service/FlightResources.hpp"
 #include "device/fn/UploadDeviceResources.hpp"
 #include "voxel-render/fn/ClipFlightRegion.hpp"
+#include "voxel-render/fn/VoxelFaceStorage.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
 #include "voxel-render/service/VoxelBuffers.hpp"
 #include <span>
 
 namespace derivean::render {
 namespace {
-// Bound one visible publication including both optional D32 attachments and native atlas.
+// Bound one visible publication including both optional D32 attachments, R32 provenance and native atlas.
 constexpr std::size_t budgetBytes = 256 * 1024 * 1024;
 constexpr std::size_t maximumBuffers = 16384;
 
-std::shared_ptr<SDL_GPUTexture> allocateNativeDepth(SDL_GPUDevice* device, unsigned width, unsigned height,
-                                                    bool sampled) {
+std::shared_ptr<SDL_GPUTexture> allocateAttachment(SDL_GPUDevice* device, unsigned width, unsigned height, bool sampled,
+                                                   bool owner = false) {
     SDL_GPUTextureCreateInfo description{};
     description.type = SDL_GPU_TEXTURETYPE_2D;
-    description.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-    description.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+    description.format = owner ? SDL_GPU_TEXTUREFORMAT_R32_FLOAT : SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    description.usage = owner ? SDL_GPU_TEXTUREUSAGE_COLOR_TARGET : SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
     if (sampled) {
         description.usage |= SDL_GPU_TEXTUREUSAGE_SAMPLER;
     }
@@ -32,9 +33,9 @@ std::shared_ptr<SDL_GPUTexture> allocateNativeDepth(SDL_GPUDevice* device, unsig
             }};
 }
 
-std::shared_ptr<SDL_GPUSampler> depthComparison(SDL_GPUDevice* device, SDL_GPUCompareOp operation) {
+std::shared_ptr<SDL_GPUSampler> makeSampler(SDL_GPUDevice* device, SDL_GPUCompareOp operation) {
     SDL_GPUSamplerCreateInfo sampler{};
-    sampler.enable_compare = true;
+    sampler.enable_compare = operation != SDL_GPU_COMPAREOP_INVALID;
     sampler.compare_op = operation;
     sampler.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
@@ -52,6 +53,8 @@ void FlightResources::clear() noexcept {
     previousView.reset();
     depth.reset();
     boundary.reset();
+    interfaceTexture.reset();
+    nearest.reset();
     comparison.reset();
     strictComparison.reset();
     lastTransfer = {};
@@ -62,11 +65,10 @@ bool FlightResources::update(SDL_GPUDevice* device, const FlightTerrain& terrain
     FlightTransfer transfer{};
     NativeBuffers nextNative;
     const auto addNative = [&](const std::shared_ptr<const VoxelTerrain>& appearance) {
-        if (!appearance || appearance->faces.empty()) {
+        if (!appearance || !faceCount(*appearance)) {
             return true;
         }
-        const auto bytes =
-            appearance->faces.size() * sizeof(VoxelFaceInstance) + appearance->materialTexels.size() * sizeof(float);
+        const auto bytes = faceStorage(*appearance).size() + appearance->materialTexels.size() * sizeof(float);
         if (bytes > budgetBytes - transfer.residentBytes || nextNative.size() == maximumBuffers ||
             nextNative.contains(appearance)) {
             return SDL_SetError("Repeated or oversized native flight page");
@@ -96,11 +98,11 @@ bool FlightResources::update(SDL_GPUDevice* device, const FlightTerrain& terrain
     }
     const bool native = !nextNative.empty();
     if (native) {
-        constexpr std::size_t depthBytesPerPixel = 2 * sizeof(float);
-        if (!height || !width || width > (budgetBytes - transfer.residentBytes) / depthBytesPerPixel / height) {
+        constexpr std::size_t attachmentBytesPerPixel = 3 * sizeof(float);
+        if (!height || !width || width > (budgetBytes - transfer.residentBytes) / attachmentBytesPerPixel / height) {
             return SDL_SetError("Native flight depth exceeds the terrain budget");
         }
-        transfer.residentBytes += width * height * depthBytesPerPixel;
+        transfer.residentBytes += width * height * attachmentBytesPerPixel;
     }
     if (terrain.regions.size() > maximumBuffers || transfer.residentBytes > budgetBytes) {
         return SDL_SetError("Flight terrain exceeds the device budget");
@@ -151,24 +153,28 @@ bool FlightResources::update(SDL_GPUDevice* device, const FlightTerrain& terrain
         }
         next.emplace(region, std::move(buffer));
     }
-    if (native && (!comparison || !strictComparison)) {
-        comparison = depthComparison(device, SDL_GPU_COMPAREOP_GREATER_OR_EQUAL);
-        strictComparison = depthComparison(device, SDL_GPU_COMPAREOP_GREATER);
-        if (!comparison || !strictComparison) {
+    if (native && (!comparison || !strictComparison || !nearest)) {
+        nearest = makeSampler(device, SDL_GPU_COMPAREOP_INVALID);
+        comparison = makeSampler(device, SDL_GPU_COMPAREOP_GREATER_OR_EQUAL);
+        strictComparison = makeSampler(device, SDL_GPU_COMPAREOP_GREATER);
+        if (!comparison || !strictComparison || !nearest) {
             return false;
         }
     }
-    if (native && (!depth || !boundary || depthWidth != width || depthHeight != height)) {
-        auto replacement = allocateNativeDepth(device, width, height, false);
-        auto nextBoundaryDepth = allocateNativeDepth(device, width, height, true);
-        if (!replacement || !nextBoundaryDepth) {
+    if (native && (!depth || !boundary || !interfaceTexture || depthWidth != width || depthHeight != height)) {
+        auto replacement = allocateAttachment(device, width, height, false);
+        auto nextBoundaryDepth = allocateAttachment(device, width, height, true);
+        auto first = allocateAttachment(device, width, height, true, true);
+        if (!replacement || !nextBoundaryDepth || !first) {
             return false;
         }
+        interfaceTexture = std::move(first);
         depth = std::move(replacement);
         boundary = std::move(nextBoundaryDepth);
         depthWidth = width;
         depthHeight = height;
     } else if (!native) {
+        interfaceTexture.reset();
         depth.reset();
         boundary.reset();
     }

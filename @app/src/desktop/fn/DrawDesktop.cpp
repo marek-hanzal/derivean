@@ -51,6 +51,11 @@ bool drawPlanet(render::device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* 
         const auto& view = *local->flight;
         const auto& viewport = view.viewport;
         const auto& terrain = local->flightTerrain;
+        // A terminal first-build failure has only the HUD to present. If an earlier
+        // complete image survived, draw and publish it with its own view and snapshot.
+        if (!terrain && local->phase == LocalTerrainPhase::failed) {
+            return true;
+        }
         if (!terrain || !local->snapshot || local->snapshot != frame.status.snapshot || local->projection ||
             view.revision != engine::planetRun::describeRevision(*local->snapshot) ||
             view.revision != terrain->revision || terrain->native != local->appearance ||
@@ -122,7 +127,8 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
             graphicsDevice.voxelTerrainResources().clear();
         }
         // Keep the last complete presentation while awaiting the first exterior. Jolt detail is optional.
-        if (local && local->flight && !local->flightTerrain && !desktop.setupVisible()) {
+        if (local && local->flight && !local->flightTerrain && local->phase != LocalTerrainPhase::failed &&
+            !desktop.setupVisible()) {
             return DesktopFrameResult::Retry;
         }
     }

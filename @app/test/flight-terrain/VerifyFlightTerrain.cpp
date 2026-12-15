@@ -159,6 +159,8 @@ bool verifyFlightTerrain(render::device::GraphicsDevice& graphics) {
     bool passed = true;
     for (auto check : {flightTerrain::nativeSeam, flightTerrain::depthOrder, flightTerrain::nearWideInterface,
                        flightTerrain::checkSurfaceTiles, flightTerrain::checkPageCorner, flightTerrain::checkForeground,
+                       flightTerrain::checkDiagonal, flightTerrain::checkGrazing, flightTerrain::checkInsideSlope,
+                       flightTerrain::checkOutsideSlope, flightTerrain::checkConnected, flightTerrain::checkOptics,
                        flightTerrain::checkTransfers, flightTerrain::checkMotion, flightTerrain::checkPlanet}) {
         try {
             check(graphics);

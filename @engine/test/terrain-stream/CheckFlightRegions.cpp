@@ -11,6 +11,9 @@
 #include <cstdio>
 #include <future>
 #include <limits>
+#if defined(__APPLE__)
+#include <pthread/qos.h>
+#endif
 
 namespace derivean::engine::test {
 namespace {
@@ -83,6 +86,9 @@ void checkSpeculation(const Source& source) {
     std::promise<void> release;
     auto ready = release.get_future();
     std::atomic<bool> cancelled = false;
+#if defined(__APPLE__)
+    std::atomic<unsigned> prefetchPriority = 0, visiblePriority = 0, collisionPriority = 0;
+#endif
     const auto library = voxelCollision::acquireJoltLibrary();
     constexpr std::array ahead{RegionCoordinate{1, 0, 0}, RegionCoordinate{2, 0, 0}};
     constexpr std::array reverse{RegionCoordinate{-2, 0, 0}};
@@ -90,6 +96,15 @@ void checkSpeculation(const Source& source) {
     RegionStream stream(
         [&](const Source& requested, voxelGrid::VoxelBox box, std::stop_token stop) {
             auto result = voxelGrid::buildGeometry(requested.matter, box);
+#if defined(__APPLE__)
+            if (box == delayed) {
+                if (cancelled.load()) {
+                    visiblePriority = qos_class_self();
+                } else {
+                    prefetchPriority = qos_class_self();
+                }
+            }
+#endif
             if (box == delayed && !cancelled.load()) {
                 blocked.set_value();
                 ready.wait_for(10s);
@@ -99,6 +114,9 @@ void checkSpeculation(const Source& source) {
         },
         [&](const Source&, std::span<const RegionStream::GeometryView> regions, voxelGrid::VoxelIndex origin,
             std::stop_token) {
+#if defined(__APPLE__)
+            collisionPriority = qos_class_self();
+#endif
             return voxelCollision::CollisionSnapshot::build(library, regions, origin);
         });
     accept(stream.request(source, 1, visible, ahead));
@@ -118,6 +136,14 @@ void checkSpeculation(const Source& source) {
                 advanced->collision->castRay({2.25, 1, 1}, {2.5, 1, 1}).status ==
                     voxelCollision::CollisionStatus::clear,
             "late speculative work survived reversal or a valid cached empty region was lost");
+#if defined(__APPLE__)
+    require(prefetchPriority == QOS_CLASS_BACKGROUND && visiblePriority == QOS_CLASS_UTILITY &&
+                collisionPriority == QOS_CLASS_UTILITY,
+            std::format("prefetch, visible and collision priorities were {}, {}, {}, expected {}, {}, {}",
+                        prefetchPriority.load(), visiblePriority.load(), collisionPriority.load(),
+                        static_cast<unsigned>(QOS_CLASS_BACKGROUND), static_cast<unsigned>(QOS_CLASS_UTILITY),
+                        static_cast<unsigned>(QOS_CLASS_UTILITY)));
+#endif
     auto restored = source;
     ++restored.revision.runIdentity;
     accept(stream.request(restored, 1, ahead));

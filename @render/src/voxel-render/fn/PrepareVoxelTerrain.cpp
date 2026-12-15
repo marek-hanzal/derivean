@@ -3,6 +3,7 @@
 #include "planet-run/service/MaterialColumn.hpp"
 #include "thermodynamic-graph/fn/UniformThermodynamicInput.hpp"
 #include "thermodynamic-graph/schema/ThermodynamicReading.hpp"
+#include "voxel-grid/fn/UniqueVolumePoint.hpp"
 #include "voxel-material/fn/SelectVoxelMaterial.hpp"
 #include "voxel-render/fn/VoxelAtlas.hpp"
 #include <algorithm>
@@ -28,7 +29,8 @@ bool validRegionBox(VoxelBox box, VoxelIndex origin) {
 
 // Both callers verify that the S04 states belong to the first region before preparing terrain.
 std::expected<std::shared_ptr<const VoxelTerrain>, std::string> prepareTerrain(
-    std::span<const GeometryView> regions, std::span<const simulation::thermodynamics::ThermodynamicState> states) {
+    std::span<const GeometryView> regions, std::span<const simulation::thermodynamics::ThermodynamicState> states,
+    VoxelBinding binding = VoxelBinding::appearance) {
     auto terrain = std::make_shared<VoxelTerrain>();
     if (regions.empty()) {
         return terrain;
@@ -70,34 +72,41 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> prepareTerrain(
             if (voxel.exposedFaces > exposedFaceMask || !containsVoxel(region.box, voxel.index)) {
                 return std::unexpected("Native voxel face lies outside its region or has an invalid orientation");
             }
-            const auto appearance = selectVoxelMaterial(exposedContributions(region, voxel), states);
+            const auto exposures = exposedContributions(region, voxel);
+            const auto appearance = selectVoxelMaterial(exposures, states);
             if (!appearance) {
                 return std::unexpected(appearance.error());
             }
             if (!*appearance || !validTexture((**appearance).texture)) {
                 return std::unexpected("Exposed native voxel has no representable material texture");
             }
-            const auto textureSlot = assignTexture(*terrain, textureSlots, **appearance);
+            std::optional<std::uint32_t> ownerWord;
+            if (binding == VoxelBinding::flight) {
+                const auto point = uniqueVolumePoint(volumeContributions(region, voxel));
+                ownerWord = point ? *point + 1U : 0U;
+            }
+            const auto textureSlot = assignTexture(*terrain, textureSlots, **appearance, ownerWord);
             if (!textureSlot) {
                 return std::unexpected("Native voxel material texture atlas is full");
             }
             addExposedFaces(*terrain, voxel, *textureSlot);
         }
     }
-    finishAtlas(*terrain);
+    finishAtlas(*terrain, textureSlots);
     return terrain;
 }
 } // namespace
 
 std::expected<std::shared_ptr<const VoxelTerrain>, std::string> prepareVoxelTerrain(
-    std::span<const engine::voxelGrid::GeometryView> regions, const engine::planetRun::MaterialColumn& material) {
+    std::span<const engine::voxelGrid::GeometryView> regions, const engine::planetRun::MaterialColumn& material,
+    VoxelBinding binding) {
     if (regions.empty()) {
         return prepareTerrain(regions, {});
     }
     if (!regions.front() || !regions.front()->matter || !material.belongsTo(regions.front()->matter->fields)) {
         return std::unexpected("Native voxel terrain requires the committed matter and its S04 material column");
     }
-    return prepareTerrain(regions, material);
+    return prepareTerrain(regions, material, binding);
 }
 
 std::expected<std::shared_ptr<const VoxelTerrain>, std::string> prepareVoxelTerrain(

@@ -1,6 +1,7 @@
 #include "voxel-render/fn/PrepareFlightTerrain.hpp"
 #include "terrain-detail/schema/Coverage.hpp"
 #include "voxel-material/fn/SelectVoxelMaterial.hpp"
+#include "voxel-render/fn/FlightInterfaces.hpp"
 #include "voxel-render/fn/PrepareFlightPages.hpp"
 #include "voxel-render/fn/PrepareVoxelTerrain.hpp"
 #include "voxel-render/fn/VoxelAtlas.hpp"
@@ -30,7 +31,7 @@ std::optional<std::array<float, 3>> coordinates(world::Vector3Double position) {
 
 std::expected<std::shared_ptr<const FlightRegion>, std::string> prepareRegion(
     const std::shared_ptr<const Region>& region, const engine::planetRun::MaterialColumn& column,
-    MaterialTable& materials) {
+    MaterialTable& materials, std::span<const std::uint32_t> sourcePairs) {
     auto result = std::make_shared<FlightRegion>();
     result->source = region;
     result->triangles.reserve(region->triangles.size());
@@ -55,7 +56,7 @@ std::expected<std::shared_ptr<const FlightRegion>, std::string> prepareRegion(
         if (!normal || std::abs(world::computeVectorLengthSquared(triangle.outward) - 1) > 1e-6) {
             return std::unexpected("Flight terrain requires unit outward normals");
         }
-        FlightTriangle instance{{}, *normal, material->second};
+        FlightTriangle instance{{}, *normal, material->second, sourcePairs[result->triangles.size()]};
         for (std::size_t corner = 0; corner < 3; ++corner) {
             const auto offset =
                 coordinates(world::subtractVectors(triangle.cornersMeters[corner], region->originMeters));
@@ -93,7 +94,7 @@ std::expected<void, std::string> prepareNative(FlightTerrain& terrain, const eng
         terrain.native = previous->native;
         return {};
     }
-    auto prepared = prepareVoxelTerrain(geometries, *source.material);
+    auto prepared = prepareVoxelTerrain(geometries, *source.material, VoxelBinding::flight);
     if (!prepared) {
         return std::unexpected(prepared.error());
     }
@@ -124,6 +125,11 @@ std::expected<std::shared_ptr<const FlightTerrain>, std::string> prepareFlightTe
             reusable.emplace(region->source.get(), region);
         }
     }
+    const auto interfaces = prepareFlightInterfaces(coverage, previous ? previous->interfaces : nullptr);
+    if (!interfaces) {
+        return std::unexpected(interfaces.error());
+    }
+    terrain->interfaces = *interfaces;
     MaterialTable materials;
     std::unordered_set<const Region*> selected;
     terrain->regions.reserve(visibleRegions.size());
@@ -134,11 +140,15 @@ std::expected<std::shared_ptr<const FlightTerrain>, std::string> prepareFlightTe
         }
         const auto& region = coverage.regions[index];
         const auto cached = reusable.find(region.get());
-        if (cached != reusable.end()) {
+        const auto& sources = terrain->interfaces->sources[index];
+        // An unchanged region can gain or lose an adjacent coplanar surface in another region.
+        if (cached != reusable.end() &&
+            (previous->interfaces == terrain->interfaces ||
+             std::ranges::equal(cached->second->triangles, sources, {}, &FlightTriangle::sourcePair))) {
             terrain->regions.push_back(cached->second);
             continue;
         }
-        auto prepared = prepareRegion(region, *source.material, materials);
+        auto prepared = prepareRegion(region, *source.material, materials, sources);
         if (!prepared) {
             return std::unexpected(prepared.error());
         }

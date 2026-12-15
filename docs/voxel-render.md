@@ -94,7 +94,7 @@ rectangle's top left is applied by the viewport and scissor, once.
 
 For near and far distances `n` and `f`, the only affine clip numerator
 that maps the near plane to 1 and the far plane to 0 is
-`n(f − d)/(f − n)`. Both passes clear D32 to zero and keep greater or
+`n(f − d)/(f − n)`. All three passes clear D32 to zero and keep greater or
 equal depth. This uses the distribution of floating-point depth described
 by Nathan Reed in [Visualizing Depth Precision](https://developer.nvidia.com/blog/visualizing-depth-precision/).
 For an interior normal binary32 depth, a relative storage error of at most
@@ -150,8 +150,8 @@ basis projection, clipping and rasterization.
 Each visible exterior region supplies true 3D triangles, with outward
 normals and a point binding into the matching S04 column. The material of
 one point uses the same component ranking as a single exposed voxel patch.
-An instance takes 80 bytes including its three regional corners and two
-material texels. The camera translation subtracts the working origin in
+An instance takes 84 bytes including its three regional corners, outward
+normal, two material texels and the source point ordinal. The camera translation subtracts the working origin in
 binary64. On a large interface close to the eye, even the regional
 coordinates can lose a visible feature before that translation.
 
@@ -175,8 +175,13 @@ when the coverage builder retained its identity, including geometry, point
 bindings and optical inputs. Clipped buffers also depend on eye, basis,
 frustum and viewport. A change to light alone only affects uniforms.
 The resident payload limit is 256 MiB and the exterior has at most 16384
-region buffers. The optional second D32 and the native payload count
-against this limit. The device's existing primary D32, transfer staging
+region buffers. The native payload and all three optional attachments
+count against this limit. The second crossing and native draw each use
+D32. The first crossing also writes its signed source index to R32_FLOAT.
+The three attachments together consume 12 bytes per drawable pixel
+(15,552,000 bytes at 1440 × 900, 89,911,296 bytes at 3456 × 2168).
+Release all three when no native faces remain.
+The device's existing primary D32, transfer staging
 and driver allocations are additional. During replacement, old and new
 sets can coexist and SDL may defer resource release until queued draws
 finish. An error stops submission of the replacement as a complete frame.
@@ -184,12 +189,28 @@ finish. An error stops submission of the replacement as a complete frame.
 ### Coverage at a native boundary
 
 Draw the complete selected exterior first, including internal passages and
-disconnected volumes. Preserve its depth. Native faces use a second
-reversed D32 for their own ordering. A point-sampled comparison against
-the exterior rejects a native fragment when the nearest true surface
-along that ray is more than one voxel diagonal in front of it. Compare
-at the same physical pixel by multiplying the fragment's drawable position
-by the reciprocal target dimensions. Leave both actual depths unchanged.
+disconnected volumes. Preserve its nearest depth. With native detail present,
+[FlightInterface](../@render/shader/voxel-render/FlightInterface.frag.slang)
+writes one plus the point ordinal, positive for entry and negative for exit.
+This integer is exact through the maximum 16,384 points. Zero is reserved
+for an uncovered pixel. The sign follows the dot product between the
+outward normal and the vector from eye to fragment, independent of the
+backend's screen winding. Rasterize the same two-sided triangles again.
+[FlightBoundary](../@render/shader/voxel-render/FlightBoundary.frag.slang)
+discards fragments with the first crossing's direction. The nearest
+opposite crossing can be the exit of a thin sheet or an entry into another
+volume when the eye starts inside matter. This avoids mistaking a rounded
+depth from the same triangle for another layer.
+
+Native faces use a third reversed D32 for their own ordering. Given
+increasing distances from the near plane, a native hit must satisfy both
+`native ≤ first + √3 × 0.125 m` and `native < second`. Missing crossings
+leave the cleared far depth. Equality at the second interface belongs to
+the exterior. Point-sample both comparisons at the same physical pixel
+using the fragment's drawable position and reciprocal target dimensions.
+No depth is displaced. The [foreground test](../@app/test/flight-terrain/FlightForeground.cpp)
+checks S01 and Jolt independently at this pixel, including a detached
+0.03125 m sheet in both directions and valid 0.046875 m displacements.
 The allowance comes from the one-way [native face bound](voxel-grid.md#geometric-error).
 It is a display rule limiting the tolerated axial disagreement along a
 ray. The bound proves proximity to some interface, and does not guarantee
@@ -203,9 +224,24 @@ extends an edge, caps a hole or advances a time sample.
 The [page builder](../@render/src/voxel-render/fn/PrepareFlightPages.cpp)
 packs up to eight 4 m display tiles into one 8 m cube with its own local
 origin. Negative indices use floor division. Each cube can hold at most
-64³ distinct exposed cells and fits the 512 × 2048 two-texel atlas even
-with a different material on every cell. Each nonempty page consumes
-16 bytes per face and one 8192-byte row per started group of 256 materials.
+64³ distinct exposed cells. Each cell has one material. Its slot stores
+two optical RGBA32F texels and a separate word for physical provenance.
+The words grow backwards from the last atlas channel. A slot may be shared
+only if both optics and provenance agree. Even one slot per cell fits the
+512 × 2048 atlas. Each page uses `8192 × ceil(9 × slots / 2048)` bytes for
+the atlas, including its last partly occupied row.
+
+The [admission bound](../@engine/src/terrain-surface/fn/SurfacePage.hpp)
+sums the conservative number of slots across all tiles before choosing
+the entire page's stride. At most 2048 slots allow a four-byte face with
+three unsigned six-bit voxel offsets, a three-bit face ordinal and an
+eleven-bit slot, in that order from the least significant bit. Larger
+bounds use the full sixteen-byte representation. A tile sharing a single
+exposure must also share one geometric owner to count as a single slot.
+[FlightPacking](../@app/test/flight-terrain/FlightPacking.cpp) verifies
+the same drawn pixels after explicit expansion, including native
+exclusions. At six faces per source with identical optical inputs and
+distinct owners, 2048 slots cost 122,880 bytes and 2049 cost 278,624 bytes.
 The stream can omit unavailable tiles. Coverage still comes from the
 same committed exterior.
 
@@ -218,9 +254,12 @@ the page builder, since a page can arrive after the window.
 
 A camera change may retain the same tile identities, exclusions and native
 geometry. A new source revision has to bind its own S04 column, including on
-a motionless eye and unchanged exposure mask. Re-evaluate the appearance,
-then retain the uploaded payload only if the page origin, ordered face
-instances, atlas dimensions and texels are equal. A different run identity
+a motionless eye and unchanged exposure mask. A page may reuse its appearance
+when all tile boxes and immutable geometries, the exclusions and every
+exposed point's S04 purpose, temperature, volume, component identifiers
+and phase volumes agree. Otherwise repack and retain the uploaded payload
+only if the page origin, ordered face instances, atlas dimensions and
+texels are equal. A different run identity
 discards the previous preparation. The device keeps strong references to
 prepared payloads while they are selected. These payloads contain the
 actual draw data and no reference to a planetary snapshot.
@@ -234,10 +273,14 @@ risers or treads, up to cells intersecting the patch boundary. The
 projected area for viewing direction `v` has another factor `|vᵢ|`.
 Use the signs of `nᵢ` for the outward face normals. Retain the orientations
 facing the observed side of the interface, including rays leaving matter
-when the eye is inside. Normalize these projected weights, evaluate the
-same reflected radiance for each contributing orientation and add the
-single S04 emission after the weighted sum. The display transform is
-applied once. The true S01 triangles still supply coverage and depth.
+when the eye is inside. For each contributing orientation, sum reflection
+and emission and apply the same display transform as for a resolved
+voxel up to its linear display value. Average these values using normalized
+projected weights, then apply sRGB encoding once to the result. This is a display
+filter. It does not change S04 emission or the light arriving at any face.
+Averaging reflected radiance before the nonlinear display transform
+would brighten the unlit portion of the footprint. The true S01
+triangles still supply coverage and depth.
 
 This approximation estimates the orientation mix of an unresolved
 surface. It assumes equal visible fractions among the contributing
