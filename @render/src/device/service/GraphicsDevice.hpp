@@ -26,6 +26,8 @@ class GraphicsDevice {
 
     bool initialize(SDL_Window* window);
     void shutdown() noexcept;
+    // Queue a mismatched shared target for retirement together with the flight attachments.
+    void releaseMismatchedDepth(std::uint32_t widthPixels, std::uint32_t heightPixels) noexcept;
     // Returns a device-owned depth attachment for these exact dimensions, or null on allocation failure.
     [[nodiscard]] SDL_GPUTexture* prepareDepthTarget(
         std::uint32_t widthPixels, std::uint32_t heightPixels,
