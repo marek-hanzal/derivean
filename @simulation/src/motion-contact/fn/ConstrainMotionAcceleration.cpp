@@ -202,6 +202,19 @@ std::expected<void, MotionError> applyReaction(const world::MatterView& atContac
             return std::unexpected(MotionError{"unrepresentable contact acceleration", owner});
         }
     }
+    // Retain reactions from earlier projections of this predictor. Closed patches with
+    // unchanged acceleration impose no new restriction on the smooth pressure estimate.
+    auto points = forces.reactionPoints;
+    for (const auto& patch : *patches) {
+        for (auto point : {patch.contact.firstPoint, patch.contact.secondPoint}) {
+            if (acceleration[point] != forces.accelerationMetersPerSecondSquared[point]) {
+                points.push_back(point);
+            }
+        }
+    }
+    std::ranges::sort(points);
+    points.erase(std::ranges::unique(points).begin(), points.end());
+    forces.reactionPoints.swap(points);
     forces.accelerationMetersPerSecondSquared.swap(acceleration);
     forces.averages.swap(averages);
     return {};
