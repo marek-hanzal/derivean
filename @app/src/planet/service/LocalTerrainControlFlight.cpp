@@ -129,12 +129,13 @@ bool LocalTerrainControl::retainFlightOver(const FlightFrame& candidate) const {
     // A physical commit cannot make an abandoned camera current again. Hold the entire previous
     // image on return, but allow a completed step at that pose even if a newer step is pending.
     const bool returned = coveredFlight_ && engine::camera::sameFlightPose(*coveredFlight_, *flight_);
-    if (returned) {
-        // Even a newer step can carry an abandoned resize. Its crop must cover every retained ray.
-        if (!engine::camera::sameFlightPose(candidate->view, *flight_) ||
-            coveredTangent(candidate->view, flight_->viewport) < coveredTangent(*coveredFlight_, flight_->viewport)) {
-            return true;
-        }
+    if (returned && !engine::camera::sameFlightPose(candidate->view, *flight_)) {
+        return true;
+    }
+    // A move after returning cannot validate an unsubmitted narrower projection either.
+    if (coveredFlight_ &&
+        coveredTangent(candidate->view, flight_->viewport) < coveredTangent(*coveredFlight_, flight_->viewport)) {
+        return true;
     }
     if (candidate->snapshot != completeSnapshot_) {
         return false;

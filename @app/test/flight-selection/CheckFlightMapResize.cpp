@@ -9,11 +9,12 @@ namespace derivean::application::test {
 namespace {
 using engine::test::require;
 
-enum class Completion { prepared, duringMap, afterReturn, intermediateRevision };
+enum class Completion { prepared, duringMap, afterReturn, intermediateRevision, intermediateMotion };
 
 void resizeBeforeMap(Completion completion) {
     const bool delayed = completion != Completion::prepared;
-    const bool intermediate = completion == Completion::intermediateRevision;
+    const bool intermediate =
+        completion == Completion::intermediateRevision || completion == Completion::intermediateMotion;
     const std::uint64_t lastStep = intermediate ? 2 : 1;
     flightMap::Gate resized, physical;
     std::weak_ptr<const render::FlightTerrain> pendingAppearance;
@@ -91,6 +92,10 @@ void resizeBeforeMap(Completion completion) {
                             local.flightTerrain == initial->flightTerrain));
     };
     verify(flightMap::submit(planet));
+    if (completion == Completion::intermediateMotion) {
+        planet.moveFlight({.outward = 1, .elapsedSeconds = 0.03125}).value();
+        verify(flightMap::submit(planet));
+    }
     resized.release();
     flightMap::until("next revision was not admitted after resize", [&] {
         verify(flightMap::submit(planet));
@@ -110,6 +115,7 @@ void resizeBeforeMap(Completion completion) {
 } // namespace
 
 void checkFlightMapResize() {
+    resizeBeforeMap(Completion::intermediateMotion);
     resizeBeforeMap(Completion::intermediateRevision);
     resizeBeforeMap(Completion::duringMap);
     resizeBeforeMap(Completion::prepared);
