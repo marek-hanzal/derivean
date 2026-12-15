@@ -1,0 +1,21 @@
+#pragma once
+
+#include <cstdint>
+#include <glm/vec3.hpp>
+#include <limits>
+
+namespace derivean::render::world {
+
+inline constexpr std::uint32_t invalidLocalFlowCellIndex = std::numeric_limits<std::uint32_t>::max();
+
+struct DynamicFlowCellTemplate {
+    std::uint32_t southWestIndex = invalidLocalFlowCellIndex;
+    float weightEast = 0.0f;
+    float weightSouth = 0.0f;
+    float blendWeight = 0.0f;
+    double baseElevationMeters = 0.0;
+    float baseTemperatureKelvin = 0.0f;
+    glm::vec3 baseMatteAlbedoRgb{0.14f, 0.125f, 0.105f};
+};
+
+} // namespace derivean::render::world

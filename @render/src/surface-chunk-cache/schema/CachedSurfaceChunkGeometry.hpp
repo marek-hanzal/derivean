@@ -1,0 +1,29 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <glm/vec4.hpp>
+#include <vector>
+
+namespace derivean::render::world {
+
+enum class SurfaceChunkRoofKind : std::uint8_t {
+    Uniform,
+    Transition,
+    Mixed,
+    Heightfield,
+};
+
+struct CachedSurfaceChunkGeometry {
+    SurfaceChunkRoofKind roofKind = SurfaceChunkRoofKind::Uniform;
+    std::array<glm::vec4, 2U> uniformRoofWords{};
+    std::vector<glm::vec4> mixedRoofWords;
+    std::vector<glm::vec4> heightfieldRoofWords;
+    std::vector<glm::vec4> gapWords;
+    std::vector<glm::vec4> wallWords;
+    std::uint64_t lastUsedFrame = 0U;
+    std::size_t estimatedBytes = 0U;
+};
+
+} // namespace derivean::render::world

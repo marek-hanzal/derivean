@@ -437,6 +437,10 @@ The [surface inventory estimate and mixture checks](thermal-limits.md) use the f
 - **Putman, W. M., & Lin, S.-J. (2007).** [Finite-volume transport on various cubed-sphere grids](https://doi.org/10.1016/j.jcp.2007.07.022), *Journal of Computational Physics* 227(1), 55–78. Section 3.1 informs the deterministic equiangular chart-origin anchoring used to rebase local gnomonic tangent charts in `@engine/src/surface-chart`.
 - **Sun Microsystems (accessed 2026).** [Numerical Computation Guide, Chapter 2, IEEE Arithmetic](https://docs.oracle.com/cd/E19957-01/806-3568/ncg_math.html), Figure 2-1 and Table 2-2. Binary32 total-order mapping for exact wall endpoint sorting in `@render/src/regional-surface-walls/fn/SplitRegionalSurfaceWalls.cpp`.
   - **Informs:** Analytic orbital Rayleigh/Mie limb scattering shell hook (`@render/shader/world/SkyAtmosphericShell.slang`), zero-valued for airless worlds and active when an atmosphere is present.
+- **Horn, B. K. P. (1981).** [Hill Shading and the Reflectance Map](https://doi.org/10.1109/PROC.1981.11918), *Proceedings of the IEEE* 69(1), 14–47.
+  - **Informs:** Authoritative elevation-gradient surface normal reconstruction (`n - grad h`) and strictly matte Lambertian orbital topographic relief hillshading in `@render/src/planet-surface-map/fn/ComputeGlobeReliefGradients.cpp` and `@render/shader/thermal-globe/ThermalGlobe.frag.slang`.
+- **Steele, G. L., Jr., Lea, D., & Flood, C. H. (2014).** [Fast Splittable Pseudorandom Number Generators](https://doi.org/10.1145/2660193.2660195), *Proceedings of OOPSLA '14*, ACM SIGPLAN Notices 49(10), 453–472, §4 (SplitMix64 mixing constants `0x9e3779b97f4a7c15`, `0xbf58476d1ce4e5b9`, `0x94d049bb133111eb`).
+  - **Informs:** Deterministic 64-bit hash mixing for persistent per-chunk geometry and culling-bounds cache keys in `@render/src/surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp`.
 
 ## Planetary thermal evolution (v6)
 

@@ -1,0 +1,92 @@
+#include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
+
+#include "camera/fn/CameraOperations.hpp"
+#include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
+#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <glm/geometric.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+
+namespace derivean::render::world {
+
+PlanetSurfaceUniforms buildPlanetSurfaceUniforms(const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                                                 const engine::surfaceExplorer::SurfaceExplorerView& view,
+                                                 const glm::dvec3& viewUp, double radiusMeters, float aspectRatio,
+                                                 float verticalFieldOfView, const SpaceSkyLayout& skyLayout,
+                                                 const PlanetSurfaceDrawOptions& options) noexcept {
+    using namespace engine::surfaceExplorer;
+    const glm::dvec3 sun(skyLayout.sunDirectionAndIrradianceScale);
+    const glm::vec3 localSun(
+        glm::dvec3{glm::dot(sun, explorer.east), glm::dot(sun, explorer.up), glm::dot(sun, explorer.south)});
+    const float farPlaneMeters = 4.0f * static_cast<float>(outerSurfaceChartExtentMeters);
+    const auto projection =
+        engine::camera::computeReversedZProjectionMatrix(verticalFieldOfView, aspectRatio, 0.06f, farPlaneMeters);
+    const glm::dvec3 localObserverFromCenter = view.eyeMeters + glm::dvec3{0.0, radiusMeters, 0.0};
+    const float solarAngularRadiusRadians = std::asin(std::clamp(skyLayout.solarDiscAndEclipseModes.x, 0.0f, 1.0f));
+
+    PlanetSurfaceUniforms surface{
+        .viewProjection = projection * glm::lookAt(glm::vec3{0.0f}, glm::vec3(view.look), glm::vec3(viewUp)),
+        .eyeMetersAndRadius = {glm::vec3(view.eyeMeters), static_cast<float>(radiusMeters)},
+        .localSunAndCellsPerSide = {localSun, static_cast<float>(cellsPerSurfaceChunkSide)},
+        .solarIrradianceAndLightingOptions =
+            {
+                skyLayout.sunDirectionAndIrradianceScale.w,
+                options.daylightEnabled ? 1.0f : 0.0f,
+                options.surfaceAtmosphericPressureScale,
+                options.atmosphericScaleHeightMeters,
+            },
+        .localObserverAndSolarRadiusRadians = {glm::vec3(localObserverFromCenter), solarAngularRadiusRadians},
+        .surfaceGrid = {explorer.surfaceGridOriginCells, static_cast<std::uint32_t>(surfaceCellsPerMeter), 0U},
+    };
+    if (skyLayout.eclipseGeometry.sunCenterAndRadius.w > 0.0f) {
+        const auto localSphere = [&explorer](glm::vec4 worldSphere) {
+            const glm::dvec3 point(worldSphere);
+            return glm::vec4(glm::dvec4{glm::dot(point, explorer.east), glm::dot(point, explorer.up),
+                                        glm::dot(point, explorer.south), worldSphere.w});
+        };
+        surface.localEclipseGeometry = {localSphere(skyLayout.eclipseGeometry.sunCenterAndRadius),
+                                        localSphere(skyLayout.eclipseGeometry.moonCenterAndRadius)};
+    }
+    surface.regionalGeometry.y = skyLayout.solarDiscAndEclipseModes.w > 0.5f ? 1U : 0U;
+    surface.voxelGridVisible = options.showVoxelGrid ? 1U : 0U;
+    const SurfaceFlashlightBeam flashlightBeam = readSurfaceFlashlightBeam(options.flashlightMode);
+    surface.flashlightOriginOffsetAndRangeMeters = {glm::vec3(view.right * 0.16 - viewUp * 0.14),
+                                                    flashlightBeam.rangeMeters};
+    surface.flashlightDirectionAndPower = {glm::vec3(view.look), flashlightBeam.power};
+    surface.flashlightConeAndReferenceDistance = {
+        flashlightBeam.innerCosine,
+        flashlightBeam.outerCosine,
+        flashlightBeam.referenceDistanceMeters,
+        0.0f,
+    };
+    return surface;
+}
+
+PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                                                       const engine::surfaceExplorer::SurfaceExplorerView& view,
+                                                       const glm::dvec3& viewUp, double radiusMeters,
+                                                       float tangentHalfAngle, float aspectRatio,
+                                                       const SpaceSkyLayout& skyLayout,
+                                                       const PlanetSurfaceDrawOptions& options) noexcept {
+    const glm::dvec3 localObserverFromCenter = view.eyeMeters + glm::dvec3{0.0, radiusMeters, 0.0};
+    return PlanetSurfaceSkyUniforms{
+        .worldLookAndExposure = {glm::vec3(engine::surfaceExplorer::surfaceDirectionToWorld(explorer, view.look)),
+                                 0.94f},
+        .worldRight = {glm::vec3(engine::surfaceExplorer::surfaceDirectionToWorld(explorer, view.right)) *
+                           tangentHalfAngle * aspectRatio,
+                       0.0f},
+        .worldUp = {glm::vec3(engine::surfaceExplorer::surfaceDirectionToWorld(explorer, viewUp)) * tangentHalfAngle,
+                    0.0f},
+        .observerPositionMeters = {glm::vec3(engine::surfaceExplorer::surfaceDirectionToWorld(explorer,
+                                                                                              localObserverFromCenter)),
+                                   0.0f},
+        .atmosphericShellParameters = {options.surfaceAtmosphericPressureScale, options.atmosphericScaleHeightMeters,
+                                       static_cast<float>(radiusMeters), 0.0f},
+        .layout = skyLayout,
+    };
+}
+
+} // namespace derivean::render::world

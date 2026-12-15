@@ -13,7 +13,7 @@ ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 #endif
 
 // Strictly matte Lambertian diffuse reflectance (ZERO plastic specular / Fresnel / Phong glare)
-// driven by committed Voronoi material albedo + multi-scale filtered matte micro-grain +
+// driven by committed Voronoi material albedo + passive matte micro-grain + strictly authoritative
 // 16-bin Planck blackbody thermal emission + matte handheld flashlight + optional atmospheric shell
 // + 16.5 EV AgX display transform.
 [shader("fragment")]
@@ -35,8 +35,8 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
 
     const float3 voxelCoordinates = input.materialCoordinatesMeters * float(uniforms.surfaceGrid.z);
     const float2 faceCoordinates = readSurfaceFaceCoordinates(voxelCoordinates, input.materialFaceAxis);
-    const SurfaceMaterialMicroGrain microGrain =
-        evaluateSurfaceMaterialMicroGrain(voxelCoordinates, faceCoordinates, uniforms.surfaceGrid.xy, input.materialFaceAxis);
+    const float matteAlbedoGrainScale =
+        evaluateSurfaceMatteAlbedoGrain(voxelCoordinates, faceCoordinates, uniforms.surfaceGrid.xy, input.materialFaceAxis);
 
     // Strictly Lambertian diffuse illumination; upwardFacing contrast keeps 0.125 m voxel risers readable.
     // Surfaces inside rock overhang cavities receive physical sky/sun roof occlusion while keeping flashlight lighting.
@@ -58,17 +58,11 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         uniforms.flashlightConeAndReferenceDistance
     );
 
-    const float3 matteAlbedo = max(input.matteAlbedoAndOcclusion.xyz, float3(0.0)) * microGrain.albedoScale;
+    const float3 matteAlbedo = max(input.matteAlbedoAndOcclusion.xyz, float3(0.0)) * matteAlbedoGrainScale;
     const float3 reflectedRadiance = matteAlbedo * (float3(reflectedIrradiance) + flashlightIrradiance);
-    const float thermalStepRelief = lerp(0.72, 1.0, smoothstep(0.45, 0.95, upwardFacing));
-    const float baseTemperatureKelvin = max(input.emissionRadianceAndTemperature.w, 600.0);
-    // Physical Wien spectral shift across vesicular scoria micro-crust temperature roughness (+/-55 K).
-    const float microTemperatureDeltaKelvin = 55.0 * microGrain.signedThermalRoughness;
-    const float wienExponentFactor =
-        microTemperatureDeltaKelvin / (baseTemperatureKelvin * max(baseTemperatureKelvin + microTemperatureDeltaKelvin, 500.0));
-    const float3 wienSpectralShift = exp(float3(23600.0, 26400.0, 31300.0) * wienExponentFactor);
-    const float3 emissionRadiance =
-        input.emissionRadianceAndTemperature.xyz * wienSpectralShift * (microGrain.thermalEmissivity * thermalStepRelief);
+    // Authoritative Planck blackbody emission directly from committed physical temperature (zero fabricated jitter).
+    const float thermalStepRelief = lerp(0.76, 1.0, smoothstep(0.45, 0.95, upwardFacing));
+    const float3 emissionRadiance = input.emissionRadianceAndTemperature.xyz * thermalStepRelief;
     float3 surfaceRadiance = reflectedRadiance + emissionRadiance;
 
     // Physical atmospheric aerial perspective (strictly 0.0 on airless Year-0 world).

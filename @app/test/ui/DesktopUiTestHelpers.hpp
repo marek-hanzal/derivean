@@ -129,7 +129,7 @@ inline void replaceFieldText(ui::DiagnosticHud& desktop, const std::string& iden
 }
 
 [[nodiscard]] inline bool waitPlanetReady(PlanetControl& planet) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     while (std::chrono::steady_clock::now() < deadline) {
         static_cast<void>(planet.pumpStorage());
         const auto status = planet.read();

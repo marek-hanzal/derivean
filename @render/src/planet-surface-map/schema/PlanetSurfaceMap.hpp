@@ -21,6 +21,8 @@ struct PlanetSurfaceMap {
 
     // Natural surface per-column visual data: xyz = matte linear diffuse albedoRGB, w = temperatureKelvin.
     std::vector<glm::vec4> naturalAlbedoAndTemperature;
+    // Authoritative topographic relief per column: xyz = tangent elevation gradient, w = surfaceElevationMeters.
+    std::vector<glm::vec4> surfaceReliefGradientsAndElevations;
 
     PlanetSurfaceMapLayer temperatureLayer;
     PlanetSurfaceMapLayer ironFractionLayer;

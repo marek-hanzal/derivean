@@ -28,6 +28,7 @@ constexpr GpuContractSuite suites[]{
     {"planet-surface", "planetSurface", runDeviceContract<verifyPlanetSurface>},
     {"surface-flow-stress", "surfaceFlowStress", runDeviceContract<verifySurfaceFlowStress>},
     {"tectonic-relief", "tectonicRelief", runDeviceContract<verifyTectonicReliefGpu>},
+    {"renderer-performance", "rendererPerformance", runDeviceContract<verifyRendererPerformance>},
     {"solar-optics", "solarOptics", runDeviceContract<verifySolarOptics>},
 };
 

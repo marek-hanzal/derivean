@@ -18,7 +18,7 @@ struct PlanetSurfaceUniforms {
     float4 flashlightConeAndReferenceDistance;
     uint voxelGridVisible;
     uint gapOffset;
-    uint paddingFirst;
+    uint heightfieldOffset;
     uint paddingSecond;
 };
 
@@ -26,9 +26,9 @@ struct PlanetSurfaceVertexOutput {
     float4 clipPosition : SV_Position;
     float3 radialNormal : TEXCOORD0;
     float3 materialCoordinatesMeters : TEXCOORD1;
-    nointerpolation float4 matteAlbedoAndOcclusion : TEXCOORD2;
+    float4 matteAlbedoAndOcclusion : TEXCOORD2;
     nointerpolation uint materialFaceAxis : TEXCOORD4;
-    nointerpolation float4 emissionRadianceAndTemperature : TEXCOORD5;
+    float4 emissionRadianceAndTemperature : TEXCOORD5;
     float3 surfaceOffsetFromEyeMeters : TEXCOORD6;
     float3 planetCenteredPosition : TEXCOORD7;
 };

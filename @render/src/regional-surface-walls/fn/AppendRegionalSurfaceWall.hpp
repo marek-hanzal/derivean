@@ -2,6 +2,7 @@
 
 #include "regional-surface-geometry/schema/SampledSurfaceCell.hpp"
 
+#include <cstdint>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
@@ -9,7 +10,19 @@
 
 namespace derivean::render::world {
 
+[[nodiscard]] std::uint32_t readSurfaceWallVertexStitchBits(unsigned coarseEdges, glm::ivec2 vertex) noexcept;
+
+void appendSlopedSurfaceWallPacked(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 start,
+                                   glm::ivec2 end, float startLowerMeters, float endLowerMeters, float startUpperMeters,
+                                   float endUpperMeters, float surfaceTemperatureKelvin, float packedMatteAlbedo,
+                                   bool insideOverhangCavity = false);
+
 // The start and end follow one exposed cell edge, oriented toward the empty side.
+void appendRegionalSurfaceWallPacked(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 start,
+                                     glm::ivec2 end, double lowerElevationMeters, double upperElevationMeters,
+                                     float surfaceTemperatureKelvin, float packedMatteAlbedo,
+                                     bool insideOverhangCavity = false);
+
 void appendRegionalSurfaceWall(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 start, glm::ivec2 end,
                                double lowerElevationMeters, double upperElevationMeters,
                                float surfaceTemperatureKelvin = 0.0f,

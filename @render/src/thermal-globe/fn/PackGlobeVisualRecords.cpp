@@ -10,6 +10,7 @@ void packGlobeVisualRecords(const PlanetSurfaceMap& surfaceMap,
     cellVisualsOut.resize(cellCount);
     const auto* diagnosticLayer = selectPlanetSurfaceMapLayer(surfaceMap, overlayMode);
     const bool hasVectors = showVectorOverlay && surfaceMap.tangentVectorsAndStrengths.size() == cellCount;
+    const bool hasReliefGradients = surfaceMap.surfaceReliefGradientsAndElevations.size() == cellCount;
 
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         glm::vec4 colorAndScalar{0.12f, 0.12f, 0.12f, 1000.0f};
@@ -21,6 +22,8 @@ void packGlobeVisualRecords(const PlanetSurfaceMap& surfaceMap,
         cellVisualsOut[cellIndex] = GlobeCellVisualRecord{
             .colorAndScalar = colorAndScalar,
             .tangentVectorAndStrength = hasVectors ? surfaceMap.tangentVectorsAndStrengths[cellIndex] : glm::vec4{0.0f},
+            .surfaceElevationGradientAndMeters =
+                hasReliefGradients ? surfaceMap.surfaceReliefGradientsAndElevations[cellIndex] : glm::vec4{0.0f},
         };
     }
 

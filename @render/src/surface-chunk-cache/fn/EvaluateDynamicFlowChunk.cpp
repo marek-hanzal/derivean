@@ -1,0 +1,132 @@
+#include "surface-chunk-cache/fn/EvaluateDynamicFlowChunk.hpp"
+
+#include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "regional-surface-walls/fn/MergeRegionalSurfaceWalls.hpp"
+#include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
+#include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
+#include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
+#include "surface-chunk-cache/fn/SampleDynamicFlowCell.hpp"
+#include "surface-chunk-cache/schema/SurfaceChunkBorderLine.hpp"
+#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-relief/fn/SurfaceVoxelColumn.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+namespace derivean::render::world {
+namespace {
+
+using namespace engine::surfaceExplorer;
+constexpr int cellsPerSide = static_cast<int>(cellsPerSurfaceChunkSide);
+
+} // namespace
+
+void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk, const SurfaceRelief& relief,
+                           const PlanetarySurfaceRelief* planetary, const LocalSurfaceFlowSnapshot& localFlow,
+                           const SurfaceExplorer& explorer, double radiusMeters) {
+    baseOutput.chunk = chunk;
+    baseOutput.borderTemplates.clear();
+    baseOutput.hasAnyBlendedCell = false;
+
+    const double spacingMeters = static_cast<double>(chunk.z) / cellsPerSide;
+    const glm::dvec2 origin(chunk.x, chunk.y);
+    std::uint32_t hintTriangleIndex = invalidDelaunayTriangleHint;
+
+    const auto sampleStaticBase = [&](glm::dvec2 centerCell, double& elevationOut, SampledSurfaceCell& cellOut,
+                                      DynamicFlowCellTemplate& templateOut) {
+        const glm::dvec3 direction =
+            computeSurfaceChartDirection(explorer, origin + centerCell * spacingMeters, radiusMeters);
+        float blendBaseTemperature = 0.0f;
+        if (planetary != nullptr) {
+            const auto sample = samplePlanetarySurfaceWithHint(*planetary, direction, hintTriangleIndex, &elevationOut);
+            blendBaseTemperature = sample.surfaceTemperatureKelvin;
+            const float renderedTemperature =
+                std::max(sample.surfaceTemperatureKelvin, sample.volcanicVentTemperatureKelvin);
+            cellOut = {sample.column, renderedTemperature, sample.matteAlbedoRgb,
+                       packSurfaceMatteAlbedoToSafeFloat(sample.matteAlbedoRgb)};
+        } else {
+            elevationOut = surfaceVoxelColumnElevationMeters(relief.reference);
+            cellOut = {relief.reference, 0.0f, defaultMatteSurfaceAlbedoRgb,
+                       packSurfaceMatteAlbedoToSafeFloat(defaultMatteSurfaceAlbedoRgb)};
+        }
+        templateOut = buildDynamicFlowCellTemplate(localFlow, direction, elevationOut, blendBaseTemperature,
+                                                   cellOut.matteAlbedoRgb, baseOutput.hasAnyBlendedCell);
+    };
+
+    constexpr std::size_t sideCells = static_cast<std::size_t>(cellsPerSide);
+    for (std::size_t cellIndex = 0U; cellIndex < baseOutput.baseCells.size(); ++cellIndex) {
+        const std::size_t column = cellIndex % sideCells;
+        const std::size_t row = cellIndex / sideCells;
+        double continuousElevation = 0.0;
+        sampleStaticBase(glm::dvec2{static_cast<double>(column), static_cast<double>(row)} + 0.5, continuousElevation,
+                         baseOutput.baseCells[cellIndex], baseOutput.interiorTemplates[cellIndex]);
+    }
+
+    const auto edgeFlags = static_cast<unsigned>(chunk.w);
+    const bool bordersContinuousHeightfield =
+        planetary != nullptr && !planetary->hasSurfaceGaps && chunk.z * 2.0f >= continuousHeightfieldMinimumChunkMeters;
+    for (const auto& descriptor : surfaceBorderSideDescriptors) {
+        const bool coarseNeighbor = (edgeFlags & descriptor.sideBit) != 0U;
+        if (!surfaceBorderSideIsOwned(edgeFlags, descriptor.sideBit) ||
+            (coarseNeighbor && bordersContinuousHeightfield)) {
+            continue;
+        }
+        const int width = coarseNeighbor ? 2 : 1;
+        for (int offset = 0; offset < cellsPerSide; offset += width) {
+            const glm::ivec2 corner = descriptor.startVertex + offset * descriptor.tangentDirection;
+            const glm::dvec2 center = glm::dvec2(corner) + (0.5 * width) * glm::dvec2(descriptor.tangentDirection +
+                                                                                      descriptor.outwardDirection);
+            DynamicFlowBorderTemplate borderEntry{};
+            double continuousElevation = 0.0;
+            sampleStaticBase(center, continuousElevation, borderEntry.baseCell, borderEntry.flowTemplate);
+            baseOutput.borderTemplates.push_back(borderEntry);
+        }
+    }
+}
+
+void bakeDynamicFlowChunkFromBase(CachedSurfaceChunkGeometry& output, const CachedDynamicChunkBase& base,
+                                  const SurfaceRelief& relief, const PlanetarySurfaceRelief* planetary,
+                                  const LocalSurfaceFlowSnapshot& localFlow, const SurfaceExplorer& explorer,
+                                  double radiusMeters) {
+    if (planetary != nullptr && !planetary->hasSurfaceGaps && base.chunk.z >= continuousHeightfieldMinimumChunkMeters) {
+        bakeContinuousHeightfieldChunk(output, base.chunk, invalidDelaunayTriangleHint, relief, *planetary, explorer,
+                                       radiusMeters, true);
+        return;
+    }
+
+    PackedAlbedoCache albedoCache{};
+    SampledChunkCells cells{};
+    for (std::size_t cellIndex = 0U; cellIndex < cells.size(); ++cellIndex) {
+        cells[cellIndex] = evaluateDynamicFlowCell(localFlow, base.interiorTemplates[cellIndex],
+                                                   base.baseCells[cellIndex], albedoCache);
+    }
+
+    const auto edgeFlags = static_cast<unsigned>(base.chunk.w);
+    const bool bordersContinuousHeightfield = planetary != nullptr && !planetary->hasSurfaceGaps &&
+                                              base.chunk.z * 2.0f >= continuousHeightfieldMinimumChunkMeters;
+    std::size_t borderCursor = 0U;
+    const auto borderLines = populateOwnedSurfaceBorderLines(
+        edgeFlags, bordersContinuousHeightfield, [&](const SurfaceBorderSideDescriptor&, int, int) {
+            const auto& borderTemplate = base.borderTemplates[borderCursor++];
+            return evaluateDynamicFlowCell(localFlow, borderTemplate.flowTemplate, borderTemplate.baseCell,
+                                           albedoCache);
+        });
+
+    bakeSampledSurfaceChunk(output, base.chunk, cells, borderLines, radiusMeters);
+    if (bordersContinuousHeightfield) {
+        std::uint32_t hintTriangleIndex = invalidDelaunayTriangleHint;
+        for (const auto& descriptor : surfaceBorderSideDescriptors) {
+            if (surfaceBorderSideIsOwned(edgeFlags, descriptor.sideBit) && (edgeFlags & descriptor.sideBit) != 0U) {
+                appendHeightfieldSeamSkirt(output.wallWords, base.chunk, descriptor, &cells, nullptr, relief,
+                                           *planetary, explorer, radiusMeters, true, hintTriangleIndex);
+            }
+        }
+        updateEstimatedSurfaceChunkBytes(output);
+    }
+}
+
+} // namespace derivean::render::world

@@ -23,20 +23,35 @@ float3 evaluateNaturalSurfaceRadiance(ThermalGlobeRegionSample regionSample, flo
     return matteAlbedo * reflectedIrradiance + blackbodyEmission;
 }
 
+// Smoothly reconstructs the strictly matte topographic hillshading normal from authoritative Voronoi
+// elevation gradients (Horn 1981, see docs/credits.md). Zero relief yields the exact spherical normal.
+float3 evaluateHillshadedSurfaceNormal(float3 geometricNormal, ThermalGlobeRegionSample regionSample) {
+    const float3 gradient0 = loadGlobeCellVisual(regionSample.triangleVertices.x).surfaceElevationGradientAndMeters.xyz;
+    const float3 gradient1 = loadGlobeCellVisual(regionSample.triangleVertices.y).surfaceElevationGradientAndMeters.xyz;
+    const float3 gradient2 = loadGlobeCellVisual(regionSample.triangleVertices.z).surfaceElevationGradientAndMeters.xyz;
+    const float3 weights = regionSample.barycentricWeights;
+    const float3 interpolatedGradient = gradient0 * weights.x + gradient1 * weights.y + gradient2 * weights.z;
+    const float3 tangentGradient = interpolatedGradient - geometricNormal * dot(interpolatedGradient, geometricNormal);
+    return normalize(geometricNormal - tangentGradient);
+}
+
 // Evaluates physical Lambertian solar irradiance + analytic lunar eclipse shadow when daylight is enabled,
 // or pure nightside ambient (emission-only night view) when daylight is toggled off.
-float evaluateSolarReflectedIrradiance(float3 surfaceNormal) {
+float evaluateSolarReflectedIrradiance(float3 geometricNormal, float3 shadingNormal) {
     const float nightAmbient = 0.018;
     if (uniforms.mapScaleAndVisibility.w <= 0.5) {
         return nightAmbient;
     }
     const float3 sunDirection = uniforms.spaceSky.eclipseGeometry.sunCenterAndRadius.w > 0.0 ?
-        normalize(uniforms.spaceSky.eclipseGeometry.sunCenterAndRadius.xyz - surfaceNormal) :
+        normalize(uniforms.spaceSky.eclipseGeometry.sunCenterAndRadius.xyz - geometricNormal) :
         uniforms.spaceSky.sunDirectionAndIrradianceScale.xyz;
+    // Spherical horizon mask prevents elevated slopes on the night side from catching sunlight past sunset.
+    const float horizonMask = smoothstep(-0.04, 0.06, dot(geometricNormal, sunDirection));
     // Strictly matte Lambertian diffuse solar illumination + analytic eclipse shadow (zero Phong specular!).
-    float sunlight = saturate(dot(surfaceNormal, sunDirection)) * uniforms.spaceSky.sunDirectionAndIrradianceScale.w;
+    float sunlight = horizonMask * saturate(dot(shadingNormal, sunDirection)) *
+        uniforms.spaceSky.sunDirectionAndIrradianceScale.w;
     if (sunlight > 0.0 && uniforms.spaceSky.solarDiscAndEclipseModes.w > 0.5) {
-        sunlight *= evaluatePlanetSolarVisibility(surfaceNormal, surfaceNormal, uniforms.spaceSky.eclipseGeometry);
+        sunlight *= evaluatePlanetSolarVisibility(geometricNormal, geometricNormal, uniforms.spaceSky.eclipseGeometry);
     }
     return nightAmbient + 1.15 * sunlight;
 }
@@ -72,7 +87,8 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
             if (diagnosticMap) {
                 displayColor = regionalMap ? loadGlobeCellVisual(region).colorAndScalar.xyz : float3(0.0);
             } else {
-                const float reflectedIrradiance = evaluateSolarReflectedIrradiance(direction);
+                const float3 shadingNormal = regionalMap ? evaluateHillshadedSurfaceNormal(direction, sample) : direction;
+                const float reflectedIrradiance = evaluateSolarReflectedIrradiance(direction, shadingNormal);
                 const float3 radiance = regionalMap
                     ? evaluateNaturalSurfaceRadiance(sample, reflectedIrradiance)
                     : (input.previewEmissionRadiance + float3(0.32, 0.34, 0.38) * reflectedIrradiance);
@@ -172,7 +188,8 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
         if (diagnosticMap) {
             globeColor = regionalMap ? loadGlobeCellVisual(locatedRegion).colorAndScalar.xyz : float3(0.0);
         } else {
-            const float reflectedIrradiance = evaluateSolarReflectedIrradiance(normal);
+            const float3 shadingNormal = regionalMap ? evaluateHillshadedSurfaceNormal(normal, sample) : normal;
+            const float reflectedIrradiance = evaluateSolarReflectedIrradiance(normal, shadingNormal);
             const float3 surfaceRadiance = regionalMap
                 ? evaluateNaturalSurfaceRadiance(sample, reflectedIrradiance)
                 : (input.previewEmissionRadiance + float3(0.32, 0.34, 0.38) * reflectedIrradiance);

@@ -22,7 +22,7 @@ struct alignas(16) PlanetSurfaceUniforms {
     glm::vec4 flashlightConeAndReferenceDistance{};
     std::uint32_t voxelGridVisible = 0U;
     std::uint32_t gapOffset = 0U;
-    std::uint32_t paddingFirst = 0U;
+    std::uint32_t heightfieldOffset = 0U;
     std::uint32_t paddingSecond = 0U;
 };
 

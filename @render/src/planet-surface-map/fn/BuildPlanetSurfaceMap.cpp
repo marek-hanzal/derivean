@@ -1,5 +1,6 @@
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 
+#include "planet-surface-map/fn/ComputeGlobeReliefGradients.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
 
 #include <algorithm>
@@ -94,6 +95,7 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
     surfaceMap->surfaceAtmosphericPressureScale = 0.0;
     surfaceMap->naturalAlbedoAndTemperature.resize(columnCount);
 
+    std::vector<double> elevationsMeters(columnCount, 0.0);
     std::vector<double> temperatures(columnCount, 0.0);
     std::vector<double> ironFractions(columnCount, 0.0);
     std::vector<double> pressuresGpa(columnCount, 0.0);
@@ -106,6 +108,7 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
 
     for (std::uint32_t column = 0U; column < columnCount; ++column) {
         const auto properties = engine::surfaceExplorer::readSurfaceColumnProperties(snapshot, column);
+        elevationsMeters[column] = properties.elevationMeters;
         temperatures[column] = properties.temperatureKelvin;
         ironFractions[column] = properties.ironFraction;
         pressuresGpa[column] = properties.pressureGigapascals;
@@ -119,6 +122,9 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
         weightedTemperatureSum += properties.temperatureKelvin * solidAngle;
         solidAngleSum += solidAngle;
     }
+
+    surfaceMap->surfaceReliefGradientsAndElevations =
+        computeGlobeReliefGradients(grid, surfaceMap->meanSurfaceRadiusMeters, elevationsMeters);
 
     surfaceMap->meanSurfaceTemperatureKelvin = solidAngleSum > 0.0 ? (weightedTemperatureSum / solidAngleSum) : 1350.0;
     surfaceMap->temperatureLayer = buildDiagnosticLayer("Temperature", "K", temperatures, thermalPalette);

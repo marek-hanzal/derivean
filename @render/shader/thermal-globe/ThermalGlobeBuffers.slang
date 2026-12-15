@@ -26,7 +26,7 @@ GlobeHierarchyNodeRecord loadGlobeHierarchyNode(uint nodeIndex) {
 }
 
 GlobeCellVisualRecord loadGlobeCellVisual(uint cellIndex) {
-    return globeCellVisuals.Load<GlobeCellVisualRecord>(cellIndex * 32u);
+    return globeCellVisuals.Load<GlobeCellVisualRecord>(cellIndex * 48u);
 }
 
 GlobeEdgeOverlayRecord loadGlobeEdgeOverlay(uint edgeIndex) {

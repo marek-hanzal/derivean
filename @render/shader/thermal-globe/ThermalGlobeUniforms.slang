@@ -27,6 +27,8 @@ struct GlobeCellVisualRecord {
     // Diagnostic mode: xyz = sRGB palette color, w = normalized scalar.
     float4 colorAndScalar;
     float4 tangentVectorAndStrength;
+    // xyz = world-space tangent elevation gradient for strictly matte hillshading, w = surfaceElevationMeters.
+    float4 surfaceElevationGradientAndMeters;
 };
 
 struct GlobeEdgeOverlayRecord {

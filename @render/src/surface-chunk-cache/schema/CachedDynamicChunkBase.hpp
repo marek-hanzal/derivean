@@ -1,0 +1,26 @@
+#pragma once
+
+#include "regional-surface-geometry/schema/SampledSurfaceCell.hpp"
+#include "surface-chunk-cache/schema/DynamicFlowBorderTemplate.hpp"
+#include "surface-chunk-cache/schema/DynamicFlowCellTemplate.hpp"
+#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+
+#include <array>
+#include <cstdint>
+#include <glm/vec4.hpp>
+#include <vector>
+
+namespace derivean::render::world {
+
+struct CachedDynamicChunkBase {
+    glm::vec4 chunk{};
+    SampledChunkCells baseCells{};
+    std::array<DynamicFlowCellTemplate,
+               engine::surfaceExplorer::cellsPerSurfaceChunkSide * engine::surfaceExplorer::cellsPerSurfaceChunkSide>
+        interiorTemplates{};
+    std::vector<DynamicFlowBorderTemplate> borderTemplates;
+    bool hasAnyBlendedCell = false;
+    std::uint64_t lastUsedFrame = 0U;
+};
+
+} // namespace derivean::render::world

@@ -18,6 +18,10 @@ float4 loadSurfaceGeometryWord(uint wordIndex) {
 #endif
 }
 
+float loadPackedScalar(uint baseWordIndex, uint scalarIndex) {
+    return loadSurfaceGeometryWord(baseWordIndex + scalarIndex / 4u)[scalarIndex % 4u];
+}
+
 float3 unpackSurfaceMatteAlbedo(float packedWord) {
     const uint bits = asuint(packedWord);
     const float3 encoded = float3(
@@ -54,7 +58,6 @@ float4 projectStitchedSurface(float2 chart, float2 offset, float elevation, floa
         point = projectElevatedRoof(chart, elevation, radius);
         return projectSurfaceClip(point);
     }
-    // Interpolate the actual clip-space endpoints used by the adjacent coarse roof.
     const float3 first = projectElevatedRoof(chart - offset, elevation, radius);
     const float3 second = projectElevatedRoof(chart + offset, elevation, radius);
     point = 0.5 * (first + second);
@@ -62,20 +65,32 @@ float4 projectStitchedSurface(float2 chart, float2 offset, float elevation, floa
 }
 
 PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceIdentifier, float radius) {
-    const uint record = uniforms.regionalGeometry.x + 4u * instanceIdentifier;
+    const uint record = uniforms.regionalGeometry.x + 3u * instanceIdentifier;
     const uint corner[6] = {0u, 1u, 2u, 2u, 1u, 3u};
     const uint vertexIndex = corner[vertexIdentifier];
     const float4 chartEdge = loadSurfaceGeometryWord(record);
-    const float4 stitchOffsets = loadSurfaceGeometryWord(record + 1u);
-    const float4 wallMetadata = loadSurfaceGeometryWord(record + 2u);
-    const float4 wallMaterial = loadSurfaceGeometryWord(record + 3u);
-    const uint cornerIndex = asuint(wallMetadata.w);
-    const float4 heights = cornerIndex == 0u ? wallMetadata.xxyy : loadSurfaceGeometryWord(cornerIndex);
+    const float4 cornerElevations = loadSurfaceGeometryWord(record + 1u);
+    const float4 wallAttributes = loadSurfaceGeometryWord(record + 2u);
     const bool useStart = (vertexIndex & 1u) == 0u;
-    const float elevation = heights[vertexIndex];
+    const bool isTopCorner = vertexIndex >= 2u;
     const float2 chart = useStart ? chartEdge.xy : chartEdge.zw;
-    const float2 stitch = useStart ? stitchOffsets.xy : stitchOffsets.zw;
+    const uint packedAttributes = asuint(wallAttributes.w);
+    const float spacingMeters = wallAttributes.z;
     const float2 edgeDirection = chartEdge.zw - chartEdge.xy;
+    const float edgeLengthMeters = length(edgeDirection);
+    float elevation = cornerElevations[vertexIndex];
+    if (edgeLengthMeters > spacingMeters * 1.01) {
+        const float3 referencePoint = projectElevatedRoof(chart, elevation, radius);
+        const float distanceMeters = length(referencePoint - uniforms.eyeMetersAndRadius.xyz);
+        const float chordSagMeters = (edgeLengthMeters * edgeLengthMeters) / (8.0 * radius);
+        const float seamSealMeters = chordSagMeters + 0.000015 * distanceMeters;
+        elevation += isTopCorner ? seamSealMeters : -seamSealMeters;
+    }
+    const float2 stitch = useStart
+        ? float2((packedAttributes & 1u) != 0u ? spacingMeters : 0.0,
+                 (packedAttributes & 2u) != 0u ? spacingMeters : 0.0)
+        : float2((packedAttributes & 4u) != 0u ? spacingMeters : 0.0,
+                 (packedAttributes & 8u) != 0u ? spacingMeters : 0.0);
     const bool eastFacing = edgeDirection.x == 0.0;
     const float2 normal = eastFacing ? float2(-sign(edgeDirection.y), 0.0) : float2(0.0, sign(edgeDirection.x));
     const float2 occupiedCell = chart - normal * (0.5 / float(uniforms.surfaceGrid.z));
@@ -87,17 +102,16 @@ PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceI
     output.clipPosition = projectStitchedSurface(chart, stitch, elevation, radius, point);
     output.surfaceOffsetFromEyeMeters = point - uniforms.eyeMetersAndRadius.xyz;
     output.planetCenteredPosition = point / radius + float3(0.0, 1.0, 0.0);
-    // Pre-filter unresolved sub-pixel stair risers toward the macro-surface outward normal so distant gentle
-    // planetary slopes remain crisp and moire-free while close voxels and stair steps keep exact wall shading.
     const float3 geometricWallNormal = normalize(cross(tangent, outward));
-    const float wallHeightMeters = abs(wallMetadata.y - wallMetadata.x);
+    const float wallHeightMeters = float((packedAttributes >> 4u) & 131071u) * 0.125;
     const float eyeDistanceMeters = max(length(output.surfaceOffsetFromEyeMeters), 1.0);
     const float wallSharpness = smoothstep(0.00045, 0.0022, wallHeightMeters / eyeDistanceMeters);
+    const float cavityOcclusion = (packedAttributes & (1u << 21u)) != 0u ? 1.0 : 0.0;
     output.radialNormal = normalize(lerp(outward, geometricWallNormal, wallSharpness));
     output.materialCoordinatesMeters = float3(occupiedCell.x, elevation, occupiedCell.y);
-    output.matteAlbedoAndOcclusion = float4(wallMaterial.xyz, wallMaterial.w);
+    output.matteAlbedoAndOcclusion = float4(unpackSurfaceMatteAlbedo(wallAttributes.y), cavityOcclusion);
     output.materialFaceAxis = eastFacing ? 0u : 2u;
-    output.emissionRadianceAndTemperature = float4(resolveSurfaceEmissionRadiance(wallMetadata.z), wallMetadata.z);
+    output.emissionRadianceAndTemperature = float4(resolveSurfaceEmissionRadiance(wallAttributes.x), wallAttributes.x);
     return output;
 }
 
@@ -108,9 +122,9 @@ PlanetSurfaceVertexOutput drawHorizontalSurface(float2 grid, float2 coarseChordO
     const int2 gridCorner = int2(grid);
     const bool regularCorner = all(float2(gridCorner) == grid);
     const bool stitchSouth = regularCorner && (gridCorner.y & 1) != 0 &&
-        ((grid.x == 0 && (coarseEdges & 1u) != 0) || (grid.x == cellsPerChunkSide && (coarseEdges & 2u) != 0));
+        ((grid.x == 0 && (coarseEdges & 1u) != 0u) || (grid.x == cellsPerChunkSide && (coarseEdges & 2u) != 0u));
     const bool stitchEast = regularCorner && (gridCorner.x & 1) != 0 &&
-        ((grid.y == 0 && (coarseEdges & 4u) != 0) || (grid.y == cellsPerChunkSide && (coarseEdges & 8u) != 0));
+        ((grid.y == 0 && (coarseEdges & 4u) != 0u) || (grid.y == cellsPerChunkSide && (coarseEdges & 8u) != 0u));
     const float spacing = chunk.z / float(cellsPerChunkSide);
     const float2 chart = chunk.xy + float2(grid) * spacing;
     const float3 outward = normalize(float3(chart.x / radius, 1.0, chart.y / radius));
@@ -130,6 +144,8 @@ PlanetSurfaceVertexOutput drawHorizontalSurface(float2 grid, float2 coarseChordO
     return output;
 }
 
+#include "planet-surface/SurfaceHeightfieldVertex.slang"
+
 PlanetSurfaceVertexOutput drawRegionalGap(uint vertexIdentifier, uint instanceIdentifier, int cellsPerChunkSide,
     float radius) {
     const uint record = uniforms.gapOffset + 3u * instanceIdentifier;
@@ -137,7 +153,6 @@ PlanetSurfaceVertexOutput drawRegionalGap(uint vertexIdentifier, uint instanceId
     const float4 gap = loadSurfaceGeometryWord(record + 1u);
     const float4 material = loadSurfaceGeometryWord(record + 2u);
     const int2 cell = readSurfaceCellCoordinates(uint(gap.w), cellsPerChunkSide);
-    // Reverse the ceiling winding. Its occupied voxel is above the face.
     const bool ceiling = vertexIdentifier >= 12u;
     const uint faceVertex = ceiling ? 23u - vertexIdentifier : vertexIdentifier;
     const SurfaceRoofVertex vertex = readSurfaceCellVertex(faceVertex, cell, cellsPerChunkSide, uint(chunk.w) >> 4u);
@@ -155,22 +170,23 @@ PlanetSurfaceVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID, uint i
     if (uniforms.surfaceGrid.w == 2u) {
         return drawRegionalWall(vertexIdentifier, instanceIdentifier, radius);
     }
+    if (uniforms.surfaceGrid.w == 5u) {
+        return drawContinuousHeightfield(vertexIdentifier, instanceIdentifier, cellsPerChunkSide, radius);
+    }
     const bool mixedRoof = uniforms.surfaceGrid.w == 3u;
     if (mixedRoof || uniforms.surfaceGrid.w == 4u) {
         const uint cellValueWords = uint(cellsPerChunkSide * cellsPerChunkSide) / 4u;
-        const uint mixedStride = 1u + 3u * cellValueWords;
-        const uint record = mixedRoof ? uniforms.regionalGeometry.z + mixedStride * instanceIdentifier :
+        const uint record = mixedRoof ? uniforms.regionalGeometry.z + (1u + 3u * cellValueWords) * instanceIdentifier :
             uniforms.regionalGeometry.w + 2u * instanceIdentifier;
         const float4 chunk = loadSurfaceGeometryWord(record);
         const SurfaceRoofVertex vertex = readSurfaceRoofVertex(vertexIdentifier, cellsPerChunkSide, uint(chunk.w) >> 4u);
         const uint cellIndex = uint(vertex.cell.y * cellsPerChunkSide + vertex.cell.x);
         const float4 uniformWord = loadSurfaceGeometryWord(record + 1u);
-        const float elevation = mixedRoof ? loadSurfaceGeometryWord(record + 1u + cellIndex / 4u)[cellIndex % 4u] :
-            uniformWord.x;
-        const float surfaceTemperatureKelvin = mixedRoof ?
-            loadSurfaceGeometryWord(record + 1u + cellValueWords + cellIndex / 4u)[cellIndex % 4u] : uniformWord.y;
-        const float packedAlbedo = mixedRoof ?
-            loadSurfaceGeometryWord(record + 1u + 2u * cellValueWords + cellIndex / 4u)[cellIndex % 4u] : uniformWord.z;
+        const float elevation = mixedRoof ? loadPackedScalar(record + 1u, cellIndex) : uniformWord.x;
+        const float surfaceTemperatureKelvin =
+            mixedRoof ? loadPackedScalar(record + 1u + cellValueWords, cellIndex) : uniformWord.y;
+        const float packedAlbedo =
+            mixedRoof ? loadPackedScalar(record + 1u + 2u * cellValueWords, cellIndex) : uniformWord.z;
         return drawHorizontalSurface(vertex.grid, vertex.coarseChordOffset, cellsPerChunkSide, chunk, elevation,
             surfaceTemperatureKelvin, unpackSurfaceMatteAlbedo(packedAlbedo), radius, 1.0, 0.0);
     }

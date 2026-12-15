@@ -2,7 +2,6 @@
 
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "regional-surface-geometry/schema/RegionalSurfaceGeometry.hpp"
-#include "regional-surface-geometry/schema/StaticSurfaceChunkSlice.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -17,10 +16,9 @@ void populateRegionalSurfaceGeometry(RegionalSurfaceGeometry& geometry, std::spa
                                      const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
                                      const engine::surfaceExplorer::SurfaceRelief* relief,
                                      core::WorkQueue* workQueue = nullptr,
-                                     std::vector<RegionalSurfaceGeometry>* scratchBatches = nullptr,
-                                     std::vector<StaticSurfaceChunkSlice>* chunkSlicesOut = nullptr);
+                                     std::vector<RegionalSurfaceGeometry>* scratchBatches = nullptr);
 
-// Packs roof/gap/wall scratch buffers into drawWords, splits wall endpoints, and updates uniform offsets.
+// Packs roof/gap/wall scratch buffers into drawWords and updates uniform offsets.
 void finalizeRegionalSurfaceGeometry(RegionalSurfaceGeometry& geometry, PlanetSurfaceUniforms& uniforms);
 
 void buildRegionalSurfaceGeometry(RegionalSurfaceGeometry& geometry, PlanetSurfaceUniforms& uniforms,
