@@ -56,40 +56,28 @@ std::expected<Visibility, std::string> visibility(const camera::FlightView& view
                        side(view.up, -vertical), VisibilityPlane{view.forward, diagonalMeters - view.nearMeters},
                        VisibilityPlane{world::scaleVector(view.forward, -1), view.farMeters + diagonalMeters}},
                       focalLength,
-                      scale,
+                      {world::scaleVector(view.forward, -1), std::min(scale, view.farMeters) + diagonalMeters},
                       halfDepth};
+}
+
+bool outside(VisibilityPlane plane, world::SpaceBox relative) {
+    auto furthest = relative.lowerMeters;
+    for (auto axis : world::coordinateAxes) {
+        if (plane.inward.*axis > 0) {
+            furthest.*axis = relative.upperMeters.*axis;
+        }
+    }
+    return distance(plane, furthest) < 0;
 }
 
 bool visible(const Visibility& view, world::SpaceBox bounds) {
     const auto relative = world::relativeBox(bounds, view.eyeMeters);
-    for (const auto& plane : view.planes) {
-        auto furthest = relative.lowerMeters;
-        for (auto axis : world::coordinateAxes) {
-            if (plane.inward.*axis > 0) {
-                furthest.*axis = relative.upperMeters.*axis;
-            }
-        }
-        if (distance(plane, furthest) < 0) {
-            return false;
-        }
-    }
-    return true;
+    return std::ranges::none_of(view.planes, [&](auto plane) {
+        return outside(plane, relative);
+    });
 }
 
-std::vector<world::Vector3Double> detailPolygon(const Visibility& view, const Triangle& triangle,
-                                                double minimumEdgePixels) {
-    // Sutherland and Hodgman (credits.md). Clip only for detail requests. These vertices never reach the renderer.
-    auto planes = view.planes;
-    auto& limit = planes.back();
-    limit.offsetMeters = std::min(limit.offsetMeters, view.edgeScalePixelMeters / minimumEdgePixels + diagonalMeters);
-    std::vector<world::Vector3Double> polygon;
-    polygon.reserve(9);
-    for (const auto vertex : triangle.cornersMeters) {
-        polygon.push_back(world::subtractVectors(vertex, view.eyeMeters));
-    }
-    return clipForSelection(std::move(polygon), planes);
-}
-
+// Sutherland and Hodgman (credits.md). Only clip the requested footprint, never the displayed exterior.
 std::vector<world::Vector3Double> clipForSelection(std::vector<world::Vector3Double> polygon,
                                                    std::span<const VisibilityPlane> planes) {
     if (polygon.empty()) {

@@ -84,10 +84,15 @@ addresses edge length. Brightness and silhouette can still change at material
 transitions. Thin matter can fall below the [majority rule](voxel-grid.md).
 Distant coverage always retains the physical surface.
 
-The separate local window uses a 1 px entry and 0.75 px exit threshold on the broad
-bound, with a quarter-region dead band for movement. Its 27 regions follow the closest
-visible patch to a point 2 m along the optical axis. Its retention cannot enlarge the
-display request footprint on a second identical view. The limit is 131,072 distinct
+Only regions intersecting the one-pixel depth range need triangle clipping. The
+local window and display tiles use the same clipped polygon. The 27 native regions
+follow the closest visible patch to a point 2 m along the optical axis. Keep the
+window until the focus moves more than 0.5 m past a face of its central region.
+On thirteen alternating positions 5 mm either side of a region seam this prevents
+twelve changes of window (108 additional region requests). The display tile set
+and retirement at subpixel range are independent of earlier views.
+
+The limit is 131,072 distinct
 addresses (3 MiB of payload). Sort and deduplicate at twice that count and again
 before prioritization. This allows up to 3 MiB more for transient duplicate addresses,
 excluding allocator overhead and capacity rounding. On overflow `surfaceTileBudgetExceeded` is set and

@@ -1,4 +1,5 @@
 #include "terrain-detail/fn/SelectDetail.hpp"
+#include "material-geometry/fn/BoxBounds.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "terrain-selection/fn/SurfaceRequests.hpp"
 #include "terrain-selection/fn/Visibility.hpp"
@@ -41,33 +42,24 @@ world::Vector3Double nearest(std::span<const world::Vector3Double> polygon, worl
 
 std::expected<std::vector<voxelStream::RegionCoordinate>, std::string> nativeWindow(
     world::Vector3Double focus, std::span<const voxelStream::RegionCoordinate> previous) {
-    auto center = voxelStream::regionContaining(focus);
-    if (!center) {
-        return std::unexpected("Visible detail outside the native grid");
-    }
-    // A one-quarter cell dead band stops a moving footprint from alternating requests along a seam.
+    // A 3³ window contains its lexicographically smallest corner. Keep that window while the
+    // target oscillates by less than a quarter region past a seam (docs/terrain-detail.md).
     if (previous.size() == 27) {
-        auto lower = previous.front();
-        for (const auto& region : previous) {
-            lower.coordinateX = std::min(lower.coordinateX, region.coordinateX);
-            lower.coordinateY = std::min(lower.coordinateY, region.coordinateY);
-            lower.coordinateZ = std::min(lower.coordinateZ, region.coordinateZ);
-        }
-        const auto keep = [](std::int64_t current, std::int64_t priorLower, double coordinate) {
-            return std::abs(coordinate / regionSideMeters - (static_cast<double>(priorLower) + 1.5)) <= 0.75
-                       ? priorLower + 1
-                       : current;
+        const auto lower = std::ranges::min(previous);
+        const auto near = [](double position, std::int64_t start) {
+            return std::abs(position / regionSideMeters - (static_cast<double>(start) + 1.5)) <= 0.75;
         };
-        center->coordinateX = keep(center->coordinateX, lower.coordinateX, focus.coordinateX);
-        center->coordinateY = keep(center->coordinateY, lower.coordinateY, focus.coordinateY);
-        center->coordinateZ = keep(center->coordinateZ, lower.coordinateZ, focus.coordinateZ);
+        if (near(focus.coordinateX, lower.coordinateX) && near(focus.coordinateY, lower.coordinateY) &&
+            near(focus.coordinateZ, lower.coordinateZ)) {
+            return std::vector(previous.begin(), previous.end());
+        }
     }
-    const world::Vector3Double anchor{static_cast<double>(center->coordinateX),
-                                      static_cast<double>(center->coordinateY),
-                                      static_cast<double>(center->coordinateZ)};
-    const auto lower = world::scaleVector(world::subtractVectors(anchor, {1, 1, 1}), regionSideMeters);
-    const auto upper = world::scaleVector(world::addVectors(anchor, {2, 2, 2}), regionSideMeters);
-    return voxelStream::regionsCovering({lower, upper}, focus);
+    const auto start = [](double coordinate) {
+        return (std::floor(coordinate / regionSideMeters) - 1) * regionSideMeters;
+    };
+    const world::Vector3Double lower{start(focus.coordinateX), start(focus.coordinateY), start(focus.coordinateZ)};
+    constexpr double side = 3 * regionSideMeters;
+    return voxelStream::regionsCovering({lower, world::addVectors(lower, {side, side, side})}, focus);
 }
 } // namespace
 
@@ -86,6 +78,8 @@ std::expected<Selection, std::string> selectDetail(
     }
     Selection result;
     result.focalLengthPixels = projection->focalLengthPixels;
+    auto detailPlanes = projection->planes;
+    detailPlanes.back() = projection->detailLimit;
     const auto target = world::scaleVector(view.forward, regionSideMeters);
     double closest = std::numeric_limits<double>::infinity();
     world::Vector3Double focus;
@@ -98,18 +92,20 @@ std::expected<Selection, std::string> selectDetail(
             continue;
         }
         result.visibleRegions.push_back(index);
+        if (outside(projection->detailLimit, world::relativeBox(region->bounds, view.eyeMeters))) {
+            continue;
+        }
         for (const auto& triangle : region->triangles) {
-            const auto polygon = detailPolygon(*projection, triangle, previousNativeRegions.empty() ? 1.0 : 0.75);
+            const auto& corners = triangle.cornersMeters;
+            std::vector<world::Vector3Double> polygon(corners.begin(), corners.end());
+            for (auto& vertex : polygon) {
+                vertex = world::subtractVectors(vertex, view.eyeMeters);
+            }
+            polygon = clipForSelection(std::move(polygon), detailPlanes);
             if (polygon.empty()) {
                 continue;
             }
-            // The local window has a retention band. Its presence must not expand the entire display
-            // footprint on a second selection of the same view.
-            if (previousNativeRegions.empty()) {
-                requestSurfaceTiles(result, *projection, polygon);
-            } else {
-                requestSurfaceTiles(result, *projection, detailPolygon(*projection, triangle, 1.0));
-            }
+            requestSurfaceTiles(result, *projection, polygon);
             const auto candidate = nearest(polygon, triangle.outward, target);
             const auto distance = world::computeVectorLengthSquared(world::subtractVectors(candidate, target));
             if (distance < closest) {
