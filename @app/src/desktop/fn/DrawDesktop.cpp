@@ -67,7 +67,7 @@ bool drawPlanet(render::device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* 
             !std::cmp_equal(viewport.heightPixels, frame.viewport.h)) {
             return SDL_SetError("Flight geometry, sample and viewport must belong to one image.");
         }
-        return render::drawFlightTerrain(graphics, commands, screen, width, height, view, *terrain, local->lighting);
+        return render::recordFlightDraw(graphics, commands, screen, width, height, view, *terrain, local->lighting);
     }
     return local->projection && render::drawVoxelTerrain(graphics, commands, screen, width, height, frame.viewport,
                                                          local->appearance, *local->projection, local->lighting);
@@ -139,6 +139,16 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
     const auto width = desktop.widthPixels();
     const auto height = desktop.heightPixels();
     auto* device = graphicsDevice.deviceHandle();
+    // A resize can retire the entire prior depth set. Do this before recording commands
+    // and before invalidating the last submitted capture and its corresponding pick.
+    const bool visible = !desktop.setupVisible();
+    if (visible && scene) {
+        const auto& local = scene->prepared->localTerrain;
+        if (local && local->flight && local->flightTerrain &&
+            !render::prepareFlightDraw(graphicsDevice, width, height, *local->flight, *local->flightTerrain)) {
+            return DesktopFrameResult::Retry;
+        }
+    }
     auto* screen = frame.prepare(device, graphicsDevice.swapchainFormat(), width, height);
     if (!screen) {
         return DesktopFrameResult::Retry;
@@ -151,7 +161,6 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
         SDL_CancelGPUCommandBuffer(commands);
         return DesktopFrameResult::Failed;
     }
-    const bool visible = !desktop.setupVisible();
     const bool planetDrawn = !visible || !scene || drawPlanet(graphicsDevice, commands, screen, width, height, *scene);
     const bool drawn = planetDrawn && desktop.renderOverlay(commands, screen);
     auto outcome = drawn ? DesktopFrameResult::Complete : DesktopFrameResult::Retry;

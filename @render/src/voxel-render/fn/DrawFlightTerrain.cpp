@@ -127,9 +127,30 @@ bool drawCoverage(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* comman
 }
 } // namespace
 
+bool prepareFlightDraw(device::GraphicsDevice& graphics, unsigned widthPixels, unsigned heightPixels,
+                       const engine::camera::FlightView& view, const FlightTerrain& terrain,
+                       decltype(&SDL_CreateGPUTexture) createTexture) {
+    auto* handle = graphics.deviceHandle();
+    if (!handle || !flightViewport(view, widthPixels, heightPixels) || view.revision != terrain.revision ||
+        !flightPassCamera(view, view.eyeMeters)) {
+        return SDL_SetError("Flight draw requires a valid projection, viewport and matching committed revision");
+    }
+    auto& resources = graphics.voxelTerrainResources();
+    return resources.flight().update(handle, terrain, view, widthPixels, heightPixels, graphics.swapchainFormat(),
+                                     createTexture, &graphics) &&
+           graphics.prepareDepthTarget(widthPixels, heightPixels, createTexture);
+}
+
 bool drawFlightTerrain(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* commands, SDL_GPUTexture* image,
                        unsigned widthPixels, unsigned heightPixels, const engine::camera::FlightView& view,
                        const FlightTerrain& terrain, const VoxelLighting& lighting) {
+    return prepareFlightDraw(graphics, widthPixels, heightPixels, view, terrain) &&
+           recordFlightDraw(graphics, commands, image, widthPixels, heightPixels, view, terrain, lighting);
+}
+
+bool recordFlightDraw(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* commands, SDL_GPUTexture* image,
+                      unsigned widthPixels, unsigned heightPixels, const engine::camera::FlightView& view,
+                      const FlightTerrain& terrain, const VoxelLighting& lighting) {
     const auto viewport = flightViewport(view, widthPixels, heightPixels);
     const auto light = makeVoxelLighting(lighting, world::scaleVector(view.forward, -1), 1, LightReceiver::exterior);
     auto* handle = graphics.deviceHandle();
@@ -138,10 +159,8 @@ bool drawFlightTerrain(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* c
         return SDL_SetError("Flight draw requires a valid projection, viewport and matching committed revision");
     }
     auto& resources = graphics.voxelTerrainResources();
-    resources.local().clear();
-    auto* depthTarget = graphics.prepareDepthTarget(widthPixels, heightPixels);
-    if (!depthTarget ||
-        !resources.flight().update(handle, terrain, view, widthPixels, heightPixels, graphics.swapchainFormat()) ||
+    auto* depthTarget = graphics.depthTexture();
+    if (!depthTarget || graphics.depthWidthPixels() != widthPixels || graphics.depthHeightPixels() != heightPixels ||
         !captureFlightBackground(commands, image, resources.flight().coverage())) {
         return false;
     }

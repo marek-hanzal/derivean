@@ -5,15 +5,20 @@
 #include <SDL3/SDL_gpu.h>
 #include <memory>
 #include <unordered_map>
+#include <vector>
 
 namespace derivean::engine::camera {
 struct FlightView;
 }
 
 namespace derivean::render {
+namespace device {
+class GraphicsDevice;
+}
 class VoxelBuffers;
 struct VoxelTerrain;
 struct FlightRegion;
+struct FlightTriangle;
 struct FlightTerrain;
 
 class FlightResources final {
@@ -24,7 +29,9 @@ class FlightResources final {
 
     [[nodiscard]] bool update(SDL_GPUDevice* device, const FlightTerrain& terrain,
                               const engine::camera::FlightView& view, unsigned width, unsigned height,
-                              SDL_GPUTextureFormat format = SDL_GPU_TEXTUREFORMAT_INVALID);
+                              SDL_GPUTextureFormat format = SDL_GPU_TEXTUREFORMAT_INVALID,
+                              decltype(&SDL_CreateGPUTexture) createTexture = SDL_CreateGPUTexture,
+                              device::GraphicsDevice* graphics = nullptr);
     void clear() noexcept;
 
     [[nodiscard]] const FlightCoverageAtlas& coverage() const noexcept {
@@ -64,6 +71,16 @@ class FlightResources final {
     }
 
   private:
+    using ClippedRegions = std::unordered_map<const FlightRegion*, std::vector<FlightTriangle>>;
+    FlightResources& operator=(FlightResources&&) noexcept = default;
+    [[nodiscard]] bool select(const FlightResources& previous, const FlightTerrain& terrain,
+                              const engine::camera::FlightView& view, unsigned width, unsigned height,
+                              SDL_GPUTextureFormat format, ClippedRegions& clipped);
+    [[nodiscard]] bool allocate(SDL_GPUDevice* device, const ClippedRegions& clipped, SDL_GPUTextureFormat format,
+                                decltype(&SDL_CreateGPUTexture) createTexture);
+    // Keep the charge across clear(), partial uploads and failed allocations.
+    std::size_t chargedBytes = 0;
+    bool allocationFailed = false;
     using NativeBuffers = std::unordered_map<std::shared_ptr<const VoxelTerrain>, std::shared_ptr<const VoxelBuffers>>;
     NativeBuffers nativeBuffers;
     using Buffers = std::unordered_map<std::shared_ptr<const FlightRegion>, FlightBuffer>;
