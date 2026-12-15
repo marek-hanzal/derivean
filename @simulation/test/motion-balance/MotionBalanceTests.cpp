@@ -205,8 +205,8 @@ void checkWork(int& failures) {
             valid->potentialEnergyChangeJoules == -16 && valid->energyExchangeJoules == 24 &&
             valid->energyResidualJoules == 0,
         "40 J kinetic gain from 24 J pressure and 16 J gravity against unchanged 2^109 J background");
-    requireSimulationCondition(failures, valid && valid->energyAllowanceJoules < 0.025,
-                               "the unchanged background cannot inflate a tolerance for 24 J of exchange");
+    requireSimulationCondition(failures, valid && valid->energyAllowanceJoules == 0.024,
+                               "24 J of exchange permits exactly 0.024 J regardless of the unchanged background");
     const auto wrongField = checkMotionBalance(start, endpoint(bodies, -115), 1, work);
     requireSimulationCondition(failures, !wrongField && wrongField.error().reason.contains("potential energy"),
                                "a 1 J gravity mismatch cannot pass against a large thermal reference");

@@ -1,10 +1,10 @@
 #include "planet-diagnostics/fn/ReadPlanetMotion.hpp"
 #include "material-geometry/fn/VolumeGeometry.hpp"
 #include "matter-field/fn/MaterialField.hpp"
+#include "motion-balance/constant/BalanceAccuracy.hpp"
 #include "motion-graph/fn/MotionBoundary.hpp"
 #include "planet-diagnostics/fn/SumVector.hpp"
 #include "planet-motion/fn/MotionVelocities.hpp"
-#include "planet-motion/schema/MotionLimits.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include <cmath>
@@ -127,7 +127,7 @@ std::expected<simulation::motion::MotionBalance, std::string_view> readMotionBal
     const double exchange = balance.energyExchangeJoules;
     const double allowance = balance.energyAllowanceJoules;
     if (exchange < 0 || allowance < 0 ||
-        (exchange > 0 && allowance != simulation::motion::MotionLimits{}.maximumRelativeError * exchange)) {
+        (exchange > 0 && allowance != simulation::motion::relativeWorkTolerance * exchange)) {
         return std::unexpected("invalidMotionEnergyAllowance");
     }
     if (std::abs(balance.energyResidualJoules) > allowance) {

@@ -86,17 +86,45 @@ void checkHistoryRetry(int& failures, const motion::MotionHistory& previous, con
                                retry ? "record the same interval after a failed trial" : retry.error().c_str());
 }
 
+void checkIntegrationLimit(int& failures, const motion::MotionStage& start, double seconds,
+                           const motion::MotionStepTrial& accepted) {
+    const auto attempt = [&](double limit) {
+        return motion::advanceMotionStage(start, 1, seconds, motion::recoverMotionMaterial, {},
+                                          {.maximumRelativeError = limit});
+    };
+    // Hold the drift fixed so a different exchange cannot explain a change of allowance.
+    const auto tighter = attempt(motion::MotionLimits{}.maximumRelativeError / 2);
+    const auto& balance = accepted.balance;
+    const auto expected = 0.001 * balance.energyExchangeJoules;
+    requireSimulationCondition(
+        failures,
+        tighter && balance.energyExchangeJoules > 0 &&
+            tighter->balance.energyExchangeJoules == balance.energyExchangeJoules &&
+            tighter->balance.energyAllowanceJoules == expected && balance.energyAllowanceJoules == expected,
+        std::format("iron drift {} s, expected {} J allowance at both integration limits, got {} J and {}", seconds,
+                    expected, balance.energyAllowanceJoules,
+                    tighter ? std::format("{} J", tighter->balance.energyAllowanceJoules) : tighter.error().reason)
+            .c_str());
+    const auto retry = attempt(accepted.relativeError / 2);
+    requireSimulationCondition(
+        failures,
+        !retry && retry.error().retrySeconds == seconds / 2 && retry.error().reason.contains("exceeds error limit"),
+        std::format("halving the measured indicator {} should request a {} s retry, got {}", accepted.relativeError,
+                    seconds / 2, retry ? "accepted" : retry.error().reason)
+            .c_str());
+}
+
 void checkCancellation(int& failures) {
     MotionWork sum;
     MotionWork remainder;
-    for (double load : {0x1p82, 3., -0x1p82}) {
+    for (double load : {0x1p82, 0.75, 0.75, 0.75, 0.75, -0x1p82}) {
         MotionWork work;
         work.gravityLoadImpulseKilogramMetersPerSecond = {load, -load, load};
         requireSimulationCondition(failures, motion::detail::accumulateMotionWork(sum, remainder, work, load < 0),
                                    "accumulate a finite gravity load");
     }
     requireSimulationCondition(failures, sum.gravityLoadImpulseKilogramMetersPerSecond == Vector3Double{3, -3, 3},
-                               "recover three kg m/s between opposing 2^82 kg m/s loads");
+                               "recover four 0.75 kg m/s contributions between opposing 2^82 kg m/s loads");
 }
 } // namespace
 
@@ -137,6 +165,7 @@ void checkRepeatedMotionWork(int& failures, const world::MatterView& start) {
         }
         const motion::MotionTrial trial{source, {time::ExactSeconds{index} / 512, time::ExactSeconds{1} / 512}, step};
         if (index == 0) {
+            checkIntegrationLimit(failures, *source, seconds, *step);
             checkInvalidLoad(failures, trial);
         }
         checkHistoryRetry(failures, history, root, opening->gravity.mechanics, trial);

@@ -1,6 +1,5 @@
 #include "Evolution.hpp"
 #include "planet-motion/fn/RecoverMotionMaterial.hpp"
-#include "planet-motion/schema/MotionLimits.hpp"
 
 namespace derivean::engine::test::motionReference {
 void compareSubsteps(const world::MatterView& start, double initialPotential, const MotionResult& coarse,
@@ -48,9 +47,7 @@ void compareSubsteps(const world::MatterView& start, double initialPotential, co
     require(maximumChange > 0, "unresolved pressure change");
     // The short-step checks resolve one part in a thousand. At the full 10 s root
     // require the same 1% resolution as for each tangential seed contrast.
-    const double relativeBudget = coarse.report.elapsedSeconds == intervalSeconds
-                                      ? simulation::motion::MotionLimits{}.maximumRelativeError
-                                      : 0.01;
+    const double relativeBudget = coarse.report.elapsedSeconds == intervalSeconds ? 0.001 : 0.01;
     compare(maximumSpeedError, 0, "maximum volume velocity error m/s", relativeBudget * maximumSpeed + 1.e-10);
     compare(maximumPositionError, 0, "maximum corner error m", relativeBudget * maximumDisplacement + 1.e-8);
     const double limit = relativeBudget * maximumChange + 0.1;

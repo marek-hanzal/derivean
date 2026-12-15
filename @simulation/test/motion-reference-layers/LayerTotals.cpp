@@ -1,7 +1,6 @@
 #include "LayerChecks.hpp"
 #include "matter-field/fn/MaterialField.hpp"
 #include "planet-motion/fn/EvaluateMotionGravity.hpp"
-#include "planet-motion/schema/MotionLimits.hpp"
 #include <algorithm>
 #include <cstdint>
 
@@ -107,7 +106,7 @@ void checkContactBalance(const world::MatterView& start, const motion::MotionRes
     const double exchange = std::max({std::abs(potential), std::abs(kinetic), std::abs(internal)});
     compare(result.report.balance.energyResidualJoules, kinetic + internal + potential, arithmetic,
             "reported contact energy residual (J)");
-    compare(kinetic + internal + potential, 0, arithmetic + motion::MotionLimits{}.maximumRelativeError * exchange,
+    compare(kinetic + internal + potential, 0, arithmetic + relativeEnergyTolerance * exchange,
             "contact energy residual (J)");
 }
 

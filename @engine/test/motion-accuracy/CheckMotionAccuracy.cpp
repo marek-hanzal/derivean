@@ -33,10 +33,10 @@ void checkSelection(const world::MatterView& matter, double expectedError = 0.5)
                 location.lowerMeters == world::Vector3Double{3, 0, 0} && location.upperMeters == location.lowerMeters,
             "mechanics missed the shared edge opposite the strongest Fe jump");
     compare(request.evidence.absoluteError.value(), expectedError, "opposite speed / velocity span");
-    const auto& fields = *matter->fields;
+    compare(request.tolerance.maximumAbsoluteError, 0.001, "relative opposing normal speed limit");
     for (const auto point : {0U, 2U}) {
         const auto fraction = [&](std::uint32_t owner) {
-            return world::pointComponents(fields, owner).front().kilograms / 1000;
+            return world::pointComponents(*matter->fields, owner).front().kilograms / 1000;
         };
         compare(std::abs(fraction(point + 1) - fraction(point)), point == 0 ? 0.8 : 0, "Fe jump");
     }

@@ -2,7 +2,6 @@
 #include "matter/fn/EndpointSum.hpp"
 #include "motion-balance/constant/BalanceAccuracy.hpp"
 #include "motion-balance/fn/CheckResidual.hpp"
-#include "planet-motion/schema/MotionLimits.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -71,7 +70,6 @@ std::expected<void, std::string> checkEnergy(MotionBalance& result, const Energy
     const double gravityExchange = std::min(worldGravity, relativeGravity);
     const auto pressureExchange = world::combined(accounting.absolutePressureWork);
     result.energyExchangeJoules = std::max(pressureExchange, gravityExchange);
-    constexpr double relativeWorkTolerance = MotionLimits{}.maximumRelativeError;
     const auto gravityAllowance = worldGravity > 0 ? relativeWorkTolerance * gravityExchange
                                                    : (initialPotentialJoules == finalPotentialJoules
                                                           ? 0

@@ -1,7 +1,7 @@
 #include "motion-accuracy-edge/fn/ContactRefinements.hpp"
 #include "material-bisection/fn/BisectMaterialVolume.hpp"
 #include "material-geometry/fn/Orientation.hpp"
-#include "planet-motion/schema/MotionLimits.hpp"
+#include "motion-accuracy-contact/constant/MaximumRelativeOpposingSpeed.hpp"
 #include "refinement-graph/fn/RestrictRefinementOwners.hpp"
 #include <algorithm>
 #include <array>
@@ -94,7 +94,7 @@ std::expected<std::vector<refinement::RefinementCandidate>, std::string> contact
                   context.area,
                   context.interval,
                   {support, matter->layout.coverage},
-                  {"relative opposing normal speed", "1", "contact kinematics", 0, MotionLimits{}.maximumRelativeError},
+                  {"relative opposing normal speed", "1", "contact kinematics", 0, maximumRelativeOpposingSpeed},
                   {refinement::ActivitySource::materialRange, 0, true, {}},
                   {refinement::RefinementAxis::space, std::nullopt},
                   true},

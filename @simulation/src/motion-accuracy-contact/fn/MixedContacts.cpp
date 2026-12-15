@@ -8,8 +8,8 @@
 #include "matter-field/fn/MaterialField.hpp"
 #include "matter-field/fn/UniformComponentDensities.hpp"
 #include "matter-section/fn/ExactPlaneGeometry.hpp"
+#include "motion-accuracy-contact/constant/MaximumRelativeOpposingSpeed.hpp"
 #include "planet-motion-mesh/fn/ConnectMotion.hpp"
-#include "planet-motion/schema/MotionLimits.hpp"
 #include "refinement-numerics/fn/OutwardRounding.hpp"
 #include <algorithm>
 #include <array>
@@ -125,7 +125,7 @@ std::expected<void, std::string> inspectContact(std::vector<MixedContact>& outpu
         if (!error) {
             return std::unexpected("unrepresentable relative normal contact error");
         }
-        if (*error > MotionLimits{}.maximumRelativeError) {
+        if (*error > maximumRelativeOpposingSpeed) {
             const double speed = world::roundFaceRoot(opposite * opposite / world::faceDotProduct(normal, normal));
             if (!(speed > 0 && std::isfinite(speed))) {
                 return std::unexpected("unrepresentable opposing normal speed");

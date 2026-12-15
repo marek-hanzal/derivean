@@ -54,10 +54,10 @@ cannot dilute the measure.
 Interpolation at clipped vertices and projection onto twice the oriented
 area vector use exact fractions of the represented inputs. The vector
 length cancels in `e`. Round its upper bound outward to binary64 and
-request a mandatory subdivision when it exceeds the
-[default relative motion tolerance](../@simulation/src/planet-motion/schema/MotionLimits.hpp)
-of 0.001. The diagnostic converts `δ` back to m/s. An unrepresentable
-diagnostic rejects the attempt. The tolerance allows loss of at most one
+request a mandatory subdivision when it exceeds `motion::accuracy::maximumRelativeOpposingSpeed`
+(0.001), independent of the [integration and balance limits](motion-precision.md#independent-limits).
+The diagnostic converts `δ` back to m/s. An unrepresentable diagnostic
+rejects the attempt. The tolerance allows loss of at most one
 thousandth of the normal range in this classification. It is an assumed
 numerical resolution policy. It gives no bound on pressure, gravity,
 impulse, geometric error later in a substep or global integration error.

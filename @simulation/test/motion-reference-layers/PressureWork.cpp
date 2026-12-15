@@ -50,8 +50,7 @@ void checkReversal() {
     // Integrate in volume, independently of the velocity work. At the final strain the
     // isentropic reference differs from this first-order estimate by under 0.001% (motion-work.md).
     const double expected = -27.246e9 * change;
-    compare(heating, expected, motion::MotionLimits{}.maximumRelativeError * expected,
-            "adiabatic compression through reversal (J)");
+    compare(heating, expected, 0.001 * expected, "adiabatic compression through reversal (J)");
     compare(result.report.work.front().pressureWorkJoules, heating, rounding * initial.internalEnergyJoules.front(),
             "pressure work through reversal (J)");
 }

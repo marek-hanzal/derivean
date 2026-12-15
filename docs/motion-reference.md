@@ -95,7 +95,7 @@ For displacement sum t e / 2, time refinement changes and 10⁻⁸ m per run. In
 tangential signals and both centroid separations must exceed these sums. Require both velocity differences to agree with the prediction within 1% of its tangential magnitude.
 
 [Compare](../@engine/test/motion-reference/CompareSubsteps.cpp) maximum velocity, corner and pressure differences relative to maximum speed, displacement and **pressure change**
-from the recovered start on the finer path. Add 10⁻¹⁰ m/s, 10⁻⁸ m and [twice 0.05 Pa](mixture.md#numerical-scope). Use 0.001 at 1 s and a separate 1% target on the 10 s root.
+from the recovered start on the finer path. Add 10⁻¹⁰ m/s, 10⁻⁸ m and [twice 0.05 Pa](mixture.md#numerical-scope). Fix independent targets of 0.001 at 1 s and 1% at 10 s.
 A missed target fails the coarse result. At 10 s diagnose a further refinement independently. Require a positive change, the same 1% accuracy and a twofold contraction within 0.1 Pa.
 
 ### Estimating the pressure increment before acceptance
@@ -106,7 +106,7 @@ Replace aₗ by aₘ only in the last predictor's h² term, changing the endpoin
 This gives δx ≈ h²(3a₀ − 4aₘ + a₁)/16 in m. At rest aₘ = a₀. Uniform translation and spatially constant accelerations cancel from the divergence.
 At fixed mass δρ = −ρ div δx. [Benjelloun, Table 1](credits.md#equilibrium-of-condensed-mixtures) gives c² = (∂p/∂ρ)ₛ. [PressureChange.cpp](../@simulation/src/planet-motion-stage/fn/PressureChange.cpp)
 estimates |δp| by ρ c² |div δx| in Pa, using initial tetrahedral gradients. Within each connected body retry if its maximum exceeds 10 ε max|p₁−p₀| + 0.1 Pa.
-With ε = 0.001 this allocates one fewer significant digit to the increment than to work. Skip bodies with changed face neighbours or unilateral acceleration reactions at any stage.
+Here ε is the [integration limit](motion-precision.md#independent-limits), default 0.001. Skip bodies with changed face neighbours or unilateral acceleration reactions at any stage.
 Keep [pressure work and reversal](motion-work.md) checks everywhere. Nonlinear geometry, thermal work, phase changes and changing force directions can limit this estimate.
 [PressureResolution.cpp](../@engine/test/motion-reference/PressureResolution.cpp) tests a unit edge responding as x″ = −16x, with bulk modulus 6 MPa. At 0.01 m from rest
 over 0.0998 s the split difference is 47.617 Pa. The coarse threshold is 47.908 Pa and the finer one 47.432 Pa. Only the independent rerun checks the requested finer scale.
@@ -116,8 +116,8 @@ one body and a gravitating pair took two steps in 200 s. Differences against fou
 
 [Check](../@engine/test/motion-reference/FirstStep.cpp) the numerical limit for the unmixed 200-volume case. For a single kick from rest the gravitational work W scales as t². Scale the
 accepted 10 s work and sum of absolute contributions to the shorter trial. The two stored planetary binding energies have spacing h = 3.60288 × 10¹⁶ J, so the smallest possible residual
-is the distance of W to the nearest multiple of h. Allow 128 binary64 epsilons of the absolute sum for scaling and summation. Where the minimum exceeds the 0.001 work budget even with
-this margin, require the first trial to fail specifically at gravity work. On `bc537d63` the minima at 1 and 0.5 s are 1.236 × 10¹⁶ and 3.089 × 10¹⁵ J against budgets of 1.877 × 10¹⁵
+is the distance of W to the nearest multiple of h. Allow 128 binary64 epsilons of the absolute sum for scaling and summation. Beyond the [0.001 work budget](motion-balance.md#energy-and-work)
+plus this margin, require the first trial to fail at gravity work. On `bc537d63` the minima at 1 and 0.5 s are 1.236 × 10¹⁶ and 3.089 × 10¹⁵ J against budgets of 1.877 × 10¹⁵
 and 4.692 × 10¹⁴ J. The measured first residuals are −2.367 × 10¹⁶ and +3.089 × 10¹⁵ J. The two admissible unmixed paths cover 10 s. This limit also precludes claiming arbitrary short Day Time coverage.
 
 [Repeat the initial prediction](../@engine/test/motion-reference/DepthResponse.cpp) on the opposite ray. Subtract the primary radial depth from that ray's last occupied
@@ -133,7 +133,7 @@ energy allowance is independent of the motion report. Require fixed constituent 
 position covariance is Σ **d**ᵢ **d**ᵢᵀ / 20 by [Powell and Abel, equation 3.3](credits.md#geometry-and-numerical-methods). For momentum density **j** set **q**ᵢ = V (∇**j**) **d**ᵢ.
 Add Σ|**q**ᵢ|²/(40m) to bulk kinetic energy and Σ **d**ᵢ × **q**ᵢ / 20 to the moment of bulk momentum. This independent quadratic integral uses no production kinetic reduction.
 
-Accumulate ΔU from the individual energy changes and compare |ΔU + ΔK + ΔΩ| with 0.001 times max(Σ|ΔUᵢ|, |ΔK|, |ΔΩ|). Sum these budgets over the full history.
+Accumulate ΔU from owner changes. The independent control limits |ΔU + ΔK + ΔΩ| to 0.001 times max(Σ|ΔUᵢ|, |ΔK|, |ΔΩ|) per root. Sum these limits over the history.
 
 Use the S09 10⁻¹⁰ relative conservation budget on a characteristic gravitational impulse |Ω₀| t/R and its moment |Ω₀| t. The inverse-distance potential gives |Ω₀| as the magnitude of
 the gravitational virial. R is the largest corner radius at either endpoint. Limit the center error after subtracting the opening momentum transport to 128 binary64 epsilons times R for
