@@ -56,6 +56,8 @@ bool sameTileAppearance(const FlightTile& prior, const FlightTile& current) {
 std::expected<std::shared_ptr<const VoxelTerrain>, std::string> pack(const FlightPage& page) {
     auto output = std::make_shared<VoxelTerrain>();
     output->origin = page.origin;
+    constexpr auto edge = engine::terrainDetail::surfacePageEdgeVoxels;
+    output->upper = {page.origin.coordinateX + edge, page.origin.coordinateY + edge, page.origin.coordinateZ + edge};
     std::size_t count = 0;
     std::size_t textureBound = 0;
     std::size_t extraChannels = 0;

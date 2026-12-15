@@ -35,7 +35,7 @@ std::optional<VoxelPassLighting> makeVoxelLighting(const VoxelLighting& light, w
     // Divide before squaring so both subnormal and very large directions retain their angles.
     const world::Vector3Double scaledLight{lightX / lightScale, lightY / lightScale, lightZ / lightScale};
     const auto lightDirection = world::scaleVector(scaledLight, 1 / world::computeVectorLength(scaledLight));
-    const bool occluded = receiver == LightReceiver::local && light.occluded;
+    const bool occluded = light.emissionOnly || (receiver == LightReceiver::local && light.occluded);
     VoxelPassLighting lighting{passComponents(lightDirection, occluded ? 0 : light.irradianceWattsPerSquareMeter),
                                {static_cast<float>(light.halfResponseWattsPerSquareMeterSteradian),
                                 static_cast<float>(textureWidth), 1.0f / static_cast<float>(textureHeight),

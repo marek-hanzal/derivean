@@ -1,6 +1,7 @@
 #include "voxel-render/fn/PrepareVoxelTerrain.hpp"
 
 #include "planet-run/service/MaterialColumn.hpp"
+#include "terrain-light/fn/LightSurfaces.hpp"
 #include "thermodynamic-graph/fn/UniformThermodynamicInput.hpp"
 #include "thermodynamic-graph/schema/ThermodynamicReading.hpp"
 #include "voxel-grid/fn/ConnectedVolumePoints.hpp"
@@ -37,6 +38,7 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> prepareTerrain(
     }
     const auto& matter = regions.front()->matter;
     terrain->origin = regions.front()->box.lower;
+    terrain->upper = regions.front()->box.upper;
     std::size_t expectedFaces = 0;
     for (const auto& region : regions) {
         if (!region || region->matter != matter) {
@@ -47,6 +49,10 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> prepareTerrain(
         origin.coordinateX = std::min(origin.coordinateX, lower.coordinateX);
         origin.coordinateY = std::min(origin.coordinateY, lower.coordinateY);
         origin.coordinateZ = std::min(origin.coordinateZ, lower.coordinateZ);
+        auto& upper = terrain->upper;
+        upper.coordinateX = std::max(upper.coordinateX, region->box.upper.coordinateX);
+        upper.coordinateY = std::max(upper.coordinateY, region->box.upper.coordinateY);
+        upper.coordinateZ = std::max(upper.coordinateZ, region->box.upper.coordinateZ);
         for (const auto& voxel : region->voxels) {
             expectedFaces += std::popcount(static_cast<unsigned>(voxel.exposedFaces));
         }
@@ -101,6 +107,13 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> prepareTerrain(
         }
     }
     finishAtlas(*terrain, textureSlots);
+    if (binding == VoxelBinding::appearance && !terrain->faces.empty()) {
+        auto surfaces = lightSurfaces(regions, states);
+        if (!surfaces) {
+            return std::unexpected(surfaces.error());
+        }
+        terrain->lightSurfaces = std::move(*surfaces);
+    }
     return terrain;
 }
 } // namespace
