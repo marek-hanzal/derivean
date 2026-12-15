@@ -163,11 +163,12 @@ the stored right axis into the displayed frame. W and D use displayed
 forward and right. Space and Ctrl use the same local vertical as pitch,
 so W and Space cancel at nadir. Resolve the combined motion into radial
 and tangent travel at the start of each collision-checked arc.
-Crosshair and map arrivals from a flight with a local reference check
-the destination face afresh and preserve the selected ray. At vertical
+Every player arrival by crosshair or map checks the destination face
+afresh and preserves the selected ray, even after a ridge required
+radial up. Targeted MCP flights keep radial up throughout. At vertical
 pitch the previous right axis supplies the missing heading.
 
-To check the visible horizon, [the selection test](../@app/test/flight-selection/FlightSelectionTests.cpp)
+To check the visible horizon, [the selection test](../@app/test/flight-selection/CheckFlightAim.cpp)
 starts on the +X side of seed 42 at refinement 0. For a full turn in
 45° increments, rays at the left, center and right of the expected
 horizon row must all be tangent to the physical plane. [The motion

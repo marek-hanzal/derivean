@@ -36,6 +36,7 @@ PlanetControl::Result PlanetControl::enterFlight(FlightAim aim) {
         if (!horizon) {
             return std::unexpected(horizon.error());
         }
+        initial->preferLocalHorizon = true;
         initial->horizon = *horizon;
         // Keep the V4 player's slight downward gaze without moving the eye toward the surface.
         initial->pitchRadians = -0.035;
