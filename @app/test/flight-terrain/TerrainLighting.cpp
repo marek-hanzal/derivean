@@ -88,6 +88,34 @@ Color expectedCorner(const Coverage& coverage, double factor, double overheadWat
     return expected;
 }
 
+void checkCrowdedShadow(GraphicsDevice& graphics) {
+    constexpr render::VoxelLighting beam{160000, {0, -1, 0}, 10000};
+    ControlPoints points;
+    addBox(points, {-0.25, 0, 0}, {0.25, 0.125, 0.5});
+    // Eight small neighbouring boxes enter the local visibility budget, all outside the central beam.
+    for (double across : {-0.75, 0., 0.75}) {
+        for (double up : {-0.75, 0., 0.75}) {
+            if (across != 0 || up != 0) {
+                addBox(points, {across - 0.0625, -0.25, up + 0.0625}, {across + 0.0625, -0.125, up + 0.1875});
+            }
+        }
+    }
+    const auto open = checked(buildCoverage(makeSource(points, 1, 1200)));
+    addBox(points, {-1, -8, -1}, {1, -7.875, 1});
+    const auto closed = checked(buildCoverage(makeSource(points, 2, 1200), &open));
+    const auto ray = checked(world::readSurfaceRay(closed.source.matter, {0, -0.03125, 0.125}, beam.towardLight));
+    require(!ray.crossings.empty() && ray.crossings.front().entering, "missing S01 shadow caster");
+    requireNear(ray.crossings.front().distanceMeters, 7.84375, 1e-10, "crowded S01 stellar ray (m)");
+    const auto lit = sampleCorner(graphics, open, beam);
+    const auto shadow = sampleCorner(graphics, closed, beam);
+    const auto cropped = sampleCorner(graphics, closed, beam, false, true);
+    std::printf("[terrain-lighting] crowded | red codes lit %d shadow %d cropped %d\n", lit[0], shadow[0], cropped[0]);
+    require(lit[0] > 30, "unlit crowded control");
+    requireSameColor(shadow, expectedCorner(closed, 0), 1, "local candidates displaced the stellar blocker");
+    requireSameColor(cropped, shadow, 0, "rebasing or cropping moved the shadow");
+    requireSameColor(sampleCorner(graphics, closed, beam, true), shadow, 1, "native lost the shadow in a crowd");
+}
+
 void checkMovingShadow(GraphicsDevice& graphics) {
     constexpr render::VoxelLighting beam{160000, {1, -1, 0}, 10000};
     std::shared_ptr<const render::FlightTerrain> previous;
@@ -183,6 +211,7 @@ bool verifyTerrainLighting(render::device::GraphicsDevice& graphics) {
         flightTerrain::checkCorner(graphics);
         flightTerrain::checkMovingShadow(graphics);
         flightTerrain::checkHorizon(graphics);
+        flightTerrain::checkCrowdedShadow(graphics);
         return true;
     } catch (const std::exception& failure) {
         std::fprintf(stderr, "[terrain-lighting] FAIL | %s\n", failure.what());
