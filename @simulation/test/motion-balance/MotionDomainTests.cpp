@@ -2,7 +2,9 @@
 #include "matter-field/fn/MaterialField.hpp"
 #include "motion-balance/fn/IntegrateMotion.hpp"
 #include "planet-motion/fn/AdvanceMotion.hpp"
+#include "planet-motion/fn/MotionLayout.hpp"
 #include "planet-motion/fn/TransferMotion.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
 #include <array>
 #include <format>
 #include <limits>
@@ -49,6 +51,62 @@ void checkLastRetry(int& failures, const world::MatterView& translating) {
                                !result && result.error().elapsedSeconds == 0x1p-27 && !result.error().materialLimit &&
                                    !result.error().retrySeconds && result.error().reason == "trial failed",
                                "report terminal midpoint failure at 2^-27 s after 24 material limits");
+}
+
+void checkResolutionLimit(int& failures) {
+    // The remote owner is the 1 m pressure control in PressureWork.cpp. Compress a separate
+    // owner with the PressureLimit.cpp inventory scaled by 10^-18 and 0.16% more volume.
+    constexpr double origin = 3'600'000;
+    constexpr double end = origin + 1;
+    constexpr double mass = 722.96618139221391;
+    constexpr double volume = 6.254761551164114e17 * 1.0016e-18;
+    using namespace thermodynamics;
+    const world::MaterialPointInput quiet{
+        {{{{origin, origin, origin}, {end, origin, origin}, {origin, end, origin}, {origin, origin, end}}}},
+        {{ironComponent, 0.3 * mass}, {forsteriteComponent, 0.7 * mass}},
+        2127681698.9937918,
+        {}};
+    constexpr double iron = 1.1883210513340912e21 * 1e-18;
+    constexpr double rock = 2.777573089290909e21 * 1e-18;
+    constexpr double gradient = (iron + rock) / volume * -400'000;
+    const world::MaterialPointInput compressed{{{{Vector3Double{}, {1, 0, 0}, {0, 1, 0}, {0, 0, 6 * volume}}}},
+                                               {{ironComponent, iron}, {forsteriteComponent, rock}},
+                                               3.0499630805429234e28 * 1e-18,
+                                               {},
+                                               {{MaterialFieldQuantity::momentumX, 0, {gradient, 0, 0}},
+                                                {MaterialFieldQuantity::momentumY, 0, {0, gradient, 0}},
+                                                {MaterialFieldQuantity::momentumZ, 0, {0, 0, gradient}}}};
+    const auto index = motion::motionLayout(std::array{quiet.extent, compressed.extent});
+    const auto start = world::makeMatterView(std::array{quiet, compressed}, 474, index.value());
+    requireSimulationCondition(failures, start.has_value(), "store compressed and quiet owners for the 2 ns trial");
+    if (!start) {
+        return;
+    }
+    const auto result = motion::advanceMotion(*start, 475, 2.e-9);
+    const auto description = std::format("expected coordinate limit after S04 limit at 0.5 ns, got {}",
+                                         result ? "accepted" : result.error().reason);
+    constexpr double materialSeconds = 5.e-10;
+    requireSimulationCondition(failures,
+                               !result && result.error().point == 0 && result.error().coordinateLimit &&
+                                   !result.error().materialLimit && !result.error().retrySeconds &&
+                                   result.error().elapsedSeconds > 0 && result.error().elapsedSeconds < materialSeconds,
+                               description.c_str());
+    if (result) {
+        return;
+    }
+    const auto singleTrial = [&](double seconds) {
+        return motion::advanceMotion(*start, 475, seconds, motion::recoverMotionMaterial, {}, {.maximumSubsteps = 1});
+    };
+    const auto material = singleTrial(materialSeconds);
+    const auto resolution = singleTrial(result.error().elapsedSeconds);
+    requireSimulationCondition(failures,
+                               !material && material.error().materialLimit && material.error().point == 1 &&
+                                   material.error().elapsedSeconds == materialSeconds && !resolution &&
+                                   resolution.error().coordinateLimit &&
+                                   result.error().reason.starts_with(resolution.error().reason) &&
+                                   result.error().reason.contains(std::format("point 1, +{} s", materialSeconds)) &&
+                                   result.error().reason.contains(material.error().reason),
+                               description.c_str());
 }
 
 void checkTrialFailure(int& failures, const world::MaterialPointInput& owner, double failureSeconds) {
@@ -163,6 +221,7 @@ int runMotionDomainChecks() {
     int failures = 0;
     world::MaterialPointInput owner{support, {{0, 4}}, 100, {}};
     // At rest the midpoint reuses the start. Translation first needs the provider after half the drift.
+    checkResolutionLimit(failures);
     checkTrialFailure(failures, owner, 0.25);
     auto translating = owner;
     translating.momentumKilogramMetersPerSecond.coordinateZ = 1;
