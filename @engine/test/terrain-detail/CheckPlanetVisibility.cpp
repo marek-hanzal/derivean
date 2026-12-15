@@ -9,32 +9,35 @@
 #include <numeric>
 
 namespace derivean::engine::test::terrainChecks {
+double triangleDistance(const terrainDetail::Triangle& triangle, Vector3Double eye, Vector3Double direction) {
+    constexpr double miss = std::numeric_limits<double>::infinity();
+    const auto& corners = triangle.cornersMeters;
+    const auto cosine = world::computeDotProduct(direction, triangle.outward);
+    if (cosine == 0) {
+        return miss;
+    }
+    const auto distance = world::computeDotProduct(world::subtractVectors(corners[0], eye), triangle.outward) / cosine;
+    const auto point = world::addVectors(eye, world::scaleVector(direction, distance));
+    auto before = corners.back();
+    for (const auto after : corners) {
+        const auto edge = world::subtractVectors(after, before);
+        const auto offset = world::subtractVectors(point, before);
+        if (world::computeDotProduct(world::computeCrossProduct(edge, offset), triangle.outward) < 0) {
+            return miss;
+        }
+        before = after;
+    }
+    return distance;
+}
+
 double selectedHit(const Coverage& coverage, const terrainDetail::Selection& selection, Vector3Double eye,
                    Vector3Double direction) {
     double nearest = std::numeric_limits<double>::infinity();
     for (const auto index : selection.visibleRegions) {
         for (const auto& triangle : coverage.regions[index]->triangles) {
-            const auto& corners = triangle.cornersMeters;
-            const auto cosine = world::computeDotProduct(direction, triangle.outward);
-            if (cosine == 0) {
-                continue;
-            }
-            const auto distance =
-                world::computeDotProduct(world::subtractVectors(corners[0], eye), triangle.outward) / cosine;
-            if (!(distance > 0 && distance < nearest)) {
-                continue;
-            }
-            const auto point = world::addVectors(eye, world::scaleVector(direction, distance));
-            bool inside = true;
-            auto before = corners.back();
-            for (const auto after : corners) {
-                const auto edge = world::subtractVectors(after, before);
-                const auto offset = world::subtractVectors(point, before);
-                inside &= world::computeDotProduct(world::computeCrossProduct(edge, offset), triangle.outward) >= 0;
-                before = after;
-            }
-            if (inside) {
-                nearest = distance;
+            const auto distance = triangleDistance(triangle, eye, direction);
+            if (distance > 0) {
+                nearest = std::min(distance, nearest);
             }
         }
     }
