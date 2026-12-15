@@ -159,7 +159,7 @@ void PlanetControl::updateLocalTerrain(const std::shared_ptr<const engine::plane
 }
 
 std::shared_ptr<const LocalTerrainFrame> PlanetControl::localTerrain() const {
-    const auto local = mapActive() ? nullptr : localTerrain_.frame();
+    auto local = mapActive() ? nullptr : localTerrain_.frame();
     if (local && prepared_ && prepared_->localTerrain && prepared_->localTerrain->fullFlight == local) {
         return prepared_->localTerrain;
     }

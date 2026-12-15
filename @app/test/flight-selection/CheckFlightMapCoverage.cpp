@@ -30,7 +30,7 @@ void checkFlightMapCoverage() {
     flightMap::awaitStep(planet, 2);
     const auto destination = planet.read().snapshot;
     const auto revision = engine::planetRun::describeRevision(*destination).revision;
-    const auto roundTrip = [&](auto retained, flightMap::Gate& pending) {
+    const auto roundTrip = [&](const auto& retained, flightMap::Gate& pending) {
         for (int attempt = 0; attempt < 2; ++attempt) {
             planet.toggleMap().value();
             require(!pending.cancelled(), "Tab cancelled the admitted physical revision at the same camera");
@@ -52,7 +52,8 @@ void checkFlightMapCoverage() {
                 "invalid flight while the second commit was held");
         return latest.started() && frame->status.snapshot == intermediate && frame->localTerrain->appearance;
     });
-    roundTrip(planet.presented()->localTerrain, latest);
+    const auto accepted = planet.presented()->localTerrain;
+    roundTrip(accepted, latest);
     latest.release();
     flightMap::until("the latest physical revision did not settle after returning", [&] {
         const auto frame = flightMap::submit(planet);
