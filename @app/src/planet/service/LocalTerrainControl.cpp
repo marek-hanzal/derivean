@@ -45,7 +45,6 @@ std::expected<render::VoxelLighting, std::string> flightLighting(const LocalTerr
 
 void LocalTerrainControl::clearRequest() {
     flight_.reset();
-    coveredFlight_.reset();
     if (flightStream_) {
         flightStream_->reset();
     }
@@ -177,10 +176,10 @@ void LocalTerrainControl::publish(const Snapshot& snapshot, std::string projecti
     } else if (covered) {
         phase = withinWindow && boundary == snapshot ? LocalTerrainPhase::ready : LocalTerrainPhase::stale;
     }
-    if (frame_ && frame_->flightTerrain == completeFlightTerrain_ && frame_->phase == phase &&
-        frame_->requestedRevision == revision && frame_->snapshot == boundary && frame_->terrain == terrain &&
-        frame_->flight == flight && frame_->projection == projection && frame_->daylight == daylight_ &&
-        frame_->error == projectionError && !selectionChanged_) {
+    if (frame_ && frame_->flightSource == completeFlightSource_ && frame_->flightTerrain == completeFlightTerrain_ &&
+        frame_->phase == phase && frame_->requestedRevision == revision && frame_->snapshot == boundary &&
+        frame_->terrain == terrain && frame_->flight == flight && frame_->projection == projection &&
+        frame_->daylight == daylight_ && frame_->error == projectionError && !selectionChanged_) {
         return;
     }
 

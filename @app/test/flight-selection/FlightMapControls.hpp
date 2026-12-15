@@ -1,9 +1,9 @@
 #pragma once
 #include "calculation-acceptance/Expect.hpp"
 #include "planet/service/PlanetControl.hpp"
+#include <atomic>
 #include <chrono>
-#include <condition_variable>
-#include <mutex>
+#include <future>
 #include <stop_token>
 #include <thread>
 
@@ -27,62 +27,89 @@ inline void awaitStep(const PlanetControl& planet, std::uint64_t step) {
 }
 
 struct Gate {
+    std::promise<void> releaseSignal;
+    std::shared_future<void> ready = releaseSignal.get_future();
+    std::atomic<bool> entered = false, expired = false;
+    std::stop_token cancellation;
+    std::weak_ptr<const render::FlightTerrain> appearance;
+
     void hold(std::stop_token token = {}) {
-        using namespace std::chrono_literals;
-        std::unique_lock lock(mutex);
         if (!entered) {
             cancellation = token;
             entered = true;
         }
-        if (!changed.wait_for(lock, 10s, [&] {
-                return released;
-            })) {
+        if (ready.wait_for(std::chrono::seconds(10)) != std::future_status::ready) {
             expired = true;
             throw std::runtime_error("Flight worker timed out after 10 s");
         }
     }
 
-    bool started() {
-        const std::lock_guard lock(mutex);
+    bool started() const {
         engine::test::require(!expired, "Flight worker timed out before release after 10 s");
         return entered;
     }
 
-    bool cancelled() {
-        const std::lock_guard lock(mutex);
-        return cancellation.stop_requested();
+    bool cancelled() const {
+        return started() && cancellation.stop_requested();
     }
 
     void open() {
-        const std::lock_guard lock(mutex);
-        released = true;
-        changed.notify_all();
+        if (ready.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            releaseSignal.set_value();
+        }
     }
 
     void release() {
         open();
-        const std::lock_guard lock(mutex);
         engine::test::require(!expired, "Flight worker timed out during release after 10 s");
     }
+};
 
-    std::mutex mutex;
-    std::condition_variable changed;
-    std::stop_token cancellation;
-    bool entered = false;
-    bool released = false;
-    bool expired = false;
+inline LocalTerrainControl::CoverageBuilder blockCoverage(std::uint64_t step, Gate& current, Gate* next = nullptr) {
+    return [step, &current, next](const auto& source, const auto* previous, std::stop_token stop) {
+        if (source.revision.time.step == step) {
+            current.hold(stop);
+        } else if (next && source.revision.time.step == step + 1) {
+            next->hold(stop);
+        }
+        return engine::terrainDetail::buildCoverage(source, previous, stop);
+    };
+}
+
+struct Appearance {
+    std::atomic<Gate*> next = nullptr;
+
+    auto operator()(const auto&... arguments) {
+        auto* gate = next.exchange(nullptr);
+        auto result = render::prepareFlightTerrain(arguments...);
+        if (gate) {
+            if (result) {
+                gate->appearance = *result;
+            }
+            gate->hold();
+        }
+        return result;
+    }
 };
 
 // Declare after PlanetControl so an assertion releases both workers before the stream joins them.
 struct ReleaseOnExit {
     Gate& first;
-    Gate& second;
+    Gate* second = nullptr;
 
     ~ReleaseOnExit() {
         first.open();
-        second.open();
+        if (second) {
+            second->open();
+        }
     }
 };
+
+inline bool sameMarker(const LocalTerrainFrame& frame, const LocalTerrainFrame& original) {
+    return frame.snapshot == original.snapshot && frame.selection && frame.reading && original.selection &&
+           original.reading && frame.selection->voxel == original.selection->voxel &&
+           frame.reading->positionMeters == original.reading->positionMeters;
+}
 
 inline PlanetControl::Frame submit(PlanetControl& planet) {
     const auto frame = planet.prepare().value();

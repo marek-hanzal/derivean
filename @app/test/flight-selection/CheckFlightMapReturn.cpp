@@ -5,14 +5,10 @@
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
-#include <atomic>
-#include <chrono>
 #include <format>
-#include <future>
 
 namespace derivean::application::test {
 namespace {
-using namespace std::chrono_literals;
 using engine::test::require;
 
 using flightMap::awaitStep;
@@ -26,24 +22,9 @@ void checkReturn(Departure departure) {
     const bool wheel = departure == Departure::speedAndWheel;
     const bool speedChange = departure == Departure::speedChange || wheel;
     flightMap::Gate held, next;
-    std::promise<void> completed;
-    auto finished = completed.get_future();
-    std::atomic<bool> hold = false;
-    std::atomic<bool> returningFromMap = false;
-    bool exterior = false;
-    PlanetControl planet([&](const auto&... arguments) {
-        if (returningFromMap.exchange(false)) {
-            next.hold();
-        }
-        auto prepared = render::prepareFlightTerrain(arguments...);
-        if (hold.exchange(false)) {
-            exterior = prepared && !(*prepared)->native && !(*prepared)->regions.empty();
-            held.hold();
-            completed.set_value();
-        }
-        return prepared;
-    });
-    const flightMap::ReleaseOnExit guard{held, next};
+    flightMap::Appearance appearance;
+    PlanetControl planet(std::ref(appearance));
+    const flightMap::ReleaseOnExit guard{held, &next};
     const auto initial = flightMap::departure(planet);
     auto camera = engine::camera::flightState(*initial->flight);
     require(camera.speedMetersPerSecond == 1024 && initial->appearance, "expected a native departure at 1024 m/s");
@@ -53,7 +34,7 @@ void checkReturn(Departure departure) {
         awaitStep(planet, 1);
     }
     const auto intermediate = planet.read().snapshot;
-    hold = true;
+    appearance.next = &held;
     if (!speedChange) {
         planet.moveFlight({.outward = 1, .elapsedSeconds = 0.0625}).value();
     }
@@ -62,13 +43,12 @@ void checkReturn(Departure departure) {
         return held.started();
     });
 
-    const auto finish = [&] {
-        held.release();
-        require(finished.wait_for(10s) == std::future_status::ready, "held exterior did not finish");
-        planet.pumpLocalTerrain();
-    };
+    if (!speedChange) {
+        const auto exterior = held.appearance.lock();
+        require(exterior && !exterior->native && !exterior->regions.empty(), "expected an exterior-only climb");
+    }
     if (alreadyPrepared) {
-        finish();
+        held.release();
         until("held flight did not finish its internal preparation", [&] {
             return planet.prepare().value()->localTerrain->flight->eyeMeters != camera.eyeMeters;
         });
@@ -82,10 +62,10 @@ void checkReturn(Departure departure) {
     }
     planet.toggleMap().value();
     const auto map = flightMap::submit(planet);
-    if (!alreadyPrepared && !afterReturn) {
-        finish();
+    if (departure == Departure::delayed) {
+        held.release();
     }
-    require((speedChange || exterior) && map->mapObserver && map->mapObserver->originMeters == camera.eyeMeters &&
+    require(map->mapObserver && map->mapObserver->originMeters == camera.eyeMeters &&
                 map->mapObserver->direction == initial->flight->forward && !map->localTerrain,
             "the map lost the last submitted flight");
     if (!speedChange) {
@@ -96,7 +76,7 @@ void checkReturn(Departure departure) {
     const auto latest = engine::planetRun::describeRevision(*destination);
     require(latest.revision == engine::planetRun::describeRevision(*intermediate).revision + 1,
             "expected a newer physical commit");
-    returningFromMap = true;
+    appearance.next = &next;
     planet.resizeViewport(548, 708, 1);
     planet.toggleMap().value();
     const auto verify = [&](const LocalTerrainControl::Frame& local) {
@@ -122,7 +102,8 @@ void checkReturn(Departure departure) {
         verify(planet.localTerrain());
     }
     if (speedChange) {
-        // A pool thread can outlive its work. Wait for the accepted result, never for thread exit.
+        // Let the admitted revision finish only after the new drawable has cropped the old view.
+        held.release();
         until("the intermediate revision did not reach the application", [&] {
             const auto local = planet.prepare().value()->localTerrain;
             verify(local);
@@ -150,17 +131,15 @@ void checkReturn(Departure departure) {
     } else {
         require(first->localTerrain->flightTerrain == initial->flightTerrain &&
                     first->localTerrain->flightSource == initial->flightSource &&
-                    first->localTerrain->terrain == initial->terrain && first->localTerrain->selection &&
-                    first->localTerrain->selection->voxel == initial->selection->voxel &&
-                    first->localTerrain->reading &&
-                    first->localTerrain->reading->positionMeters == initial->reading->positionMeters,
+                    first->localTerrain->terrain == initial->terrain &&
+                    flightMap::sameMarker(*first->localTerrain, *initial),
                 "the first return must retain the previously submitted terrain");
     }
     if (afterReturn) {
         // The abandoned 64 m move finishes after a new 32 m request, before its geometry is ready.
         constexpr engine::camera::FlightMotion motion{.outward = 1, .elapsedSeconds = 0.03125};
         planet.moveFlight(motion).value();
-        finish();
+        held.release();
         until("the next request did not follow the abandoned appearance", [&] {
             verify(planet.prepare().value()->localTerrain);
             return next.started();
