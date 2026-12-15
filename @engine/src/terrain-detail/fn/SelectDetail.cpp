@@ -69,12 +69,13 @@ std::expected<std::vector<voxelStream::RegionCoordinate>, std::string> nativeWin
     auto lower = focus.transform(lowerCorner);
     const auto inWindow = [&](auto axis) {
         const double offset = eye.*axis - (*lower).*axis;
-        constexpr double radius = flightClearance::nativeEyeRadiusMeters;
+        constexpr double radius = flightClearance::nativeEyeRadiusMeters + flightClearance::windowReserveMeters;
         return offset >= radius && offset + radius < side;
     };
     const bool coversEye = lower && std::ranges::all_of(world::coordinateAxes, inWindow);
     // The nearest visible patch can omit an unseen voxel touching the eye. Resolve only that uncertainty.
-    if (!coversEye && flightClearance::matterClearance(matter, eye, eye, flightClearance::eyeRadiusMeters) ==
+    if (!coversEye && flightClearance::matterClearance(matter, eye, eye, flightClearance::eyeRadiusMeters,
+                                                       flightClearance::windowReserveMeters) ==
                           voxelCollision::CollisionStatus::unavailable) {
         focus = eye;
         lower = lowerCorner(eye);

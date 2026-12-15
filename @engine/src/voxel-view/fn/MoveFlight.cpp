@@ -66,7 +66,9 @@ std::expected<FlightStep, std::string> moveFlight(const camera::FlightState& sta
             return {*to, status};
         }
         const double middle = std::midpoint(begin, end);
-        if ((travel <= voxelGrid::VoxelEdgeMeters / 8 && deviation <= 1. / 1024) || middle == begin || middle == end) {
+        if ((travel <= flightClearance::maximumStopTravelMeters &&
+             deviation <= flightClearance::maximumStopChordErrorMeters) ||
+            middle == begin || middle == end) {
             return {from, status};
         }
         const auto first = visit(visit, begin, from, middle, at(middle));

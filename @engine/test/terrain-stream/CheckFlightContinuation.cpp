@@ -72,7 +72,8 @@ void observe(TerrainStream& stream, const TerrainStream::Snapshot& snapshot, con
         const auto eye = view.eyeMeters;
         const auto start = std::chrono::steady_clock::now();
         const auto status =
-            flightClearance::matterClearance(*snapshot->sample->matter, eye, eye, flightClearance::eyeRadiusMeters);
+            flightClearance::matterClearance(*snapshot->sample->matter, eye, eye, flightClearance::eyeRadiusMeters,
+                                             flightClearance::windowReserveMeters);
         const auto elapsed = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start);
         require(frame->nativeRegions.empty() && status == voxelCollision::CollisionStatus::clear,
                 "a distant stationary eye requested native coverage or lost clearance");
