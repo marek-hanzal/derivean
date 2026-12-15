@@ -7,7 +7,7 @@ resolution.
 xmake f -P @app -m release -y
 xmake build -P @app -j2 derivean-planet-reference-tests
 /usr/bin/time -l .out/engine/derivean-planet-reference-tests 200 10
-.out/engine/derivean-planet-reference-tests 200 100 pair
+/usr/bin/time -l .out/engine/derivean-planet-reference-tests 200 100 pair
 ```
 
 Each independent world uses four radial shells, zero empty margin and two workers including the caller. The [S07 input](initial-planet.md) is 5.0763445 × 10²⁴ kg
@@ -100,44 +100,44 @@ There is no separate per-case process peak.
 
 ## Equilibrated 200-volume planet
 
-These graph measurements used macOS arm64 release binaries. The equilibrated graph runs at 800 and 3,200 volumes and all Windows x64 runs remain unmeasured here.
-The separate 800-volume short study exercises the initial state and motion without the repeated S03 graph or surface histories.
+This section uses `38f03df3` in release mode on a shared macOS arm64 host. Repeated graph runs at 800 and 3,200 volumes and all Windows x64 runs remain unmeasured here.
+Equilibration increased the equivalent radius from 6,307,097.577 to 6,309,824.749 m. At k = 0 the inventory was 1.05230225 × 10²¹ m³, U = 1.83681940 × 10³¹ J
+and Ω = −1.67942075 × 10³² J. The unmixed mass-weighted RMS acceleration of volume means was 2.6904 × 10⁻⁷ m/s². At the first interior probe the combined facet and
+density discrepancy was 0.124930 m/s² and the occupied profile discrepancy was 0.100952 m/s². Their vector sum had magnitude 0.026280 m/s².
 
-With production `bc537d63`, 3D equilibration increased the equivalent radius from 6,307,097.577 to 6,309,824.749 m. The resulting volume was 1.05230225 × 10²¹ m³, U
-= 1.83681940 × 10³¹ J and Ω = −1.67942075 × 10³² J. The unmixed mass-weighted RMS acceleration of volume means was 2.6904 × 10⁻⁷ m/s². At the first interior probe
-the combined facet and density discrepancy was 0.124930 m/s² and the occupied profile discrepancy was 0.100952 m/s². After vector addition the total discrepancy was
-0.026280 m/s².
+At 10 s the mass-weighted RMS velocity differences from zero at full and half amplitude were 0.083875 and 0.041912 m/s for seed 42, and 0.132899 and 0.066385 m/s for seed 43.
+The full–half cosines were 0.999963 and 0.999985 and both sums of prediction errors were below 1.17 × 10⁻¹⁴ m/s.
 
-Along this ray the initial radius was 329,952.177 m below the occupied equivalent radius, itself 20,489.667 m below the pressure reference. At 50 s the ray moved
-−0.0000803 m without mixing, −0.716481 and +1.138022 m for seeds 42 and 43 at full strength, and −0.357980 and +0.569198 m at half strength. Both seed-43 runs used 5
-s substeps within a root. Their refined histories used fifteen roots of 10/3 s. The remaining histories used ten 5 s roots. The zero controls agreed exactly. Each
-entry below gives the observed difference followed by the unseeded drift plus time refinement changes.
+The first interior ray began 329,952.177 m below the occupied equivalent radius, itself 20,489.667 m below the pressure reference. At 50 s the ray moved
+−0.0000803 m without mixing, −0.716481 and +1.138022 m for seeds 42 and 43 at full strength, and −0.357980 and +0.569198 m at half strength. For both mixed seed-43 runs,
+the shortest substep was 5 s and refined histories used fifteen roots of 10/3 s. All others used ten 5 s roots for refinement. The zero controls agreed exactly. Each
+entry gives the observed difference followed by the unseeded drift plus time refinement changes.
 
-| Contrast | Field (m/s²) | Radius (m) | Kinetic energy (J) |
-| --- | ---: | ---: | ---: |
-| 43−42 at 0.01 | 3.201 × 10⁻⁴ / 1.288 × 10⁻⁶ | 6.471 / 0.02032 | 8.898 × 10²³ / 1.042 × 10²² |
-| 43−42 at 0.005 | 1.599 × 10⁻⁴ / 6.516 × 10⁻⁷ | 3.236 / 0.01072 | 2.219 × 10²³ / 2.600 × 10²¹ |
-| 42 full−half | 4.818 × 10⁻⁵ / 6.514 × 10⁻⁷ | 2.343 / 0.02322 | 5.134 × 10²³ / 4.215 × 10²¹ |
-| 43 full−half | 1.458 × 10⁻⁴ / 1.288 × 10⁻⁶ | 0.892 / 0.00782 | 1.181 × 10²⁴ / 8.807 × 10²¹ |
+| Time | Contrast | Field (m/s²) | Radius (m) | Kinetic energy (J) |
+| ---: | --- | ---: | ---: | ---: |
+| 50 s | 43−42 at 0.01 | 3.201 × 10⁻⁴ / 1.288 × 10⁻⁶ | 6.471 / 0.02032 | 8.898 × 10²³ / 1.042 × 10²² |
+| 50 s | 43−42 at 0.005 | 1.599 × 10⁻⁴ / 6.516 × 10⁻⁷ | 3.236 / 0.01072 | 2.219 × 10²³ / 2.600 × 10²¹ |
+| 50 s | 42 full−half | 4.818 × 10⁻⁵ / 6.514 × 10⁻⁷ | 2.343 / 0.02322 | 5.134 × 10²³ / 4.215 × 10²¹ |
+| 50 s | 43 full−half | 1.458 × 10⁻⁴ / 1.288 × 10⁻⁶ | 0.892 / 0.00782 | 1.181 × 10²⁴ / 8.807 × 10²¹ |
+| 600 s | 42−zero at 0.01 | 0.00329525 / 1.064 × 10⁻⁵ | 790.688 / 0.97336 | 8.760 × 10²³ / 3.307 × 10²¹ |
+| 600 s | 43−zero at 0.01 | 0.00488624 / 1.314 × 10⁻⁵ | 1,272.835 / 0.90025 | 2.538 × 10²⁴ / 1.636 × 10²² |
+| 600 s | 43−42 at 0.01 | 0.00813729 / 2.231 × 10⁻⁵ | 2,063.523 / 1.62639 | 1.662 × 10²⁴ / 1.967 × 10²² |
 
-The largest independent energy discrepancy was 6.896 × 10¹⁹ J. At most 10.4% of any exchange budget was spent. Maximum linear, angular and center errors were 9.12 ×
-10¹⁰ kg m/s, 2.25 × 10¹⁸ kg m²/s and 2.15 × 10⁻¹⁰ m. The six histories plus refinements took 206.90 s elapsed, 208.43 s user CPU and 11,829,248 resident bytes on a
-shared macOS arm64 host. Seed 42 at 0.01 took 7.656 CPU seconds to initialize, 0.744 for the first 10 s and 1.10–1.20 per later root. Its k = 5 fields and index used
-70,784 bytes. Holding just that rate constant over N implies roughly 5 × 10⁸ CPU years. The short study establishes neither long-term stability nor a feasible Deep
-Time cost.
+All 112 interval and history checks passed at 50 s. The maximum independent energy discrepancy was 6.896 × 10¹⁹ J, with at most 10.4% of any exchange budget spent.
+Maximum linear, angular and center errors were 9.12 × 10¹⁰ kg m/s, 2.25 × 10¹⁸ kg m²/s and 2.15 × 10⁻¹⁰ m. The six cases with refinements took 193.99 s elapsed,
+209.32 s user CPU and 12,156,928 peak resident bytes. Seed 42 at 0.01 took 7.801 CPU seconds to initialize, 0.778 for the first 10 s and 1.16–1.21 per later root.
+Fields and index used 70,784 bytes at k = 5. Extrapolating to N gives roughly 5 × 10⁸ CPU years. Long-term feasibility and stability remain unknown.
 
-At 600 s with six 100 s roots the greatest unseeded corner displacement was 0.271704 m, at owner 141 corner 3. Seed 42 at 0.01 moved owner 142 corner 3 by 972.609 m.
-The same corner moved 0.264190 m without mixing, with a vector difference of 972.720 m between histories. The pre-equilibration motion of tens of kilometers
-described below is absent on this grid over these 600 s.
+For the extra 600 s pair, copy `PlanetReferenceMain.cpp` under `.out`, change 42 to 43 only in the `pair` branch (lines 155–156) and rebuild that object.
+Relink with the other objects unchanged and run `200 100 pair`. The printed control balances agreed. The last row uses the printed probe vectors, ray shifts, kinetic energies and refinement
+errors from both processes. On the first ray, the control and seeds 42 and 43 moved +0.01024, +205.552 and +212.548 m. The radius column uses all four rays.
 
-For the 600 s comparison the shortest original substeps were 5.261112 and 5.263976 s. Their refinements used 120 roots of 5 s and 114 of 100/19 s.
-The 42−zero field, ray and kinetic differences were 0.00329504 m/s², 790.675 m and 8.763 × 10²³ J against drift plus refinement changes of 9.693 × 10⁻⁶ m/s²,
-0.895495 m and 3.247 × 10²¹ J. The maximum independent energy discrepancy was 1.681 × 10²⁰ J. The process took 423.63 s elapsed, 361.17 s user CPU
-and 11,812,864 resident bytes. The coarser original histories did not exhaust S03 subdivisions or reach the S04 domain limit.
-
-With production `8dbff962` and tests `1d1a12d3` the 10 s mass-weighted RMS differences from zero at full and half amplitude were 0.083875 and 0.041912 m/s for seed 42, and 0.132899 and 0.066385 m/s for seed 43.
-The respective full–half cosines were 0.999963 and 0.999985 and both sums of prediction errors were below 1.17 × 10⁻¹⁴ m/s.
-The stricter 50 and 600 s checks took 196.54 and 335.33 s elapsed with 203.51 and 346.13 s user CPU, respectively. All reported ray displacements matched `bc537d63`.
+For six 100 s roots the control and full-strength seeds 42 and 43 used 59, 60 and 60 substeps with minima 5.261112, 2.651283 and 3.950624 s. Refinement used 120,
+228 and 156 roots. Before pressure increment control (`8dbff962` with `1d1a12d3`), the control and 42 used 42 and 44 substeps and 120 and 114 refined roots.
+The largest shifts were 0.271706, 972.648 and 1,604.986 m at corner 3 of owners 141, 142 and 169 respectively. Differences from the control there were 972.759
+and 1,604.921 m for seeds 42 and 43. All 364 and 292 balance checks passed without exhausting S03 or reaching the S04 domain limit. Maximum energy discrepancies were 1.603 × 10²⁰
+and 2.504 × 10²⁰ J. The first 5 s unmixed step used 2.070 × 10¹⁶ J of 1.995 × 10¹⁷ J. Elapsed and user CPU times were 536.41 and 523.17 s for 42, 458.59 and
+448.49 s for 43, with 12,025,856 and 12,320,768 peak resident bytes.
 
 ## Four-shell redistribution before vertex equilibration
 

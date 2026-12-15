@@ -1,6 +1,6 @@
 # The first motion of a hot planet
 
-Run the two release studies separately to measure peak resident bytes. The two-site study covers 200 and 800 volumes on macOS arm64. Windows x64 remains unmeasured.
+Use separate release processes for peak resident bytes. The two-site runs used a shared macOS arm64 host at 200 and 800 volumes. Windows x64 remains unmeasured.
 
 ```sh
 xmake f -P @app -m release -y
@@ -9,7 +9,7 @@ xmake build -P @app -j2 derivean-planet-reference-tests
 /usr/bin/time -l .out/engine/derivean-motion-reference-tests 200
 /usr/bin/time -l .out/engine/derivean-motion-reference-tests 800
 /usr/bin/time -l .out/engine/derivean-planet-reference-tests 200 10
-.out/engine/derivean-planet-reference-tests 200 100 pair
+/usr/bin/time -l .out/engine/derivean-planet-reference-tests 200 100 pair
 ```
 
 [The first study](../@engine/test/motion-reference/MotionReferenceMain.cpp) chooses the first noncentral interior [S09f probe](planet-reference.md#reference-and-geometry) before looking
@@ -176,7 +176,7 @@ The run took 88.40 s elapsed, 87.29 s user CPU and 11,419,648 resident bytes. Fo
 With production `8dbff962` and tests `1d1a12d3`, opposite owner 112 at depth 2,079,872.572 m had 43−42 tangential accelerations 0.005860 and 0.002931 m/s² at 0.01 and 0.005,
 against 0.00005624 and 0.00005604 m/s² of error and drift. Unmixed pressure changed by up to 133.988 Pa over 10 s, with a 0.470 Pa refinement difference.
 Seed 42 at 0.01 gave 26,450 and 1.347 Pa at 1 s. The two-site study took 75.32 s elapsed, 83.75 s user CPU and 11,075,584 resident bytes.
-With `dd9bdc81` and tests `fc767dc5`, five starts, 36 linear cases and six S04 body runs passed in 80.14 s elapsed, 84.73 s user CPU and 11,747,328 resident bytes.
+On `38f03df3` the same five starts passed in 66.13 s elapsed, 81.33 s user CPU and 10,715,136 peak resident bytes. Planet pressure errors peaked at 0.512% of the change.
 
 ## Equilibrated 800-volume result
 
@@ -209,10 +209,10 @@ extra refinement (`c32bd313`) took 550.59 s elapsed, 701.47 s user CPU and 32,12
 Owner 299 permitted 10.8838 s and the largest [local indicator](motion-work.md) was 0.00019083 at 224, below 0.001. At 212 the pressure quadrature indicator was 0.00002136
 relative to 139.061 GPa. The linearized estimate above yielded 64,504 Pa at 212. At rest without mixing it gave 0.471 Pa on 200 and 2.441 Pa on 800 volumes.
 
-With `8191242e` all five starts passed in 540.08 s elapsed, 692.15 s user CPU and 29,474,816 resident bytes. At 10 s the half-strength 43−42 tangential signal of
-0.147467 m/s exceeded 0.000696 m/s of drift plus errors. On both `8191242e` and `f19b686b`, seed 43 at 0.005 rejected the 10 s trial and took two 5 s steps.
-Their pressure discrepancy against four 2.5 s steps was 15,652.82 Pa over 5,861,891.97 Pa (0.267%). The single-case repeat on `f19b686b` with one worker
-took 81.24 s elapsed, 80.66 s user CPU and 20,824,064 resident bytes including initialization.
+On `38f03df3` all five starts passed in 580.94 s elapsed, 714.73 s user CPU and 30,212,096 peak resident bytes. From the paired depth onward, all 342 lines matched
+`8191242e` after removing timings. At 10 s the half-strength 43−42 tangential signal of 0.147467 m/s exceeded 0.000696 m/s of drift plus errors.
+Seed 43 at 0.005 rejected the 10 s trial and took two 5 s steps. At owner 212 the pressure discrepancy against four 2.5 s steps was 15,652.82 Pa over
+5,861,891.97 Pa (0.267%). The largest pressure ratio was 0.885% in the unmixed run. All 20 interval balances passed, using at most 1.67% of an energy budget.
 
 ## Two 3,200-volume starts
 

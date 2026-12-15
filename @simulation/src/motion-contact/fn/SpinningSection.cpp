@@ -11,9 +11,11 @@ void place(const MotionStage& start, const SlidingSurface& surface, double secon
     const auto along = section.longitudinal, across = section.transverse, vertical = section.vertical;
     const auto& volumes = start.matter->fields->extents;
     const auto& masses = start.gravity.mechanics.field->massesKilograms;
-    const auto origin = volumes[surface.owners.front()].cornersMeters[(surface.oppositeCorners.front() + 1) % 4];
+    const auto anchor = (surface.oppositeCorners.front() + 1) % 4;
+    const auto origin = volumes[surface.owners.front()].cornersMeters[anchor];
+    const auto referenceSpeed = rates.front()[anchor].*along;
     const auto slope = section.transverseSlope + seconds * section.tiltPerSecond;
-    double pivot = 0, weight = 0;
+    double pivot = 0, weight = 0, longitudinalSum = 0;
     for (std::size_t side = 0; side < 2; ++side) {
         const auto owner = surface.owners[side];
         for (std::size_t corner = 0; corner < 4; ++corner) {
@@ -21,12 +23,17 @@ void place(const MotionStage& start, const SlidingSurface& surface, double secon
                 continue;
             }
             const auto position = subtractVectors(volumes[owner].cornersMeters[corner], origin);
-            const auto point = addVectors(position, scaleVector(rates[side][corner], seconds));
+            const auto rate = rates[side][corner];
+            const auto point = addVectors(position, scaleVector(rate, seconds));
+            longitudinalSum += masses[owner] * (rate.*along - referenceSpeed);
             pivot += masses[owner] *
                      (point.*vertical - slope * (point.*across) - section.longitudinalSlope * (point.*along));
             weight += masses[owner];
         }
     }
+    // Measure both faces from one moving reference. Common translation
+    // cancels before the sum and cannot induce a transverse displacement.
+    const auto longitudinalMean = longitudinalSum / weight;
     const auto spacing = section.spacingMeters;
     // A turn through horizontal still has an elevation increment from the
     // initial tilt. Use that increment at the crossing. Remainder avoids
@@ -48,8 +55,9 @@ void place(const MotionStage& start, const SlidingSurface& surface, double secon
             const auto absolute = volumes[owner].cornersMeters[corner];
             const auto position = subtractVectors(absolute, origin);
             const auto direction = (side == 0 ? -1 : 1) * orientation;
+            const auto relativeSpeed = (current.*along - referenceSpeed) - longitudinalMean;
             const auto coordinate = position.*across + seconds * (current.*across) +
-                                    2 * seconds * seconds * section.shearPerSecond * (current.*along);
+                                    2 * seconds * seconds * section.shearPerSecond * relativeSpeed;
             const auto transverse = spacing * (std::nearbyint(coordinate / spacing) + direction * (half ? 2 : 6));
             auto& target = rates[side][corner];
             target.*across = (transverse - position.*across) / seconds;

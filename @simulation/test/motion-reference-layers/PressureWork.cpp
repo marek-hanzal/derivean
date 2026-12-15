@@ -1,5 +1,6 @@
 #include "LayerChecks.hpp"
-#include "motion-reference/ReferenceGas.hpp"
+#include "PressureTranslation.hpp"
+#include "PressureTurns.hpp"
 #include "planet-motion-field/fn/StoreMotion.hpp"
 #include "planet-motion-stage/fn/EvaluateStage.hpp"
 #include "planet-motion-stage/fn/StepResolution.hpp"
@@ -13,13 +14,12 @@
 
 namespace derivean::simulation::test::motionReference::layers {
 namespace {
-world::MaterialPointInput mixture(double offset, double length) {
+world::MaterialPointInput mixture(Vector3Double origin, double length) {
     // S04 at 27.246 GPa and 3500 K. Hold the original input bits fixed across recovery changes.
     const double scale = length * length * length;
     const double mass = 722.96618139221391 * scale;
-    const double outer = offset + length;
-    const world::MaterialVolume extent{
-        {{{offset, offset, offset}, {outer, offset, offset}, {offset, outer, offset}, {offset, offset, outer}}}};
+    const world::MaterialVolume extent{{origin, addVectors(origin, {length, 0, 0}), addVectors(origin, {0, length, 0}),
+                                        addVectors(origin, {0, 0, length})}};
     return {extent,
             {{thermodynamics::ironComponent, 0.3 * mass}, {thermodynamics::forsteriteComponent, 0.7 * mass}},
             2127681698.9937918 * scale,
@@ -27,7 +27,7 @@ world::MaterialPointInput mixture(double offset, double length) {
 }
 
 world::MatterView incomingSimplex(double offset) {
-    const std::array points{mixture(offset, 1)};
+    const std::array points{mixture({offset, offset, offset}, 1)};
     const std::array volumes{points.front().extent};
     const auto layout = checked(motion::motionLayout(volumes), "layout for pressure reversal");
     const auto base = checked(world::makeMatterView(points, 474, layout), "store pressure reversal");
@@ -61,8 +61,7 @@ void checkStationaryCorner() {
     const auto result = checked(motion::advanceMotion(start, 475, 1.e-9), "resolved deformation at a fixed corner");
     const auto& initial = start->fields->extents.front();
     const auto& final = result.matter->fields->extents.front();
-    require(final.cornersMeters.front() == initial.cornersMeters.front(),
-            "expected the first corner to round in place");
+    require(final.cornersMeters[0] == initial.cornersMeters[0], "expected the first corner to round in place");
     for (std::size_t corner = 1; corner < 4; ++corner) {
         require(final.cornersMeters[corner] != initial.cornersMeters[corner], "lost a moving corner");
     }
@@ -71,12 +70,12 @@ void checkStationaryCorner() {
             "a stationary corner suppressed compression or heating");
 }
 
-// Isolate the time error estimator. Supply the net accelerations directly, retaining S04's pressure loads.
-motion::MotionStage prescribedStage(const world::MaterialPointInput& point, double neighborLength = 0) {
+// Supply the net accelerations directly, retaining S04's pressure loads.
+motion::MotionStage prescribedPoint(const world::MaterialPointInput& point, double neighborLength) {
     std::vector points{point};
-    std::vector volumes{points.front().extent};
+    std::vector volumes{point.extent};
     if (neighborLength > 0) {
-        points.push_back(mixture(-64, neighborLength));
+        points.push_back(mixture({-64, -64, -64}, neighborLength));
         volumes.push_back(points.back().extent);
     }
     const auto layout = checked(motion::motionLayout(volumes), "layout for pressure resolution");
@@ -86,8 +85,26 @@ motion::MotionStage prescribedStage(const world::MaterialPointInput& point, doub
     return stage;
 }
 
-auto estimateDrift(const motion::MotionStage& start, motion::MotionStage& end, double seconds,
-                   std::span<motion::MotionWork> work) {
+} // namespace
+
+motion::MotionStage prescribedStage(Vector3Double origin, double neighborLength) {
+    return prescribedPoint(mixture(origin, 1), neighborLength);
+}
+
+motion::MotionStage prescribedVolume(const world::MaterialVolume& volume) {
+    auto point = mixture({}, 1);
+    const double ratio = materialVolumeCubicMeters(volume) / materialVolumeCubicMeters(point.extent);
+    point.extent = volume;
+    point.internalEnergyJoules *= ratio;
+    for (auto& component : point.components) {
+        component.kilograms *= ratio;
+    }
+    return prescribedPoint(point, 0);
+}
+
+std::expected<motion::LocatedValue, motion::MotionError> estimateDrift(const motion::MotionStage& start,
+                                                                       motion::MotionStage& end, double seconds,
+                                                                       std::span<motion::MotionWork> work) {
     auto average = start.mesh.velocities;
     auto kick = motion::pressureKick(start, start, seconds, end.mesh.velocities, average, work, {});
     require(kick.has_value(), "failed pressure kick for prescribed acceleration");
@@ -96,8 +113,9 @@ auto estimateDrift(const motion::MotionStage& start, motion::MotionStage& end, d
     return motion::motionError(start, start, end, seconds, work, motion::MotionLimits{}.maximumRelativeError);
 }
 
+namespace {
 void checkRoundedTranslation() {
-    auto start = prescribedStage(mixture(0, 1));
+    auto start = prescribedStage({});
     start.mesh.velocities.front().fill({0.3, 0, 0});
     for (double seconds : {1., 0x1p-20}) {
         auto end = start;
@@ -130,56 +148,8 @@ void checkRoundedTranslation() {
     require(missing && std::isinf(missing->first), "zero work passed a resolved expansion");
 }
 
-void checkCrossingOrigin(double first, double other) {
-    // The remote gas supplies a resolved exchange while the translating gas keeps its binary64 velocity.
-    const double momentum = -first * 0x1p-30;
-    const world::MaterialVolume extent{
-        {{{first, first, first}, {other, first, first}, {first, other, first}, {first, first, other}}}};
-    const world::MaterialPointInput moving{extent, {{0, 0x1p-30}}, 0x1p-100, {momentum, momentum, momentum}};
-    const world::MaterialPointInput remote{mixture(1024, 1).extent, {{0, 0x1p-10}}, 0x1p-34, {}};
-    const auto layout = checked(motion::motionLayout(std::array{extent, remote.extent}), "translation layout");
-    const auto start = checked(world::makeMatterView(std::array{moving, remote}, 474, layout), "translation setup");
-    const auto step = checked(motion::advanceMotion(start, 475, 1., recoverReferenceGas, {}, {.maximumSubsteps = 1}),
-                              "translation across zero");
-    compare(step.report.work.front().pressureWorkJoules, 0, 0, "translation across zero (J)");
-    compare(step.matter->fields->extents.front().cornersMeters.front(), {}, 0, "translated corner (m)");
-}
-
-void checkResolvableTurn(double initialSpeed, double acceleration) {
-    for (auto corner : {0, 1}) {
-        auto start = prescribedStage(mixture(1.e6, 1));
-        start.mesh.velocities.front()[corner].coordinateX = initialSpeed;
-        start.forces.accelerationMetersPerSecondSquared.front()[corner].coordinateX = acceleration;
-        auto end = start;
-        std::array<motion::MotionWork, 1> work{};
-        const auto whole = checked(estimateDrift(start, end, 1.e-6, work), "resolvable turning point");
-        require(std::isinf(whole.first), "accepted a frozen turn");
-        const auto half = checked(estimateDrift(start, end, 5.e-7, work), "first half of resolved turn");
-        require(half.first <= motion::MotionLimits{}.maximumRelativeError && work[0].pressureWorkJoules != 0,
-                "lost a resolved first stroke");
-    }
-}
-
-void checkUnresolvedTurn(double transverseOffset, double transverseSpeed) {
-    auto point = mixture(transverseOffset, 1);
-    for (auto& corner : point.extent.cornersMeters) {
-        corner.coordinateX += 1.e6 - transverseOffset;
-    }
-    auto start = prescribedStage(point);
-    start.mesh.velocities[0][0].coordinateY = transverseSpeed;
-    start.mesh.velocities.front()[1].coordinateX = -1.e-16;
-    start.forces.accelerationMetersPerSecondSquared.front()[1].coordinateX = 0.01;
-    auto end = start;
-    std::array<motion::MotionWork, 1> work{};
-    const auto result = estimateDrift(start, end, 1.e-6, work);
-    require(end.mesh.velocities.front()[1].coordinateX > 0 && work[0].pressureWorkJoules < 0 && !result &&
-                result.error().coordinateLimit && !result.error().retrySeconds && result.error().point == 0 &&
-                result.error().elapsedSeconds == 1.e-6,
-            "a turn below coordinate resolution requested a shorter step");
-}
-
 void checkRetryPriority() {
-    auto start = prescribedStage(mixture(1.e6, 1), 1);
+    auto start = prescribedStage({1.e6, 1.e6, 1.e6}, 1);
     start.forces.accelerationMetersPerSecondSquared.front()[1].coordinateX = 0.01;
     auto end = start;
     end.forces.accelerationMetersPerSecondSquared.back()[1].coordinateX = 1.e10;
@@ -199,7 +169,7 @@ void checkRetryPriority() {
 }
 
 void checkZeroPressure() {
-    auto start = prescribedStage(mixture(0, 1));
+    auto start = prescribedStage({});
     auto middle = start;
     middle.material.states.front().pressurePascals = 0;
     const std::array<motion::MotionWork, 1> work{};
@@ -220,8 +190,8 @@ void checkZeroPressure() {
 }
 
 void checkUnresolvedGeometry() {
-    const auto original = mixture(3'600'000, 1);
-    const auto start = prescribedStage(original, 20).matter;
+    const auto original = mixture({3'600'000, 3'600'000, 3'600'000}, 1);
+    const auto start = prescribedStage(original.extent.cornersMeters[0], 20).matter;
     const auto result = motion::advanceMotion(start, 475, 1.e-9);
     require(!result && result.error().point == 0 && !result.error().retrySeconds &&
                 result.error().elapsedSeconds == 1.e-9 && result.error().coordinateLimit &&
@@ -237,13 +207,8 @@ void checkPressureWork() {
     checkStationaryCorner();
     checkUnresolvedGeometry();
     checkRoundedTranslation();
-    checkCrossingOrigin(2 - 0x1p-52, 1 - 3 * 0x1p-53);
-    checkCrossingOrigin(1.25 + 7 * 0x1p-52, -1.25);
-    checkCrossingOrigin(1 + 5 * 0x1p-52, -1 - 2 * 0x1p-52);
-    checkResolvableTurn(-1.e-3, 2000.1);
-    checkResolvableTurn(-3.6e-4, 615);
-    checkUnresolvedTurn(1.e6, 0);
-    checkUnresolvedTurn(0, 1.e-18);
+    checkPressureTranslation();
+    checkPressureTurns();
     checkRetryPriority();
     checkZeroPressure();
 }
