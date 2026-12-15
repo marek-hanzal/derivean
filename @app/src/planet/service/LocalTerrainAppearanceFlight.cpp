@@ -6,9 +6,13 @@
 #include <stdexcept>
 
 namespace derivean::application {
-LocalTerrainControl::LocalTerrainControl(FlightBuilder build) : buildFlight_(std::move(build)) {
+LocalTerrainControl::LocalTerrainControl(FlightBuilder build, CoverageBuilder coverage)
+    : buildFlight_(std::move(build)) {
     if (!buildFlight_) {
         throw std::invalid_argument("Flight terrain requires an appearance builder.");
+    }
+    if (coverage) {
+        flightStream_.emplace(std::move(coverage));
     }
 }
 

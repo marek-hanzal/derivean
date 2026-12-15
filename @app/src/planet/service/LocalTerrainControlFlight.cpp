@@ -47,11 +47,13 @@ LocalTerrainControl::Result LocalTerrainControl::restoreFlight(const Frame& imag
     }
     // A move after returning can make a previously rejected pose eligible again.
     // Revoke both the abandoned build and its stream input, leaving the submitted image intact.
-    if (preparingFlightSource_ && !samePose(preparingFlightSource_->view, *submitted->flight)) {
+    const bool abandoned = preparingFlightSource_ && !samePose(preparingFlightSource_->view, *submitted->flight);
+    if (abandoned) {
         preparingFlightSource_.reset();
         requestError_.clear();
     }
-    if (flightStream_ && (flightPending_ || !samePose(*flight_, *submitted->flight))) {
+    // A newer physical revision admitted at this camera must survive repeated trips to the map.
+    if (flightStream_ && (abandoned || !samePose(*flight_, *submitted->flight))) {
         flightStream_->reset();
     }
     // A prepared image can replace every internal handle before it reaches the screen.
@@ -115,10 +117,16 @@ bool LocalTerrainControl::retainFlightOver(const FlightFrame& candidate) const {
     if (returned && !samePose(candidate->view, *flight_)) {
         return true;
     }
-    if (completeSnapshot_ != requestedSnapshot_ || candidate->snapshot != completeSnapshot_) {
+    if (candidate->snapshot != completeSnapshot_) {
         return false;
     }
     const auto& current = *completeFlightSource_;
+    if (completeSnapshot_ != requestedSnapshot_) {
+        // A later physical commit does not validate an unsubmitted resize of the same older image.
+        const bool keepNative =
+            current.nativeFrame && (!candidate->nativeFrame || current.view.viewport == flight_->viewport);
+        return returned && (candidate->view.viewport != flight_->viewport || keepNative);
+    }
     // presentedFlight crops the retained frustum across a resize before exposing any new rays.
     if (candidate->view != *flight_ && (returned || coversMotion(current, *flight_))) {
         return true;
