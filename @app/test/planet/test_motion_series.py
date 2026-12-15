@@ -1,11 +1,14 @@
 """Small independent socket-log controls for the motion observer. No planet or device."""
 
 from fractions import Fraction
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 from boundaries import DEEP_TIME_SECONDS, SHORT_STEP_COUNT
 from planet_diagnostics import TOOL
-from plot_motion import chart, collect, compare_mixing, panel
+from plot_motion import OUTPUT, chart, collect, compare_mixing, panel, plot
 from readings import FIRST
 
 
@@ -77,6 +80,26 @@ class MotionSeriesTests(unittest.TestCase):
         self.assertEqual(plotted.count("10 s · 14"), 1)
         self.assertIn("control stopped", notices[0])
         self.assertIn("same commit at 10 s · failed", notices[1])
+
+    def test_window_requires_samples_and_filters_notices(self):
+        OUTPUT.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=OUTPUT) as folder:
+            directory = Path(folder)
+            build = {"positionMeters": FIRST, "revision": "control", "platform": "offline"}
+            (directory / "build.json").write_text(json.dumps(build))
+            sessions = controls()
+            # A failed state can be reported even if the diagnostic read never arrived.
+            failure = sessions["stopped"][2]["result"]
+            sessions["unread"] = [{"tool": "game_get_state", "result": {**failure, "revision": "7", "elapsedSeconds": "60"}}]
+            for name, events in sessions.items():
+                (directory / name).mkdir()
+                lines = [json.dumps(event) for event in [{"instance": name}, *events]]
+                (directory / name / "observations.jsonl").write_text("\n".join(lines))
+            with self.assertRaisesRegex(ValueError, "No observations"):
+                plot(directory, (50, 60))
+            self.assertFalse((directory / "window.html").exists())
+            self.assertNotIn("failed", plot(directory, (20, 30)).read_text())
+            self.assertIn("control stopped", plot(directory, (10, 10)).read_text())
 
     def test_clock_origin_and_identity(self):
         revision = SHORT_STEP_COUNT + 1

@@ -51,10 +51,19 @@ class Sample:
         }
 
 
-def collect(events, position):
+def in_window(elapsed, window):
+    return window is None or (elapsed is not None and window[0] <= elapsed <= window[1])
+
+
+def collect(events, position, window=None):
     """The instance, run and clock mode scope every cursor, including across restores."""
     groups = {}
     notices = []
+
+    def notice(elapsed, message):
+        if in_window(elapsed, window):
+            notices.append(message)
+
     instance = previous = state = None
     for line, event in enumerate(events, 1):
         if "instance" in event:
@@ -64,12 +73,13 @@ def collect(events, position):
         if tool == "game_get_state":
             state = result if result["worldAvailable"] else None
             if result.get("phase") == "failed":
-                notices.append(f'Line {line} · failed · last commit {result.get("elapsedSeconds", "unavailable")} s · '
-                               f'{result["error"]}')
+                elapsed = Fraction(state["elapsedSeconds"]) if state else None
+                boundary = f"{elapsed} s" if state else "unavailable"
+                notice(elapsed, f'Line {line} · failed · last commit {boundary} · {result["error"]}')
         if result.get("worldAvailable") is False:
             previous = None
             if tool == TOOL:
-                notices.append(f"Line {line} · no world, no physical time")
+                notice(None, f"Line {line} · no world, no physical time")
             continue
         if tool == "game_query" and previous and result:
             reading = result["reading"]
@@ -85,7 +95,7 @@ def collect(events, position):
         samples = groups.setdefault(key, [])
         if samples and samples[-1].report["cursor"] == identity:
             phase = state["phase"] if state and cursor(state) == identity else "phase unknown"
-            notices.append(f"Line {line} · same commit at {samples[-1].seconds} s · {phase}")
+            notice(samples[-1].seconds, f"Line {line} · same commit at {samples[-1].seconds} s · {phase}")
             continue
         start = result["lastInterval"].get("start")
         adjacent = bool(previous and samples and previous is samples[-1] and start
@@ -190,14 +200,16 @@ def plot(directory, seconds=None):
     if not directory.resolve().is_relative_to(OUTPUT.parent.resolve()):
         raise ValueError("Keep observations and plots under .out/")
     build = json.loads((directory / "build.json").read_text())
+    sample_count = 0
     sections = []
     routes = {}
     for path in sorted(directory.glob("*/observations.jsonl")):
         with path.open() as stream:
-            groups, notices = collect(map(json.loads, stream), build["positionMeters"])
+            groups, notices = collect(map(json.loads, stream), build["positionMeters"], seconds)
         contents = [f"<p>{escape(message)}</p>" for message in notices]
         for key, samples in groups.items():
-            selected = [item for item in samples if not seconds or seconds[0] <= item.seconds <= seconds[1]]
+            selected = [item for item in samples if in_window(item.seconds, seconds)]
+            sample_count += len(selected)
             if selected:
                 contents.append(panel(key, selected))
                 if len(groups) == 1 and key[2] == "deepTime":
@@ -205,7 +217,7 @@ def plot(directory, seconds=None):
         if contents:
             sections.append(f'<h2>{escape(path.parent.name)} · <a href="{escape(path.relative_to(directory).as_posix())}">'
                             'observations.jsonl</a></h2>' + "".join(contents))
-    if not sections:
+    if not sample_count:
         raise ValueError("No observations in this window")
     destination = directory / ("window.html" if seconds else "motion.html")
     destination.write_text(f"""<!doctype html><meta charset="utf-8"><title>DeRivean · motion</title>
