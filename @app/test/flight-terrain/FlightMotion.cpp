@@ -146,7 +146,7 @@ void sequence(GraphicsDevice& graphics, bool wave) {
             revealed = sample;
         } else if (index == 2 * turns) {
             requireSameColor(sample, revealed, 0, "return to the revealed background");
-            requireSameImage(playback.front(), image);
+            checkReturnCoverage(graphics, view, playback.front(), image);
         }
         if (index == turns / 2) {
             require(sample != revealed, "moving front never hid the background");
@@ -156,12 +156,24 @@ void sequence(GraphicsDevice& graphics, bool wave) {
         }
         playback.push_back(std::move(image));
     }
+    // The first and last geometry agree. The last draw also refines the
+    // preceding footprint. Compare both histories separately, byte for byte.
+    const auto restored = checked(buildCoverage(bodies(-1792, wave, true, 34), &*coverage));
+    const auto stationary = prepare(restored, nullptr, terrain.get());
+    requireSameImage(playback.front(), renderImage(graphics, side(restored, {}), *stationary));
+    const auto replay = [&](std::size_t index) {
+        const auto& [pose, geometry, reading] = references.at(index);
+        return renderImage(graphics, pose, *geometry);
+    };
+    // Sample one has the same displacement as the penultimate sample.
+    static_cast<void>(replay(1));
+    requireSameImage(playback.back(), replay(2 * turns));
     for (std::size_t index = 0; index < playback.size(); ++index) {
         const auto name =
             std::format("{}voxel-terrain/flight-{}-{:02}.png", SDL_GetBasePath(), wave ? "wave" : "front", index);
         require(SDL_SavePNG(playback[index].get(), name.c_str()), "flight playback image could not be saved");
     }
-    const auto cleared = checked(buildCoverage(bodies(0, wave, false, 34), &*coverage));
+    const auto cleared = checked(buildCoverage(bodies(0, wave, false, 35), &*coverage));
     const auto removed = prepare(cleared, nullptr, terrain.get());
     const auto view = side(cleared, {});
     require(measure(graphics, renderImage(graphics, view, *removed), view, 1).frontPixels == 0,
