@@ -9,6 +9,7 @@
 
 namespace derivean::engine::camera {
 inline constexpr double minimumFlightSpeedMetersPerSecond = 0.015625;
+inline constexpr double playerFlightSpeedMetersPerSecond = 12.0;
 inline constexpr double maximumFlightSpeedMetersPerSecond = 1'048'576;
 
 // Tangent vector and radial fraction in the frame after turning, before the speed cap.

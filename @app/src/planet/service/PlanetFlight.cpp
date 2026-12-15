@@ -39,6 +39,7 @@ PlanetControl::Result PlanetControl::enterFlight(FlightAim aim) {
         initial->horizon = *horizon;
         // Keep the V4 player's slight downward gaze without moving the eye toward the surface.
         initial->pitchRadians = -0.035;
+        initial->speedMetersPerSecond = engine::camera::playerFlightSpeedMetersPerSecond;
     }
     const double turn = aim == FlightAim::horizon && playPending_ ? std::numbers::pi / 3 : 0;
     const auto start = engine::voxelView::moveFlight(*initial, *status.snapshot, {.turnRightRadians = turn}, nullptr);
