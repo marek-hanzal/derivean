@@ -7,6 +7,7 @@
 #include "voxel-render/fn/FlightPass.hpp"
 #include "voxel-render/fn/MakeVoxelLighting.hpp"
 #include "voxel-render/fn/ResolveFlightCoverage.hpp"
+#include "voxel-render/fn/VoxelPipeline.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 
@@ -201,13 +202,25 @@ bool recordFlightDraw(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* co
         SDL_BindGPUFragmentSamplers(depthPass, 0, &first, 1);
         const std::array dimensions{1.f / widthPixels, 1.f / heightPixels, 0.f, 0.f};
         SDL_PushGPUFragmentUniformData(commands, 0, dimensions.data(), sizeof(dimensions));
-        const bool recorded = drawRegions(commands, depthPass, view, terrain, resources.flight());
+        const bool recorded = drawRegions(commands, depthPass, view, terrain, resources.flight()) &&
+                              recordFlightVoxels(graphics, commands, depthPass, FlightVoxelPass::boundary, widthPixels,
+                                                 heightPixels, view, terrain, lighting);
         SDL_EndGPURenderPass(depthPass);
         if (!recorded) {
             return false;
         }
+        auto* nativePass = beginOpaquePass(commands, image, resources.flight().nativeDepth(), DepthOrder::nearAtOne);
+        if (!nativePass) {
+            return false;
+        }
+        setOpaqueViewport(nativePass, *viewport);
+        const bool composited = recordFlightVoxels(graphics, commands, nativePass, FlightVoxelPass::composite,
+                                                   widthPixels, heightPixels, view, terrain, lighting);
+        SDL_EndGPURenderPass(nativePass);
+        if (!composited) {
+            return false;
+        }
     }
-    return compositeFlightVoxels(graphics, commands, image, widthPixels, heightPixels, view, terrain, lighting) &&
-           drawCoverage(graphics, commands, image, terrain, *light);
+    return drawCoverage(graphics, commands, image, terrain, *light);
 }
 } // namespace derivean::render

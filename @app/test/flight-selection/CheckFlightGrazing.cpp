@@ -2,8 +2,10 @@
 #include "camera/fn/FlightProjection.hpp"
 #include "planet/fn/LocalTerrainInterface.hpp"
 #include "planet/fn/LocalTerrainRay.hpp"
+#include "voxel-collision/service/CollisionSnapshot.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
 #include "voxel-stream/schema/Frame.hpp"
+#include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <cmath>
 #include <cstdio>
 #include <format>
@@ -119,6 +121,56 @@ void checkPath(Path path, bool foreground, double nearZ, std::initializer_list<d
     }
 }
 
+void checkOppositeWall() {
+    // Match FlightCandidate::checkOppositeWall. Both directions encounter the same +Z step
+    // of one physical point. Only the ray entering through its sloped face can see the step.
+    using world::Vector3Double;
+    const world::MaterialVolume support{{Vector3Double{-2.734375, -25, 9.375}, Vector3Double{-2.734375, 25, 9.375},
+                                         Vector3Double{1.75, 0, -6}, Vector3Double{-2.734375, 0, -20}}};
+    const auto snapshot = snapshotFor({engine::test::voxelControl::uniformMatter(support, 0)}, 1);
+    constexpr SDL_Rect screen{0, 0, 1089, 725};
+    LocalTerrainControl terrain;
+    terrain.enter({{0, 0, 1}, {0, 0, 1}, {}}, screen, true).value();
+    for (const bool slope : {true, false}) {
+        const Vector3Double eye =
+            slope ? Vector3Double{0.425, 0.0625, 0.05} : Vector3Double{-2.753125, 0.0625, 1.83359375};
+        const engine::camera::FlightState pose{eye, {0, slope ? 1. : -1., 0}, {0, 0, 1}, -std::asin(0.6), 1};
+        const auto frame = submit(terrain, snapshot, screen, pose);
+        const auto ray = checked(engine::camera::pixelRay(*frame->flight, 544, 362));
+        const auto result = readLocalTerrainRay(*frame, ray);
+        require(result.matter && result.matter->crossings.size() == 2 && result.collision.contact,
+                "Missing S01 or raw Jolt contact for the opposing faces");
+        const auto& first = result.matter->crossings.front();
+        const auto& exit = result.matter->crossings.back();
+        const auto end = world::addVectors(ray.originMeters, world::scaleVector(ray.direction, slope ? 0.64 : 3.65));
+        const auto step = frame->terrain->collision->castRay(
+            ray.originMeters, end, engine::voxelCollision::CollisionSurface::matterBoundary, [](const auto& candidate) {
+                return candidate.face == engine::voxelGrid::VoxelFace::positiveZ;
+            });
+        require(step.contact.has_value(), "Missing the +Z step");
+        const auto& wall = *step.contact;
+        std::printf("slope %d S01 %.9g..%.9g m, raw %.9g m, +Z step %.9g m, selected %.9g m\n", slope,
+                    first.distanceMeters, exit.distanceMeters, result.collision.contact->distanceMeters,
+                    wall.distanceMeters, result.selection.contact ? result.selection.contact->distanceMeters : 0.);
+        std::fflush(stdout);
+        compare(result.collision.contact->distanceMeters, slope ? 0.484375 : 3.42578125, "unfiltered Jolt (m)", 1e-6);
+        require(first.point == 0 && exit.point == 0 && first.entering && !exit.entering &&
+                    wall.face == engine::voxelGrid::VoxelFace::positiveZ &&
+                    wall.voxel == engine::voxelGrid::VoxelIndex{0, 0, -3} &&
+                    ownsFlightInterface(*frame->flightTerrain, ray, wall, first),
+                "Both steps must match the same physical volume and polarity");
+        compare(wall.distanceMeters, slope ? 0.484375 : 3.45703125, "same-owner wall (m)", 1e-6);
+        if (!slope) {
+            compare(first.distanceMeters, 0.0078125, "clipped voxel entry (m)", 1e-10);
+        }
+        const auto response = readScreen(*frame, 0.5, 0.5);
+        require(response.at("matter").at("status") == "hit" && response.at("collision").at("status") == "hit" &&
+                    (response.at("selection").at("status") == "hit") == slope &&
+                    result.selection.contact.has_value() == slope && terrain.pick(frame, ray).has_value() == slope,
+                "The opposite wall of the same volume disagrees with the submitted first plane");
+    }
+}
+
 void checkDelayedEntry() {
     // At a shallow angle a 62 mm offset crosses more than a voxel diagonal along the ray.
     ControlPoints points;
@@ -157,6 +209,8 @@ void checkDelayedEntry() {
 } // namespace
 
 void checkFlightGrazing() {
+    checkFlightCrossing();
+    checkOppositeWall();
     checkDelayedEntry();
     checkPath(Path::lateral, false, 0.020, {}, 0.105);
     checkPath(Path::lateral, true, 0.020, {0.030}, 0.105);

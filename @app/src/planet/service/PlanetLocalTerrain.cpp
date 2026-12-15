@@ -7,7 +7,15 @@
 namespace derivean::application {
 namespace {
 namespace localView = engine::voxelView;
+
+LocalTerrainControl::Frame completedFrame(const LocalTerrainControl& terrain, const PlanetControl::Frame& prepared) {
+    auto local = terrain.frame();
+    if (local && prepared && prepared->localTerrain && prepared->localTerrain->fullFlight == local) {
+        return prepared->localTerrain;
+    }
+    return local;
 }
+} // namespace
 
 PlanetControl::Result PlanetControl::enterLocalTerrain(std::optional<world::Vector3Double> positionMeters) {
     if (mapActive()) {
@@ -113,7 +121,14 @@ PlanetControl::Result PlanetControl::setLocalTerrainDaylight(bool daylight) {
 }
 
 PlanetControl::Result PlanetControl::pickLocalTerrain(double horizontal, double vertical) {
-    return pickLocalTerrainFrame(localTerrain(), horizontal, vertical);
+    const auto frame = mapActive() ? nullptr : completedFrame(localTerrain_, prepared_);
+    auto picked = pickLocalTerrainFrame(frame, horizontal, vertical);
+    // A headless selection updates the CPU frame even if it matches the last screenshot.
+    // There may never be another submission to retire a desktop inspector update.
+    if (frame && presented() && frame == presented()->localTerrain) {
+        localTerrain_.discardFlightPick();
+    }
+    return picked;
 }
 
 PlanetControl::Result PlanetControl::pickLocalTerrainFrame(const std::shared_ptr<const LocalTerrainFrame>& frame,
@@ -137,7 +152,13 @@ PlanetControl::Result PlanetControl::pickLocalTerrainRay(const std::shared_ptr<c
     if (!ray) {
         return std::unexpected(ray.error());
     }
-    auto picked = localTerrain_.pick(frame, *ray);
+    const auto* image = presented();
+    const auto previous = localTerrain_.pendingFlightPick();
+    auto picked = localTerrain_.pick(frame, *ray, image ? image->localTerrain.get() : nullptr);
+    // A replacement click supersedes a queued inspector redraw, never a prepared move.
+    if (previous && previous != localTerrain_.pendingFlightPick() && prepared_ && prepared_->localTerrain == previous) {
+        prepared_.reset();
+    }
     pumpLocalTerrain();
     return picked;
 }
@@ -152,16 +173,18 @@ void PlanetControl::pumpLocalTerrain() {
 
 void PlanetControl::updateLocalTerrain(const std::shared_ptr<const engine::planetRun::Snapshot>& snapshot) {
     if (snapshot && localTerrainActive()) {
-        localTerrain_.update(snapshot, viewport(), flight_);
+        const auto* displayed = presented();
+        localTerrain_.update(snapshot, viewport(), flight_, displayed ? displayed->localTerrain : nullptr);
     } else {
         localTerrain_.finishAppearance();
     }
 }
 
 std::shared_ptr<const LocalTerrainFrame> PlanetControl::localTerrain() const {
-    auto local = mapActive() ? nullptr : localTerrain_.frame();
-    if (local && prepared_ && prepared_->localTerrain && prepared_->localTerrain->fullFlight == local) {
-        return prepared_->localTerrain;
+    auto local = mapActive() ? nullptr : completedFrame(localTerrain_, prepared_);
+    const auto& picked = localTerrain_.pendingFlightPick();
+    if (local && picked && presented() && local->terrain != picked->terrain) {
+        return picked;
     }
     return local;
 }

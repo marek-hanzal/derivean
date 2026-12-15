@@ -30,9 +30,19 @@ class LocalTerrainControl final {
     [[nodiscard]] Result changeCamera(const engine::voxelView::View& camera, SDL_Rect viewport);
     [[nodiscard]] Result restoreFlight(const Frame& submitted);
     void setDaylight(bool daylight);
-    [[nodiscard]] Result pick(const Frame& frame, const engine::voxelView::Ray& ray);
+    [[nodiscard]] Result pick(const Frame& frame, const engine::voxelView::Ray& ray,
+                              const LocalTerrainFrame* presented = nullptr);
+
+    [[nodiscard]] const Frame& pendingFlightPick() const {
+        return pendingFlightPick_;
+    }
+
+    void discardFlightPick() {
+        pendingFlightPick_.reset();
+    }
+
     void update(const Snapshot& snapshot, SDL_Rect viewport,
-                const std::optional<engine::camera::FlightState>& flight = std::nullopt);
+                const std::optional<engine::camera::FlightState>& flight = std::nullopt, const Frame& submitted = {});
     void finishAppearance();
     void leave();
     void reset();
@@ -47,7 +57,7 @@ class LocalTerrainControl final {
     [[nodiscard]] engine::camera::FlightView presentedFlight();
     using Regions = std::vector<engine::voxelStream::RegionCoordinate>;
     [[nodiscard]] Result changeFlight(const Snapshot& snapshot, SDL_Rect viewport,
-                                      const engine::camera::FlightState& flight);
+                                      const engine::camera::FlightState& flight, const Frame& submitted);
     void observeRequest();
     void startAppearance();
     void clearRequest();
@@ -82,6 +92,7 @@ class LocalTerrainControl final {
     engine::voxelStream::RegionStream::FrameHandle complete_;
     LocalTerrainAppearance completeAppearance_{};
     Frame frame_;
+    Frame pendingFlightPick_;
     engine::voxelStream::RegionStream::FrameHandle appearanceSource_;
     std::future<std::expected<LocalTerrainAppearance, std::string>> preparingAppearance_;
     std::optional<engine::voxelCollision::CollisionContact> selection_;
