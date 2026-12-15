@@ -40,15 +40,18 @@ bool VoxelBuffers::update(SDL_GPUDevice* device, const std::shared_ptr<const Vox
     if (!terrain->faces.empty() && !terrain->pageFaces.empty()) {
         return SDL_SetError("Repeated native face storage in flight buffer");
     }
-    if (!device || !terrain->materialTextureHeight || terrain->materialTextureHeight > VoxelTextureMaximumHeight) {
+    if (!device || !terrain->materialTextureWidth || terrain->materialTextureWidth > VoxelTextureWidth ||
+        !terrain->materialTextureHeight || terrain->materialTextureHeight > VoxelTextureMaximumHeight ||
+        terrain->materialTexels.size() !=
+            terrain->materialTextureWidth * terrain->materialTextureHeight * ChannelsPerVoxelTexel) {
         return SDL_SetError("Native voxel terrain requires a GPU device and a complete material atlas");
     }
 
     owner = device;
     faceBuffer = device::uploadVertexBuffer(device, faceStorage(*terrain));
     if (faceBuffer) {
-        materialTexture = device::uploadFourChannelFloatTexture(device, terrain->materialTexels, VoxelTextureWidth,
-                                                                terrain->materialTextureHeight);
+        materialTexture = device::uploadFourChannelFloatTexture(
+            device, terrain->materialTexels, terrain->materialTextureWidth, terrain->materialTextureHeight);
     }
     if (materialTexture) {
         SDL_GPUSamplerCreateInfo sampler{};

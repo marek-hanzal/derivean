@@ -2,6 +2,7 @@
 #include "PageAllocationCounter.hpp"
 #include "TerrainControls.hpp"
 #include "terrain-surface/fn/SurfacePage.hpp"
+#include "terrain-surface/fn/SurfaceVolumePoint.hpp"
 #include "voxel-grid/fn/VoxelBoxLayout.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
 #include <algorithm>
@@ -27,7 +28,9 @@ std::size_t compareNative(const SurfaceTile& tile) {
     require(tile.geometry &&
                 tile.storageBytes == sizeof(SurfaceTile) + sizeof(terrainDetail::SurfaceGeometry) +
                                          tile.geometry->cells.capacity() * sizeof(terrainDetail::SurfaceCell) +
-                                         tile.geometry->exposures.capacity() * sizeof(voxelGrid::ExposedContribution),
+                                         tile.geometry->exposures.capacity() * sizeof(voxelGrid::ExposedContribution) +
+                                         tile.geometry->connectedPoints.capacity() * sizeof(std::uint16_t) +
+                                         tile.geometry->connectedOffsets.capacity() * sizeof(std::uint32_t),
             "missing surface geometry or incorrect allocation accounting");
     PageAllocationCounter counter;
     std::size_t reservedBytes = 0;
@@ -53,7 +56,15 @@ std::size_t compareNative(const SurfaceTile& tile) {
         visited[slot] = true;
         const auto volumes = voxelGrid::volumeContributions(*reference, *voxel);
         const auto owner = volumes.size() == 1 ? volumes.front().point + 1 : 0;
-        require(owner == cell.volumePointPlusOne, "tile reported a different occupied source than S09b");
+        const auto connected = terrainDetail::surfaceVolumePoints(*tile.geometry, cell);
+        if (connected.empty()) {
+            require(owner == cell.volumePointPlusOne, "tile reported a different occupied source than S09b");
+        } else {
+            require(connected.size() > 1 && std::ranges::is_sorted(connected) &&
+                        std::ranges::is_permutation(connected, volumes, {}, std::identity{},
+                                                    &world::VolumeContribution::point),
+                    "local exception lost or added physical sources");
+        }
         const auto expected = voxelGrid::exposedContributions(*reference, *voxel);
         const auto actual = std::span(tile.geometry->exposures).subspan(cell.firstExposure, cell.exposureCount);
         require(expected.size() == actual.size() && !actual.empty(), "missing material contributions");
@@ -71,6 +82,20 @@ std::size_t compareNative(const SurfaceTile& tile) {
     require(static_cast<std::size_t>(count) == tile.geometry->cells.size() && faces == tile.faceCount,
             "missing exposed cells");
     return faces;
+}
+
+void checkConnectedBox() {
+    ControlPoints points;
+    addBox(points, {}, {0.125, 0.125, 0.125});
+    const auto coverage = checked(terrainDetail::buildCoverage(makeSource(points, 1)));
+    const auto tile = checked(terrainDetail::buildSurfaceTile(coverage, {}));
+    const auto& geometry = *tile.geometry;
+    require(geometry.cells.size() == 1 && tile.faceCount == 6, "one native voxel must have six walls");
+    const auto connected = terrainDetail::surfaceVolumePoints(geometry, geometry.cells.front());
+    require(std::ranges::equal(connected, std::array{0, 1, 2, 3, 4, 5}) &&
+                terrainDetail::surfaceExtraChannels(geometry) == 7 && geometry.connectedOffsets.size() == 1,
+            "six face-connected tetrahedra lost the shared cell witness");
+    require(compareNative(tile) == 6, "witness changed the material choice or native geometry");
 }
 
 void checkIndirectOwner(bool touching) {
@@ -104,6 +129,7 @@ void checkIndirectOwner(bool touching) {
 void checkSurfaceTile() {
     checkSurfacePage();
     checkPageAdmission();
+    checkConnectedBox();
     checkIndirectOwner(true);
     checkIndirectOwner(false);
     constexpr std::array origins{Vector3Double{}, Vector3Double{-6371000, 0, 20}, Vector3Double{0, 6371000, -24}};

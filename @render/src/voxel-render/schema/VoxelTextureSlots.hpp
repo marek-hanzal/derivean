@@ -4,9 +4,10 @@
 #include <vector>
 
 namespace derivean::render {
-// Only a flight atlas carries a source ordinal for each slot.
+// Flight slots carry a single ordinal or a reference to connected local volume points.
 struct VoxelTextureSlots {
     std::unordered_multimap<std::uint64_t, std::uint32_t> byTexture;
-    std::vector<std::uint32_t> owners;
+    std::vector<std::int32_t> owners;
+    std::vector<std::uint16_t> connected;
 };
 } // namespace derivean::render

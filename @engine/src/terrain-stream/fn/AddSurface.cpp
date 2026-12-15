@@ -22,27 +22,33 @@ std::uint32_t memberBit(VoxelIndex origin, VoxelIndex lower) {
 void changePage(SurfaceSet& plan, SurfacePageUsage& page, const terrainDetail::SurfaceTile& tile, std::uint32_t member,
                 bool remove) {
     plan.faceBytes -= page.faces * surfaceFaceStrideBytes(page.textureBound);
-    plan.atlasBytes -= surfaceAtlasBytes(page.textureBound);
+    plan.atlasBytes -= surfaceAtlasBytes(page.textureBound, page.extraChannels);
     const auto bound = surfaceTextureBound(*tile.geometry);
+    const auto extra = terrainDetail::surfaceExtraChannels(*tile.geometry);
     if (remove) {
         page.members &= ~member;
         page.faces -= tile.faceCount;
         page.textureBound -= bound;
+        page.extraChannels -= extra;
         plan.storageBytes -= tile.storageBytes;
         plan.faceCount -= tile.faceCount;
     } else {
         page.members |= member;
         page.faces += tile.faceCount;
         page.textureBound += bound;
+        page.extraChannels += extra;
         plan.storageBytes += tile.storageBytes;
         plan.faceCount += tile.faceCount;
     }
     plan.faceBytes += page.faces * surfaceFaceStrideBytes(page.textureBound);
-    plan.atlasBytes += surfaceAtlasBytes(page.textureBound);
+    plan.atlasBytes += surfaceAtlasBytes(page.textureBound, page.extraChannels);
 }
 
-bool fits(const SurfaceSet& plan, std::size_t count) {
-    return count <= maximumSurfaceTiles && plan.storageBytes <= maximumSurfaceBytes &&
+bool fits(const SurfaceSet& plan, const SurfacePageUsage& incoming, std::size_t count) {
+    // All other pages either keep their old rows or lose members.
+    return terrainDetail::surfaceAtlasHeight(incoming.textureBound, incoming.extraChannels) <=
+               terrainDetail::maximumSurfaceAtlasHeight &&
+           count <= maximumSurfaceTiles && plan.storageBytes <= maximumSurfaceBytes &&
            plan.faceBytes <= maximumSurfaceFaceBytes && plan.atlasBytes <= maximumSurfacePageBytes - plan.faceBytes;
 }
 } // namespace
@@ -70,7 +76,7 @@ bool addSurface(SurfaceSet& set, SurfaceSet::Tile tile, std::size_t preferredHit
     plan.atlasBytes = set.atlasBytes;
     changePage(plan, incoming, *tile, member, false);
     auto retained = set.reusedCount;
-    while (!fits(plan, set.tiles.size() - (set.reusedCount - retained) + 1)) {
+    while (!fits(plan, incoming, set.tiles.size() - (set.reusedCount - retained) + 1)) {
         set.budgetExceeded = true;
         if (retained <= preferredHits) {
             return false;

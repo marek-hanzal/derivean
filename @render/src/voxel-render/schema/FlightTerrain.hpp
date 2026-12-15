@@ -12,9 +12,12 @@ struct Geometry;
 }
 
 namespace derivean::render {
+struct FlightInterfaces;
+
 struct FlightTerrain {
     engine::planetRun::Revision revision;
     std::vector<std::shared_ptr<const FlightRegion>> regions;
+    std::shared_ptr<const FlightInterfaces> interfaces;
     std::shared_ptr<const VoxelTerrain> native;
     std::vector<FlightPage> pages;
     std::weak_ptr<const engine::planetRun::MaterialColumn> nativeMaterial;

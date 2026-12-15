@@ -40,12 +40,28 @@ static_assert(surfacePageEdgeVoxels == 64);
     return pageTextureBound <= maximumSurfacePageTextures ? sizeof(std::uint32_t) : 16;
 }
 
-// A 512-wide RGBA32F row holds 2048 channels. Each slot needs eight optical
-// channels and one independent source point. Round only after summing the page.
-[[nodiscard]] constexpr std::size_t surfaceAtlasBytes(std::size_t pageTextureBound) {
-    constexpr std::size_t channelsPerRow = 2048;
-    const auto rows = (pageTextureBound * 9 + channelsPerRow - 1) / channelsPerRow;
-    return rows * channelsPerRow * sizeof(float);
+[[nodiscard]] inline std::size_t surfaceExtraChannels(const SurfaceGeometry& geometry) {
+    return geometry.connectedPoints.size();
+}
+
+// Eight optical channels and the volume reference occupy nine floats per slot.
+// Exception records add their count and point list before the last row is rounded.
+// Even the narrow RGBA32F row spans 4096 bytes.
+inline constexpr std::size_t surfaceChannelsPerSlot = 9;
+inline constexpr std::size_t maximumSurfaceAtlasHeight = 2048;
+
+[[nodiscard]] constexpr std::uint32_t surfaceAtlasWidth(std::size_t slots, std::size_t extraChannels = 0) {
+    return slots * surfaceChannelsPerSlot + extraChannels <= 1024 ? 256U : 512U;
+}
+
+[[nodiscard]] constexpr std::uint32_t surfaceAtlasHeight(std::size_t slots, std::size_t extraChannels = 0) {
+    const auto channelsPerRow = 4 * surfaceAtlasWidth(slots, extraChannels);
+    const auto channels = slots * surfaceChannelsPerSlot + extraChannels;
+    return static_cast<std::uint32_t>((channels + channelsPerRow - 1) / channelsPerRow);
+}
+
+[[nodiscard]] constexpr std::size_t surfaceAtlasBytes(std::size_t slots, std::size_t extraChannels = 0) {
+    return 4 * sizeof(float) * surfaceAtlasWidth(slots, extraChannels) * surfaceAtlasHeight(slots, extraChannels);
 }
 
 // Low to high bits: three unsigned 6-bit cell offsets, the S09b face ordinal

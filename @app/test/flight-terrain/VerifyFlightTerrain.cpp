@@ -1,5 +1,6 @@
 #include "GpuContractTests.hpp"
 #include "flight-terrain/FlightControls.hpp"
+#include "flight-terrain/FlightSubpixel.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include "voxel-collision/service/AcquireJoltLibrary.hpp"
 #include "voxel-collision/service/CollisionSnapshot.hpp"
@@ -158,9 +159,11 @@ void depthOrder(GraphicsDevice& graphics) {
 bool verifyFlightTerrain(render::device::GraphicsDevice& graphics) {
     bool passed = true;
     for (auto check : {flightTerrain::nativeSeam, flightTerrain::depthOrder, flightTerrain::nearWideInterface,
-                       flightTerrain::checkSurfaceTiles, flightTerrain::checkPageCorner, flightTerrain::checkForeground,
-                       flightTerrain::checkDiagonal, flightTerrain::checkOptics, flightTerrain::checkTransfers,
-                       flightTerrain::checkMotion, flightTerrain::checkPlanet}) {
+                       flightTerrain::checkSurfaceTiles, flightTerrain::checkPageCorner,
+                       flightTerrain::checkFlightSources, flightTerrain::checkForeground, flightTerrain::checkDiagonal,
+                       flightTerrain::checkGrazing, flightTerrain::checkInsideSlope, flightTerrain::checkOutsideSlope,
+                       flightTerrain::checkConnected, flightTerrain::checkOptics, flightTerrain::checkTransfers,
+                       flightTerrain::checkMotion, flightTerrain::checkPlanet, flightTerrain::checkSubpixel}) {
         try {
             check(graphics);
         } catch (const std::exception& failure) {

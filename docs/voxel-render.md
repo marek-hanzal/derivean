@@ -150,8 +150,8 @@ basis projection, clipping and rasterization.
 Each visible exterior region supplies true 3D triangles, with outward
 normals and a point binding into the matching S04 column. The material of
 one point uses the same component ranking as a single exposed voxel patch.
-An instance takes 80 bytes including its three regional corners and two
-material texels. The camera translation subtracts the working origin in
+An instance takes 84 bytes including its three regional corners, outward
+normal, two material texels and the source point ordinal. The camera translation subtracts the working origin in
 binary64. On a large interface close to the eye, even the regional
 coordinates can lose a visible feature before that translation.
 
@@ -175,10 +175,12 @@ when the coverage builder retained its identity, including geometry, point
 bindings and optical inputs. Clipped buffers also depend on eye, basis,
 frustum and viewport. A change to light alone only affects uniforms.
 The resident payload limit is 256 MiB and the exterior has at most 16384
-region buffers. The optional second-crossing and native D32 attachments and the
-native payload count against this limit. Together these two extra attachments
-consume eight bytes per drawable pixel (10,368,000 bytes at 1440 × 900,
-59,940,864 bytes at 3456 × 2168). Release both when no native faces remain.
+region buffers. The native payload and all three optional attachments
+count against this limit. The second crossing and native draw each use
+D32. The first crossing also writes its signed source index to R32_FLOAT.
+The three attachments together consume 12 bytes per drawable pixel
+(15,552,000 bytes at 1440 × 900, 89,911,296 bytes at 3456 × 2168).
+Release all three when no native faces remain.
 The device's existing primary D32, transfer staging
 and driver allocations are additional. During replacement, old and new
 sets can coexist and SDL may defer resource release until queued draws
@@ -188,10 +190,17 @@ finish. An error stops submission of the replacement as a complete frame.
 
 Draw the complete selected exterior first, including internal passages and
 disconnected volumes. Preserve its nearest depth. With native detail present,
-rasterize the same two-sided triangles again. [FlightBoundary](../@render/shader/voxel-render/FlightBoundary.frag.slang)
-discards every fragment at or in front of that first D32 sample. The nearest
-remaining depth is the next crossing, which can be the exit of a thin
-sheet or an entry into another volume when the eye starts inside matter.
+[FlightInterface](../@render/shader/voxel-render/FlightInterface.frag.slang)
+writes one plus the point ordinal, positive for entry and negative for exit.
+This integer is exact through the maximum 16,384 points. Zero is reserved
+for an uncovered pixel. The sign follows the dot product between the
+outward normal and the vector from eye to fragment, independent of the
+backend's screen winding. Rasterize the same two-sided triangles again.
+[FlightBoundary](../@render/shader/voxel-render/FlightBoundary.frag.slang)
+discards fragments with the first crossing's direction. The nearest
+opposite crossing can be the exit of a thin sheet or an entry into another
+volume when the eye starts inside matter. This avoids mistaking a rounded
+depth from the same triangle for another layer.
 
 Native faces use a third reversed D32 for their own ordering. Given
 increasing distances from the near plane, a native hit must satisfy both
@@ -215,9 +224,24 @@ extends an edge, caps a hole or advances a time sample.
 The [page builder](../@render/src/voxel-render/fn/PrepareFlightPages.cpp)
 packs up to eight 4 m display tiles into one 8 m cube with its own local
 origin. Negative indices use floor division. Each cube can hold at most
-64³ distinct exposed cells and fits the 512 × 2048 two-texel atlas even
-with a different material on every cell. Each nonempty page consumes
-16 bytes per face and one 8192-byte row per started group of 256 materials.
+64³ distinct exposed cells. Each cell has one material. Its slot stores
+two optical RGBA32F texels and a separate word for physical provenance.
+The words grow backwards from the last atlas channel. A slot may be shared
+only if both optics and provenance agree. Even one slot per cell fits the
+512 × 2048 atlas. Each page uses `8192 × ceil(9 × slots / 2048)` bytes for
+the atlas, including its last partly occupied row.
+
+The [admission bound](../@engine/src/terrain-surface/fn/SurfacePage.hpp)
+sums the conservative number of slots across all tiles before choosing
+the entire page's stride. At most 2048 slots allow a four-byte face with
+three unsigned six-bit voxel offsets, a three-bit face ordinal and an
+eleven-bit slot, in that order from the least significant bit. Larger
+bounds use the full sixteen-byte representation. A tile sharing a single
+exposure must also share one geometric owner to count as a single slot.
+[FlightPacking](../@app/test/flight-terrain/FlightPacking.cpp) verifies
+the same drawn pixels after explicit expansion, including native
+exclusions. At six faces per source with identical optical inputs and
+distinct owners, 2048 slots cost 122,880 bytes and 2049 cost 278,624 bytes.
 The stream can omit unavailable tiles. Coverage still comes from the
 same committed exterior.
 

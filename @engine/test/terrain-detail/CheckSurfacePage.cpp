@@ -27,6 +27,14 @@ bool matches(std::uint32_t word, VoxelIndex page, VoxelIndex index, VoxelFace fa
 } // namespace
 
 void checkSurfacePage() {
+    using terrainDetail::surfaceAtlasBytes;
+    using terrainDetail::surfaceAtlasHeight;
+    using terrainDetail::surfaceAtlasWidth;
+    require(surfaceAtlasBytes(0) == 0 && surfaceAtlasWidth(113, 7) == 256 && surfaceAtlasHeight(113, 7) == 1 &&
+                surfaceAtlasBytes(113, 7) == 4096 && surfaceAtlasWidth(113, 8) == 512 &&
+                surfaceAtlasBytes(113, 8) == 8192 && surfaceAtlasBytes(2048, 3) == 81920 &&
+                surfaceAtlasHeight(2049) == 10,
+            "incorrect atlas dimensions");
     using terrainDetail::surfaceVolumePointPlusOne;
     using voxelGrid::uniqueVolumePoint;
     constexpr std::array volumes{world::VolumeContribution{0, 0, 0}, world::VolumeContribution{16383, 0.001, 1},
@@ -48,6 +56,22 @@ void checkSurfacePage() {
     geometry.exposures.push_back({0, 1});
     require(terrainDetail::canShareSurfaceSlot(geometry), "one valid owner needs only one slot");
     const auto single = terrainDetail::surfaceTextureBound(geometry);
+    geometry.connectedOffsets = {0, 3};
+    geometry.connectedPoints = {2, 0, 16383, 3, 5, 6, 8};
+    auto& exception = geometry.cells.back();
+    exception.volumePointPlusOne = terrainDetail::surfacePointListBit;
+    require(terrainDetail::surfaceExtraChannels(geometry) == 7 &&
+                std::ranges::equal(terrainDetail::surfaceVolumePoints(geometry, exception), std::array{0, 16383}) &&
+                terrainDetail::surfaceVolumePoints(geometry, geometry.cells.front()).empty() &&
+                !terrainDetail::canShareSurfaceSlot(geometry),
+            "exception lost its endpoints or shared a singleton slot");
+    ++exception.volumePointPlusOne;
+    require(std::ranges::equal(terrainDetail::surfaceVolumePoints(geometry, exception), std::array{5, 6, 8}),
+            "exception address did not resolve its own list");
+    geometry.connectedPoints.pop_back();
+    require(terrainDetail::surfaceVolumePoints(geometry, exception).empty(), "out-of-range exception produced points");
+    geometry.connectedPoints.clear();
+    geometry.connectedOffsets.clear();
     geometry.cells.back().volumePointPlusOne = 0;
     require(terrainDetail::surfaceTextureBound(geometry) > 1, "shared appearance hid a mixed volume sentinel");
     for (std::size_t index = 0; index < geometry.cells.size(); ++index) {

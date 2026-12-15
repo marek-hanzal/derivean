@@ -8,7 +8,7 @@ struct FlightTriangle {
     [[vk::location(3)]] float3 outward : TEXCOORD3;
     [[vk::location(4)]] float4 reflectanceAndRoughness : TEXCOORD4;
     [[vk::location(5)]] float4 emissionAndGloss : TEXCOORD5;
-    [[vk::location(6)]] uint sourcePoint : TEXCOORD6;
+    [[vk::location(6)]] uint sourcePair : TEXCOORD6;
 };
 
 [shader("vertex")]
@@ -20,6 +20,6 @@ FlightSurfaceVaryings vertexMain(FlightTriangle triangle, uint corner : SV_Verte
     output.outward = triangle.outward;
     output.reflectanceAndRoughness = triangle.reflectanceAndRoughness;
     output.emissionAndGloss = triangle.emissionAndGloss;
-    output.sourcePoint = triangle.sourcePoint;
+    output.sourcePair = triangle.sourcePair;
     return output;
 }

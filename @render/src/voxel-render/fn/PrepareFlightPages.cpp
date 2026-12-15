@@ -1,5 +1,6 @@
 #include "voxel-render/fn/PrepareFlightPages.hpp"
 #include "terrain-surface/fn/SurfacePage.hpp"
+#include "terrain-surface/fn/SurfaceVolumePoint.hpp"
 #include "voxel-grid/fn/VoxelBoxLayout.hpp"
 #include "voxel-material/fn/SelectVoxelMaterial.hpp"
 #include "voxel-render/fn/VoxelAtlas.hpp"
@@ -57,8 +58,10 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> pack(const Fligh
     output->origin = page.origin;
     std::size_t count = 0;
     std::size_t textureBound = 0;
+    std::size_t extraChannels = 0;
     for (const auto& tile : page.tiles) {
         count += tile->faceCount;
+        extraChannels += engine::terrainDetail::surfaceExtraChannels(*tile->geometry);
         textureBound += engine::terrainDetail::surfaceTextureBound(*tile->geometry);
     }
     const bool packed = engine::terrainDetail::surfaceFaceStrideBytes(textureBound) == sizeof(std::uint32_t);
@@ -103,7 +106,11 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> pack(const Fligh
                 if (!*material || !validTexture((**material).texture)) {
                     return std::unexpected("Invalid material in a flight surface tile");
                 }
-                slot = assignTexture(*output, slots, **material, cell.volumePointPlusOne);
+                const auto connected = engine::terrainDetail::surfaceVolumePoints(*tile->geometry, cell);
+                if (cell.volumePointPlusOne >= engine::terrainDetail::surfacePointListBit && connected.size() < 2) {
+                    return std::unexpected("Incomplete flight page volume witness");
+                }
+                slot = assignTexture(*output, slots, **material, cell.volumePointPlusOne, connected);
                 if (!slot) {
                     return std::unexpected("Flight page exceeded material atlas capacity");
                 }
@@ -126,8 +133,13 @@ std::expected<std::shared_ptr<const VoxelTerrain>, std::string> pack(const Fligh
             }
         }
     }
+    output->materialTextureWidth =
+        engine::terrainDetail::surfaceAtlasWidth(slots.owners.size(), slots.connected.size());
     finishAtlas(*output, slots);
-    if (output->materialTexels.size() * sizeof(float) > engine::terrainDetail::surfaceAtlasBytes(textureBound)) {
+    if (output->materialTextureHeight !=
+            engine::terrainDetail::surfaceAtlasHeight(slots.owners.size(), slots.connected.size()) ||
+        output->materialTexels.size() * sizeof(float) >
+            engine::terrainDetail::surfaceAtlasBytes(textureBound, extraChannels)) {
         return std::unexpected("A flight atlas exceeded the selected page allocation");
     }
     return output;
