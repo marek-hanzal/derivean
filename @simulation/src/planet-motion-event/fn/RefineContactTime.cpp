@@ -159,12 +159,14 @@ std::unexpected<MotionError> refineContactTime(const MotionStage& start, std::ui
             }
             break;
         }
-        const auto middle = predictMiddle(start, revision, seconds, *half, material, cancellation);
+        auto middle = predictMiddle(start, revision, seconds, *half, material, cancellation);
         if (!middle) {
-            if (!canShorten(middle.error()) || cancellation.stop_requested()) {
-                return std::unexpected(middle.error());
+            // Keep the material owner and physical time of this probe, including on a shorter retry.
+            auto error = std::move(middle.error());
+            if (canShorten(error) && !cancellation.stop_requested()) {
+                error.retrySeconds = 0.5 * seconds;
             }
-            break;
+            return std::unexpected(std::move(error));
         }
         auto kick = pressureKick(start, *middle, seconds, finalVelocities, averageVelocities, work, cancellation);
         if (!kick) {

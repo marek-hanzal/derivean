@@ -69,9 +69,7 @@ std::expected<MotionStepTrial, MotionError> moveFromBoundary(const MotionStage& 
                                                              const Volumes& predictor) {
     const auto predicted = predictMiddle(start, revision, durationSeconds, predictor, material, cancellation);
     if (!predicted) {
-        auto error = predicted.error();
-        error.elapsedSeconds = 0.5 * durationSeconds;
-        return rejectTrial(std::move(error), durationSeconds);
+        return rejectTrial(predicted.error(), durationSeconds);
     }
     const auto& middle = *predicted;
     const auto [middleLimit, middlePoint] = stableDuration(middle);
