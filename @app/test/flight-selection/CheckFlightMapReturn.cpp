@@ -33,6 +33,13 @@ void checkFlightMapArrival() {
                 "Preparation installed an unsubmitted map target");
         return candidate;
     };
+    const auto interrupted = prepare();
+    planet.setSection(0).value();
+    require(planet.mapActive() && planet.view().section && !planet.surfaceFlight()->source &&
+                !planet.publish(interrupted),
+            "Opening a section left the old globe destination active");
+    planet.setView(map->view).value();
+
     const auto replaced = prepare();
     const auto arrival = prepare();
     require(!planet.publish(replaced) &&
