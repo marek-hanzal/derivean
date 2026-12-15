@@ -1,13 +1,14 @@
 # Contact resolution on macOS arm64
 
+## Sliding with a common rotation
+
 Use the [unit pair and material states](motion-contact-sliding.md#reproduction-on-macos-arm64)
 from [RotatingContact](../@simulation/test/motion-reference-layers/RotatingContact.cpp).
 Start with `(±2,−z,y)` m/s in SI coordinates, upper sign on the upper
 tetrahedron. At (0,1,0) m read vertical displacement divided by duration
 for two successive equal steps. Repeat with zero slip and reversed owners.
-The initial rate is 1 m/s. A translation-only projection gave 0.33333333
-m/s in the gas case. The common tilt preserves the edge gradient while
-the retained mean normal mode can still translate the section.
+The initial rate is 1 m/s. A translation-only projection gave 0.33333333 m/s for gas.
+The common tilt preserves the edge gradient while allowing translation.
 
 | Material | Duration | First (m/s) | Second |
 | --- | ---: | ---: | ---: |
@@ -18,10 +19,9 @@ the retained mean normal mode can still translate the section.
 | Mixture | 1 µs / 512 | 1.003248 | Refused at 0.488281 ns |
 | Mixture | 1 µs / 1024 | 1.000819 | Refused at 0.122071 ns |
 
-At both `38f03df3` and `a7a5ce8d` the second S04 request with slip
-reached pressure work resolution in both owner orders. Times are offsets
-inside the private attempt. No second interval was accepted. With zero
-slip all five durations completed twice in both orders.
+At `38f03df3`, `a7a5ce8d` and `ed35b7a5` pressure work resolution
+blocked the second S04 request with slip for all five durations in both
+orders. Times are offsets inside the attempt. Both steps passed without slip.
 
 ### Separating the two acceptance decisions
 
@@ -73,14 +73,16 @@ continuation.
 
 ### Combined rotation
 
-Add `(−y,x,0)/1024` m/s to the axial field and repeat with the opposite
-spin. The initial Y velocity difference on edge 0–1 is now ±1/1024 m/s.
-A single transverse section removed that difference. Check all three
-components against the [acceleration bound](motion-layers.md#common-rotation-during-slip).
-Both owner orders completed two steps for the gas at 2⁻²¹, 2⁻²² and
-2⁻²³ s and for S04 at 2⁻²⁸, 2⁻²⁹ and 2⁻³⁰ s. For diagonal slip the
-[separate storage test](../@simulation/test/motion-reference-layers/RotatingContact.cpp)
-checks the gas energy resolution at 2⁻²³ s.
+Add `±(−y,x,0)/1024` m/s to both bodies. A single transverse section
+erased the initial Y velocity difference of ±1/1024 m/s on edge 0–1.
+The [per-corner bound](motion-layers.md#common-rotation-during-slip)
+in `checkChord` is 6.60×10⁻⁶ m/s for gas at 2⁻²¹ s. Even twice this
+bound resolves the difference. At 2⁻²⁸ s the S04 bound is 0.468 m/s,
+about 479 times the difference. This check cannot establish whether
+S04 preserved the Z spin. Both owner orders completed two steps for gas at
+2⁻²¹, 2⁻²² and 2⁻²³ s and for S04 at 2⁻²⁸, 2⁻²⁹ and 2⁻³⁰ s. For diagonal
+slip the [storage test](../@simulation/test/motion-reference-layers/RotatingContact.cpp)
+checks gas energy resolution at 2⁻²³ s.
 
 ### Horizontal samples and translation
 
