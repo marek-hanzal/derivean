@@ -137,11 +137,10 @@ void checkRoundedTranslation() {
     require(std::isinf(missing.first), "zero work passed a resolved expansion");
 }
 
-void checkCrossingOrigin() {
-    constexpr double first = 2 - 0x1p-52, other = 1 - 3 * 0x1p-53;
+void checkCrossingOrigin(double first, double other) {
     // A very light translating gas has unchanged velocities to binary64 precision.
     // The remote expanding gas supplies a resolved energy exchange for the balance.
-    constexpr double momentum = -first * 0x1p-30;
+    const double momentum = -first * 0x1p-30;
     const world::MaterialVolume extent{
         {{{first, first, first}, {other, first, first}, {first, other, first}, {first, first, other}}}};
     const world::MaterialPointInput moving{extent, {{0, 0x1p-30}}, 0x1p-100, {momentum, momentum, momentum}};
@@ -154,11 +153,11 @@ void checkCrossingOrigin() {
     compare(step.matter->fields->extents.front().cornersMeters.front(), {}, 0, "translated corner (m)");
 }
 
-void checkResolvableTurn() {
+void checkResolvableTurn(double initialSpeed, double acceleration) {
     for (auto corner : {0, 1}) {
         auto start = prescribedStage(1.e6);
-        start.mesh.velocities.front()[corner].coordinateX = -1.e-3;
-        start.forces.accelerationMetersPerSecondSquared.front()[corner].coordinateX = 2000.1;
+        start.mesh.velocities.front()[corner].coordinateX = initialSpeed;
+        start.forces.accelerationMetersPerSecondSquared.front()[corner].coordinateX = acceleration;
         auto end = start;
         std::array<motion::MotionWork, 1> work{};
         const auto whole = checked(estimateDrift(start, end, 1.e-6, work), "resolvable turning point");
@@ -240,8 +239,10 @@ void checkPressureWork() {
     checkStationaryCorner();
     checkUnresolvedGeometry();
     checkRoundedTranslation();
-    checkCrossingOrigin();
-    checkResolvableTurn();
+    checkCrossingOrigin(2 - 0x1p-52, 1 - 3 * 0x1p-53);
+    checkCrossingOrigin(1 + 5 * 0x1p-52, -1 - 2 * 0x1p-52);
+    checkResolvableTurn(-1.e-3, 2000.1);
+    checkResolvableTurn(-3.6e-4, 615);
     checkUnresolvedTurn();
     checkRetryPriority();
     checkZeroPressure();
