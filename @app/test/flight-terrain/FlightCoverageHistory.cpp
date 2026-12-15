@@ -1,3 +1,4 @@
+#include "camera/schema/CameraState.hpp"
 #include "flight-coverage/schema/FlightCoverageBudget.hpp"
 #include "flight-coverage/schema/FlightCoveragePlan.hpp"
 #include "flight-terrain/FlightSubpixel.hpp"
@@ -13,8 +14,14 @@ namespace {
 void checkMovingSilhouettes(GraphicsDevice& graphics) {
     double worstError = 0;
     for (bool tapered : {false, true}) {
+        const auto viewport = tapered ? engine::camera::FlightViewport{0, 64, 1440, 724} : drawable;
+        const int centreColumn = viewport.widthPixels / 2, centreRow = viewport.heightPixels / 2;
+        // Move the tip by exactly 1.5 px at the default field of view, preserving the 4×4 sample phase.
+        const auto tangent = std::tan(0.5 * engine::camera::CameraState{}.verticalFieldOfViewRadians);
+        const double stepMeters = tapered ? 1.5 * 8192 * 2 * tangent / viewport.heightPixels : 4;
+        // Revision one starts cold. Revision three returns to the same pose with the shifted footprint.
         for (unsigned revision : {1U, 2U, 3U}) {
-            const double shift = revision == 2 ? (tapered ? 16. : 4.) : 0.;
+            const double shift = revision == 2 ? stepMeters : 0.;
             ControlPoints points;
             if (tapered) {
                 const world::MaterialVolume shape{{Vector3Double{-1280, 8192, shift - 40}, {-1280, 8192, shift + 40},
@@ -24,23 +31,28 @@ void checkMovingSilhouettes(GraphicsDevice& graphics) {
                 addBox(points, {1280, -10, shift - 2}, {1408, 4096, shift + 2});
             }
             const auto coverage = checked(buildCoverage(makeSource(points, revision, 2700)));
-            auto view = side(coverage, {});
-            view.tangentHalfVertical = drawable.heightPixels / 512.;
+            auto view =
+                checked(engine::camera::projectFlight({{}, {1, 0, 0}, {0, 0, 1}}, coverage.source.revision, viewport));
+            if (!tapered) {
+                view.tangentHalfVertical = drawable.heightPixels / 512.;
+            }
             const auto image = renderImage(graphics, view, *prepare(coverage), emissionOnly);
             const auto samples = readCoverage(graphics, view);
             double area = 0;
-            for (int column = tapered ? 240 : 384; column < (tapered ? 248 : 448); ++column) {
-                for (int row = 159; row <= 160; ++row) {
-                    if (pixel(image, drawable.leftPixels + column, drawable.topPixels + row) != Color{}) {
-                        area += samples.at(row * drawable.widthPixels + column) / 16.;
+            for (int offset = tapered ? -16 : 128; offset < (tapered ? -8 : 192); ++offset) {
+                const int column = centreColumn + offset;
+                for (int row = centreRow - 2; row <= centreRow; ++row) {
+                    if (pixel(image, viewport.leftPixels + column, viewport.topPixels + row) != Color{}) {
+                        area += samples.at(row * viewport.widthPixels + column) / 16.;
                     }
                 }
             }
             // At shift 4 the box spans [x/704, 3x/640]. On the 4×4 grid the .625 and .875
             // rows together contribute one row across the strip, in addition to the .375 row.
             const double expected = tapered ? 6 : 32;
-            std::printf("[flight-terrain] %s revision %u area %.4f expected %.0f px^2\n",
-                        tapered ? "tapered" : "eye crossing", revision, area, expected);
+            std::printf("[flight-terrain] %s %ux%u revision %u area %.4f expected %.0f px^2\n",
+                        tapered ? "tapered" : "eye crossing", viewport.widthPixels, viewport.heightPixels, revision,
+                        area, expected);
             worstError = std::max(worstError, std::abs(area - expected));
         }
     }
