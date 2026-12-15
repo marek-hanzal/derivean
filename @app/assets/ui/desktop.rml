@@ -23,7 +23,10 @@
             <div id="status">No planet available</div>
             <div id="reason" class="note"></div>
         </div>
-        <div id="crosshair"><div id="horizontalSight"></div><div id="verticalSight"></div></div>
+        <div id="crosshair">
+            <div id="sightLeft"></div><div id="sightRight"></div>
+            <div id="sightTop"></div><div id="sightBottom"></div>
+        </div>
         <div id="mapOverlay">
             <div id="observer"><div id="observerRing"></div><div id="heading"></div></div>
             <div id="mapStatus" class="caption"></div>

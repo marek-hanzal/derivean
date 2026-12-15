@@ -15,6 +15,10 @@ bool DiagnosticHud::acceptsFlightInput() const {
 }
 
 void DiagnosticHud::applyFlightMotion(const engine::camera::FlightMotion& motion) {
+    // Consume held-key time at the old eye. A held key can continue from the first submitted destination.
+    if (motion.elapsedSeconds > 0 && planet_->surfaceFlight() && planet_->surfaceFlight()->source) {
+        return;
+    }
     const auto result = planet_->moveFlight(motion);
     if (!result) {
         resetFlightInput();
@@ -102,7 +106,8 @@ bool DiagnosticHud::handleFlightEvent(const SDL_Event& event) {
     if (!wheel && !button) {
         return false;
     }
-    if (!planet_->presented()) {
+    const auto* displayed = planet_->presented();
+    if (!displayed) {
         // The last stage under the pointer can still be the map or globe.
         return false;
     }
@@ -111,6 +116,15 @@ bool DiagnosticHud::handleFlightEvent(const SDL_Event& event) {
         const auto* hover = context_->GetHoverElement();
         if (!hover || hover->GetId() != "stage") {
             return false;
+        }
+        // The layout can already have expanded over the previously submitted inspector.
+        if (target) {
+            const auto& area = displayed->viewport;
+            const auto column = event.button.x * displayed->pixelDensity - area.x;
+            const auto row = event.button.y * displayed->pixelDensity - area.y;
+            if (!(column >= 0 && row >= 0 && column < area.w && row < area.h)) {
+                return true;
+            }
         }
     }
     if (wheel) {

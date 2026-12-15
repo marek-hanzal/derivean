@@ -73,9 +73,10 @@ void checkSurfaceFlight(const Player& player) {
     player.click(source->viewport.w / 2.f, source->viewport.y + source->viewport.h / 2.f, 2);
     shift(player, false);
     const auto& request = planet.surfaceFlight().value();
-    require(request.requestNumber == first + 1 && request.frameNumber == number && request.source == source &&
-                request.ray.originMeters == ray.originMeters && request.ray.direction == ray.direction &&
-                request.target.crossing == physical && planet.localTerrain() == source->localTerrain,
+    require(request.requestNumber == first + 1 && request.frameNumber == number &&
+                request.source == source->status.snapshot && request.ray.originMeters == ray.originMeters &&
+                request.ray.direction == ray.direction && request.target.crossing == physical &&
+                planet.localTerrain() == source->localTerrain,
             "Rapid Shift + clicks lost their submitted optical center or request identity");
     const auto arrival = preparedArrival(planet);
     require(planet.publish(arrival) && planet.flightActive() && planet.read().snapshot == initial->snapshot &&
@@ -99,8 +100,13 @@ void checkSurfaceFlight(const Player& player) {
     const auto obsolete = preparedArrival(planet);
     planet.advance(1).value();
     flightMap::awaitStep(planet, 1);
-    require(!planet.canPresent(obsolete) && !planet.publish(obsolete) && planet.presented() == map.get() &&
-                planet.mapActive() && !planet.surfaceFlight()->error.empty() && !planet.requestSurfaceFlight(),
+    bool attached = false;
+    const auto stale = planet.publish(obsolete, true, [&](bool accepted) {
+        attached = accepted;
+        return true;
+    });
+    require(!attached && !stale && planet.presented() == map.get() && planet.mapActive() &&
+                !planet.surfaceFlight()->error.empty() && !planet.requestSurfaceFlight(),
             "A physical commit between prepare and publish moved the eye or accepted a stale map");
 }
 } // namespace derivean::application::test

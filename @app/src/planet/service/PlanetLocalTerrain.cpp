@@ -124,7 +124,9 @@ PlanetControl::Result PlanetControl::setLocalTerrainDaylight(bool daylight) {
 }
 
 PlanetControl::Result PlanetControl::pickLocalTerrain(double horizontal, double vertical) {
-    const auto frame = mapActive() ? nullptr : completedFrame(localTerrain_, prepared_);
+    const auto frame = surfaceFlight_ && surfaceFlight_->source ? surfaceFlight_->departure
+                       : mapActive()                            ? nullptr
+                                                                : completedFrame(localTerrain_, prepared_);
     auto picked = pickLocalTerrainFrame(frame, horizontal, vertical);
     // A headless selection updates the CPU frame even if it matches the last screenshot.
     // There may never be another submission to retire a desktop inspector update.
@@ -155,6 +157,7 @@ PlanetControl::Result PlanetControl::pickLocalTerrainRay(const std::shared_ptr<c
     if (!ray) {
         return std::unexpected(ray.error());
     }
+    rejectSurfaceFlight("A new inspection cancelled the surface request.");
     const auto* image = presented();
     auto picked = localTerrain_.pick(frame, *ray, image ? image->localTerrain.get() : nullptr);
     pumpLocalTerrain();
@@ -182,7 +185,7 @@ void PlanetControl::updateLocalTerrain(const std::shared_ptr<const engine::plane
 
 std::shared_ptr<const LocalTerrainFrame> PlanetControl::localTerrain() const {
     if (surfaceFlight_ && surfaceFlight_->source) {
-        return surfaceFlight_->source->localTerrain;
+        return surfaceFlight_->departure;
     }
     auto local = mapActive() ? nullptr : completedFrame(localTerrain_, prepared_);
     const auto& picked = localTerrain_.pendingFlightPick();

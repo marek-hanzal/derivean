@@ -1,5 +1,5 @@
 #pragma once
-#include "planet/schema/PlanetFrame.hpp"
+#include "planet/schema/LocalTerrainFrame.hpp"
 #include "voxel-view/schema/FlightTarget.hpp"
 #include "voxel-view/schema/Ray.hpp"
 
@@ -10,7 +10,8 @@ struct SurfaceFlight {
     std::uint64_t frameNumber;
     engine::voxelView::Ray ray;
     engine::voxelView::FlightTarget target;
-    std::shared_ptr<const PlanetFrame> source;
+    std::shared_ptr<const engine::planetRun::Snapshot> source;
+    std::shared_ptr<const LocalTerrainFrame> departure;
     std::shared_ptr<const LocalTerrainFrame> arrival{};
     std::string error{};
 };

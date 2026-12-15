@@ -17,6 +17,7 @@ nlohmann::json readScreen(const LocalTerrainFrame& frame, double horizontal, dou
 LocalTerrainRayReading checkPixel(LocalTerrainControl& terrain, const LocalTerrainControl::Frame& frame, bool visible,
                                   unsigned column = 544, unsigned row = 362);
 void checkFlightMapReturn();
+void checkFlightMapArrival();
 void checkFlightDrawable();
 void checkFlightPages();
 void checkFlightSource();

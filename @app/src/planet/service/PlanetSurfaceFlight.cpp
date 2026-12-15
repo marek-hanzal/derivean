@@ -15,7 +15,7 @@ using engine::voxelView::Ray;
 PlanetControl::Result verifyArrival(const SurfaceFlight& request, const LocalTerrainFrame& local, unsigned width,
                                     unsigned height) {
     if (!hasFlightImage(local) || !local.appearance || !local.flightSource ||
-        local.flightSource->nativeFrame != local.terrain || local.snapshot != request.source->status.snapshot ||
+        local.flightSource->nativeFrame != local.terrain || local.snapshot != request.source ||
         local.flightSource->view != *local.flight ||
         engine::camera::flightState(*local.flight) != request.target.flight ||
         render::fitFlightTerrain(local.flightTerrain, *local.flight, width, height) != local.flightTerrain) {
@@ -81,13 +81,21 @@ PlanetControl::Result PlanetControl::requestSurfaceFlight() {
     if (!target) {
         return std::unexpected(target.error());
     }
+    auto departure = displayed->localTerrain;
     if (!mapActive()) {
-        if (!showsFlightSurface(*displayed->localTerrain->flightTerrain, ray, target->crossing)) {
+        if (!showsFlightSurface(*departure->flightTerrain, ray, target->crossing)) {
             return std::unexpected("Wait for the surface under the crosshair to appear.");
         }
         flight_ = previous;
+        // A resize can precede its first submission. Hold the displayed pose at the new drawable size.
+        const auto area = viewport();
+        if (!SDL_RectsEqual(&area, &displayed->viewport)) {
+            localTerrain_.update(current.snapshot, area, flight_);
+            departure = localTerrain_.frame();
+        }
     }
-    surfaceFlight_ = SurfaceFlight{++nextSurfaceFlight_, submittedFrameNumber_, ray, *target, submitted_};
+    surfaceFlight_ =
+        SurfaceFlight{++nextSurfaceFlight_, submittedFrameNumber_, ray, *target, current.snapshot, departure};
     prepared_.reset();
     return {};
 }
@@ -99,7 +107,7 @@ SDL_Rect PlanetControl::arrivalViewport() const {
 
 bool PlanetControl::prepareSurfaceFlight(const LocalTerrainControl::Snapshot& snapshot) {
     auto& request = *surfaceFlight_;
-    if (snapshot != request.source->status.snapshot) {
+    if (snapshot != request.source) {
         rejectSurfaceFlight("The planet changed before the destination was ready.");
         return false;
     }
@@ -128,6 +136,7 @@ void PlanetControl::rejectSurfaceFlight(std::string error) {
     if (surfaceFlight_ && surfaceFlight_->source) {
         surfaceFlight_->error = std::move(error);
         surfaceFlight_->source.reset();
+        surfaceFlight_->departure.reset();
         surfaceFlight_->arrival.reset();
         prepared_.reset();
         if (flightActive()) {
@@ -144,6 +153,7 @@ void PlanetControl::finishSurfaceFlight() {
     }
     flight_ = surfaceFlight_->target.flight;
     surfaceFlight_->source.reset();
+    surfaceFlight_->departure.reset();
     surfaceFlight_->arrival.reset();
 }
 } // namespace derivean::application

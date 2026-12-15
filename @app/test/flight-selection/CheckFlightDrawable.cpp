@@ -1,3 +1,4 @@
+#include "FlightMapControls.hpp"
 #include "FlightSelectionControls.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "voxel-render/constant/FlightBudget.hpp"
@@ -61,6 +62,16 @@ void checkFlightDrawable() {
                     reading.at("selection").at("status") == "unavailable" && !reading.contains("voxel") &&
                     !planet.pick(0.5, 0.5) && !planet.pickPixel(width / 2., height / 2.),
                 "The exterior lost its raw measurements or selected an invisible voxel");
+        if (width == 6144) {
+            planet.requestSurfaceFlight().value();
+            flightMap::until("The over-budget native target did not settle", [&] {
+                planet.pumpLocalTerrain();
+                return planet.surfaceFlight()->arrival || !planet.surfaceFlight()->source;
+            });
+            require(!planet.surfaceFlight()->error.empty() && planet.presented() == pending.get() &&
+                        planet.localTerrain()->flight == local->flight,
+                    "An exterior-only image authorized a native arrival");
+        }
         planet.toggleMap().value();
         require(planet.publish(settle()) && planet.presented()->mapObserver, "Missing map from the exterior");
         planet.toggleMap().value();

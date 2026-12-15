@@ -5,6 +5,7 @@
 #include "planet/fn/PlanetSlot.hpp"
 #include "planet/fn/PlanetSource.hpp"
 #include "planet/map/schema/MapState.hpp"
+#include "planet/schema/PlanetFrame.hpp"
 #include "planet/schema/SurfaceFlight.hpp"
 #include "planet/service/LocalTerrainControl.hpp"
 #include <memory>
@@ -65,8 +66,6 @@ class PlanetControl final {
         return surfaceFlight_;
     }
 
-    // Check once before attaching a swapchain and again at publication.
-    [[nodiscard]] bool canPresent(const Frame& frame) const;
     [[nodiscard]] Result toggleMap();
     [[nodiscard]] bool mapActive() const;
     void leaveLocalTerrain();
@@ -90,7 +89,22 @@ class PlanetControl final {
     // prepare has no publication side effects. Submit exactly this handle after successful rendering.
     [[nodiscard]] bool needsRedraw() const;
     [[nodiscard]] std::expected<Frame, std::string> prepare();
-    std::optional<std::uint64_t> publish(Frame frame, bool visible = true);
+
+    // An acquired swapchain image must be submitted. Authorize the image once, immediately before acquisition.
+    // The render thread still submits its offscreen commands when presentation is denied.
+    std::optional<std::uint64_t> publish(Frame frame, bool visible, auto submit) {
+        const bool accepted = authorizePresentation(frame, visible);
+        if (!submit(accepted) || !accepted) {
+            return std::nullopt;
+        }
+        return recordSubmission(std::move(frame), visible);
+    }
+
+    std::optional<std::uint64_t> publish(Frame frame, bool visible = true) {
+        return publish(std::move(frame), visible, [](bool accepted) {
+            return accepted;
+        });
+    }
 
     // A submitted resize blit replaced the old image without a matching drawable projection.
     void invalidatePresentation() noexcept {
@@ -101,6 +115,8 @@ class PlanetControl final {
     [[nodiscard]] std::optional<std::uint64_t> presentedFrameNumber() const;
 
   private:
+    [[nodiscard]] bool authorizePresentation(const Frame& frame, bool visible);
+    std::uint64_t recordSubmission(Frame frame, bool visible);
     [[nodiscard]] SDL_Rect viewport() const;
     [[nodiscard]] SDL_Rect arrivalViewport() const;
     [[nodiscard]] bool prepareSurfaceFlight(const LocalTerrainControl::Snapshot& snapshot);

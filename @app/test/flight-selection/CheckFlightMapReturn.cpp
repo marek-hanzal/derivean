@@ -3,12 +3,62 @@
 #include "camera/fn/FlightMotion.hpp"
 #include "camera/fn/FlightProjection.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
+#include "planet/map/fn/MapSurfaceTarget.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
 #include <atomic>
 #include <future>
 #include <numbers>
 
 namespace derivean::application::test {
+void checkFlightMapArrival() {
+    using engine::test::require;
+    PlanetControl planet;
+    const auto departure = flightMap::departure(planet);
+    planet.toggleMap().value();
+    flightMap::submit(planet);
+    planet.pick(0.52, 0.5).value();
+    const auto map = flightMap::submit(planet);
+    const auto target = requestMapSurfaceTarget(*map, planet.read()).value();
+    const auto prepare = [&] {
+        planet.requestSurfaceFlight().value();
+        PlanetControl::Frame candidate;
+        flightMap::until("No complete map destination", [&] {
+            candidate = planet.prepare().value();
+            const auto& request = *planet.surfaceFlight();
+            require(request.error.empty(), request.error);
+            return request.arrival != nullptr;
+        });
+        require(planet.mapActive() && planet.presented() == map.get() && !planet.localTerrain() &&
+                    planet.surfaceFlight()->target.crossing.positionMeters == target.positionMeters,
+                "Preparation installed an unsubmitted map target");
+        return candidate;
+    };
+    const auto replaced = prepare();
+    const auto arrival = prepare();
+    require(!planet.publish(replaced) &&
+                !planet.publish(arrival, true,
+                                [](bool) {
+                                    return false;
+                                }) &&
+                planet.presented() == map.get() && planet.mapActive(),
+            "A superseded or unsubmitted target moved the camera");
+
+    // Force a physical commit after authorization, at the same boundary as the real swapchain submission.
+    const auto number = planet.publish(arrival, true, [&](bool accepted) {
+        require(accepted, "Map target rejected before submission");
+        planet.advance(1).value();
+        flightMap::awaitStep(planet, 1);
+        return true;
+    });
+    require(number && planet.presented() == arrival.get() && planet.flightActive() && !planet.mapActive() &&
+                planet.localTerrain() == arrival->localTerrain && arrival->status.snapshot == departure->snapshot &&
+                planet.read().snapshot != departure->snapshot && !planet.surfaceFlight()->source,
+            "A later commit separated an already submitted map arrival from its camera");
+    planet.pumpLocalTerrain();
+    require(planet.localTerrain()->flight->eyeMeters == arrival->localTerrain->flight->eyeMeters,
+            "Adopting the next revision rewound the submitted eye");
+}
+
 void checkFlightMapReturn() {
     using engine::test::require;
     std::future<void> ready;

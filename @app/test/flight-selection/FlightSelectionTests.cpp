@@ -153,6 +153,7 @@ int main() {
         checkFlightGrazing();
         checkFlightSource();
         checkFlightMapReturn();
+        checkFlightMapArrival();
         checkDistantSelection();
         clearHiddenSelection();
         for (const double sign : {1., -1.}) {

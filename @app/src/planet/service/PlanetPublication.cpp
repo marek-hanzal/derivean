@@ -1,26 +1,22 @@
 #include "planet/service/PlanetControl.hpp"
 
 namespace derivean::application {
-bool PlanetControl::canPresent(const Frame& frame) const {
+bool PlanetControl::authorizePresentation(const Frame& frame, bool visible) {
     if (!frame || frame != prepared_) {
         return false;
     }
-    return !surfaceFlight_ || !surfaceFlight_->arrival ||
-           (frame->localTerrain == surfaceFlight_->arrival && frame->status.snapshot == read().snapshot);
+    if (surfaceFlight_ && surfaceFlight_->arrival) {
+        if (!visible || frame->localTerrain != surfaceFlight_->arrival || frame->status.snapshot != read().snapshot) {
+            rejectSurfaceFlight("The destination is hidden or the planet has changed.");
+            return false;
+        }
+    }
+    return true;
 }
 
-std::optional<std::uint64_t> PlanetControl::publish(Frame frame, bool visible) {
-    if (!canPresent(frame)) {
-        if (frame && frame == prepared_) {
-            rejectSurfaceFlight("The planet changed before the destination could be shown.");
-        }
-        return std::nullopt;
-    }
+std::uint64_t PlanetControl::recordSubmission(Frame frame, bool visible) {
+    // No desktop command can run during submission. A later physical commit belongs to the next frame.
     if (surfaceFlight_ && surfaceFlight_->arrival) {
-        if (!visible) {
-            rejectSurfaceFlight("The destination was hidden.");
-            return std::nullopt;
-        }
         finishSurfaceFlight();
     }
     localTerrain_.discardFlightPick();
