@@ -187,9 +187,10 @@ bool LocalTerrainControl::retainFlightOver(const FlightFrame& candidate) const {
     if (candidate->view != *flight_) {
         return returned || coversMotion(current, *flight_);
     }
-    // Never trade covered collision and walls for an interim coarse copy during a rebuild.
+    // A resize can keep the covered crop at the same eye even when it cannot reproject a move.
+    // Wait for the requested native window before replacing that image with its new pixel budget.
     return current.nativeFrame && !candidate->nativeFrame && !candidate->nativeRegions.empty() &&
-           coversMotion(current, *flight_);
+           (returned || coversMotion(current, *flight_));
 }
 
 engine::camera::FlightView LocalTerrainControl::presentedFlight() {
