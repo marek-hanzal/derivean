@@ -1,4 +1,3 @@
-// 270 lines. Keep timeline, viewport and inspector updates together so a view change uses one submitted frame.
 #include "planet/service/PlanetControl.hpp"
 #include "ui/map/fn/MapPresentation.hpp"
 #include "ui/map/fn/ReleasePointer.hpp"
@@ -76,100 +75,15 @@ void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame) {
     }
     element(document, "runTo").SetClass("inactive", !canAdvance && !failed);
     label(document, "hint",
-          !time ? "Preparing the first complete state"
-          : frame.localTerrain && frame.localTerrain->flight
-              ? "WASD  Fly   /   E Q  Rise or descend   /   Right  Look   /   Shift + click  Fly to target"
-          : frame.localTerrain   ? "Tab  Map   /   Shift + drag to pan"
-          : frame.mapObserver    ? "Tab  Return   /   Click to inspect"
-          : frame.view.selection ? "F  Fly   /   V  Local terrain   /   Click to inspect"
-          : frame.view.section   ? "Click to sample   /   L  Layer   /   S  Surface"
-                                 : "Drag to rotate   /   Scroll to zoom   /   Click to inspect");
+          !time                                              ? "Preparing the first complete state"
+          : frame.localTerrain && frame.localTerrain->flight ? "I  Close inspector   /   Tab  Map   /   F1  Help"
+          : frame.localTerrain                               ? "Tab  Map   /   Shift + drag to pan"
+          : frame.mapObserver                                ? "Tab  Return   /   Click to inspect"
+          : frame.view.selection                             ? "F  Fly   /   V  Local terrain   /   Click to inspect"
+          : frame.view.section ? "Click to sample   /   L  Layer   /   S  Surface"
+                               : "Drag to rotate   /   Scroll to zoom   /   Click to inspect");
 }
 } // namespace
-
-void DiagnosticHud::updateLayout() {
-    auto& document = *document_;
-    const auto viewport = ui::planetViewport(viewportWidthPixels_, viewportHeightPixels_, displayDensityScale_,
-                                             inspectorVisible_ || helpVisible_);
-    const float width = static_cast<float>(viewportWidthPixels_) / displayDensityScale_;
-    document.SetClass("narrow", width < 768);
-    document.SetClass("compact", viewportHeightPixels_ / displayDensityScale_ < 610);
-    document.SetClass("medium", width < 1090);
-    auto& stage = element(document, "stage");
-    stage.SetProperty("top", std::format("{}px", viewport.y));
-    stage.SetProperty("width", std::format("{}px", viewport.w));
-    stage.SetProperty("height", std::format("{}px", viewport.h));
-    // Keep controls clear of the sampled surface when the planet fills a narrow stage.
-    const auto place = [&](const char* identifier, float threshold, const char* before) {
-        auto& control = element(document, identifier);
-        const bool panel = (inspectorVisible() || helpVisible_) && viewport.w < threshold * displayDensityScale_;
-        auto& owner = panel ? element(document, "inspection") : stage;
-        if (control.GetParentNode() != &owner) {
-            auto& next = element(document, panel ? before : "feedback");
-            owner.InsertBefore(control.GetParentNode()->RemoveChild(&control), &next);
-        }
-    };
-    place("navigation", 480, "surfaceControls");
-    place("legend", 840, "depthControls");
-    show(document, "actions", interactive_);
-    show(document, "setup", setupVisible_);
-    show(document, "guide", helpVisible_);
-    show(document, "shade", helpVisible_);
-    show(document, "newPlanet", !setupVisible_);
-    show(document, "savePlanet", !setupVisible_ && displayedRun_);
-    show(document, "identity", !setupVisible_ && displayedRun_);
-    show(document, "stage", !setupVisible_);
-    show(document, "waiting", !globeAvailable_);
-    show(document, "navigation", globeAvailable_ && interactive_);
-    show(document, "localTerrainStatus", localTerrainVisible_);
-    show(document, "timeline", !setupVisible_ && displayedRun_);
-    show(document, "transport", interactive_);
-    show(document, "details", inspectorVisible() && !setupVisible_);
-    show(document, "setupSystem", inspectorVisible() && !displayedRun_);
-    element(document, "guide").SetClass("setupDetails", setupVisible_);
-    show(document, "inspection", globeAvailable_);
-    show(document, "inspect", !setupVisible_ || !displayedRun_);
-    element(document, "details").SetClass("setupDetails", !displayedRun_);
-    element(document, "inspect").SetClass("chosen", inspectorVisible());
-    element(document, "help").SetClass("chosen", helpVisible_);
-    label(document, "inspect", globeAvailable_ ? "Inspector   [I]" : "System   [I]");
-    if (!globeAvailable_) {
-        show(document, "crosshair", false);
-        show(document, "flyHere", false);
-        show(document, "legend", false);
-        show(document, "mapOverlay", false);
-    }
-}
-
-void DiagnosticHud::showInspector(bool visible) {
-    inspectorVisible_ = visible;
-    if (planet_) {
-        planet_->showInspector(visible);
-    }
-    showHelp(false);
-}
-
-void DiagnosticHud::showSetup(bool visible) {
-    if (visible && planet_) {
-        openForm(*document_, planet_->read().configuration, displayedRun_ != 0);
-    }
-    setupVisible_ = visible;
-    showHelp(false);
-}
-
-void DiagnosticHud::showHelp(bool visible) {
-    dragOrigin_.reset();
-    document_->Focus();
-    helpVisible_ = visible;
-    // A guide or inspector change may precede the next map transition or pan in this input batch.
-    if (planet_ && !setupVisible_) {
-        planet_->resizeViewport(widthPixels(), heightPixels(), displayDensityScale(), helpVisible_);
-        if (!visible && planet_->localTerrainActive()) {
-            planet_->pumpLocalTerrain();
-        }
-    }
-    updateLayout();
-}
 
 void DiagnosticHud::updateFeedback() {
     std::string message = feedback_;
@@ -208,6 +122,7 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
     // The form and guide cover the inspector without changing its requested state.
     const bool requested = planet_ && helpVisible_ ? planet_->inspectorVisible() : frame.inspectorVisible;
     const bool localTerrain = available && frame.localTerrain != nullptr;
+    const bool flight = localTerrain && frame.localTerrain->flight.has_value();
     // A new local XYZ starts a separate map visit even if the run and original section stay the same.
     if (runChanged || (!localTerrain && !frame.mapObserver) ||
         (localTerrain && depthVisit_ != frame.localTerrain->selectionIdentity)) {
@@ -224,7 +139,9 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         releasePointer(*context_);
         dragOrigin_.reset();
     }
-    if (inspectorVisible_ != requested || globeAvailable_ != available || localTerrainVisible_ != localTerrain) {
+    if (inspectorVisible_ != requested || globeAvailable_ != available || localTerrainVisible_ != localTerrain ||
+        flightVisible_ != flight || runChanged || !available) {
+        flightVisible_ = flight;
         inspectorVisible_ = requested;
         globeAvailable_ = available;
         localTerrainVisible_ = localTerrain;
@@ -256,6 +173,16 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
     if (!frame.mapObserver) {
         displayLocalTerrain(document, frame);
     }
+    if (flight && !setupVisible_) {
+        const auto& terrain = *frame.localTerrain;
+        show(document, "launch", !terrain.flightTerrain && !helpVisible_ && !inspectorVisible_);
+        label(document, "launchStatus", terrain.error.empty() ? "Preparing terrain…" : terrain.error);
+    } else {
+        label(document, "launchStatus", "Building planet…");
+    }
+    show(document, "enterFlight", !localTerrain && !frame.mapObserver);
+    show(document, "zoomIn", !flight);
+    show(document, "zoomOut", !flight);
     show(document, "resetView", !localTerrain);
     show(document, "daylight", !section);
     element(document, "daylight").SetClass("chosen", localTerrain ? frame.localTerrain->daylight : frame.view.daylight);

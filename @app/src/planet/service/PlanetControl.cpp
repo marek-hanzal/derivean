@@ -90,6 +90,7 @@ engine::planetRun::Status PlanetControl::read() const {
 
 void PlanetControl::resetView(std::uint64_t runIdentity) {
     viewRunIdentity_ = runIdentity;
+    playPending_ = false;
     flightError_.clear();
     surfaceFlight_.reset();
     flight_.reset();
@@ -110,15 +111,16 @@ engine::planetView::View PlanetControl::view() const {
 }
 
 void PlanetControl::showInspector(bool visible) {
-    if (inspectorVisible_ != visible) {
+    auto& preference = flightActive() ? flightInspectorVisible_ : inspectorVisible_;
+    if (preference != visible) {
         rejectSurfaceFlight("The flight viewport changed.");
-        inspectorVisible_ = visible;
+        preference = visible;
         prepared_.reset();
     }
 }
 
 bool PlanetControl::inspectorVisible() const {
-    return inspectorVisible_;
+    return flightActive() ? flightInspectorVisible_ : inspectorVisible_;
 }
 
 PlanetControl::Result PlanetControl::setSection(double angleRadians) {

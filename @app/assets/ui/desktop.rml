@@ -5,7 +5,7 @@
 </head>
 <body>
     <div id="header" class="strip">
-        <div class="line"><div id="mark"></div><div id="brand">DeRivean</div><div id="identity" class="number wide"></div></div>
+        <div id="signature" class="line"><div id="mark"></div><div id="brand">DeRivean</div><div id="identity" class="number wide"></div></div>
         <div id="storageNotice"></div>
         <div id="actions" class="line">
             <button id="newPlanet" class="quiet">New planet</button>
@@ -32,6 +32,7 @@
             <div id="mapStatus" class="caption"></div>
         </div>
         <div id="navigation" class="line">
+            <button id="enterFlight" class="single primary">Fly [F]</button>
             <button id="zoomOut">−</button><button id="zoomIn">+</button>
             <button id="resetView" class="quiet">Reset</button>
             <button id="daylight" class="quiet">Daylight</button>
@@ -118,8 +119,16 @@
     </div>
 
     <div id="setup">
+        <div id="setupSystem" class="number"></div>
+        <div id="home">
+            <div id="title">DeRivean</div>
+            <div id="choices">
+                <button id="play" class="single primary">Play</button>
+                <button id="customPlanet" class="single">Custom planet</button>
+                <div id="playError" class="warm"></div>
+            </div>
+        </div>
         <div id="form">
-            <div id="setupSystem" class="number"></div>
             <div class="split">
                 <div>
                     <div class="eyebrow">DEEP TIME</div>
@@ -174,11 +183,27 @@
             </div>
         </div>
     </div>
+    <div id="launch">
+        <div class="eyebrow">DeRivean</div>
+        <div id="launchStatus">Building planet…</div>
+    </div>
     <div id="shade"></div>
     <div id="guide" class="panel">
         <div class="split"><div class="eyebrow">CONTROLS</div><button id="closeHelp">Close</button></div>
         <div class="group">
+            <div class="eyebrow">FLIGHT</div>
+            <div class="split"><div>Fly from globe</div><span>F</span></div>
+            <div class="split"><div>Look around</div><span>Mouse</span></div>
+            <div class="split"><div>Move</div><span>W A S D</span></div>
+            <div class="split"><div>Rise / descend</div><span>Space / Ctrl</span></div>
+            <div class="split"><div>Change speed</div><span>Wheel</span></div>
+            <div class="split"><div>Fly to crosshair</div><span>Shift + Left click</span></div>
+            <div class="split"><div>Open map / return</div><span>Tab</span></div>
             <div class="split"><div>Inspector</div><span>I</span></div>
+            <div class="split"><div>Close panel / leave flight</div><span>Esc</span></div>
+        </div>
+        <div class="group">
+            <div class="eyebrow">PLANET</div>
             <div class="split"><div>New planet</div><span>N</span></div>
             <div class="split"><div>Save planet</div><span>F5</span></div>
             <div class="split"><div>Load planet</div><span>F9</span></div>
@@ -191,9 +216,6 @@
         </div>
         <div class="group">
             <div class="split"><div>Local terrain</div><span>V</span></div>
-            <div class="split"><div>Fly from selected site</div><span>F</span></div>
-            <div class="split"><div>Fly to crosshair</div><span>Shift + Left click</span></div>
-            <div class="split"><div>Open map / return</div><span>Tab</span></div>
             <div class="note">The turquoise ring shows your location. Its arrow shows your heading. The white ring marks the inspected site. Selecting a site leaves your camera in place.</div>
             <div class="split"><div>Pan local terrain</div><span>Shift + Drag / Arrows</span></div>
             <div class="split"><div>Return to globe or section</div><span>Esc / V</span></div>
@@ -207,7 +229,7 @@
         </div>
         <div class="group">
             <div class="split"><div>Advance steps</div><span>1 / 2 / 5</span></div>
-            <div class="split"><div>Pause / resume</div><span>Space</span></div>
+            <div class="split"><div>Pause / resume on globe</div><span>Space</span></div>
             <div class="split"><div>Enter a target</div><span>G</span></div>
             <div class="split"><div>Apply</div><span>Enter</span></div>
             <div class="split"><div>Next control while editing</div><span>Tab</span></div>
