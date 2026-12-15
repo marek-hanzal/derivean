@@ -63,10 +63,9 @@ void checkMaterial(double massKilograms, double internalJoules, motion::Material
             for (std::size_t corner : {2, 0, 1}) {
                 const auto before = initial.extents[owner].cornersMeters[corner];
                 const auto after = step.matter->fields->extents[owner].cornersMeters[corner];
-                compare(
-                    (after.coordinateZ - before.coordinateZ) / seconds, velocities.at(owner)[corner].coordinateZ,
-                    tolerance,
-                    std::format("{} owner {} corner {} vertical displacement per second (m/s)", trial, owner, corner));
+                const auto meanVelocity = world::scaleVector(world::subtractVectors(after, before), 1 / seconds);
+                compare(meanVelocity, velocities.at(owner)[corner], tolerance,
+                        std::format("{} owner {} corner {} mean velocity (m/s)", trial, owner, corner));
             }
         }
         return step.matter;
@@ -86,8 +85,9 @@ void checkMaterial(double massKilograms, double internalJoules, motion::Material
         return Vector3Double{2 * direction + position.coordinateZ, 2 * direction - position.coordinateZ,
                              position.coordinateY - position.coordinateX};
     });
-    advance(diagonal, shortSeconds, "diagonal slip");
-    advance(diagonal, shortSeconds / 4, "diagonal slip");
+    for (double seconds : {shortSeconds, shortSeconds / 2, shortSeconds / 4}) {
+        advance(diagonal, seconds, "diagonal slip");
+    }
 }
 
 void checkDrift(const world::MatterView& start, double seconds, std::string_view name) {
