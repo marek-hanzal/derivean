@@ -1,10 +1,11 @@
 # Time resolution of the moving planet
 
-Deep Time fixes N at creation. Its [main boundaries](intervals.md#deep-time-and-day-time) are k/N. A successful +5 visits every intervening root. For the root
-from k/N to (k + 1)/N, S03 divides a local [0, 1] exactly. For a child [a, b],
-[the physical context](../@simulation/src/sample-time/fn/PhysicalInterval.cpp) gives start (k + a)T/N and duration h = (b − a)T/N, where T =
-144,155,116,800,000,000 s. The mechanical trial receives h rounded once to binary64 seconds. Day Time supplies its root duration to this same mapping
-and calculation.
+**N is the only time division chosen at the start of Deep Time.** Its [main boundaries](intervals.md#deep-time-and-day-time) are k/N.
+From k/N to (k + 1)/N, S03 subdivides a dimensionless [0, 1] exactly. A successful +5 visits every intervening root.
+For a child [a, b], [the physical context](../@simulation/src/sample-time/fn/PhysicalInterval.cpp) gives start (k + a)T/N and duration
+h = (b − a)T/N, where T = 144,155,116,800,000,000 s. The trial receives h rounded once to binary64 seconds.
+The durations in the Deep Time controls below follow from N and these internal fractions. The evolving forces, geometry and accuracy
+requirements determine any need for finer resolution. Day Time supplies its root duration to this same mapping and calculation.
 
 ## Four ways to advance
 
@@ -58,8 +59,10 @@ requires
 
 Take the minimum across owners. A zero rate contributes no restriction. [Production](../@simulation/src/planet-motion/schema/MotionLimits.hpp) sets no
 additional cap in seconds. The velocity and acceleration terms each allow 0.1/H of relative displacement for the estimated motion. For the acoustic
-part at fixed geometry the linearized compression energy is m c² (Σᵢ ∇Nᵢ · dᵢ)²/2 for displacements dᵢ in m. The
-[mass matrix](motion-law.md#material-coordinates-and-inertia) has minimum element eigenvalue m/20. Summing the element bounds gives ω² ≤ 20 max(c H)².
+part at fixed geometry the linearized compression energy is m c² (Σᵢ ∇Nᵢ · dᵢ)²/2 for displacements dᵢ in m.
+Assume uniform density within each tetrahedron of mass m. Densities can differ between tetrahedra.
+The [element mass matrix](motion-law.md#material-coordinates-and-inertia) then has diagonal m/10, off-diagonal m/20 and minimum eigenvalue m/20.
+Summing the element bounds gives ω² ≤ 20 max(c H)².
 The explicit drift, kick and drift for one oscillator have determinant 1 and trace 2 − (hω)². The acoustic restriction keeps hω ≤ √20/3 below 2. This
 derives a sufficient linear step restriction at fixed coefficients. It gives neither the actual fastest mode nor a stability proof for changing steps,
 prestress, gravity, contact or phase transitions.
@@ -194,6 +197,36 @@ lasting 2.65128–15.79029 s. A +5 followed by +1 matched the six single advance
 limit. The replay driver took 286.58 s wall, 196.09 s CPU and 19,038,208 B peak resident memory. The two 600 s histories took 236.59 s combined wall
 time including startup and checks.
 
+### Two ways to request the same boundaries
+
+The [MCP records](https://github.com/marek-hanzal/derivean/issues/512#issuecomment-7722237706) use the same `00beb612` macOS arm64 game.
+Run the [observer](motion-observation.md) with seed 42, refinement 0, mixing 0.01 and no later inputs. Compare `single` (six +1 commands)
+to `jump` (+5 then +1) in separate processes. Pair `game_get_planet_diagnostics` with `game_query` at (−2,496,000, 1,872,000, 2,340,000) m.
+Read [local velocity](planet-control.md#motion-at-a-site) at these fixed coordinates in owner 100. The table rounds the values after comparison.
+
+| N | k | Elapsed (s) | Observed on | X (m/s) | Z (m/s) | Pressure (Pa) |
+| ---: | ---: | ---: | --- | ---: | ---: | ---: |
+| 1,441,551,168,000,000 | 3 | 300 | Single | +0.19075078 | +0.05705798 | 76,573,841,818 |
+| 1,441,551,168,000,000 | 4 | 400 | Single | +0.19119180 | −0.06033910 | 76,515,508,632 |
+| 1,441,551,168,000,000 | 5 | 500 | Both | +0.00202833 | −0.20827719 | 76,504,221,174 |
+| 1,441,551,168,000,000 | 6 | 600 | Both | −0.11936078 | −0.24231053 | 76,541,952,402 |
+| 14,415,511,680,000,000 | 5 | 50 | Both, twice | +0.05293963 | +0.17865219 | 76,649,989,358 |
+| 14,415,511,680,000,000 | 6 | 60 | Both, twice | +0.06573830 | +0.20442523 | 76,648,168,147 |
+
+At k = 0, 5 and 6 each pair matched exactly in query output, instantaneous diagnostics, latest interval and physical archive digest.
+After +5 the cursor reported `revisionsSkipped`. Only 4/N to 5/N was retained. The single-step reads bracket a Z sign change in 300–400 s.
+Both routes show its negative continuation and the X sign change in 500–600 s. Neither determines a crossing time within a root.
+The observer also restored 4/N in the 100 s case and 5/N in the 10 s cases. The restored boundary had no interval work.
+Further advances reproduced site readings and physical archives. Temporary memory use could differ.
+
+For the first 500 s, five +1 commands took 43.951 s wall combined and +5 took 44.203 s.
+With the next +1 the totals were 54.497 and 54.827 s, or 0.0908 and 0.0914 wall seconds per physical second.
+These timings include polling and the reconnect during +5. They exclude initialization, diagnostic pairs and saves.
+Game peaks including startup were 17,530,880 and 18,087,936 B respectively. One pair cannot establish a speed advantage.
+
+The [separate Day Time control](motion-time-reference.md#day-time) checks the same reversal and continuation at this site.
+Its copied initial condition supplies no evidence about the intervening planetary history.
+
 ## Why fewer boundaries still require short trials
 
 For one requested root let L bound the physical duration of every admissible trial **on that trajectory**, including the rounding from exact widths to
@@ -246,5 +279,19 @@ At a hypothetical 1 µs per root even with free physics, N = T/(10 s) and T/(100
 still averaged ten accepted drifts per root in the 600 s replay. Repeating that mean would require 14,415,511,680,000,000 drifts, the same count as
 one drift per root for the first N. The [profile and cost scenarios](motion-time-reference.md#limit-of-the-cost-estimate) include retries and the cost
 of coupled forces. The later workload, active fraction, stability and cost of additional V5 laws remain unmeasured. No practical N for geological
-generation has been demonstrated. Test [one smooth interval](#what-a-longer-step-would-have-to-prove) against the resolved trajectory before
-extrapolating any savings.
+generation has been demonstrated.
+
+### A first test of longer integration
+
+On the same mixed start use N = 1,441,551,168,000,000. Try to [bound one coupled path](#what-a-longer-step-would-have-to-prove)
+over [0, 1/5] of the first root. This gives 20 s, beyond L₀, with a known [held-load comparison](#a-limit-from-the-first-displacement).
+Require the bounds before advancing. Check the path at each matching boundary of the independent 20N run.
+At local fraction 1/10 the [first-drift criteria](motion-reference.md#first-step-and-numerical-resolution) give about 0.03377 m,
+0.003274 m/s and 26,395 Pa against that finer path. At local fraction 1/5 check the enclosures including reference uncertainty,
+constituents, work before cancellation and [all balances](motion-precision.md#decisions-before-publication).
+Continue to 1/N and check the [shared vertex reversal and neighbour pressures](motion-time-reference.md#an-interior-reversal).
+A missed event, a failed bound or unresolved reference uncertainty rules out that extension. Compare total force evaluations,
+wall and CPU time and peak memory with direct integration, including the cost of the proof.
+
+Even success here would only validate this short test. For N = 1,000,000 the first decisive result is complete coverage of [0, 1]
+within the work budget, publication at 1/N and repeatable continuation. Count all internal work, including any nested solves.
