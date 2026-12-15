@@ -9,6 +9,7 @@ namespace derivean::simulation::surfaceFlow {
 struct SurfaceFlowConfiguration {
     double minimumMobileDepthMeters = defaultMinimumMobileDepthMeters;
     double wettingThresholdMeters = defaultWettingThresholdMeters;
+    double minimumSurfaceThermalSkinMeters = defaultSurfaceThermalSkinMeters;
     double turbulentDragCoefficient = defaultTurbulentDragCoefficient;
     double solidificationLockLiquidFraction = defaultSolidificationLockLiquidFraction;
     double remeltingUnlockLiquidFraction = defaultRemeltingUnlockLiquidFraction;

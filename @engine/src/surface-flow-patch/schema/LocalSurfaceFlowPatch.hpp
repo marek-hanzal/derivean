@@ -27,15 +27,13 @@ struct LocalSurfaceFlowPatch {
     std::uint32_t gridSideCells = defaultLocalFlowGridSideCells;
     double cellSpacingMeters = defaultLocalFlowCellSpacingMeters;
     double edgeBlendMarginMeters = defaultLocalFlowEdgeBlendMarginMeters;
-    double shoreHeadingAngleRadians = 0.0;
-    double openSeaTemperatureKelvin = 0.0;
-    double shoreCrustTemperatureKelvin = 0.0;
-    double surfaceLiquidFractionAtCenter = 0.0;
+    double maximumLiquidFractionInPatch = 0.0;
     double surfaceGravityMetersPerSecondSquared = 9.81;
     double localElapsedSeconds = 0.0;
     bool hasActiveMobileFlow = false;
 
     std::vector<double> cellBaseElevationsMeters;
+    std::vector<double> cellEquilibriumDepthsMeters;
     std::vector<double> cellInitialBedsMeters;
     std::vector<float> cellIronFractions;
     std::vector<std::uint8_t> cellOpenBoundaryMask;

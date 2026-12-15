@@ -32,6 +32,11 @@ struct LocalAstronomicalTidalForcing {
     double solarIrradianceWattsPerSquareMeter = 0.0;
 };
 
+struct WorldSpaceSwellSample {
+    double elevationMeters = 0.0;
+    glm::dvec3 dischargeVectorSquareMetersPerSecond{0.0, 0.0, 0.0};
+};
+
 // Evaluates zero-pressure mixture EOS properties strictly from MaterialEquationOfState (zero material branches).
 [[nodiscard]] SurfaceMixtureProperties evaluateSurfaceMixtureAtZeroPressure(
     const simulation::thermodynamics::ThermodynamicState& state) noexcept;
@@ -39,5 +44,13 @@ struct LocalAstronomicalTidalForcing {
 // Evaluates live lunar + solar degree-2 tidal forcing and solar irradiance on the local patch.
 [[nodiscard]] LocalAstronomicalTidalForcing evaluateLocalAstronomicalTidalForcing(
     const LocalSurfaceFlowPatch& patch, const simulation::time::SimulationClock& liveClock) noexcept;
+
+// Evaluates progressive multi-directional gravity-wave swells strictly in fixed planet-body world coordinates
+// (zero dependence on patch center or player position), depth-limited so troughs never carve dry craters.
+[[nodiscard]] WorldSpaceSwellSample evaluateWorldSpaceSwellWave(glm::dvec3 unitDirection, double planetRadiusMeters,
+                                                                double gravityMetersPerSecondSquared,
+                                                                double equilibriumDepthMeters,
+                                                                double swellAmplitudeMeters,
+                                                                double elapsedClockSeconds) noexcept;
 
 } // namespace derivean::engine::surfaceFlowPatch

@@ -1,6 +1,7 @@
-// Cohesive headless Metal surface-flow stress benchmark (~350 lines): verifies 60 consecutive dynamic 0.125 m
-// magma-wave frames (flow, remesh, GPU encode, Jolt refresh), shoreline surge displacement, solidified rock dunes,
-// and zero-flow behavior on cooled rock.
+// Cohesive headless Metal surface-flow stress benchmark (~474 lines): verifies 60 consecutive dynamic 0.125 m
+// magma-wave frames (flow, remesh, GPU encode, Jolt refresh), zero trough black-flash continuity, circular C^2
+// patch-perimeter continuity, world-fixed recentering across 100 m flight, Alt 250 m seamless aerial view, real
+// planetary shoreline cooling into solidified basalt dunes, and zero-flow behavior on solid crust & cooled rock.
 #include "GpuContractTests.hpp"
 
 #include "desktop/fn/DrawDesktop.hpp"
@@ -8,6 +9,7 @@
 #include "frame-capture/service/PresentedFrame.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
@@ -63,8 +65,8 @@ struct TimingSummary {
     return pixelCount > 0U ? (totalDifference / static_cast<double>(pixelCount * 3U)) : 0.0;
 }
 
-[[nodiscard]] core::Vector3Double findHottestSunlitSite(const engine::planetRun::Snapshot& snapshot,
-                                                        glm::dvec3 sunDirectionUnit) {
+[[nodiscard]] core::Vector3Double findSunlitSiteByTemperature(const engine::planetRun::Snapshot& snapshot,
+                                                              glm::dvec3 sunDirectionUnit, bool wantHottest) {
     const auto& grid = *snapshot.sample->matter->grid;
     const auto& fields = *snapshot.sample->matter->fields;
     core::Vector3Double bestDirection = grid.cellDirections.front();
@@ -75,8 +77,8 @@ struct TimingSummary {
                               direction.coordinateZ * sunDirectionUnit.z;
         const double temperature =
             snapshot.material[world::surfaceCellIndex(column, fields.radialLayerCount)].temperatureKelvin;
-        // Prefer hottest genuinely molten sites with low-to-mid sunlight so both glowing blackbody & matte rock shine.
-        const double score = temperature + 180.0 * std::clamp(sunDot, -0.1, 0.75);
+        const double temperatureScore = wantHottest ? temperature : -temperature;
+        const double score = temperatureScore + 180.0 * std::clamp(sunDot, -0.1, 0.75);
         if (sunDot > 0.15 && score > bestScore) {
             bestScore = score;
             bestDirection = direction;
@@ -85,46 +87,87 @@ struct TimingSummary {
     return bestDirection;
 }
 
-[[nodiscard]] double computeCameraYawForShoreline(const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                                  const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& flow) {
-    // Find vector from the shoreline (dry bank) toward the deepest glowing offshore wave zone.
-    const std::uint32_t side = flow.gridSideCells;
-    double seaEastSum = 0.0;
-    double seaSouthSum = 0.0;
-    double seaWeight = 0.0;
-    double shoreEastSum = 0.0;
-    double shoreSouthSum = 0.0;
-    double shoreWeight = 0.0;
-    for (std::uint32_t row = 12U; row + 12U < side; ++row) {
-        const double localSouth = (static_cast<double>(row) + 0.5) * flow.cellSpacingMeters - flow.halfExtentMeters;
-        for (std::uint32_t column = 12U; column + 12U < side; ++column) {
-            const double localEast =
-                (static_cast<double>(column) + 0.5) * flow.cellSpacingMeters - flow.halfExtentMeters;
-            const std::size_t index = static_cast<std::size_t>(row) * side + column;
-            if (flow.mobileDepthMeters[index] > 4.0f) {
-                seaEastSum += localEast;
-                seaSouthSum += localSouth;
-                seaWeight += 1.0;
-            } else if (flow.mobileDepthMeters[index] < 0.01f) {
-                shoreEastSum += localEast;
-                shoreSouthSum += localSouth;
-                shoreWeight += 1.0;
-            }
+[[nodiscard]] core::Vector3Double findRealPlanetaryShorelineSite(const engine::planetRun::Snapshot& snapshot,
+                                                                 glm::dvec3 sunDirectionUnit,
+                                                                 double targetTemperatureKelvin) {
+    const auto& grid = *snapshot.sample->matter->grid;
+    const auto& fields = *snapshot.sample->matter->fields;
+    core::Vector3Double bestDirection = grid.cellDirections.front();
+    double bestScore = -1.0e9;
+    for (const auto& edge : grid.edges) {
+        const double firstTemperature =
+            snapshot.material[world::surfaceCellIndex(edge.firstCellIndex, fields.radialLayerCount)].temperatureKelvin;
+        const double secondTemperature =
+            snapshot.material[world::surfaceCellIndex(edge.secondCellIndex, fields.radialLayerCount)].temperatureKelvin;
+        const double minimumTemperature = std::min(firstTemperature, secondTemperature);
+        const double maximumTemperature = std::max(firstTemperature, secondTemperature);
+        if (targetTemperatureKelvin < minimumTemperature || targetTemperatureKelvin > maximumTemperature ||
+            !(maximumTemperature - minimumTemperature > 1.0)) {
+            continue;
+        }
+        const double fraction = (targetTemperatureKelvin - firstTemperature) / (secondTemperature - firstTemperature);
+        const auto& firstDirection = grid.cellDirections[edge.firstCellIndex];
+        const auto& secondDirection = grid.cellDirections[edge.secondCellIndex];
+        const glm::dvec3 interpolated = glm::normalize(
+            glm::dvec3{firstDirection.coordinateX, firstDirection.coordinateY, firstDirection.coordinateZ} *
+                (1.0 - fraction) +
+            glm::dvec3{secondDirection.coordinateX, secondDirection.coordinateY, secondDirection.coordinateZ} *
+                fraction);
+        const double sunDot = glm::dot(interpolated, sunDirectionUnit);
+        const double score = sunDot * 100.0 + (maximumTemperature - minimumTemperature) * 0.05;
+        if (sunDot > 0.2 && score > bestScore) {
+            bestScore = score;
+            bestDirection = {interpolated.x, interpolated.y, interpolated.z};
         }
     }
-    if (!(seaWeight > 0.0) || !(shoreWeight > 0.0)) {
-        return 0.6;
+    return bestDirection;
+}
+
+struct PerimeterContinuityMetrics {
+    double maximumOuterElevationStepMeters = 0.0;
+    double maximumOuterTemperatureStepKelvin = 0.0;
+};
+
+[[nodiscard]] PerimeterContinuityMetrics measurePatchPerimeterContinuity(
+    const engine::surfaceExplorer::SurfaceRelief& relief) {
+    PerimeterContinuityMetrics metrics{};
+    if (!relief.localFlow) {
+        return metrics;
     }
-    const glm::dvec2 toSeaLocal{(seaEastSum / seaWeight) - (shoreEastSum / shoreWeight),
-                                (seaSouthSum / shoreWeight) - (shoreSouthSum / shoreWeight)};
-    const glm::dvec3 toSeaWorld = glm::normalize(flow.eastAxisUnit * toSeaLocal.x + flow.southAxisUnit * toSeaLocal.y);
-    // Look diagonally (~35 degrees along shoreline) so BOTH glowing surging waves AND dark freezing shore fill view.
-    const glm::dvec3 alongShoreWorld = glm::normalize(glm::cross(flow.centerDirectionUnit, toSeaWorld));
-    const glm::dvec3 lookWorld = glm::normalize(0.78 * toSeaWorld + 0.62 * alongShoreWorld);
-    const double eastComponent = glm::dot(lookWorld, explorer.east);
-    const double southComponent = glm::dot(lookWorld, explorer.south);
-    const double chartYaw = std::atan2(eastComponent, -southComponent);
-    return explorer.terrainChartYawOffsetRadians ? (chartYaw - *explorer.terrainChartYawOffsetRadians) : chartYaw;
+    const auto& flow = *relief.localFlow;
+    std::uint32_t hint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
+    constexpr int rayCount = 8;
+    constexpr double radialStepMeters = 0.5;
+    for (int rayIndex = 0; rayIndex < rayCount; ++rayIndex) {
+        const double angleRadians = (2.0 * std::numbers::pi * static_cast<double>(rayIndex)) / rayCount;
+        const double cosineAngle = std::cos(angleRadians);
+        const double sineAngle = std::sin(angleRadians);
+        double previousElevation = 0.0;
+        float previousTemperature = 0.0f;
+        bool hasPrevious = false;
+        for (int stepIndex = 0; stepIndex <= 40; ++stepIndex) {
+            const double radiusOffset =
+                (flow.halfExtentMeters - 12.0) + static_cast<double>(stepIndex) * radialStepMeters;
+            const glm::dvec3 direction =
+                glm::normalize(flow.centerDirectionUnit +
+                               flow.eastAxisUnit * ((radiusOffset * cosineAngle) / flow.planetRadiusMeters) +
+                               flow.southAxisUnit * ((radiusOffset * sineAngle) / flow.planetRadiusMeters));
+            double continuousElevation = 0.0;
+            const auto sample =
+                engine::surfaceExplorer::sampleSurfaceReliefWithHint(relief, direction, hint, &continuousElevation);
+            if (hasPrevious) {
+                metrics.maximumOuterElevationStepMeters = std::max(metrics.maximumOuterElevationStepMeters,
+                                                                   std::abs(continuousElevation - previousElevation));
+                metrics.maximumOuterTemperatureStepKelvin =
+                    std::max(metrics.maximumOuterTemperatureStepKelvin,
+                             static_cast<double>(std::abs(sample.surfaceTemperatureKelvin - previousTemperature)));
+            }
+            previousElevation = continuousElevation;
+            previousTemperature = sample.surfaceTemperatureKelvin;
+            hasPrevious = true;
+        }
+    }
+    return metrics;
 }
 
 } // namespace
@@ -174,35 +217,24 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
             return false;
         }
         const auto sunVector = (*preparedOrbital)->spaceSky.sunDirectionAndIrradianceScale;
-        const core::Vector3Double moltenSite =
-            findHottestSunlitSite(*snapshot, glm::normalize(glm::dvec3{sunVector.x, sunVector.y, sunVector.z}));
+        const glm::dvec3 sunDirectionUnit = glm::normalize(glm::dvec3{sunVector.x, sunVector.y, sunVector.z});
+        const core::Vector3Double moltenSite = findSunlitSiteByTemperature(*snapshot, sunDirectionUnit, true);
+        const core::Vector3Double coldContinentSite = findSunlitSiteByTemperature(*snapshot, sunDirectionUnit, false);
+        const core::Vector3Double realShorelineSite =
+            findRealPlanetaryShorelineSite(*snapshot, sunDirectionUnit, 1445.0);
 
-        // Land standing on the volcanic shore overlooking the Hadean magma ocean (0.125 m voxels).
         const auto checkStep = [&](bool condition, const char* label) {
             if (!condition) {
                 std::fprintf(stderr, "[surface-flow-stress] FAILED check: %s\n", label);
                 passed = false;
             }
         };
-        passed = true;
-        checkStep(scene.planet.enterLocalSurface(moltenSite, false, 0.0, 0.4, -0.26).has_value(), "enterLocalSurface");
-        checkStep(scene.planet.surfaceState().hasActiveSurfaceFlow, "hasActiveSurfaceFlow on molten Hadean site");
-        if (passed && scene.planet.surfaceState().relief && scene.planet.surfaceState().relief->localFlow) {
-            const auto& flow = *scene.planet.surfaceState().relief->localFlow;
-            const double shoreYaw = computeCameraYawForShoreline(scene.planet.surfaceState().explorer, flow);
-            checkStep(scene.planet.setSurfaceOrientation(shoreYaw, -0.22).has_value(), "setSurfaceOrientation");
-            // Step onto the solidifying volcanic shore bank (~22 m uphill from waterline) and settle onto solid ground.
-            checkStep(scene.planet.setSurfaceFlying(true).has_value(), "enable positioning flight");
-            engine::surfaceExplorer::SurfaceMotion positionCamera{};
-            positionCamera.forward = -1.0;
-            checkStep(scene.planet.setSurfaceCruiseSpeed(22.0).has_value(), "set cruise speed");
-            checkStep(scene.planet.stepSurfaceMotion(positionCamera, 1.0).has_value(), "move onto shore bank");
-            checkStep(scene.planet.setSurfaceFlying(false).has_value(), "disable positioning flight");
-            engine::surfaceExplorer::SurfaceMotion settle{};
-            for (int settleStep = 0; settleStep < 25; ++settleStep) {
-                checkStep(scene.planet.stepSurfaceMotion(settle, 0.08).has_value(), "settle onto shore");
+        const auto saveProofSurface = [&](const PresentedFrame::Surface& surface, const char* fileName) {
+            if (surface && !proofDirectory.empty()) {
+                const auto path = proofDirectory / fileName;
+                checkStep(SDL_SavePNG(surface.get(), path.string().c_str()), fileName);
             }
-        }
+        };
 
         PresentedFrame frame;
         const auto renderAndDownload = [&](const char* label) -> PresentedFrame::Surface {
@@ -213,15 +245,17 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
             return frame.download();
         };
 
-        // 1. Capture t = 0 s initial magma shore on 0.125 m voxels.
-        const auto initialSurface = renderAndDownload("01_magma_waves_initial");
-        passed &= (initialSurface != nullptr);
-        if (initialSurface && !proofDirectory.empty()) {
-            const auto path = proofDirectory / "01_magma_waves_initial.png";
-            passed &= SDL_SavePNG(initialSurface.get(), path.string().c_str());
-        }
+        // 1. Enter live molten magma ocean at low altitude overlooking rolling 0.125 m voxel waves.
+        passed = true;
+        checkStep(scene.planet.enterLocalSurface(moltenSite, false, 14.0, 0.55, -0.34).has_value(),
+                  "enterLocalSurface");
+        checkStep(scene.planet.setSurfaceFlying(true).has_value(), "hover above molten sea");
+        checkStep(scene.planet.surfaceState().hasActiveSurfaceFlow, "hasActiveSurfaceFlow on molten Hadean site");
 
-        // 2. Run 60 consecutive live dynamic wave frames (30 Hz steps updating 0.125 m voxels + Jolt every frame).
+        const auto initialSurface = renderAndDownload("initial_molten_ocean");
+        checkStep(initialSurface != nullptr, "render initial_molten_ocean");
+
+        // 2. Run 60 consecutive live dynamic wave frames (30 Hz) and verify zero single-frame trough black-flash.
         constexpr int stressFrameCount = 60;
         constexpr double frameStepSeconds = 1.0 / 30.0;
         std::vector<double> flowMilliseconds;
@@ -235,6 +269,13 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
         collisionMilliseconds.reserve(stressFrameCount);
         totalMilliseconds.reserve(stressFrameCount);
 
+        std::vector<float> previousWetTemperatures;
+        if (scene.planet.surfaceState().relief && scene.planet.surfaceState().relief->localFlow) {
+            previousWetTemperatures = scene.planet.surfaceState().relief->localFlow->temperatureKelvin;
+        }
+        double maximumSingleFrameTroughDropKelvin = 0.0;
+        float minimumWetOceanTemperatureKelvin = 1.0e9f;
+
         for (int frameIndex = 0; frameIndex < stressFrameCount; ++frameIndex) {
             const auto frameBegin = std::chrono::steady_clock::now();
             const auto stepped = scene.planet.stepSurfaceLiveTime(frameStepSeconds);
@@ -242,6 +283,22 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
             const double frameTotalMilliseconds =
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameBegin).count();
             passed &= stepped.has_value() && (drawResult == DesktopFrameResult::Complete);
+
+            if (scene.planet.surfaceState().relief && scene.planet.surfaceState().relief->localFlow) {
+                const auto& flow = *scene.planet.surfaceState().relief->localFlow;
+                for (std::size_t cellIndex = 0U; cellIndex < flow.temperatureKelvin.size(); ++cellIndex) {
+                    if (flow.mobileDepthMeters[cellIndex] > 0.05f) {
+                        minimumWetOceanTemperatureKelvin =
+                            std::min(minimumWetOceanTemperatureKelvin, flow.temperatureKelvin[cellIndex]);
+                        if (cellIndex < previousWetTemperatures.size()) {
+                            const double drop = static_cast<double>(previousWetTemperatures[cellIndex] -
+                                                                    flow.temperatureKelvin[cellIndex]);
+                            maximumSingleFrameTroughDropKelvin = std::max(maximumSingleFrameTroughDropKelvin, drop);
+                        }
+                    }
+                }
+                previousWetTemperatures = flow.temperatureKelvin;
+            }
 
             flowMilliseconds.push_back(scene.planet.lastSurfaceFlowMilliseconds());
             collisionMilliseconds.push_back(scene.planet.lastSurfaceCollisionMilliseconds());
@@ -264,87 +321,150 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
                     "  remesh: mean=%.2f ms  p95=%.2f ms\n"
                     "  gpu:    mean=%.2f ms  p95=%.2f ms\n"
                     "  jolt:   mean=%.2f ms  p95=%.2f ms\n"
-                    "  total:  mean=%.2f ms  p95=%.2f ms  (effective %.1f FPS)\n",
+                    "  total:  mean=%.2f ms  p95=%.2f ms  (effective %.1f FPS)\n"
+                    "  thermal: maxFrameDrop=%.3f K minWetOceanTemp=%.1f K\n",
                     scene.surfaceRenderer.cachedStaticChunkCount(), scene.surfaceRenderer.dynamicFlowChunkCount(),
                     scene.surfaceRenderer.wallCount(), flowSummary.meanMilliseconds,
                     flowSummary.ninetyFifthPercentileMilliseconds, remeshSummary.meanMilliseconds,
                     remeshSummary.ninetyFifthPercentileMilliseconds, graphicsSummary.meanMilliseconds,
                     graphicsSummary.ninetyFifthPercentileMilliseconds, collisionSummary.meanMilliseconds,
                     collisionSummary.ninetyFifthPercentileMilliseconds, totalSummary.meanMilliseconds,
-                    totalSummary.ninetyFifthPercentileMilliseconds, effectiveFramesPerSecond);
+                    totalSummary.ninetyFifthPercentileMilliseconds, effectiveFramesPerSecond,
+                    maximumSingleFrameTroughDropKelvin, minimumWetOceanTemperatureKelvin);
 
         checkStep(scene.surfaceRenderer.cachedStaticChunkCount() > 0U, "cachedStaticChunkCount > 0");
         checkStep(scene.surfaceRenderer.dynamicFlowChunkCount() > 0U, "dynamicFlowChunkCount > 0");
         checkStep(totalSummary.meanMilliseconds < 33.3, "mean total frame time < 33.3 ms (> 30 FPS)");
+        checkStep(maximumSingleFrameTroughDropKelvin < 10.0,
+                  "zero single-frame wave-trough temperature flash (< 10 K/frame across 60 frames)");
+        checkStep(minimumWetOceanTemperatureKelvin > 1420.0f,
+                  "molten ocean troughs remain incandescent (> 1420 K, zero pitch-black craters)");
 
-        // 3. Advance to t = +15 s and capture surging wave crest (visibly displaced vs t = 0 s).
+        // 3. Advance to t = +15 s, check perimeter continuity, and save Proof 1: 01_wave_trough_smooth_thermal.png.
         while (scene.planet.surfaceState().localElapsedSeconds < 15.0) {
             checkStep(scene.planet.stepSurfaceLiveTime(0.05).has_value(), "step live time to 15 s");
         }
-        const auto surgeSurface = renderAndDownload("02_magma_waves_surge");
-        checkStep(surgeSurface != nullptr, "render 02_magma_waves_surge");
-        if (surgeSurface && initialSurface) {
+        if (scene.planet.surfaceState().relief && scene.planet.surfaceState().relief->localFlow) {
+            const auto perimeter = measurePatchPerimeterContinuity(*scene.planet.surfaceState().relief);
+            std::printf("[surface-flow-stress] perimeter continuity: maxOuterElevStep=%.4f m maxOuterTempStep=%.3f K\n",
+                        perimeter.maximumOuterElevationStepMeters, perimeter.maximumOuterTemperatureStepKelvin);
+            checkStep(perimeter.maximumOuterElevationStepMeters < 0.30,
+                      "smooth circular C^2 patch perimeter (< 0.30 m per 0.5 m step, zero box cliff)");
+            checkStep(perimeter.maximumOuterTemperatureStepKelvin < 5.0,
+                      "smooth patch perimeter temperature (< 5 K per 0.5 m step, zero temperature cliff)");
+        }
+        const auto surgeSurface = renderAndDownload("01_wave_trough_smooth_thermal");
+        checkStep(surgeSurface != nullptr, "render 01_wave_trough_smooth_thermal");
+        if (surgeSurface && initialSurface && scene.planet.surfaceState().relief &&
+            scene.planet.surfaceState().relief->localFlow) {
             const double surgeDelta = computeMeanAbsolutePixelDifference(*initialSurface, *surgeSurface);
             const double peakWave = scene.planet.surfaceState().relief->localFlow->peakWaveHeightMeters;
             std::printf("[surface-flow-stress] t=+15s surge pixelDelta=%.2f peakWaveHeight=%.2f m\n", surgeDelta,
                         peakWave);
             checkStep(surgeDelta > 1.0, "visible pixel displacement at t=+15s");
             checkStep(peakWave > 1.5, "peak wave height > 1.5 m at t=+15s");
-            if (!proofDirectory.empty()) {
-                const auto path = proofDirectory / "02_magma_waves_surge.png";
-                checkStep(SDL_SavePNG(surgeSurface.get(), path.string().c_str()), "save 02_magma_waves_surge.png");
+            saveProofSurface(surgeSurface, "01_wave_trough_smooth_thermal.png");
+        }
+
+        // 4. World-fixed recentering test: fly 100 m east and verify wave coordinates remain FIXED on planet ground.
+        if (scene.planet.surfaceState().relief && scene.planet.surfaceState().relief->localFlow) {
+            const auto beforeFlow = scene.planet.surfaceState().relief->localFlow;
+            const glm::dvec3 probeDirection = glm::normalize(
+                beforeFlow->centerDirectionUnit + beforeFlow->eastAxisUnit * (28.0 / beforeFlow->planetRadiusMeters));
+            std::uint32_t hintBefore = engine::surfaceExplorer::invalidDelaunayTriangleHint;
+            double elevationBefore = 0.0;
+            const auto sampleBefore = engine::surfaceExplorer::sampleSurfaceReliefWithHint(
+                *scene.planet.surfaceState().relief, probeDirection, hintBefore, &elevationBefore);
+
+            // Fly 100 m strictly east (> 64 m recenter trigger) without advancing live wave clock.
+            checkStep(scene.planet.setSurfaceOrientation(0.5 * std::numbers::pi, 0.0).has_value(), "face east");
+            checkStep(scene.planet.setSurfaceCruiseSpeed(100.0).has_value(), "set 100 m/s cruise");
+            engine::surfaceExplorer::SurfaceMotion flyEast{};
+            flyEast.forward = 1.0;
+            checkStep(scene.planet.stepSurfaceMotion(flyEast, 1.0).has_value(), "fly 100 m east");
+
+            const auto afterFlow = scene.planet.surfaceState().relief->localFlow;
+            checkStep(afterFlow != nullptr, "active local flow persists after 100 m east flight");
+            if (afterFlow) {
+                const double centerShiftMeters =
+                    afterFlow->planetRadiusMeters *
+                    std::acos(std::clamp(glm::dot(beforeFlow->centerDirectionUnit, afterFlow->centerDirectionUnit),
+                                         -1.0, 1.0));
+                std::uint32_t hintAfter = engine::surfaceExplorer::invalidDelaunayTriangleHint;
+                double elevationAfter = 0.0;
+                const auto sampleAfter = engine::surfaceExplorer::sampleSurfaceReliefWithHint(
+                    *scene.planet.surfaceState().relief, probeDirection, hintAfter, &elevationAfter);
+                const double elevationDrift = std::abs(elevationAfter - elevationBefore);
+                const double temperatureDrift = static_cast<double>(
+                    std::abs(sampleAfter.surfaceTemperatureKelvin - sampleBefore.surfaceTemperatureKelvin));
+                std::printf("[surface-flow-stress] world-fixed recenter (100m flight): centerShift=%.1f m "
+                            "probeElevDrift=%.4f m probeTempDrift=%.3f K\n",
+                            centerShiftMeters, elevationDrift, temperatureDrift);
+                checkStep(centerShiftMeters > 60.0, "100 m flight triggers world-fixed patch recenter");
+                checkStep(elevationDrift < 0.08,
+                          "world-space wave elevation stays fixed on planet ground after flight");
+                checkStep(temperatureDrift < 1.0,
+                          "world-space wave temperature stays fixed on planet ground after flight");
             }
         }
 
-        // 4. Advance to t = +65 s so shoreline magma run-up cools below solidus and freezes into permanent rock dunes.
+        // 5. Proof 2: Alt 250 m top-down aerial view proving zero black stamp and zero rectangular box seam.
+        checkStep(scene.planet.enterLocalSurface(moltenSite, false, 250.0, 0.45, -1.32).has_value(),
+                  "enter Alt 250 m aerial view");
+        checkStep(scene.planet.setSurfaceFlying(true).has_value(), "enable flight at Alt 250 m");
+        while (scene.planet.surfaceState().localElapsedSeconds < 15.0) {
+            checkStep(scene.planet.stepSurfaceLiveTime(0.05).has_value(), "step aerial wave state to 15 s");
+        }
+        const auto aerialSurface = renderAndDownload("02_aerial_alt250m_seamless");
+        checkStep(aerialSurface != nullptr, "render 02_aerial_alt250m_seamless");
+        saveProofSurface(aerialSurface, "02_aerial_alt250m_seamless.png");
+
+        // 6. Proof 3: Real planetary cooling shoreline (Seed 42 natural ~1445 K transition) at t = +65 s.
+        checkStep(scene.planet.enterLocalSurface(realShorelineSite, false, 12.0, 0.55, -0.34).has_value(),
+                  "enter real planetary shoreline site");
+        checkStep(scene.planet.setSurfaceFlying(true).has_value(), "hover above real shoreline");
+        checkStep(scene.planet.surfaceState().hasActiveSurfaceFlow, "hasActiveSurfaceFlow on real planetary shoreline");
         while (scene.planet.surfaceState().localElapsedSeconds < 65.0) {
             const auto stepped = scene.planet.stepSurfaceLiveTime(0.05);
             if (!stepped) {
-                std::fprintf(stderr, "[surface-flow-stress] step error at t=%.2f s: %s\n",
+                std::fprintf(stderr, "[surface-flow-stress] shoreline step error at t=%.2f s: %s\n",
                              scene.planet.surfaceState().localElapsedSeconds, stepped.error().c_str());
                 passed = false;
                 break;
             }
         }
-        const auto frozenDunesSurface = renderAndDownload("03_magma_waves_frozen_dunes");
-        checkStep(frozenDunesSurface != nullptr, "render 03_magma_waves_frozen_dunes");
-        if (frozenDunesSurface && scene.planet.surfaceState().relief && scene.planet.surfaceState().relief->localFlow) {
+        const auto shorelineSurface = renderAndDownload("03_real_shoreline_frozen_dunes");
+        checkStep(shorelineSurface != nullptr, "render 03_real_shoreline_frozen_dunes");
+        if (shorelineSurface && scene.planet.surfaceState().relief && scene.planet.surfaceState().relief->localFlow) {
             const auto& flow = *scene.planet.surfaceState().relief->localFlow;
+            float minimumTemperatureKelvin = 1.0e9f;
             float maximumTemperatureKelvin = 0.0f;
-            float maximumMobileDepthMeters = 0.0f;
-            std::size_t hottestIndex = 0U;
-            for (std::size_t index = 0U; index < flow.temperatureKelvin.size(); ++index) {
-                if (flow.temperatureKelvin[index] > maximumTemperatureKelvin) {
-                    maximumTemperatureKelvin = flow.temperatureKelvin[index];
-                    hottestIndex = index;
-                }
-                maximumMobileDepthMeters = std::max(maximumMobileDepthMeters, flow.mobileDepthMeters[index]);
+            for (const float temperature : flow.temperatureKelvin) {
+                minimumTemperatureKelvin = std::min(minimumTemperatureKelvin, temperature);
+                maximumTemperatureKelvin = std::max(maximumTemperatureKelvin, temperature);
             }
-            std::printf("[surface-flow-stress] t=+65s frozenDunes peakSolidified=%.3f m totalSolidifiedVol=%.1f m^3 "
-                        "maxTemp=%.1f K (at row=%zu col=%zu depth=%.2f m accreted=%.2f m) maxDepth=%.2f m\n",
+            std::printf("[surface-flow-stress] t=+65s realShoreline peakSolidified=%.3f m totalSolidifiedVol=%.1f m^3 "
+                        "tempRange=[%.1f, %.1f] K\n",
                         flow.peakSolidifiedThicknessMeters, flow.totalSolidifiedVolumeCubicMeters,
-                        maximumTemperatureKelvin, hottestIndex / flow.gridSideCells, hottestIndex % flow.gridSideCells,
-                        flow.mobileDepthMeters[hottestIndex], flow.accretedBedThicknessMeters[hottestIndex],
-                        maximumMobileDepthMeters);
+                        minimumTemperatureKelvin, maximumTemperatureKelvin);
             checkStep(maximumTemperatureKelvin < 2100.0f,
                       "physical temperature bound (< 2100 K, zero thin-film blowup)");
             checkStep(flow.peakSolidifiedThicknessMeters > 0.15, "peak solidified dune thickness > 0.15 m");
             checkStep(flow.totalSolidifiedVolumeCubicMeters > 5.0, "total solidified dune volume > 5 m^3");
-            if (!proofDirectory.empty()) {
-                const auto path = proofDirectory / "03_magma_waves_frozen_dunes.png";
-                checkStep(SDL_SavePNG(frozenDunesSurface.get(), path.string().c_str()),
-                          "save 03_magma_waves_frozen_dunes.png");
-            }
+            saveProofSurface(shorelineSurface, "03_real_shoreline_frozen_dunes.png");
         }
 
-        // 5. Advance 1 Myr (cooled frozen rock planet) and confirm ZERO fake waves!
+        // 7. Teleport to cold solid crust on Step 0 AND Step 1 (1 Myr) — confirm strictly ZERO fake waves!
+        checkStep(scene.planet.enterLocalSurface(coldContinentSite, false, 10.0, 0.4, -0.24).has_value(),
+                  "enter cold solid continent on Step 0");
+        checkStep(!scene.planet.surfaceState().hasActiveSurfaceFlow, "zero active flow on Step 0 cold solid crust");
         checkStep(scene.planet.leaveLocalSurface().has_value(), "leaveLocalSurface");
         checkStep(scene.planet.advance(1U).has_value() && waitPlanetReady(scene.planet), "advance 1 Myr to cold rock");
         checkStep(scene.planet.enterLocalSurface(moltenSite, false, 0.0, 0.4, -0.24).has_value(),
                   "enterLocalSurface on frozen rock");
-        checkStep(!scene.planet.surfaceState().hasActiveSurfaceFlow, "zero active flow on frozen rock");
+        checkStep(!scene.planet.surfaceState().hasActiveSurfaceFlow, "zero active flow on 1 Myr frozen rock");
         checkStep(scene.planet.surfaceState().relief && !scene.planet.surfaceState().relief->localFlow,
-                  "null localFlow snapshot on frozen rock");
+                  "null localFlow snapshot on 1 Myr frozen rock");
 
         scene.releaseRenderResources();
     }

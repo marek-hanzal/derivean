@@ -143,6 +143,8 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
     }
 
     const std::size_t chunkCount = (cellCount + parallelCellChunkSize - 1U) / parallelCellChunkSize;
+    const double spaceTemperatureFourth = fourthPower(configuration.spaceTemperatureKelvin);
+    constexpr double stefanBoltzmann = material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth;
     std::vector<SurfaceFlowThermalOutcome> chunkOutcomes(chunkCount);
 
     dispatchSurfaceFlowChunks(cellCount, parallelCellChunkSize, workQueue, [&](std::size_t chunkIndex) {
@@ -163,49 +165,50 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
                 cell.densityKilogramsPerCubicMeter = nextMass / nextVolume;
                 const double advectedAndHeatedEnergy =
                     workspace.nextThermalEnergiesJoules[cellIndex] + workspace.cellViscousHeatingJoules[cellIndex];
+                const double advectedSpecificEnergy = advectedAndHeatedEnergy / nextMass;
                 double advectedTemperature = cell.temperatureKelvin;
                 double advectedLiquid = cell.liquidMassFraction;
-                recoverCellTemperatureAndLiquidFraction(cell, advectedAndHeatedEnergy / nextMass, advectedTemperature,
+                recoverCellTemperatureAndLiquidFraction(cell, advectedSpecificEnergy, advectedTemperature,
                                                         advectedLiquid);
-
                 if (configuration.enableThermalEvolution) {
-                    const double nextTemperature = solveImplicitCellTemperatureKelvin(
-                        cell, nextMass, area, stepDurationSeconds, advectedAndHeatedEnergy,
-                        configuration.spaceTemperatureKelvin, advectedTemperature);
-                    cell.temperatureKelvin = nextTemperature;
-                    cell.liquidMassFraction = evaluateCellLiquidFraction(nextTemperature, cell.solidusTemperatureKelvin,
-                                                                         cell.liquidusTemperatureKelvin);
-                    const double radiated =
-                        std::max(0.0, cell.surfaceEmissivity) *
-                        material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
-                        (fourthPower(nextTemperature) - fourthPower(configuration.spaceTemperatureKelvin)) * area *
-                        stepDurationSeconds;
-                    const double solar = std::max(0.0, 1.0 - std::clamp(cell.surfaceAlbedo, 0.0, 1.0)) *
-                                         std::max(0.0, cell.solarIrradianceWattsPerSquareMeter) * area *
-                                         stepDurationSeconds;
-                    const double conduction = std::max(0.0, cell.substrateConductanceWattsPerSquareMeterKelvin) *
-                                              (cell.substrateTemperatureKelvin - nextTemperature) * area *
-                                              stepDurationSeconds;
-                    world::accumulate(chunkRadiated, radiated);
-                    world::accumulate(chunkSolar, solar);
-                    world::accumulate(chunkConduction, conduction);
+                    const double skinMeters = std::max(0.0, configuration.minimumSurfaceThermalSkinMeters);
+                    const double effectiveMass =
+                        std::max(nextMass, cell.densityKilogramsPerCubicMeter *
+                                               std::max(cell.mobileDepthMeters, skinMeters) * area);
+                    const double targetEnergy =
+                        effectiveMass > nextMass ? (effectiveMass * advectedSpecificEnergy) : advectedAndHeatedEnergy;
+                    cell.temperatureKelvin =
+                        solveImplicitCellTemperatureKelvin(cell, effectiveMass, area, stepDurationSeconds, targetEnergy,
+                                                           configuration.spaceTemperatureKelvin, advectedTemperature);
+                    cell.liquidMassFraction = evaluateCellLiquidFraction(
+                        cell.temperatureKelvin, cell.solidusTemperatureKelvin, cell.liquidusTemperatureKelvin);
+                    const double areaStep = area * stepDurationSeconds;
+                    world::accumulate(chunkRadiated,
+                                      std::max(0.0, cell.surfaceEmissivity) * stefanBoltzmann *
+                                          (fourthPower(cell.temperatureKelvin) - spaceTemperatureFourth) * areaStep);
+                    world::accumulate(chunkSolar, (1.0 - std::clamp(cell.surfaceAlbedo, 0.0, 1.0)) *
+                                                      std::max(0.0, cell.solarIrradianceWattsPerSquareMeter) *
+                                                      areaStep);
+                    world::accumulate(chunkConduction,
+                                      std::max(0.0, cell.substrateConductanceWattsPerSquareMeterKelvin) *
+                                          (cell.substrateTemperatureKelvin - cell.temperatureKelvin) * areaStep);
                 } else {
                     cell.temperatureKelvin = advectedTemperature;
                     cell.liquidMassFraction = advectedLiquid;
                 }
             } else if (configuration.enableThermalEvolution &&
                        (configuration.coolDryBedSurface || cell.accretedBedThicknessMeters > 0.0)) {
-                const double skinThickness =
-                    std::max(cell.accretedBedThicknessMeters, defaultSolidBedThermalSkinMeters);
+                const double skinThickness = configuration.minimumSurfaceThermalSkinMeters > 0.0
+                                                 ? configuration.minimumSurfaceThermalSkinMeters
+                                                 : defaultSolidBedThermalSkinMeters;
                 const double skinMass = cell.densityKilogramsPerCubicMeter * skinThickness * area;
                 const double initialSkinEnergy =
                     skinMass * computeCellSpecificInternalEnergyJoulesPerKilogram(cell, cell.temperatureKelvin);
-                const double nextTemperature =
+                cell.temperatureKelvin =
                     solveImplicitCellTemperatureKelvin(cell, skinMass, area, stepDurationSeconds, initialSkinEnergy,
                                                        configuration.spaceTemperatureKelvin, cell.temperatureKelvin);
-                cell.temperatureKelvin = nextTemperature;
-                cell.liquidMassFraction = evaluateCellLiquidFraction(nextTemperature, cell.solidusTemperatureKelvin,
-                                                                     cell.liquidusTemperatureKelvin);
+                cell.liquidMassFraction = evaluateCellLiquidFraction(
+                    cell.temperatureKelvin, cell.solidusTemperatureKelvin, cell.liquidusTemperatureKelvin);
             }
 
             if (configuration.enablePhaseExchange) {

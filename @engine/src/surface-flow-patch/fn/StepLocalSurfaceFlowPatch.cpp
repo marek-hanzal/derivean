@@ -9,7 +9,6 @@
 #include <algorithm>
 #include <cmath>
 #include <glm/geometric.hpp>
-#include <numbers>
 
 namespace derivean::engine::surfaceFlowPatch {
 namespace {
@@ -19,20 +18,11 @@ namespace {
 }
 
 void updatePatchAstronomicalForcing(LocalSurfaceFlowPatch& patch, const simulation::time::SimulationClock& clock,
-                                    double elapsedPatchSeconds, core::WorkQueue* workQueue) {
+                                    core::WorkQueue* workQueue) {
     const auto forcing = evaluateLocalAstronomicalTidalForcing(patch, clock);
     const std::uint32_t side = patch.gridSideCells;
     const double halfExtent = 0.5 * static_cast<double>(side) * patch.cellSpacingMeters;
-    const double shoreCosine = std::cos(patch.shoreHeadingAngleRadians);
-    const double shoreSine = std::sin(patch.shoreHeadingAngleRadians);
     const double gravity = std::max(patch.surfaceGravityMetersPerSecondSquared, 1.0);
-
-    // Physical deep-water gravity-wave dispersion (omega = sqrt(g * k * tanh(k * H))) for H ~ 15 m.
-    constexpr double primaryWaveNumber = 2.0 * std::numbers::pi / 72.0;
-    constexpr double secondaryWaveNumber = 2.0 * std::numbers::pi / 44.0;
-    const double primaryAngularFrequency = std::sqrt(gravity * primaryWaveNumber * std::tanh(primaryWaveNumber * 15.0));
-    const double secondaryAngularFrequency =
-        std::sqrt(gravity * secondaryWaveNumber * std::tanh(secondaryWaveNumber * 15.0));
 
     const double centerMoonCosine =
         std::clamp(glm::dot(patch.centerDirectionUnit, forcing.moonDirectionUnit), -1.0, 1.0);
@@ -62,18 +52,10 @@ void updatePatchAstronomicalForcing(LocalSurfaceFlowPatch& patch, const simulati
                 cell.solarIrradianceWattsPerSquareMeter = forcing.solarIrradianceWattsPerSquareMeter;
 
                 if (patch.cellOpenBoundaryMask[index] != 0U) {
-                    const double shoreCoordinateMeters = localEast * shoreCosine + localSouth * shoreSine;
-                    const double alongShoreCoordinateMeters = -localEast * shoreSine + localSouth * shoreCosine;
-                    const double primaryPhase =
-                        primaryWaveNumber * shoreCoordinateMeters - primaryAngularFrequency * elapsedPatchSeconds;
-                    const double secondaryPhase =
-                        secondaryWaveNumber * (0.92 * shoreCoordinateMeters + 0.39 * alongShoreCoordinateMeters) -
-                        secondaryAngularFrequency * elapsedPatchSeconds;
-                    // Real astronomical tidal bore modulation + multi-frequency progressive magma swells.
-                    const double swellWaveMeters = forcing.swellAmplitudeMeters *
-                                                   (0.70 * std::sin(primaryPhase) + 0.30 * std::sin(secondaryPhase) +
-                                                    0.35 * std::sin(0.24 * elapsedPatchSeconds));
-                    cell.boundaryPrescribedHeadMeters = patch.cellBaseElevationsMeters[index] + swellWaveMeters +
+                    const auto wave = evaluateWorldSpaceSwellWave(direction, patch.planetRadiusMeters, gravity,
+                                                                  patch.cellEquilibriumDepthsMeters[index],
+                                                                  forcing.swellAmplitudeMeters, clock.localSeconds);
+                    cell.boundaryPrescribedHeadMeters = patch.cellBaseElevationsMeters[index] + wave.elevationMeters +
                                                         cell.tidalPotentialJoulesPerKilogram / gravity;
                 }
             }
@@ -121,7 +103,7 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocal
     for (int substep = 0; substep < substepCount; ++substep) {
         patch.localElapsedSeconds += substepSeconds;
         stepClock = simulation::time::advanceSimulationClock(stepClock, substepSeconds);
-        updatePatchAstronomicalForcing(patch, stepClock, patch.localElapsedSeconds, workQueue);
+        updatePatchAstronomicalForcing(patch, stepClock, workQueue);
         auto ledger = simulation::surfaceFlow::evolveSurfaceFlow(
             patch.graph, patch.state, substepSeconds, patch.solverConfiguration, patch.workspace, {}, workQueue);
         if (!ledger) {

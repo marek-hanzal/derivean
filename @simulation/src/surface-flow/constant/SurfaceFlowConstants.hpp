@@ -22,8 +22,13 @@ inline constexpr double defaultRemeltingUnlockLiquidFraction = 0.35;
 // Characteristic phase-lock transfer rate [s^-1] once liquidMassFraction drops below solidificationLockLiquidFraction.
 inline constexpr double defaultSolidificationRatePerSecond = 0.35;
 
-// Minimum thermal skin thickness [m] used when cooling dry solidified material on a patch bed.
-inline constexpr double defaultSolidBedThermalSkinMeters = 0.18;
+// Conductive surface thermal boundary-layer skin thickness [m] coupling thin mobile films and exposed
+// solidified beds to the upper rock skin (delta = 2 * sqrt(kappa * t) for silicate rock over ~155 s;
+// Turcotte & Schubert 2014, Chapter 4). Prevents unphysical single-step thermal collapse as h -> 0.
+inline constexpr double defaultSurfaceThermalSkinMeters = 0.025;
+
+// Backwards-compatible alias for exposed solid bed thermal skin thickness [m].
+inline constexpr double defaultSolidBedThermalSkinMeters = defaultSurfaceThermalSkinMeters;
 
 // Cosmic microwave background radiative sink temperature [K] (Fixsen 2009).
 inline constexpr double defaultSpaceSinkTemperatureKelvin = 2.72548;

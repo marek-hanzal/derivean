@@ -1,6 +1,6 @@
-// Cohesive unified surface-flow core law test suite (~425 lines): verifies Day-Time gravity-wave speed,
-// shoreline solidification into accreted ridges, 1 Myr Deep-Time equipotential leveling, S11 shear heating,
-// and bitwise multi-thread determinism (nullptr == 1T == 4T).
+// Cohesive unified surface-flow core law test suite (~584 lines): verifies Day-Time gravity-wave speed,
+// shoreline solidification into accreted ridges, thin-trough thermal boundary-layer continuity & 60 s shore
+// freezing, 1 Myr Deep-Time equipotential leveling, S11 shear heating, and bitwise multi-thread determinism.
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -419,6 +419,155 @@ void checkBitwiseMultiThreadDeterminism(int& failures) {
                                "64x64 surface-flow solve is 100% bitwise identical across nullptr, 1T, and 4T");
 }
 
+void checkThinTroughThermalContinuityAndShoreFreezing(int& failures) {
+    constexpr std::uint32_t cellCount = 32U;
+    constexpr double cellSpacingMeters = 2.0;
+    auto graph = buildRegularGridSurfaceFlowGraph(cellCount, 1U, cellSpacingMeters);
+    requireSimulationCondition(failures, graph.has_value(), "Thin-trough continuity graph builds cleanly");
+    if (!graph) {
+        return;
+    }
+
+    // Part A: Wave trough thinning a molten cell down to 2 cm (and 0.5 mm) over 0.05 s must stay thermally smooth.
+    SurfaceFlowState troughState{};
+    troughState.cells.resize(cellCount);
+    troughState.edgeUnitDischargesSquareMetersPerSecond.assign(graph->edges.size(), 0.0);
+    for (std::uint32_t index = 0U; index < cellCount; ++index) {
+        double depth = 2.0;
+        if (index == 15U || index == 17U) {
+            depth = 0.02;
+        } else if (index == 16U) {
+            depth = 0.0005;
+        }
+        auto cell = makeSilicateLikeCell(0.0, depth, 1720.0);
+        cell.substrateTemperatureKelvin = 600.0;
+        cell.substrateConductanceWattsPerSquareMeterKelvin = 25.0;
+        troughState.cells[index] = cell;
+    }
+    troughState.edgeUnitDischargesSquareMetersPerSecond[14U] = -0.35;
+    troughState.edgeUnitDischargesSquareMetersPerSecond[17U] = 0.35;
+
+    SurfaceFlowConfiguration configuration{};
+    configuration.enableThermalEvolution = true;
+    configuration.enablePhaseExchange = true;
+    configuration.coolDryBedSurface = true;
+
+    SurfaceFlowWorkspace workspace{};
+    double firstStepTwoCentimeterDropKelvin = 0.0;
+    double maximumTroughStepDeltaKelvin = 0.0;
+    double minimumTroughTemperatureKelvin = 1.0e9;
+    double maximumTroughVolumeError = 0.0;
+    for (int step = 0; step < 20; ++step) {
+        std::vector<double> previousTemperatures(cellCount, 0.0);
+        for (std::uint32_t index = 0U; index < cellCount; ++index) {
+            previousTemperatures[index] = troughState.cells[index].temperatureKelvin;
+        }
+        auto ledger = evolveSurfaceFlow(*graph, troughState, 0.05, configuration, workspace);
+        requireSimulationCondition(failures, ledger.has_value(), "Thin-trough continuity step succeeds");
+        if (!ledger) {
+            return;
+        }
+        maximumTroughVolumeError = std::max(maximumTroughVolumeError, ledger->relativeVolumeConservationError);
+        if (step == 0) {
+            firstStepTwoCentimeterDropKelvin =
+                std::abs(troughState.cells[15U].temperatureKelvin - previousTemperatures[15U]);
+        }
+        for (std::uint32_t index = 0U; index < cellCount; ++index) {
+            maximumTroughStepDeltaKelvin =
+                std::max(maximumTroughStepDeltaKelvin,
+                         std::abs(troughState.cells[index].temperatureKelvin - previousTemperatures[index]));
+            minimumTroughTemperatureKelvin =
+                std::min(minimumTroughTemperatureKelvin, troughState.cells[index].temperatureKelvin);
+        }
+    }
+
+    // Part B: Thin molten wave overtopping a cool basalt beach berm (realistic 35 W/(m^2*K) rock conduction +
+    // Stefan-Boltzmann radiation) cools smoothly below solidus within 60 s and solidifies into permanent dunes.
+    SurfaceFlowState shoreState{};
+    shoreState.cells.resize(cellCount);
+    shoreState.edgeUnitDischargesSquareMetersPerSecond.assign(graph->edges.size(), 0.0);
+    std::vector<double> initialShoreBeds(cellCount, 0.0);
+    for (std::uint32_t index = 0U; index < cellCount; ++index) {
+        if (index < 8U) {
+            auto cell = makeSilicateLikeCell(0.0, 0.55, 1480.0);
+            cell.meltPercolationThreshold = 0.06;
+            cell.substrateTemperatureKelvin = 1480.0;
+            cell.substrateConductanceWattsPerSquareMeterKelvin = 20.0;
+            shoreState.cells[index] = cell;
+        } else {
+            // Coastal basalt berm transitioning onto a flat cool shore bench behind it.
+            const double benchElevation = (index == 8U) ? 0.50 : 0.48;
+            auto cell = makeSilicateLikeCell(benchElevation, 0.0, 650.0);
+            cell.meltPercolationThreshold = 0.06;
+            cell.substrateTemperatureKelvin = 600.0;
+            cell.substrateConductanceWattsPerSquareMeterKelvin = 35.0;
+            shoreState.cells[index] = cell;
+        }
+        initialShoreBeds[index] = shoreState.cells[index].bedElevationMeters;
+    }
+    for (std::uint32_t edgeIndex = 0U; edgeIndex < 7U; ++edgeIndex) {
+        shoreState.edgeUnitDischargesSquareMetersPerSecond[edgeIndex] = 1.8;
+    }
+
+    double maximumShoreStepDeltaKelvin = 0.0;
+    double maximumShoreVolumeError = 0.0;
+    for (int step = 0; step < 1200; ++step) {
+        std::vector<double> previousTemperatures(cellCount, 0.0);
+        std::vector<bool> wasWet(cellCount, false);
+        for (std::uint32_t index = 0U; index < cellCount; ++index) {
+            previousTemperatures[index] = shoreState.cells[index].temperatureKelvin;
+            wasWet[index] = shoreState.cells[index].mobileDepthMeters > configuration.wettingThresholdMeters;
+        }
+        auto ledger = evolveSurfaceFlow(*graph, shoreState, 0.05, configuration, workspace);
+        requireSimulationCondition(failures, ledger.has_value(), "Cool-shore 60 s run-up step succeeds");
+        if (!ledger) {
+            return;
+        }
+        maximumShoreVolumeError = std::max(maximumShoreVolumeError, ledger->relativeVolumeConservationError);
+        for (std::uint32_t index = 0U; index < cellCount; ++index) {
+            if (wasWet[index]) {
+                maximumShoreStepDeltaKelvin =
+                    std::max(maximumShoreStepDeltaKelvin,
+                             std::abs(shoreState.cells[index].temperatureKelvin - previousTemperatures[index]));
+            }
+        }
+    }
+
+    double peakShoreDuneMeters = 0.0;
+    double minimumSolidifiedShoreTemperatureKelvin = 1.0e9;
+    for (std::uint32_t index = 8U; index < cellCount; ++index) {
+        const auto& cell = shoreState.cells[index];
+        const double bedGrowth = cell.bedElevationMeters - initialShoreBeds[index];
+        requireSimulationCondition(failures, std::abs(bedGrowth - cell.accretedBedThicknessMeters) < 1.0e-12,
+                                   "60 s shore bed growth matches accreted thickness");
+        if (cell.accretedBedThicknessMeters > 0.01) {
+            peakShoreDuneMeters = std::max(peakShoreDuneMeters, cell.accretedBedThicknessMeters);
+            minimumSolidifiedShoreTemperatureKelvin =
+                std::min(minimumSolidifiedShoreTemperatureKelvin, cell.temperatureKelvin);
+        }
+    }
+
+    if (currentTest.verbose) {
+        std::printf("  [thin-trough-thermal] 2cm_dT(0.05s)=%.3f K maxStep_dT=%.3f K minTroughT=%.1f K | "
+                    "60s_shore peakDune=%.3f m minSolidifiedT=%.1f K maxWetStep_dT=%.3f K volErr=%.3e\n",
+                    firstStepTwoCentimeterDropKelvin, maximumTroughStepDeltaKelvin, minimumTroughTemperatureKelvin,
+                    peakShoreDuneMeters, minimumSolidifiedShoreTemperatureKelvin, maximumShoreStepDeltaKelvin,
+                    std::max(maximumTroughVolumeError, maximumShoreVolumeError));
+    }
+    requireSimulationCondition(failures, firstStepTwoCentimeterDropKelvin < 25.0 && maximumTroughStepDeltaKelvin < 25.0,
+                               "2 cm and 0.5 mm molten wave troughs cool smoothly (|dT| < 25 K in 0.05 s, zero flash)");
+    requireSimulationCondition(failures, minimumTroughTemperatureKelvin > 1650.0,
+                               "Thin wave trough stays incandescent molten over 1.0 s (zero pitch-black flash)");
+    requireSimulationCondition(failures, maximumShoreStepDeltaKelvin < 25.0,
+                               "Wet cells stay thermally smooth across all 1200 steps on cool shore");
+    requireSimulationCondition(failures, peakShoreDuneMeters > 0.02,
+                               "60 s thin run-up on cool shore solidifies into permanent basalt rock dune");
+    requireSimulationCondition(failures, minimumSolidifiedShoreTemperatureKelvin < 1400.0,
+                               "60 s thin shore run-up cools smoothly below solidus (1400 K)");
+    requireSimulationCondition(failures, maximumTroughVolumeError < 1.0e-13 && maximumShoreVolumeError < 1.0e-13,
+                               "Thin-trough and 60 s shore tests conserve volume to < 1e-13");
+}
+
 } // namespace
 
 int runSurfaceFlowCoreTests() {
@@ -428,6 +577,7 @@ int runSurfaceFlowCoreTests() {
     checkUnifiedDeepTimeEquipotentialLeveling(failures);
     checkDataDrivenViscosityAndShearHeating(failures);
     checkBitwiseMultiThreadDeterminism(failures);
+    checkThinTroughThermalContinuityAndShoreFreezing(failures);
     return failures;
 }
 

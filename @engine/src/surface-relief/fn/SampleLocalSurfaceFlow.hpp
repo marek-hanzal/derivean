@@ -9,7 +9,6 @@
 #include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
-#include <numbers>
 
 namespace derivean::engine::surfaceExplorer {
 
@@ -51,14 +50,14 @@ namespace derivean::engine::surfaceExplorer {
     const double closestSouth = std::clamp(patchCenterChart.y, minimumChartMeters.y, maximumChartMeters.y);
     const double deltaEast = patchCenterChart.x - closestEast;
     const double deltaSouth = patchCenterChart.y - closestSouth;
-    // Conservative circumscribed disc radius (sqrt(2) * halfExtent + margin).
-    const double boundingRadiusMeters = patch.halfExtentMeters * 1.48 + patch.cellSpacingMeters;
+    // Conservative active disc radius matching the circular C^2 perimeter envelope plus gnomonic padding.
+    const double boundingRadiusMeters = patch.halfExtentMeters + 2.0 * patch.cellSpacingMeters;
     return (deltaEast * deltaEast + deltaSouth * deltaSouth) <= (boundingRadiusMeters * boundingRadiusMeters);
 }
 
 // Bilinearly interpolates authoritative dynamic surface-flow elevation, temperature, and strictly matte
-// diffuse albedo onto any 0.125 m voxel coordinate, blending smoothly across edgeBlendMarginMeters into
-// the underlying Voronoi planetary relief so zero seam exists at the patch perimeter.
+// diffuse albedo onto any 0.125 m voxel coordinate, blending smoothly via a circular C^2 quintic envelope
+// across edgeBlendMarginMeters into the underlying Voronoi planetary relief so zero box seam exists.
 [[nodiscard]] inline bool sampleLocalSurfaceFlowOverlay(const LocalSurfaceFlowSnapshot& patch,
                                                         glm::dvec3 surfaceDirection, double baseElevationMeters,
                                                         float baseTemperatureKelvin, glm::vec3 baseAlbedoRgb,
@@ -66,6 +65,11 @@ namespace derivean::engine::surfaceExplorer {
                                                         glm::vec3& outAlbedoRgb) noexcept {
     glm::dvec2 localMeters{};
     if (!projectDirectionOntoLocalFlowPatch(patch, surfaceDirection, localMeters)) {
+        return false;
+    }
+
+    const double radialDistance = std::hypot(localMeters.x, localMeters.y);
+    if (radialDistance >= patch.halfExtentMeters) {
         return false;
     }
 
@@ -108,11 +112,11 @@ namespace derivean::engine::surfaceExplorer {
                                   static_cast<float>(weightNorthWest) * patch.matteAlbedoRgb[northWestIndex] +
                                   static_cast<float>(weightNorthEast) * patch.matteAlbedoRgb[northEastIndex];
 
-    const double edgeClearance = patch.halfExtentMeters - std::max(std::abs(localMeters.x), std::abs(localMeters.y));
+    const double radialClearance = patch.halfExtentMeters - radialDistance;
     double blendWeight = 1.0;
-    if (patch.edgeBlendMarginMeters > 0.0 && edgeClearance < patch.edgeBlendMarginMeters) {
-        const double normalized = std::clamp(edgeClearance / patch.edgeBlendMarginMeters, 0.0, 1.0);
-        blendWeight = 0.5 - 0.5 * std::cos(std::numbers::pi * normalized);
+    if (patch.edgeBlendMarginMeters > 0.0 && radialClearance < patch.edgeBlendMarginMeters) {
+        const double normalized = std::clamp(radialClearance / patch.edgeBlendMarginMeters, 0.0, 1.0);
+        blendWeight = normalized * normalized * normalized * (10.0 - 15.0 * normalized + 6.0 * normalized * normalized);
     }
 
     outElevationMeters = baseElevationMeters + blendWeight * (patchElevation - baseElevationMeters);
