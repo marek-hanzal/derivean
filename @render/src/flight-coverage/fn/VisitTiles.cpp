@@ -48,6 +48,12 @@ std::pair<double, double> strip(const ProjectedTriangle& triangle, double top, d
     return {left - triangle.paddingPixels, right + triangle.paddingPixels};
 }
 
+double projectedSpan(const ProjectedTriangle& triangle) {
+    const auto [left, right] = std::ranges::minmax(triangle.horizontal);
+    const auto [top, bottom] = std::ranges::minmax(triangle.vertical);
+    return std::max(right - left, bottom - top);
+}
+
 void includeFootprint(engine::camera::FlightViewport& footprint, engine::camera::FlightViewport crop) {
     if (!footprint.widthPixels) {
         footprint = crop;
@@ -139,11 +145,7 @@ void selectTiles(CoverageGrid& grid, std::span<const ProjectedTriangle> triangle
         if (triangle.crossesEye) {
             continue;
         }
-        const auto& horizontal = triangle.horizontal;
-        const auto& vertical = triangle.vertical;
-        const auto [left, right] = std::ranges::minmax(horizontal);
-        const auto [top, bottom] = std::ranges::minmax(vertical);
-        const double span = std::max(right - left, bottom - top);
+        const double span = projectedSpan(triangle);
         const double twiceArea = projectedDoubleArea(triangle);
         // A four-pixel patch or a strip at most one pixel thick can lose a large
         // fraction to centre testing. The longest axis span bounds edge length below.
@@ -163,6 +165,8 @@ void bindRegions(CoverageGrid& grid, std::span<const ProjectedTriangle> triangle
         if (grid.plan.tileVisits == grid.visitLimit) {
             return;
         }
+        const bool positive = !triangle.crossesEye && projectedDoubleArea(triangle) > 0;
+        const bool small = positive && projectedSpan(triangle) <= 4;
         const auto bind = [&](CoverageTile& tile) {
             if (!triangle.crossesEye) {
                 const auto& box = tile.footprint;
@@ -170,6 +174,17 @@ void bindRegions(CoverageGrid& grid, std::span<const ProjectedTriangle> triangle
                                                  box.topPixels + box.heightPixels + triangle.paddingPixels);
                 if (left > box.leftPixels + box.widthPixels || right < box.leftPixels) {
                     return;
+                }
+                // Priority belongs to the actual bound piece. A narrow surface
+                // elsewhere in the same tile cannot promote a broad neighbour.
+                if (positive && !tile.departed && (triangle.narrow || small) &&
+                    left < box.leftPixels + box.widthPixels && right > box.leftPixels) {
+                    const auto [top, bottom] = std::ranges::minmax(triangle.vertical);
+                    if (top - triangle.paddingPixels < box.topPixels + box.heightPixels &&
+                        bottom + triangle.paddingPixels > box.topPixels) {
+                        tile.narrow |= triangle.narrow;
+                        tile.small |= small;
+                    }
                 }
             }
             ++grid.plan.triangleTilePairs;

@@ -1,4 +1,4 @@
-// 312 lines keep the S01 sampling and display comparisons for the same subpixel controls together.
+// 313 lines keep the S01 sampling and display comparisons for the same subpixel controls together.
 #include "flight-terrain/FlightSubpixel.hpp"
 #include "surface-height/fn/SurfaceHeight.hpp"
 #include <algorithm>
@@ -132,6 +132,7 @@ double difference(const Strip& first, const Strip& second) {
 } // namespace
 
 void checkSubpixel(GraphicsDevice& graphics) {
+    checkSplitOwnership();
     checkPageAdmission([&](const Source& source, const FlightView& view, const render::FlightTerrain& before,
                            const render::FlightTerrain& after) {
         render::FlightCoverageBudget interrupted{};
