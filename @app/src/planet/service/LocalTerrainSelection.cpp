@@ -25,25 +25,49 @@ std::expected<engine::planetView::Reading, std::string> inspectVoxel(
 } // namespace
 
 void LocalTerrainControl::clearSelection() {
+    if (!flight_) {
+        discardFlightPick();
+    }
     selection_.reset();
     reading_.reset();
     selectionChanged_ = true;
 }
 
-LocalTerrainControl::Result LocalTerrainControl::pick(const Frame& frame, const engine::voxelView::Ray& ray) {
+LocalTerrainControl::Result LocalTerrainControl::pick(const Frame& frame, const engine::voxelView::Ray& ray,
+                                                      const LocalTerrainFrame* presented) {
     if (!frame || !frame->terrain || !frame->terrain->collision || (!frame->flight && !frame->projection)) {
         return std::unexpected("Local terrain is unavailable.");
     }
-    if (!camera_ || frame->selectionIdentity != selectionIdentity_ || frame->terrain != complete_) {
+    // A prepared flight can replace the native window before the desktop submits its image.
+    const bool current = frame->terrain == complete_;
+    const bool displayed = frame.get() == presented && frame->flight && flight_ &&
+                           frame->flight->revision.runIdentity == flight_->revision.runIdentity;
+    if (!camera_ || frame->selectionIdentity != selectionIdentity_ || (!current && !displayed)) {
         return std::unexpected("The local terrain view has changed. Wait for the next image.");
     }
     const auto result = readLocalTerrainRay(*frame, ray);
     if (!result.matter) {
         return std::unexpected(result.matter.error());
     }
+    // A pick can precede both completion of a different window and its eventual submission.
+    // Keep an immutable response for the displayed eye, independently of the worker's next frame.
+    const auto record = [&](std::optional<engine::voxelCollision::CollisionContact> contact,
+                            std::optional<engine::planetView::Reading> reading) {
+        if (displayed) {
+            auto picked = std::make_shared<LocalTerrainFrame>(*frame);
+            picked->selection = contact;
+            picked->reading = reading;
+            pendingFlightPick_ = std::move(picked);
+        }
+        if (current) {
+            selection_ = contact;
+            reading_ = std::move(reading);
+            selectionChanged_ = true;
+        }
+    };
     const auto& hit = result.selection;
     if (hit.status == engine::voxelCollision::CollisionStatus::clear || (result.collision.contact && !hit.contact)) {
-        clearSelection();
+        record({}, {});
         return std::unexpected("No visible voxel at that location.");
     }
     if (!hit.contact) {
@@ -67,9 +91,7 @@ LocalTerrainControl::Result LocalTerrainControl::pick(const Frame& frame, const 
     if (!reading) {
         return std::unexpected(reading.error());
     }
-    selection_ = hit.contact;
-    reading_ = std::move(*reading);
-    selectionChanged_ = true;
+    record(hit.contact, std::move(*reading));
     return {};
 }
 } // namespace derivean::application
