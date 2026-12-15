@@ -1,0 +1,133 @@
+#include "LayerChecks.hpp"
+#include "motion-reference/ReferenceGas.hpp"
+#include "moving-contact/fn/SweptContact.hpp"
+#include "planet-motion-field/fn/StoreMotion.hpp"
+#include "planet-motion/fn/AdvanceMotion.hpp"
+#include "planet-motion/fn/MotionLayout.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
+#include <algorithm>
+#include <vector>
+
+namespace derivean::simulation::test::motionReference::layers {
+world::MatterView storeRotatingPair(const std::array<world::MaterialVolume, 2>& volumes,
+                                    const std::array<motion::CornerVectors, 2>& velocities, double massKilograms,
+                                    std::array<double, 2> internalJoules) {
+    const std::vector<world::ComponentMass> composition{{thermodynamics::ironComponent, 0.3 * massKilograms},
+                                                        {thermodynamics::forsteriteComponent, 0.7 * massKilograms}};
+    const std::array points{world::MaterialPointInput{volumes[0], composition, internalJoules[0], {}},
+                            world::MaterialPointInput{volumes[1], composition, internalJoules[1], {}}};
+    const auto layout = checked(motion::motionLayout(volumes), "rotating contact layout");
+    const auto base = checked(world::makeMatterView(points, 474, layout), "rotating contact material");
+    const auto start = checked(motion::storeMotion(*base->fields, 474, volumes, velocities, {}, layout),
+                               "store common rotation and opposite slip");
+    const auto stored = checked(motion::motionVelocities(*start->fields), "recover rotation and slip");
+    for (std::size_t owner : {0, 1}) {
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            compare(stored.at(owner)[corner], velocities[owner][corner], rounding * 2,
+                    "initial rotation and slip (m/s)");
+        }
+    }
+    return start;
+}
+
+void checkTriangularSupport(const world::MatterView& view, std::string_view name) {
+    const auto& volumes = view->fields->extents;
+    const auto support = world::moving::touchingFeature(volumes[0], volumes[1]);
+    const auto sites = support ? support->polygonMeters.size() : 0;
+    require(sites == 3, std::format("{} stored {} support sites, expected 3", name, sites));
+}
+
+namespace {
+using Pair = std::array<world::MaterialVolume, 2>;
+
+motion::MotionResult gasChord(const Pair& volumes, double seconds, std::string_view name, auto velocity) {
+    std::array<motion::CornerVectors, 2> velocities{};
+    for (std::size_t owner : {0, 1}) {
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            velocities[owner][corner] = velocity(volumes[owner].cornersMeters[corner], owner == 0 ? -1. : 1.);
+        }
+    }
+    const auto start = storeRotatingPair(volumes, velocities, 1, {1, 1});
+    auto step =
+        checked(motion::advanceMotion(start, 475, seconds, recoverReferenceGas, {}, {.maximumSubsteps = 1}), name);
+    require(step.report.substeps == 1, std::format("{} expected one straight chord", name));
+    checkContactBalance(start, step, seconds);
+    return step;
+}
+
+// The signed volumes relative to the moving lower face are cubic in the time fraction.
+// Positive partial sums of their coefficients certify separation over the entire chord.
+void checkOpening(const Pair& start, const std::vector<world::MaterialVolume>& end, std::string_view name) {
+    require(world::moving::preservesOrientation(start[0], end[0]), std::format("{} inverted lower body", name));
+    const auto relative = [](const auto& positions, std::size_t owner, std::size_t corner) {
+        return world::subtractVectors(positions[owner].cornersMeters[corner], positions[0].cornersMeters[0]);
+    };
+    const auto change = [&](std::size_t owner, std::size_t corner) {
+        return world::subtractVectors(relative(end, owner, corner), relative(start, owner, corner));
+    };
+    const auto first = change(0, 1);
+    const auto second = change(0, 2);
+    const Vector3Double linear{-first.coordinateZ, -second.coordinateZ, first.coordinateX + second.coordinateY};
+    const auto quadratic = world::computeCrossProduct(first, second);
+    for (std::size_t corner = 0; corner < 4; ++corner) {
+        const auto offset = relative(start, 1, corner);
+        const auto displacement = change(1, corner);
+        const double throughLinear =
+            offset.coordinateZ + displacement.coordinateZ + world::computeDotProduct(linear, offset);
+        const double throughQuadratic = throughLinear + world::computeDotProduct(linear, displacement) +
+                                        world::computeDotProduct(quadratic, offset);
+        const double final = throughQuadratic + world::computeDotProduct(quadratic, displacement);
+        const double minimum = std::min({throughLinear, throughQuadratic, final});
+        require(minimum > rounding, std::format("{} corner {} minimum determinant sum {} m^3, expected above {} m^3",
+                                                name, corner, minimum, rounding));
+    }
+}
+
+void checkRelease(bool spin) {
+    constexpr double seconds = 0x1p-12;
+    const double tip = spin ? 0.5625 : 0.625;
+    const double offset = (spin ? 0.875 : 0.375) - seconds / 4;
+    Pair volumes{world::MaterialVolume{{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, -1}}}},
+                 world::MaterialVolume{{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {tip, tip, 1}}}}};
+    for (auto& site : volumes[1].cornersMeters) {
+        site.coordinateX += offset;
+        if (!spin) {
+            site.coordinateY += offset;
+        }
+    }
+    const auto name = spin ? "combined rotation release at 2^-12 s" : "diagonal tilt release at 2^-12 s";
+    const auto step = gasChord(volumes, seconds, name, [spin](Vector3Double position, double direction) {
+        const auto [coordinateX, coordinateY, coordinateZ] = position;
+        const double extension = direction < 0 ? 8 * coordinateZ : 0;
+        return spin ? Vector3Double{2 * direction - coordinateY / 1024, coordinateX / 1024 - coordinateZ,
+                                    coordinateY + extension}
+                    : Vector3Double{2 * direction + coordinateZ, 2 * direction - coordinateZ,
+                                    coordinateY - coordinateX + extension};
+    });
+    for (std::size_t owner : {0, 1}) {
+        compare(step.report.work.at(owner).pressureImpulseKilogramMetersPerSecond, {}, 0,
+                std::format("{} owner {} residual pressure impulse (N s)", name, owner));
+    }
+    checkOpening(volumes, step.matter->fields->extents, name);
+}
+
+void checkSlantedSlip() {
+    constexpr Pair volumes{world::MaterialVolume{{{{10, 10, 0}, {12, 11, 0}, {10, 11, 0}, {10, 10, -1}}}},
+                           world::MaterialVolume{{{{10, 10, 0}, {12, 11, 0}, {10, 11, 0}, {10, 10, 1}}}}};
+    const auto step =
+        gasChord(volumes, 0x1p-20, "slanted slip at 2^-20 s", [](Vector3Double position, double direction) {
+            const auto [coordinateX, coordinateY, coordinateZ] = position;
+            const double speed = direction * (2 + 0x1p-28);
+            return Vector3Double{speed + coordinateZ, speed / 2 - 2 * coordinateZ,
+                                 2 * (coordinateY - 10) - (coordinateX - 10)};
+        });
+    checkTriangularSupport(step.matter, "slanted slip at 2^-20 s");
+}
+} // namespace
+
+void checkSlidingChords() {
+    checkRelease(true);
+    checkRelease(false);
+    checkSlantedSlip();
+}
+} // namespace derivean::simulation::test::motionReference::layers

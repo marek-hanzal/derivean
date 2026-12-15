@@ -1,6 +1,7 @@
 #pragma once
 
 #include "material-geometry/fn/VolumeGeometry.hpp"
+#include "planet-motion/fn/MotionVelocities.hpp"
 #include "planet-motion/schema/MotionError.hpp"
 #include "planet-motion/schema/MotionResult.hpp"
 #include "spatial-index/fn/SpatialIndex.hpp"
@@ -85,6 +86,11 @@ void checkContactCrossings();
 void checkBoostContact();
 void checkRefinedImpact();
 void checkPressureWork();
+world::MatterView storeRotatingPair(const std::array<world::MaterialVolume, 2>& volumes,
+                                    const std::array<motion::CornerVectors, 2>& velocities, double massKilograms,
+                                    std::array<double, 2> internalJoules);
+void checkTriangularSupport(const world::MatterView& view, std::string_view name);
+void checkSlidingChords();
 void checkRotatingContact();
 void checkEndpointContacts();
 void checkSlidingContact();
