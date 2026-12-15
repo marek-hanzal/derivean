@@ -195,10 +195,9 @@ The production calculation also includes self-gravity.
   250.77897969581 m/s. Both orders now gave 250.80398272558 m/s at
   0 and 2 m/s common drift per horizontal component.
 
-At an interval boundary the first impact can fall at the exact end or within
-one position spacing of the next drift. Check the balances at each step.
-Compare the combined pressure impulse, final corner velocities, positions
-and internal energies after subtracting the common motion. Use the [layer checks](motion-layers.md#error-budgets-and-limits)
+An impact can fall on either side of a step boundary. Check balances per step.
+Compare the combined pressure impulse, final corner velocities, positions and
+internal energies after subtracting the common motion. Use the [layer checks](motion-layers.md#error-budgets-and-limits)
 arithmetic allowance 512ε on 4 m for the shifted geometry, the initial
 energy per owner, and 8 or 512 m/s for gas or S04. These powers of two
 cover the fixture's corner speeds including the imposed drift. Scale
@@ -241,8 +240,11 @@ for negative δ and rebounded for positive δ. Continuing from negative δ or
 from refined δ = 0 rejected 14 of 24 trials on pressure work. At N = 4, δ = 0,
 `3b637b4d` gave ΔV = +1.02013 × 10⁻¹⁷ m³ from the exact unrounded motion of
 owner zero and −1.51033 × 10⁻¹⁷ m³ from the stored corners. The discrepancy
-arises during storage. The curved reference does not authorize an earlier impulse.
+arises during storage. On `2484e620` all 14 rejected drifts expanded before rounding, with
+|Wₚ + pΔV| below 7 × 10⁻³² J. Eight stored volumes shrank without contact. Six shapes
+translated exactly, three retaining a gap and three first touching at the endpoint.
+All 14 reported a coordinate limit. No case justifies an earlier impulse.
 
-For δ = ±2⁻²⁸ s all 16 continuations passed their balances. At N = 4 and negative δ,
-the translated corner 1 differed in Z velocity by 8.63 × 10⁻⁷ m/s at 2T. The squared relocation
-of one edge site was 1.0000000000000295 times the squared tip separation, excluding the corner candidate.
+For δ = ±2⁻²⁸ s on `3b637b4d` all 16 continuations passed their balances. Corner 1 differed in Z velocity
+by up to 2.64 × 10⁻⁶ m/s at 2T. At N = 4 and negative δ, one edge site's squared relocation was
+1.0000000000000295 times the squared tip separation, excluding the corner candidate.
