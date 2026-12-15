@@ -3,14 +3,18 @@
 #include "camera/schema/FlightState.hpp"
 #include "voxel-view/schema/View.hpp"
 #include <expected>
+#include <optional>
 #include <string>
+#include <utility>
 
 namespace derivean::engine::camera {
-// At 2^30 m a binary64 spacing is 2^-22 m, below 1/256 pixel one voxel away at 2160 rows.
-inline constexpr double maximumFlightCoordinateMeters = 0x1p30;
 inline constexpr double minimumFlightSpeedMetersPerSecond = 0.015625;
 inline constexpr double maximumFlightSpeedMetersPerSecond = 1'048'576;
 
+// Tangent vector and radial fraction in the frame after turning, before the speed cap.
+[[nodiscard]] std::pair<world::Vector3Double, double> flightAxes(const FlightState& turned, const FlightMotion& motion);
+// Metres per input unit after capping the combined axes. Reject an unsupported path before any collision.
+[[nodiscard]] std::optional<double> flightMotionScaleMeters(double commandedMeters, double inputLength);
 [[nodiscard]] bool validFlight(const FlightState& state);
 [[nodiscard]] world::Vector3Double flightForward(const FlightState& state);
 [[nodiscard]] std::expected<FlightState, std::string> beginFlight(const voxelView::View& site,

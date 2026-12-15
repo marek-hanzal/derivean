@@ -4,6 +4,7 @@
 #include "voxel-collision/service/CollisionSnapshot.hpp"
 #include "voxel-view/fn/FlightSafety.hpp"
 #include <cstdio>
+#include <limits>
 #include <numbers>
 
 namespace derivean::engine::test::voxelControl {
@@ -66,10 +67,14 @@ void checkDescent(const planetRun::Snapshot& snapshot, const terrainStream::Terr
     camera::FlightMotion aligned{.forward = 1, .outward = -1, .elapsedSeconds = 2048};
     require(!voxelView::moveFlight(nadir, snapshot, aligned, &terrain),
             "aligned descent at 1048576 m/s for 2048 s accepted 2147483648 m despite the 1073741824 m limit");
-    aligned.elapsedSeconds = 8;
-    const auto legal = checked(voxelView::moveFlight(nadir, snapshot, aligned, &terrain));
-    require(legal.status == CollisionStatus::hit && legal.flight.eyeMeters == stopped->flight.eyeMeters,
-            "aligned controls changed the stop on a supported 8 s descent");
+    for (double seconds : {8., 1024.}) {
+        aligned.elapsedSeconds = seconds;
+        const auto legal = checked(voxelView::moveFlight(nadir, snapshot, aligned, &terrain));
+        require(legal.status == CollisionStatus::hit && legal.flight.eyeMeters == stopped->flight.eyeMeters,
+                std::format("aligned controls changed the stop on a supported {} s descent", seconds));
+    }
+    aligned.elapsedSeconds = std::numeric_limits<double>::infinity();
+    require(!voxelView::moveFlight(nadir, snapshot, aligned, &terrain), "a wall excused an infinite duration");
     require(!camera::moveFlight(start, {}, {.forward = 1, .right = 1, .elapsedSeconds = 1280}),
             "a diagonal arc of 1342177280 m exceeded the 1073741824 m limit");
     require(camera::moveFlight(start, {}, {.outward = 0.25, .elapsedSeconds = 2048}).has_value(),
