@@ -184,6 +184,17 @@ impulse was 5.02992×10⁻⁹ N s. The lower corner's X rate differed from `v̄`
 half the duration. Automatic retry failed at the initial contact with
 revision 474 retained on macOS arm64.
 
+## Increments in the work projection
+
+[TransportReaction](../@simulation/src/motion-contact/fn/TransportReaction.cpp) uses the [work equation](motion-contact-turning.md#oblique-slip)
+with `Δvᵢ = h aᵢ + Δvᵢ,arm`, the constrained midpoint increment plus the correction of the normal impulse arm.
+Subtracting the rounded endpoint velocities can contaminate the small work difference that drives the tangential correction.
+For the [tilted gas pair](motion-layers.md#resolved-drift-and-rounded-heights) at `ce3b52fe`, corner one started at 2046 m/s.
+The X increment was 4.9670221515 × 10⁻⁸ m/s. Endpoint subtraction changed it by 1.26 × 10⁻¹⁴ m/s.
+The first row's lower corner zero then moved at −2.000194093 m/s in X, with zero X contact impulse.
+At `ae777647` using the increments directly gave −2.000000085 m/s. The second row changed from −2.000194034
+to −2.000000025 m/s. Both are within 3.067 × 10⁻⁵ m/s of −2 m/s. All four rows passed in both orders on macOS arm64.
+
 ## Reproduction on macOS arm64
 
 [EndpointContacts](../@simulation/test/motion-reference-layers/EndpointContacts.cpp)

@@ -80,7 +80,8 @@ struct Clearance {
 
 Clearance clearance(const world::MatterView& view);
 LayerPair measureLayers(const world::MaterialFields& fields);
-void checkContactBalance(const world::MatterView& start, const motion::MotionResult& result, double seconds);
+void checkContactBalance(const world::MatterView& start, const motion::MotionResult& result, double seconds,
+                         Vector3Double storageFirstMoment = {}, Vector3Double storageAngularMomentum = {});
 void checkClockRounding();
 void checkContactCrossings();
 void checkBoostContact();
