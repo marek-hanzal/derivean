@@ -107,7 +107,7 @@ def interrupt_run(client):
 
 
 def verify_unresolved_step(client, selected, jump):
-    # At zero mixing this stroke falls below coordinate resolution. See docs/motion-work.md.
+    # See docs/motion-work.md#geometry-and-storage. This compression has the right sign but unresolved work.
     initial = verify_initial_motion(client, selected)
     region = {"halfWidthMeters": 100_000, "radiusMeters": 100_000}
     before = client.call("game_query", region)
@@ -117,14 +117,18 @@ def verify_unresolved_step(client, selected, jump):
     assert failed["phase"] == "failed", failed
     error = failed["error"]
     conflict = re.search(
-        r"Motion at point 6, \+(\S+) s\. Pressure work (\S+) J conflicts with volume change (\S+) m\^3 "
+        r"Motion at point 0, \+(\S+) s\. Pressure work (\S+) J conflicts with volume change (\S+) m\^3 "
         r"at (\S+) Pa below coordinate resolution (\S+) m\^3", error)
     assert conflict, error
     seconds, work, change, pressure, resolution = map(float, conflict.groups())
     _, duration = deep_time(1, int(MAXIMUM))
     assert seconds == float(duration), (error, duration, "s")
     assert all(map(math.isfinite, (work, change, pressure, resolution))), error
-    assert 0 < change <= resolution and 0 < work <= pressure * resolution, error
+    assert 0 < -change <= resolution and 0 < work <= pressure * resolution, error
+    # The socket reports the stored volume change. The solver also checks its first variation separately.
+    geometric_work = -pressure * change
+    discrepancy = abs(work - geometric_work) / geometric_work
+    assert math.isfinite(discrepancy) and discrepancy > 0.001, (discrepancy, error)
     outcome = {"phase": "failed", "error": error, "targetStep": "1"}
     assert failed == {**selected, **outcome}, (selected, failed)
     after = client.call("game_query", region)
