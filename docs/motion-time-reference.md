@@ -167,6 +167,54 @@ scales give limits near 2.207 × 10¹⁷ kg·m/s and 1.679 × 10²⁴ kg·m²/s.
 or less against 2.16 × 10⁻⁷ m. The [separate replay](motion-precision.md#evidence-by-consequence) extends the
 mixed history through six roots at this N. At 600 s the signs have changed. The 100 s trend cannot predict later drift.
 
+## Day Time
+
+Use the production `00beb612` binary with `--mcp --headless` on macOS arm64. In the
+[comparison of five +1 requests with +5](motion-time.md#two-ways-to-request-the-same-boundaries), take the
+[v2 save](planet-archive.md#binary-layout-version-2) at 3/N from the +1 sequence at N = 1,441,551,168,000,000.
+Keep the same seed 42, 200 owners, mixing 0.01 and no timed physical inputs. Use two new processes with
+separate private profiles.
+
+1. Restore that save and issue `game_advance` twice, one root per request. Compare the fields and readings at
+   3/N, 4/N and 5/N against the original uninterrupted run.
+2. On a copy of the 3/N data use the [test helper](../@engine/test/planet-restart/FinalIntervalControl.hpp)
+   `detail::boundaryControl(status, 3, 0)`. Encode this independent initial condition at N/N with revision N+1.
+   It supplies no history through the intervening ages. Restore it and call `game_enter_day_time`. Compare both
+   sides of entry before advancing. Then issue two `game_advance_day_time` requests, each for T/N = 100/1 s.
+   Both keep k = N and increment the revision once. The final time is exactly T + 200 s.
+
+At each paused boundary verify `game_get_state`, read `game_get_planet_diagnostics`, call `game_query` at the
+same fixed site in owner 100 and save. Entry preserves time T, revision, fields and readings. Diagnostics report
+a cursor gap (`timeModeChanged`) and no previous work at entry. Both following intervals are adjacent.
+The site's Z velocity is the owner's mean plus the contribution from its momentum gradient.
+
+| Matched Deep Time k | Seconds since entry | Mean Z velocity (m/s) | Gradient contribution at site (m/s) | Owner Z acceleration (m/s²) |
+| ---: | ---: | ---: | ---: | ---: |
+| 3 | 0 | +0.04914868 | +0.00790930 | −0.00218773 |
+| 4 | 100 | −0.11807190 | +0.05773280 | −0.00105721 |
+| 5 | 200 | −0.21589683 | +0.00761965 | −0.00090689 |
+
+At each match compare all 50,216 bytes from the v2 material counts through the end of the payload
+(200 volumes, 400 components, 600 gradients, zero continuation bytes). All bytes, full site readings and
+planet inventories agreed. Reconstruct the [affine velocity](motion-balance.md#state-impulses-and-transport)
+at the site from the stored corners, momentum, slopes and masses using rational arithmetic. The largest
+absolute Z difference from MCP was 1.11 × 10⁻¹⁷ m/s rounded up. The site samples bracket a sign change in
+the first 100 s. They cannot resolve its instant, intervening excursions or a material particle trajectory.
+
+Apart from the boundary identifiers and clocks, the full interval reports and owner work matched across modes.
+In the first interval the Z impulses on owner 100 from pressure and gravity were +1.2858354001984598 × 10²⁵ and
+−1.2864284915056874 × 10²⁵ kg·m/s. Their sum accounts for the negative mean velocity change.
+Over the two successive intervals the [owner impulse residual](motion-balance.md#state-impulses-and-transport)
+norms were 8.31 × 10⁸ and 1.57 × 10⁹ kg·m/s rounded up, each below 10⁻¹⁰ of the summed impulse magnitudes
+(about 4.35 × 10¹⁵ kg·m/s). The corresponding Z discrepancies divided by owner mass were below
+2.70 × 10⁻¹⁴ m/s. Both intervals passed their [balance checks](../@app/test/planet/motion_balance.py).
+The first restored interval reported 232,736 peak candidate bytes in both modes against 226,016 uninterrupted.
+The next reported 226,128 in all three paths.
+
+On a shared host the two advances took 9.277 and 10.665 s wall in Deep Time and 9.245 and 10.589 s in Day Time
+including MCP polling. The complete observations took 20.778 and 20.754 s wall with game peak resident sizes
+15,384,576 and 15,302,656 bytes. These single observations exclude initial planet generation.
+
 ## Weak attraction
 
 Run the [pressure bodies check](../@engine/test/motion-reference/PressureBodies.cpp) with the existing opt-in target.
@@ -178,9 +226,12 @@ Run the [pressure bodies check](../@engine/test/motion-reference/PressureBodies.
 
 Use the regular tetrahedra at 1.0001 times the [equilibrium length](motion-reference.md#estimating-the-pressure-increment-before-acceptance).
 Both start at rest with the same S04 inventory, 27.246 GPa and 3,500 K. Each has mass M = 2.732115 × 10²⁴ kg.
-Their centroids are at 0 and D = 10⁹ m on X. They deform under internal loads while mutual gravity accelerates their
-centers in opposite directions. Removing the second body in a separate control leaves the first center within 10⁻⁹ m of
-its origin after 4,000 s at N = 144,155,116,800,000. With both bodies, the first center advances 1,458.797775 m.
+`regularBodies` builds four corners with two positive and two negative offsets on each axis about (0, 0, 0)
+and (D, 0, 0), D = 10⁹ m. Averaging the stored opening coordinates as rationals gives these centers exactly.
+The largest opening corner radius is 10,706,503 m rounded up. The bodies deform under internal loads while
+mutual gravity accelerates their centers in opposite directions. Removing the second body in a separate control
+leaves the first center within 10⁻⁹ m of its origin after 4,000 s at N = 144,155,116,800,000.
+With both bodies, the first center advances 1,458.797775 m.
 
 Use the [inverse-square law for particles](credits.md#spherical-gravity-controls) in Newton I.XII, Proposition LXXV,
 and [CODATA G](credits.md#physical-constants-and-blackbody-color). The theorem for two spheres does not apply to
@@ -234,7 +285,8 @@ including failed trials. Even holding only the mixed, single-root control cost o
 fixed at that N gives roughly 61,000 CPU years. Repeating the mixed 100 s windows at constant cost would take
 about 325, 445 and 913 million CPU years on the shared host or 322, 439 and 890 million in the reserved slot.
 These illustrations assume constant cost, full activity and uninterrupted validity. They do not predict the
-active fraction, synchronization cost or stability of later laws. The 200-volume controls measured only 100 s,
-with earlier replay evidence to 600 s. The two-body case covers 4,000 s on a different inventory. No measured
-path reaches 4.568 billion years. Merely requesting fewer publications cannot bypass the acoustic limit,
-the pressure and work checks or the cost of coupled forces.
+active fraction, synchronization cost or stability of later laws. The 200-volume cost profiles cover the first 100 s,
+with the [Day Time control](#day-time) spanning 200 s from a separate boundary and earlier replay evidence to 600 s.
+The two-body case covers 4,000 s on a different inventory. No measured path reaches 4.568 billion years.
+Merely requesting fewer publications cannot bypass the acoustic limit, the pressure and work checks
+or the cost of coupled forces.
