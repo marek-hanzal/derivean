@@ -1,3 +1,4 @@
+// 279 lines. Keep the regular sweeps and exact first-contact checks together for all competing roots.
 #include "LayerChecks.hpp"
 #include "matter-section/fn/ExactPlaneGeometry.hpp"
 #include "moving-contact/fn/ContactLocation.hpp"
@@ -21,22 +22,36 @@ auto regularPaths(const world::MaterialVolume& first, const world::MaterialVolum
     return paths;
 }
 
+auto exactCrossing(const world::moving::CornerPaths& paths, const Fraction& expected,
+                   const world::ContactPolygon& support, bool connected = false) {
+    auto hit = checked(world::moving::sweptContact(paths, connected), "sweep contact");
+    require(hit.has_value(), std::format("missed crossing at {}", expected.str()));
+    const double bound = expected == world::rationalCoordinate(0.5 + spacing) ? 0.5 + spacing : 0.5;
+    compare(hit->timeFraction, bound, 0, "lower crossing fraction");
+    require(hit->sampleFraction == expected && hit->secondOffsetMeters == world::ExactPosition{} &&
+                std::ranges::is_permutation(hit->polygonMeters, support),
+            std::format("expected {} sites at {}, got {} at {}", support.size(), expected.str(),
+                        hit->polygonMeters.size(), hit->sampleFraction.str()));
+    require(support.size() != 1 || hit->positionMeters == support.front(), "point contact moved off its tip");
+    return *hit;
+}
+
 auto checkCrossing(const world::MaterialVolume& initial, const world::MaterialVolume& final, double riseMeters,
                    const world::ContactPolygon& support, Vector3Double center) {
     constexpr world::MaterialVolume lower{{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, -1}}}};
     const auto paths = regularPaths(lower, lower, initial, final);
-    const auto event = checked(world::moving::sweptContact(paths, false), "sweep tilted triangle");
-    require(event.has_value(), "missed a tilted triangle crossing");
-    // The first closing height is 1 - (2 - rise) s metres. Its root lies between adjacent binary64 times.
-    const Fraction expected = 1 / (2 - world::rationalCoordinate(riseMeters));
-    compare(event->timeFraction, 0.5, 0, "lower crossing fraction");
-    require(event->sampleFraction == expected,
-            std::format("crossing fraction {}, expected {}", event->sampleFraction.str(), expected.str()));
-    require(event->secondOffsetMeters == world::ExactPosition{} &&
-                std::ranges::is_permutation(event->polygonMeters, support),
-            "contact includes a corner outside the first support plane");
-    compare(world::roundExactPosition(event->positionMeters), center, 0, "first support centroid (m)");
-    return world::moving::projectedContactSites(paths, *event);
+    // The first closing height is 1 - (2 - rise) s metres.
+    const auto event = exactCrossing(paths, 1 / (2 - world::rationalCoordinate(riseMeters)), support);
+    compare(world::roundExactPosition(event.positionMeters), center, 0, "first support centroid (m)");
+    return world::moving::projectedContactSites(paths, event);
+}
+
+void checkHorizontalFace(const world::moving::CornerPaths& paths, const Fraction& expected,
+                         const world::ContactPolygon& support) {
+    for (bool connected : {false, true}) {
+        const auto hit = exactCrossing(paths, expected, support, connected);
+        compare(hit.unitNormalFromFirst, {0, 0, 1}, 0, "closing face normal");
+    }
 }
 
 void checkTangentialGap(bool faceInterior) {
@@ -51,13 +66,9 @@ void checkTangentialGap(bool faceInterior) {
                   {coordinateX - 0.125, 1, height + (faceInterior ? 0.5 : 0)}}}};
     };
     const auto paths = regularPaths(lower, lower, upper(-50, 1), upper(50 - 0x1p-47, -1 + 0x1p-52));
-    const auto hit = checked(world::moving::sweptContact(paths, false), "sweep grazing tip");
     const Fraction expected = 1 / (2 - world::rationalCoordinate(0x1p-52));
     const world::ExactPosition tip{Fraction{18, world::powerOfTwo(53) - 1}, 0, 0};
-    require(hit.has_value(), "missed closing tip after a tangential miss");
-    require(hit->sampleFraction == expected && hit->positionMeters == tip &&
-                hit->unitNormalFromFirst == Vector3Double{0, 0, 1} && hit->secondOffsetMeters == world::ExactPosition{},
-            std::format("expected tip on Z = 0 m at {}, got fraction {}", expected.str(), hit->sampleFraction.str()));
+    checkHorizontalFace(paths, expected, {tip});
 }
 
 void checkOpeningRoot(double initialCoordinateY, bool disjoint = false) {
@@ -77,7 +88,6 @@ void checkOpeningRoot(double initialCoordinateY, bool disjoint = false) {
     auto secondEnd = second;
     secondEnd.cornersMeters[0] = {disjoint ? 1 - spacing : 1, finalCoordinateY, 16 + 0x1p-48};
     const auto paths = regularPaths(first, firstEnd, second, secondEnd);
-    const auto hit = checked(world::moving::sweptContact(paths, false), "sweep reopening tip");
     const auto start = world::rationalCoordinate(initialCoordinateY);
     const auto ordinate = world::rationalCoordinate(0.5 + spacing);
     const Fraction expected = (ordinate - start) / (world::rationalCoordinate(finalCoordinateY) - start);
@@ -85,17 +95,15 @@ void checkOpeningRoot(double initialCoordinateY, bool disjoint = false) {
     const Fraction abscissa = 2 * delta - (disjoint ? world::rationalCoordinate(spacing) * expected : 0);
     const world::ExactPosition tip{abscissa, ordinate, 64 * delta * ordinate};
     const auto support = disjoint ? world::ContactPolygon{tip} : world::ContactPolygon{{}, tip};
-    require(hit.has_value(), "missed closure after the opening root");
-    require(hit->sampleFraction == expected && hit->secondOffsetMeters == world::ExactPosition{} &&
-                std::ranges::is_permutation(hit->polygonMeters, support),
-            std::format("expected closing root {}, got {}", expected.str(), hit->sampleFraction.str()));
+    exactCrossing(paths, expected, support);
+}
+
+world::MaterialVolume rotatingFace(double time) {
+    return {{{{0, 0, 0}, {1, time, 0}, {0, 1, time}, {0, 0, -1}}}};
 }
 
 void checkCubicOpening(bool doubleRoot) {
     // For u = s - 1/2 and h = spacing the gaps are u²(h - 2u) and u(h - u)(h - 3u).
-    const auto lower = [](double time) -> world::MaterialVolume {
-        return {{{{0, 0, 0}, {1, time, 0}, {0, 1, time}, {0, 0, -1}}}};
-    };
     const auto upper = [doubleRoot](double time) -> world::MaterialVolume {
         if (doubleRoot) {
             return {{{{0.25 - 2 * time, 0.25 + (0.25 - spacing) * time, 0.25 * time}, {}, {-1, 0, 2}, {-2, 0, 2}}}};
@@ -103,13 +111,24 @@ void checkCubicOpening(bool doubleRoot) {
         const Vector3Double tip{0.25 + 3 * time, (0.25 + 4 * spacing) * time, spacing * spacing * time};
         return {{{tip, {}, {-12, -1, 16}, {-24, -2, 16}}}};
     };
-    const auto paths = regularPaths(lower(-0.5), lower(0.5), upper(-0.5), upper(0.5));
-    const auto hit = checked(world::moving::sweptContact(paths, true), "sweep cubic opening");
+    const auto paths = regularPaths(rotatingFace(-0.5), rotatingFace(0.5), upper(-0.5), upper(0.5));
     const Fraction expected = Fraction{1, 2} + world::rationalCoordinate(spacing) / (doubleRoot ? 2 : 3);
     const auto tip = world::moving::contactGeometry::position(paths[4], expected);
-    require(hit && hit->sampleFraction == expected && hit->secondOffsetMeters == world::ExactPosition{} &&
-                std::ranges::is_permutation(hit->polygonMeters, world::ContactPolygon{{}, tip}),
-            std::format("missed a cubic closing edge at {}", expected.str()));
+    exactCrossing(paths, expected, {{}, tip}, true);
+}
+
+void checkCubicReopening(bool disjoint) {
+    // With u = (s - 1/2) / spacing, the gap is height * (1 + scale*u) * (1-u) * (1-2u).
+    constexpr double scale = spacing * 0x1p-10, height = scale * scale / 4;
+    const auto upper = [disjoint](double time) -> world::MaterialVolume {
+        const Vector3Double tip{0.5 * (1 + time), 0.75 * scale * (1 + time), height * (1 + time)};
+        return {{{tip, {0, 0, disjoint ? height : 0}, {-12, -1, 16}, {-24, -2, 16}}}};
+    };
+    constexpr double half = 0x1p-11;
+    const auto paths = regularPaths(rotatingFace(-half), rotatingFace(half), upper(-half), upper(half));
+    const Fraction expected = Fraction{1, 2} + world::rationalCoordinate(spacing) / 2;
+    const auto tip = world::moving::contactGeometry::position(paths[4], expected);
+    exactCrossing(paths, expected, disjoint ? world::ContactPolygon{tip} : world::ContactPolygon{{}, tip});
 }
 
 void checkChangingSeparator(double delay) {
@@ -122,16 +141,22 @@ void checkChangingSeparator(double delay) {
     const Fraction expected = 1 / (2 - world::rationalCoordinate(2 * spacing + delay));
     const world::ExactPosition tip{2 * expected * world::rationalCoordinate(spacing), world::rationalCoordinate(0.1),
                                    0};
-    for (bool connected : {false, true}) {
-        const auto hit = checked(world::moving::sweptContact(paths, connected), "sweep changing separator");
-        require(hit.has_value(), "missed closing edge after the X face stopped separating");
-        require(hit->timeFraction == 0.5 && hit->sampleFraction == expected &&
-                    hit->unitNormalFromFirst == Vector3Double{0, 0, 1} &&
-                    hit->secondOffsetMeters == world::ExactPosition{} &&
-                    std::ranges::is_permutation(hit->polygonMeters, world::ContactPolygon{{0, 1, 0}, tip}),
-                std::format("expected an edge on Z = 0 m at {}, got {} sites at {}", expected.str(),
-                            hit->polygonMeters.size(), hit->sampleFraction.str()));
-    }
+    checkHorizontalFace(paths, expected, {{0, 1, 0}, tip});
+}
+
+void checkRotatingSeparator(bool disjoint) {
+    // The rotating plane Z = (1 + 8s) X loses separation before Z = 0.
+    const auto lower = [](double depth) -> world::MaterialVolume {
+        return {{{{0, 0, 0}, {0, 1, 0}, {-1, 0, -depth}, {1, 0, 0}}}};
+    };
+    const Vector3Double corner = disjoint ? Vector3Double{-1, 1, 1} : Vector3Double{0, 1, 0};
+    const world::MaterialVolume upper{{{{-0.5, 0.25, 0x1p-56}, {-2, 0, 2}, corner, {-4, 0.5, 2.5}}}};
+    auto target = upper;
+    target.cornersMeters[0] = {0.5 - spacing, 0.25, -0x1p-56 + 3 * 0x1p-109};
+    const auto paths = regularPaths(lower(1), lower(9), upper, target);
+    const Fraction expected = 1 / (2 - 3 * world::rationalCoordinate(spacing));
+    const world::ExactPosition tip{(2 * expected - 1) / 6, Fraction{1, 4}, 0};
+    checkHorizontalFace(paths, expected, disjoint ? world::ContactPolygon{tip} : world::ContactPolygon{{0, 1, 0}, tip});
 }
 
 void checkCoincidentCorners() {
@@ -216,6 +241,10 @@ void checkContactCrossings() {
     checkCubicOpening(true);
     checkChangingSeparator(0);
     checkChangingSeparator(spacing);
+    for (bool disjoint : {false, true}) {
+        checkRotatingSeparator(disjoint);
+        checkCubicReopening(disjoint);
+    }
     checkCoincidentCorners();
     checkClosureAfterGraze(2, 0.125);
     checkClosureAfterGraze(2, 0.0625);

@@ -60,13 +60,10 @@ int separation(const AxisProjection& projection, Portion portion, bool strict) {
                 return 0;
             }
         }
-        if (sign == 0) {
-            if (strict) {
-                return 0;
-            }
-        } else if (direction == -sign) {
+        if ((strict && sign == 0) || direction * sign < 0) {
             return 0;
-        } else {
+        }
+        if (sign != 0) {
             direction = sign;
         }
     }
@@ -111,16 +108,19 @@ SearchResult bracketedContact(const CornerPaths& paths, const Projections& proje
             continue;
         }
         auto hit = contactLocation(paths, axis, direction, lower, finish);
-        if (hit && !strict && hit->secondOffsetMeters == ExactPosition{}) {
-            // A shared site can persist after this axis expires. Prove separation up to the
-            // closing root and loss of every separating axis immediately to its right.
-            const auto prefix = restrictTo(projections, (hit->sampleFraction - start) / (finish - start));
-            if (separation(prefix[index], Portion::throughout, false) != 0 &&
-                !separated(prefix, Portion::afterEnd, false)) {
+        if (hit) {
+            const bool exact = hit->secondOffsetMeters == ExactPosition{};
+            // Exact coincidence rules out a strict separator. A secant may still miss a competing axis.
+            if (!separatedAtEnd && (exact ? strict : projections.size() == 1)) {
                 return hit;
             }
-        } else if (hit && !separatedAtEnd) {
-            return hit;
+            const auto prefix = restrictTo(projections, (hit->sampleFraction - start) / (finish - start));
+            // An old shared site may persist after the axis expires. Certify the full prefix in that case.
+            const bool closes =
+                exact ? !strict && separation(prefix[index], Portion::throughout, false) != 0 : !separatedAtEnd;
+            if (closes && !separated(prefix, Portion::afterEnd, strict)) {
+                return hit;
+            }
         }
         if (!separatedAtEnd) {
             continue;
