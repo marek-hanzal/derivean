@@ -11,4 +11,12 @@ namespace derivean::render {
 [[nodiscard]] inline std::size_t faceCount(const VoxelTerrain& terrain) {
     return terrain.pageFaces.empty() ? terrain.faces.size() : terrain.pageFaces.size();
 }
+
+[[nodiscard]] inline bool completeVoxelStorage(const VoxelTerrain& terrain) {
+    return (terrain.faces.empty() || terrain.pageFaces.empty()) && terrain.materialTextureWidth &&
+           terrain.materialTextureWidth <= VoxelTextureWidth && terrain.materialTextureHeight &&
+           terrain.materialTextureHeight <= VoxelTextureMaximumHeight &&
+           terrain.materialTexels.size() ==
+               terrain.materialTextureWidth * terrain.materialTextureHeight * ChannelsPerVoxelTexel;
+}
 } // namespace derivean::render

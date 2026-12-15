@@ -10,12 +10,19 @@ namespace derivean::application::test::flightTerrain {
 void checkFlightRecovery(GraphicsDevice& graphics) {
     std::atomic<unsigned> attempts{};
     std::atomic<bool> failing = true;
+    std::atomic<bool> repeatedRegion = false;
     const auto prepareFrame = [&](const auto&... inputs) -> decltype(render::prepareFlightTerrain(inputs...)) {
         if (failing) {
             ++attempts;
             return std::unexpected("controlled initial appearance failure");
         }
-        return render::prepareFlightTerrain(inputs...);
+        auto result = render::prepareFlightTerrain(inputs...);
+        if (result && repeatedRegion && !(*result)->regions.empty()) {
+            auto invalid = std::make_shared<render::FlightTerrain>(**result);
+            invalid->regions.push_back(invalid->regions.front());
+            return invalid;
+        }
+        return result;
     };
     DesktopScene scene{.planet = PlanetControl(prepareFrame)};
     auto& planet = scene.planet;
@@ -75,6 +82,32 @@ void checkFlightRecovery(GraphicsDevice& graphics) {
                 recovered->flightTerrain->revision ==
                     engine::planetRun::describeRevision(*scene.prepared->status.snapshot),
             "the next flight request did not submit the confirmed sample");
+    const auto previous = capture.download();
+    const auto published = capture.identity()->planet;
+    const auto number = capture.identity()->frameNumber;
+    repeatedRegion = true;
+    planet.moveFlight({.outward = 1, .elapsedSeconds = 0.125}).value();
+    await([&] {
+        planet.pumpLocalTerrain();
+        const auto local = planet.localTerrain();
+        return local && local->phase == LocalTerrainPhase::ready && local->flightTerrain &&
+               local->flightTerrain != recovered->flightTerrain;
+    });
+    require(drawDesktop(graphics, desktop, &capture, &scene) == DesktopFrameResult::Retry && capture.identity() &&
+                capture.identity()->planet == published && capture.identity()->frameNumber == number &&
+                planet.presented() == published.get(),
+            "invalid publication replaced the submitted image or its pick");
+    requireSameImage(previous, capture.download());
+    repeatedRegion = false;
+    planet.moveFlight({.outward = 1, .elapsedSeconds = 0.125}).value();
+    await([&] {
+        planet.pumpLocalTerrain();
+        const auto local = planet.localTerrain();
+        return local && local->phase == LocalTerrainPhase::ready && local->flightTerrain &&
+               local->flightTerrain != scene.prepared->localTerrain->flightTerrain;
+    });
+    draw();
+    require(capture.identity()->planet != published, "recovery did not publish the new frame");
     std::printf("[flight-terrain] initial failure | %u attempts, failed HUD after 50 pumps, next request ready\n",
                 retries);
 }

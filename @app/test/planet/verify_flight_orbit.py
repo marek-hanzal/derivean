@@ -8,10 +8,10 @@ from argparse import ArgumentParser
 from pathlib import Path
 
 from boundaries import start
-from flight_window import capture, observe_distance, resized, sample_image, set_fullscreen, transition
+from flight_window import capture, check_screen, observe_distance, resized, sample_image, set_fullscreen, transition
 from restart_archives import Archives
 from session import observe
-from verify_flight import CENTER, ROOT, SETTINGS, check_screen, ready
+from verify_flight import CENTER, ROOT, SETTINGS, ready
 
 
 def change(game, state, name, *motions):

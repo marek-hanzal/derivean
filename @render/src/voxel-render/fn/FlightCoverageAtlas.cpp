@@ -29,46 +29,53 @@ std::shared_ptr<SDL_GPUTexture> attachment(SDL_GPUDevice* device, SDL_GPUTexture
 }
 } // namespace
 
-bool prepareFlightCoverageAtlas(FlightCoverageAtlas& atlas, SDL_GPUDevice* device, SDL_GPUTextureFormat format,
-                                const engine::camera::FlightView& view, const FlightTerrain& terrain,
-                                FlightTransfer& transfer, std::size_t remainingBytes) {
+bool selectFlightCoverageAtlas(FlightCoverageAtlas& atlas, const FlightCoverageAtlas& previous,
+                               SDL_GPUTextureFormat format, const engine::camera::FlightView& view,
+                               const FlightTerrain& terrain, FlightTransfer& transfer, std::size_t remainingBytes) {
+    if (format == SDL_GPU_TEXTUREFORMAT_INVALID) {
+        return true;
+    }
     if (remainingBytes < bytes) {
-        atlas = {};
         atlas.plan.view = view;
         atlas.plan.budgetExceeded = true;
         return true;
     }
-    auto plan = planFlightCoverage(view, terrain, budget, &atlas.plan);
+    auto plan = planFlightCoverage(view, terrain, budget, &previous.plan);
     if (!plan) {
         return SDL_SetError("%s", plan.error().c_str());
     }
-    if (plan->rectangles.empty()) {
-        atlas = {};
-    } else {
-        if (atlas.format != format) {
-            FlightCoverageAtlas next{};
-            next.samples = attachment(device, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
-                                      SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
-            next.depth = attachment(device, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
-            next.background = attachment(device, format, SDL_GPU_TEXTUREUSAGE_SAMPLER, scale);
-            SDL_GPUSamplerCreateInfo sample{};
-            sample.address_mode_u = sample.address_mode_v = sample.address_mode_w =
-                SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-            next.sampler = {SDL_CreateGPUSampler(device, &sample), [device](SDL_GPUSampler* sampler) {
-                                if (sampler) {
-                                    SDL_ReleaseGPUSampler(device, sampler);
-                                }
-                            }};
-            if (!next.samples || !next.depth || !next.background || !next.sampler) {
-                return false;
-            }
-            next.format = format;
-            atlas = std::move(next);
-        }
+    if (!plan->rectangles.empty()) {
         transfer.residentBytes += bytes;
+        if (previous.format == format) {
+            atlas.samples = previous.samples;
+            atlas.depth = previous.depth;
+            atlas.background = previous.background;
+            atlas.sampler = previous.sampler;
+            atlas.format = previous.format;
+            transfer.retainedBytes += bytes;
+        }
     }
     atlas.plan = std::move(*plan);
     return true;
+}
+
+bool allocateFlightCoverageAtlas(FlightCoverageAtlas& atlas, SDL_GPUDevice* device, SDL_GPUTextureFormat format) {
+    if (atlas.plan.rectangles.empty() || atlas.samples) {
+        return true;
+    }
+    atlas.samples = attachment(device, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+                               SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    atlas.depth = attachment(device, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
+    atlas.background = attachment(device, format, SDL_GPU_TEXTUREUSAGE_SAMPLER, scale);
+    SDL_GPUSamplerCreateInfo sample{};
+    sample.address_mode_u = sample.address_mode_v = sample.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    atlas.sampler = {SDL_CreateGPUSampler(device, &sample), [device](SDL_GPUSampler* sampler) {
+                         if (sampler) {
+                             SDL_ReleaseGPUSampler(device, sampler);
+                         }
+                     }};
+    atlas.format = format;
+    return atlas.samples && atlas.depth && atlas.background && atlas.sampler;
 }
 
 bool captureFlightBackground(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* image, const FlightCoverageAtlas& atlas) {
