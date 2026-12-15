@@ -2,6 +2,7 @@
 #include "gravity/fn/Gravity.hpp"
 #include "interval/fn/Intervals.hpp"
 #include "planet-interval/fn/RecordCommittedInterval.hpp"
+#include "planet-run/RepairOnce.hpp"
 #include "planet-run/fn/PlanetDerivation.hpp"
 #include "planet-run/schema/PlanetBindings.hpp"
 #include "refinement-execution/fn/BeginRefinementSample.hpp"
@@ -13,11 +14,15 @@
 namespace derivean::engine::test::motionReplay {
 namespace {
 auto beginTrial(seededPlanet::Store& store, const Snapshot& source, double maximumSeconds,
-                execution::ExecutionLimits executionLimits = {}) {
+                execution::ExecutionLimits executionLimits = {},
+                simulation::refinement::RefinementRequestLaw requests = {}) {
     auto derivation = planetRun::planetDerivation(source);
     derivation.motionLimits.maximumSubstepSeconds = maximumSeconds;
     const auto limits = planetRun::planetRefinementLimits(source.initialPointCount);
     auto inputs = planetRun::planetRefinementInputs(derivation, limits.matter.maximumResultPoints);
+    if (requests) {
+        inputs.requests = std::move(requests);
+    }
     const auto base = store.read();
     const auto prepared = simulation::time::prepareDeepTimeSample(base->time).value();
     const auto root = simulation::interval::rootInterval(base->matter->fields->revision);
@@ -25,7 +30,7 @@ auto beginTrial(seededPlanet::Store& store, const Snapshot& source, double maxim
         store, base, prepared, root, std::move(inputs), limits, executionLimits, std::move(derivation));
 }
 
-void recordPublished(planetRestart::FieldEvidence& evidence, const auto& trial, const Snapshot& source) {
+Snapshot checkPublication(const auto& trial, const Snapshot& source) {
     const auto& published = trial.published;
     const auto& fields = published->matter->fields;
     const auto& endpoint = *trial.bindings.stage;
@@ -33,7 +38,7 @@ void recordPublished(planetRestart::FieldEvidence& evidence, const auto& trial, 
     require(published == trial.store.read() && published->time == trial.targetTime &&
                 fields->revision == source.sample->matter->fields->revision + 1 &&
                 report.substeps == trial.counts.acceptedIntervals && report.elapsedSeconds == intervalSeconds,
-            "a successful retry did not publish exactly one root interval");
+            "the trial did not publish exactly one root interval");
     auto mechanics = endpoint.gravity.mechanics;
     mechanics.field = checked(simulation::gravity::assembleGravityField(fields));
     Snapshot snapshot{source.runIdentity,
@@ -47,12 +52,40 @@ void recordPublished(planetRestart::FieldEvidence& evidence, const auto& trial, 
                       std::make_shared<const simulation::motion::MotionReport>(report)};
     planetInterval::recordCommittedInterval(source, snapshot, trial.counts, trial.bindings.remapAllowanceJoules,
                                             trial.bindings.motionStart());
-    checkInterval(source, snapshot);
+    checkInterval(source, snapshot, trial.bindings.motionStart());
+    return snapshot;
+}
+
+void recordPublished(planetRestart::FieldEvidence& evidence, const auto& trial, const Snapshot& source) {
+    const auto snapshot = checkPublication(trial, source);
     planetRestart::observePlanet(evidence, snapshot);
-    observeReport(evidence, report);
+    observeReport(evidence, *snapshot.motion);
     evidence.finish();
 }
 
+void checkMovingRepair(const Snapshot& source, WorkQueue& queue) {
+    seededPlanet::Store store{*source.sample};
+    const auto limit = planetRun::planetRefinementLimits(source.initialPointCount).matter.maximumResultPoints;
+    auto trial = beginTrial(store, source, intervalSeconds, {}, repairOnce(source.sample->matter, limit));
+    const auto outcome = execution::executeSample(trial, queue);
+    require(outcome == execution::ExecutionStatus::committed && trial.published && trial.bindings.stage &&
+                trial.counts.spatialRepairs == 1 && trial.counts.refinedParents >= 2,
+            outcome ? "a moving control did not divide the shared edge" : outcome.error().reason);
+    const auto& opening = *source.sample->matter->fields;
+    const auto* start = trial.bindings.motionStart();
+    const auto moving = [](const auto& fields) {
+        return std::ranges::any_of(fields.momentumKilogramMetersPerSecond, [](auto value) {
+            return value != world::Vector3Double{};
+        });
+    };
+    require(start && start->extents.size() > opening.extents.size() && moving(opening) && moving(*start),
+            "lost motion across a spatial repair");
+    const auto after = checkPublication(trial, source);
+    std::puts(std::format("S10 | moving repair at {} s | {} -> {} owners, {} substeps, S05 allowance {} J PASS",
+                          source.sample->time.elapsedSeconds.str(), opening.extents.size(), after.material.size(),
+                          after.motion->substeps, after.lastInterval->gravitationalRemapAllowanceJoules.value())
+                  .c_str());
+}
 } // namespace
 
 std::string interceptPressureCut(const Snapshot& source, std::uint64_t cutLimit, bool advanced) {
@@ -95,6 +128,7 @@ void checkRollback(const Snapshot& fifth, const Snapshot& sixth) {
 
     const double maximumSeconds = std::min(intervalSeconds / 4., sixth.motion->longestSubstepSeconds / 2);
     WorkQueue queue{1};
+    checkMovingRepair(fifth, queue);
     seededPlanet::Store clean{*fifth.sample};
     auto control = beginTrial(clean, fifth, maximumSeconds);
     const auto completed = execution::executeSample(control, queue);

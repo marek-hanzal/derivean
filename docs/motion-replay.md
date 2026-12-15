@@ -61,48 +61,45 @@ opposite loads of magnitude 2⁶⁰ per axis, where a running binary64 sum would
 Both owner and aggregate readings must reject a nonfinite load component. Two finite loads at
 the most negative binary64 value must leave both owners readable while the total fails.
 
-[Every moving interval](../@engine/test/motion-replay/CheckReportedBalance.cpp) checks the reported
-changes against the interval receipt. On unchanged support, require exact agreement for every
-constituent mass change, the internal, kinetic and potential energy changes and both momenta.
-Recombining three separately rounded energy changes allows four binary64 epsilons times their
-absolute sum for input, addition and final rounding. The signed thermal, kinetic and gravitational
-work identities stay in the planet frame. For the [energy allowance](motion-balance.md#energy-and-work),
-sum the opening momenta and owner masses as exact rationals and round their quotient once to obtain
-the center velocity V. Given pressure work H, gravity work G and source load impulse I per owner,
-the exchange in J is max(Σ|H|, min(Σ|G|, Σ|G − V·I|)). Sum the absolute binary64 differences as
-rationals before rounding. Check the reported exchange and 0.001 times that value with no tolerance.
-The smaller gravity sum also limits the potential-energy discrepancy. On matching supports recheck
-local owner balances and center transport. Reject an inflated allowance, a 1 m center drift and
-nonfinite momenta, energy changes, work or acceleration on a private copy of step 1.
+[Every moving interval](../@engine/test/motion-replay/Replay.cpp) checks the receipt against
+independent integrals of the two published material fields. With unchanged support the report must
+match each mass, energy and momentum change exactly. At step 2 a shared +1 kg·m/s error in both
+reported X momentum changes must fail. A private copy of step 1 tests inflated allowances, 1 m
+center drift and nonfinite momenta, energy changes, work or acceleration.
 
-The global transport checks use the [motion budgets](motion-balance.md#state-impulses-and-transport)
-with the largest radius, diameter and recorded vertex displacement as upper bounds for individual
-radii, arms and displacements. Each of the three net impulses is limited independently by
-10⁻¹⁰ times its sum of magnitudes. With a [remap](spatial-accuracy.md#accepted-control-budgets),
-allow 10⁻¹⁰ of the corresponding opening contributions for the transfer alone. Maximum corner speed
-bounds the kinetic contribution of each affine owner. Radius times the absolute momentum scale bounds
-its angular contribution. Verify the [S05 allowance](planet-adaptation.md) numerically and include
-it only in comparisons spanning the remap. Work conservation still uses the mechanical budget alone.
+[Work identities](../@engine/test/motion-replay/CheckReportedBalance.cpp) use the planet frame.
+Recombining three rounded energy changes allows four binary64 epsilons times their absolute sum for
+input, addition and final rounding. For the [energy allowance](motion-balance.md#energy-and-work),
+sum opening momenta and owner masses on the **motion partition** as rationals and round their
+quotient once to obtain center velocity V. Given pressure work H, gravity work G and source load
+impulse I per owner, the exchange in J is max(Σ|H|, min(Σ|G|, Σ|G − V·I|)). Sum absolute binary64
+differences as rationals before rounding. Check the exchange and 0.001 times that value with zero
+tolerance even after refinement. The smaller gravity sum limits the potential-energy discrepancy.
 
-The [transition control](../@engine/test/motion-replay/DayTime.cpp) uses the [shared boundary
-fixture](../@engine/test/planet-restart/FinalIntervalControl.hpp). It copies a moving step 4 as an
-independent initial condition for the last Deep Time interval, rebinding the columns to that revision.
-The production storage controller loads that file. A +5 request has just one remaining interval.
-Entering Day Time must preserve the same matter and continuation with zero extra elapsed time.
-The next 10 s use Day Time. The two results are compared with ordinary Deep Time steps 5 and 6.
-Clock and revision are verified independently at both origins, then only these two values are aligned
-for physical comparison. A restored Day Time +1/128 s must agree with the uninterrupted continuation.
-This isolates sensitivity to the clock origin and mode. It gives no evidence about the intervening
-4.568 billion years.
+The [transport checks](motion-balance.md#state-impulses-and-transport) bound individual radii, arms
+and displacements by the largest radius, diameter and vertex displacement. Each net impulse allows
+10⁻¹⁰ times its sum of magnitudes. A [remap](spatial-accuracy.md#accepted-control-budgets) allows
+10⁻¹⁰ of corresponding opening contributions for transfer alone. Maximum corner speed bounds kinetic
+energy. Radius times the absolute momentum scale bounds angular momentum. Check the [S05 allowance](planet-adaptation.md)
+numerically and include it only across the remap. Recheck local balances on matching supports.
 
-For [rollback](../@engine/test/motion-replay/Rollback.cpp), start at 50 s. Limit a single private
-interval to at most 2.5 s. A clean solve measures the required split count. Repeat in a separate
-store with one fewer S03 subdivision available. Keeping the motion budget unchanged lets earlier
-private intervals advance before the failing split. Require a later failing occurrence of `advanceMotionInterval`,
-a reason and a positive rejected duration after at least one private acceptance. Require lease and working
-state release without publication, then re-read all original fields. Retry with full capacity on that
-store and compare against the clean solve on the same schedule. Check default continuation against
-step 6 separately because a different schedule can change the numerical solution.
+The [transition control](../@engine/test/motion-replay/DayTime.cpp) loads a [copy of step 4](../@engine/test/planet-restart/FinalIntervalControl.hpp)
+as a moving initial condition one interval before the Deep Time limit. A +5 request has one interval
+left. Day Time entry must preserve matter and continuation with zero extra elapsed time. Compare
+the final Deep Time interval and next 10 s of Day Time with ordinary steps 5 and 6. Check clocks and
+revisions independently before aligning only those values. Compare a restored Day Time +1/128 s with
+uninterrupted continuation. This tests clock origin and mode without simulating 4.568 billion years.
+
+[Rollback](../@engine/test/motion-replay/Rollback.cpp) starts at 50 s with a 2.5 s cap. Measure the
+clean split count and allow one fewer S03 subdivision in a separate store. Require a later failure
+in `advanceMotionInterval` with a reason and positive duration after private progress. Verify release
+of the lease and working state without publication. Re-read all original fields, retry on that store
+and compare against the clean solve on the same schedule. Compare default continuation with step 6.
+
+A separate [edge request](../@engine/test/planet-run/RepairOnce.hpp) at 50 s exercises actual S03
+refinement during motion. Four parents split, giving 204 owners through the two substeps to 60 s.
+Check both public endpoints and repeat the motion integrals from the captured post-repair fields.
+The request isolates transfer. The contact fixture below tests the physical selection rule.
 
 ## Independent inventory calculation
 
@@ -123,18 +120,21 @@ gives the mean of a barycentric coordinate as 1/4, its square as 1/10 and a dist
 A weight of 16/20 at the centroid and 1/20 at each vertex reproduces these moments exactly. Evaluate the
 five samples using rationals constructed from the stored coefficients. Round each kinetic quotient once
 to binary64 to keep the sum dyadic across unrelated masses. All other sums are exact before the final
-conversion, including the signed endpoint differences. S05 already accounts for each gravitational pair
-once, following [Mullen, Hanawa and Gammie, equations 9 and 11](credits.md#isolated-gravitational-field).
-Compare the change of that single stored estimate with the mechanical change, allowing the separate S05
-remap budget only when spatial refinement occurred.
+conversion of signed endpoint differences. Compare the mechanical potential change against the
+difference of stored S05 estimates. Each counts every pair once, following
+[Mullen, Hanawa and Gammie, equations 9 and 11](credits.md#isolated-gravitational-field).
 
-The comparison uses binary64 epsilon times the sum of absolute contributions, avoiding normalization
-by a near-zero signed residual. The kinetic allowance of 12 covers mass normalization, products,
-three-component reduction and the separate bulk and internal terms. Angular products use 32 for
-coordinate differences, moments and the two terms of each cross product. Linear stocks use four for
-compensated accumulation and final rounding. Signed endpoint momentum from the exact accumulator must
-match with zero allowance. These are numerical checks for this well-scaled fixture. Replay itself uses
-no tolerance. Neither calculation validates the material law experimentally.
+For center transport, independently sum the first moments Σmc on each boundary and subtract
+Δt ΣP₀ from their difference before dividing by opening mass M. Round each constituent sum once
+to get its S05 owner mass. For each axis let D = Δt Σ|P₀|/M. Use 8ε (D + maximum displacement)
+for subtraction, products, the rounded mass, reciprocal and final rounding. Only the comparison
+spanning transfer adds 10⁻¹⁰ (D + maximum absolute opening coordinate).
+
+Scale the sum of absolute contributions by binary64 epsilon. Use 12ε for kinetic normalization,
+products, vector reduction and the bulk and internal terms. Angular products use 32ε for coordinate
+differences, moments and cross products. Linear stocks allow 4ε for compensated sums and rounding.
+Endpoint momentum changes and bitwise replay allow zero discrepancy. These numerical checks on
+well-scaled inputs cannot validate a material law experimentally.
 
 ## Scope of the controls
 

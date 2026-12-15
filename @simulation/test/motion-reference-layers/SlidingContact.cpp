@@ -24,14 +24,18 @@ double freeGravity(const std::array<Vector3Double, 4>& loads, std::size_t corner
     return 20 * loads[corner].coordinateZ - 4 * total;
 }
 
-void checkRestingLoad(const world::MatterView& start, bool partialFace) {
-    const auto initial = checked(motion::advanceMotion(start, 474, 0, recoverReferenceGas), "derive resting gas load");
-    const auto gravity = checked(motion::evaluateMotionGravity(start->fields), "initial resting gravity");
+void checkGasLoad(const world::MatterView& start, const world::MaterialVolume& surface) {
+    const auto initial = checked(motion::advanceMotion(start, 474, 0, recoverReferenceGas), "derive gas contact load");
+    const auto gravity = checked(motion::evaluateMotionGravity(start->fields), "initial contact gravity");
     const auto& bottom = gravity.cornerForcesNewtons.at(0);
     const auto& top = gravity.cornerForcesNewtons.at(1);
     const double tip = freeGravity(bottom, 0) - freeGravity(top, 0);
     double force = 5.0 / 6 + tip / 32;
-    if (partialFace) {
+    if (surface.cornersMeters.front().coordinateX == 0.8) {
+        // Only the upper origin is active, with lower weights 0.2 and 0.8.
+        const double lowerSite = 0.2 * freeGravity(bottom, 0) + 0.8 * freeGravity(bottom, 1);
+        force = (16 + lowerSite - freeGravity(top, 0)) / 25.6;
+    } else if (surface.cornersMeters == partial.cornersMeters) {
         // The inverse of the three-site mobility matrix has column sums (1/40, 1/20, 1/20) kg.
         force = 4.0 / 3 + tip / 40;
         for (std::size_t corner : {1, 2}) {
@@ -40,9 +44,9 @@ void checkRestingLoad(const world::MatterView& start, bool partialFace) {
         }
     }
     compare(initial.report.acceleration.at(0).pressureMetersPerSecondSquared.coordinateZ, -force, rounding * 4,
-            "lower gas reaction at rest (N)");
+            "lower initial gas reaction (N)");
     compare(initial.report.acceleration.at(1).pressureMetersPerSecondSquared.coordinateZ, force, rounding * 4,
-            "upper gas reaction at rest (N)");
+            "upper initial gas reaction (N)");
 }
 
 void checkMirrorLoad(const world::MatterView& start, motion::MaterialProvider material, double mass) {
@@ -121,7 +125,7 @@ void pressurizedContact(const world::MaterialVolume& top, double tangent, double
     if (top.cornersMeters == upper.cornersMeters) {
         checkMirrorLoad(start, material, mass);
     } else {
-        checkRestingLoad(start, top.cornersMeters == partial.cornersMeters);
+        checkGasLoad(start, top);
     }
     advanceContact(start, tangent, seconds, material, name);
 }
@@ -133,6 +137,9 @@ void checkShiftedContact(double offsetMeters) {
         site.coordinateX += offsetMeters;
     }
     const auto start = initialContact(shifted, 2, 1, 1);
+    if (offsetMeters == 0.8) {
+        checkGasLoad(start, shifted);
+    }
     const auto name = std::format("gas face shifted by {} m", offsetMeters);
     advanceContact(start, 2, 1. / 4096, recoverReferenceGas, name);
     advanceContact(start, 2, 1. / 8192, recoverReferenceGas, name);
@@ -164,6 +171,7 @@ void checkSlidingContact() {
                        "translated S04 face", translationMeters);
     checkShiftedContact(0.5);
     checkShiftedContact(0.2);
+    checkShiftedContact(0.8);
     // Zero initial relative speed. The unconstrained pressure accelerations close the contact.
     pressurizedContact(partial, 0, 1, 1, seconds, recoverReferenceGas, "partial face at rest");
     pressurizedContact(vertex, 0, 1, 1, seconds, recoverReferenceGas, "vertex at rest");

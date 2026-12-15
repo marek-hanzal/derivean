@@ -1,12 +1,11 @@
 #include "CheckPlanetDerivation.hpp"
+#include "RepairOnce.hpp"
 #include "RunExpectations.hpp"
 #include "interval/fn/Intervals.hpp"
-#include "motion-accuracy-edge/fn/ContactRefinements.hpp"
 #include "planet-run/fn/PlanetDerivation.hpp"
 #include "planet-run/schema/PlanetBindings.hpp"
 #include "planet-run/schema/PlanetQueue.hpp"
 #include "refinement-execution/fn/BeginRefinementSample.hpp"
-#include <array>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -28,33 +27,6 @@ enum class Fault {
     cancelledAfterRepair,
     foreignMatter
 };
-
-// Prescribe a local resolution demand on a conforming edge for the S09h transaction test.
-// S10's separate accuracy fixture exercises the actual velocity criterion.
-simulation::refinement::RefinementRequestLaw repairOnce(const world::MatterView& source, std::size_t limit) {
-    return [source, limit](const world::MatterView& current, const simulation::graph::CalculationContext& context)
-               -> std::expected<std::vector<simulation::refinement::RefinementCandidate>, std::string> {
-        if (current != source) {
-            return {};
-        }
-        namespace accuracy = simulation::motion::accuracy;
-        const auto& extents = source->fields->extents;
-        for (std::uint32_t first = 0; first < extents.size(); ++first) {
-            for (std::uint32_t second = first + 1; second < extents.size(); ++second) {
-                if (std::ranges::count_if(extents[first].cornersMeters, [&](const auto vertex) {
-                        return std::ranges::contains(extents[second].cornersMeters, vertex);
-                    }) != 3) {
-                    continue;
-                }
-                const std::array demand{accuracy::MixedContact{first, second, 1, 1}};
-                if (auto request = accuracy::contactRefinements(source, context, demand, limit, {})) {
-                    return request;
-                }
-            }
-        }
-        return std::unexpected("no shared edge for the S09h transaction control");
-    };
-}
 
 auto beginDerivedAttempt(seededPlanet::Store& store, const planetRun::Snapshot& coarse, Fault fault,
                          std::stop_token cancellation = {}) {

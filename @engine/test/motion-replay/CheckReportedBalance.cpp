@@ -71,30 +71,8 @@ void checkMass(const Snapshot& before, const planetInterval::EndpointBalance& en
     require(kilograms.empty(), "missing endpoint component");
 }
 
-// Accumulate the opening S01 momenta and owner masses as exact rationals. A rounded total
-// divided by a rounded mass would change the reference velocity of a nearly stationary body.
-Vector3Double centerVelocity(const Snapshot& before) {
-    using world::rationalCoordinate;
-    boost::multiprecision::cpp_rational mass = 0;
-    for (double kilograms : before.mechanics.field->massesKilograms) {
-        require(kilograms > 0 && std::isfinite(kilograms), "invalid opening mass in kg");
-        mass += rationalCoordinate(kilograms);
-    }
-    const auto& momenta = before.sample->matter->fields->momentumKilogramMetersPerSecond;
-    const auto velocity = [&](auto coordinate) {
-        boost::multiprecision::cpp_rational momentum = 0;
-        for (const auto& owner : momenta) {
-            require(std::isfinite(owner.*coordinate), "invalid opening momentum in kg m/s");
-            momentum += rationalCoordinate(owner.*coordinate);
-        }
-        return world::roundRationalToBinary64(momentum / mass);
-    };
-    return {velocity(&Vector3Double::coordinateX), velocity(&Vector3Double::coordinateY),
-            velocity(&Vector3Double::coordinateZ)};
-}
-
-double translatedGravityWork(const Snapshot& before, const Snapshot& after) {
-    const auto [first, second, third] = centerVelocity(before);
+double translatedGravityWork(Vector3Double centerVelocity, const Snapshot& after) {
+    const auto [first, second, third] = centerVelocity;
     boost::multiprecision::cpp_rational absoluteWork = 0;
     for (const auto& owner : after.motion->work) {
         const auto [alongFirst, alongSecond, alongThird] = owner.gravityLoadImpulseKilogramMetersPerSecond;
@@ -108,13 +86,13 @@ double translatedGravityWork(const Snapshot& before, const Snapshot& after) {
     return result;
 }
 
-void checkEnergy(const Snapshot& before, const Snapshot& after, const PlanetWork& work, const Scales& opening,
+void checkEnergy(Vector3Double centerVelocity, const Snapshot& after, const PlanetWork& work, const Scales& opening,
                  double remap, const std::string& label) {
     const auto& balance = after.motion->balance;
     const auto& interval = *after.lastInterval;
     const auto& endpoint = *interval.endpointBalance;
     // Only the work scale is translation-limited. Signed changes and work stay in the planet frame.
-    const auto gravityExchange = std::min(work.absoluteGravityWorkJoules, translatedGravityWork(before, after));
+    const auto gravityExchange = std::min(work.absoluteGravityWorkJoules, translatedGravityWork(centerVelocity, after));
     const auto exchange = std::max(work.absolutePressureWorkJoules, gravityExchange);
     require(exchange > 0 && work.absoluteGravityWorkJoules > 0, label + "no gravitational work on moving matter");
     compare(balance.energyExchangeJoules, exchange, label + "work scale J");
@@ -193,7 +171,8 @@ void checkTransport(const Snapshot& before, const Snapshot& after, const PlanetW
 
 } // namespace
 
-void checkReportedBalance(const Snapshot& before, const Snapshot& after, const std::string& label) {
+void checkReportedBalance(const Snapshot& before, const Snapshot& after, Vector3Double centerVelocity,
+                          const std::string& label) {
     const auto& report = *after.motion;
     require(report.maximumRelativeError >= 0 && report.maximumRelativeError <= relativeWork,
             std::format("{}relative motion error {} exceeds {}", label, report.maximumRelativeError, relativeWork));
@@ -201,7 +180,7 @@ void checkReportedBalance(const Snapshot& before, const Snapshot& after, const s
     const auto opening = measureScales(before);
     const double remap = after.lastInterval->counts.refinedParents == 0 ? 0 : relativeBalance;
     checkMass(before, *after.lastInterval->endpointBalance, remap);
-    checkEnergy(before, after, work, opening, remap, label);
+    checkEnergy(centerVelocity, after, work, opening, remap, label);
     checkTransport(before, after, work, opening, remap, label);
     if (remap == 0) {
         // Re-run the local owner identities on the published fields. After remapping the original owners and
