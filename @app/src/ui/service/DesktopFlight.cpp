@@ -58,7 +58,9 @@ void DiagnosticHud::applyFlightMotion(engine::camera::FlightMotion motion) {
         }
         if (shiftHeld_) {
             // Scale only the swept travel interval. Preserve the cruise setting, including at the speed limit.
-            constexpr double speedMultiplier = 75.0 / 12.0;
+            constexpr double boostedFlightMetersPerSecond = 75.0;
+            constexpr double speedMultiplier =
+                boostedFlightMetersPerSecond / engine::camera::playerFlightSpeedMetersPerSecond;
             if (const auto local = planet_->localTerrain(); local && local->flight) {
                 motion.elapsedSeconds *= std::min(speedMultiplier, engine::camera::maximumFlightSpeedMetersPerSecond /
                                                                        local->flight->speedMetersPerSecond);

@@ -68,8 +68,8 @@ void relativeLook(const Player& player, std::uint64_t timeNanoseconds = SDL_GetT
     player.desktop.handleEvent(event);
 }
 
-double yawDegrees(const engine::camera::FlightView& first, const engine::camera::FlightView& last) {
-    return std::acos(world::computeDotProduct(first.right, last.right)) * 180 / std::numbers::pi;
+double yawRadians(const engine::camera::FlightView& first, const engine::camera::FlightView& last) {
+    return std::acos(world::computeDotProduct(first.right, last.right));
 }
 
 void checkFlightDensity(Player player, const engine::camera::FlightView& initial) {
@@ -122,9 +122,9 @@ void checkQueuedShift(const Player& player, const engine::camera::FlightView& vi
     relativeLook(player);
     shift(player, false);
     const auto turned = flightView(player);
-    const auto angle = yawDegrees(view, turned);
-    require(std::abs(angle - 18) < 1e-10 && turned.eyeMeters == view.eyeMeters,
-            std::format("Queued Shift and 120 relative units turned {} degrees, expected 18", angle));
+    const auto angle = yawRadians(view, turned);
+    require(std::abs(angle - 0.3) < 1e-12 && turned.eyeMeters == view.eyeMeters,
+            std::format("Queued Shift and 120 relative units turned {} radians, expected 0.3", angle));
     shift(player, true);
     SDL_Event event{};
     event.type = SDL_EVENT_WINDOW_FOCUS_LOST;
@@ -138,42 +138,46 @@ void checkQueuedShift(const Player& player, const engine::camera::FlightView& vi
     relativeLook(player, stale - 1);
     require(looking(player) && turned == flightView(player), "Focus transfer turned the camera or lost free look");
     relativeLook(player);
-    const auto normal = yawDegrees(turned, flightView(player));
-    require(std::abs(normal - 18) < 1e-10,
-            std::format("First new motion after focus gain turned {} degrees, expected 18", normal));
+    const auto normal = yawRadians(turned, flightView(player));
+    require(std::abs(normal - 0.3) < 1e-12,
+            std::format("First new motion after focus gain turned {} radians, expected 0.3", normal));
     player.refocus();
 }
 
 void checkFlightMap(const Player& player) {
     auto& planet = player.planet;
-    planet.moveFlight({.turnRightRadians = 0.125, .lookUpRadians = -1, .speedDoublings = 3}).value();
+    planet.moveFlight({.turnRightRadians = 0.125, .lookUpRadians = -1}).value();
+    SDL_Event wheel{};
+    wheel.type = SDL_EVENT_MOUSE_WHEEL;
+    wheel.wheel.windowID = player.window;
+    wheel.wheel.y = 2;
+    player.desktop.handleEvent(wheel);
     const auto visible = flightView(player);
-    require(visible.speedMetersPerSecond == 8 && visible.pitchRadians == -std::numbers::pi / 2,
-            "The map check requires a pitched-down flight and a non-default speed");
+    require(std::abs(visible.speedMetersPerSecond - 24) < 1e-12 && visible.pitchRadians == -std::numbers::pi / 2,
+            std::format("Two wheel notches at nadir produced {} m/s, expected 24 m/s", visible.speedMetersPerSecond));
     require(looking(player), "Flight did not recapture after refocus");
     player.key(SDLK_TAB, false, SDL_KMOD_ALT);
     require(planet.flightActive() && looking(player), "Alt+Tab opened the map");
-    forward(player, 2'000'000'000);
-    relativeLook(player);
+    const auto start = SDL_GetTicksNS();
+    forward(player, start);
+    relativeLook(player, start + 1'000'000);
     planet.moveFlight({.speedDoublings = -1, .outward = 1, .elapsedSeconds = 2}).value();
     player.key(SDLK_TAB, false, SDL_KMOD_RCTRL);
     const auto& map = player.update();
     require(map.mapObserver && !map.localTerrain && !planet.flightActive() &&
                 map.mapObserver->originMeters == visible.eyeMeters && map.mapObserver->direction == visible.forward,
             "Tab used a pending move or the near plane instead of the submitted eye");
-    require(!looking(player) && !player.desktop.advanceFlight(2'050'000'000) && !planet.enterLocalTerrain() &&
+    require(!looking(player) && !player.desktop.advanceFlight(start + 50'000'000) && !planet.enterLocalTerrain() &&
                 !planet.enterFlight() && !planet.moveFlight({.speedDoublings = 1}),
             "The map retained flight input or accepted a hidden camera edit");
     planet.pick(0.52, 0.5).value();
     require(player.update().selection.has_value(), "The map lost its own surface inspection");
     player.key(SDLK_TAB, false, SDL_KMOD_LSHIFT);
-    SDL_Event wheel{};
-    wheel.type = SDL_EVENT_MOUSE_WHEEL;
     wheel.wheel.mouse_x = (visible.viewport.leftPixels + visible.viewport.widthPixels / 2.f) / player.density;
     wheel.wheel.mouse_y = (visible.viewport.topPixels + visible.viewport.heightPixels / 2.f) / player.density;
     wheel.wheel.y = 1;
     player.desktop.handleEvent(wheel);
-    require(looking(player) && !player.desktop.advanceFlight(2'100'000'000) && visible == flightView(player),
+    require(looking(player) && !player.desktop.advanceFlight(start + 100'000'000) && visible == flightView(player),
             "Returning from a pick moved the camera, changed speed, or kept a held key");
     player.key(SDLK_TAB);
     player.key(SDLK_TAB);
@@ -198,9 +202,9 @@ void checkFlightDesktop(const Player& player) {
     const auto entry = flightView(player);
     require(looking(player) && !player.desktop.inspectorVisible() && entry.viewport.leftPixels == 0 &&
                 entry.viewport.topPixels == 0 && entry.viewport.widthPixels == player.desktop.widthPixels() &&
-                entry.viewport.heightPixels == player.desktop.heightPixels() && entry.speedMetersPerSecond == 1 &&
+                entry.viewport.heightPixels == player.desktop.heightPixels() && entry.speedMetersPerSecond == 12 &&
                 std::abs(entry.pitchRadians + 0.035) < 1e-12,
-            "F did not open an unobstructed view just below the horizon at cruise speed");
+            "F did not open an unobstructed view just below the horizon at 12 m/s");
     player.planet.moveFlight({.lookUpRadians = -std::numbers::pi}).value();
     const auto initial = flightView(player);
     checkFlightDensity(player, initial);
@@ -208,7 +212,7 @@ void checkFlightDesktop(const Player& player) {
     require(player.desktop.advanceFlight(1'050'000'000), "A held key did not move the paused view");
     const auto moved = flightView(player);
     const auto distance = world::computeVectorLength(world::subtractVectors(initial.eyeMeters, moved.eyeMeters));
-    require(std::abs(distance - 0.05) < 4e-9, std::format("W moved {} m, expected 0.05 m within 4 nm", distance));
+    require(std::abs(distance - 0.6) < 4e-9, std::format("W moved {} m, expected 0.6 m within 4 nm", distance));
     player.refocus();
     forward(player, 1'060'000'000, true);
     require(!player.desktop.advanceFlight(1'080'000'000) && moved == flightView(player),

@@ -54,21 +54,31 @@ orthographic inspection described above from the globe or a cut.
 
 | Control | Effect |
 | --- | --- |
-| Mouse | Look around immediately. A half turn takes 1,200 relative mouse units. |
+| Mouse | Look around immediately. Each relative mouse unit turns the view by 0.0025 radians. |
 | W / S | Travel along / opposite the viewing direction. |
 | A / D | Strafe left / right. |
 | Space / either Ctrl | Rise / descend along the local vertical, radial away from the entry plane. |
-| Wheel | Double or halve cruise speed per notch. Fractional wheel changes work too. |
+| Wheel | Two notches double or halve cruise speed. Fractional notches work too. |
 | Hold Shift | Fly at 6.25 times cruise speed, up to the speed limit. |
 | Shift + left click | Fly to the surface under the submitted center crosshair. |
 | Tab | Open the map or return to flight. |
 | I | Open or close the inspector. Click in the view to inspect a pixel. |
 | F1 | Open or close help. |
 
-The initial speed is 1 m/s. Six steps down give 1/64 m/s, one eighth
-of a native voxel per second. Twenty steps up give 1,048,576 m/s for
-planetary travel. Shift uses the V4 near-surface speed ratio (75/12) at
-all elevations. It scales the collision-checked travel distance for the
+Play and Fly start at 12 m/s. Holding Shift raises that to 75 m/s.
+The precise MCP entry starts at 1 m/s. All three use the V5 cruise
+range of 1/64 to 1,048,576 m/s. From 12 m/s, 20 notches down reach
+the lower limit and 33 up reach the upper limit.
+
+The desktop reuses the controls from `terrain-v4-before-math-rework`.
+[Surface input](https://github.com/marek-hanzal/derivean/blob/terrain-v4-before-math-rework/@app/src/planet-surface-input/fn/HandlePlanetSurfaceInput.cpp#L52-L63)
+sets mouse sensitivity and wheel direction.
+[readPlanetSurfaceMotion](https://github.com/marek-hanzal/derivean/blob/terrain-v4-before-math-rework/@app/src/planet-surface-input/fn/HandlePlanetSurfaceInput.cpp#L138-L152)
+subtracts opposing held keys and treats both Ctrl keys as a single descent.
+[Flight speed](https://github.com/marek-hanzal/derivean/blob/terrain-v4-before-math-rework/@engine/src/surface-flight-speed/fn/SurfaceFlightSpeed.hpp#L15-L30)
+multiplies cruise speed by 2 raised to half the signed notch count.
+Shift uses the [near-surface speed ratio](https://github.com/marek-hanzal/derivean/blob/terrain-v4-before-math-rework/@engine/src/surface-explorer/constant/SurfaceExplorerSettings.hpp#L8-L9)
+of 75/12 at all elevations. It scales the collision-checked travel distance for the
 held interval and preserves the wheel setting. Simultaneous controls add
 their direction vectors and cap the resulting magnitude at one. Looking
 straight down aligns W with Ctrl. Opposite directions cancel. A positive
