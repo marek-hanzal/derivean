@@ -6,6 +6,7 @@
 #include "planet-motion-stage/fn/StepResolution.hpp"
 #include "planet-motion/fn/CheckMotionBalance.hpp"
 #include <algorithm>
+#include <format>
 #include <stdexcept>
 
 namespace derivean::simulation::motion {
@@ -113,6 +114,12 @@ std::expected<MotionResult, MotionError> advanceMotion(const world::MatterView& 
             if (failure.materialLimit) {
                 materialLimit = failure;
                 materialLimit->retrySeconds.reset();
+            }
+            if (failure.coordinateLimit && materialLimit && !cancellation.stop_requested()) {
+                const auto& earlier = *materialLimit;
+                const auto where = earlier.point ? std::format("point {}", *earlier.point) : "whole body";
+                failure.reason += std::format(". Earlier unresolved S04 trial at {}, +{} s. {}", where,
+                                              earlier.elapsedSeconds, earlier.reason);
             }
             if (attempt >= 24 && failure.retrySeconds && materialLimit && !cancellation.stop_requested()) {
                 return std::unexpected(std::move(*materialLimit));

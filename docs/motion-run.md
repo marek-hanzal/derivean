@@ -102,6 +102,9 @@ The diagnostic expires when the whole parent interval is covered.
 If the root fails, the terminal failure and the last still relevant S04
 trial are reported separately. An unsuccessful predictor contributes no
 elapsed time, impulse or work to the published run.
+In the [two-owner control](../@simulation/test/motion-balance/MotionDomainTests.cpp)
+both S03 and direct integration retain the failed S04 trial at 0.5 ns
+when the shorter drift reaches the coordinate resolution of another owner.
 
 The [standalone motion call](../@simulation/src/planet-motion/fn/AdvanceMotion.cpp)
 uses the same duration convention. It subtracts accepted offsets exactly
