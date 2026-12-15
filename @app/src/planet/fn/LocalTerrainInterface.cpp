@@ -6,10 +6,8 @@
 #include "voxel-grid/fn/VoxelGrid.hpp"
 #include "voxel-render/schema/FlightTerrain.hpp"
 #include "voxel-render/schema/VoxelTerrain.hpp"
-#include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
 #include <bit>
-#include <cmath>
 #include <optional>
 
 namespace derivean::application {
@@ -82,21 +80,6 @@ bool ownsPoint(const render::VoxelTerrain& terrain, std::uint32_t slot, std::uin
                               static_cast<float>(point));
 }
 } // namespace
-
-double flightInterfaceIncidence(const render::FlightTerrain& terrain, const Ray& ray,
-                                const world::SurfaceCrossing& first) {
-    // FlightBoundary.frag.slang offsets the first S01 plane along its unit normal.
-    // On a shared edge take the tightest bound, as the reversed depth pass does.
-    double incidence = 0;
-    for (const auto& region : terrain.regions) {
-        for (const auto& triangle : region->source->triangles) {
-            if (triangle.point == first.point && containsCrossing(triangle, ray, first.entering)) {
-                incidence = std::max(incidence, std::abs(world::computeDotProduct(triangle.outward, ray.direction)));
-            }
-        }
-    }
-    return incidence;
-}
 
 bool ownsFlightInterface(const render::FlightTerrain& terrain, const Ray& ray,
                          const engine::voxelCollision::CollisionContact& contact, const world::SurfaceCrossing& first) {

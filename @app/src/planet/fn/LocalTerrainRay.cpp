@@ -91,10 +91,10 @@ LocalTerrainRayReading readLocalTerrainRay(const LocalTerrainFrame& frame, const
         return result;
     }
     const auto& crossings = result.matter->crossings;
-    const auto visible = [&](const collision::CollisionContact& candidate) {
-        return visibleFlightWall(frame, ray, candidate, crossings);
+    const auto matches = [&](const collision::CollisionContact& candidate) {
+        return matchesFlightLayer(frame, ray, candidate, crossings);
     };
-    if (visible(*result.collision.contact)) {
+    if (matches(*result.collision.contact)) {
         result.selection = result.collision;
     } else {
         // A protruding side voxel can hide the actual wall from the raw query. Keep the
@@ -102,11 +102,29 @@ LocalTerrainRayReading readLocalTerrainRay(const LocalTerrainFrame& frame, const
         result.selection =
             cast(collision::CollisionSurface::matterBoundary, [&](collision::CollisionContact candidate) {
                 candidate.distanceMeters += start;
-                return visible(candidate);
+                return matches(candidate);
             });
     }
-    if (result.selection.contact &&
-        coveredByFlightPage(frame, ray, result.selection.contact->distanceMeters, crossings)) {
+    if (!result.selection.contact) {
+        return result;
+    }
+    const auto& nearest = *result.selection.contact;
+    if (!crossings.empty() && crossings.front().distanceMeters <= ray.maximumDistanceMeters) {
+        // Only after finding the closest wall of the first physical layer can we test its sense.
+        // An earlier same-source exit cannot be skipped to reach a later entrance. A D32 tie
+        // with another opposite face also leaves the exterior visible.
+        const auto& first = crossings.front();
+        const auto blocks = [&](collision::CollisionContact other) {
+            other.distanceMeters += start;
+            return blocksFlightDepth(frame, ray, nearest.distanceMeters, other, first);
+        };
+        if (opposesFlightEntry(ray, nearest, first) ||
+            cast(collision::CollisionSurface::matterBoundary, blocks).contact) {
+            result.selection = {};
+            return result;
+        }
+    }
+    if (coveredByFlightPage(frame, ray, nearest.distanceMeters, crossings)) {
         result.selection = {};
     }
     return result;

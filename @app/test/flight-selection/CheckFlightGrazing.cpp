@@ -159,9 +159,6 @@ void checkOppositeWall() {
                     wall.voxel == engine::voxelGrid::VoxelIndex{0, 0, -3} &&
                     ownsFlightInterface(*frame->flightTerrain, ray, wall, first),
                 "Both steps must match the same physical volume and polarity");
-        // The two entry normals are (24,0,7)/25 and (-1,0,0), respectively.
-        compare(flightInterfaceIncidence(*frame->flightTerrain, ray, first), slope ? 0.936 : 0.8, "entry normal cosine",
-                1e-12);
         compare(wall.distanceMeters, slope ? 0.484375 : 3.45703125, "same-owner wall (m)", 1e-6);
         if (!slope) {
             compare(first.distanceMeters, 0.0078125, "clipped voxel entry (m)", 1e-10);
@@ -200,8 +197,6 @@ void checkDelayedEntry() {
                     wall.distanceMeters < crossings.back().distanceMeters &&
                     ownsFlightInterface(*frame->flightTerrain, ray, wall, first),
                 "The visible wall needs the first interface and its polarity");
-        compare(flightInterfaceIncidence(*frame->flightTerrain, ray, first), -ray.direction.coordinateY,
-                "grazing plane cosine", 1e-12);
         const auto response = readScreen(*frame, 543.5 / screen.w, (row + 0.5) / screen.h);
         require(result.selection.contact && response.at("selection").at("status") == "hit" && terrain.pick(frame, ray),
                 std::format("Missed the visible wall at pixel (543, {}), S01 {} m, native {} m", row,
@@ -214,6 +209,7 @@ void checkDelayedEntry() {
 } // namespace
 
 void checkFlightGrazing() {
+    checkFlightCrossing();
     checkOppositeWall();
     checkDelayedEntry();
     checkPath(Path::lateral, false, 0.020, {}, 0.105);
