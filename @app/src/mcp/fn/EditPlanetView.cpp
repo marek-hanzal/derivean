@@ -35,6 +35,9 @@ PlanetControl::Result editSection(inspection::View& view, const inspection::Sour
 
 PlanetControl::Result editPlanetView(PlanetControl& planet, const nlohmann::json& arguments,
                                      const std::shared_ptr<const engine::planetRun::Snapshot>& snapshot) {
+    if (planet.playPending()) {
+        return std::unexpected("Wait for Play to open the first view before changing the globe.");
+    }
     if (planet.localTerrainActive()) {
         return std::unexpected("Return to the globe or cut to edit that view, or use game_set_local_view.");
     }

@@ -77,6 +77,8 @@ PlanetControl::Result PlanetControl::requestSurfaceFlight() {
                 return std::unexpected(initial.error());
             }
             previous = *initial;
+            previous.preferLocalHorizon = true;
+            previous.speedMetersPerSecond = engine::camera::playerFlightSpeedMetersPerSecond;
         }
     } else {
         const auto& local = displayed->localTerrain;
