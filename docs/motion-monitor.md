@@ -64,9 +64,9 @@ two rounded absolute times could lose a short Day Time interval.
 
 `maximumRelativeError` is the largest accepted
 [step indicator](../@simulation/src/planet-motion-stage/fn/StepResolution.cpp)
-for impulse, position or swept volume. It provides no global trajectory error
-bound. Rejected trials contribute no work or time. A failed request retains
-the preceding committed sample. Read the run's phase and error separately.
+for impulse, position or pressure work. It excludes the [pressure increment test](motion-reference.md#estimating-the-pressure-increment-before-acceptance)
+and gives no global error bound. Rejected trials earn no work or time. Failure
+retains the preceding sample. Read the run's phase and error separately.
 
 Positive pressure work increases internal energy on compression. Positive
 gravity work adds kinetic energy. The pressure impulse includes contact
