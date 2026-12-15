@@ -146,7 +146,10 @@ def compare_controls(cases):
         initial, other = left["zero"], right["zero"]
         if initial["sample"]["initialPointCount"] != other["sample"]["initialPointCount"]:
             continue
-        assert initial["compositionSha256"] != other["compositionSha256"], (first, second)
+        if initial["sample"]["mixingAmplitude"] == other["sample"]["mixingAmplitude"] == 0:
+            assert initial["compositionSha256"] == other["compositionSha256"], (first, second)
+        else:
+            assert initial["compositionSha256"] != other["compositionSha256"], (first, second)
         for site in ("near", "far"):
             for field in ("positionMeters", "cornersMeters", "massKilograms"):
                 assert initial["readings"][site][field] == other["readings"][site][field], (first, second, site, field)
