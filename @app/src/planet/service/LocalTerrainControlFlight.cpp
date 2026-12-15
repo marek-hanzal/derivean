@@ -11,6 +11,19 @@ bool samePose(const engine::camera::FlightView& first, const engine::camera::Fli
     return first.eyeMeters == second.eyeMeters && first.forward == second.forward && first.right == second.right;
 }
 
+bool advancesSameView(const LocalTerrainFrame& current, const engine::camera::FlightView& submitted) {
+    if (!current.flight || !current.flightTerrain || !current.flightSource ||
+        current.flight->revision.runIdentity != submitted.revision.runIdentity ||
+        current.flight->revision.revision <= submitted.revision.revision) {
+        return false;
+    }
+    // A newer physical image is usable only with the exact submitted projection. Speed is a control.
+    auto view = *current.flight;
+    view.revision = submitted.revision;
+    view.speedMetersPerSecond = submitted.speedMetersPerSecond;
+    return view == submitted;
+}
+
 bool coversMotion(const engine::terrainStream::TerrainFrame& frame, const engine::camera::FlightView& requested) {
     if (frame.view == requested) {
         return true;
@@ -56,19 +69,19 @@ LocalTerrainControl::Result LocalTerrainControl::restoreFlight(const Frame& imag
     if (flightStream_ && (abandoned || !samePose(*flight_, *submitted->flight))) {
         flightStream_->reset();
     }
-    // A prepared image can replace every internal handle before it reaches the screen.
-    // Restore the submitted publication as a unit, including its original coverage and inspector.
+    // Keep an already finished step at this camera, or restore the submitted image as a unit.
+    const auto& retained = frame_ && advancesSameView(*frame_, *submitted->flight) ? frame_ : submitted;
     flight_ = submitted->flight;
-    completeFlightSource_ = submitted->flightSource;
-    completeFlightTerrain_ = submitted->flightTerrain;
-    completeSnapshot_ = submitted->snapshot;
-    complete_ = submitted->terrain;
-    completeAppearance_ = {submitted->appearance, submitted->appearanceMilliseconds};
-    coveredFlight_ = submitted->flight;
-    selection_ = submitted->selection;
-    reading_ = submitted->reading;
+    completeFlightSource_ = retained->flightSource;
+    completeFlightTerrain_ = retained->flightTerrain;
+    completeSnapshot_ = retained->snapshot;
+    complete_ = retained->terrain;
+    completeAppearance_ = {retained->appearance, retained->appearanceMilliseconds};
+    coveredFlight_ = retained->flight;
+    selection_ = retained->selection;
+    reading_ = retained->reading;
     selectionChanged_ = false;
-    frame_ = submitted;
+    frame_ = retained;
     return {};
 }
 
