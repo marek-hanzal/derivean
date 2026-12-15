@@ -2,6 +2,8 @@
 
 #include "device/service/GraphicsDevice.hpp"
 #include "opaque/fn/OpaquePass.hpp"
+#include "terrain-light/fn/SelectLightTriangles.hpp"
+#include "voxel-grid/fn/VoxelBoxLayout.hpp"
 #include "voxel-grid/fn/VoxelGrid.hpp"
 #include "voxel-render/fn/CompositeFlightVoxels.hpp"
 #include "voxel-render/fn/FlightPass.hpp"
@@ -127,12 +129,16 @@ bool drawVoxelTerrain(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* co
     }
 
     const auto camera = makeCamera(projection, terrain->origin);
-    const auto light =
+    auto light =
         makeVoxelLighting(lighting, projection.towardCamera, terrain->materialTextureHeight, LightReceiver::local);
     if (!camera || !light) {
         return SDL_SetError("Native voxel drawing requires a finite projection and valid lighting");
     }
 
+    if (!lighting.emissionOnly) {
+        selectLightTriangles(*light, terrain->lightSurfaces, engine::voxelGrid::voxelCornerMeters(terrain->origin),
+                             engine::voxelGrid::voxelSpaceBox(terrain->receiverBounds));
+    }
     return drawNative(graphics, commands, image, widthPixels, heightPixels, viewport, terrain, *camera, *light,
                       DepthOrder::nearAtZero);
 }
@@ -153,6 +159,10 @@ bool drawFlightVoxels(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* co
                                    LightReceiver::local);
     if (!camera || !light) {
         return SDL_SetError("Native flight requires a finite perspective projection and valid lighting");
+    }
+    if (!lighting.emissionOnly) {
+        selectLightTriangles(*light, terrain->lightSurfaces, view.eyeMeters,
+                             engine::voxelGrid::voxelSpaceBox(terrain->receiverBounds));
     }
     return drawNative(graphics, commands, image, widthPixels, heightPixels, *viewport, terrain, *camera, *light,
                       DepthOrder::nearAtOne);
@@ -194,6 +204,10 @@ bool recordFlightVoxels(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* 
                                        receiver, geometry->materialTextureWidth);
         if (!local || !light) {
             return SDL_SetError("Invalid native flight page camera or material");
+        }
+        if (!lighting.emissionOnly && terrain.lightSurfaces) {
+            selectLightTriangles(*light, *terrain.lightSurfaces, view.eyeMeters,
+                                 engine::voxelGrid::voxelSpaceBox(geometry->receiverBounds));
         }
         drawFaces(commands, pass, resources.voxels(geometry), *geometry, *local, *light);
         return true;

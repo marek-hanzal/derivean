@@ -1,6 +1,8 @@
 #include "voxel-render/fn/VoxelAtlas.hpp"
 #include "terrain-detail/constant/CoverageBudget.hpp"
+#include "voxel-material/fn/SelectVoxelMaterial.hpp"
 #include "voxel-render/constant/VoxelTextureLayout.hpp"
+#include "voxel-render/fn/VoxelFaceStorage.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -39,6 +41,24 @@ bool sameOwner(const VoxelTextureSlots& slots, std::uint32_t slot, std::int32_t 
 }
 
 } // namespace
+
+std::expected<VoxelMaterialTexture, std::string> surfaceMaterial(
+    SurfaceMaterials& materials, std::uint32_t point,
+    std::span<const simulation::thermodynamics::ThermodynamicState> states) {
+    if (const auto found = materials.find(point); found != materials.end()) {
+        return found->second;
+    }
+    // One S01 point supplies the entire patch. Its positive area cancels from the component ranking.
+    const engine::voxelGrid::ExposedContribution contribution{point, 1};
+    const auto selected = selectVoxelMaterial({&contribution, 1}, states);
+    if (!selected) {
+        return std::unexpected(selected.error());
+    }
+    if (!*selected || !validTexture((**selected).texture)) {
+        return std::unexpected("An exposed surface requires a finite optical material");
+    }
+    return materials.emplace(point, (**selected).texture).first->second;
+}
 
 bool boxesOverlap(VoxelBox first, VoxelBox second) {
     return first.lower.coordinateX < second.upper.coordinateX && second.lower.coordinateX < first.upper.coordinateX &&
@@ -108,6 +128,7 @@ std::optional<std::uint32_t> assignTexture(VoxelTerrain& terrain, VoxelTextureSl
 }
 
 void addExposedFaces(VoxelTerrain& terrain, const Voxel& voxel, std::uint32_t textureSlot) {
+    includeReceiver(terrain, voxel.index);
     const auto lower = localCorner(voxel.index, terrain.origin);
     for (std::uint32_t faceOrdinal = 0; faceOrdinal < facesByOrdinal.size(); ++faceOrdinal) {
         if (hasFace(voxel, facesByOrdinal[faceOrdinal])) {

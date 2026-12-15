@@ -22,5 +22,5 @@ float4 fragmentMain(FlightVoxelVaryings input) : SV_Target {
             return 0;
         }
     }
-    return sampleVoxel(input.faceAndMaterial, -input.fromEye / length(input.fromEye));
+    return sampleVoxel(input.faceAndMaterial, -input.fromEye / length(input.fromEye), input.fromEye);
 }

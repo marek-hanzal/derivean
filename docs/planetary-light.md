@@ -140,13 +140,18 @@ coordinate rounding at ordinary angles, about 6 nm at a planetary
 radius of 6400 km. It cannot resolve smaller gaps or guarantee a side
 for a grazing edge contact.
 
-All faces in the current patch (at most four metres
-across) share one test, which cannot resolve changes of shadow across
-the patch. If the center misses, a focus in vacuum or buried in matter
-can give a different result from a visible face. The eye and the surface can see different parts of a
-rising disc. Use per-receiver visibility for a larger terrain view. The
-globe uses incidence on exposed triangles, without cast shadows.
-Neither path integrates absorbed energy.
+The inspector reports the centre beam. The orthographic patch uses
+[per-fragment visibility](voxel-render.md#surface-visibility-and-one-diffuse-bounce)
+on the exterior of points with volume in the prepared regions. When
+a centre-beam blocker is outside that local list, its shadow applies to
+the entire patch. This approximation cannot resolve distant shadow
+edges across the patch. A miss or buried focus can differ from a visible
+face. Flight uses the exterior
+of the displayed coverage, including off-camera surfaces, with a
+[bounded candidate list](voxel-render.md#lighting-budgets-and-checks).
+The globe uses incidence on exposed triangles, without cast shadows.
+The eye and the surface can see different parts of a rising disc.
+None of these tests integrates absorbed energy.
 
 ## Camera response
 

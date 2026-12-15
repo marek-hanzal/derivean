@@ -9,10 +9,15 @@ namespace derivean::engine::planetRun {
 struct Snapshot;
 }
 
+namespace derivean::render {
+struct VoxelTerrain;
+}
+
 namespace derivean::application {
-[[nodiscard]] std::expected<bool, std::string> directLightOccluded(const world::MatterView& matter,
-                                                                   const engine::voxelView::Projection& projection,
-                                                                   world::Vector3Double towardStar);
+[[nodiscard]] std::expected<render::VoxelLighting, std::string> withDirectShadow(
+    const world::MatterView& matter, const engine::voxelView::Projection& projection, render::VoxelLighting lighting,
+    const render::VoxelTerrain* appearance);
 [[nodiscard]] std::expected<render::VoxelLighting, std::string> localTerrainLighting(
-    const engine::planetRun::Snapshot& snapshot, const engine::voxelView::Projection& projection, bool daylight);
+    const engine::planetRun::Snapshot& snapshot, const engine::voxelView::Projection& projection, bool daylight,
+    const render::VoxelTerrain* appearance);
 } // namespace derivean::application
