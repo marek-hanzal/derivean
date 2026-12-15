@@ -112,6 +112,12 @@ void checkSurfaceFlight(const Player& player) {
     player.key(SDLK_TAB);
     player.update();
     planet.pick(0.52, 0.5).value();
+    player.key(SDLK_F1);
+    const auto guide = player.submit();
+    require(player.desktop.helpVisible() && requestMapSurfaceTarget(*guide, planet.read()) &&
+                !planet.requestSurfaceFlight(),
+            "A remote request bypassed the open map guide");
+    player.key(SDLK_ESCAPE);
     const auto map = player.submit();
     const auto selected = requestMapSurfaceTarget(*map, planet.read()).value();
     require(!ui::element(player.document, "crosshair").IsVisible(true), "Flight sight leaked onto the map");
