@@ -72,8 +72,8 @@ void checkStationaryCorner() {
 }
 
 // Isolate the time error estimator. Supply the net accelerations directly, retaining S04's pressure loads.
-motion::MotionStage prescribedStage(double offset, double neighborLength = 0) {
-    std::vector points{mixture(offset, 1)};
+motion::MotionStage prescribedStage(const world::MaterialPointInput& point, double neighborLength = 0) {
+    std::vector points{point};
     std::vector volumes{points.front().extent};
     if (neighborLength > 0) {
         points.push_back(mixture(-64, neighborLength));
@@ -81,8 +81,7 @@ motion::MotionStage prescribedStage(double offset, double neighborLength = 0) {
     }
     const auto layout = checked(motion::motionLayout(volumes), "layout for pressure resolution");
     const auto matter = checked(world::makeMatterView(points, 474, layout), "store pressure resolution");
-    auto stage =
-        checked(motion::evaluateStage(matter, motion::recoverMotionMaterial, {}), "evaluate pressure resolution");
+    auto stage = checked(motion::evaluateStage(matter, motion::recoverMotionMaterial, {}), "pressure stage");
     stage.forces.accelerationMetersPerSecondSquared.assign(points.size(), {});
     return stage;
 }
@@ -93,19 +92,17 @@ auto estimateDrift(const motion::MotionStage& start, motion::MotionStage& end, d
     auto kick = motion::pressureKick(start, start, seconds, end.mesh.velocities, average, work, {});
     require(kick.has_value(), "failed pressure kick for prescribed acceleration");
     const auto moved = checked(motion::displaceMatter(start, average, seconds), "drift for pressure resolution");
-    end.matter =
-        checked(motion::movedInventory(start, 475, moved, end.mesh.velocities, work), "store pressure endpoint");
+    end.matter = checked(motion::movedInventory(start, 475, moved, end.mesh.velocities, work), "store endpoint");
     return motion::motionError(start, start, end, seconds, work, motion::MotionLimits{}.maximumRelativeError);
 }
 
 void checkRoundedTranslation() {
-    auto start = prescribedStage(0);
+    auto start = prescribedStage(mixture(0, 1));
     start.mesh.velocities.front().fill({0.3, 0, 0});
     for (double seconds : {1., 0x1p-20}) {
         auto end = start;
         std::array<motion::MotionWork, 1> work{};
-        const auto estimate =
-            checked(estimateDrift(start, end, seconds, work), "translation rounded at different corners");
+        const auto estimate = checked(estimateDrift(start, end, seconds, work), "rounded translation");
         const auto& corners = end.matter->fields->extents.front().cornersMeters;
         const double difference = (corners[1].coordinateX - 1) - corners[0].coordinateX;
         require(difference != 0, "translation control needs unequal rounding");
@@ -118,23 +115,19 @@ void checkRoundedTranslation() {
             require(!conflict && conflict.error().coordinateLimit, "accepted unresolved work during translation");
         }
     }
-    auto slightExpansion = start;
-    slightExpansion.mesh.velocities.front()[1].coordinateX += 0x1p-54;
-    auto endpoint = slightExpansion;
-    std::array<motion::MotionWork, 1> tiny{};
-    const auto rejected = estimateDrift(slightExpansion, endpoint, 0x1p-20, tiny);
-    require(tiny[0].pressureWorkJoules < 0 && !rejected && rejected.error().coordinateLimit,
-            "a subspacing expansion passed with a work discrepancy above 99 percent");
-    start.mesh.velocities.front()[1].coordinateX += 0.1;
     auto end = start;
     std::array<motion::MotionWork, 1> work{};
+    start.mesh.velocities[0][1].coordinateX += 0x1p-54;
+    const auto rejected = estimateDrift(start, end, 0x1p-20, work);
+    require(work[0].pressureWorkJoules < 0 && !rejected && rejected.error().coordinateLimit,
+            "a subspacing expansion passed with a work discrepancy above 99 percent");
+    start.mesh.velocities[0][1].coordinateX = 0.4;
     checked(estimateDrift(start, end, 1.e-6, work), "expansion during translation");
     require(work.front().pressureWorkJoules < 0, "missing expansion work during translation");
     work.front().pressureWorkJoules = 0;
     const auto missing =
-        checked(motion::motionError(start, start, end, 1.e-6, work, motion::MotionLimits{}.maximumRelativeError),
-                "retry resolved expansion with missing work");
-    require(std::isinf(missing.first), "zero work passed a resolved expansion");
+        motion::motionError(start, start, end, 1.e-6, work, motion::MotionLimits{}.maximumRelativeError);
+    require(missing && std::isinf(missing->first), "zero work passed a resolved expansion");
 }
 
 void checkCrossingOrigin(double first, double other) {
@@ -154,7 +147,7 @@ void checkCrossingOrigin(double first, double other) {
 
 void checkResolvableTurn(double initialSpeed, double acceleration) {
     for (auto corner : {0, 1}) {
-        auto start = prescribedStage(1.e6);
+        auto start = prescribedStage(mixture(1.e6, 1));
         start.mesh.velocities.front()[corner].coordinateX = initialSpeed;
         start.forces.accelerationMetersPerSecondSquared.front()[corner].coordinateX = acceleration;
         auto end = start;
@@ -167,8 +160,13 @@ void checkResolvableTurn(double initialSpeed, double acceleration) {
     }
 }
 
-void checkUnresolvedTurn() {
-    auto start = prescribedStage(1.e6);
+void checkUnresolvedTurn(double transverseOffset, double transverseSpeed) {
+    auto point = mixture(transverseOffset, 1);
+    for (auto& corner : point.extent.cornersMeters) {
+        corner.coordinateX += 1.e6 - transverseOffset;
+    }
+    auto start = prescribedStage(point);
+    start.mesh.velocities[0][0].coordinateY = transverseSpeed;
     start.mesh.velocities.front()[1].coordinateX = -1.e-16;
     start.forces.accelerationMetersPerSecondSquared.front()[1].coordinateX = 0.01;
     auto end = start;
@@ -181,7 +179,7 @@ void checkUnresolvedTurn() {
 }
 
 void checkRetryPriority() {
-    auto start = prescribedStage(1.e6, 1);
+    auto start = prescribedStage(mixture(1.e6, 1), 1);
     start.forces.accelerationMetersPerSecondSquared.front()[1].coordinateX = 0.01;
     auto end = start;
     end.forces.accelerationMetersPerSecondSquared.back()[1].coordinateX = 1.e10;
@@ -201,7 +199,7 @@ void checkRetryPriority() {
 }
 
 void checkZeroPressure() {
-    auto start = prescribedStage(0);
+    auto start = prescribedStage(mixture(0, 1));
     auto middle = start;
     middle.material.states.front().pressurePascals = 0;
     const std::array<motion::MotionWork, 1> work{};
@@ -222,8 +220,8 @@ void checkZeroPressure() {
 }
 
 void checkUnresolvedGeometry() {
-    const auto start = prescribedStage(3'600'000, 20).matter;
     const auto original = mixture(3'600'000, 1);
+    const auto start = prescribedStage(original, 20).matter;
     const auto result = motion::advanceMotion(start, 475, 1.e-9);
     require(!result && result.error().point == 0 && !result.error().retrySeconds &&
                 result.error().elapsedSeconds == 1.e-9 && result.error().coordinateLimit &&
@@ -240,10 +238,12 @@ void checkPressureWork() {
     checkUnresolvedGeometry();
     checkRoundedTranslation();
     checkCrossingOrigin(2 - 0x1p-52, 1 - 3 * 0x1p-53);
+    checkCrossingOrigin(1.25 + 7 * 0x1p-52, -1.25);
     checkCrossingOrigin(1 + 5 * 0x1p-52, -1 - 2 * 0x1p-52);
     checkResolvableTurn(-1.e-3, 2000.1);
     checkResolvableTurn(-3.6e-4, 615);
-    checkUnresolvedTurn();
+    checkUnresolvedTurn(1.e6, 0);
+    checkUnresolvedTurn(0, 1.e-18);
     checkRetryPriority();
     checkZeroPressure();
 }
