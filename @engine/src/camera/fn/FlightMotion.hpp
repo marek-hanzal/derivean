@@ -16,6 +16,9 @@ inline constexpr double maximumFlightSpeedMetersPerSecond = 1'048'576;
 // Metres per input unit after capping the combined axes. Reject an unsupported path before any collision.
 [[nodiscard]] std::optional<double> flightMotionScaleMeters(double commandedMeters, double inputLength);
 [[nodiscard]] bool validFlight(const FlightState& state);
+// Shortest rotation between non-opposing unit verticals, restricted to the source tangent plane.
+[[nodiscard]] world::Vector3Double rotateHorizontal(world::Vector3Double horizontal, world::Vector3Double from,
+                                                    world::Vector3Double to);
 // Forward and right of the displayed view, including the player's local horizon.
 [[nodiscard]] std::pair<world::Vector3Double, world::Vector3Double> flightSight(const FlightState& state);
 [[nodiscard]] world::Vector3Double flightForward(const FlightState& state);

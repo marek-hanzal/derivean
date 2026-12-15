@@ -46,20 +46,9 @@ world::Vector3Double sightVertical(const FlightState& state) {
                                                     world::scaleVector(state.outward, radialWeight)));
 }
 
-// Shortest rotation between the two verticals, restricted to a horizontal vector.
-world::Vector3Double sightRight(const FlightState& state, world::Vector3Double vertical) {
-    if (vertical == state.outward) {
-        return state.right;
-    }
-    const auto bisector = world::addVectors(state.outward, vertical);
-    const double projection =
-        world::computeDotProduct(state.right, vertical) / (1 + world::computeDotProduct(state.outward, vertical));
-    return world::subtractVectors(state.right, world::scaleVector(bisector, projection));
-}
-
 std::pair<world::Vector3Double, world::Vector3Double> sightAxes(const FlightState& state,
                                                                 world::Vector3Double vertical) {
-    const auto right = sightRight(state, vertical);
+    const auto right = rotateHorizontal(state.right, state.outward, vertical);
     const auto horizontal = world::computeCrossProduct(vertical, right);
     return {world::addVectors(world::scaleVector(horizontal, horizontalFraction(state.pitchRadians)),
                               world::scaleVector(vertical, std::sin(state.pitchRadians))),
@@ -97,6 +86,16 @@ void followArc(FlightState& state, world::Vector3Double tangent, double angleRad
     state.right = world::normalizeVector(world::projectOntoTangentPlane(right, state.outward));
 }
 } // namespace
+
+world::Vector3Double rotateHorizontal(world::Vector3Double horizontal, world::Vector3Double from,
+                                      world::Vector3Double to) {
+    if (from == to) {
+        return horizontal;
+    }
+    const auto bisector = world::addVectors(from, to);
+    const double projection = world::computeDotProduct(horizontal, to) / (1 + world::computeDotProduct(from, to));
+    return world::subtractVectors(horizontal, world::scaleVector(bisector, projection));
+}
 
 std::pair<world::Vector3Double, double> flightAxes(const FlightState& turned, const FlightMotion& motion) {
     const auto vertical = sightVertical(turned);
