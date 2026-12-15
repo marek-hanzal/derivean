@@ -198,7 +198,7 @@ For the sixth mutation, use the 80-cell expansion from rest with a 150 s cap. At
 
 ## Cost and reproducibility
 
-On the machine above the sphere alone took 517.73 s wall time, 506.41 s user CPU and 1.25 s system CPU. Maximum resident set size was 25,018,368 bytes. This includes constructing the initial fields and retaining complete observations. It excludes compilation, layers and the separate diagnostics. To isolate the sphere after the build above, copy the driver to `.out/`, omit the call to `checkMotionLayers()` and link to the same sphere objects and simulation and world libraries.
+At `9be751fa` on the machine above, the sphere alone took 517.73 s wall time, 506.41 s user CPU and 1.25 s system CPU. Maximum resident set size was 25,018,368 bytes. This includes constructing the initial fields and retaining complete observations. It excludes compilation, layers and the separate diagnostics. To isolate the sphere after the build above, copy the driver to `.out/`, omit the call to `checkMotionLayers()` and link to the same sphere objects and simulation and world libraries.
 
 | b | From rest (s) | Refined time (s) | Translated (s) | All three meshes in sync (s) | Shared steps | Rejected proposals |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -209,3 +209,11 @@ On the machine above the sphere alone took 517.73 s wall time, 506.41 s user CPU
 The nine complete runs accepted 1,773 substeps and rejected 448. The last two columns count proposals once per mesh group. The spatial histories together retained 99 substeps on the three meshes. A rejected proposal stops at the first rejection and discards any earlier trials in that group.
 
 The earlier sphere-only run over production `7cbc7ee5` used a single time refinement cap per run. It took 553.94 s wall time, 439.74 s user CPU and 1.94 s system CPU with 24,264,704 bytes maximum resident memory. The same nine long histories accepted 1,120 steps and rejected 490. The mesh trial protocol is unchanged. The production revisions and concurrent machine load differ. These single runs cannot isolate the cost of one change or predict a planetary history.
+
+## Acceptance run at `b4877c31`
+
+The full target passed the layer tests and all 84 interval comparisons. Excluding timings, `7f71274c` reproduced all 2,256 sphere output lines from the original run on production `8dbff962` with test `9be751fa`. At `b4877c31`, 461 lines changed, all in the three long equilibrium histories. Both perturbed cases, including their turns, matched at printed precision. So did all nine synchronized mesh runs.
+
+The first difference appeared at 450–600 s. The equilibrium run from rest took four substeps instead of three. Its sampled radius differed from `7f71274c` by at most 3.70 m. The peak deviation from the analytic equilibrium radius went from 7,659.73 to 7,659.60 m. The refined equilibrium run took 550 steps, down from 592. Across the nine long runs the peak center error rose from 2.97 × 10⁻¹⁰ to 3.44 × 10⁻¹⁰ m. The peak interval energy residual stayed at 1.127 × 10²² J.
+
+The nine histories accepted 1,731 substeps and rejected 447. The timed sphere sections totaled 529.54 s, compared with 531.44 s at `7f71274c`. Including layers, the full target took 571.36 s wall time and 33,128,448 bytes maximum resident memory.
