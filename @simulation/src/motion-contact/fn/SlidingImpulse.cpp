@@ -25,11 +25,20 @@ std::expected<Rows, MotionError> overlap(const SlidingSurface& surface, std::spa
             }
         }
     }
-    const auto support = world::moving::touchingFeature(pair[0], pair[1]);
+    auto support = world::moving::touchingFeature(pair[0], pair[1]);
     Rows result;
     if (!support || computeDotProduct(support->unitNormalFromFirst, surface.normal) <= 0 ||
-        world::twiceContactAreaVector(support->polygonMeters) == world::ExactPosition{}) {
+        surface.opening.has_value() !=
+            (world::twiceContactAreaVector(support->polygonMeters) == world::ExactPosition{})) {
         return result;
+    }
+    if (surface.opening) {
+        auto& sites = support->polygonMeters;
+        const auto bounds = std::minmax_element(sites.begin(), sites.end());
+        if (bounds.first == sites.end() || *bounds.first == *bounds.second) {
+            return result;
+        }
+        sites = {*bounds.first, *bounds.second};
     }
     actual = support->unitNormalFromFirst;
     for (const auto& site : support->polygonMeters) {
@@ -39,6 +48,9 @@ std::expected<Rows, MotionError> overlap(const SlidingSurface& surface, std::spa
         }
         if (!*loads || (**loads)[0][surface.oppositeCorners[0]] != Vector3Double{} ||
             (**loads)[1][surface.oppositeCorners[1]] != Vector3Double{}) {
+            return Rows{};
+        }
+        if (surface.opening && (**loads)[surface.opening->side][surface.opening->corner] != Vector3Double{}) {
             return Rows{};
         }
         result.push_back(**loads);

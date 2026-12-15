@@ -1,5 +1,6 @@
 #pragma once
 #include "motion-contact/fn/ContactConstraints.hpp"
+#include "motion-contact/schema/OpeningFace.hpp"
 #include "motion-contact/schema/SlidingTurn.hpp"
 #include <optional>
 
@@ -9,5 +10,6 @@ struct SlidingSurface {
     std::array<std::size_t, 2> oppositeCorners;
     world::Vector3Double normal;
     std::optional<SlidingTurn> turn{};
+    std::optional<OpeningFace> opening{};
 };
 } // namespace derivean::simulation::motion

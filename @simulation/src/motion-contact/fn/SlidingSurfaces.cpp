@@ -3,6 +3,7 @@
 #include "matter-section/fn/ExactPlaneGeometry.hpp"
 #include "motion-contact/fn/ClosedContacts.hpp"
 #include "motion-contact/fn/ConstrainMotionPredictor.hpp"
+#include "motion-contact/fn/OpeningFace.hpp"
 #include "motion-contact/fn/SlidingTurn.hpp"
 #include "planet-motion-force/fn/MotionForces.hpp"
 #include "planet-motion-mesh/fn/ConnectMotion.hpp"
@@ -53,8 +54,9 @@ std::optional<SlidingSurface> slidingSurface(const MotionStage& start, const Con
                                                         std::abs(normal.coordinateZ)});
     }
     Vector3Double slip{};
+    surface.opening = openingFace(patch, surface, mesh.velocities, uncertainty);
     for (const auto& row : patch.rows) {
-        if (std::abs(normalRate(patch.contact, row, mesh.velocities)) > uncertainty) {
+        if (!surface.opening && std::abs(normalRate(patch.contact, row, mesh.velocities)) > uncertainty) {
             return std::nullopt;
         }
         const auto reference = mesh.velocities[surface.owners.front()].front();
@@ -74,7 +76,9 @@ std::optional<SlidingSurface> slidingSurface(const MotionStage& start, const Con
     if (computeVectorLength(slip) <= uncertainty) {
         return std::nullopt;
     }
-    surface.turn = slidingTurn(start, surface, slip, uncertainty);
+    if (!surface.opening) {
+        surface.turn = slidingTurn(start, surface, slip, uncertainty);
+    }
     return surface;
 }
 
@@ -98,13 +102,19 @@ void projectDrift(const SlidingSurface& surface, std::span<const double> masses,
         projectTurningDrift(surface, {masses[surface.owners[0]], masses[surface.owners[1]]}, drift, false);
         return;
     }
+    const auto offset = [&](std::size_t side, std::size_t corner) {
+        return surface.opening && surface.opening->side == side && surface.opening->corner == corner
+                   ? surface.opening->normalSpeedMetersPerSecond
+                   : 0.;
+    };
     const auto reference = drift.front().front();
     std::array<double, 2> sums{};
     double numerator = 0, denominator = 0;
     for (std::size_t side = 0; side < 2; ++side) {
         for (std::size_t corner = 0; corner < 4; ++corner) {
             if (corner != surface.oppositeCorners[side]) {
-                sums[side] += computeDotProduct(normal, subtractVectors(drift[side][corner], reference));
+                sums[side] +=
+                    computeDotProduct(normal, subtractVectors(drift[side][corner], reference)) - offset(side, corner);
             }
         }
         const double mass = masses[surface.owners[side]];
@@ -118,8 +128,9 @@ void projectDrift(const SlidingSurface& surface, std::span<const double> masses,
             if (corner == surface.oppositeCorners[side]) {
                 current = addVectors(current, scaleVector(normal, (sums[side] - 3 * speed) / 2));
             } else {
-                current = addVectors(projectOntoTangentPlane(current, normal),
-                                     scaleVector(normal, speed + computeDotProduct(reference, normal)));
+                current = addVectors(
+                    projectOntoTangentPlane(current, normal),
+                    scaleVector(normal, speed + computeDotProduct(reference, normal) + offset(side, corner)));
             }
         }
     }
