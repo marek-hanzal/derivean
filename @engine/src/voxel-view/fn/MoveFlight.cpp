@@ -37,7 +37,13 @@ std::expected<FlightStep, std::string> moveFlight(const camera::FlightState& sta
         // Only a supported descent reaching zero radius may still have an earlier obstruction.
         const auto scale = camera::flightMotionScaleMeters(turned->speedMetersPerSecond * motion.elapsedSeconds,
                                                            std::hypot(horizontal, vertical));
-        if (!scale || radius(*turned) + *scale * vertical > 0) {
+        if (!scale) {
+            return std::unexpected(destination.error());
+        }
+        // Match the rounded rise used by camera::moveFlight at exactly zero radius.
+        const double riseMeters = *scale * vertical;
+        const double finalRadiusMeters = radius(*turned) + riseMeters;
+        if (!std::isfinite(finalRadiusMeters) || finalRadiusMeters > 0) {
             return std::unexpected(destination.error());
         }
     }
