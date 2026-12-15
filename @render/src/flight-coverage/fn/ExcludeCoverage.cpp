@@ -59,7 +59,7 @@ bool visitNative(CoverageGrid& grid, Viewport bounds, bool probe) {
         if (probe) {
             return true;
         }
-        if (!candidate->second.departed && retainUncovered(candidate->second, bounds)) {
+        if (retainUncovered(candidate->second, bounds)) {
             ++candidate;
         } else {
             grid.plan.nativeExcludedTiles.push_back(candidate->first);

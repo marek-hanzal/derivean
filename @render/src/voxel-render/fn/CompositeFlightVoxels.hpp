@@ -3,9 +3,11 @@
 
 namespace derivean::render {
 struct FlightTerrain;
-// Requires the exterior and its D32 depth from the same view to have completed on this command buffer.
-[[nodiscard]] bool compositeFlightVoxels(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* commands,
-                                         SDL_GPUTexture* image, unsigned widthPixels, unsigned heightPixels,
-                                         const engine::camera::FlightView& view, const FlightTerrain& terrain,
-                                         const VoxelLighting& lighting);
+enum class FlightVoxelPass;
+// The boundary stage records into the open S01 depth pass. The composite
+// stage reads that completed target and records into the native color pass.
+[[nodiscard]] bool recordFlightVoxels(device::GraphicsDevice& graphics, SDL_GPUCommandBuffer* commands,
+                                      SDL_GPURenderPass* pass, FlightVoxelPass stage, unsigned widthPixels,
+                                      unsigned heightPixels, const engine::camera::FlightView& view,
+                                      const FlightTerrain& terrain, const VoxelLighting& lighting);
 } // namespace derivean::render

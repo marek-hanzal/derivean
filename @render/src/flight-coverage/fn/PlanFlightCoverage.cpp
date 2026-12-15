@@ -23,48 +23,39 @@ auto projection(const engine::camera::FlightView& view) {
                     view.nearMeters, view.farMeters);
 }
 
-// Do not fill the gap between two crops. It can contain a native face that
-// occludes neither. Only the difference needs a separate depth and overlap proof.
+// Keep the full request across a pause. A later native page can expose a
+// gap inside an apparently solid current envelope, even without camera motion.
 void requestDeparture(CoverageGrid& grid, std::size_t index, engine::camera::FlightViewport prior) {
-    const auto [left, top, width, height] = prior;
-    const auto right = left + width;
-    const auto bottom = top + height;
-    const auto current = grid.tiles.lower_bound(index);
-    const auto add = [&](std::uint32_t first, std::uint32_t upper, std::uint32_t last, std::uint32_t lower) {
-        if (first >= last || upper >= lower) {
-            return;
-        }
-        if (grid.tiles.size() >= grid.budget.maximumGridTiles) {
-            grid.plan.budgetExceeded = true;
-            grid.plan.budgetExcludedTiles.push_back(index);
-            return;
-        }
-        CoverageTile departed{};
-        departed.departed = true;
-        departed.footprint = {first, upper, last - first, lower - upper};
-        grid.tiles.emplace(index, std::move(departed));
-    };
-    if (current == grid.tiles.end() || current->first != index) {
-        add(left, top, right, bottom);
-    } else {
-        const auto& crop = current->second.footprint;
-        const auto first = std::max(left, crop.leftPixels);
-        const auto last = std::min(right, crop.leftPixels + crop.widthPixels);
-        const auto upper = std::max(top, crop.topPixels);
-        const auto lower = std::min(bottom, crop.topPixels + crop.heightPixels);
-        if (first >= last || upper >= lower) {
-            add(left, top, right, bottom);
-        } else {
-            if (first == left && last == right && upper == top && lower == bottom) {
-                return;
-            }
-            add(left, top, right, upper);
-            add(left, lower, right, bottom);
-            add(left, upper, first, lower);
-            add(last, upper, right, lower);
-        }
-    }
     grid.plan.departedTiles.push_back(prior);
+    if (grid.plan.tileVisits == grid.visitLimit) {
+        grid.plan.budgetExceeded = true;
+        grid.plan.budgetExcludedTiles.push_back(index);
+        return;
+    }
+    ++grid.plan.tileVisits;
+    // Native exclusion removes the same pixels from both masks. A subset of
+    // current support stays covered even when the envelope later splits.
+    auto entry = grid.tiles.lower_bound(index);
+    if (entry != grid.tiles.end() && entry->first == index && !entry->second.departed) {
+        const auto [left, top, width, height] = prior;
+        const auto mask = columnsInTile(left % edge, width);
+        const auto first = entry->second.support.begin() + top % edge;
+        if (std::all_of(first, first + height, [mask](auto row) {
+                return (row & mask) == mask;
+            })) {
+            return;
+        }
+        ++entry;
+    }
+    // Multiple published pieces share one history mask. Only its set bits
+    // can become crops, even when the new frame has no native geometry.
+    if (entry == grid.tiles.end() || entry->first != index) {
+        entry = grid.tiles.emplace_hint(entry, index, CoverageTile{});
+        entry->second.departed = true;
+    } else {
+        entry->second.split = true;
+    }
+    includeSupport(entry->second, prior);
 }
 
 void addDepartures(CoverageGrid& grid, const FlightCoveragePlan* previous) {
@@ -193,8 +184,8 @@ std::expected<FlightCoveragePlan, std::string> planFlightCoverage(const engine::
             return plan;
         }
         applyBudgetExclusions(grid);
-        splitSupport(grid);
     }
+    splitSupport(grid);
     for (const auto& region : regions) {
         if (!region.count) {
             continue;

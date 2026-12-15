@@ -1,14 +1,34 @@
 #include "camera/fn/FlightProjection.hpp"
+#include "camera/fn/SameFlightPose.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "planet/service/LocalTerrainControl.hpp"
 #include "terrain-selection/fn/Visibility.hpp"
 #include "voxel-stream/fn/RegionCoordinates.hpp"
+#include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <algorithm>
+#include <limits>
 
 namespace derivean::application {
 namespace {
-bool samePose(const engine::camera::FlightView& first, const engine::camera::FlightView& second) {
-    return first.eyeMeters == second.eyeMeters && first.forward == second.forward && first.right == second.right;
+bool advancesSameView(const LocalTerrainFrame& current, const engine::camera::FlightView& submitted) {
+    if (!current.flight || !current.flightTerrain || !current.flightSource ||
+        current.flightSource->view.viewport != submitted.viewport ||
+        current.flight->revision.runIdentity != submitted.revision.runIdentity ||
+        current.flight->revision.revision <= submitted.revision.revision) {
+        return false;
+    }
+    // A newer physical image is usable only with the exact submitted projection. Speed is a control.
+    auto view = *current.flight;
+    view.revision = submitted.revision;
+    view.speedMetersPerSecond = submitted.speedMetersPerSecond;
+    return view == submitted;
+}
+
+double coveredTangent(const engine::camera::FlightView& view, engine::camera::FlightViewport destination) {
+    const auto aspect = [](engine::camera::FlightViewport area) {
+        return static_cast<double>(area.widthPixels) / area.heightPixels;
+    };
+    return view.tangentHalfVertical * std::min(1.0, aspect(view.viewport) / aspect(destination));
 }
 
 bool coversMotion(const engine::terrainStream::TerrainFrame& frame, const engine::camera::FlightView& requested) {
@@ -36,6 +56,38 @@ bool coversMotion(const engine::terrainStream::TerrainFrame& frame, const engine
     }
     return true;
 }
+
+// A radial round trip recomputes the radius even when the outward vector stays fixed.
+// Budget one subtraction, five dot operations, sqrt, reciprocal, normalization, rise,
+// scale and translation per component per step. See docs/voxel-view.md.
+bool returnsToPose(const engine::camera::FlightView& submitted, const engine::camera::FlightView& previous,
+                   const engine::camera::FlightView& requested) {
+    if (submitted.revision.runIdentity != requested.revision.runIdentity || submitted.forward != requested.forward ||
+        submitted.right != requested.right) {
+        return false;
+    }
+    constexpr double unitRoundoff = std::numeric_limits<double>::epsilon() / 2;
+    constexpr double accumulated = 2 * 12 * unitRoundoff;
+    constexpr double relativeError = accumulated / (1 - accumulated);
+    const auto scaleSquared = std::max({world::computeVectorLengthSquared(submitted.eyeMeters),
+                                        world::computeVectorLengthSquared(previous.eyeMeters),
+                                        world::computeVectorLengthSquared(requested.eyeMeters)});
+    const auto difference = world::subtractVectors(submitted.eyeMeters, requested.eyeMeters);
+    return world::computeVectorLengthSquared(difference) <= relativeError * relativeError * scaleSquared;
+}
+
+// A draw can be skipped after preparing a distant move. When reversing it, the submitted
+// window still owns the original terrain and pick. A round trip off axis may round the
+// eye differently, so also recognize a return from outside to proven coverage.
+bool returnsToImage(const LocalTerrainFrame& image, const engine::camera::FlightView& previous,
+                    const engine::camera::FlightView& next) {
+    if (!image.flight || !image.flightSource || engine::camera::sameFlightPose(previous, next) ||
+        engine::camera::sameFlightPose(previous, *image.flight)) {
+        return false;
+    }
+    return returnsToPose(*image.flight, previous, next) ||
+           (coversMotion(*image.flightSource, next) && !coversMotion(*image.flightSource, previous));
+}
 } // namespace
 
 LocalTerrainControl::Result LocalTerrainControl::restoreFlight(const Frame& image) {
@@ -47,33 +99,46 @@ LocalTerrainControl::Result LocalTerrainControl::restoreFlight(const Frame& imag
     }
     // A move after returning can make a previously rejected pose eligible again.
     // Revoke both the abandoned build and its stream input, leaving the submitted image intact.
-    const bool abandoned = preparingFlightSource_ && !samePose(preparingFlightSource_->view, *submitted->flight);
-    if (abandoned) {
+    if (preparingFlightSource_ && !engine::camera::sameFlightPose(preparingFlightSource_->view, *submitted->flight)) {
         preparingFlightSource_.reset();
         requestError_.clear();
     }
-    // A newer physical revision admitted at this camera must survive repeated trips to the map.
-    if (flightStream_ && (abandoned || !samePose(*flight_, *submitted->flight))) {
-        flightStream_->reset();
+    if (flightStream_) {
+        flightStream_->retainPose(*submitted->flight);
     }
-    // A prepared image can replace every internal handle before it reaches the screen.
-    // Restore the submitted publication as a unit, including its original coverage and inspector.
+    // A later click or miss on this exact image is the authoritative inspector state.
+    // Reuse the immutable response only while restoring its own snapshot and drawn window.
+    const auto& picked = pendingFlightPick_;
+    const bool sameImage = picked && picked->selectionIdentity == submitted->selectionIdentity &&
+                           picked->snapshot == submitted->snapshot && picked->flight == submitted->flight &&
+                           picked->terrain == submitted->terrain && picked->flightTerrain == submitted->flightTerrain;
+    const auto& restored = sameImage ? picked : submitted;
+    // The submitted pose may have moved inside coverage. Only the displayed viewport
+    // and tangent can have been cropped. Compare newer work against the full request.
     flight_ = submitted->flight;
-    completeFlightSource_ = submitted->flightSource;
-    completeFlightTerrain_ = submitted->flightTerrain;
-    completeSnapshot_ = submitted->snapshot;
-    complete_ = submitted->terrain;
-    completeAppearance_ = {submitted->appearance, submitted->appearanceMilliseconds};
-    coveredFlight_ = submitted->flight;
-    selection_ = submitted->selection;
-    reading_ = submitted->reading;
+    flight_->tangentHalfVertical = submitted->flightSource->view.tangentHalfVertical;
+    const auto& retained = frame_ && advancesSameView(*frame_, *flight_) ? frame_ : restored;
+    completeFlightSource_ = retained->flightSource;
+    completeFlightTerrain_ = retained->flightTerrain;
+    completeSnapshot_ = retained->snapshot;
+    complete_ = retained->terrain;
+    completeAppearance_ = {retained->appearance, retained->appearanceMilliseconds};
+    // Identical terrain can be reused by a narrower, turned view. Its submitted rays are
+    // covered, but widening at that heading can reveal regions the source never selected.
+    auto uncropped = *retained->flight;
+    uncropped.viewport = completeFlightSource_->view.viewport;
+    uncropped.tangentHalfVertical = completeFlightSource_->view.tangentHalfVertical;
+    coveredFlight_ = coversMotion(*completeFlightSource_, uncropped) ? uncropped : *retained->flight;
+    selection_ = retained->selection;
+    reading_ = retained->reading;
     selectionChanged_ = false;
-    frame_ = submitted;
+    frame_ = retained;
     return {};
 }
 
 LocalTerrainControl::Result LocalTerrainControl::changeFlight(const Snapshot& snapshot, SDL_Rect viewport,
-                                                              const engine::camera::FlightState& flight) {
+                                                              const engine::camera::FlightState& flight,
+                                                              const Frame& submitted) {
     if (viewport.x < 0 || viewport.y < 0 || viewport.w <= 0 || viewport.h <= 0) {
         return std::unexpected("Flight needs a valid drawable viewport.");
     }
@@ -89,6 +154,11 @@ LocalTerrainControl::Result LocalTerrainControl::changeFlight(const Snapshot& sn
             flightStream_.emplace();
         } catch (const std::exception& failure) {
             return std::unexpected(failure.what());
+        }
+    }
+    if (submitted && flight_ && returnsToImage(*submitted, *flight_, *view)) {
+        if (auto restored = restoreFlight(submitted); !restored) {
+            return restored;
         }
     }
     if (auto result = flightStream_->request(snapshot, *view); !result) {
@@ -113,8 +183,16 @@ bool LocalTerrainControl::retainFlightOver(const FlightFrame& candidate) const {
     }
     // A physical commit cannot make an abandoned camera current again. Hold the entire previous
     // image on return, but allow a completed step at that pose even if a newer step is pending.
-    const bool returned = coveredFlight_ && samePose(*coveredFlight_, *flight_);
-    if (returned && !samePose(candidate->view, *flight_)) {
+    const bool returned = coveredFlight_ && engine::camera::sameFlightPose(*coveredFlight_, *flight_);
+    if (returned && !engine::camera::sameFlightPose(candidate->view, *flight_)) {
+        return true;
+    }
+    // The projected detail budget uses pixels, so even a resize with the same aspect can
+    // lose native coverage. Preserve a matching window through later movement and commits.
+    // If neither fits yet, keep the wider safe crop until the requested viewport arrives.
+    if (coveredFlight_ && candidate->view.viewport != flight_->viewport &&
+        (coveredFlight_->viewport == flight_->viewport ||
+         coveredTangent(candidate->view, flight_->viewport) < coveredTangent(*coveredFlight_, flight_->viewport))) {
         return true;
     }
     if (candidate->snapshot != completeSnapshot_) {
@@ -128,14 +206,13 @@ bool LocalTerrainControl::retainFlightOver(const FlightFrame& candidate) const {
         return returned && (candidate->view.viewport != flight_->viewport || keepNative);
     }
     // presentedFlight crops the retained frustum across a resize before exposing any new rays.
-    if (candidate->view != *flight_ && (returned || coversMotion(current, *flight_))) {
-        return true;
+    if (candidate->view != *flight_) {
+        return returned || coversMotion(current, *flight_);
     }
-    // Never trade matching collision and walls for an intermediate coarse copy of the same view.
+    // A resize can keep the covered crop at the same eye even when it cannot reproject a move.
+    // Wait for the requested native window before replacing that image with its new pixel budget.
     return current.nativeFrame && !candidate->nativeFrame && !candidate->nativeRegions.empty() &&
-           current.visibleRegions == candidate->visibleRegions &&
-           std::ranges::is_permutation(current.nativeRegions, candidate->nativeRegions) &&
-           current.view.eyeMeters == candidate->view.eyeMeters && current.view.forward == candidate->view.forward;
+           (returned || coversMotion(current, *flight_));
 }
 
 engine::camera::FlightView LocalTerrainControl::presentedFlight() {
@@ -151,10 +228,7 @@ engine::camera::FlightView LocalTerrainControl::presentedFlight() {
     view.speedMetersPerSecond = flight_->speedMetersPerSecond;
     if (view.viewport != flight_->viewport) {
         // Until the wider frustum has been selected, show only rays inside the retained coverage.
-        const auto aspect = [](engine::camera::FlightViewport viewport) {
-            return static_cast<double>(viewport.widthPixels) / viewport.heightPixels;
-        };
-        view.tangentHalfVertical *= std::min(1.0, aspect(view.viewport) / aspect(flight_->viewport));
+        view.tangentHalfVertical = coveredTangent(view, flight_->viewport);
         view.viewport = flight_->viewport;
     }
     return view;

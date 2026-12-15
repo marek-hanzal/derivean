@@ -1,4 +1,5 @@
 #include "camera/fn/FlightProjection.hpp"
+#include "camera/fn/SameFlightPose.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include "terrain-stream/service/TerrainStreamState.hpp"
 #include "voxel-stream/fn/Source.hpp"
@@ -66,6 +67,24 @@ TerrainStatus TerrainStream::read() const {
     return result;
 }
 
+void TerrainStream::retainPose(const camera::FlightView& view) {
+    const std::lock_guard lock(state->mutex);
+    // The active revision can still be building coverage while a newer request waits in latest.
+    // The already published frame can belong to a third pose. Retire each independently.
+    if (state->active && !camera::sameFlightPose(state->active->view, view)) {
+        state->active->cancellation.request_stop();
+    }
+    if (state->latest && !camera::sameFlightPose(state->latest->view, view)) {
+        state->queued = false;
+        state->latest.reset();
+    }
+    if (state->status.frame && !camera::sameFlightPose(state->status.frame->view, view)) {
+        state->native.reset();
+        state->status = {};
+    }
+    state->status.pending = state->queued || (state->active && !state->active->cancellation.stop_requested());
+}
+
 void TerrainStream::reset() {
     const std::lock_guard lock(state->mutex);
     state->clear();
@@ -88,7 +107,7 @@ TerrainStream::State::~State() {
 
 void TerrainStream::State::clear() {
     if (active) {
-        active->request_stop();
+        active->cancellation.request_stop();
     }
     queued = false;
     latest.reset();

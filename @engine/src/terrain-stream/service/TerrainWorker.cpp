@@ -35,7 +35,7 @@ void TerrainStream::State::work() {
         queued = false;
         auto requested = *latest;
         auto previous = status.frame;
-        const auto stop = active.emplace().get_token();
+        const auto stop = active.emplace(Active{requested.view, {}}).cancellation.get_token();
         lock.unlock();
         std::string failure;
         try {
@@ -82,8 +82,9 @@ void TerrainStream::State::prepare(Request request, const std::shared_ptr<const 
         }
         // Use the newest camera for this exact source. A newer committed source waits in one replaceable slot
         // so continuous commits cannot starve the admitted exterior.
-        if (latest->snapshot == request.snapshot) {
+        if (latest && latest->snapshot == request.snapshot) {
             request = *latest;
+            active->view = request.view;
             queued = false;
         }
     }
