@@ -136,27 +136,29 @@ std::vector<std::uint8_t> readCoverage(GraphicsDevice& graphics, const FlightVie
     return result;
 }
 
-std::size_t nativePixelCount(GraphicsDevice& graphics, const FlightView& view) {
-    const auto width = view.viewport.widthPixels;
-    const auto height = view.viewport.heightPixels;
+std::vector<float> nativeDepths(GraphicsDevice& graphics, unsigned width, unsigned height) {
     const unsigned stride = ((width + 63) / 64) * 64;
     const auto values = downloadTargets(graphics, std::array{graphics.voxelTerrainResources().flight().nativeDepth()},
                                         width, height, 1);
-    std::size_t count = 0;
+    std::vector<float> depths(width * height);
     for (unsigned row = 0; row < height; ++row) {
         const auto line = std::span(values).subspan(row * stride, width);
-        count += width - std::ranges::count(line, 0U);
+        std::ranges::transform(line, depths.begin() + row * width, [](auto word) {
+            return std::bit_cast<float>(word);
+        });
     }
-    return count;
+    return depths;
+}
+
+std::size_t nativePixelCount(GraphicsDevice& graphics, const FlightView& view) {
+    const auto values = nativeDepths(graphics, view.viewport.widthPixels, view.viewport.heightPixels);
+    return values.size() - std::ranges::count(values, 0.f);
 }
 
 double readNativeDistance(GraphicsDevice& graphics, const FlightView& view, unsigned column, unsigned row) {
     const auto width = view.viewport.widthPixels;
-    const auto height = view.viewport.heightPixels;
-    const unsigned stride = ((width + 63) / 64) * 64;
-    const auto values = downloadTargets(graphics, std::array{graphics.voxelTerrainResources().flight().nativeDepth()},
-                                        width, height, 1);
-    const auto depth = std::bit_cast<float>(values[row * stride + column]);
+    const auto values = nativeDepths(graphics, width, view.viewport.heightPixels);
+    const auto depth = values[row * width + column];
     return depth > 0
                ? view.nearMeters * view.farMeters / (depth * (view.farMeters - view.nearMeters) + view.nearMeters) -
                      view.nearMeters
