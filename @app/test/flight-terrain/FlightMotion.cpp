@@ -1,4 +1,4 @@
-#include "flight-terrain/FlightControls.hpp"
+#include "flight-terrain/FlightWalls.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -37,14 +37,7 @@ engine::voxelStream::Source bodies(double leftMeters, bool wave, bool visible, u
                {leftMeters + frontWidthMeters, depthMeters + 32, movingTopMeters});
         addBox(points, {leftMeters + 64, depthMeters + 16, 1024}, {leftMeters + 192, depthMeters + 48, 1152});
     }
-    engine::test::voxelControl::assignIron(points, 2700);
-    engine::test::voxelControl::assignIron(rear, 1400);
-    points.insert(points.begin(), rear.begin(), rear.end());
-    const world::SpatialLayout layout{{{-8e6, -8e6, -8e6}, {8e6, 8e6, 8e6}}, 1024, 500000};
-    const auto matter = checked(world::makeMatterView(points, revision, layout));
-    return {{517, revision, simulation::time::deepTimeBoundary(revision, 128).value()},
-            matter,
-            engine::test::voxelControl::ironColumn(matter)};
+    return layers(std::move(rear), std::move(points), 1400, 2700, revision);
 }
 
 struct Reading {

@@ -1,30 +1,19 @@
-#include "flight-terrain/FlightControls.hpp"
-#include "surface-height/fn/SurfaceHeight.hpp"
+#include "flight-terrain/FlightWalls.hpp"
 #include "terrain-surface/fn/BuildSurfaceTile.hpp"
-#include "voxel-collision/service/CollisionSnapshot.hpp"
 #include "voxel-render/fn/VoxelFaceStorage.hpp"
-#include "voxel-stream/schema/Frame.hpp"
 #include "world-vector/fn/Vector3DoubleOperations.hpp"
 #include <cmath>
-#include <cstdio>
 
 namespace derivean::application::test::flightTerrain {
 namespace {
 namespace material = engine::test::voxelControl;
-namespace grid = engine::voxelGrid;
 namespace detail = engine::terrainDetail;
 
 engine::voxelStream::Source makeSlabs() {
     ControlPoints front, rear;
     addBox(front, {0.046875, 1.5, 0}, {0.75, 1.75, 0.5});
     addBox(rear, {0.046875, 4.125, 0}, {0.75, 4.5, 0.5});
-    auto source = makeSource(front, 1, 1800);
-    material::assignIron(front, 1800);
-    material::assignIron(rear, 2700);
-    front.append_range(rear);
-    source.matter = checked(world::makeMatterView(front, 1, source.matter->layout));
-    source.material = material::ironColumn(source.matter);
-    return source;
+    return layers(front, rear, 1800, 2700);
 }
 
 engine::voxelStream::Source makeSlope() {
@@ -80,16 +69,11 @@ void checkPage(GraphicsDevice& graphics, bool oblique) {
     expanded.pages.front().appearance = std::move(page);
     const auto full = renderImage(graphics, view, expanded, emission);
     const auto distance = readNativeDistance(graphics, view, 256, 160);
-    std::printf("[flight-terrain] page in front of Jolt | S01 %zu crossings, Jolt %.8f m, without page %.8f m, compact "
-                "%.8f m, full %.8f m | red %d -> %d\n",
-                physical.crossings.size(), raw.contact->distanceMeters, behind, visible, distance,
-                pixel(rear, 256, 160)[0], pixel(packed, 256, 160)[0]);
     if (oblique) {
         requireNear(raw.contact->distanceMeters, (9 * std::sqrt(17.) - 1) / 64., 1e-6, "rear Jolt distance (m)");
         require(behind > visible && visible > 0, "missing oblique wall in D32");
         const auto rearError = wallErrorPixels(view, ray, behind, &Vector3Double::coordinateX, 0.125);
         const auto pageError = wallErrorPixels(view, ray, visible, &Vector3Double::coordinateX, 0);
-        std::printf("[flight-terrain] oblique wall error rear %.6f px, front %.6f px\n", rearError, pageError);
         require(rearError < 1. / 256 && pageError < 1. / 256, "oblique depth differs from the native wall");
     } else {
         requireNear(behind, raw.contact->distanceMeters, 1e-6, "unobstructed rear native wall (m)");

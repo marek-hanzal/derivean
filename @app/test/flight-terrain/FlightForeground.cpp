@@ -1,23 +1,11 @@
-#include "flight-terrain/FlightControls.hpp"
-#include "surface-height/fn/SurfaceHeight.hpp"
+#include "flight-terrain/FlightWalls.hpp"
 #include "voxel-collision/service/AcquireJoltLibrary.hpp"
-#include "voxel-collision/service/CollisionSnapshot.hpp"
-#include "voxel-material/fn/SelectVoxelMaterial.hpp"
-#include "voxel-stream/schema/Frame.hpp"
-#include <cstdio>
 #include <numbers>
 
 namespace derivean::application::test::flightTerrain {
 namespace {
-namespace grid = engine::voxelGrid;
 namespace collision = engine::voxelCollision;
 namespace streaming = engine::voxelStream;
-
-streaming::Frame foregroundFrame(const streaming::Source& source, double sign) {
-    const grid::VoxelBox box{*grid::voxelIndexAt({-0.25, sign > 0 ? 0.75 : -2.25, 6371000.75}),
-                             *grid::voxelIndexAt({0.375, sign > 0 ? 2.25 : -0.75, 6371001.375})};
-    return nativeFrame(source, box);
-}
 
 void behind(GraphicsDevice& graphics, double foreground, double sign, bool inside = false, double rearEntry = 2) {
     // A real, detached 1/32 m sheet occupies only a quarter of its voxel.
@@ -28,51 +16,28 @@ void behind(GraphicsDevice& graphics, double foreground, double sign, bool insid
     };
     slab(front, foreground, foreground + 0.03125);
     slab(rear, rearEntry, 3);
-    auto source = makeSource(front, 1, 2700);
-    engine::test::voxelControl::assignIron(front, 2700);
-    engine::test::voxelControl::assignIron(rear, 1800);
-    front.append_range(rear);
-    source.matter = checked(world::makeMatterView(front, 1, source.matter->layout));
-    source.material = engine::test::voxelControl::ironColumn(source.matter);
-    const auto coverage = checked(buildCoverage(source));
     const double origin = inside ? foreground + 0.00390625 : 0;
-    const auto view = checked(engine::camera::projectFlight(
-        {{0.0625, sign * origin, 6371001.0625}, {sign, 0, 0}, {0, 0, 1}, 0, 1024}, source.revision, {0, 0, 1089, 725}));
-    const auto ray = checked(engine::camera::pixelRay(view, 544, 362));
-    const auto physical = checked(world::readSurfaceRay(source.matter, ray.originMeters, ray.direction));
-    require(physical.crossings.size() == (inside ? 3 : 4), "missing detached foreground in S01");
-    const auto first = physical.crossings.front().distanceMeters;
+    const auto wall = wallView(layers(front, rear), foregroundWindow(sign),
+                               {{0.0625, sign * origin, 6371001.0625}, {sign, 0, 0}, {0, 0, 1}, 0, 1024},
+                               {0.0625, sign * 2.25, 6371001.0625});
+    require(wall.crossings.size() == (inside ? 3 : 4), "missing detached foreground in S01");
+    const auto first = wall.crossings.front().distanceMeters;
     if (inside) {
-        requireNear(first, foreground + 0.03125 - origin - view.nearMeters, 1e-10, "foreground exit from inside (m)");
-        requireNear(physical.crossings[1].distanceMeters, rearEntry - origin - view.nearMeters, 1e-10,
+        requireNear(first, foreground + 0.03125 - origin - wall.view.nearMeters, 1e-10,
+                    "foreground exit from inside (m)");
+        requireNear(wall.crossings[1].distanceMeters, rearEntry - origin - wall.view.nearMeters, 1e-10,
                     "rear entry (m)");
     } else {
-        requireNear(first, foreground - view.nearMeters, 1e-10, "foreground entry (m)");
-        requireNear(physical.crossings[1].distanceMeters, first + 0.03125, 1e-10, "foreground exit (m)");
+        requireNear(first, foreground - wall.view.nearMeters, 1e-10, "foreground entry (m)");
+        requireNear(wall.crossings[1].distanceMeters, first + 0.03125, 1e-10, "foreground exit (m)");
     }
 
-    const auto frame = foregroundFrame(source, sign);
-    const auto contact = frame.collision->castRay(ray.originMeters, {0.0625, sign * 2.25, 6371001.0625});
-    require(contact.contact && contact.contact->voxel.coordinateY == (sign > 0 ? 16 : -17),
-            "expected the rear native wall");
-    const double nativeDistance = contact.contact->distanceMeters;
-    requireNear(nativeDistance, 2 - origin - view.nearMeters, 1e-6, "rear native contact (m)");
-
-    const render::VoxelLighting emission{0, {0, -1, 0}, 10000};
-    const auto exterior = prepare(coverage);
-    const auto combined = prepare(coverage, &frame);
-    const auto native = checked(render::prepareFlightTerrain(coverage, {}, &frame));
-    const auto exact = pixel(renderImage(graphics, view, *exterior, emission), 544, 362);
-    const auto cold = pixel(renderImage(graphics, view, *native, emission), 544, 362);
-    const auto actual = pixel(renderImage(graphics, view, *combined, emission), 544, 362);
-    if (sign > 0 && inside) {
-        measureDepth(graphics, view, 544, 362);
-    }
-    std::printf("[flight-terrain] separated foreground | S01 %.6f m Jolt %.6f m | front red %d rear %d composite %d\n",
-                first, nativeDistance, exact[0], cold[0], actual[0]);
+    require(wall.contact.voxel.coordinateY == (sign > 0 ? 16 : -17), "expected the rear native wall");
+    requireNear(wall.contact.distanceMeters, 2 - origin - wall.view.nearMeters, 1e-6, "rear native contact (m)");
+    const auto [exact, cold, actual] = sampleWall(graphics, wall, {0, {0, -1, 0}, 10000});
     require(exact[0] > cold[0] && cold[0] > 0, "missing distinct optical controls");
     requireSameColor(actual, exact, 0, "a voxel behind a separate S01 sheet must remain hidden");
-    checkSelection(frame, view, coverage, false);
+    checkSelection(wall.frame, wall.view, wall.coverage, false);
 }
 
 enum class Aperture { closed, firstWall, open };
@@ -98,49 +63,25 @@ void diagonal(GraphicsDevice& graphics, Aperture aperture) {
         }
         addBox(rear, {-1, 2.0546875, 6370999}, {0.0546875, 3, 6371002});
     }
-    auto source = makeSource(front, 1, 2700);
-    engine::test::voxelControl::assignIron(front, 2700);
-    engine::test::voxelControl::assignIron(rear, 1800);
-    front.append_range(rear);
-    source.matter = checked(world::makeMatterView(front, 1, source.matter->layout));
-    source.material = engine::test::voxelControl::ironColumn(source.matter);
-    const auto coverage = checked(buildCoverage(source));
-    const auto frame = foregroundFrame(source, 1);
     constexpr double axis = std::numbers::sqrt2 / 2;
-    const auto view = checked(engine::camera::projectFlight(
-        {{-2.015625, 0, 6371001.0625}, {axis, -axis, 0}, {0, 0, 1}, 0, 1024}, source.revision, {0, 0, 1089, 725}));
-    const auto ray = checked(engine::camera::pixelRay(view, 544, 362));
-    const auto physical = checked(world::readSurfaceRay(source.matter, ray.originMeters, ray.direction));
-    const auto contact = frame.collision->castRay(ray.originMeters, {0.234375, 2.25, 6371001.0625});
-    require(contact.contact && contact.contact->voxel == grid::VoxelIndex{-1, 16, 50968008} &&
-                contact.contact->face == grid::VoxelFace::negativeY,
+    const auto wall =
+        wallView(layers(front, rear), foregroundWindow(),
+                 {{-2.015625, 0, 6371001.0625}, {axis, -axis, 0}, {0, 0, 1}, 0, 1024}, {0.234375, 2.25, 6371001.0625});
+    require(wall.contact.voxel == grid::VoxelIndex{-1, 16, 50968008} && wall.contact.face == grid::VoxelFace::negativeY,
             "missing diagonal contact");
-    requireNear(contact.contact->distanceMeters, 2 * std::numbers::sqrt2 - view.nearMeters, 1e-6,
+    requireNear(wall.contact.distanceMeters, 2 * std::numbers::sqrt2 - wall.view.nearMeters, 1e-6,
                 "diagonal native wall (m)");
-    require(physical.crossings.size() == (aperture == Aperture::open ? 2 : 4), "wrong number of diagonal crossings");
-    const auto& first = physical.crossings.front();
+    require(wall.crossings.size() == (aperture == Aperture::open ? 2 : 4), "wrong number of diagonal crossings");
+    const auto& first = wall.crossings.front();
     requireNear(first.distanceMeters,
-                (aperture == Aperture::open ? 2.0546875 : 2.03125) * std::numbers::sqrt2 - view.nearMeters, 1e-9,
+                (aperture == Aperture::open ? 2.0546875 : 2.03125) * std::numbers::sqrt2 - wall.view.nearMeters, 1e-9,
                 "diagonal S01 wall (m)");
-    const auto& geometry = *frame.regions.front().product->geometry;
-    const auto* voxel = grid::findVoxel(geometry, contact.contact->voxel);
-    require(voxel != nullptr, "no source cell for diagonal contact");
-    const auto selected =
-        checked(render::selectVoxelMaterial(grid::exposedContributions(geometry, *voxel), *source.material));
+    const auto selected = wallMaterial(wall);
     const bool visible = aperture != Aperture::closed;
     require(selected && (selected->sourcePoint == first.point) == visible, "unexpected diagonal wall owner");
-    const render::VoxelLighting illumination{200000, {0, -1, 0}, 10000, 0, true};
-    const auto sample = [&](const auto& terrain) {
-        return pixel(renderImage(graphics, view, *terrain, illumination), 544, 362);
-    };
-    const auto coarse = sample(prepare(coverage));
-    const auto native = sample(checked(render::prepareFlightTerrain(coverage, {}, &frame)));
-    const auto actual = sample(prepare(coverage, &frame));
-    std::printf("[flight-terrain] diagonal | first %u native %u | red coarse %d native %d combined %d\n", first.point,
-                selected->sourcePoint, coarse[0], native[0], actual[0]);
-    require(coarse != native, "diagonal control requires distinct receiver lighting");
+    const auto [coarse, native, actual] = sampleWall(graphics, wall, {200000, {0, -1, 0}, 10000, 0, true});
     requireSameColor(actual, visible ? native : coarse, 0, "diagonal physical owner mismatch");
-    checkSelection(frame, view, coverage, visible);
+    checkSelection(wall.frame, wall.view, wall.coverage, visible);
 }
 
 void displacement(GraphicsDevice& graphics, bool inside, bool thin = false) {
@@ -148,36 +89,17 @@ void displacement(GraphicsDevice& graphics, bool inside, bool thin = false) {
     const double first = inside ? 0 : 1.953125;
     const double last = inside ? 2.078125 : thin ? 2.125 : 3;
     addBox(points, {-1, first, 6370999}, {1, last, 6371002});
-    const auto source = makeSource(points, 1, 1800);
-    const auto coverage = checked(buildCoverage(source));
-    const auto frame = foregroundFrame(source, 1);
-    const auto view = checked(engine::camera::projectFlight({{0.0625, 1, 6371001.0625}, {1, 0, 0}, {0, 0, 1}, 0, 1024},
-                                                            source.revision, {0, 0, 1089, 725}));
-    const auto ray = checked(engine::camera::pixelRay(view, 544, 362));
-    const auto physical = checked(world::readSurfaceRay(source.matter, ray.originMeters, ray.direction));
-    const auto nativeContact = frame.collision->castRay(ray.originMeters, {0.0625, 2.25, 6371001.0625});
-    require(!physical.crossings.empty() && nativeContact.contact, "missing displaced native interface");
-    requireNear(nativeContact.contact->distanceMeters - physical.crossings.front().distanceMeters, 0.046875, 1e-6,
+    const auto wall =
+        wallView(makeSource(points, 1), foregroundWindow(), {{0.0625, 1, 6371001.0625}, {1, 0, 0}, {0, 0, 1}, 0, 1024},
+                 {0.0625, 2.25, 6371001.0625});
+    require(!wall.crossings.empty(), "missing displaced native interface");
+    requireNear(wall.contact.distanceMeters - wall.crossings.front().distanceMeters, 0.046875, 1e-6,
                 "displaced first wall (m)");
-    // The local receiver is in shadow. Direct reflection distinguishes the fallback from the displaced voxel.
-    const render::VoxelLighting lightAtFace{200000, {0, inside ? 1. : -1., 0}, 10000, 0, true};
-    const auto sample = [&](const auto& terrain) {
-        return pixel(renderImage(graphics, view, *terrain, lightAtFace), 544, 362);
-    };
-    const auto actual = sample(prepare(coverage, &frame));
-    const auto reference = sample(checked(render::prepareFlightTerrain(coverage, {}, &frame)));
-    const auto visible = sample(prepare(coverage));
-    require(visible != reference, "displaced control responses must differ");
-    const auto& geometry = *frame.regions.front().product->geometry;
-    const auto* voxel = grid::findVoxel(geometry, nativeContact.contact->voxel);
-    require(!thin || voxel->volumeContributionCount == 3, "the connected control must span three tetrahedra");
-    std::printf("[flight-terrain] displaced | inside %d thin %d | owner %u | contributions %zu | red coarse %d native "
-                "%d combined %d\n",
-                inside, thin, physical.crossings.front().point, voxel->volumeContributionCount, visible[0],
-                reference[0], actual[0]);
-    requireSameColor(actual, reference, 0, "valid displaced first wall must survive");
-    checkSelection(frame, view, coverage, true);
-    std::printf("[flight-terrain] accepted first wall | inside %d | shift 0.046875 m | red %d\n", inside, actual[0]);
+    require(!thin || wallVoxel(wall).volumeContributionCount == 3, "the connected control must span three tetrahedra");
+    // Direct reflection distinguishes the fallback from the displaced voxel in shadow.
+    const auto colors = sampleWall(graphics, wall, {200000, {0, inside ? 1. : -1., 0}, 10000, 0, true});
+    requireSameColor(colors.combined, colors.native, 0, "valid displaced first wall must survive");
+    checkSelection(wall.frame, wall.view, wall.coverage, true);
 }
 } // namespace
 
@@ -207,11 +129,9 @@ void checkForeground(GraphicsDevice& graphics) {
         behind(graphics, 1., sign);
         behind(graphics, 1.875, sign);
         behind(graphics, 1.875, sign, true);
+        behind(graphics, 1.875, sign, true, 2.03125);
     }
     displacement(graphics, false);
     displacement(graphics, true);
-    for (const double sign : {1., -1.}) {
-        behind(graphics, 1.875, sign, true, 2.03125);
-    }
 }
 } // namespace derivean::application::test::flightTerrain

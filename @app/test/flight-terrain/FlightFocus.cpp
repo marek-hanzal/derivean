@@ -1,4 +1,4 @@
-#include "flight-terrain/FlightControls.hpp"
+#include "flight-terrain/FlightWalls.hpp"
 #include "planet/fn/LocalTerrainRay.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "terrain-stream/WaitUntil.hpp"
@@ -88,17 +88,13 @@ void sampleFocus(GraphicsDevice& graphics, const LocalTerrainFrame& frame, const
             }
             ++raw;
             const auto depth = depths[row * viewport.widthPixels + column];
-            const double distance = depth ? (view.nearMeters * view.farMeters /
-                                                 (depth * (view.farMeters - view.nearMeters) + view.nearMeters) -
-                                             view.nearMeters) /
-                                                world::computeDotProduct(ray.direction, view.forward)
-                                          : 0;
             const auto& pick = reading.selection.contact;
             require(pick.has_value() == (depth != 0), "focus pick and GPU disagree on native visibility");
             if (pick) {
                 ++selected;
                 // Jolt and the rasterizer interpolate independently in binary32 within a few metres.
-                requireNear(distance, pick->distanceMeters, 1e-4, "focus pick versus GPU depth (m)");
+                requireNear(wallDistance(view, ray, depth), pick->distanceMeters, 1e-4,
+                            "focus pick versus GPU depth (m)");
             }
         }
     }
