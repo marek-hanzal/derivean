@@ -145,19 +145,17 @@ void checkSelection() {
     require(close.visibleRegions == rebased.visibleRegions && close.nativeRegions == rebased.nativeRegions &&
                 close.surfaceTiles == rebased.surfaceTiles,
             "rebasing changed global selection");
-    view.eyeMeters.coordinateX = -0.01;
-    const auto retained = checked(terrainDetail::selectDetail(coverage, view, close.nativeRegions));
-    require(std::ranges::is_permutation(retained.nativeRegions, close.nativeRegions),
-            "one-centimetre reversal thrashed the native window");
-
-    const double limit = checked(terrainDetail::visibility(project(1))).edgeScalePixelMeters;
+    auto previous = close.nativeRegions;
+    for (unsigned step = 0; step < 13; ++step) {
+        view.eyeMeters.coordinateX = step % 2 ? 0.005 : -0.005;
+        previous = checked(terrainDetail::selectDetail(coverage, view, previous)).nativeRegions;
+        require(std::ranges::is_permutation(previous, close.nativeRegions),
+                "one-centimetre reversal thrashed the native window");
+    }
+    const double limit = checked(terrainDetail::visibility(project(1))).detailLimit.offsetMeters;
     view = project(limit * 1.1);
-    require(checked(terrainDetail::selectDetail(coverage, view)).nativeRegions.empty() &&
-                !checked(terrainDetail::selectDetail(coverage, view, close.nativeRegions)).nativeRegions.empty(),
-            "pixel hysteresis lost its previous direction");
-    require(
-        checked(terrainDetail::selectDetail(coverage, project(limit * 1.5), close.nativeRegions)).nativeRegions.empty(),
-        "subpixel native window never retired");
+    require(checked(terrainDetail::selectDetail(coverage, view, previous)).nativeRegions.empty(),
+            "a previous window kept subpixel terrain active");
     view.tangentHalfVertical /= 2;
     require(!checked(terrainDetail::selectDetail(coverage, view)).nativeRegions.empty(),
             "zoom did not recover resolvable voxels");
