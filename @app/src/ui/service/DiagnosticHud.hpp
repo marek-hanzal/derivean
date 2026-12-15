@@ -102,8 +102,9 @@ class DiagnosticHud final : public Rml::EventListener {
     void updateStorageButtons(bool pending);
     void handleKeyboard(const SDL_KeyboardEvent& event);
     [[nodiscard]] bool acceptsFlightInput() const;
+    void synchronizeFlightInput();
     [[nodiscard]] bool handleFlightEvent(const SDL_Event& event);
-    void applyFlightMotion(const engine::camera::FlightMotion& motion);
+    void applyFlightMotion(engine::camera::FlightMotion motion);
     void handlePointer(const SDL_Event& event);
     void rotate(double horizontalRadians, double verticalRadians);
     void panLocalTerrain(double horizontalPixels, double verticalPixels);
@@ -112,7 +113,10 @@ class DiagnosticHud final : public Rml::EventListener {
 
     input::FlightInput flightInput_;
     input::FlightMouse flightMouse_;
-    bool flightFocused_ = true;
+    SDL_WindowID flightWindow_ = 0;
+    std::uint64_t captureNanoseconds_ = 0;
+    bool flightFocused_ = false;
+    bool captureFailed_ = false;
     bool shiftHeld_ = false;
     bool interactive_ = false;
     bool setupVisible_ = false;

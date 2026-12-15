@@ -45,26 +45,33 @@ faces at a region boundary are exposed.
 
 ## Perspective flight
 
-From the globe or a cut, select a location and press **F**. The first
-eye looks at the zero-depth crossing returned by the same S09 query as the
-local view. If the site has no surface, entry fails without moving the
-camera. **Esc** restores the globe or cut, including its selected point.
-**V** still opens the orthographic inspection described above.
+Choose **Play** for the default planet. From the globe or a cut, choose
+**Fly** or press **F** to start above the selection or the center of the
+view. Entry requires a zero-depth surface crossing. **Esc** closes the
+open panel or map first. In free flight it restores the original globe
+or cut, selection and inspector preference. **V** still opens the
+orthographic inspection described above from the globe or a cut.
 
 | Control | Effect |
 | --- | --- |
-| Hold the right mouse button over the world | Look around. Release to use the interface. |
-| Shift while looking | Quarter sensitivity. A normal half turn takes 1,200 relative mouse units. |
+| Mouse | Look around immediately. A half turn takes 1,200 relative mouse units. |
 | W / S | Travel along / opposite the viewing direction. |
 | A / D | Strafe left / right. |
-| E / Q | Rise / descend along the radius from the current center of mass. |
-| Wheel over the world | Double or halve speed per notch. Fractional wheel changes work too. |
+| Space / either Ctrl | Rise / descend along the radius from the current center of mass. |
+| Wheel | Double or halve cruise speed per notch. Fractional wheel changes work too. |
+| Hold Shift | Fly at 6.25 times cruise speed, up to the speed limit. |
+| Shift + left click | Fly to the surface under the submitted center crosshair. |
+| Tab | Open the map or return to flight. |
+| I | Open or close the inspector. Click in the view to inspect a pixel. |
+| F1 | Open or close help. |
 
 The initial speed is 1 m/s. Six steps down give 1/64 m/s, one eighth
 of a native voxel per second. Twenty steps up give 1,048,576 m/s for
-planetary travel. Simultaneous controls add their direction vectors and
+planetary travel. Shift uses the V4 near-surface speed ratio (75/12) at
+all elevations. It scales the collision-checked travel distance for the
+held interval and preserves the wheel setting. Simultaneous controls add their direction vectors and
 cap the resulting magnitude at one. Looking straight down aligns W with
-Q. Opposite directions cancel. A positive pitch looks up and stops at
+Ctrl. Opposite directions cancel. A positive pitch looks up and stops at
 the zenith. A negative pitch stops at the nadir. Turning at either limit
 changes the horizontal heading retained for the next pitch change.
 
@@ -72,9 +79,11 @@ changes the horizontal heading retained for the next pitch change.
 SDL keyboard and mouse event timestamps and the same monotonic nanosecond
 clock between events. Each interval contributes at most 100 ms so a stall
 cannot send the camera through a long unobserved flight. Pause and a busy
-simulation worker leave these controls available. Changing focus, opening
-a modal or editing text releases relative mode and clears held movement.
-Key repeat cannot restart it. Tab opens the [observer map](observer-map.md)
+simulation worker leave these controls available. Focus loss, the map,
+the inspector, a modal or text editing releases the pointer and clears
+held movement. Key repeat cannot restart it. Returning to focused free
+flight captures the pointer automatically. Motion from before that capture
+cannot turn the camera. Tab opens the [observer map](observer-map.md)
 at the last submitted eye and direction. Returning keeps the displayed
 position, heading, pitch and speed. The [map](../@app/src/planet/service/PlanetMap.cpp)
 stores just the camera for a rapid reopen. Terrain preparation can
@@ -89,8 +98,10 @@ See [SDL input and GPU conventions](credits.md#third-party-libraries--fonts).
 
 [FlightState](../@engine/src/camera/schema/FlightState.hpp) stores a
 binary64 eye in metres, a radial unit vector, a horizontal right axis,
-pitch and speed. At entry, the eye is 1.5 m from the chosen surface along
-the S09b viewing axis. The first sight line passes through the selection.
+pitch and speed. The eye starts 1.5 m from the zero-depth crossing along
+the S09b viewing axis. Play and Fly start with the player looking ahead,
+0.035 radians below the local horizontal as in V4. The MCP flight command
+aims at the selected crossing. Returning from the map preserves the pose.
 The radial direction defines the navigation frame only. Neither the radius
 nor the equal-volume sphere measures terrain clearance. The physical
 intersection comes from a ray through the committed matter.
@@ -123,8 +134,10 @@ can be empty until their geometry arrives. Before the first terrain
 publication the camera still has a pose and projection. An uncovered
 ray cannot claim a native selection, collision or verified support.
 Desktop picks use the pixel density, viewport and camera of the
-submitted image. A pending resize or failed submission leaves all
-three unchanged for mouse input.
+submitted image. Preparing a layout alone leaves that image available
+for inspection. An SDL size or density event cancels the current press
+and blocks picks until the replacement image is submitted. The crosshair
+also requires the current viewport and density to match the submission.
 
 The working origin is the lower metre corner of the eye. Translate geometry
 in binary64 before narrowing camera-relative coordinates. The vertical

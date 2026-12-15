@@ -5,7 +5,7 @@
 namespace derivean::application::input {
 bool flightKey(FlightInput& held, const SDL_KeyboardEvent& event) {
     const bool down = event.type == SDL_EVENT_KEY_DOWN;
-    if (down && (event.mod & (SDL_KMOD_GUI | SDL_KMOD_CTRL | SDL_KMOD_ALT))) {
+    if (down && (event.mod & (SDL_KMOD_GUI | SDL_KMOD_ALT))) {
         return false;
     }
     const auto set = [&](bool& pressed) {
@@ -23,10 +23,12 @@ bool flightKey(FlightInput& held, const SDL_KeyboardEvent& event) {
         return set(held.left);
     case SDL_SCANCODE_D:
         return set(held.right);
-    case SDL_SCANCODE_E:
+    case SDL_SCANCODE_SPACE:
         return set(held.rise);
-    case SDL_SCANCODE_Q:
-        return set(held.descend);
+    case SDL_SCANCODE_LCTRL:
+        return set(held.leftControl);
+    case SDL_SCANCODE_RCTRL:
+        return set(held.rightControl);
     default:
         return false;
     }
@@ -40,18 +42,19 @@ engine::camera::FlightMotion flightMovement(FlightInput& held, std::uint64_t now
     constexpr std::uint64_t maximumNanoseconds = 100'000'000;
     const auto elapsed = std::min(maximumNanoseconds, nowNanoseconds - held.lastNanoseconds);
     held.lastNanoseconds = nowNanoseconds;
-    if (held.forward == held.backward && held.left == held.right && held.rise == held.descend) {
+    const bool descend = held.leftControl || held.rightControl;
+    if (held.forward == held.backward && held.left == held.right && held.rise == descend) {
         return {};
     }
     return {.forward = static_cast<double>(held.forward - held.backward),
             .right = static_cast<double>(held.right - held.left),
-            .outward = static_cast<double>(held.rise - held.descend),
+            .outward = static_cast<double>(held.rise - descend),
             .elapsedSeconds = elapsed * 1e-9};
 }
 
-engine::camera::FlightMotion flightLook(const SDL_MouseMotionEvent& motion, bool precise) {
+engine::camera::FlightMotion flightLook(const SDL_MouseMotionEvent& motion) {
     // Relative motion already measures device motion. Applying drawable density would double sensitivity on Retina.
-    const double radiansPerUnit = std::numbers::pi / (precise ? 4800 : 1200);
+    constexpr double radiansPerUnit = std::numbers::pi / 1200;
     return {.turnRightRadians = motion.xrel * radiansPerUnit, .lookUpRadians = -motion.yrel * radiansPerUnit};
 }
 

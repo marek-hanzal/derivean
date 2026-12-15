@@ -25,6 +25,11 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
             showHelp(false);
         } else if (setupVisible_ && displayedRun_) {
             showSetup(false);
+        } else if (setupVisible_ && customSetup_) {
+            activate("cancel");
+        } else if (planet_ && planet_->flightActive() && planet_->inspectorVisible()) {
+            releasePointer(*context_);
+            showInspector(false);
         } else if (planet_ && (planet_->localTerrainActive() || planet_->mapActive())) {
             switchView("localTerrain");
         } else {
@@ -64,6 +69,7 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
             activate("start");
         }
     } else if (key == SDLK_I && (!setupVisible_ || !displayedRun_)) {
+        releasePointer(*context_);
         showInspector(!inspectorVisible());
     } else if (!setupVisible_ && !helpVisible_ && planet_) {
         constexpr double turn = std::numbers::pi / 12;
@@ -87,7 +93,9 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
             showSetup(true);
             break;
         case SDLK_SPACE:
-            activate("playback");
+            if (!planet_->flightActive()) {
+                activate("playback");
+            }
             break;
         case SDLK_1:
         case SDLK_KP_1:
@@ -127,7 +135,9 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
             }
             break;
         case SDLK_D:
-            activate("daylight");
+            if (!planet_->flightActive()) {
+                activate("daylight");
+            }
             break;
         case SDLK_LEFT:
             moveCamera(-1, 0);

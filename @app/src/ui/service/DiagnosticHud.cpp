@@ -43,6 +43,13 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
     }
 
     interactive_ = graphicsDevice.windowHandle() != nullptr;
+    if (auto* window = graphicsDevice.windowHandle()) {
+        flightWindow_ = SDL_GetWindowID(window);
+        if (!flightWindow_) {
+            return false;
+        }
+        flightFocused_ = (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+    }
     systemBackend_.setWindow(graphicsDevice.windowHandle());
     Rml::SetSystemInterface(&systemBackend_);
     Rml::SetFileInterface(&fileBackend_);

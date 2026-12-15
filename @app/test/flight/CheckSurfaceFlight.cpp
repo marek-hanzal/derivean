@@ -10,10 +10,13 @@
 
 namespace derivean::application::test {
 namespace {
-void movementKey(const Player& player, SDL_Scancode code, bool down, std::uint64_t timeNanoseconds) {
+void movementKey(const Player& player, SDL_Scancode code, bool down, std::uint64_t timeNanoseconds,
+                 SDL_Keymod modifiers = SDL_KMOD_NONE) {
     SDL_Event event{};
     event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
     event.key.scancode = code;
+    event.key.key = SDL_GetKeyFromScancode(code, modifiers, true);
+    event.key.mod = modifiers;
     event.key.down = down;
     event.key.timestamp = timeNanoseconds;
     player.desktop.handleEvent(event);
@@ -54,17 +57,28 @@ void checkSurfaceFlight(const Player& player) {
     const auto initial = flightMap::departure(planet);
     player.refocus();
     checkSight(player, player.update().viewport);
+    player.key(SDLK_I);
     shift(player, true);
-    player.press("inspect");
     require(player.update().inspectorVisible && !planet.surfaceFlight(), "Shift + inspector escaped into flight");
     player.press("daylight");
     require(player.update().localTerrain->daylight != initial->daylight && !planet.surfaceFlight(),
             "Shift + navigation button escaped into flight");
     shift(player, false);
+    player.key(SDLK_ESCAPE);
+    player.update();
     planet.moveFlight({.lookUpRadians = -std::numbers::pi, .outward = 1, .elapsedSeconds = 16}).value();
     flightMap::until("Orbital flight did not settle", [&] {
         return player.update().localTerrain->phase == LocalTerrainPhase::ready;
     });
+    shift(player, true);
+    SDL_Event resize{};
+    resize.type = SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED;
+    resize.window.windowID = player.window;
+    player.desktop.handleEvent(resize);
+    player.click(720, 450);
+    require(!planet.presented() && !planet.surfaceFlight(), "Resize accepted a click before the replacement frame");
+    shift(player, false);
+    player.update();
     player.key(SDLK_TAB);
     player.update();
     shift(player, true);
@@ -91,22 +105,35 @@ void checkSurfaceFlight(const Player& player) {
                 planet.localTerrain() == source->localTerrain,
             "Rapid Shift + clicks lost their submitted optical center or request identity");
     const auto arrival = preparedArrival(planet);
-    constexpr std::uint64_t start = 1'000'000'000;
-    movementKey(player, SDL_SCANCODE_E, true, start);
+    const auto start = SDL_GetTicksNS();
+    movementKey(player, SDL_SCANCODE_SPACE, true, start);
     movementKey(player, SDL_SCANCODE_D, true, start);
     require(planet.publish(arrival) && planet.flightActive() && planet.read().snapshot == initial->snapshot &&
                 !request.source && !request.arrival && request.error.empty(),
             "The latest request failed to switch once while paused");
     player.desktop.resumeFlight(start + 16'000'000);
     const auto eye = planet.localTerrain()->flight->eyeMeters;
-    // D was released during the 16 ms submission. Only E should move, for the remaining 4 ms.
+    // D was released during the 16 ms submission. Only Space should move, for the remaining 4 ms.
     movementKey(player, SDL_SCANCODE_D, false, start + 12'000'000);
-    require(player.desktop.advanceFlight(start + 20'000'000), "The held E key did not resume after arrival");
-    movementKey(player, SDL_SCANCODE_E, false, start + 20'000'000);
+    require(player.desktop.advanceFlight(start + 20'000'000), "The held Space key did not resume after arrival");
+    movementKey(player, SDL_SCANCODE_SPACE, false, start + 20'000'000);
     const auto travel = world::subtractVectors(planet.localTerrain()->flight->eyeMeters, eye);
     const auto expected = world::scaleVector(arrival->localTerrain->flight->outward, 4.096);
     require(world::computeVectorLength(world::subtractVectors(travel, expected)) < 1e-8,
             "The destination inherited movement from before its submission");
+
+    // 2 ms at cruise, 4 ms with the V4 ground boost, then another 2 ms at cruise.
+    const auto departure = planet.localTerrain()->flight.value();
+    movementKey(player, SDL_SCANCODE_SPACE, true, start + 21'000'000);
+    movementKey(player, SDL_SCANCODE_RSHIFT, true, start + 23'000'000, SDL_KMOD_RSHIFT);
+    movementKey(player, SDL_SCANCODE_RSHIFT, false, start + 27'000'000);
+    movementKey(player, SDL_SCANCODE_SPACE, false, start + 29'000'000);
+    const auto boosted = planet.localTerrain()->flight.value();
+    const auto displacement = world::subtractVectors(boosted.eyeMeters, departure.eyeMeters);
+    require(boosted.speedMetersPerSecond == 1024 && planet.read().phase == engine::planetRun::Phase::paused &&
+                world::computeVectorLength(
+                    world::subtractVectors(displacement, world::scaleVector(departure.outward, 29.696))) < 1e-8,
+            "Shift did not preserve cruise speed and paused time across the 29.696 m climb");
 
     player.update();
     player.key(SDLK_TAB);
