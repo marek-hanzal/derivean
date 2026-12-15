@@ -1,7 +1,10 @@
 #include "mcp/fn/DescribeLocalTerrain.hpp"
+#include "camera/schema/FlightView.hpp"
 #include "mcp/fn/DescribeReading.hpp"
+#include "mcp/fn/LocalTerrainTools.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "voxel-grid/constant/VoxelScale.hpp"
+#include "voxel-render/schema/FlightTerrain.hpp"
 #include "voxel-stream/schema/Frame.hpp"
 #include "voxel-view/schema/Projection.hpp"
 
@@ -37,6 +40,27 @@ json describeProjection(const engine::voxelView::Projection& projection) {
             {"heightPixels", projection.heightPixels}};
 }
 
+json describeFlight(const engine::camera::FlightView& flight) {
+    const auto& viewport = flight.viewport;
+    return {{"projection", "perspective"},
+            {"eyeMeters", coordinates(flight.eyeMeters)},
+            {"originMeters", coordinates(flight.originMeters)},
+            {"forward", coordinates(flight.forward)},
+            {"right", coordinates(flight.right)},
+            {"up", coordinates(flight.up)},
+            {"outward", coordinates(flight.outward)},
+            {"speedMetersPerSecond", flight.speedMetersPerSecond},
+            {"pitchRadians", flight.pitchRadians},
+            {"nearMeters", flight.nearMeters},
+            {"farMeters", flight.farMeters},
+            {"tangentHalfVertical", flight.tangentHalfVertical},
+            {"viewport",
+             {{"x", viewport.leftPixels},
+              {"y", viewport.topPixels},
+              {"width", viewport.widthPixels},
+              {"height", viewport.heightPixels}}}};
+}
+
 json describeRegions(const engine::voxelStream::Frame& terrain) {
     const auto& metrics = terrain.metrics;
     return {{"selection", std::to_string(terrain.selection)},
@@ -50,6 +74,18 @@ json describeRegions(const engine::voxelStream::Frame& terrain) {
             {"completeMilliseconds", metrics.completeMilliseconds}};
 }
 } // namespace
+
+bool hasFlightImage(const LocalTerrainFrame& local) {
+    // Exterior coverage can be complete beyond the reach of all native voxel and collision products.
+    if (!local.flight || !local.flightTerrain || !local.snapshot || local.projection) {
+        return false;
+    }
+    const auto& revision = local.flight->revision;
+    return revision == engine::planetRun::describeRevision(*local.snapshot) &&
+           revision == local.flightTerrain->revision && local.flightTerrain->native == local.appearance &&
+           static_cast<bool>(local.terrain) == static_cast<bool>(local.appearance) &&
+           (!local.terrain || revision == local.terrain->source.revision);
+}
 
 nlohmann::json describeLocalTerrain(const LocalTerrainFrame& local) {
     json data{{"phase", phaseName(local.phase)},
@@ -71,13 +107,19 @@ nlohmann::json describeLocalTerrain(const LocalTerrainFrame& local) {
         data["runIdentity"] = std::to_string(boundary.runIdentity);
         data["revision"] = std::to_string(boundary.revision);
     }
-    if (local.projection) {
+    if (local.flight) {
+        data.erase("spanMeters");
+        data.erase("focusMeters");
+        if (hasFlightImage(local)) {
+            data["camera"] = describeFlight(*local.flight);
+        }
+    } else if (local.projection) {
         data["camera"] = describeProjection(*local.projection);
     }
     if (local.terrain) {
         data["regions"] = describeRegions(*local.terrain);
     }
-    if (local.appearance) {
+    if (local.appearance || local.flightTerrain) {
         data["appearanceMilliseconds"] = local.appearanceMilliseconds;
     }
     if (local.selection) {

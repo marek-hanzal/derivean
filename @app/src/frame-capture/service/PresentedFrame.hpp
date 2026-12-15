@@ -13,15 +13,21 @@ namespace derivean::application {
 // Only the render thread can replace or download the texture.
 class PresentedFrame {
   public:
+    using AcquireTarget = decltype(&SDL_WaitAndAcquireGPUSwapchainTexture);
+    enum class Presentation { complete, stretched, unavailable, failed };
+
     PresentedFrame() = default;
+
+    explicit PresentedFrame(AcquireTarget acquire) : acquire_(acquire) {
+    }
+
     ~PresentedFrame();
     PresentedFrame(const PresentedFrame&) = delete;
     PresentedFrame& operator=(const PresentedFrame&) = delete;
 
     [[nodiscard]] SDL_GPUTexture* prepare(SDL_GPUDevice* device, SDL_GPUTextureFormat format, std::uint32_t width,
                                           std::uint32_t height);
-    void present(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* destination, std::uint32_t width,
-                 std::uint32_t height) const;
+    [[nodiscard]] Presentation present(SDL_GPUCommandBuffer* commands, SDL_Window* window) const;
 
     void publish(FrameIdentity identity) {
         identity_ = std::move(identity);
@@ -39,6 +45,7 @@ class PresentedFrame {
     [[nodiscard]] Surface download() const;
 
   private:
+    AcquireTarget acquire_ = nullptr;
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUTexture* texture_ = nullptr;
     std::uint32_t width_ = 0;

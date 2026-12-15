@@ -81,3 +81,429 @@ leaving the local mode releases the old device resources. The application
 keeps ownership of frame submission and capture. Slang compiles both shaders
 at build time for Metal or D3D12 and the resource table embeds them in the
 executable.
+
+## Perspective flight
+
+[FlightPass](../@render/src/voxel-render/fn/FlightPass.cpp) uses the submitted
+flight camera and its drawable rectangle. The native-only entry point also
+works without distant data. Perspective rays use the camera's right, up and
+forward vectors. At positive forward distance `d`, the clip divisor is `d`.
+The vertical scale is the reciprocal of the half-angle tangent. Multiply by
+the viewport height divided by its width for the horizontal scale. The
+rectangle's top left is applied by the viewport and scissor, once.
+
+For near and far distances `n` and `f`, the only affine clip numerator
+that maps the near plane to 1 and the far plane to 0 is
+`n(f − d)/(f − n)`. All three passes clear D32 to zero and keep greater or
+equal depth. This uses the distribution of floating-point depth described
+by Nathan Reed in [Visualizing Depth Precision](https://developer.nvidia.com/blog/visualizing-depth-precision/).
+For an interior normal binary32 depth, a relative storage error of at most
+2⁻²⁴ translates to approximately `d × (1 − d/f) × 2⁻²⁴` metres to first
+order. At 8192 m this contribution is below 0.49 mm. Vertex arithmetic,
+raster coverage and the physical accuracy of S01 are separate errors.
+The perspective fragment shader evaluates the specular direction at the
+actual surface point. Both flight passes use the S09b radiance response.
+
+For the [stellar background](planetary-light.md), use the displayed
+sample even when the requested revision is newer. The disc projection
+takes ray slopes from the same flight basis and vertical tangent. Its
+horizontal tangent is the vertical tangent times the drawable aspect
+ratio. Draw the disc first, preserving its color in the terrain pass.
+The full exterior supplies the horizon even when collision data is absent.
+A local receiver's occlusion flag applies only to its native group. It has
+no spatial support on another page or on a distant triangle. Those retain
+the incident flux before local occlusion. Their response accounts for
+incidence but does not compute cast shadows. Display exposure multiplies
+only reflected light before the sum with the signed S04 emission.
+
+### Precision at native page corners
+
+The 3 × 3 × 3 collision window spans 6 m per axis. The larger render
+page spans 8 m. A visible corner at forward distance `d` has an anchor
+offset bounded per axis by the side length plus `d × c`, where `c` is the
+length of the corner ray per unit depth. With a 3456 × 2168 viewport and
+62° vertical field of view, the focal length is 1804.079 px and `c` is
+1.50946. The near plane is 0.015625 m. The two anchor bounds there are
+6.02359 and 8.02359 m. The bounds grow with distance.
+
+For a vector error of length at most `e < d`, the absolute projected
+error on each axis is at most `hypot(focal, halfExtent) × e / (d − e)`.
+This follows by subtracting the two perspective ratios and bounding the
+numerator by the length of its coefficient vector. Narrowing the entire
+anchor first has `e` at most √3 times half a binary32 spacing in the
+respective range. At 0.125 m the resulting X/Y bounds are 0.00826/0.00696 px
+and 0.01651/0.01391 px for the window and page. At the near plane these
+become 0.06603/0.05563 px and 0.13206/0.11126 px.
+
+[The native flight camera](../@render/src/voxel-render/fn/DrawVoxelTerrain.cpp)
+uses the nearest 0.125 m lattice point to the eye. Both native shaders
+use the same vertex calculation. Add the page offset and the corner
+as exact binary32 lattice coordinates before subtracting the common eye
+remainder. The grid is exact within 2²¹ m of the eye. The remainder is
+at most 0.0625 m per axis with a maximum conversion error of 2⁻²⁹ m.
+Its contribution to the near plane X/Y bounds is below 0.00052/0.00044 px.
+These estimates isolate offset conversion from the final vector addition,
+basis projection, clipping and rasterization.
+
+### Exterior precision and reuse
+
+Each visible exterior region supplies true 3D triangles, with outward
+normals and a point binding into the matching S04 column. The material of
+one point uses the same component ranking as a single exposed voxel patch.
+An instance takes 84 bytes including its three regional corners, outward
+normal, two material texels and a packed pair of source ordinals. The camera translation subtracts the working origin in
+binary64. On a large interface close to the eye, even the regional
+coordinates can lose a visible feature before that translation.
+
+[ClipFlightRegion](../@render/src/voxel-render/fn/ClipFlightRegion.cpp)
+estimates this cancellation using four binary32 epsilons times the largest
+regional coordinate magnitude. Multiply by the focal length in pixels
+and the maximum corner ray length per unit forward depth, then divide by
+the larger of the near distance and the distance to the region box divided
+by that ray length. The factor four allows for the two component roundings
+and their addition. This is a conservative screening estimate, with an
+eighth of a pixel reserved for cancellation. Above it, clip the original
+triangle to the frustum in eye-relative binary64 before casting. Use the
+[credited Sutherland and Hodgman algorithm](credits.md#geometry-and-numerical-methods)
+with the inside endpoint first on shared edges and a 16-epsilon guard
+band around the GPU clip planes. The resulting triangles still lie on the
+source interface. In exact arithmetic six cuts add at most six vertices to
+a triangle. Rounding can move previously clipped vertices to alternating
+sides of a later plane. For a ring of n vertices with k outside, at most
+2 × min(k, n − k) edges cross. The new ring therefore has at most
+n + floor(n/2) vertices. Starting at three, six passes bound the ring by
+28 vertices and the fan by 26 triangles. Reuse this scratch space across
+the entire region.
+
+[FlightResources](../@render/src/voxel-render/service/FlightResources.cpp)
+retains just the latest selected products. Reuse an immutable region only
+when the coverage builder retained its identity, including geometry, point
+bindings and optical inputs. Clipped buffers also depend on eye, basis,
+frustum and viewport. A change to light alone only affects uniforms.
+The resident payload limit is 256 MiB and the exterior has at most 16384
+region buffers. The native payload and all three optional attachments
+count against this limit. The native depth limit and native draw each use
+D32. The first crossing also writes its signed source index to R32_FLOAT.
+The three attachments together consume 12 bytes per drawable pixel
+(15,552,000 bytes at 1440 × 900, 89,911,296 bytes at 3456 × 2168).
+Release all three when no native faces remain.
+
+[FitFlightTerrain](../@render/src/voxel-render/fn/FitFlightTerrain.cpp)
+uses the whole drawable size, including any pixels outside the viewport.
+It counts native buffers, actual texture dimensions and exterior triangles.
+When the fan bound is too large to decide, count the clipped triangles
+for this projection. An over-budget native request falls back to the
+same exterior, source ordinals and revision before publication. Omit
+all native pages together so the window and its excluded cells cannot
+diverge. A 6144 × 3840 target would need 283,115,520 bytes for the
+three native attachments alone, and 7680 × 4320 would need 398,131,200.
+The full stream product remains available on returning to a smaller view.
+
+The device's existing shared primary D32, capture and presentation images,
+staging uploads, samplers and driver allocation overhead are additional.
+At 3456 × 2168 a single extra D32 or four-channel SDR image takes 29,970,432
+bytes before alignment. The budget governs terrain payload, while device
+allocation measurements include other owners.
+
+[Selection](../@render/src/voxel-render/service/SelectFlightResources.cpp)
+validates every requested buffer and the coverage plan before releasing a
+previous reference. Copy the handles of reusable buffers into the next set.
+Each allocation remains charged after release until completion is proven.
+The required charge before allocation is the previous charge plus the
+new resident bytes minus bytes retained by both sets. The previous charge
+includes live resources, pending releases and any failed batch reservation.
+A standalone local draw uses the same accounting for its face and atlas
+storage. Retaining its exact appearance costs no new bytes. On entering
+flight its release stays charged until the same queue drain as flight pages.
+
+Release surplus handles before replacing them. On resize drop the old shared
+D32 in the same interval. On a depth resize, failed allocation recovery or
+a charge above 256 MiB, wait for the submitted queue to finish and reclaim
+the pending releases using the [SDL backend contract](credits.md#thermal-surface-rendering).
+Only the retained handles are then charged against the new publication.
+Steady frames reuse the same targets. On the desktop all this happens
+before acquiring a command buffer or invalidating the submitted capture.
+An allocation failure discards the partial set. The previous color image,
+snapshot and selection remain published until a complete retry succeeds.
+
+### Coverage at a native boundary
+
+Draw the complete selected exterior first, including internal passages and
+disconnected volumes. Preserve its nearest depth. With native detail present,
+[FlightInterface](../@render/shader/voxel-render/FlightInterface.frag.slang)
+writes the two 14-bit source ordinals in the low 28 bits of a word,
+with the primary ordinal in the least significant bits. Adding
+`0x38000000` and reinterpreting the result as binary32 maps every pair
+into the normal finite magnitude range with bit patterns `0x38000000`
+through `0x47ffffff`. Zero remains reserved for uncovered pixels.
+[SDL3 texture formats](https://wiki.libsdl.org/SDL3/SDL_GPUTextureFormat)
+include R32_FLOAT under both COLOR_TARGET and SAMPLER. Point sampling
+preserves the bits. The [GPU transport check](../@app/test/flight-terrain/FlightDepth.cpp)
+reads back the cleared value and both signs of all pairs of endpoints
+0 and 16383. Entry is positive and exit negative. The sign follows the dot product between the
+outward normal and the vector from eye to fragment, independent of the
+backend's screen winding. Rasterize the same two-sided triangles again.
+[FlightBoundary](../@render/shader/voxel-render/FlightBoundary.frag.slang)
+keeps the depth of the nearest opposite crossing. This can be the exit
+of a thin sheet or an entry into another volume when the eye starts inside
+matter. A repeated fragment of the first triangle still has the same
+orientation, even if its interpolated depth rounds differently.
+
+In the same depth pass, [FlightVoxelBoundary](../@render/shader/voxel-render/FlightVoxelBoundary.frag.slang)
+also draws the opposite **native** crossings of the first physical
+layer into the same D32 attachment. Both native draws use
+[one membership test](../@render/shader/voxel-render/FlightVoxelInterface.slang)
+for the selected voxel and the visible physical source. An unrelated
+side wall therefore cannot block the next eligible entry. In contrast,
+when the ray starts in a filled voxel and first crosses its exit, a
+later entry on the back of that same volume cannot represent a clipped
+entrance. This applies symmetrically to first physical exits. It costs a
+second traversal of the same native buffers, with no additional geometry
+upload, render target or pass.
+
+The larger of the two reversed depths is the strict limit for the
+native pass. A tie keeps the exterior. A missing crossing contributes
+zero. This limit only rejects candidates. The exterior and native
+surfaces each keep their own actual depth in separate D32 attachments.
+Point-sample the first source and the limit at the same physical pixel
+using the fragment's drawable position and reciprocal target dimensions.
+Where there is an S01 hit, the native hit must have the same entry or
+exit sense. A native silhouette can remain visible where S01 misses.
+For each hit, require the selected optical point and the first S01
+point (or its one proven neighbouring point) to belong to the same
+local layer. In a multi-point cell all positive volumes must be connected by
+positive-area contacts clipped to that cell. A bare edge, a connection
+elsewhere or a neighbour supplying only the texture is insufficient.
+
+[FlightInterfaces](../@render/src/voxel-render/fn/FlightInterfaces.cpp)
+finds a single neighbouring point across an exact shared exterior
+triangle edge, with opposite traversal, like-facing normals and a zero
+orientation determinant. With no unique such point it repeats the
+original point. This bounded test does not infer a path across multiple
+triangles. An unproven candidate leaves S01 visible. Retained regions
+are checked again when neighbouring region identities change.
+
+No depth is displaced. The [foreground test](../@app/test/flight-terrain/FlightForeground.cpp)
+checks S01 and Jolt independently at this pixel, including a detached
+0.03125 m sheet in both directions and valid 0.046875 m displacements.
+The [native face bound](voxel-grid.md#geometric-error) limits distance
+to an interface in space. At a grazing angle a displacement of 0.062 m
+in the normal direction moves a hit by 0.252 m along the ray in the
+[delayed entry control](../@app/test/flight-terrain/FlightCandidate.cpp).
+The same control checks a +Z step with two rays through one tetrahedron.
+The first ray enters its sloped face. The other enters the opposite face
+and encounters the same step 2.759375 m beyond that plane. Only the first
+ray may display or select the step. The [crossing checks](../@app/test/flight-terrain/FlightCrossing.cpp)
+include a ray entering a box through its front at 8.2 m from the eye.
+After quantization the first native hit is through the top at 8.477889 m.
+A bound along the first plane normal would incorrectly discard this
+step. A shallow tetrahedron entrance has the converse failure. Measured
+from near, the true entry at 0.0078125 m is followed by a native exit at
+1.0765625 m and a reentry at 1.1078125 m. The exit blocks that reentry
+even though both faces share one source.
+
+Pixels without a qualifying native
+fragment retain their true exterior, including subvoxel details. The renderer never
+extends an edge, caps a hole or advances a time sample.
+
+### Native detail outside the collision window
+
+The [page builder](../@render/src/voxel-render/fn/PrepareFlightPages.cpp)
+packs up to eight 4 m display tiles into one 8 m cube with its own local
+origin. Negative indices use floor division. Each cube can hold at most
+64³ distinct exposed cells. Each cell has one material. Its slot stores
+two optical RGBA32F texels and a separate word for physical provenance.
+The words grow backwards from the last atlas channel. A slot may be shared
+only if both optics and provenance agree. A positive provenance word
+identifies one point plus one. Zero marks an unproven layer. A negative
+word addresses a length and a sorted list of zero-based point indices
+behind the provenance words. Only cells with a verified local connection
+need these extra channels. The scheduler accounts for them before
+rounding a page to the next row. With `C = 9 × slots + extra channels`,
+a nonempty page uses 4096 bytes if `C ≤ 1024` (256 RGBA32F texels) or
+`8192 × ceil(C / 2048)` bytes otherwise (512 texels per row). The
+maximum height is 2048 rows. The upload uses actual slot and list
+counts and rejects payloads above the admitted bound.
+
+The [admission bound](../@engine/src/terrain-surface/fn/SurfacePage.hpp)
+sums the conservative number of slots across all tiles before choosing
+the entire page's stride. At most 2048 slots allow a four-byte face with
+three unsigned six-bit voxel offsets, a three-bit face ordinal and an
+eleven-bit slot, in that order from the least significant bit. Larger
+bounds use the full sixteen-byte representation. A tile sharing a single
+exposure must also share one geometric owner to count as a single slot.
+[FlightPacking](../@app/test/flight-terrain/FlightPacking.cpp) verifies
+the same drawn pixels after explicit expansion, including native
+exclusions. At six faces per source with identical optical inputs and
+distinct owners, 2048 slots cost 122,880 bytes and 2049 cost 278,624 bytes.
+The stream can omit unavailable tiles. Coverage still comes from the
+same committed exterior.
+
+An exposed cell belongs exclusively to the completed native window when
+its index falls inside one of the window's half-open boxes. This exclusion
+works through the middle of a tile. The same source, ready geometry and
+collision snapshot are required for the window. Display tiles supply no
+additional collision data. Cache hits still pass the entire window to
+the page builder, since a page can arrive after the window.
+
+A camera change may retain the same tile identities, exclusions and native
+geometry. A new source revision has to bind its own S04 column, including on
+a motionless eye and unchanged exposure mask. A page may reuse its appearance
+when all tile boxes and immutable geometries, the exclusions and every
+exposed point's S04 purpose, temperature, volume, component identifiers
+and phase volumes agree. Otherwise repack and retain the uploaded payload
+only if the page origin, ordered face instances, atlas dimensions and
+texels are equal. A different run identity
+discards the previous preparation. The device keeps strong references to
+prepared payloads while they are selected. These payloads contain the
+actual draw data and no reference to a planetary snapshot.
+
+### Directional response of unresolved steps
+
+A planar patch of area `A` and outward unit vector `n` projects area
+`A × |nᵢ|` onto the lattice plane perpendicular to axis `i`. For an
+isolated monotone staircase this counts the area of its axis-aligned
+risers or treads, up to cells intersecting the patch boundary. The
+projected area for viewing direction `v` has another factor `|vᵢ|`.
+Use the signs of `nᵢ` for the outward face normals. Retain the orientations
+facing the observed side of the interface, including rays leaving matter
+when the eye is inside. For each contributing orientation, sum reflection
+and emission and apply the same display transform as for a resolved
+voxel up to its linear display value. Average these values using normalized
+projected weights, then apply sRGB encoding once to the result. This is a display
+filter. It does not change S04 emission or the light arriving at any face.
+Averaging reflected radiance before the nonlinear display transform
+would brighten the unlit portion of the footprint. The true S01
+triangles still supply coverage and depth.
+
+This approximation estimates the orientation mix of an unresolved
+surface. It assumes equal visible fractions among the contributing
+orientations. It does not resolve mutual occlusion between subpixel
+steps, finite boundary-cell counts or mixed materials within a single
+native cell. At a grazing silhouette these approximations can dominate.
+The resolved pass retains each actual face normal and one material per
+voxel. The inclined-plane control compares the area average of RGB8
+over the same central 16 × 16 voxel patch. A second draw with reflection
+disabled isolates coverage and emission from this directional response.
+
+### Spatial sampling of distant matter
+
+The [coverage planner](../@render/src/flight-coverage/fn/PlanFlightCoverage.hpp)
+selects rectangles in the drawable. Each must have complete exterior
+overlap and exclude native geometry. A page box overlapping a crop requires
+checking the actual faces inside that page. Unresolved intersections keep
+the full-resolution draw. The footprint of the last submitted image can
+request a fresh evaluation when matter moves. Preparing a target that is
+never submitted, even at a different resolution, leaves that footprint
+unchanged. A submitted map discards a pending flight proposal while retaining
+the last flight footprint. Only matching projection and run identity with
+nondecreasing revision can reuse that spatial support. Only view and tile
+metadata survive. No previous color, depth or matter
+participates in that evaluation. Areas without a complete plan keep
+the current full-resolution draw.
+
+Before drawing the exterior, copy the existing sky pixels under these
+rectangles. Replay every overlapping buffer in the original order with
+the same depth coefficients, geometry, illumination and camera. Only
+the horizontal and vertical clip coordinates are remapped to the crop.
+Each drawable pixel receives four regularly spaced samples per axis at
+offsets 1/8, 3/8, 5/8 and 7/8. Reversed D32 orders all samples, including
+occluding matter. Store linear display light and a covered flag per
+sample. [ResolveFlightCoverage](../@render/shader/voxel-render/ResolveFlightCoverage.frag.slang)
+uses the original sky pixel decoded to linear light for uncovered samples
+and encodes the average once. This refines S01 terrain only. The sky retains
+its original sampling resolution, and collision queries still use the
+camera's centre ray.
+
+At 512 × 512 samples, RGBA16F and D32 use 3,145,728 bytes. A 128 × 128
+four-channel background copy adds 65,536 bytes. Count all 3,211,264 bytes
+against the 256 MiB budget while rectangles are active and release them
+when none are active. A budget shortfall leaves the complete base draw.
+
+### Flight image checks
+
+Build the separate GPU runner with
+`mise -C @app exec -- xmake build -j 3 derivean-gpu-tests` and run
+`.out/app/derivean-gpu-tests --only flight-terrain`. Images are written to
+`.out/app/voxel-terrain/`. The suite uses the production pass on a render
+target and reads the RGB24 result after submission.
+
+* The pole control splits the native window through two separated layers.
+  Compare all pixels against the standalone native draw, change the working
+  origin and test the open passage. Two layers 0.25 m apart at 8192 m test
+  reversed depth with the draw order reversed and no incident light.
+* On the seeded planet, compare five columns of the orbit and horizon
+  against S01 rays. Bisect each edge 26 times. With pixel-centre coverage
+  a single projected edge rounds by at most half a pixel. The extra 0.01
+  pixel in the test covers raster subpixel rounding and ray bisection.
+  Refined edges use the read-back fraction of occupied RGBA16F samples
+  instead of counting every partially covered pixel as a whole. The
+  metre error is transverse at the crossing depth. The standoff control
+  also checks S01 along the viewing direction.
+* On a certified inclined plane, compare the native and compact paths at
+  one, two and four pixels per 0.125 m edge on approach and return. Test
+  partial and total exclusion by the collision window. A separate thermal
+  change keeps the same camera and exposed cells.
+* At seed 42, refinement 1, step 5 of 16, enter at the equator and
+  longitude zero with daylight disabled. Sample every 40th pixel starting
+  at (20, 20) in the 2880 × 1448 flight viewport. Compare the selected
+  Jolt contact with the recovered D32 distance at entry, after 0.125 s
+  forward, looking level and looking down. Check a displaced step with
+  two contributors against the unobscured S01 color.
+* In [FlightPageVisibility](../@app/test/flight-terrain/FlightPageVisibility.cpp)
+  compare a page in front of a Jolt contact with the same view without that
+  page. Check a silhouette and a sloped face with an S01 hit. Both page
+  formats must produce identical images and identical D32 samples. Compare
+  depths with standalone native windows at each wall. For an oblique ray,
+  place the D32 hit on the exact voxel plane along its normal and reproject.
+  Require the shift to be below 1/256 pixel. This supplements exact depth
+  equality with one raster subpixel at eight fractional bits as the test
+  tolerance, without assuming that every backend uses the same fixed point.
+* Resize the same publication from 1440 × 900 to 3456 × 2234 and
+  3456 × 2168. Check the charge, depth set, page reuse and a turn without
+  a resize. Reject the third attachment during the return. Require exact
+  RGB recovery. Check admission at 6144 × 3840 and 7680 × 4320 without
+  allocating the rejected attachments. Upload the selected buffers and
+  compare their windowed draw with the full exterior. In a separate
+  desktop check reject a repeated region
+  and require the prior capture, frame number and selection to survive.
+* The moving controls provide successive committed inputs outside the game.
+  Replay all 33 samples at the original resolution before drawing the
+  reference at twice the viewport dimensions with the same physical
+  geometry. This keeps reference resizes out of the measured sequence.
+  Replay the returned geometry with the same preceding displacement, and
+  separately restore a stationary view. Each matching footprint requires
+  exact RGB equality. Between different histories a departed crop can
+  replace one center sample with a 4 × 4 mean. For each changed channel the
+  [return check](../@app/test/flight-terrain/FlightCoverageHistory.cpp)
+  requires full area coverage and independently evaluates the incident
+  light and emission at the center and each of the 16 S01 intersections.
+  In the fixture's linear [0.5, 1] range, adjacent binary16 values differ
+  by 2⁻¹¹. Directed rounding can shift the mean by at most that amount.
+  Encode both ends of this interval before applying the RGB8 quantizer.
+  At (217, 167), for example, the center maps to 229.51684 and the area
+  reference maps to 229.51353. A Metal mean of 0.78720093 maps to
+  229.47276, on the other side of the nearest-code boundary. A separate analytic edge projection checks the front
+  location, direction and displacement per committed sample. Readback time
+  includes target allocation, submission, synchronization and download.
+  CPU recording time is the interval spent inside the production draw.
+  Neither number measures isolated GPU execution or swapchain presentation.
+  The 64-body transfer control starts with an empty terrain cache on an
+  initialized device. It separates a repeat, movement of one body and
+  movement of all bodies.
+
+An explicit `--only flight-terrain-profile` runs the asynchronous terrain
+stream and production passes on the same planet (seed 42, refinement 1,
+step 0 of 8). Start at the first exterior triangle's centroid, 1.5 m along
+its outward normal, looking level. Travel along its first edge by offsets
+0, 0.125, 4, 8, 4 and 0 m, repeating the path once. Look straight down
+from 448 m with the projected focal length at 1×, 2× and 1×, then rise to
+16,000 km. Repeat with a fresh stream at 3456 × 2168 after 1440 × 900.
+The target includes a 17-column and 9-row guard beyond the viewport.
+Each new publication is packed and submitted when observed. First and
+settled times include the readback and worker wait. Packing and recording
+are cumulative across observed publications for that pose. The paused
+repeat must match every channel with zero upload. Report the resident
+terrain payload, the charge including deferred releases and the number
+of retirement waits separately. Device and process memory require
+independent measurements.

@@ -1,4 +1,7 @@
 #include "ui/PlanetDesktopTests.hpp"
+#include "flight/CheckFlightDesktop.hpp"
+#include "terrain-stream/CheckFlightPublication.hpp"
+#include "terrain-stream/CheckFlightSubmission.hpp"
 #include "ui/LocalTerrainDesktopTests.hpp"
 #include "ui/NeighborhoodDesktopTests.hpp"
 #include "ui/PlanetSetupTests.hpp"
@@ -211,6 +214,8 @@ void checkTime(const Player& player) {
 
 bool verifyPlanetDesktop(render::device::GraphicsDevice& graphics, const input::DesktopEventQueue& events) {
     try {
+        checkFlightPublication();
+        checkFlightSubmission();
         withDesktopPlayer(graphics, events, checkStorageWithoutPlanet);
         withDesktopPlayer(graphics, events, verifyDesktopZeroAmplitude);
         withDesktopPlayer(graphics, events, verifyPlanetBoundaries);
@@ -219,6 +224,7 @@ bool verifyPlanetDesktop(render::device::GraphicsDevice& graphics, const input::
             checkInputs(player);
             checkSection(player);
             verifyLocalTerrainDesktop(player);
+            checkFlightDesktop(player);
             checkTime(player);
             checkStorageReceipts(player);
             checkQuitAfterSave(player);

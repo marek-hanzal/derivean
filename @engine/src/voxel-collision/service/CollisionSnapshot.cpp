@@ -65,14 +65,16 @@ namespace {
 class NearestBoundary final : public JPH::CollideShapeCollector {
   public:
     NearestBoundary(const JPH::TransformedShape& mesh, std::span<const CollisionFace> faces, world::Vector3Double start,
-                    world::Vector3Double direction, double length)
-        : mesh(mesh), faces(faces), start(start), direction(direction), length(length) {
+                    world::Vector3Double direction, double length, const CollisionSnapshot::RayContactFilter& accepts)
+        : mesh(mesh), faces(faces), start(start), direction(direction), length(length), accepts(accepts) {
     }
 
     void AddHit(const JPH::CollideShapeResult& result) override {
         const auto candidate = readRayContact(faceForHit(mesh, faces, result.mSubShapeID2), start, direction, length);
-        if (candidate && (!contact || std::tie(candidate->distanceMeters, candidate->voxel, candidate->face) <
-                                          std::tie(contact->distanceMeters, contact->voxel, contact->face))) {
+        if (candidate &&
+            (!contact || std::tie(candidate->distanceMeters, candidate->voxel, candidate->face) <
+                             std::tie(contact->distanceMeters, contact->voxel, contact->face)) &&
+            (!accepts || accepts(*candidate))) {
             contact = candidate;
         }
     }
@@ -82,6 +84,7 @@ class NearestBoundary final : public JPH::CollideShapeCollector {
     world::Vector3Double start;
     world::Vector3Double direction;
     double length;
+    const CollisionSnapshot::RayContactFilter& accepts;
     std::optional<CollisionContact> contact;
 };
 
@@ -138,7 +141,7 @@ std::expected<std::shared_ptr<const CollisionSnapshot>, std::string> CollisionSn
 }
 
 CollisionReading CollisionSnapshot::castRay(world::Vector3Double startMeters, world::Vector3Double endMeters,
-                                            CollisionSurface surface) const {
+                                            CollisionSurface surface, const RayContactFilter& accepts) const {
     const auto start = world::subtractVectors(startMeters, state_->originMeters);
     const auto end = world::subtractVectors(endMeters, state_->originMeters);
     if (!withinCoordinateLimit(start, MaximumQueryCoordinateMeters) ||
@@ -165,7 +168,7 @@ CollisionReading CollisionSnapshot::castRay(world::Vector3Double startMeters, wo
         JPH::CollideShapeSettings settings;
         settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
         settings.mActiveEdgeMode = JPH::EActiveEdgeMode::CollideWithAll;
-        NearestBoundary nearest(mesh, state_->meshes.faces, startMeters, direction, length);
+        NearestBoundary nearest(mesh, state_->meshes.faces, startMeters, direction, length, accepts);
         mesh.CollideShape(&probe, JPH::Vec3::sReplicate(1.0f), transform, settings, JPH::RVec3::sZero(), nearest);
         if (nearest.contact) {
             return {CollisionStatus::hit, nearest.contact};

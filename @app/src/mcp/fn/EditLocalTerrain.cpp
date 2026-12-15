@@ -1,9 +1,40 @@
 #include "mcp/fn/LocalTerrainTools.hpp"
+#include <algorithm>
+#include <cmath>
 
 namespace derivean::application {
 PlanetControl::Result editLocalTerrain(PlanetControl& planet, bool headless, const nlohmann::json& arguments) {
     if (planet.mapActive()) {
         return std::unexpected("Close the map before changing local terrain.");
+    }
+    if (arguments.contains("flight")) {
+        if (arguments.at("flight").get<bool>()) {
+            return planet.enterFlight();
+        }
+        if (planet.flightActive()) {
+            planet.leaveLocalTerrain();
+        }
+        return {};
+    }
+    if (const auto look = arguments.find("lookRadians"); look != arguments.end()) {
+        return planet.moveFlight({.turnRightRadians = look->at(0), .lookUpRadians = look->at(1)});
+    }
+    if (arguments.contains("speedDoublings")) {
+        return planet.moveFlight({.speedDoublings = arguments.at("speedDoublings")});
+    }
+    if (const auto travel = arguments.find("flySeconds"); travel != arguments.end()) {
+        const double forward = travel->at(0);
+        const double right = travel->at(1);
+        const double outward = travel->at(2);
+        // Equal signed times use the same normalized diagonal as simultaneously held keys.
+        const double elapsed = std::max({std::abs(forward), std::abs(right), std::abs(outward)});
+        if (!(elapsed > 0)) {
+            return std::unexpected("Provide a nonzero flight duration.");
+        }
+        return planet.moveFlight({.forward = forward / elapsed,
+                                  .right = right / elapsed,
+                                  .outward = outward / elapsed,
+                                  .elapsedSeconds = elapsed});
     }
     if (arguments.contains("enabled")) {
         if (arguments.at("enabled").get<bool>()) {
