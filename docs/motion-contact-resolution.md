@@ -12,13 +12,41 @@ The initial rate is 1 m/s. A translation-only projection gave 0.33333333
 m/s in the gas case. The common tilt preserves the edge gradient while
 the retained mean normal mode can still translate the section.
 
-| Material | Duration | First (m/s) | Second (m/s) |
+| Material | Duration | First (m/s) | Second |
 | --- | ---: | ---: | ---: |
-| Gas | 2⁻¹⁹ s | 1.00000000004 | 1.00000000003 |
-| Mixture | 1 µs / 64 | 1.068885 | 1.085739 |
-| Mixture | 1 µs / 128 | 1.036871 | 1.048688 |
-| Mixture | 1 µs / 256 | 1.012280 | 1.016557 |
-| Mixture | 1 µs / 1024 | 1.000819 | 1.000662 |
+| Gas | 2⁻¹⁹ s | 1.00000000004 | 0.99999999999 m/s |
+| Mixture | 1 µs / 64 | 1.068885 | Refused at 3.907715 ns |
+| Mixture | 1 µs / 128 | 1.036871 | Refused at 1.953125 ns |
+| Mixture | 1 µs / 256 | 1.012280 | Refused at 0.976563 ns |
+| Mixture | 1 µs / 512 | 1.003248 | Refused at 0.488281 ns |
+| Mixture | 1 µs / 1024 | 1.000819 | Refused at 0.122071 ns |
+
+At `38f03df3` the second S04 request with slip reached pressure work
+resolution in both owner orders. Times are offsets inside the private
+attempt. There was no accepted second interval. With zero slip all five
+durations completed twice in both orders.
+
+### Checking the initial trace
+
+For the mixture at 1 µs / 256, take the accepted first state and inspect
+the difference of the Y velocities on lower edge 0–1. Its value is
+0.49070846484 m/s. The two owners' summed Y reconstruction bound is
+9.31×10⁻¹⁴ m/s. The full and half trials cannot represent the rotating
+support. At one quarter of this duration, changing only
+[SlidingTurn](../@simulation/src/motion-contact/fn/SlidingTurn.cpp) to
+the parent of `191f88d5` made a ruled section set that initial difference
+to zero. It still did so after five further halvings. The resulting
+completed interval therefore lost resolved motion.
+
+With the [three-component check](motion-contact-turning.md#choosing-the-section)
+that section fails. The transported reaction preserves the input trace.
+For trials of 1 µs divided by 1024, 2048 and 4096 the absolute differences
+between the initial and mean Y velocity jumps were 0.06134, 0.03067 and
+0.01533 m/s. The corresponding position errors relative to initial
+uniform motion decrease by a factor of four per halving. The first
+short trial passed. A later pressure work rejection limits continuation.
+
+### Combined rotation
 
 Add `(−y,x,0)/1024` m/s to the axial field and repeat with the opposite
 spin. The initial Y velocity difference on edge 0–1 is now ±1/1024 m/s.
@@ -28,6 +56,58 @@ Both owner orders completed two steps for the gas at 2⁻²¹, 2⁻²² and
 2⁻²³ s and for S04 at 2⁻²⁸, 2⁻²⁹ and 2⁻³⁰ s. For diagonal slip the
 [separate storage test](../@simulation/test/motion-reference-layers/RotatingContact.cpp)
 checks the gas energy resolution at 2⁻²³ s.
+
+### Horizontal samples and translation
+
+For a gas step of 2⁻²¹ s or a mixture step of 2⁻²⁸ s, use the positive
+spin above. First shear the original points by `z ← z − r h y` in SI
+units with tilt rate 1 s⁻¹, taking `r=0, ½, 1`. Evaluate the velocities
+in these sheared local coordinates. Translate both bodies by the same Y
+distance and set `maximumSubsteps=1`. The plane is horizontal at the
+start, halfway or end, respectively. All samples were finite. With
+translations of 0 and 10 m all twelve cases completed with three exact
+end support vertices. With a 10⁶ m translation the placement increment
+remained 8.882×10⁻¹⁶ m. All six trials were refused by the continuous
+check between samples. A bounded local increment alone cannot guarantee
+representable contact at a distant origin.
+
+See also the [translated diagonal control](motion-layers.md#common-rotation-during-slip).
+For equal X and Y slip components the 10 m X translation retained three
+support vertices. The [nested grid alignment](motion-contact-turning.md#choosing-the-section)
+does not ensure exact contact for every dyadic axis. For instance, for
+angular velocity (1, ½, 0) rad/s and slip ±(2, 1, 0) m/s on the original
+unit pair, the same gas and mixture durations both gave an unrepresentable
+support on the first attempt at Y offsets 0 and 10 m.
+
+## Unilateral release
+
+Use the 1 kg, 1 J unit gas pair. Choose `h=2⁻¹², 2⁻¹⁶, 2⁻¹⁹` s. Before
+translating the upper body set its apex to `(a,a,1)` m. With all inputs
+in SI units, use the following two geometries and initial velocities.
+
+* For diagonal slip set `a=5/8`, shift the upper body in X and Y by
+  `3/8−h/4` each and use `(±2+z, ±2−z, y−x)`.
+* For spin set `a=9/16`, shift the upper body in X only by `7/8−h/4`
+  and use `(±2−y/1024, −z+x/1024, y)`.
+
+Use the upper sign on the upper body, evaluate after the shift and add
+`8z` to the lower Z velocity. At 2⁻¹² s each projected overlap had
+three vertices at both times. The least free opening rates at the end
+were 7.27×10⁻⁶ and 4.33×10⁻⁶ m/s, respectively. Before `467d2bbe` both
+were classified as missing support. With [unilateral release](motion-contact-sliding.md#position-and-impulse)
+each of the twelve trials including reversed owner order completed in
+one step. Both pressure impulses were exactly zero. The swept trajectories
+had no internal collision. The absolute residuals stayed below
+1.65×10⁻¹⁵ J and 1.95×10⁻¹⁶ kg m²/s.
+
+Remove the `8z` term for the diagonal case at 2⁻¹² s. The preliminary
+lower pressure impulse is −2.11×10⁻⁸ N s. Release clears that impulse
+and restores the free motion. This time the free chord closes immediately
+and the sweep rejects it. Separately, moving the second side away along
+the normal at 1 m/s in just one projected sample removes support. Either
+a missing midpoint or a missing endpoint leaves no impulse solution.
+
+## Shifted faces
 
 Shift the upper body by 0.2 m in X. For the [two asymmetric velocity
 fields](motion-layers.md#drift-at-asymmetric-contacts) compare actual Y
@@ -47,8 +127,8 @@ change of −0.54618 m/s on that edge at 20 ns.
 Independently reverse the slip, rotation and order of bodies. All 32
 first steps completed. Exchanging owners left the reported readings
 unchanged. The largest absolute angular residual was 2.98×10⁻¹² kg m²/s
-or less. Running the endpoint, rotating, sliding and triangular fixtures
-together took 2.36 s with a peak footprint of 3.34 MB, excluding build.
+or less. At `84836f16` the endpoint, rotating, sliding and triangular
+fixtures together took 2.36 s with a peak footprint of 3.34 MB, excluding build.
 
 ## Continued oblique slip
 
