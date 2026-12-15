@@ -13,7 +13,8 @@ struct Observation {
 
 [[nodiscard]] Observation observeFunctional(const world::MaterialFields& fields, std::size_t point,
                                             const std::array<double, 4>& coefficients);
-[[nodiscard]] Observation observe(const world::MatterView& matter);
+[[nodiscard]] Observation observe(const world::MatterView& matter, Vector3Double position);
+[[nodiscard]] Observation observeOpposite(const world::MatterView& matter);
 [[nodiscard]] Vector3Double pressureForceNewtons(
     const Observation& observation, std::span<const simulation::thermodynamics::ThermodynamicState> states);
 } // namespace derivean::engine::test::motionReference

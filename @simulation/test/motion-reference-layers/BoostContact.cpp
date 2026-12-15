@@ -2,8 +2,14 @@
 #include "material-geometry/fn/ScaledInteger.hpp"
 #include "matter-section/fn/ExactPlaneGeometry.hpp"
 #include "motion-contact/fn/ContactLoad.hpp"
+#include "motion-reference/ReferenceGas.hpp"
 #include "moving-contact/fn/SweptContact.hpp"
+#include "planet-motion/fn/AdvanceMotion.hpp"
+#include "planet-motion/fn/MotionVelocities.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
 #include <algorithm>
+#include <span>
+#include <vector>
 
 namespace derivean::simulation::test::motionReference::layers {
 namespace {
@@ -148,6 +154,70 @@ void checkCornerPair(double shiftX, double shiftY, bool resolvedAsPair) {
     compare(exchanged->unitNormalFromFirst, world::scaleVector(pair->unitNormalFromFirst, -1), 0,
             label + " supporting normal with exchanged owners");
 }
+
+world::MatterView incidentPair(double originMeters, double driftMetersPerSecond, double shiftMeters,
+                               double massKilograms, double energyJoules,
+                               const std::vector<world::ComponentMass>& composition) {
+    std::vector<world::MaterialPointInput> owners;
+    for (double side : {-1., 1.}) {
+        const double height = 1.5 + side * shiftMeters;
+        const world::MaterialVolume extent{{{{originMeters, originMeters, height},
+                                             {originMeters + 1, originMeters, height},
+                                             {originMeters, originMeters + 1, height},
+                                             {originMeters, originMeters, height + side}}}};
+        const auto momentum =
+            world::scaleVector({driftMetersPerSecond, driftMetersPerSecond, -2 * side}, massKilograms);
+        owners.push_back({extent, composition, energyJoules, momentum});
+    }
+    return checked(world::makeMatterView(owners, 474, {{{-1, -1, 0}, {15, 3, 3}}, 2, 200}), "store incident pair");
+}
+
+void checkFrame(double seconds, double massKilograms, double energyJoules, double pressurePascals,
+                const std::vector<world::ComponentMass>& composition, motion::MaterialProvider material,
+                std::span<const std::pair<double, double>> frames, double speedScale) {
+    // At corner zero the uniform tetrahedron's pressure acceleration is 20 p / (6 m) for unit legs.
+    const double shiftMeters = 2 * seconds + (10 * pressurePascals / (6 * massKilograms)) * seconds * seconds;
+    const auto advance = [&](double offset, double drift, const std::string& label) {
+        auto initial = incidentPair(offset, drift, shiftMeters, massKilograms, energyJoules, composition);
+        const auto first = checked(motion::advanceMotion(initial, 475, seconds, material), label);
+        checkContactBalance(initial, first, seconds);
+        const auto second = checked(motion::advanceMotion(first.matter, 476, seconds, material), label);
+        checkContactBalance(first.matter, second, seconds);
+        // A rounded endpoint may put the first impulse on either side of the interval boundary.
+        const auto impulse = world::addVectors(first.report.work.at(0).pressureImpulseKilogramMetersPerSecond,
+                                               second.report.work.at(0).pressureImpulseKilogramMetersPerSecond);
+        require(impulse.coordinateZ < 0, label + " missing downward impulse");
+        return std::pair{second.matter, impulse};
+    };
+    const auto [reference, impulse] = advance(0, 0, "stationary frame");
+    const auto& original = *reference->fields;
+    const auto velocities = checked(motion::motionVelocities(original), "reference frame velocities");
+    const double speedTolerance = rounding * speedScale;
+    compare(velocities.at(0)[1].coordinateZ, velocities.at(0)[2].coordinateZ, speedTolerance,
+            "symmetric closing edge after rebound (m/s)");
+    for (const auto& [offset, drift] : frames) {
+        const auto label = std::format("mass {} kg, XY offset {} m, drift {} m/s", massKilograms, offset, drift);
+        const auto [moving, shiftedImpulse] = advance(offset, drift, label);
+        compare(shiftedImpulse, impulse, speedTolerance * massKilograms, label + " total pressure impulse (N s)");
+        const auto& fields = *moving->fields;
+        const auto shifted = checked(motion::motionVelocities(fields), label);
+        const double translation = offset + 2 * drift * seconds;
+        for (std::size_t owner = 0; owner < 2; ++owner) {
+            compare(fields.internalEnergyJoules.at(owner), original.internalEnergyJoules.at(owner),
+                    rounding * energyJoules, label + " internal energy (J)");
+            for (std::size_t corner = 0; corner < 4; ++corner) {
+                const auto site = std::format("{} owner {} corner {}", label, owner, corner);
+                const auto position = original.extents.at(owner).cornersMeters[corner];
+                compare(fields.extents.at(owner).cornersMeters[corner],
+                        world::addVectors(position, {translation, translation, 0}), rounding * 4,
+                        site + " position (m)");
+                compare(shifted.at(owner)[corner], world::addVectors(velocities.at(owner)[corner], {drift, drift, 0}),
+                        speedTolerance, site + " velocity (m/s)");
+            }
+        }
+    }
+}
+
 } // namespace
 
 void checkBoostContact() {
@@ -165,5 +235,14 @@ void checkBoostContact() {
             checkCornerPair(signX * 0x1.8p-52, signY * 0x1.8p-52, false);
         }
     }
+    constexpr std::array gasFrames{std::pair{2., 0.}};
+    checkFrame(1. / 8192, 1, 1, 4, {{0, 1}}, recoverReferenceGas, gasFrames, 8);
+    // Fixed S04 regression inputs preserve the low bits of the pressure-dependent collision.
+    constexpr double massKilograms = 722.96618139221391;
+    constexpr std::array<std::pair<double, double>, 4> hotFrames{{{0, 2}, {0, 64}, {0, 128}, {2, 0}}};
+    checkFrame(1.e-6, massKilograms, 2127681698.9937918, 27.246e9,
+               {{thermodynamics::ironComponent, 0.3 * massKilograms},
+                {thermodynamics::forsteriteComponent, 0.7 * massKilograms}},
+               motion::recoverMotionMaterial, hotFrames, 512);
 }
 } // namespace derivean::simulation::test::motionReference::layers

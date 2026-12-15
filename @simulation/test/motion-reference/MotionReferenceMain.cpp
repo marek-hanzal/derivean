@@ -3,6 +3,7 @@
 #include "motion-reference/MotionLayers.hpp"
 #include "motion-reference/SphereTrajectory.hpp"
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <exception>
 #include <limits>
@@ -33,18 +34,24 @@ void checkExactSolution(double multiplier) {
 
 void compareSphereRuns(double multiplier) {
     constexpr unsigned intervals = 28;
-    constexpr double coarseLimitSeconds = 150;
+    std::array<double, intervals> limitsSeconds{};
+    limitsSeconds.fill(intervalSeconds);
     const SphereInventory inventory{0, 2, multiplier, {}};
-    const auto original = followSphere(inventory, coarseLimitSeconds, intervals);
+    const auto original = followSphere(inventory, limitsSeconds);
     checkSphere(original, inventory);
-    const double refinedLimitSeconds = std::min(30.0, longestSubstepSeconds(original) / 2);
-    const auto refined = followSphere(inventory, refinedLimitSeconds, intervals);
+    // Each report covers the interval ending at this observation. Sample zero is the initial state.
+    std::array<double, intervals> refinedLimitsSeconds{};
+    for (std::size_t interval = 0; interval < intervals; ++interval) {
+        const auto& accepted = original.at(interval + 1).state.report;
+        refinedLimitsSeconds[interval] = std::min(30.0, 0.5 * accepted.shortestSubstepSeconds);
+    }
+    const auto refined = followSphere(inventory, refinedLimitsSeconds);
     checkSphere(refined, inventory);
     compareTrajectories(original, refined, false);
     compareSphereMeshes(multiplier);
     auto translated = inventory;
     translated.velocityMetersPerSecond = {128, -96, 64};
-    const auto moving = followSphere(translated, coarseLimitSeconds, intervals);
+    const auto moving = followSphere(translated, limitsSeconds);
     checkSphere(moving, translated);
     compareTrajectories(original, moving, true);
 }
