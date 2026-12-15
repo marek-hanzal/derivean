@@ -185,10 +185,35 @@ void sequence(GraphicsDevice& graphics, bool wave) {
             "flight motion exceeded the reference or reuse budget");
 }
 
+void checkDeparture(GraphicsDevice& graphics) {
+    const auto occupied = checked(buildCoverage(bodies(-1792, false, true, 1)));
+    const auto empty = checked(buildCoverage(bodies(-1792, false, false, 2)));
+    const auto initial = prepare(occupied);
+    const auto next = prepare(empty);
+    const auto first = side(occupied, {});
+    const auto second = side(empty, {});
+    const auto& resources = graphics.voxelTerrainResources().flight();
+    static_cast<void>(renderImage(graphics, first, *initial));
+    const auto reference = renderImage(graphics, second, *next);
+    const auto departed = resources.coverage().plan.departedTiles;
+    require(!departed.empty(), "missing source footprint in a direct transition");
+    static_cast<void>(renderImage(graphics, first, *initial));
+    auto resized = second;
+    resized.viewport.widthPixels += 128;
+    require(render::prepareFlightDraw(graphics, 672, 348, resized, *next), "could not prepare an abandoned resize");
+    // No submission for this preparation. The next frame must use the last visible footprint.
+    const auto recovered = renderImage(graphics, second, *next);
+    const auto& after = resources.coverage().plan.departedTiles;
+    std::printf("[flight-terrain] interrupted coverage | %zu departed, %zu after unsubmitted resize\n", departed.size(),
+                after.size());
+    require(after == departed, "an unsubmitted resize replaced the last visible footprint");
+    requireSameImage(reference, recovered);
+}
 } // namespace
 
 void checkMotion(GraphicsDevice& graphics) {
     sequence(graphics, false);
     sequence(graphics, true);
+    checkDeparture(graphics);
 }
 } // namespace derivean::application::test::flightTerrain

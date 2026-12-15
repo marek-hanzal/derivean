@@ -1,5 +1,7 @@
 #include "flight-terrain/FlightControls.hpp"
 #include "voxel-render/constant/FlightBudget.hpp"
+#include "voxel-render/fn/DrawFlightVoxels.hpp"
+#include "voxel-render/fn/VoxelFaceStorage.hpp"
 #include "voxel-stream/schema/Frame.hpp"
 #include <cstdio>
 
@@ -59,6 +61,23 @@ void checkFlightResize(GraphicsDevice& graphics) {
     require(resources.transfer().waitedForRetirement &&
                 resources.transfer().chargedBytes == resources.transfer().residentBytes,
             "recovery omitted the failed allocation from pending work");
+    const auto prior = resources.transfer().chargedBytes;
+    const auto localBytes =
+        render::faceStorage(*terrain->native).size() + terrain->native->materialTexels.size() * sizeof(float);
+    const auto standalone = [&] {
+        return readGpuImage(graphics, 1440, 900, {0, 0, 0, 1}, [&](auto* commands, auto* image) {
+            return render::drawFlightVoxels(graphics, commands, image, 1440, 900, view, terrain->native, light);
+        });
+    };
+    const auto local = standalone();
+    requireSameImage(local, standalone());
+    requireSameImage(original, renderImage(graphics, view, *terrain));
+    const auto& transfer = resources.transfer();
+    const auto expected = prior + localBytes + transfer.residentBytes;
+    std::printf("[flight-terrain] same-size local to flight | local %zu, charged %zu expected %zu wait %d\n",
+                localBytes, transfer.chargedBytes, expected, transfer.waitedForRetirement);
+    require(!transfer.waitedForRetirement && transfer.chargedBytes == expected && expected <= render::flightBudgetBytes,
+            "an unchanged local payload was omitted or double charged on entering flight");
     std::printf(
         "[flight-terrain] resize | same-size turn no wait, rejected third attachment, 1440x900 recovery identical\n");
 }
