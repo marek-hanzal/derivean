@@ -6,7 +6,7 @@ namespace derivean::render::flightCoverage {
 struct ProjectedRegion {
     std::size_t index;
     engine::camera::FlightViewport bounds;
-    std::size_t first = 0;
+    // Zero blocks only the overlapping crops when source inspection runs out.
     std::size_t count = 0;
 };
 } // namespace derivean::render::flightCoverage

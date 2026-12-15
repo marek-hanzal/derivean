@@ -1,22 +1,17 @@
 #include "flight-coverage/fn/ProjectCoverage.hpp"
-#include "material-geometry/fn/BoxBounds.hpp"
-#include "terrain-detail/constant/CoverageBudget.hpp"
-#include "terrain-detail/schema/Region.hpp"
-#include "voxel-render/fn/ClipFlightRegion.hpp"
-#include "voxel-render/fn/FlightPass.hpp"
+#include "camera/fn/FlightProjection.hpp"
+#include "terrain-detail/schema/Triangle.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
 
 namespace derivean::render::flightCoverage {
 namespace {
-using Viewport = engine::camera::FlightViewport;
 using Components = std::array<float, 4>;
 using Position = std::array<double, 3>;
 
 // Enclose binary32 anchor and corner narrowing, lattice remainder, addition and
-// three-term shader dot product. Sum absolute operands before cancellation. The
-// native edge allowance covers the half-edge lattice shift (ProjectFlightVoxel).
+// three-term shader dot product. Sum absolute operands before cancellation.
 constexpr double roundoff = 32 * std::numeric_limits<float>::epsilon();
 constexpr double rasterGuardPixels = 1;
 
@@ -49,36 +44,6 @@ std::pair<double, double> pixelRange(std::pair<double, double> numerator, std::p
             std::min<double>(extent, std::ceil(last + rasterGuardPixels))};
 }
 
-bool project(const FlightPassCamera& camera, Viewport viewport, const FlightTriangle& triangle,
-             ProjectedTriangle& result) {
-    bool inFront = false;
-    for (std::size_t vertex = 0; vertex < 3; ++vertex) {
-        const auto& corner = triangle.cornersMeters[vertex];
-        const Position position{corner[0], corner[1], corner[2]};
-        const auto [minimumDepth, maximumDepth] = projectedInterval(camera.forward, camera, position, position);
-        if (!std::isfinite(minimumDepth) || !std::isfinite(maximumDepth)) {
-            return false;
-        }
-        inFront |= maximumDepth > 0;
-        if (minimumDepth <= 0) {
-            result.crossesEye = true;
-            continue;
-        }
-        const auto component = [&](const Components& axis, double extent) {
-            const auto [lower, upper] = projectedInterval(axis, camera, position, position);
-            const double center = (lower + upper) / (minimumDepth + maximumDepth);
-            const double error =
-                ((upper - lower) + std::abs(center) * (maximumDepth - minimumDepth)) / (2 * minimumDepth);
-            result.paddingPixels = std::max(result.paddingPixels, rasterGuardPixels + 0.5 * extent * error);
-            return 0.5 * extent * center;
-        };
-        result.horizontal[vertex] =
-            viewport.widthPixels * 0.5 + component(camera.horizontalAndDepthSlope, viewport.widthPixels);
-        result.vertical[vertex] =
-            viewport.heightPixels * 0.5 - component(camera.verticalAndDepthOffset, viewport.heightPixels);
-    }
-    return inFront;
-}
 } // namespace
 
 std::optional<Viewport> projectBox(const Viewport& viewport, const FlightPassCamera& camera, world::SpaceBox relative) {
@@ -101,62 +66,94 @@ std::optional<Viewport> projectBox(const Viewport& viewport, const FlightPassCam
                     static_cast<std::uint32_t>(right - left), static_cast<std::uint32_t>(last - first)};
 }
 
-std::expected<void, std::string> projectCoverage(CoverageGrid& grid, const FlightTerrain& terrain,
-                                                 std::vector<ProjectedRegion>& regions,
-                                                 std::vector<ProjectedTriangle>& triangles) {
-    auto& plan = grid.plan;
-    const auto& view = plan.view;
-    for (std::size_t index = 0; index < terrain.regions.size(); ++index) {
-        const auto& region = terrain.regions[index];
-        if (!region || !region->source || region->triangles.size() != region->source->triangles.size() ||
-            region->triangles.empty()) {
-            return std::unexpected("Incomplete flight coverage geometry");
-        }
-        const auto& source = *region->source;
-        const auto camera = flightPassCamera(view, source.originMeters);
-        if (!camera) {
-            return std::unexpected("Invalid flight coverage projection");
-        }
-        if (const auto bounds =
-                projectBox(view.viewport, *camera, world::relativeBox(source.bounds, source.originMeters))) {
-            regions.push_back({index, *bounds});
-        }
+void extend(Viewport& area, Viewport crop) {
+    if (!area.widthPixels) {
+        area = crop;
+        return;
     }
-    // Process small footprints first. Keep original order for the actual draw (depth ties).
-    std::ranges::sort(regions, {}, [](const ProjectedRegion& region) {
-        return std::pair{std::uint64_t{region.bounds.widthPixels} * region.bounds.heightPixels, region.index};
-    });
-    for (auto& projected : regions) {
-        const auto& region = *terrain.regions[projected.index];
-        if (region.triangles.size() > grid.budget.maximumSourceTriangles - plan.sourceTriangles) {
-            plan.budgetExceeded = true;
-            plan.unscannedRegions.push_back(projected.index);
-            excludeBounds(grid, projected.bounds);
-            continue;
+    const auto left = std::min(area.leftPixels, crop.leftPixels);
+    const auto top = std::min(area.topPixels, crop.topPixels);
+    area = {left, top, std::max(area.leftPixels + area.widthPixels, crop.leftPixels + crop.widthPixels) - left,
+            std::max(area.topPixels + area.heightPixels, crop.topPixels + crop.heightPixels) - top};
+}
+
+// This only requests extra samples. The GPU clips and depth-tests the original
+// triangles of every overlapping region, including broad occluders.
+void selectCoverage(const engine::terrainDetail::Triangle& triangle, FlightCoveragePlan& plan, Tiles& tiles,
+                    std::size_t limit) {
+    constexpr auto edge = FlightCoverageBudget::tileEdgePixels;
+    const auto& view = plan.view;
+    const auto [left, top, width, height] = view.viewport;
+    std::array<double, 3> horizontal{}, vertical{};
+    for (unsigned corner = 0; corner < 3; ++corner) {
+        const auto position = engine::camera::clipPosition(view, triangle.cornersMeters[corner]);
+        if (!position) {
+            return;
         }
-        plan.sourceTriangles += region.triangles.size();
-        // Exactly the buffer path used by FlightResources::update, including fan expansion.
-        const bool relative = requiresEyeCoordinates(view, *region.source);
-        const auto camera = flightPassCamera(view, relative ? view.eyeMeters : region.source->originMeters);
-        if (!camera) {
-            return std::unexpected("Invalid eye-relative flight coverage projection");
+        horizontal[corner] = (1 + position->coordinateX) * (width * .5);
+        vertical[corner] = (1 - position->coordinateY) * (height * .5);
+    }
+    const auto [first, last] = std::ranges::minmax(horizontal);
+    const auto [upper, lower] = std::ranges::minmax(vertical);
+    const auto span = std::max(last - first, lower - upper);
+    const auto twiceArea = std::abs((horizontal[1] - horizontal[0]) * (vertical[2] - vertical[0]) -
+                                    (horizontal[2] - horizontal[0]) * (vertical[1] - vertical[0]));
+    // Small patches and strips at most a pixel thick can miss every pixel centre.
+    if (!(twiceArea > 0) || (span > 4 && twiceArea > span)) {
+        return;
+    }
+    const auto pixel = [](double value, unsigned extent) {
+        return static_cast<unsigned>(std::clamp(value, 0., double(extent)));
+    };
+    // A one-sample guard covers projection rounding at the crop boundary.
+    constexpr double guard = 1. / FlightCoverageBudget::samplesPerAxis;
+    const auto begin = pixel(std::floor(upper - guard), height), bottom = pixel(std::ceil(lower + guard), height);
+    if (begin >= bottom || first >= width + guard || last < -guard) {
+        return;
+    }
+    const auto columns = (width - 1) / edge + 1;
+    // Restrict a diagonal to the rows it crosses. Extrema in each strip are
+    // corners or edge crossings (Sutherland and Hodgman, docs/credits.md).
+    for (auto row = begin / edge; row <= (bottom - 1) / edge; ++row) {
+        if (plan.tileVisits == limit) {
+            return;
         }
-        const auto clipped = relative ? clipFlightRegion(view, region) : std::vector<FlightTriangle>{};
-        const auto& buffer = relative ? clipped : region.triangles;
-        projected.first = triangles.size();
-        for (const auto& triangle : buffer) {
-            ProjectedTriangle leaf{};
-            leaf.region = projected.index;
-            // FlightInterfaces puts the owning ordinal in the low bits. Clipped
-            // fan triangles preserve that word, including its distinct neighbour.
-            leaf.point = triangle.sourcePair & (engine::terrainDetail::maximumSourcePoints - 1);
-            leaf.drawCount = buffer.size();
-            if (project(*camera, view.viewport, triangle, leaf)) {
-                triangles.push_back(leaf);
+        ++plan.tileVisits;
+        double minimum = last, maximum = first;
+        const auto include = [&](double value) {
+            minimum = std::min(minimum, value);
+            maximum = std::max(maximum, value);
+        };
+        const double low = row * edge - guard, high = (row + 1) * edge + guard;
+        for (unsigned index = 0; index < 3; ++index) {
+            const auto next = (index + 1) % 3;
+            const auto from = vertical[index], to = vertical[next];
+            if (from >= low && from <= high) {
+                include(horizontal[index]);
+            }
+            for (double line : {low, high}) {
+                if ((from < line && to > line) || (from > line && to < line)) {
+                    include(std::lerp(horizontal[index], horizontal[next], (line - from) / (to - from)));
+                }
             }
         }
-        projected.count = triangles.size() - projected.first;
+        const auto start = pixel(std::floor(minimum - guard), width), end = pixel(std::ceil(maximum + guard), width);
+        if (start >= end) {
+            continue;
+        }
+        for (auto column = start / edge; column <= (end - 1) / edge; ++column) {
+            if (plan.tileVisits == limit) {
+                return;
+            }
+            ++plan.tileVisits;
+            auto& tile = tiles[row * columns + column];
+            const auto across = std::max(column * edge, start), down = std::max(row * edge, begin);
+            extend(tile.current, {across, down, std::min((column + 1) * edge, end) - across,
+                                  std::min((row + 1) * edge, bottom) - down});
+            tile.crop = tile.current;
+            tile.small |= span <= 4;
+        }
     }
-    return {};
 }
+
 } // namespace derivean::render::flightCoverage

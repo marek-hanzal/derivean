@@ -1,14 +1,16 @@
 #include "flight-coverage/fn/PlanFlightCoverage.hpp"
-#include "flight-coverage/fn/ClassifySupport.hpp"
+#include "camera/fn/SameFlightPose.hpp"
 #include "flight-coverage/fn/ProjectCoverage.hpp"
-#include "flight-coverage/fn/TileSupport.hpp"
-#include "flight-coverage/fn/VisitTiles.hpp"
+#include "flight-coverage/schema/ProjectedRegion.hpp"
+#include "material-geometry/fn/BoxBounds.hpp"
+#include "terrain-detail/schema/Region.hpp"
+#include "voxel-render/constant/FlightBudget.hpp"
+#include "voxel-render/fn/ClipFlightRegion.hpp"
 #include "voxel-render/fn/FlightPass.hpp"
 #include <algorithm>
 #include <array>
 #include <limits>
 #include <new>
-#include <tuple>
 
 namespace derivean::render {
 namespace {
@@ -16,97 +18,79 @@ using namespace flightCoverage;
 constexpr auto edge = FlightCoverageBudget::tileEdgePixels;
 constexpr auto scale = FlightCoverageBudget::samplesPerAxis;
 
-// Only the physical ray bundle determines whether screen footprints persist.
-// A floating origin and navigation controls can change without moving any ray.
-auto projection(const engine::camera::FlightView& view) {
-    return std::tie(view.eyeMeters, view.forward, view.right, view.up, view.viewport, view.tangentHalfVertical,
-                    view.nearMeters, view.farMeters);
-}
-
-// Keep the full request across a pause. A later native page can expose a
-// gap inside an apparently solid current envelope, even without camera motion.
-void requestDeparture(CoverageGrid& grid, std::size_t index, engine::camera::FlightViewport prior) {
-    grid.plan.departedTiles.push_back(prior);
-    if (grid.plan.tileVisits == grid.visitLimit) {
-        grid.plan.budgetExceeded = true;
-        grid.plan.budgetExcludedTiles.push_back(index);
+void history(FlightCoveragePlan& plan, const FlightCoveragePlan* previous, Tiles& tiles, std::size_t limit) {
+    const auto& view = plan.view;
+    if (!previous || !sameFlightPose(previous->view, view)) {
         return;
     }
-    ++grid.plan.tileVisits;
-    // Native exclusion removes the same pixels from both masks. A subset of
-    // current support stays covered even when the envelope later splits.
-    auto entry = grid.tiles.lower_bound(index);
-    if (entry != grid.tiles.end() && entry->first == index && !entry->second.departed) {
-        const auto [left, top, width, height] = prior;
-        const auto mask = columnsInTile(left % edge, width);
-        const auto first = entry->second.support.begin() + top % edge;
-        if (std::all_of(first, first + height, [mask](auto row) {
-                return (row & mask) == mask;
-            })) {
-            return;
-        }
-        ++entry;
-    }
-    // Multiple published pieces share one history mask. Only its set bits
-    // can become crops, even when the new frame has no native geometry.
-    if (entry == grid.tiles.end() || entry->first != index) {
-        entry = grid.tiles.emplace_hint(entry, index, CoverageTile{});
-        entry->second.departed = true;
-    } else {
-        entry->second.split = true;
-    }
-    includeSupport(entry->second, prior);
-}
-
-void addDepartures(CoverageGrid& grid, const FlightCoveragePlan* previous) {
-    auto& plan = grid.plan;
-    if (!previous || previous->view.revision.runIdentity != plan.view.revision.runIdentity ||
-        previous->view.revision.revision > plan.view.revision.revision) {
+    const auto& prior = previous->view;
+    if (prior.revision.revision > view.revision.revision || prior.up != view.up || prior.viewport != view.viewport ||
+        prior.nearMeters != view.nearMeters || prior.farMeters != view.farMeters ||
+        prior.tangentHalfVertical != view.tangentHalfVertical) {
         return;
     }
-    if (projection(previous->view) != projection(plan.view)) {
-        return;
-    }
-    // Only the preceding footprint can request a re-evaluation. On pause keep that
-    // request unchanged. Never reuse sample values, geometry, owners or region indices.
-    const auto& prior =
-        previous->view.revision == plan.view.revision ? previous->departedTiles : previous->currentTiles;
-    const auto& viewport = plan.view.viewport;
-    for (const auto crop : prior) {
+    // Keep only the immediate predecessor, including during a pause. The expanded
+    // rectangle never becomes the next current footprint.
+    const auto& requests = prior.revision == view.revision ? previous->departedTiles : previous->currentTiles;
+    const auto& viewport = view.viewport;
+    const auto columns = (viewport.widthPixels - 1) / edge + 1;
+    for (const auto crop : requests) {
         const auto [left, top, width, height] = crop;
         if (!width || !height || left >= viewport.widthPixels || top >= viewport.heightPixels ||
             width > std::min(edge - left % edge, viewport.widthPixels - left) ||
             height > std::min(edge - top % edge, viewport.heightPixels - top)) {
             continue;
         }
-        requestDeparture(grid, top / edge * grid.columns + left / edge, crop);
+        plan.departedTiles.push_back(crop);
+        if (plan.tileVisits < limit) {
+            ++plan.tileVisits;
+            extend(tiles[top / edge * columns + left / edge].crop, crop);
+        } else {
+            plan.budgetExceeded = true;
+        }
     }
 }
 
-void publish(CoverageGrid& grid) {
-    auto& plan = grid.plan;
-    const auto& budget = grid.budget;
-    const auto viewport = plan.view.viewport;
-    const auto columns = budget.atlasWidthPixels / scale;
-    const auto rows = budget.atlasHeightPixels / scale;
-    // One open shelf per integer height avoids charging a full 16x16 tile to a
-    // one-pixel feature. Give unresolved bodies priority over narrow facets
-    // of resolved surfaces and departed footprints. The input map gives each category deterministic ties.
-    std::array<std::uint32_t, edge + 1> shelfTop{}, shelfUsed{};
+void publish(FlightCoveragePlan& plan, const FlightCoverageBudget& budget, const Tiles& tiles,
+             const std::vector<ProjectedRegion>& regions) {
+    const auto columns = budget.atlasWidthPixels / scale, rows = budget.atlasHeightPixels / scale;
+    std::array<unsigned, edge + 1> shelfTop{}, shelfUsed{};
     shelfUsed.fill(columns);
-    std::uint32_t usedRows = 0;
-    for (unsigned priority = 0; priority < 4; ++priority) {
-        for (auto& [index, tile] : grid.tiles) {
-            const unsigned category = tile.narrow ? 0 : tile.small ? 1 : tile.departed ? 3 : 2;
-            if (priority != category || tile.regions.empty()) {
-                // A departed tile with no new matter is already clear in the base pass.
+    unsigned usedRows = 0;
+    for (unsigned priority = 0; priority < 3; ++priority) {
+        for (const auto& [index, tile] : tiles) {
+            if ((tile.small ? 0U : tile.current.widthPixels ? 1U : 2U) != priority) {
                 continue;
             }
-            const auto [left, top, width, height] = tile.footprint;
+            const auto [left, top, width, height] = tile.crop;
             const bool newShelf = width > columns - shelfUsed[height];
             if (width > columns || (newShelf && height > rows - usedRows) ||
-                tile.regions.size() > budget.maximumRegionDraws - plan.regionDraws ||
-                tile.triangles > budget.maximumTriangleDraws - plan.triangleDraws) {
+                regions.size() > budget.maximumTileVisits - plan.tileVisits) {
+                plan.budgetExceeded = true;
+                plan.budgetExcludedTiles.push_back(index);
+                continue;
+            }
+            // Charge a full proof up front. Never replay a partial set of buffers.
+            plan.tileVisits += regions.size();
+            std::vector<std::size_t> sources;
+            std::size_t triangles = 0;
+            for (const auto& region : regions) {
+                const auto [first, upper, span, lines] = region.bounds;
+                if (left < first + span && top < upper + lines && first < left + width && upper < top + height) {
+                    if (!region.count) {
+                        plan.budgetExcludedTiles.push_back(index);
+                        sources.clear();
+                        break;
+                    }
+                    sources.push_back(region.index);
+                    triangles += region.count;
+                }
+            }
+            if (sources.empty()) {
+                continue;
+            }
+            if (sources.size() > budget.maximumRegionDraws - plan.regionDraws ||
+                triangles > budget.maximumTriangleDraws - plan.triangleDraws) {
                 plan.budgetExceeded = true;
                 plan.budgetExcludedTiles.push_back(index);
                 continue;
@@ -116,19 +100,17 @@ void publish(CoverageGrid& grid) {
                 usedRows += height;
                 shelfUsed[height] = 0;
             }
-            const auto atlasLeft = shelfUsed[height] * scale;
-            const auto atlasTop = shelfTop[height] * scale;
-            shelfUsed[height] += width;
-            if (!tile.departed) {
-                plan.currentTiles.push_back(tile.footprint);
+            if (tile.current.widthPixels) {
+                plan.currentTiles.push_back(tile.current);
             }
-            std::ranges::sort(tile.regions);
-            plan.rectangles.push_back({{viewport.leftPixels + left, viewport.topPixels + top, width, height},
-                                       {atlasLeft, atlasTop, width * scale, height * scale},
-                                       std::move(tile.regions)});
-            plan.regionDraws += plan.rectangles.back().regionIndices.size();
-            plan.triangleDraws += tile.triangles;
+            plan.triangleDraws += triangles;
+            plan.regionDraws += sources.size();
             plan.samples += width * height * scale * scale;
+            plan.rectangles.push_back(
+                {{plan.view.viewport.leftPixels + left, plan.view.viewport.topPixels + top, width, height},
+                 {shelfUsed[height] * scale, shelfTop[height] * scale, width * scale, height * scale},
+                 std::move(sources)});
+            shelfUsed[height] += width;
         }
     }
 }
@@ -141,64 +123,59 @@ std::expected<FlightCoveragePlan, std::string> planFlightCoverage(const engine::
     using namespace flightCoverage;
     const auto [left, top, width, height] = view.viewport;
     constexpr auto maximum = std::numeric_limits<std::uint32_t>::max();
-    if (view.revision != terrain.revision || !width || !height || left > maximum - width || top > maximum - height ||
-        !flightPassCamera(view, view.eyeMeters)) {
+    if (width > std::numeric_limits<int>::max() || height > std::numeric_limits<int>::max() ||
+        view.revision != terrain.revision || terrain.regions.size() > maximumFlightBuffers || !width || !height ||
+        left > maximum - width || top > maximum - height || !flightPassCamera(view, view.eyeMeters)) {
         return std::unexpected("Flight coverage requires a matching view and drawable viewport");
     }
     FlightCoveragePlan plan{};
     plan.view = view;
-    const std::size_t columns = (width - 1) / edge + 1;
-    const auto rows = (height - 1) / edge + 1;
-    if (columns > budget.maximumGridTiles / rows) {
+    if ((width - 1) / edge + 1 > budget.maximumGridTiles / ((height - 1) / edge + 1)) {
         plan.incompleteScan = plan.budgetExceeded = true;
         return plan;
     }
-    CoverageGrid grid{budget, plan, columns, budget.maximumTileVisits / 2, {}, {}};
+    Tiles tiles;
     std::vector<ProjectedRegion> regions;
-    std::vector<ProjectedTriangle> triangles;
-    if (auto result = projectCoverage(grid, terrain, regions, triangles); !result) {
-        return std::unexpected(result.error());
-    }
-    classifySupport(terrain, regions, triangles);
-    // Reserve half the visits for proving complete overlap. Every unswept
-    // region is masked locally via its conservative bound, even on exhaustion.
-    for (const auto& region : regions) {
-        if (!region.count) {
+    // Reserve half of the CPU visits for proving complete overlap.
+    const auto limit = budget.maximumTileVisits / 2;
+    for (std::size_t index = 0; index < terrain.regions.size(); ++index) {
+        const auto& region = terrain.regions[index];
+        if (!region || !region->source || region->triangles.size() != region->source->triangles.size() ||
+            region->triangles.empty()) {
+            return std::unexpected("Incomplete flight coverage geometry");
+        }
+        const auto& source = *region->source;
+        const auto camera = flightPassCamera(view, source.originMeters);
+        if (!camera) {
+            return std::unexpected("Invalid flight coverage projection");
+        }
+        const auto bounds = projectBox(view.viewport, *camera, world::relativeBox(source.bounds, source.originMeters));
+        if (!bounds) {
             continue;
         }
-        selectTiles(grid, std::span(triangles).subspan(region.first, region.count));
-        if (plan.tileVisits >= grid.visitLimit) {
-            plan.selectionLimited = plan.budgetExceeded = true;
-            break;
-        }
-    }
-    addDepartures(grid, previous);
-    grid.visitLimit = budget.maximumTileVisits;
-    applyBudgetExclusions(grid);
-    if (!grid.tiles.empty() && (terrain.native || !terrain.pages.empty())) {
-        if (auto result = excludeNative(grid, terrain); !result) {
-            return std::unexpected(result.error());
-        }
-        if (plan.incompleteScan) {
-            plan.departedTiles.clear();
-            return plan;
-        }
-        applyBudgetExclusions(grid);
-    }
-    splitSupport(grid);
-    for (const auto& region : regions) {
-        if (!region.count) {
-            continue;
-        }
-        bindRegions(grid, std::span(triangles).subspan(region.first, region.count));
-        if (plan.tileVisits >= grid.visitLimit) {
-            plan.unscannedRegions.push_back(region.index);
+        if (source.triangles.size() > budget.maximumSourceTriangles - plan.sourceTriangles) {
             plan.budgetExceeded = true;
-            excludeBounds(grid, region.bounds);
+            plan.unscannedRegions.push_back(index);
+            regions.push_back({index, *bounds, 0});
+            continue;
+        }
+        plan.sourceTriangles += source.triangles.size();
+        const auto count =
+            requiresEyeCoordinates(view, source) ? clipFlightRegion(view, *region).size() : region->triangles.size();
+        if (!count) {
+            continue;
+        }
+        regions.push_back({index, *bounds, count});
+        for (const auto& triangle : source.triangles) {
+            if (plan.tileVisits == limit) {
+                plan.budgetExceeded = true;
+                break;
+            }
+            selectCoverage(triangle, plan, tiles, limit);
         }
     }
-    applyBudgetExclusions(grid);
-    publish(grid);
+    history(plan, previous, tiles, limit);
+    publish(plan, budget, tiles, regions);
     return plan;
 } catch (const std::bad_alloc&) {
     return std::unexpected("Unable to allocate flight coverage plan");

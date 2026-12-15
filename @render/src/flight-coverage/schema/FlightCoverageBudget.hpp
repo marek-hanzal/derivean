@@ -8,10 +8,9 @@ struct FlightCoverageBudget {
     static constexpr std::uint32_t samplesPerAxis = 4;
     std::uint32_t atlasWidthPixels = 512;
     std::uint32_t atlasHeightPixels = 512;
-    // Counts viewport cells. Each split piece costs a tile visit and must fit the draw budgets.
+    // One crop per touched cell. Visits cover strip traversal and region overlap.
     std::size_t maximumGridTiles = 65536;
     std::size_t maximumSourceTriangles = 65536;
-    std::size_t maximumNativeBounds = 65536;
     std::size_t maximumTileVisits = 262144;
     std::size_t maximumRegionDraws = 1024;
     std::size_t maximumTriangleDraws = 16384;

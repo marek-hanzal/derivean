@@ -8,7 +8,7 @@ struct FlightCoverageRectangle {
     // Absolute top-left drawable coordinates. Atlas dimensions already include samplesPerAxis.
     engine::camera::FlightViewport drawable;
     engine::camera::FlightViewport atlas;
-    // Replay these complete buffers in original order, scissored to atlas. No native overlap.
+    // Replay these complete buffers in original order, scissored to atlas.
     std::vector<std::size_t> regionIndices;
     bool operator==(const FlightCoverageRectangle&) const = default;
 };
