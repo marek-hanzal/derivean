@@ -11,5 +11,7 @@ struct SlidingSurface {
     world::Vector3Double normal;
     std::optional<SlidingTurn> turn{};
     std::optional<OpeningFace> opening{};
+    // Two departing corners leave one loaded point on the overlap.
+    std::optional<OpeningFace> secondOpening{};
 };
 } // namespace derivean::simulation::motion

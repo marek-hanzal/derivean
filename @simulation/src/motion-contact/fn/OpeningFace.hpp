@@ -5,6 +5,11 @@
 namespace derivean::simulation::motion {
 [[nodiscard]] std::optional<OpeningFace> openingFace(const ContactPatch& patch, const SlidingSurface& surface,
                                                      std::span<const CornerVectors> velocities, double uncertainty);
+[[nodiscard]] std::optional<std::array<OpeningFace, 2>> openingPoint(const ContactPatch& patch,
+                                                                     const SlidingSurface& surface,
+                                                                     std::span<const CornerVectors> velocities,
+                                                                     double uncertainty);
+[[nodiscard]] bool loadsOpeningCorner(const SlidingSurface& surface, const ContactConstraint& row);
 [[nodiscard]] bool continueOpeningEdge(const ContactPatch& patch, SlidingSurface& surface,
                                        std::span<const world::MaterialVolume> extents,
                                        std::span<const CornerVectors> velocities);
