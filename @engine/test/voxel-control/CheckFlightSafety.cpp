@@ -120,6 +120,32 @@ void checkPassage(const planetRun::Snapshot& snapshot, const terrainStream::Terr
             "a 7.425 mm chord clipped the middle of a native edge between two clear endpoints");
 }
 
+void checkHiddenLip(const terrainStream::TerrainStream::Snapshot& snapshot) {
+    // Look away from the entire fixture. S01 ends 62.5 mm to the side, its native lip only 15.625 mm.
+    terrainStream::TerrainStream stream;
+    for (double gap : {0.25, 0.0625, 0.0234375}) {
+        const camera::FlightState pose{{site - gap, 0.109375, 0.0625}, {0, 1, 0}, {1, 0, 0}, -std::numbers::pi / 2};
+        const auto view = checked(camera::projectFlight(pose, planetRun::describeRevision(*snapshot), {0, 0, 96, 60}));
+        const auto frame = receive(stream, snapshot, view);
+        const auto still = checked(voxelView::moveFlight(pose, *snapshot, {}, frame.get()));
+        if (gap == 0.25) {
+            require(!frame->nativeFrame && still.status == CollisionStatus::clear,
+                    "an empty eye far from the hidden lip requested collision");
+            continue;
+        }
+        const auto expected = gap == 0.0625 ? CollisionStatus::clear : CollisionStatus::hit;
+        require(still.status == expected && frame->nativeRegions.size() == 27,
+                std::format("eye {} m from hidden lip, expected {}, got {} with {} native regions", gap,
+                            static_cast<int>(expected), static_cast<int>(still.status), frame->nativeRegions.size()));
+        if (expected == CollisionStatus::clear) {
+            const camera::FlightMotion leave{.outward = -1, .elapsedSeconds = 0.25};
+            const auto away = checked(voxelView::moveFlight(pose, *snapshot, leave, frame.get()));
+            require(away.status == CollisionStatus::clear && away.flight.eyeMeters.coordinateX < site - 0.25,
+                    "an unseen lip trapped a free eye moving away");
+        }
+    }
+}
+
 void checkTargets(const terrainStream::TerrainStream::Snapshot& snapshot) {
     const camera::FlightState start{{site - 2, 0.25, 0}, {0, 1, 0}, {1, 0, 0}, 0, 8};
     const auto aim = [&](Vector3Double origin, Vector3Double direction, double limit = 16'000'000) {
@@ -182,7 +208,9 @@ void checkFlightSafety() {
     addBox(points, {site, 0.171875, -0.375}, {site + 0.125, 0.5, 0.375});
     addBox(points, {site + 0.5, 0.171875, -0.375}, {site + 0.625, 0.5, 0.375});
     addBox(points, {site, 0.625, -0.25}, {site + 0.03125, 0.875, 0.25});
-    checkTargets(streamSnapshot(terrainChecks::makeSource(std::move(points), 1, 3000), 520));
+    const auto snapshot = streamSnapshot(terrainChecks::makeSource(std::move(points), 1, 3000), 520);
+    checkTargets(snapshot);
+    checkHiddenLip(snapshot);
     checkArc();
 }
 } // namespace derivean::engine::test::voxelControl
