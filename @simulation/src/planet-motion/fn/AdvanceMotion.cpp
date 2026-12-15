@@ -1,5 +1,5 @@
 #include "planet-motion/fn/AdvanceMotion.hpp"
-#include "interval/fn/SplitInterval.hpp"
+#include "interval-execution/fn/SplitInterval.hpp"
 #include "material-geometry/fn/ScaledInteger.hpp"
 #include "motion-graph/fn/AdmitMotionCut.hpp"
 #include "motion-graph/fn/MotionBoundary.hpp"
@@ -66,7 +66,8 @@ std::expected<MotionResult, MotionError> advanceMotion(const world::MatterView& 
             error.elapsedSeconds = motionDuration(physical->beginSeconds +
                                                   time::ExactSeconds{world::rationalCoordinate(error.elapsedSeconds)});
             if (decision.value.action != graph::CalculationAction::split || !decision.value.position) {
-                if (error.coordinateLimit) {
+                if (error.coordinateLimit || error.retrySeconds) {
+                    error.retrySeconds.reset();
                     return withEarlierTrial(std::move(error), cuts);
                 }
                 return std::unexpected(std::move(error));

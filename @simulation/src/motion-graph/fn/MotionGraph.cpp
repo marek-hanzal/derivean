@@ -26,9 +26,7 @@ MotionDecision requestCut(const graph::CalculationContext& context, MotionError&
         }
         error.reason += std::format(". Requested {} of {} s. {}", *error.retrySeconds,
                                     motionDuration(context.physicalInterval.durationSeconds), boundary.error());
-        error.coordinateLimit = true;
     }
-    error.retrySeconds.reset();
     return {{graph::CalculationAction::reject, {}, describeError(error)}};
 }
 } // namespace
@@ -39,10 +37,9 @@ std::tuple<MotionOutput, MotionDecision> proposeMotion(const graph::CalculationC
                                                        std::stop_token cancellation, MotionLimits limits) {
     const auto& physical = context.physicalInterval;
     const auto seconds = motionDuration(physical.durationSeconds);
-    if (!source || !(seconds * 0.5 > 0) || !std::isfinite(seconds)) {
+    if (!source || !(seconds > 0) || !std::isfinite(seconds)) {
         return reject("Missing motion stage or unrepresentable physical duration");
     }
-    limits.maximumSubsteps = 1;
     auto trial = advanceMotionStage(*source, revision, seconds, material, cancellation, limits);
     if (!trial) {
         auto error = std::move(trial.error());

@@ -18,7 +18,8 @@ std::expected<void, std::string> checkMotionCut(const MotionTrial& trial, const 
     if (!trial.source || trial.step || !trial.failure || !trial.failure->retrySeconds) {
         return std::unexpected("Missing motion cut proposal");
     }
-    // Admission estimate only. A shorter first child can still require further cuts.
+    // Estimate capacity on the same immutable stage. An impact offset or a safety margin
+    // shortens this proposal alone and must never act as a ceiling on all its siblings.
     const auto [physicalLimit, point] = stableDuration(*trial.source);
     const auto limit = std::min(physicalLimit, limits.maximumSubstepSeconds);
     const auto seconds = motionDuration(trial.physical.durationSeconds);

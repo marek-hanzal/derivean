@@ -3,7 +3,7 @@
 #include "calculation-execution/fn/OwnBoundary.hpp"
 #include "calculation-execution/fn/PlannedCalls.hpp"
 #include "calculation-execution/schema/ExecutionLimits.hpp"
-#include "interval/fn/SplitInterval.hpp"
+#include "interval-execution/fn/SplitInterval.hpp"
 #include <iterator>
 
 namespace derivean::engine::execution::detail {
